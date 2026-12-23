@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # `closed` checks nothing: its run only cancels the one in progress.
+    types: [opened, synchronize, reopened, closed]
   schedule:
     - cron: '21 7 * * *'
   workflow_dispatch:
@@ -11,7 +13,9 @@ on:
 # Deny by default; every job below declares the scopes it needs.
 permissions: {}
 
-# A newer push cancels a pull request's run. On main a started run always
+# A newer push cancels a pull request's run, and so does closing or merging
+# it: main's own run checks what was merged. The group is the number, as a
+# merged pull request's `github.ref` is main's. On main a started run always
 # finishes, but a newer push replaces the one still waiting, so a burst of
 # merges queues one run, for the newest commit, rather than one each: the
 # hosted runners take 20 jobs at a time (5 on macOS) and a full run is about
@@ -19,8 +23,8 @@ permissions: {}
 # Changes diffs from the last commit that passed, so a skipped commit's files
 # are still checked.
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref != 'refs/heads/main' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -47,6 +51,7 @@ jobs:
   #
   changes:
     name: Changes
+    if: github.event.action != 'closed'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -235,7 +240,9 @@ jobs:
         runner: [macos-15, ubuntu-24.04, ubuntu-24.04-arm, windows-2025]
     # Our own Macs and ARM Linux VMs when the `changes` job picked them.
     runs-on: ${{ fromJSON(matrix.runner == 'macos-15' && needs.changes.outputs.macos || matrix.runner == 'ubuntu-24.04-arm' && needs.changes.outputs.linux_arm || toJSON(matrix.runner)) }}
-    timeout-minutes: 90
+    # Windows takes about two hours without a cache, which only a run that
+    # passes on main saves.
+    timeout-minutes: ${{ matrix.runner == 'windows-2025' && 150 || 90 }}
     permissions:
       contents: read
     steps:
@@ -305,7 +312,8 @@ jobs:
       - name: Test
         run: |
           python=$(command -v python3 || command -v python)
-          "$python" -B scripts/ci/framework.py test --all-features
+          # Every crate's failures in one run, not only the first's.
+          "$python" -B scripts/ci/framework.py test --all-features --no-fail-fast
       # Pilot's provider against a real pi and a mock model on a local port:
       # no key, no network past the download. Pinned by version and hash;
       # move both together (SHA256SUMS on pi's release has the hash).
@@ -365,7 +373,7 @@ jobs:
       - if: needs.changes.outputs.lint != 'true'
         run: taplo fmt --check
       - if: needs.changes.outputs.site == 'true'
-        run: python3 website/tools/apps.py --check && python3 website/tools/plugins.py
+        run: python3 website/tools/apps.py --check && python3 website/tools/plugins.py && python3 website/tools/simple/build.py --check && node website/tools/simple/test.mjs
       - if: needs.changes.outputs.planner == 'true'
         run: just test-ci-plan test-ci-runners
 
@@ -772,11 +780,13 @@ jobs:
             done
 
   # One stable context for branch protection: every job above passed, or
-  # was skipped because Changes found nothing for it to check.
+  # was skipped because Changes found nothing for it to check. Not `always()`:
+  # a cancelled run would then wait for a runner to say so, and hold back the
+  # run that replaces it until it got one. Cancelled, this has not passed.
   ci-passed:
     name: CI passed
     needs: [changes, zizmor, lint, checks, features, desktop, rune, repository, ui, smoke, products, kotlin, swift, mail, audits, package, wasm-guide]
-    if: always()
+    if: "!cancelled() && github.event.action != 'closed'"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}

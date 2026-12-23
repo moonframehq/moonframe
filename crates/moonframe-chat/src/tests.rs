@@ -154,6 +154,28 @@ fn a_favorite_is_kept_however_old_and_across_launches() {
     assert_eq!(kept(&seen), (2, false));
 }
 
+/// The count in an id starts again at each launch, and the clock may stand
+/// still between two, or be set back.
+#[test]
+fn a_new_chat_never_takes_the_id_of_a_saved_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let saved = ["1000-1", "1000-2"].map(
+        |id| json!({ "id": id, "owner": "chat", "agent": "claude", "cwd": "/", "favorite": true }),
+    );
+    std::fs::write(
+        dir.path().join("chats.json"),
+        json!({ "chats": saved }).to_string(),
+    )
+    .unwrap();
+    let (mut chats, _host, _seen) = chats(
+        dir.path(),
+        r#"{ "starters": ["chat"], "store": "STORE", "program": "/nowhere/herdr-acp" }"#,
+    );
+    // The clock reads as it did when both were made.
+    assert_eq!(chats.new_id(1000), "1000-3");
+    assert_eq!(chats.new_id(1000), "1000-4");
+}
+
 /// A chat ended while the app was closed resumes as its own mod shows it.
 #[test]
 fn a_chat_asleep_wakes_as_its_mod_shows_it() {
@@ -312,7 +334,6 @@ fn chats_shown_in_two_windows_both_keep_what_their_menus_offer() {
 /// Against the installed herdr-acp and Claude: starts a chat, attaches,
 /// toggles auto-accept (answered by herdr-acp itself, so no tokens are
 /// spent) and closes it. `cargo test -p moonframe-chat -- --ignored`.
-#[cfg(unix)]
 #[test]
 #[ignore = "needs herdr-acp and claude installed"]
 fn a_real_chat_starts_attaches_and_takes_commands() {
@@ -330,8 +351,8 @@ fn a_real_chat_starts_attaches_and_takes_commands() {
         &host,
         "chat",
         message(&format!(
-            r#"{{ "start": "claude", "cwd": "{}" }}"#,
-            cwd.path().display()
+            r#"{{ "start": "claude", "cwd": {} }}"#,
+            json!(cwd.path())
         )),
     );
     let id = replies(&seen)[0]["chat"].as_str().unwrap().to_owned();
@@ -578,7 +599,6 @@ fn chats_share_a_prepared_view_and_the_raw_transcript_only_on_request() {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn commands_wait_for_a_starting_chat_and_answer_their_sender() {
     let dir = tempfile::tempdir().unwrap();
@@ -643,7 +663,6 @@ fn commands_wait_for_a_starting_chat_and_answer_their_sender() {
     assert!(state.pending.values().all(|pending| pending.to == from));
 }
 
-#[cfg(unix)]
 #[test]
 fn the_start_context_goes_only_with_the_first_prompt_even_one_with_its_own() {
     let dir = tempfile::tempdir().unwrap();
@@ -793,7 +812,7 @@ fn tool_output_caches_pages_and_refreshes_on_replace() {
     assert!(chats.output_cache.is_none());
 }
 
-#[cfg(all(unix, feature = "chat-recording"))]
+#[cfg(feature = "chat-recording")]
 #[test]
 #[ignore = "needs sheprd-acp built with integration-test on PATH"]
 fn recording_honors_fixture_name_and_leaves_saved_chats_alone() {
@@ -920,7 +939,6 @@ esac
     assert_eq!(saved["chats"][0]["agent"], "codex");
 }
 
-#[cfg(unix)]
 #[test]
 fn only_a_live_chat_working_keeps_its_clock_ticking() {
     let chat = |phase| {

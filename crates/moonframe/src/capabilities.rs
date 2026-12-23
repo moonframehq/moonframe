@@ -12,11 +12,13 @@ fn compiled() -> std::collections::BTreeMap<String, bool> {
     }
     features![
         // keep-sorted start
+        "accounts",
         "acp",
         "alacritty",
         "audio",
         "awake",
         "browser",
+        "calendars",
         "capture",
         "chat",
         "chat-recording",
@@ -29,6 +31,7 @@ fn compiled() -> std::collections::BTreeMap<String, bool> {
         "chat-ui-people",
         "chat-ui-primitives",
         "chat-ui-voice",
+        "connections",
         "crash",
         "desktop",
         "diagram",
@@ -54,6 +57,7 @@ fn compiled() -> std::collections::BTreeMap<String, bool> {
         "map-vector",
         "markdown",
         "math",
+        "mcp-servers",
         "media",
         "messaging",
         "moondata",

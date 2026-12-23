@@ -11,7 +11,7 @@ else
     packages=(
         build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev
         libwayland-dev libfreetype6-dev libfontconfig1-dev fonts-dejavu-core libasound2-dev
-        unzip
+        libssl-dev unzip
     )
 fi
 # GitHub's Ubuntu 24.04 runners preinstall third-party repos such as

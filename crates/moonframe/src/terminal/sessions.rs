@@ -717,9 +717,9 @@ fn canonical(path: &Path) -> PathBuf {
 }
 
 fn expand(cwd: &str) -> PathBuf {
-    match (cwd.strip_prefix('~'), std::env::var_os("HOME")) {
+    match (cwd.strip_prefix('~'), moonframe_providers::program::home()) {
         (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with('/') => {
-            PathBuf::from(home).join(rest.trim_start_matches('/'))
+            home.join(rest.trim_start_matches('/'))
         },
         _ => PathBuf::from(cwd),
     }

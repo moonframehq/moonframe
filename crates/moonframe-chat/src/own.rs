@@ -7,7 +7,9 @@
 //!   toolbox, not of the user's folder;
 //! - the app's own tools for its agents (`look`, `act`, `run`): they reach only
 //!   what its mods offer agents, and the app itself asks the user before a
-//!   command that a mod says asks;
+//!   command that a mod says asks. Its accounts too (`accounts`,
+//!   `account_request`): the app asks before a chat's first use of one, and
+//!   before each change;
 //! - the command that checks the app, as the app gives it, or with its output
 //!   cut by `tail` or `head`.
 //!
@@ -155,7 +157,11 @@ fn file(place: &str) -> &str {
 /// whole path: an agent may read `~/a.luau` as another than this would.
 fn holds(folder: &Path, path: &Path) -> bool {
     if !path.is_absolute()
-        || path.components().any(|part| part == Component::ParentDir)
+        || path.components().any(|part| match part {
+            Component::ParentDir => true,
+            Component::Normal(name) => odd(name),
+            _ => false,
+        })
         || path.is_symlink()
     {
         return false;
@@ -170,6 +176,13 @@ fn holds(folder: &Path, path: &Path) -> bool {
     real.starts_with(folder) && real.extension().is_some_and(|kind| kind == "luau")
 }
 
+/// Whether `name`, one part of a path, may lead elsewhere than it says: on
+/// Windows a `:` names a stream inside another file, and a `/` in a path that
+/// starts with `\\?\` is no separator here but may be one to the agent.
+fn odd(name: &std::ffi::OsStr) -> bool {
+    cfg!(windows) && name.to_string_lossy().contains([':', '/'])
+}
+
 /// Whether `tool` is one the app gives its agents to manage it (`moonframe
 /// mcp app`). An agent names a server's tool so, and gives a command, a file
 /// or a sub-agent another kind.
@@ -182,8 +195,17 @@ fn manages(tool: &Tool) -> bool {
             .any(|part| matches!(part, ToolContent::Diff { .. }))
         && tool
             .title
-            .strip_prefix("mcp__moonframe-app__")
-            .is_some_and(|name| matches!(name, "act" | "look" | "run"))
+            .strip_prefix("mcp__moonframe-")
+            .is_some_and(|name| {
+                matches!(
+                    name,
+                    "accounts__account_request"
+                        | "accounts__accounts"
+                        | "app__act"
+                        | "app__look"
+                        | "app__run"
+                )
+            })
 }
 
 /// Whether `tool` runs `check` and nothing else but showing part of what it

@@ -15,12 +15,32 @@ use {serde_json::Value, std::sync::Mutex};
 static OFFERED: Mutex<Option<fn() -> Vec<Value>>> = Mutex::new(None);
 type Scoped = fn(&str) -> Vec<Value>;
 static SCOPED: Mutex<Option<Scoped>> = Mutex::new(None);
+static WINDOWED: Mutex<Option<Scoped>> = Mutex::new(None);
 
 /// Additional servers granted only to runs started by a particular mod.
 pub fn offer_scoped(servers: Scoped) {
     if let Ok(mut scoped) = SCOPED.lock() {
         *scoped = Some(servers);
     }
+}
+
+/// Offers what `servers` lists for a window, by its mod's name, to the agent
+/// of the chat that writes it, and to no other chat.
+pub fn offer_windowed(servers: Scoped) {
+    if let Ok(mut windowed) = WINDOWED.lock() {
+        *windowed = Some(servers);
+    }
+}
+
+/// The servers for a chat by `agent`, and those for its own `window`. The
+/// caller names the window from what it started, never from what one asked.
+pub fn for_window(window: Option<&str>, agent: &str) -> Vec<Value> {
+    let mut result = servers("", agent);
+    let windowed = WINDOWED.lock().ok().and_then(|slot| *slot);
+    if let (Some(window), Some(list)) = (window, windowed) {
+        result.extend(list(window));
+    }
+    result
 }
 
 /// Use the trusted owner from the provider, never a caller-supplied argument.

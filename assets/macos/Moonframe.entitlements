@@ -18,5 +18,8 @@
          the provider says why it asks, so no other app can. -->
     <key>com.apple.security.personal-information.location</key>
     <true/>
+    <!-- The `calendars` provider: the same goes for EventKit. -->
+    <key>com.apple.security.personal-information.calendars</key>
+    <true/>
 </dict>
 </plist>

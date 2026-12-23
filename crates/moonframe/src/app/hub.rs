@@ -86,7 +86,7 @@ pub(crate) struct Hub {
     scratch: HashMap<PathBuf, (String, WeakEntity<MoonframeApp>)>,
     /// The Plugins window while it is open: one for the app, so no two show
     /// what is installed differently.
-    pub(super) plugins: Option<WindowHandle<Root>>,
+    pub(super) plugins: Option<plugins::Opened>,
     visible_mods_only: bool,
 }
 
@@ -136,7 +136,8 @@ impl Hub {
         &self.launch.entries
     }
 
-    #[cfg(test)]
+    /// For `e2e`, built under the same condition.
+    #[cfg(all(test, unix, feature = "markdown"))]
     pub(crate) fn runs_provider(&self, name: &str) -> bool {
         self.providers.running(name)
     }
@@ -306,6 +307,9 @@ impl Hub {
                 .as_deref(),
         );
         menu_actions(cx);
+        if hub.read(cx).launch.chrome.stay_open {
+            staying::menu_actions(cx);
+        }
         hear_notification_clicks(cx);
         menu_bar::listen(cx);
         links::deliver(cx);
@@ -666,8 +670,12 @@ fn on_every(cx: &mut App, f: impl Fn(&mut MoonframeApp, &mut Context<MoonframeAp
 /// layout, sharing the app's providers: what File > New Window does. It
 /// opens a little below and right of the front main window, and keeps no
 /// state across launches (only the first window does). Does nothing
-/// before the app has started.
+/// before the app has started. A window hidden in place of closing
+/// (`stay_open`) comes back instead.
 pub fn open_main_window(cx: &mut App) {
+    if staying::show(cx) {
+        return;
+    }
     // After any window still opening, which this one cascades from.
     crate::opening::settled(open_settled, cx);
 }
@@ -809,7 +817,7 @@ fn menu_actions(cx: &mut App) {
         on_front(cx, |app, cx| app.show_component(&action.name, cx));
     });
     cx.on_action(|_: &ShowThemes, cx| on_front(cx, MoonframeApp::show_themes));
-    cx.on_action(|_: &ShowPlugins, cx| on_front(cx, MoonframeApp::show_plugins));
+    plugins::on_actions(cx);
     cx.on_action(|action: &SetAppearance, cx| {
         on_front(cx, |app, cx| app.set_appearance(action.appearance, cx));
     });

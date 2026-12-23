@@ -1,0 +1,3473 @@
+-- What the app gives a window as `app`: here, the places a trip-map's card
+-- looks up. The photos are in site/simple/live/trip/, from Wikimedia Commons;
+-- the card shows who took each.
+local APP: any = { places = { found = {} } }
+for _, one in {
+	{ place = "Half Moon Bay", lat = 37.4636, lon = -122.4286, about = "Cliffs, a long beach, and a harbor full of fishing boats.", photos = {
+		{ src = "trip/half-moon-bay.webp", by = "Elena.laps, CC BY-SA 4.0", page = "https://commons.wikimedia.org/wiki/File:View_of_the_coastal_cliffs_in_Half_Moon_Bay,_California.jpg" },
+	} },
+	{ place = "Santa Cruz", lat = 36.9741, lon = -122.0308, about = "A surf town with a wooden roller coaster on the beach. Natural Bridges is at its west end.", photos = {
+		{ src = "trip/natural-bridges.webp", by = "Dvortygirl, CC BY-SA 3.0", page = "https://commons.wikimedia.org/wiki/File:Natural_bridges_state_beach_Santa_Cruz_California.jpg" },
+		{ src = "trip/santa-cruz-harbor.webp", by = "Don DeBold, CC BY 2.0", page = "https://commons.wikimedia.org/wiki/File:Boats_in_Santa_Cruz_Harbor_(6868331295).jpg" },
+	} },
+	{ place = "Monterey", lat = 36.6002, lon = -121.8947, about = "An old harbor town on a wide bay, with a well-known aquarium on Cannery Row.", photos = {
+		{ src = "trip/monterey.webp", by = "Matt Thornhill, CC0", page = "https://commons.wikimedia.org/wiki/File:Monterey,_United_States_(Unsplash_M8T7TMl5OHs).jpg" },
+		{ src = "trip/monterey-harbor.webp", by = "Smatprt, Public domain", page = "https://commons.wikimedia.org/wiki/File:DowntownMonterey%26Harbor.jpg" },
+	} },
+	{ place = "Carmel", lat = 36.5552, lon = -121.9233, about = "A small town of cottages above a white beach.", photos = {
+		{ src = "trip/carmel.webp", by = "Chris Leipelt, CC0", page = "https://commons.wikimedia.org/wiki/File:Carmel_by_the_Sea_Coastline_(Unsplash)_(cropped).jpg" },
+	} },
+	{ place = "Bixby Bridge", lat = 36.3714, lon = -121.9019, about = "A concrete arch from 1932, high over a canyon on Highway 1. Park at the pullout north of it.", photos = {
+		{ src = "trip/bixby.webp", by = "Gustavo Gerdel, CC BY-SA 4.0", page = "https://commons.wikimedia.org/wiki/File:Bixby_Bridge_por_Gustavo_Gerdel.jpg" },
+	} },
+	{ place = "Big Sur", lat = 36.2704, lon = -121.8081, about = "Where the mountains meet the sea: redwoods, cliffs, and not much phone signal.", photos = {
+		{ src = "trip/big-sur.webp", by = "Joseph Plotz, CC BY-SA 3.0", page = "https://commons.wikimedia.org/wiki/File:Big_Sur_Coast_California.JPG" },
+		{ src = "trip/big-sur-2.webp", by = "Veryniceusername, CC BY-SA 4.0", page = "https://commons.wikimedia.org/wiki/File:Bigsur_2023.jpg" },
+	} },
+	{ place = "McWay Falls", lat = 36.1577, lon = -121.672, about = "A waterfall that lands on a beach. A short path leads to the view over it.", photos = {
+		{ src = "trip/mcway.webp", by = "Thomson200, CC0", page = "https://commons.wikimedia.org/wiki/File:McWay_Falls_Aug_2019_3.jpg" },
+	} },
+	{ place = "San Simeon", lat = 35.6852, lon = -121.168, about = "Elephant seals on the beach, and Hearst Castle on the hill above.", photos = {
+		{ src = "trip/san-simeon.webp", by = "Sanjay Acharya, CC BY-SA 4.0", page = "https://commons.wikimedia.org/wiki/File:Northern_Elephant_Seal_rookery_at_San_Simeon.jpg" },
+	} },
+} do
+	APP.places.found[`{one.place}:{one.lat},{one.lon}`] = one
+end
+-- Moonframe's `ui`, `use`, `component` and `mod` for the page: enough of the
+-- app's own (crates/moonframe-core/src/prelude.luau) to run its components
+-- and Simple's windows as they are. It runs in Sheprd's web Luau VM, whose
+-- own elements are not Moonframe's, so a drawn tree leaves as JSON in the
+-- data of a `send`.
+
+local ui: any = {}
+local function element(kind: string, primary: string?)
+	ui[kind] = function(props: any)
+		if type(props) == "string" and primary then
+			props = { [primary] = props }
+		end
+		props = props or {}
+		if primary and props[1] ~= nil and props[primary] == nil then
+			props[primary] = props[1]
+			props[1] = nil
+		end
+		props.type = kind
+		return props
+	end
+end
+for _, kind in { "row", "column", "divider", "spacer", "input", "line", "map", "overlay" } do
+	element(kind)
+end
+element("text", "text")
+element("icon", "name")
+element("button", "label")
+element("image", "src")
+
+local FILES: { [string]: () -> any } = {}
+local WINDOWS: { [string]: () -> any } = {}
+local STYLES: { [string]: any } = {}
+local loaded: { [string]: any } = {}
+
+local function component(definition: any)
+	return definition
+end
+
+local function mod(definition: any)
+	return definition
+end
+
+-- A component that keeps a state gets its own messages, as in the app: they
+-- go out marked with whose they are. `parts` is every such state, by id.
+local parts: { [string]: any } = {}
+local live: { [string]: any } = {}
+local SENDS = { "msg", "change", "pointer", "toggle", "accept", "locate", "routed", "dismiss" }
+
+local function claim(node: any, part: string)
+	if type(node) ~= "table" then
+		return
+	end
+	if node.to == "parent" then
+		node.to = nil
+	else
+		for _, key in SENDS do
+			local msg = node[key]
+			if msg ~= nil and msg ~= false and not (type(msg) == "table" and msg.part) then
+				node[key] = { part = part, msg = msg }
+			end
+		end
+	end
+	for _, pin in node.pins or {} do
+		claim(pin, part)
+	end
+	claim(node.content, part)
+	for index, child in node do
+		if type(index) == "number" then
+			claim(child, part)
+		end
+	end
+end
+
+local function stateful(name: string, definition: any, props: any): any
+	local part = `{name}:{props.id or ""}`
+	if not live[part] then
+		-- What it sends as it starts goes to providers, which the page hasn't.
+		parts[part] = if definition.init then (definition.init(parts[part], props)) else parts[part]
+	end
+	live[part] = { update = definition.update, props = props }
+	local tree = definition.build(props, parts[part], APP)
+	claim(tree, part)
+	return tree
+end
+
+local function use(name: string)
+	if not loaded[name] then
+		local definition = (FILES[name] or error(`no component {name}`))()
+		for rule, look in definition.styles or {} do
+			STYLES[rule] = look
+		end
+		loaded[name] = function(props: any)
+			if definition.update then
+				return stateful(name, definition, props or {})
+			end
+			return definition.build(props or {}, nil, APP)
+		end
+	end
+	return loaded[name]
+end
+
+local ESCAPES = { ['"'] = '\\"', ["\\"] = "\\\\", ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t" }
+
+-- `value` as JSON, in pieces the VM lets out: at most 4096 bytes each.
+local function json(value: any): { string }
+	local pieces: { string }, now: { string }, size = {}, {}, 0
+	local function put(text: string)
+		if size + #text > 4000 then
+			table.insert(pieces, table.concat(now))
+			now, size = {}, 0
+		end
+		table.insert(now, text)
+		size += #text
+	end
+	local write
+	local function entries(item: any)
+		-- A child left out (`cond and ui.text`) is a hole or a boolean.
+		local last = 0
+		for key in item do
+			if type(key) == "number" then
+				last = math.max(last, key)
+			end
+		end
+		local first = true
+		put("[")
+		for index = 1, last do
+			local child = item[index]
+			if child ~= nil and type(child) ~= "boolean" then
+				if not first then
+					put(",")
+				end
+				first = false
+				write(child)
+			end
+		end
+		put("]")
+	end
+	function write(item: any)
+		local kind = type(item)
+		if kind == "string" then
+			put('"' .. string.gsub(item, '[%c"\\]', ESCAPES) .. '"')
+		elseif kind == "table" and item.type == nil and #item > 0 then
+			entries(item)
+		elseif kind == "table" then
+			put("{")
+			local first = true
+			for key, field in item do
+				if type(key) == "string" then
+					if not first then
+						put(",")
+					end
+					first = false
+					write(key)
+					put(":")
+					write(field)
+				end
+			end
+			if item.type ~= nil then
+				put(if first then '"c":' else ',"c":')
+				entries(item)
+			end
+			put("}")
+		else
+			put(tostring(item))
+		end
+	end
+	write(value)
+	table.insert(pieces, table.concat(now))
+	return pieces
+end
+FILES["avatar"] = function()
+-- A rounded square (or circle) holding a name's initial, on one of six
+-- colours picked from the name, so the same name always gets the same
+-- colour. An optional status dot sits on its corner.
+
+type Props = {
+	name: string?,
+	initial: string?,
+	letters: number?,
+	size: string?,
+	shape: string?,
+	color: string?,
+	status: string?,
+	src: string?,
+	tooltip: string?,
+}
+
+-- A six-colour space palette: teal, orange, blue, violet, green, pink.
+local PALETTE = { "#22a99a", "#e3814f", "#5b8def", "#8b7cf6", "#3fae6a", "#d9649a" }
+
+-- Side length in pixels and text size, by size name.
+local SIZES: { [string]: { side: number, text: string } } = {
+	small = { side = 18, text = "small" },
+	normal = { side = 24, text = "small" },
+	large = { side = 32, text = "normal" },
+	xlarge = { side = 44, text = "large" },
+}
+
+-- A small, stable string hash (djb2), so a name keeps its colour.
+local function hash(text: string): number
+	local value = 5381
+	for index = 1, #text do
+		value = (value * 33 + string.byte(text, index)) % 2147483647
+	end
+	return value
+end
+
+-- The first letter or digit of each of the name's first `count` words
+-- ("Alex Kim" gives "AK" for 2), whole: `%w` knows only ASCII, so any other
+-- character (É, 李) counts as a letter too.
+local function initial(name: string, count: number): string
+	local letters = {}
+	for word in string.gmatch(name, "[^%s]+") do
+		for letter in string.gmatch(word, utf8.charpattern) do
+			if #letter > 1 or string.match(letter, "%w") then
+				table.insert(letters, string.upper(letter))
+				break
+			end
+		end
+		if #letters >= count then
+			break
+		end
+	end
+	return if #letters > 0 then table.concat(letters) else "?"
+end
+
+return component {
+	title = "Avatar",
+	category = "Data",
+	icon = "circle-user",
+	description = "A name's initial on a colour picked from the name (six-colour palette), square or round, with an optional agent status or chat presence dot on its corner.",
+	when = "Stand for a person, space, project or agent by its name: comment authors, chat members, workspace switchers, people lists. Use `comment-card` for an authored message (it draws one), `status-dot` for a state alone.",
+	props = {
+		["name"] = "the name the initial and colour come from",
+		["initial"] = "letters to show instead of the name's first letter",
+		["letters"] = "how many initials to take from the name's words: 1 (default) or 2 (\"Alex Kim\" shows AK)",
+		["size"] = "small | normal | large | xlarge (18, 24, 32, 44 px)",
+		["shape"] = "square (rounded, default) | circle",
+		["color"] = "a colour instead of the one picked from the name",
+		["status"] = "agent state (working | blocked | done | idle | unknown) or chat presence (online | away | dnd | offline): a status dot on the corner",
+		["src"] = "an image file (relative to the mod's folder, `~/...` or absolute; not a URL: a provider downloads it to ~/.cache/moonframe/images) shown instead of the initial; a missing file leaves the coloured tile",
+		["tooltip"] = "text under the pointer (default the name)",
+	},
+	styles = {
+		[".avatar"] = { radius = 6, color = "#ffffff", weight = "bold" },
+		[".avatar-circle"] = { radius = 999 },
+		[".avatar-image"] = { radius = 6 },
+		[".avatar-image-circle"] = { radius = 999 },
+		[".avatar-status"] = { radius = 999, border = "all", border_color = "background" },
+		[".avatar-status-working"] = { background = "warning" },
+		[".avatar-status-blocked"] = { background = "danger" },
+		[".avatar-status-done"] = { background = "success" },
+		[".avatar-status-idle"] = { background = "background", border_color = "success" },
+		[".avatar-status-unknown"] = { background = "muted-foreground" },
+		[".avatar-status-online"] = { background = "success" },
+		[".avatar-status-away"] = { background = "warning" },
+		[".avatar-status-dnd"] = { background = "danger" },
+		[".avatar-status-dnd-bar"] = { background = "background", radius = 999 },
+		[".avatar-status-offline"] = { background = "background", border_color = "muted-foreground" },
+	},
+	example = { name = "harbor-docs", size = "xlarge", status = "working" },
+
+	build = function(props: Props)
+		local name = props.name or "?"
+		local spec = SIZES[props.size or "normal"] or SIZES.normal
+		local side = spec.side
+		local color = props.color or PALETTE[hash(name) % #PALETTE + 1]
+		local classes = { "avatar" }
+		if props.shape == "circle" then
+			table.insert(classes, "avatar-circle")
+		end
+		-- The picture, when given, covers the tile; while it is missing the
+		-- tile's colour shows through.
+		local face = if props.src
+			then ui.image {
+				src = props.src,
+				width = side,
+				height = side,
+				fit = "cover",
+				class = if props.shape == "circle" then "avatar-image avatar-image-circle" else "avatar-image",
+			}
+			else ui.text { props.initial or initial(name, props.letters or 1), size = spec.text :: any }
+		-- The status dot floats over the bottom-right corner, ringed in the
+		-- background colour so it reads on any tile.
+		local dot = math.max(7, math.floor(side / 3.2))
+		return ui.row {
+			class = classes,
+			hug = true,
+			shrink = false,
+			width = side,
+			height = side,
+			align = "center",
+			justify = "center",
+			tooltip = props.tooltip or name,
+			style = { background = color },
+			face,
+			props.status and ui.row {
+				class = { "avatar-status", `avatar-status-{props.status}` },
+				width = dot,
+				height = dot,
+				align = "center",
+				justify = "center",
+				float = { right = -2, bottom = -2 },
+				props.status == "dnd" and ui.row {
+					class = "avatar-status-dnd-bar",
+					width = math.max(3, math.floor(dot * 0.5)),
+					height = if dot >= 10 then 2 else 1,
+				},
+			},
+		}
+	end,
+}
+
+end
+FILES["bar-chart"] = function()
+-- Vertical bars, one per bucket, each stacked from its series' values,
+-- with labels under them, an optional scale on the left and a legend.
+-- Series take a tone (accent, success, warning, danger, muted, or one of
+-- the chart's palette `c1`..`c6`) or a hex colour. With `ticks`, the
+-- scale labels each step and dashed gridlines run behind the bars; with
+-- `grow`, the buckets share the width they are given; a `dim` bucket (a
+-- period still running) is drawn faded. A bucket with `msg` sends it when
+-- its column is clicked (to `to`, if given): a day's bar opens that day.
+
+type Series = {
+	name: string,
+	tone: string?,
+	color: string?,
+}
+
+type Bucket = {
+	label: string?,
+	values: { number },
+	tooltip: string?,
+	dim: boolean?,
+	msg: any,
+}
+
+type Props = {
+	buckets: { Bucket },
+	series: { Series }?,
+	height: number?,
+	bar: number?,
+	gap: number?,
+	max: number?,
+	axis: boolean?,
+	legend: boolean?,
+	unit: string?,
+	every: number?,
+	slot: number?,
+	ticks: number?,
+	grid: boolean?,
+	grow: boolean?,
+	to: string?,
+}
+
+local TONES = {
+	accent = true,
+	success = true,
+	warning = true,
+	danger = true,
+	muted = true,
+	c1 = true,
+	c2 = true,
+	c3 = true,
+	c4 = true,
+	c5 = true,
+	c6 = true,
+}
+
+local function format(value: number, unit: string?): string
+	local text = if value >= 1000 then `{math.floor(value / 100 + 0.5) / 10}k` else tostring(math.floor(value + 0.5))
+	return text .. (unit or "")
+end
+
+return component {
+	title = "Bar Chart",
+	category = "Data",
+	icon = "chart-column",
+	description = "Vertical bars per bucket, stacked by series with toned colours, axis labels, an optional scale, and a legend.",
+	when = "Counts over time or per category: tokens per day, runs per hour, alerts per device, stacked by kind. For a tiny live trend in a status bar use `sparkline`; for one fraction use `meter`; for one headline number use `stat-tile`.",
+	props = {
+		["buckets"] = "list of { label, values = { one number per series }, tooltip, dim (drawn faded: a period still running), msg (sent when its column is clicked, such as { day = \"2026-12-01\" }) }",
+		["series"] = "list of { name, tone (accent|success|warning|danger|muted|c1..c6), color (hex) }; bottom of the stack first",
+		["height"] = "plot height in pixels (default 120)",
+		["bar"] = "bar width in pixels (default 18)",
+		["gap"] = "pixels between bucket slots (default 4)",
+		["slot"] = "pixels each bucket takes, bar plus room for its label (default 30)",
+		["max"] = "value at the top (default the largest stack)",
+		["axis"] = "show the top value and 0 on the left",
+		["unit"] = "suffix for the scale, e.g. \"k\" or \"%\"",
+		["legend"] = "false hides the legend",
+		["every"] = "label every Nth bucket (default 1)",
+		["ticks"] = "steps on the scale: labels from 0 to `max` at each step, with dashed gridlines (implies `axis`)",
+		["grid"] = "false hides the gridlines `ticks` draws",
+		["grow"] = "the buckets share the width given instead of taking `slot` pixels each",
+		["to"] = "mod a bucket's `msg` goes to, if not the drawing one",
+	},
+	styles = {
+		[".bar-chart"] = { gap = 8 },
+		[".bar-chart-plot"] = { border = "bottom", border_color = "border" },
+		[".bar-chart-bar"] = { radius = 2 },
+		[".bar-chart-dim"] = { opacity = 0.45 },
+		[".bar-chart-pick"] = { radius = 4 },
+		[".bar-chart-pick:hover"] = { background = "foreground/6" },
+		[".bar-chart-grid"] = { color = "muted-foreground/25" },
+		[".bar-chart-empty"] = { background = "muted-foreground/10", radius = 2 },
+		[".bar-chart-label"] = { size = "small", color = "muted-foreground" },
+		[".bar-chart-scale"] = { size = "small", color = "muted-foreground", font = "mono" },
+		[".bar-chart-legend"] = { gap = 14 },
+		[".bar-chart-key"] = { gap = 6 },
+		[".bar-chart-swatch"] = { radius = 2 },
+		[".bar-chart-accent"] = { background = "accent" },
+		[".bar-chart-success"] = { background = "success" },
+		[".bar-chart-warning"] = { background = "warning" },
+		[".bar-chart-danger"] = { background = "danger" },
+		[".bar-chart-muted"] = { background = "muted-foreground/50" },
+		[".bar-chart-c1"] = { background = "#5b8def" },
+		[".bar-chart-c2"] = { background = "#22a99a" },
+		[".bar-chart-c3"] = { background = "#e3814f" },
+		[".bar-chart-c4"] = { background = "#8b7cf6" },
+		[".bar-chart-c5"] = { background = "#3fae6a" },
+		[".bar-chart-c6"] = { background = "#d9649a" },
+	},
+	usage = [[local bar_chart = use "bar-chart"
+
+bar_chart {
+	axis = true, unit = "k", height = 120,
+	series = { { name = "Input", tone = "c1" }, { name = "Output", tone = "c4" }, { name = "Cache", tone = "muted" } },
+	buckets = {
+		{ label = "Mon", values = { 42, 18, 12 } },
+		{ label = "Tue", values = { 55, 22, 20 } },
+		-- ...
+	},
+}]],
+	example = {
+		height = 120,
+		axis = true,
+		unit = "k",
+		series = {
+			{ name = "Input", tone = "c1" },
+			{ name = "Output", tone = "c4" },
+			{ name = "Cache", tone = "muted" },
+		},
+		buckets = {
+			{ label = "Mon", values = { 42, 18, 12 } },
+			{ label = "Tue", values = { 55, 22, 20 } },
+			{ label = "Wed", values = { 31, 12, 9 } },
+			{ label = "Thu", values = { 68, 30, 26 } },
+			{ label = "Fri", values = { 74, 35, 31 } },
+			{ label = "Sat", values = { 12, 4, 3 } },
+			{ label = "Sun", values = { 8, 2, 2 } },
+		},
+	},
+
+	build = function(props: Props)
+		local series: { Series } = props.series or { { name = "Value", tone = "accent" } }
+		local height = props.height or 120
+		local bar = props.bar or 18
+		local gap = props.gap or 4
+		-- Each bucket takes a slot at least as wide as its label needs.
+		local slot = math.max(bar, props.slot or 30)
+		local every = props.every or 1
+
+		local max = props.max or 0
+		if not props.max then
+			for _, bucket in props.buckets do
+				-- Bars below zero draw as nothing, so they add nothing.
+				local total = 0
+				for _, value in bucket.values do
+					total += math.max(value, 0)
+				end
+				max = math.max(max, total)
+			end
+		end
+		-- Only an all-zero chart needs a scale made up: fractions keep
+		-- their own, so 0.2 to 0.4 fills the height.
+		if max <= 0 then
+			max = 1
+		end
+
+		local ticks = props.ticks
+		local function swatch(index: number, width: number, h: number, dim: boolean?)
+			local item = series[index] or {} :: any
+			local tone = item.tone or "accent"
+			local class = { "bar-chart-bar", if TONES[tone] then `bar-chart-{tone}` else "bar-chart-accent" }
+			if dim then
+				table.insert(class, "bar-chart-dim")
+			end
+			return ui.row {
+				class = class,
+				width = width,
+				height = h,
+				style = if item.color then { background = item.color } else nil,
+			}
+		end
+
+		local columns: { Element } = {}
+		for index, bucket in props.buckets do
+			-- Top of the stack first: the column draws downwards.
+			local pieces = {}
+			local total = 0
+			for s = #bucket.values, 1, -1 do
+				local value = math.max(0, bucket.values[s] or 0)
+				total += value
+				local h = math.floor(value / max * height + 0.5)
+				if h > 0 then
+					table.insert(pieces, swatch(s, bar, h, bucket.dim))
+				end
+			end
+			if #pieces == 0 then
+				pieces[1] = ui.row { class = "bar-chart-empty", width = bar, height = 2 }
+			end
+			local tip = bucket.tooltip
+			if tip == nil then
+				tip = `{bucket.label or ""} {format(total, props.unit)}`
+			end
+			columns[index] = ui.row {
+				class = if bucket.msg ~= nil then "bar-chart-pick" else nil,
+				width = if props.grow then nil else slot,
+				grow = props.grow,
+				height = height,
+				justify = "center",
+				align = "end",
+				tooltip = tip,
+				msg = bucket.msg,
+				to = if bucket.msg ~= nil then props.to else nil,
+				ui.column {
+					width = bar,
+					gap = "none",
+					justify = "end",
+					style = { gap = 1 },
+					table.unpack(pieces),
+				},
+			}
+		end
+
+		local labels = {}
+		local labelled = false
+		for index, bucket in props.buckets do
+			local shown = bucket.label and (index - 1) % every == 0
+			labelled = labelled or shown == true
+			labels[index] = ui.row {
+				width = if props.grow then nil else slot,
+				grow = props.grow,
+				justify = "center",
+				shown and ui.text { bucket.label :: string, class = "bar-chart-label", wrap = false },
+			}
+		end
+
+		-- Gridlines: one-pixel rows spread from the top to the bottom, each
+		-- holding a dashed line, floated behind the bars.
+		local grid = nil
+		local steps: { Element } = {}
+		if ticks and ticks > 0 then
+			local lines: { Element } = {}
+			for step = ticks, 0, -1 do
+				table.insert(steps, ui.row {
+					height = 1,
+					align = "center",
+					justify = "end",
+					ui.text { format(max * step / ticks, props.unit), class = "bar-chart-scale", wrap = false },
+				})
+				table.insert(lines, ui.column {
+					height = 1,
+					justify = "center",
+					ui.line { points = { 0, 0 }, dashed = true, stroke = 1, height = 1, class = "bar-chart-grid" },
+				})
+			end
+			if props.grid ~= false then
+				grid = ui.column { float = "fill", justify = "between", gap = "none", table.unpack(lines) }
+			end
+		end
+
+		local plot = ui.row {
+			class = "bar-chart-plot",
+			align = "end",
+			height = height,
+			style = { gap = gap },
+			grid,
+			table.unpack(columns),
+		}
+		local scale = if #steps > 0
+			then ui.column {
+				height = height,
+				justify = "between",
+				shrink = false,
+				style = { padding = { 0, 2, 0, 0 } },
+				table.unpack(steps),
+			}
+			elseif props.axis
+			then ui.column {
+				height = height,
+				justify = "between",
+				align = "end",
+				ui.text { format(max, props.unit), class = "bar-chart-scale" },
+				ui.text { "0", class = "bar-chart-scale" },
+			}
+			else nil
+
+		local keys = {}
+		if props.legend ~= false and #series > 1 then
+			for index, item in series do
+				keys[index] = ui.row {
+					class = "bar-chart-key",
+					align = "center",
+					swatch(index, 8, 8),
+					ui.text { item.name, class = "bar-chart-label" },
+				}
+			end
+		end
+
+		return ui.row {
+			grow = props.grow,
+			ui.column {
+				class = "bar-chart",
+				grow = props.grow,
+				ui.row {
+					gap = if #steps > 0 then "normal" else "small",
+					scale,
+					ui.column {
+						gap = "small",
+						grow = props.grow,
+						plot,
+						labelled and ui.row { style = { gap = gap }, table.unpack(labels) },
+					},
+				},
+				#keys > 0 and ui.row { class = "bar-chart-legend", wrap = true, table.unpack(keys) },
+			},
+		}
+	end,
+}
+
+end
+FILES["board-card"] = function()
+-- A card on a board: a title with a small badge (a percentage, a status),
+-- a muted line under it, then a figure, a date and the owner's initials at
+-- the bottom. A tone outlines it (at risk). Clicks and right-clicks send
+-- messages, for opening it or a menu of moves; with `carry` it can be
+-- dragged to another column or place.
+
+local avatar = use "avatar"
+
+type Props = {
+	title: string,
+	subtitle: string?,
+	badge: string?,
+	badge_tone: string?,
+	amount: string?,
+	date: string?,
+	owner: string?,
+	owner_color: string?,
+	tone: string?,
+	msg: any,
+	context: any,
+	to: string?,
+	selected: boolean?,
+	labels: { any }?,
+	key: string?,
+	carry: any,
+	accept: any,
+}
+
+local TONES: { [string]: string } = { danger = "danger", warning = "warning", success = "success", accent = "accent" }
+
+return component {
+	title = "Board Card",
+	category = "Lists",
+	icon = "square",
+	description = "A kanban card: title with a badge, a muted line, then an amount, a date and the owner's initials; a tone outlines it.",
+	when = "Items in a `kanban-column`: deals, tickets, tasks, candidates. For a row in a list use `task-row` or `list`; for a pull request use `pr-row`.",
+	props = {
+		["title"] = "what it is (a company, a ticket's title)",
+		["subtitle"] = "a muted line under it",
+		["badge"] = "a small label on the right (\"30%\", \"Won\", \"At risk\")",
+		["badge_tone"] = "the badge's tone: success, danger, warning or muted (default)",
+		["amount"] = "the figure at the bottom left",
+		["date"] = "a date beside it",
+		["owner"] = "the owner's initials, in a round avatar",
+		["owner_color"] = "the avatar's colour",
+		["tone"] = "outline it: danger (at risk), warning, success",
+		["msg"] = "message a click sends",
+		["context"] = "message a right-click sends (a menu of moves)",
+		["to"] = "mod to send them to, if not the drawing one",
+		["selected"] = "highlight it",
+		["labels"] = "small coloured labels over the title: { label, color? }",
+		["key"] = "a short mono id at the bottom left (\"WEB-112\"), before the amount",
+		["carry"] = "data the card carries when dragged to a column or card with `accept`",
+		["accept"] = "message sent as a carried card moves over this one and is dropped on it, with `phase`, `carry` and `y` (above or below its middle) added",
+	},
+	styles = {
+		[".board-card"] = { background = "background", radius = 10, padding = { 10, 12 }, gap = 4, border = true, border_color = "border", shadow = "0 1px 2px #0000000a" },
+		[".board-card:hover"] = { border_color = "muted-foreground/40" },
+		[".board-card:selected"] = { border_color = "accent" },
+		[".board-card-title"] = { weight = "medium" },
+		[".board-card-sub"] = { size = "small", color = "muted-foreground" },
+		[".board-card-badge"] = { size = "small", radius = 6, padding = { 0, 6 }, background = "secondary", color = "muted-foreground" },
+		[".board-card-amount"] = { weight = "bold" },
+		[".board-card-date"] = { size = "small", color = "muted-foreground" },
+		[".board-card-foot"] = { gap = 8, padding = { 6, 0, 0, 0 } },
+		[".board-card-labels"] = { gap = 4, padding = { 0, 0, 2, 0 } },
+		[".board-card-label"] = { size = "small", radius = 5, padding = { 0, 6 }, weight = "medium" },
+		[".board-card-key"] = { size = "small", color = "muted-foreground", font = "mono" },
+	},
+	example = {
+		title = "Lumen Retail",
+		subtitle = "Platform renewal",
+		badge = "At risk",
+		badge_tone = "danger",
+		amount = "$98,000",
+		date = "Nov 13",
+		owner = "TO",
+		tone = "danger",
+	},
+
+	build = function(props: Props)
+		local badge_tone = props.badge_tone and TONES[props.badge_tone]
+		local outline = props.tone and TONES[props.tone]
+		local labels: { Element } = {}
+		local tags: { any } = props.labels or {}
+		for _, tag in tags do
+			local color = tag.color or "muted-foreground"
+			table.insert(labels, ui.text {
+				tag.label,
+				class = "board-card-label",
+				style = { background = `{color}/14`, color = color },
+			})
+		end
+		return ui.column {
+			class = "board-card",
+			selected = props.selected,
+			msg = props.msg,
+			context = props.context,
+			carry = props.carry,
+			accept = props.accept,
+			to = props.to,
+			style = if outline then { border_color = `{outline}/50`, background = `{outline}/4` } else nil,
+			#labels > 0 and ui.row { class = "board-card-labels", wrap = true, table.unpack(labels) },
+			ui.row {
+				align = "center",
+				gap = "small",
+				ui.text { props.title, class = "board-card-title", truncate = true },
+				ui.spacer(),
+				props.badge and ui.text {
+					props.badge,
+					class = "board-card-badge",
+					style = if badge_tone then { background = `{badge_tone}/12`, color = badge_tone } else nil,
+				},
+			},
+			props.subtitle and ui.text { props.subtitle, class = "board-card-sub", truncate = true },
+			ui.row {
+				class = "board-card-foot",
+				align = "center",
+				props.key and ui.text { props.key, class = "board-card-key" },
+				props.amount and ui.text { props.amount, class = "board-card-amount" },
+				ui.spacer(),
+				props.date and ui.text { props.date, class = "board-card-date" },
+				props.owner and avatar { name = props.owner, initial = props.owner, color = props.owner_color, shape = "circle" },
+			},
+		}
+	end,
+}
+
+end
+FILES["button-group"] = function()
+-- Buttons joined into one bordered group, with thin lines between them:
+-- "Uncommitted | Branch", "Unified | Split". Any of them may be marked
+-- selected, so it works for actions and for a choice.
+
+type Button = {
+	id: string?,
+	label: string?,
+	icon: string?,
+	tooltip: string?,
+	selected: boolean?,
+	disabled: boolean?,
+	msg: any,
+}
+
+type Props = {
+	buttons: { Button },
+	selected: string?,
+	event: string?,
+	small: boolean?,
+	to: string?,
+}
+
+-- The preview's buttons, typed loosely: they mix kinds of entries.
+local EXAMPLE: { any } = {
+	{ id = "unified", label = "Unified", icon = "rows-2" },
+	{ id = "split", label = "Split", icon = "columns-2" },
+	{ id = "refresh", icon = "refresh-cw", tooltip = "Refresh", msg = "refresh" },
+}
+
+return component {
+	title = "Button Group",
+	category = "Controls",
+	icon = "columns-2",
+	description = "Buttons joined into one bordered group with dividers, text or icons, optionally one selected; sends { select = id }.",
+	when = "Related actions or view modes side by side in a header: Unified | Split, Uncommitted | Branch, zoom − | +. For a settings choice in a track use `segmented`; for separate quiet buttons use `toolbar`; for back/forward use `nav-buttons`.",
+	props = {
+		["buttons"] = "list of { id, label?, icon?, tooltip?, selected?, disabled?, msg? (sent instead of the default) }",
+		["selected"] = "id of the selected button (or mark buttons `selected`)",
+		["event"] = "key of the message a click sends, default \"select\": { select = id }",
+		["small"] = "smaller buttons",
+		["to"] = "mod to send messages to, if not the drawing one",
+	},
+	styles = {
+		[".button-group"] = {
+			gap = 0,
+			radius = 8,
+			border = "all",
+			border_color = "border",
+			background = "background",
+			padding = 1,
+		},
+		[".button-group-button"] = { padding = { 4, 10 }, gap = 6, radius = 6, color = "muted-foreground" },
+		[".button-group-button:hover"] = { background = "list-hover", color = "foreground" },
+		[".button-group-button:selected"] = { background = "secondary", color = "foreground" },
+		[".button-group-small"] = { padding = { 2, 7 }, size = "small", radius = 5 },
+		[".button-group-disabled"] = { opacity = 0.4 },
+		[".button-group-separator"] = { background = "border", margin = { 0, 1 } },
+	},
+	example = {
+		selected = "unified",
+		buttons = EXAMPLE,
+	},
+
+	build = function(props: Props)
+		local event = props.event or "select"
+		local cells = {}
+		for index, button in props.buttons do
+			local id = button.id or button.label
+			if index > 1 then
+				cells[#cells + 1] = ui.row { class = "button-group-separator", width = 1, height = if props.small then 14 else 18 }
+			end
+			local class = { "button-group-button" }
+			if props.small then
+				table.insert(class, "button-group-small")
+			end
+			if button.disabled then
+				table.insert(class, "button-group-disabled")
+			end
+			cells[#cells + 1] = ui.row {
+				class = class,
+				align = "center",
+				justify = "center",
+				selected = button.selected == true or (id ~= nil and id == props.selected),
+				tooltip = button.tooltip,
+				msg = if button.disabled then nil else (button.msg or { [event] = id }),
+				to = props.to,
+				button.icon and ui.icon { name = button.icon :: any },
+				button.label and ui.text { button.label },
+			}
+		end
+		-- Wrapped so a stretching parent does not widen the group.
+		return ui.row { gap = "none", ui.row { class = "button-group", align = "center", table.unpack(cells) } }
+	end,
+}
+
+end
+FILES["change-tree"] = function()
+-- Changed files as a tree of their folders, as a review shows them: a
+-- folder holding a single folder joins it ("cmd/ryui"), and each file has
+-- its status letter at the right. It draws a list of changed files
+-- ("<status>\t<added>\t<deleted>\t<path>"); folders start open, and the mod
+-- keeps the ones folded.
+
+local file_icon = use "file-icon"
+
+type Props = {
+	files: { string }?,
+	selected: string?,
+	folded: { [string]: boolean? }?,
+	fold: string?,
+	pick: string?,
+	to: string?,
+	indent: number?,
+	counts: boolean?,
+	mark: string?,
+	plain: boolean?,
+}
+
+type Folder = { name: string, path: string, folders: { [string]: Folder }, files: { any } }
+
+-- Each status letter's class, which the stylesheet colours.
+local KINDS = { M = "modified", A = "added", D = "deleted", R = "renamed", ["?"] = "added", U = "conflict" }
+
+local function folder(name: string, path: string): Folder
+	return { name = name, path = path, folders = {}, files = {} }
+end
+
+-- The changed files, nested by folder.
+local function nest(lines: { string }): Folder
+	local root = folder("", "")
+	for _, line in lines do
+		local status, added, deleted, path = string.match(line, "^(%S)\t(%d+)\t(%d+)\t(.+)$")
+		if path then
+			local at = root
+			-- A new folder git lists whole (`docs/new/`) is one entry,
+			-- named with its slash.
+			local whole = string.sub(path, -1) == "/"
+			local parts = string.split(if whole then string.sub(path, 1, -2) else path, "/")
+			for index = 1, #parts - 1 do
+				local part = parts[index]
+				local below = at.folders[part]
+				if not below then
+					below = folder(part, if at.path == "" then part else `{at.path}/{part}`)
+					at.folders[part] = below
+				end
+				at = below
+			end
+			table.insert(at.files, {
+				name = if whole then parts[#parts] .. "/" else parts[#parts],
+				path = path,
+				status = status,
+				added = tonumber(added),
+				deleted = tonumber(deleted),
+			})
+		end
+	end
+	return root
+end
+
+local function sorted_folders(at: Folder): { Folder }
+	local list = {}
+	for _, below in at.folders do
+		table.insert(list, below)
+	end
+	table.sort(list, function(a, b)
+		return string.lower(a.name) < string.lower(b.name)
+	end)
+	return list
+end
+
+return component {
+	title = "Change Tree",
+	category = "Git",
+	icon = "git-compare",
+	description = "Changed files nested in their folders, single-child folders joined, with A, M or D at the right.",
+	when = "The changed files of a repository or a review, as the right pane's Changes shows `app.git.files`. For every file in a folder use `tree`; for a file's lines use `diff-view`.",
+	props = {
+		["files"] = "lines of \"<status>\\t<added>\\t<deleted>\\t<path>\" (`app.projects.current.files`, or made from `app.git.files`)",
+		["selected"] = "the chosen file's path",
+		["folded"] = "folders folded shut: { [path] = true }",
+		["fold"] = "key of the message a folder sends, default \"fold\": { fold = path }",
+		["pick"] = "key of the message a file sends, default \"pick\": { pick = path }",
+		["to"] = "the mod to send them to, if not the drawing one",
+		["indent"] = "pixels per level (default 14)",
+		["counts"] = "show each file's +added −deleted at the right",
+		["mark"] = "where the status letter goes: \"end\" (default, at the right) or \"start\" (before the icon)",
+		["plain"] = "outline folder and file icons instead of coloured ones by type",
+	},
+	styles = {
+		[".change-tree-row"] = { padding = { 3, 8 }, radius = 8, gap = 6 },
+		[".change-tree-row:hover"] = { background = "list-hover" },
+		[".change-tree-row:selected"] = { background = "card", shadow = "0 1px 2px #0000000f" },
+		[".change-tree-chevron"] = { color = "muted-foreground" },
+		[".change-tree-mark"] = { size = "small", weight = "bold", font = "mono", color = "muted-foreground" },
+		[".change-tree-mark-modified"] = { color = "warning" },
+		[".change-tree-mark-added"] = { color = "success" },
+		[".change-tree-mark-deleted"] = { color = "danger" },
+		[".change-tree-mark-renamed"] = { color = "accent" },
+		[".change-tree-mark-conflict"] = { color = "danger" },
+		[".change-tree-icon"] = { color = "muted-foreground" },
+		[".change-tree-added"] = { size = "small", weight = "medium", font = "mono", color = "success" },
+		[".change-tree-deleted"] = { size = "small", weight = "medium", font = "mono", color = "danger" },
+	},
+	example = {
+		files = {
+			"A\t40\t0\tappleauth/appleauth.go",
+			"M\t12\t3\tcmd/ryui/android.go",
+			"M\t2\t1\tcmd/ryui/config.go",
+			"M\t5\t0\tplatform/android/app/build.gradle.kts",
+		},
+		selected = "cmd/ryui/config.go",
+	},
+
+	build = function(props: Props)
+		local folded = props.folded or {}
+		local fold = props.fold or "fold"
+		local pick = props.pick or "pick"
+		local indent = props.indent or 14
+		local rows: { Element } = {}
+
+		local function add(at: Folder, depth: number)
+			for _, below in sorted_folders(at) do
+				-- A folder holding only one folder joins it.
+				local label = below.name
+				while #below.files == 0 do
+					local only = sorted_folders(below)
+					if #only ~= 1 then
+						break
+					end
+					below = only[1]
+					label = `{label}/{below.name}`
+				end
+				local open = not folded[below.path]
+				table.insert(rows, ui.row {
+					class = "change-tree-row",
+					align = "center",
+					msg = { [fold] = below.path },
+					to = props.to,
+					ui.row { width = indent * depth },
+					ui.icon {
+						name = if open then "chevron-down" else "chevron-right",
+						class = "change-tree-chevron",
+						size = "small",
+					},
+					if props.plain
+						then ui.icon { name = "folder", class = "change-tree-icon", size = "small" }
+						else file_icon { name = label, dir = true, open = open },
+					ui.text { label, truncate = true },
+				})
+				if open then
+					add(below, depth + 1)
+				end
+			end
+			table.sort(at.files, function(a, b)
+				return string.lower(a.name) < string.lower(b.name)
+			end)
+			for _, file in at.files do
+				local mark = ui.text {
+					file.status,
+					class = { "change-tree-mark", `change-tree-mark-{KINDS[file.status] or "other"}` },
+				}
+				local start = props.mark == "start"
+				table.insert(rows, ui.row {
+					class = "change-tree-row",
+					align = "center",
+					selected = file.path == props.selected,
+					msg = { [pick] = file.path },
+					to = props.to,
+					tooltip = if props.counts then nil else `+{file.added} −{file.deleted}`,
+					ui.row { width = indent * depth + 14 },
+					start and mark,
+					if props.plain
+						then ui.icon { name = "file-text", class = "change-tree-icon", size = "small" }
+						else file_icon { name = file.name },
+					ui.text { file.name, truncate = true },
+					ui.spacer(),
+					props.counts and ui.text { `+{file.added}`, class = "change-tree-added" },
+					props.counts and ui.text { `−{file.deleted}`, class = "change-tree-deleted" },
+					not start and mark,
+				})
+			end
+		end
+
+		add(nest(props.files or {}), 0)
+		return ui.column { class = "change-tree", gap = "none", shrink = false, table.unpack(rows) }
+	end,
+}
+
+end
+FILES["checkbox"] = function()
+-- A checkbox: a small rounded box, filled with a check when checked (or a
+-- dash when indeterminate), with a label. The row is clickable.
+
+type Props = {
+	checked: boolean?,
+	indeterminate: boolean?,
+	label: string?,
+	description: string?,
+	msg: any,
+	disabled: boolean?,
+	to: string?,
+}
+
+return component {
+	title = "Checkbox",
+	category = "Forms",
+	icon = "square-check",
+	description = "A box with a check mark (or a dash when indeterminate) and a label; a click sends `msg`.",
+	when = "An option that is on or off among others in a form or list, or a \"select all\" (indeterminate when some are). For a setting that applies at once use `switch`; for one of many use `radio-group`; for filter toggles use `chips`.",
+	props = {
+		["checked"] = "true when checked",
+		["indeterminate"] = "shows a dash: some but not all of a group are checked",
+		["label"] = "text beside the box",
+		["description"] = "muted line under the label",
+		["msg"] = "message a click sends (the mod flips its state)",
+		["disabled"] = "greys it out and ignores clicks",
+		["to"] = "mod to send `msg` to, if not the drawing one",
+	},
+	styles = {
+		[".checkbox"] = { gap = 8, padding = { 2, 0 } },
+		[".checkbox-disabled"] = { opacity = 0.5 },
+		[".checkbox-box"] = {
+			radius = 4,
+			border = "all",
+			border_color = "muted-foreground/50",
+			background = "background",
+			color = "accent-foreground",
+			size = "small",
+		},
+		[".checkbox:hover"] = { color = "foreground" },
+		[".checkbox-box:selected"] = { background = "accent", border_color = "accent" },
+		[".checkbox-box-top"] = { margin = { top = 3 } },
+		[".checkbox-description"] = { color = "muted-foreground", size = "small" },
+	},
+	example = {
+		checked = true,
+		label = "Restore tabs on launch",
+		description = "Reopen the terminals and pages from last time.",
+		msg = "toggle-restore",
+	},
+	usage = [[local checkbox = use "checkbox"
+
+checkbox { label = "Restore tabs on launch", checked = state.restore, msg = "toggle-restore" }
+checkbox { label = "All files", indeterminate = true, msg = "toggle-all" }]],
+
+	build = function(props: Props)
+		local marked = props.checked == true or props.indeterminate == true
+		local box = ui.row {
+			class = if props.description then { "checkbox-box", "checkbox-box-top" } else "checkbox-box",
+			width = 16,
+			height = 16,
+			align = "center",
+			justify = "center",
+			selected = marked,
+			marked and ui.icon { name = if props.indeterminate then "minus" else "check" },
+		}
+		local class = { "checkbox" }
+		if props.disabled then
+			table.insert(class, "checkbox-disabled")
+		end
+		return ui.row {
+			class = class,
+			align = if props.description then "start" else "center",
+			msg = if props.disabled then nil else props.msg,
+			to = props.to,
+			box,
+			(props.label or props.description) and ui.column {
+				gap = "none",
+				props.label and ui.text { props.label },
+				props.description and ui.text { props.description, class = "checkbox-description" },
+			},
+		}
+	end,
+}
+
+end
+FILES["checks"] = function()
+-- A CI or status box: a summary header ("3 of 4 passed") over one row per
+-- check, each with an icon by state (passed check, failed cross, pending
+-- spinner, skipped dash), its name and a detail such as the duration.
+-- A row with `msg`, or the `event` prop, makes rows clickable.
+
+type Check = {
+	id: any,
+	name: string,
+	state: string?,
+	detail: string?,
+	msg: any,
+}
+
+type Props = {
+	checks: { Check },
+	title: string?,
+	event: string?,
+	to: string?,
+	collapsed: boolean?,
+	toggle: any,
+}
+
+local ICONS = {
+	passed = "circle-check",
+	failed = "circle-x",
+	pending = "loader-circle",
+	skipped = "circle-dashed",
+	cancelled = "ban",
+}
+
+return component {
+	title = "Checks",
+	category = "Git",
+	icon = "list-checks",
+	description = "A CI/status box: \"3 of 4 passed\" header with an overall icon, then one row per check with a state icon (spinning when pending), name and detail.",
+	when = "CI runs or readiness factors for a pull request or branch: a PR detail pane, a merge dialog. For a single summary dot use `pr-badge` or `pr-row` with `checks`; for an agent's state use `status-dot`.",
+	props = {
+		["checks"] = "list of { id, name, state = passed|failed|pending|skipped|cancelled, detail, msg }",
+		["title"] = "header text instead of the summary (\"3 of 4 passed\" stays beside it)",
+		["event"] = "row click message key: sends { [event] = id or name } (rows are not clickable without it or a row `msg`)",
+		["to"] = "the mod to send it to",
+		["collapsed"] = "show only the header",
+		["toggle"] = "message the header sends on a click (to collapse or expand)",
+	},
+	styles = {
+		[".checks"] = { gap = 0, border = "all", border_color = "border", radius = 8 },
+		[".checks-header"] = { gap = 8, padding = { 8, 12 } },
+		[".checks-header:hover"] = { background = "list-hover" },
+		[".checks-title"] = { weight = "semibold", size = "small" },
+		[".checks-summary"] = { size = "small", color = "muted-foreground" },
+		[".checks-row"] = { gap = 8, padding = { 6, 12 }, border = "top", border_color = "border/70" },
+		[".checks-row:hover"] = { background = "list-hover" },
+		[".checks-name"] = { size = "small" },
+		[".checks-detail"] = { size = "small", color = "muted-foreground" },
+		[".checks-icon"] = { size = "small", color = "muted-foreground" },
+		[".checks-passed"] = { color = "success" },
+		[".checks-failed"] = { color = "danger" },
+		[".checks-pending"] = { color = "warning" },
+	},
+	example = {
+		checks = {
+			{ name = "ci / test (ubuntu)", state = "passed", detail = "4m 12s" },
+			{ name = "ci / test (macos)", state = "passed", detail = "6m 40s" },
+			{ name = "ci / clippy", state = "failed", detail = "1 warning denied" },
+			{ name = "ci / build release", state = "pending", detail = "running 2m" },
+			{ name = "Review", state = "passed", detail = "Approved by alice" },
+		},
+	},
+
+	build = function(props: Props)
+		local counts: { [string]: number } = { passed = 0, failed = 0, pending = 0 }
+		local counted = 0
+		for _, check in props.checks do
+			local state = check.state or "pending"
+			if counts[state] ~= nil then
+				counts[state] += 1
+			end
+			if state ~= "skipped" and state ~= "cancelled" then
+				counted += 1
+			end
+		end
+		local overall = if counts.failed > 0 then "failed" elseif counts.pending > 0 then "pending" else "passed"
+		local summary = `{counts.passed} of {counted} passed`
+		if counts.failed > 0 then
+			summary ..= ` · {counts.failed} failed`
+		elseif counts.pending > 0 then
+			summary ..= ` · {counts.pending} running`
+		end
+
+		local function icon(state: string)
+			return ui.icon {
+				name = (ICONS[state] or "circle-dashed") :: any,
+				spin = state == "pending",
+				class = { "checks-icon", `checks-{state}` },
+			}
+		end
+
+		local rows: { Element } = {}
+		if not props.collapsed then
+			for index, check in props.checks do
+				local state = check.state or "pending"
+				local id = if check.id == nil then check.name else check.id
+				rows[index] = ui.row {
+					class = "checks-row",
+					shrink = false,
+					align = "center",
+					msg = check.msg or (if props.event then { [props.event] = id } else nil),
+					to = props.to,
+					icon(state),
+					ui.text { check.name, class = "checks-name", truncate = true },
+					ui.spacer(),
+					check.detail and ui.text { check.detail, class = "checks-detail" },
+				}
+			end
+		end
+
+		return ui.column {
+			class = "checks",
+			ui.row {
+				class = "checks-header",
+				shrink = false,
+				align = "center",
+				msg = props.toggle,
+				to = props.to,
+				icon(overall),
+				ui.text { props.title or summary, class = "checks-title" },
+				props.title and ui.text { summary, class = "checks-summary" },
+				ui.spacer(),
+				props.toggle ~= nil and ui.icon {
+					name = if props.collapsed then "chevron-down" else "chevron-up",
+					class = "checks-icon",
+				},
+			},
+			table.unpack(rows),
+		}
+	end,
+}
+
+end
+FILES["diff-counts"] = function()
+-- Lines added and removed, "+38 −16", in the success and danger colours
+-- and the mono font, with an optional count of files.
+
+type Props = {
+	added: number?,
+	removed: number?,
+	files: number?,
+	size: string?,
+	zero: boolean?,
+}
+
+return component {
+	title = "Diff Counts",
+	category = "Git",
+	icon = "git-compare",
+	description = "Lines added and removed as \"+38 −16\" in green and red mono, with an optional files count.",
+	when = "The size of a change beside a file, commit, branch or PR: file lists, rows, title bars. For commits ahead and behind use `ahead-behind`; for a whole diff use `diff-view`.",
+	props = {
+		["added"] = "lines added",
+		["removed"] = "lines removed",
+		["files"] = "files changed: shows \"3 files\" first",
+		["size"] = "small (default) | normal",
+		["zero"] = "show +0 and −0 instead of hiding a zero side",
+	},
+	styles = {
+		[".diff-counts"] = { gap = 6 },
+		[".diff-counts-added"] = { color = "success", font = "mono" },
+		[".diff-counts-removed"] = { color = "danger", font = "mono" },
+		[".diff-counts-files"] = { color = "muted-foreground" },
+	},
+	example = { added = 38, removed = 16, files = 3, size = "normal" },
+
+	build = function(props: Props)
+		local added = props.added or 0
+		local removed = props.removed or 0
+		local size = (props.size or "small") :: any
+		local files = props.files
+		return ui.row {
+			class = "diff-counts",
+			shrink = false,
+			align = "center",
+			files and ui.text {
+				if files == 1 then "1 file" else `{files} files`,
+				class = "diff-counts-files",
+				size = size,
+			},
+			(added > 0 or props.zero) and ui.text { `+{added}`, class = "diff-counts-added", size = size },
+			(removed > 0 or props.zero) and ui.text { `−{removed}`, class = "diff-counts-removed", size = size },
+		}
+	end,
+}
+
+end
+FILES["diff-view"] = function()
+-- One file's diff: a header (collapse chevron, status letter, path, +/−
+-- counts) over its hunks, each an @@ row then its lines with old and new
+-- line numbers, +/− and green or red washes, in the mono font. `split`
+-- shows the old and new sides next to each other. The body scrolls.
+
+type Line = {
+	kind: string,
+	old: number?,
+	new: number?,
+	text: string,
+}
+
+type Hunk = {
+	header: string?,
+	lines: { Line },
+}
+
+type Props = {
+	path: string?,
+	status: string?,
+	hunks: { Hunk },
+	split: boolean?,
+	collapsed: boolean?,
+	height: number?,
+	grow: boolean?,
+	header: boolean?,
+	event: string?,
+	to: string?,
+	actions: { any }?,
+	switch: string?,
+}
+
+local diff_counts = use "diff-counts"
+local button_group = use "button-group"
+
+-- Each status letter's class, as git marks them.
+local STATUS = { A = "added", M = "modified", D = "deleted", R = "renamed", U = "conflict", ["?"] = "untracked" }
+
+local SIGNS = { add = "+", del = "−", ctx = " " }
+
+local EXAMPLE_HUNKS: { Hunk } = {
+	{
+		header = "@@ -1,8 +1,14 @@",
+		lines = {
+			{ kind = "add", new = 1, text = "use std::collections::HashMap;" },
+			{ kind = "add", new = 2, text = "use crate::currency::Currency;" },
+			{ kind = "add", new = 3, text = "" },
+			{ kind = "ctx", old = 1, new = 4, text = "#[derive(Default)]" },
+			{ kind = "ctx", old = 2, new = 5, text = "pub struct Book {" },
+			{ kind = "del", old = 3, text = "    entries: Vec<(String, i64)>," },
+			{ kind = "add", new = 6, text = "    entries: Vec<Posting>," },
+			{ kind = "ctx", old = 4, new = 7, text = "}" },
+		},
+	},
+	{
+		header = "@@ -11,4 +17,9 @@ impl Book {",
+		lines = {
+			{ kind = "del", old = 11, text = "    pub fn balance(&self) -> i64 {" },
+			{ kind = "del", old = 12, text = "        self.entries.iter().map(|(_, c)| c).sum()" },
+			{ kind = "add", new = 17, text = "    pub fn balances(&self) -> HashMap<Currency, i64> {" },
+			{ kind = "add", new = 18, text = "        let mut totals = HashMap::new();" },
+			{ kind = "add", new = 19, text = "        for posting in &self.entries {" },
+			{ kind = "add", new = 20, text = "            *totals.entry(posting.currency).or_default() += posting.cents;" },
+			{ kind = "add", new = 21, text = "        }" },
+			{ kind = "add", new = 22, text = "        totals" },
+			{ kind = "ctx", old = 13, new = 23, text = "    }" },
+		},
+	},
+}
+
+return component {
+	title = "Diff View",
+	category = "Git",
+	icon = "git-compare",
+	description = "One file's diff: header with status, path and +/− counts, @@ hunk rows, two line-number gutters, green and red washes; unified or split, collapsible, scrolling.",
+	when = "Show a file's changes for review: a review pane, a checkpoint, a commit. Stack one per file in a scrolling column. For only the size of a change use `diff-counts`; for a file without changes use `code-view`.",
+	props = {
+		["path"] = "file path shown in the header",
+		["status"] = "git status letter: A, M, D, R, U or ?",
+		["hunks"] = "list of { header = \"@@ -1,15 +1,34 @@\", lines = { { kind = add|del|ctx, old, new, text } } }",
+		["split"] = "old and new side by side instead of unified",
+		["collapsed"] = "show only the header",
+		["header"] = "false hides the file header",
+		["height"] = "pixels: the body scrolls within it",
+		["grow"] = "fill the parent and scroll the body",
+		["event"] = "header click message key instead of \"toggle\": sends { [event] = path }",
+		["to"] = "the mod to send it to",
+		["actions"] = "elements at the header's right (buttons)",
+		["switch"] = "message key for a unified/split toggle in the header: sends { [switch] = \"unified\" | \"split\" }",
+	},
+	styles = {
+		[".diff-view"] = { gap = 0, border = "all", border_color = "border", radius = 8 },
+		[".diff-view-header"] = {
+			gap = 8,
+			padding = { 6, 10 },
+			background = "muted-foreground/8",
+			border = "bottom",
+			border_color = "border",
+		},
+		[".diff-view-header:hover"] = { background = "muted-foreground/12" },
+		[".diff-view-chevron"] = { size = "small", color = "muted-foreground" },
+		[".diff-view-path"] = { font = "mono", weight = "bold", size = "small" },
+		[".diff-view-status"] = { font = "mono", weight = "bold", size = "small", color = "muted-foreground" },
+		[".diff-view-status-added"] = { color = "success" },
+		[".diff-view-status-modified"] = { color = "warning" },
+		[".diff-view-status-deleted"] = { color = "danger" },
+		[".diff-view-status-renamed"] = { color = "accent" },
+		[".diff-view-status-conflict"] = { color = "danger" },
+		[".diff-view-status-untracked"] = { color = "success" },
+		[".diff-view-body"] = { gap = 0 },
+		[".diff-view-hunk"] = { background = "accent/8", padding = { 2, 0 } },
+		[".diff-view-hunk-text"] = { font = "mono", size = "small", color = "muted-foreground" },
+		[".diff-view-line"] = { gap = 0 },
+		[".diff-view-add"] = { background = "success/14" },
+		[".diff-view-del"] = { background = "danger/14" },
+		[".diff-view-blank"] = { background = "muted-foreground/6" },
+		[".diff-view-gutter"] = { padding = { 0, 6 } },
+		[".diff-view-number"] = { font = "mono", size = "small", color = "muted-foreground/70" },
+		[".diff-view-sign"] = { font = "mono", size = "small", color = "muted-foreground" },
+		[".diff-view-sign-add"] = { color = "success" },
+		[".diff-view-sign-del"] = { color = "danger" },
+		[".diff-view-text"] = { font = "mono", size = "small" },
+		[".diff-view-split"] = { border = "left", border_color = "border" },
+	},
+	usage = [[local diff_view = use "diff-view"
+
+	diff_view {
+		path = "src/ledger.rs", status = "M", split = state.split,
+		collapsed = state.collapsed["src/ledger.rs"], grow = true,
+		hunks = {
+			{ header = "@@ -1,8 +1,14 @@", lines = {
+				{ kind = "add", new = 1, text = "use std::collections::HashMap;" },
+				{ kind = "ctx", old = 1, new = 2, text = "#[derive(Default)]" },
+				{ kind = "del", old = 2, text = "    entries: Vec<(String, i64)>," },
+				{ kind = "add", new = 3, text = "    entries: Vec<Posting>," },
+			} },
+		},
+	} -- the header sends { toggle = path }]],
+	example = {
+		path = "src/ledger.rs",
+		status = "M",
+		height = 330,
+		hunks = EXAMPLE_HUNKS,
+		switch = "layout",
+	},
+
+	build = function(props: Props)
+		local added, removed = 0, 0
+		for _, hunk in props.hunks do
+			for _, line in hunk.lines do
+				if line.kind == "add" then
+					added += 1
+				elseif line.kind == "del" then
+					removed += 1
+				end
+			end
+		end
+
+		local function number(value: number?)
+			return ui.row {
+				class = "diff-view-gutter",
+				width = 44,
+				justify = "end",
+				ui.text { if value then tostring(value) else "", class = "diff-view-number" },
+			}
+		end
+
+		local function sign(kind: string)
+			return ui.row {
+				width = 14,
+				ui.text { SIGNS[kind] or " ", class = { "diff-view-sign", `diff-view-sign-{kind}` } },
+			}
+		end
+
+		local function code(text: string)
+			-- A space keeps an empty line its height.
+			return ui.text { if text == "" then " " else text, class = "diff-view-text", wrap = false }
+		end
+
+		-- Unified: both numbers, the sign, the text.
+		local function unified(line: Line)
+			return ui.row {
+				class = { "diff-view-line", `diff-view-{line.kind}` },
+				shrink = false,
+				align = "center",
+				number(line.old),
+				number(line.new),
+				sign(line.kind),
+				code(line.text),
+			}
+		end
+
+		-- One side of a split row; nil draws an empty, shaded side.
+		local function side(line: Line?, which: string, extra: string?)
+			if line == nil then
+				return ui.row {
+					class = `diff-view-line diff-view-blank {extra or ""}`,
+					grow = true,
+					style = { gap = 0 },
+					number(nil),
+					ui.row { width = 14 },
+				}
+			end
+			local kind = line.kind
+			return ui.row {
+				class = `diff-view-line diff-view-{kind} {extra or ""}`,
+				grow = true,
+				align = "center",
+				number(if which == "old" then line.old else line.new),
+				sign(kind),
+				ui.row { grow = true, shrink = true, code(line.text) },
+			}
+		end
+
+		local rows: { Element } = {}
+		for _, hunk in props.hunks do
+			if hunk.header then
+				table.insert(rows, ui.row {
+					class = "diff-view-hunk",
+					shrink = false,
+					align = "center",
+					ui.row { width = if props.split then 58 else 102 },
+					ui.text { hunk.header, class = "diff-view-hunk-text", truncate = true },
+				})
+			end
+			if not props.split then
+				for _, line in hunk.lines do
+					table.insert(rows, unified(line))
+				end
+			else
+				-- Pair each run of removed lines with the added lines after it.
+				local index = 1
+				local lines = hunk.lines
+				while index <= #lines do
+					local line = lines[index]
+					if line.kind == "ctx" then
+						table.insert(rows, ui.row { gap = "none", shrink = false, side(line, "old"), side(line, "new", "diff-view-split") })
+						index += 1
+					else
+						local dels: { Line }, adds: { Line } = {}, {}
+						while index <= #lines and lines[index].kind == "del" do
+							table.insert(dels, lines[index])
+							index += 1
+						end
+						while index <= #lines and lines[index].kind == "add" do
+							table.insert(adds, lines[index])
+							index += 1
+						end
+						for pair = 1, math.max(#dels, #adds) do
+							table.insert(rows, ui.row {
+								gap = "none",
+								shrink = false,
+								side(dels[pair], "old"),
+								side(adds[pair], "new", "diff-view-split"),
+							})
+						end
+					end
+				end
+			end
+		end
+
+		local status = props.status
+		local header = if props.header == false
+			then nil
+			else ui.row {
+				class = "diff-view-header",
+				shrink = false,
+				align = "center",
+				msg = if props.path then { [props.event or "toggle"] = props.path } else nil,
+				to = props.to,
+				ui.icon { name = if props.collapsed then "chevron-right" else "chevron-down", class = "diff-view-chevron" },
+				if status
+					then ui.text {
+						status,
+						class = { "diff-view-status", `diff-view-status-{STATUS[status] or "modified"}` },
+					}
+					else nil,
+				ui.text { props.path or "", class = "diff-view-path", truncate = true },
+				ui.spacer(),
+				diff_counts { added = added, removed = removed },
+				props.switch and button_group {
+					small = true,
+					event = props.switch,
+					to = props.to,
+					selected = if props.split then "split" else "unified",
+					buttons = {
+						{ id = "unified", icon = "list", tooltip = "Unified" },
+						{ id = "split", icon = "square-split-horizontal", tooltip = "Side by side" },
+					},
+				},
+				table.unpack(props.actions or {}),
+			}
+
+		local scrolls = props.height ~= nil or props.grow == true
+		return ui.column {
+			class = "diff-view",
+			grow = props.grow,
+			gap = "none",
+			header,
+			if props.collapsed then nil else ui.column {
+				class = "diff-view-body",
+				gap = "none",
+				height = if props.height then props.height else nil,
+				grow = props.grow,
+				scroll = if scrolls then "both" else false,
+				table.unpack(rows),
+			},
+		}
+	end,
+}
+
+end
+FILES["file-icon"] = function()
+-- A file's or folder's icon, coloured by its type as editors colour them:
+-- by its whole name first, then its extension.
+
+type Props = {
+	name: string,
+	dir: boolean?,
+	open: boolean?,
+}
+
+-- Icon and colour by name, then by extension.
+local BY_NAME: { [string]: { string } } = {
+	["Cargo.toml"] = { "settings-2", "#c76f3b" },
+	["Cargo.lock"] = { "lock", "#c76f3b" },
+	["go.mod"] = { "settings-2", "#00a5c8" },
+	["go.sum"] = { "lock", "#00a5c8" },
+	["package.json"] = { "settings-2", "#8bb54a" },
+	["LICENSE"] = { "file-text", "#c2a83e" },
+	["README.md"] = { "book-open", "#3f7fbf" },
+	["AGENTS.md"] = { "book-open", "#3f7fbf" },
+	["CLAUDE.md"] = { "agent-claude", "#d97757" },
+	["justfile"] = { "terminal", "#5f9a35" },
+	["Makefile"] = { "terminal", "#5f9a35" },
+	["Dockerfile"] = { "layers", "#2496ed" },
+	[".gitignore"] = { "git-branch", "#e0533a" },
+	[".gitattributes"] = { "git-branch", "#e0533a" },
+	[".gitmodules"] = { "git-branch", "#e0533a" },
+}
+local BY_EXTENSION: { [string]: { string } } = {
+	go = { "code", "#00a5c8" },
+	rs = { "code", "#c76f3b" },
+	swift = { "code", "#f05138" },
+	kt = { "code", "#a074c4" },
+	kts = { "code", "#a074c4" },
+	java = { "code", "#b07219" },
+	c = { "code", "#5577aa" },
+	h = { "code", "#a074c4" },
+	cpp = { "code", "#f34b7d" },
+	py = { "code", "#3572a5" },
+	rb = { "code", "#cc342d" },
+	js = { "code", "#c9a400" },
+	mjs = { "code", "#c9a400" },
+	jsx = { "code", "#1f9fc4" },
+	ts = { "code", "#3178c6" },
+	tsx = { "code", "#1f9fc4" },
+	luau = { "moon", "#5b6cff" },
+	lua = { "moon", "#5b6cff" },
+	sh = { "terminal", "#5f9a35" },
+	zsh = { "terminal", "#5f9a35" },
+	toml = { "settings", "#8a8f98" },
+	yml = { "settings", "#cb4b16" },
+	yaml = { "settings", "#cb4b16" },
+	json = { "code", "#b8a300" },
+	lock = { "lock", "#8a8f98" },
+	md = { "book-open", "#3f7fbf" },
+	txt = { "file-text", "#8a8f98" },
+	html = { "code", "#e34c26" },
+	css = { "code", "#563d7c" },
+	svg = { "frame", "#a074c4" },
+	png = { "frame", "#a074c4" },
+	jpg = { "frame", "#a074c4" },
+	jpeg = { "frame", "#a074c4" },
+	gif = { "frame", "#a074c4" },
+	wit = { "plug", "#4fb3cf" },
+}
+local FILE: { string } = { "file", "#8a8f98" }
+local FOLDER = "#6b7280"
+
+return component {
+	title = "File Icon",
+	category = "Data",
+	icon = "file",
+	description = "A file's or folder's icon, coloured by its type, as an editor's file tree shows it.",
+	when = "Beside a file name in a tree, a tab or a list of changes. For a generic icon use `ui.icon`.",
+	props = {
+		["name"] = "the file's name, which picks the icon and colour",
+		["dir"] = "a folder",
+		["open"] = "an open folder",
+	},
+	example = { name = "app.go" },
+
+	build = function(props: Props)
+		if props.dir then
+			return ui.icon {
+				name = if props.open then "folder-open" else "folder",
+				class = "file-icon",
+				style = { color = FOLDER },
+			}
+		end
+		local known = BY_NAME[props.name]
+		if not known then
+			local extension = string.match(props.name, "%.([%w]+)$")
+			known = extension and BY_EXTENSION[string.lower(extension)] or FILE
+		end
+		return ui.icon { name = known[1] :: any, class = "file-icon", style = { color = known[2] } }
+	end,
+}
+
+end
+FILES["icon-button"] = function()
+-- A square, icon-only button with a tooltip, in three looks and two sizes.
+-- `active` shows it pressed (a toggled sidebar, a chosen tool); `badge`
+-- adds a small count beside the icon.
+
+type Props = {
+	icon: string,
+	tooltip: string?,
+	msg: any,
+	command: any,
+	variant: string?,
+	size: string?,
+	active: boolean?,
+	badge: any,
+	disabled: boolean?,
+	tone: string?,
+	to: string?,
+}
+
+local VARIANTS = { ghost = true, outline = true, solid = true }
+
+return component {
+	title = "Icon Button",
+	category = "Controls",
+	icon = "settings",
+	description = "A square icon-only button with a tooltip: ghost, outline or solid, small or normal, optionally pressed or with a count.",
+	when = "An action or toggle shown only as an icon: in a title bar, a panel header, a toolbar. Always give a `tooltip`. For buttons with words use `ui.button` or `toolbar`; for back/forward use `nav-buttons`; for joined icon choices use `button-group`.",
+	props = {
+		["icon"] = "icon name",
+		["tooltip"] = "text shown under the pointer (also its name for the user)",
+		["msg"] = "message a click sends",
+		["command"] = "an app command to run instead of `msg`",
+		["variant"] = "\"ghost\" (default), \"outline\" or \"solid\"",
+		["size"] = "\"normal\" (32px, default) or \"small\" (26px)",
+		["active"] = "show it pressed, for a toggle that is on",
+		["badge"] = "a small count or dot text beside the icon",
+		["disabled"] = "greys it out and ignores clicks",
+		["tone"] = "\"danger\" for a destructive action",
+		["to"] = "mod to send `msg` to, if not the drawing one",
+	},
+	styles = {
+		[".icon-button"] = { radius = 8, gap = 4, color = "muted-foreground" },
+		[".icon-button:hover"] = { background = "list-hover", color = "foreground" },
+		[".icon-button:selected"] = { background = "accent/15", color = "accent" },
+		[".icon-button-outline"] = { border = "all", border_color = "border", background = "background" },
+		[".icon-button-outline:selected"] = { border_color = "accent/50" },
+		[".icon-button-solid"] = { background = "secondary", color = "foreground" },
+		[".icon-button-solid:hover"] = { background = "muted-foreground/25" },
+		[".icon-button-solid:selected"] = { background = "accent", color = "accent-foreground" },
+		[".icon-button-small"] = { radius = 6, size = "small" },
+		[".icon-button-danger"] = { color = "danger" },
+		[".icon-button-danger:hover"] = { background = "danger/12", color = "danger" },
+		[".icon-button-disabled"] = { opacity = 0.4 },
+		[".icon-button-badge"] = {
+			padding = { 0, 4 },
+			radius = 999,
+			background = "accent",
+			color = "accent-foreground",
+			size = "small",
+			weight = "medium",
+		},
+	},
+	example = { icon = "bell", tooltip = "Notifications", msg = "notifications", variant = "outline", badge = 3 },
+	usage = [[local icon_button = use "icon-button"
+
+icon_button { icon = "panel-left", tooltip = "Toggle sidebar", msg = "sidebar", active = state.sidebar }
+icon_button { icon = "bell", tooltip = "Notifications", msg = "notifications", variant = "outline", badge = 3 }
+icon_button { icon = "delete", tooltip = "Delete", msg = "delete", size = "small", tone = "danger" }]],
+
+	build = function(props: Props)
+		local small = props.size == "small"
+		local side = if small then 26 else 32
+		local class = { "icon-button" }
+		local variant = if props.variant and VARIANTS[props.variant] then props.variant else "ghost"
+		if variant ~= "ghost" then
+			table.insert(class, "icon-button-" .. variant)
+		end
+		if small then
+			table.insert(class, "icon-button-small")
+		end
+		if props.tone == "danger" then
+			table.insert(class, "icon-button-danger")
+		end
+		if props.disabled then
+			table.insert(class, "icon-button-disabled")
+		end
+		local badge = props.badge ~= nil
+		-- Wrapped so a stretching parent does not widen the button.
+		return ui.row { gap = "none", ui.row {
+			class = class,
+			width = if badge then nil else side,
+			height = side,
+			style = if badge then { padding = { x = if small then 6 else 8 } } else nil,
+			align = "center",
+			justify = "center",
+			selected = props.active == true,
+			tooltip = props.tooltip,
+			msg = if props.disabled then nil else props.msg,
+			command = if props.disabled then nil else props.command,
+			to = if props.disabled then nil else props.to,
+			ui.icon { name = props.icon :: any },
+			badge and ui.row { class = "icon-button-badge", ui.text { tostring(props.badge) } },
+		} }
+	end,
+}
+
+end
+FILES["image-viewer"] = function()
+-- A picture to look at closely: it fits its space until the user zooms
+-- (pinch, or ⌘/Ctrl with the wheel, about the pointer), the wheel and a
+-- drag pan it, and a double-click goes between fitted and 100 %. The mod
+-- keeps `zoom` and `center` and gets them back as they change, so its own
+-- buttons can set them too. `overlay` draws over the picture in fractions
+-- of it: a crop frame, picked spots, a grid.
+
+type Props = {
+	src: string,
+	zoom: number?,
+	center: { number }?,
+	change: any,
+	to: string?,
+	overlay: { any }?,
+	controls: boolean?,
+	min: number?,
+	max: number?,
+	width: number?,
+	height: number?,
+	id: string?,
+}
+
+type State = {
+	natural: { number }?,
+	fit: number?,
+	-- Where the picture was when a drag started.
+	start: { number }?,
+}
+
+-- How much a pixel of ⌘-wheel zooms, and each button press.
+local WHEEL = 0.004
+local STEP = 1.25
+
+local function message(change: any, zoom: number?, center: { number }): any
+	local msg = {}
+	if typeof(change) == "table" then
+		for key, field in change do
+			msg[key] = field
+		end
+	else
+		msg.msg = change
+	end
+	msg.zoom = zoom
+	msg.center = center
+	return msg
+end
+
+local function percent(zoom: number): string
+	return `{math.floor(zoom * 100 + 0.5)}%`
+end
+
+return component {
+	title = "Image Viewer",
+	category = "Content",
+	icon = "image",
+	description = "A picture that fits its space and zooms about the pointer (pinch or ⌘-wheel), pans by wheel or drag, goes between fitted and 100 % on a double-click, with an optional zoom pill and things drawn over the picture.",
+	when = "Looking at a picture closely: a scan, a photo, a screenshot, a render, with tools drawn over it (a crop frame, picked spots). The mod keeps `zoom` and `center`. For a picture at a fixed size use `ui.image`; for an avatar use `avatar`.",
+	props = {
+		["src"] = "the picture: an absolute or `~/` path (a file the user picked or dropped, the image cache, the app's folders), or one relative to the components folder, which draws it",
+		["zoom"] = "screen pixels per picture pixel (1 is 100 %); nil fits it",
+		["center"] = "the point of the picture in the middle, { x, y } fractions of it; the middle when unset",
+		["change"] = "message sent as the view changes, with `zoom` (nil when fitted) and `center` added",
+		["to"] = "mod to send view changes to, if not the drawing one",
+		["overlay"] = "elements drawn over the picture; their `area` is in fractions of the picture, a `pointer` there takes presses before panning does, and their messages reach the mod as they are",
+		["controls"] = "a pill in the corner: zoom out, the zoom, zoom in, fit, 100 %",
+		["min"] = "the least zoom (default a quarter of fitted)",
+		["max"] = "the most zoom (default 32, 3200 %)",
+		["width"] = "pixels; fills its parent when unset",
+		["height"] = "pixels; fills its parent when unset",
+		["id"] = "keeps its state apart from another viewer's in the same mod (default \"main\")",
+	},
+	styles = {
+		[".image-viewer"] = { background = "muted-foreground/8", clip = true },
+		[".image-viewer-controls"] = {
+			background = "background/90",
+			border = "all",
+			border_color = "border",
+			radius = 999,
+			padding = { 2, 4 },
+			gap = 2,
+			margin = 10,
+			shadow = "0 2px 8px #00000033",
+		},
+		[".image-viewer-button"] = { padding = { 3, 6 }, radius = 999, color = "muted-foreground" },
+		[".image-viewer-button:hover"] = { background = "list-hover", color = "foreground" },
+		[".image-viewer-zoom"] = { size = "small", font = "mono", color = "foreground", padding = { 0, 4 } },
+	},
+
+	example = { src = "demos/scan.jpg", width = 420, height = 280, controls = true },
+
+	init = function(previous: State?): State
+		return previous or {}
+	end,
+
+	update = function(state: State, msg: any, props: Props)
+		-- What `overlay` sends is the mod's: it is drawn in here, so its
+		-- messages arrive here first, and go on as they came.
+		if typeof(msg) ~= "table" or not msg.view then
+			return state, { { to = "parent", msg = msg } }
+		end
+		if msg.view == "measure" then
+			state.natural = { msg.width, msg.height }
+			state.fit = msg.fit
+			return state
+		end
+		local natural, fit = state.natural, state.fit
+		if not natural or not fit then
+			return state
+		end
+		local zoom = props.zoom or fit
+		local center = props.center or { 0.5, 0.5 }
+		if props.zoom == nil then
+			center = { 0.5, 0.5 }
+		end
+		local least = props.min or fit / 4
+		local most = props.max or 32
+		local function send(next_zoom: number?, next_center: { number })
+			next_center = { math.clamp(next_center[1], 0, 1), math.clamp(next_center[2], 0, 1) }
+			return state, { { to = props.to or "parent", msg = message(props.change, next_zoom, next_center) } }
+		end
+		-- Zooms to `next_zoom`, keeping the picture's point under (x, y)
+		-- (fractions of the box) where it is.
+		local function zoom_about(next_zoom: number, x: number, y: number, box: { number })
+			next_zoom = math.clamp(next_zoom, least, most)
+			local across = (x - 0.5) * box[1]
+			local down = (y - 0.5) * box[2]
+			local u = center[1] + across / (natural[1] * zoom)
+			local v = center[2] + down / (natural[2] * zoom)
+			return send(next_zoom, {
+				u - across / (natural[1] * next_zoom),
+				v - down / (natural[2] * next_zoom),
+			})
+		end
+		if msg.view == "wheel" then
+			local box = { msg.width, msg.height }
+			if msg.zoom ~= 0 then
+				return zoom_about(zoom * (1 + msg.zoom), msg.x, msg.y, box)
+			end
+			if msg.secondary or msg.ctrl then
+				return zoom_about(zoom * math.exp(msg.dy * WHEEL), msg.x, msg.y, box)
+			end
+			if props.zoom == nil then
+				return state
+			end
+			return send(zoom, {
+				center[1] - msg.dx / (natural[1] * zoom),
+				center[2] - msg.dy / (natural[2] * zoom),
+			})
+		elseif msg.view == "pan" then
+			local box = { msg.width, msg.height }
+			if msg.phase == "down" then
+				state.start = center
+				if msg.clicks == 2 then
+					state.start = nil
+					if props.zoom == nil then
+						return zoom_about(1, msg.x, msg.y, box)
+					end
+					return send(nil, { 0.5, 0.5 })
+				end
+				return state
+			end
+			local start = state.start
+			if msg.phase == "up" then
+				state.start = nil
+			end
+			if not start or props.zoom == nil then
+				return state
+			end
+			return send(zoom, {
+				start[1] - msg.dx / (natural[1] * zoom),
+				start[2] - msg.dy / (natural[2] * zoom),
+			})
+		elseif msg.view == "in" or msg.view == "out" then
+			local by = if msg.view == "in" then STEP else 1 / STEP
+			local next_zoom = math.clamp(zoom * by, least, most)
+			return send(next_zoom, center)
+		elseif msg.view == "fit" then
+			return send(nil, { 0.5, 0.5 })
+		elseif msg.view == "actual" then
+			return send(1, center)
+		end
+		return state
+	end,
+
+	build = function(props: Props, kept: any)
+		local state: State = kept or {}
+		local zoom = props.zoom or state.fit
+		local controls = if props.controls
+			then ui.row {
+				class = "image-viewer-controls",
+				align = "center",
+				float = "bottom-right",
+				hug = true,
+				ui.row { class = "image-viewer-button", msg = { view = "out" }, tooltip = "Zoom out", ui.icon "zoom-out" },
+				ui.text { if zoom then percent(zoom) else "Fit", class = "image-viewer-zoom" },
+				ui.row { class = "image-viewer-button", msg = { view = "in" }, tooltip = "Zoom in", ui.icon "zoom-in" },
+				ui.row { class = "image-viewer-button", msg = { view = "fit" }, tooltip = "Fit", ui.icon "maximize" },
+				ui.row { class = "image-viewer-button", msg = { view = "actual" }, tooltip = "100 %", ui.text "1:1" },
+			}
+			else nil
+		return ui.column {
+			class = "image-viewer",
+			width = props.width,
+			height = props.height,
+			grow = props.width == nil and props.height == nil,
+			wheel = { view = "wheel" },
+			pointer = { view = "pan" },
+			cursor = if props.zoom then "grab" else nil,
+			ui.column {
+				float = "fill",
+				ui.image {
+					src = props.src,
+					zoom = props.zoom,
+					center = props.center,
+					measure = { view = "measure" },
+					overlay = props.overlay,
+				},
+			},
+			controls,
+		}
+	end,
+}
+
+end
+FILES["kanban-column"] = function()
+-- One column of a kanban board: a header (a coloured dot, the title, a
+-- count, a total on the right) over a rule in the column's colour, its
+-- cards, and an "Add" button at the bottom. The board is a row of these.
+-- Cards dragged with `carry` land on it through `accept`; `marker` draws
+-- where one would go.
+
+type Props = {
+	title: string,
+	color: string?,
+	count: number?,
+	total: string?,
+	add: any,
+	add_label: string?,
+	to: string?,
+	width: number?,
+	accept: any,
+	over: boolean?,
+	marker: number?,
+	[number]: any,
+}
+
+-- The children in order. `ipairs` and `#` stop at the first `nil`, which a
+-- child such as `cond and ui.text "x"` leaves, and drop what follows it.
+local function positional(props: any): { any }
+	local keys = {}
+	for key, child in props do
+		if type(key) == "number" and child then
+			table.insert(keys, key)
+		end
+	end
+	table.sort(keys)
+	local list = table.create(#keys)
+	for _, key in keys do
+		table.insert(list, props[key])
+	end
+	return list
+end
+
+return component {
+	title = "Kanban Column",
+	category = "Lists",
+	icon = "layout-dashboard",
+	description = "A board column: dot, title, count and total over a coloured rule, its cards, then an Add button.",
+	when = "Each stage of a kanban board (deals, tickets, tasks by status); put several in a row that scrolls sideways and fill them with `board-card`. For a list grouped by status without columns use `group-header` over rows.",
+	props = {
+		["title"] = "the stage's name",
+		["color"] = "the dot's and rule's colour (default accent)",
+		["count"] = "how many cards, in a small badge",
+		["total"] = "a figure on the right (\"$412K\")",
+		["add"] = "message the Add button sends; no button without it",
+		["add_label"] = "the button's text (default \"Add\")",
+		["to"] = "mod to send `add` to, if not the drawing one",
+		["width"] = "pixels (default 232)",
+		["accept"] = "message sent as a carried card moves over the column, leaves it and is dropped on it, with `phase`, `carry` and `y` added (see `carry` on `ui.row`)",
+		["over"] = "a card is over it: tint the column",
+		["marker"] = "draw a drop line before the card at this index (one past the last for the end)",
+		["[children]"] = "the cards",
+	},
+	styles = {
+		[".kanban-column"] = { background = "secondary", radius = 12, padding = { 10, 8, 8, 8 }, gap = 8 },
+		[".kanban-column-head"] = { padding = { 2, 4, 0, 4 }, gap = 8 },
+		[".kanban-column-title"] = { weight = "medium" },
+		[".kanban-column-count"] = { size = "small", color = "muted-foreground", background = "background", radius = 6, padding = { 0, 6 } },
+		[".kanban-column-total"] = { size = "small", color = "muted-foreground" },
+		[".kanban-column-cards"] = { gap = 8 },
+		[".kanban-column-add"] = { padding = { 6, 8 }, radius = 8, gap = 6, color = "muted-foreground" },
+		[".kanban-column-add:hover"] = { background = "list-hover" },
+		[".kanban-column:over"] = { background = "accent/8" },
+		[".kanban-column-marker"] = { background = "accent", radius = 1 },
+	},
+	example = { title = "Proposal", color = "#a78bfa", count = 3, total = "$284K", add = "add" },
+	usage = [[local kanban_column = use "kanban-column"
+local board_card = use "board-card"
+
+kanban_column {
+	title = "Proposal", color = "#a78bfa", count = 3, total = "$284K", add = { add = "proposal" },
+	board_card { title = "Kestrel Airways", subtitle = "Crew rostering suite", amount = "$132,000", date = "Nov 29", badge = "50%" },
+}]],
+
+	build = function(props: Props)
+		local color = props.color or "accent"
+		local cards = positional(props)
+		local marker = if props.marker then math.clamp(props.marker, 1, #cards + 1) else nil
+		-- Keep each card at the same path and size while the marker moves.
+		-- The line is a floating second child, never a sibling of the cards.
+		for index, card in cards do
+			local before = marker == index
+			local after = index == #cards and marker == #cards + 1
+			cards[index] = ui.column {
+				gap = "none",
+				card,
+				(before or after) and ui.row {
+					class = "kanban-column-marker",
+					height = 2,
+					float = if before then "top" else "bottom",
+				},
+			}
+		end
+		if #cards == 0 and marker then
+			table.insert(cards, ui.row { class = "kanban-column-marker", height = 2, float = "top" })
+		end
+		return ui.column {
+			class = "kanban-column",
+			state = if props.over then "over" else nil,
+			accept = props.accept,
+			to = if props.accept ~= nil then props.to else nil,
+			width = props.width or 232,
+			shrink = false,
+			ui.row {
+				class = "kanban-column-head",
+				align = "center",
+				ui.row { width = 8, height = 8, style = { background = color, radius = 4 } },
+				ui.text { props.title, class = "kanban-column-title" },
+				props.count and ui.text { tostring(props.count), class = "kanban-column-count" },
+				ui.spacer(),
+				props.total and ui.text { props.total, class = "kanban-column-total" },
+			},
+			ui.row { height = 2, style = { background = color, radius = 1 } },
+			ui.column { class = "kanban-column-cards", table.unpack(cards) },
+			props.add ~= nil and ui.row {
+				class = "kanban-column-add",
+				align = "center",
+				msg = props.add,
+				to = props.to,
+				ui.icon { name = "plus", size = "small" },
+				ui.text { props.add_label or "Add", size = "small" },
+			},
+		}
+	end,
+}
+
+end
+FILES["lightbox"] = function()
+-- A picture over the whole window, to look at closely: it zooms and pans as
+-- an `image-viewer` does, ← and → step through a set, and Escape closes it.
+-- A click on a picture in a `ui.markdown` with `image` set can open it.
+
+local image_viewer = use "image-viewer"
+local icon_button = use "icon-button"
+
+type Picture = { src: string, title: string? }
+
+type Props = {
+	open: boolean?,
+	dismiss: any,
+	pictures: { Picture }?,
+	index: number?,
+	event: string?,
+	zoom: number?,
+	center: any,
+	change: any,
+	to: string?,
+}
+
+return component {
+	title = "Lightbox",
+	category = "Overlays",
+	icon = "image",
+	description = "A picture over the whole window with its title and place in the set: zoom and pan, ← and → through the set, Escape to close.",
+	when = "Opening a picture from a document, a gallery or a message to see it large. For a viewer that stays in a pane use `image-viewer`; for a picture at a fixed size use `ui.image`.",
+	props = {
+		["open"] = "show it",
+		["dismiss"] = "sent by ×, Escape and a click on the backdrop",
+		["pictures"] = "list of { src, title? }",
+		["index"] = "which one shows, from 1 (default 1)",
+		["event"] = "key of the message ← and → send, default \"picture\": { picture = index }",
+		["zoom"] = "as `image-viewer`; nil fits it",
+		["center"] = "as `image-viewer`",
+		["change"] = "as `image-viewer`: sent as the view changes, with `zoom` and `center`",
+		["to"] = "mod to send them to, if not the drawing one",
+	},
+	styles = {
+		[".lightbox-overlay"] = { padding = 0 },
+		[".lightbox"] = { background = "background", radius = 12, gap = 0, clip = true, shadow = "large" },
+		[".lightbox-bar"] = { padding = { 6, 8, 6, 14 }, gap = 8, border = "bottom", border_color = "border" },
+		[".lightbox-title"] = { weight = "medium" },
+		[".lightbox-place"] = { size = "small", color = "muted-foreground" },
+	},
+	example = { open = false, pictures = { { src = "demos/scan.jpg", title = "Scan" } } },
+	usage = [[local lightbox = use "lightbox"
+
+lightbox {
+	open = state.viewing ~= nil, dismiss = "close-picture",
+	pictures = state.pictures, index = state.viewing,
+	zoom = state.zoom, center = state.center, change = "viewed",
+}
+-- update: msg.picture steps to that one (and clears zoom and center);
+-- msg.msg == "viewed" keeps msg.zoom and msg.center.]],
+
+	build = function(props: Props)
+		local pictures: { Picture } = props.pictures or {}
+		local count = #pictures
+		local index = math.clamp(props.index or 1, 1, math.max(count, 1))
+		local picture = pictures[index]
+		if not props.open or not picture then
+			return ui.overlay { open = false, content = ui.column {} }
+		end
+		local event = props.event or "picture"
+		local step = function(by: number)
+			return { [event] = (index - 1 + by) % count + 1 }
+		end
+		local keys: any = { escape = props.dismiss }
+		if count > 1 then
+			keys.left = step(-1)
+			keys.right = step(1)
+		end
+		return ui.overlay {
+			open = true,
+			place = "center",
+			width = 960,
+			height = 680,
+			class = "lightbox-overlay",
+			backdrop = true,
+			dismiss = props.dismiss,
+			to = props.to,
+			keys = keys,
+			content = ui.column {
+				class = "lightbox",
+				grow = true,
+				ui.row {
+					class = "lightbox-bar",
+					align = "center",
+					ui.row { grow = true, ui.text { picture.title or "", class = "lightbox-title", truncate = true } },
+					count > 1 and ui.text { `{index} of {count}`, class = "lightbox-place" },
+					count > 1 and icon_button { icon = "chevron-left", tooltip = "Previous", size = "small", msg = step(-1), to = props.to },
+					count > 1 and icon_button { icon = "chevron-right", tooltip = "Next", size = "small", msg = step(1), to = props.to },
+					icon_button { icon = "close", tooltip = "Close", size = "small", msg = props.dismiss, to = props.to },
+				},
+				image_viewer {
+					id = "lightbox",
+					src = picture.src,
+					zoom = props.zoom,
+					center = props.center,
+					change = props.change,
+					to = props.to,
+					controls = true,
+				},
+			},
+		}
+	end,
+}
+
+end
+FILES["place-card"] = function()
+-- One place, over the map it is on: photos and a few words, which the
+-- `places` provider looks up by its name, and what the agent found out
+-- about it. A click on a photo opens it over the whole window.
+
+local icon_button = use "icon-button"
+local lightbox = use "lightbox"
+
+type Fact = { label: string, value: string }
+type Props = {
+	id: string?,
+	name: string,
+	place: string?,
+	lat: number?,
+	lon: number?,
+	note: string?,
+	about: string?,
+	warning: string?,
+	facts: { Fact }?,
+	link: string?,
+	close: any,
+	width: number?,
+}
+
+type State = {
+	-- The photo shown, and whether it is open over the window.
+	photo: number,
+	open: boolean,
+	zoom: number?,
+	center: any,
+}
+
+-- What the provider keeps this place under: another place of that name, or
+-- the same one moved, is looked up by itself.
+local function key_of(props: Props): string
+	return `{props.place or ""}:{props.lat or 0},{props.lon or 0}`
+end
+
+local function found(props: Props, app: any): any
+	local places = app and app.places and app.places.found
+	return places and places[key_of(props)]
+end
+
+local function open_link(url: string?): any
+	return { link = url }
+end
+
+return component {
+	title = "Place Card",
+	category = "Simple",
+	icon = "map-pin",
+	description = "One place: photos and a few words looked up by its name, with its facts, a warning and a link.",
+	when = "A place worth a look: a park, a trail, a sight, a town. `trip-map` draws it for a stop that has `place`, `about`, `facts` or `warning`; by itself, give it an `id`.",
+	props = {
+		["id"] = "an id of its own",
+		["name"] = "what it is called here",
+		["place"] = "the name it is known by, as an encyclopedia has it; photos and words come from it. Without it none are looked up",
+		["lat"] = "where it is, which tells it from others of that name",
+		["lon"] = "as `lat`",
+		["note"] = "a line under the name",
+		["about"] = "a sentence or two, instead of the words looked up",
+		["warning"] = "what to know before going: a closure, a road, the weather",
+		["facts"] = "list of { label, value }, short: hours, parking, length",
+		["link"] = "the web page it is from",
+		["close"] = "sent to the mod by the ×; without it there is none",
+		["width"] = "in pixels (default 300)",
+	},
+	styles = {
+		[".place-card"] = { background = "card", border = "all", border_color = "border", radius = 12, shadow = "0 4px 16px #0000001f", clip = true },
+		[".place-photo"] = { background = "secondary", radius = { 11, 11, 0, 0 } },
+		[".place-tool"] = { background = "#00000080", color = "#ffffff", radius = 999, padding = { 3, 8 } },
+		[".place-tool:hover"] = { background = "#000000b0" },
+		[".place-body"] = { padding = { 12, 14, 14, 14 }, gap = 10 },
+		[".place-warning"] = { background = "warning/12", radius = 8, padding = { 8, 10 } },
+		[".place-credit"] = { color = "muted-foreground" },
+	},
+	example = {
+		id = "example",
+		name = "Wilder Ranch State Park",
+		note = "Old Cove Landing Trail",
+		about = "Sea cliffs, coves and a flat path along the bluffs.",
+		warning = "Backcountry trails are closed after the rain.",
+		facts = { { label = "Trail", value = "2.5 mi, easy" }, { label = "Hours", value = "8 am to sunset" }, { label = "Parking", value = "$10" } },
+	},
+
+	init = function(previous: any, props: Props)
+		local state: State = { photo = (previous and previous.photo) or 1, open = false }
+		if props.place and props.lat and props.lon then
+			return state, { { to = "provider:places", msg = { look = { key = key_of(props), place = props.place, lat = props.lat, lon = props.lon } } } }
+		end
+		return state
+	end,
+
+	update = function(state: State, msg: any)
+		if msg == "open" then
+			state.open = true
+		elseif msg == "shut" then
+			state.open = false
+		elseif type(msg) ~= "table" then
+			return
+		elseif msg.picture then
+			state.photo = msg.picture
+		elseif msg.msg == "viewed" then
+			state.zoom = msg.zoom
+			state.center = msg.center
+			return state
+		elseif msg.link then
+			if string.match(msg.link, "^https?://") then
+				return state, { { to = "app:open", msg = msg.link } }
+			end
+			return
+		end
+		state.zoom = nil
+		state.center = nil
+		return state
+	end,
+
+	build = function(props: Props, state: State, app: any)
+		local width = props.width or 300
+		local there = found(props, app)
+		local photos = (there and there.photos) or {}
+		local count = #photos
+		local index = math.clamp(state.photo, 1, math.max(count, 1))
+		local photo = photos[index]
+		local looking = there ~= nil and there.looking == true
+		local about = props.about or (there and there.about)
+		local link = props.link or (there and there.link)
+
+		local close = props.close and icon_button { icon = "close", size = "small", tooltip = "Close", msg = props.close, to = "parent" }
+		local picture: any = nil
+		if photo or looking then
+			picture = ui.column {
+				class = "place-photo",
+				height = 180,
+				shrink = false,
+				gap = "none",
+				align = "center",
+				justify = "center",
+				msg = photo and "open",
+				photo and ui.image { src = photo.src, width = width, height = 180, fit = "cover", style = { radius = { 11, 11, 0, 0 } } },
+				not photo and ui.icon { name = "loader-circle", tone = "muted", spin = true },
+				count > 1 and ui.row {
+					float = { at = "bottom-right", inset = 8 },
+					gap = "small",
+					ui.row { class = "place-tool", tooltip = "Previous photo", msg = { picture = (index - 2) % count + 1 }, ui.icon { name = "chevron-left", size = "small" } },
+					ui.row { class = "place-tool", align = "center", ui.text { `{index} / {count}`, size = "small" } },
+					ui.row { class = "place-tool", tooltip = "Next photo", msg = { picture = index % count + 1 }, ui.icon { name = "chevron-right", size = "small" } },
+				},
+			}
+		end
+
+		local facts: { any } = {}
+		for _, fact in props.facts or {} do
+			table.insert(facts, ui.row {
+				gap = "normal",
+				align = "start",
+				ui.row { width = 72, shrink = false, ui.text { fact.label, size = "small", tone = "muted" } },
+				ui.column { grow = true, ui.text { fact.value, size = "small", wrap = true } },
+			})
+		end
+
+		local pictures: { any } = {}
+		for _, shot in photos do
+			table.insert(pictures, { src = shot.src, title = `{props.name} · {shot.by}` })
+		end
+
+		return ui.column {
+			class = "place-card",
+			-- Not `width`, which would keep it from giving up height.
+			max_width = width,
+			gap = "none",
+			picture,
+			ui.column {
+				class = "place-body",
+				scroll = true,
+				ui.row {
+					align = "start",
+					gap = "small",
+					ui.column {
+						grow = true,
+						gap = "none",
+						ui.text { props.name, weight = "semibold", wrap = true },
+						props.note and ui.text { props.note, size = "small", tone = "muted", wrap = true },
+					},
+					close,
+				},
+				props.warning and ui.row {
+					class = "place-warning",
+					gap = "small",
+					align = "start",
+					ui.icon { name = "triangle-alert", size = "small", tone = "warning" },
+					ui.column { grow = true, ui.text { props.warning, size = "small", wrap = true } },
+				},
+				about and ui.text { about, size = "small", wrap = true },
+				#facts > 0 and ui.column { gap = "small", table.unpack(facts) },
+				link and ui.row {
+					gap = "small",
+					align = "center",
+					msg = open_link(link),
+					ui.text { string.match(link, "^https?://w*%.?([^/]+)") or link, size = "small", tone = "accent", truncate = true },
+				},
+				photo and ui.row {
+					msg = open_link(photo.page),
+					tooltip = "The photo's page",
+					ui.text { `Photo: {photo.by}`, size = "small", class = "place-credit", truncate = true },
+				},
+			},
+			lightbox {
+				open = state.open and count > 0,
+				dismiss = "shut",
+				pictures = pictures,
+				index = index,
+				zoom = state.zoom,
+				center = state.center,
+				change = "viewed",
+			},
+		}
+	end,
+}
+
+end
+FILES["pr-badge"] = function()
+-- A pull request's (or merge request's, or issue's) number as a tinted
+-- pill: "#850" or "!3", coloured and iconed by where it stands (draft,
+-- waiting, ready, attention, merged, closed, held), with an optional dot
+-- for its checks.
+
+type Props = {
+	number: number | string,
+	kind: string?,
+	tone: string?,
+	icon: string?,
+	checks: string?,
+	label: string?,
+	tooltip: string?,
+	msg: any,
+	to: string?,
+}
+
+-- Each tone's icon; an issue uses `circle-dot` (open) or `circle-check`.
+local ICONS = {
+	draft = "git-pull-request-draft",
+	waiting = "git-pull-request",
+	ready = "git-pull-request",
+	attention = "git-pull-request",
+	merged = "git-merge",
+	closed = "git-pull-request-closed",
+	held = "git-pull-request",
+}
+
+local WORDS = {
+	draft = "Draft",
+	waiting = "Waiting for review",
+	ready = "Ready to merge",
+	attention = "Needs attention",
+	merged = "Merged",
+	closed = "Closed",
+	held = "On hold",
+}
+
+return component {
+	title = "PR Badge",
+	category = "Git",
+	icon = "git-pull-request",
+	description = "A PR, MR or issue number (#850, !3) as a pill tinted by state: draft, waiting, ready, attention, merged, closed, held; with a checks dot.",
+	when = "A pull or merge request referenced inline: beside a branch in a sidebar, in a title bar, in a tab. For a full list row use `pr-row`; for CI details use `checks`; for an agent's state use `status-dot`.",
+	props = {
+		["number"] = "the PR, MR or issue number",
+		["kind"] = "pr (\"#\", default) | issue (\"#\") | mr (GitLab, \"!\")",
+		["tone"] = "draft | waiting | ready | attention | merged | closed | held (default waiting)",
+		["icon"] = "an icon name instead of the tone's",
+		["checks"] = "passed | failed | pending: a small dot after the number",
+		["label"] = "text after the number, e.g. \"Ready\"",
+		["tooltip"] = "text under the pointer (default the tone in words)",
+		["msg"] = "message sent on a click (e.g. { open = 850 })",
+		["to"] = "the mod to send `msg` to",
+	},
+	styles = {
+		[".pr-badge"] = {
+			radius = 999,
+			padding = { 1, 7 },
+			gap = 4,
+			background = "muted-foreground/15",
+			color = "muted-foreground",
+		},
+		[".pr-badge-number"] = { size = "small", weight = "medium", font = "mono" },
+		[".pr-badge-label"] = { size = "small", weight = "medium" },
+		[".pr-badge-draft"] = { background = "muted-foreground/15", color = "muted-foreground" },
+		[".pr-badge-waiting"] = { background = "warning/15", color = "warning" },
+		[".pr-badge-ready"] = { background = "success/15", color = "success" },
+		[".pr-badge-attention"] = { background = "danger/15", color = "danger" },
+		[".pr-badge-merged"] = { background = "#c678dd26", color = "#c678dd" },
+		[".pr-badge-closed"] = { background = "muted-foreground/12", color = "muted-foreground" },
+		[".pr-badge-held"] = { background = "#e3814f26", color = "#e3814f" },
+		[".pr-badge-checks"] = { radius = 999 },
+		[".pr-badge-checks-passed"] = { background = "success" },
+		[".pr-badge-checks-failed"] = { background = "danger" },
+		[".pr-badge-checks-pending"] = { background = "warning" },
+	},
+	example = { number = 850, tone = "ready", checks = "passed", label = "Ready" },
+
+	build = function(props: Props)
+		local tone = props.tone or "waiting"
+		if ICONS[tone] == nil then
+			tone = "waiting"
+		end
+		local prefix = if props.kind == "mr" then "!" else "#"
+		local icon = props.icon or ICONS[tone]
+		if props.kind == "issue" and not props.icon then
+			icon = if tone == "merged" or tone == "closed" then "circle-check" else "circle-dot"
+		end
+		return ui.row {
+			class = { "pr-badge", `pr-badge-{tone}` },
+			hug = true,
+			shrink = false,
+			align = "center",
+			tooltip = props.tooltip or WORDS[tone],
+			msg = props.msg,
+			to = props.to,
+			ui.icon { name = icon :: any, size = "small" },
+			ui.text { `{prefix}{props.number}`, class = "pr-badge-number" },
+			props.label and ui.text { props.label, class = "pr-badge-label" },
+			props.checks and ui.row {
+				class = { "pr-badge-checks", `pr-badge-checks-{props.checks}` },
+				width = 6,
+				height = 6,
+			},
+		}
+	end,
+}
+
+end
+FILES["progress"] = function()
+-- A thin rounded bar: filled to `value` (0 to 1), or, with `busy`, a
+-- striped track with a spinning loader for work of unknown size. A label
+-- and the percentage can sit above it.
+
+type Props = {
+	value: number?,
+	busy: boolean?,
+	label: string?,
+	detail: string?,
+	tone: string?,
+	width: number?,
+	height: number?,
+	percent: boolean?,
+}
+
+local TONES = { accent = true, success = true, warning = true, danger = true, muted = true }
+
+return component {
+	title = "Progress",
+	category = "Data",
+	icon = "loader",
+	description = "A thin rounded progress bar filled to a fraction, or a striped busy bar with a spinner, with an optional label and percentage.",
+	when = "Progress of a task: a download, an index, a build step. Use `busy = true` when the size is unknown. For a reading such as memory use `meter`; for a quota with a reset use `usage-bar`; for a spinner alone use `ui.icon { name = \"loader-circle\", spin = true }`.",
+	props = {
+		["value"] = "0 to 1",
+		["busy"] = "unknown size: a striped track and a spinning loader",
+		["label"] = "text above the bar, left",
+		["detail"] = "text above the bar, right (default the percentage)",
+		["percent"] = "false hides the percentage",
+		["tone"] = "accent (default) | success | warning | danger | muted",
+		["width"] = "bar width in pixels (default 240)",
+		["height"] = "bar thickness in pixels (default 4)",
+	},
+	styles = {
+		[".progress"] = { gap = 6 },
+		[".progress-label"] = { size = "small", color = "foreground", weight = "medium" },
+		[".progress-detail"] = { size = "small", color = "muted-foreground" },
+		[".progress-track"] = { background = "muted-foreground/20", radius = 999 },
+		[".progress-fill"] = { background = "accent", radius = 999 },
+		[".progress-stripe"] = { background = "accent/45", radius = 999 },
+		[".progress-spin"] = { color = "accent", size = "small" },
+		[".progress-success"] = { background = "success" },
+		[".progress-warning"] = { background = "warning" },
+		[".progress-danger"] = { background = "danger" },
+		[".progress-muted"] = { background = "muted-foreground" },
+	},
+	example = { label = "Indexing workspace", value = 0.64, detail = "1,284 of 2,006 files", width = 280 },
+
+	build = function(props: Props)
+		local width = props.width or 240
+		local height = props.height or 4
+		local tone = props.tone or "accent"
+		local fill_classes = { "progress-fill" }
+		if TONES[tone] and tone ~= "accent" then
+			table.insert(fill_classes, `progress-{tone}`)
+		end
+
+		local bar
+		if props.busy then
+			-- A row of short segments: a striped look that reads as "working".
+			local segments = {}
+			local step = 14
+			for index = 1, math.floor(width / step) do
+				segments[index] = ui.row {
+					class = if index % 3 == 0 then fill_classes else "progress-stripe",
+					width = step - 4,
+					height = height,
+				}
+			end
+			bar = ui.row {
+				class = "progress-track",
+				width = width,
+				height = height,
+				style = { gap = 4 },
+				table.unpack(segments),
+			}
+		else
+			local value = math.clamp(props.value or 0, 0, 1)
+			bar = ui.row {
+				class = "progress-track",
+				width = width,
+				height = height,
+				ui.row { class = fill_classes, width = value * width, height = height },
+			}
+		end
+
+		local detail = props.detail
+		if detail == nil and not props.busy and props.percent ~= false then
+			detail = `{math.floor(math.clamp(props.value or 0, 0, 1) * 100 + 0.5)}%`
+		end
+		local header = if props.label or detail or props.busy
+			then ui.row {
+				align = "center",
+				gap = "small",
+				width = width,
+				props.busy and ui.icon { name = "loader-circle", spin = true, class = "progress-spin" },
+				props.label and ui.text { props.label, class = "progress-label", truncate = true },
+				ui.spacer(),
+				detail and ui.text { detail, class = "progress-detail" },
+			}
+			else nil
+		return ui.column { class = "progress", header, bar }
+	end,
+}
+
+end
+FILES["prose-editor"] = function()
+-- A writing surface: a borderless text area in a centred column of a
+-- readable measure, with markdown styled as it is typed. `dim` keeps the
+-- sentence or paragraph being written in full ink and fades the rest
+-- (focus mode); `typewriter` keeps the line being written in the middle.
+-- Edits send `change` with the text as `value`; the mod keeps it.
+
+type Props = {
+	id: string?,
+	value: string?,
+	placeholder: string?,
+	change: any?,
+	submit: any?,
+	keys: { [string]: any }?,
+	to: string?,
+	dim: ("sentence" | "paragraph")?,
+	typewriter: boolean?,
+	markdown: boolean?,
+	mono: boolean?,
+	size: ("normal" | "large" | "title")?,
+	measure: number?,
+	focus: boolean?,
+}
+
+return component {
+	title = "Prose Editor",
+	category = "Content",
+	icon = "pencil",
+	description = "A distraction-free writing surface: a centred column of text with markdown styled as typed, focus mode that fades all but the current sentence or paragraph, and typewriter scrolling.",
+	when = "Writing long text: a draft, an article, notes, a journal, where the words are the whole screen. For a markdown file with a preview beside it use `markdown-editor`; for a short field in a form use `ui.input` (with `multiline` for a text area); for a chat box use `composer`.",
+	props = {
+		["id"] = "keeps the text across renders; give each document its own (default \"prose\")",
+		["value"] = "the text; applied when it changes, so opening another document replaces it",
+		["placeholder"] = "grey text while empty (default \"Start writing…\")",
+		["change"] = "sent on each edit, with `value` set to the text",
+		["submit"] = "sent on ⌘↩, with `value`",
+		["keys"] = "keys the field sends instead of editing while focused: { ['secondary-d'] = \"focus\" }",
+		["to"] = "mod to send its messages to, if not the drawing one",
+		["dim"] = "focus mode: \"sentence\" or \"paragraph\" stays in full ink, the rest fades; nil shows all",
+		["typewriter"] = "keep the caret's line in the middle of the field",
+		["markdown"] = "false writes plain text: no styling of markdown (default true)",
+		["mono"] = "set the text in the monospace font",
+		["size"] = "the text's size: normal, large (default) or title",
+		["measure"] = "the column's widest width in pixels, a readable line (default 680)",
+		["focus"] = "take keyboard focus when it appears, or when this turns true",
+	},
+	styles = {
+		[".prose-editor"] = { padding = { 28, 32, 0, 32 } },
+		[".prose-editor-field"] = {
+			background = "background",
+			border = "none",
+			radius = 0,
+			padding = 0,
+			color = "foreground",
+		},
+		[".prose-editor-field:hover"] = { border = "none" },
+		[".prose-editor-field:focus"] = { border = "none" },
+		[".prose-editor-normal"] = { size = "normal" },
+		[".prose-editor-large"] = { size = "large" },
+		[".prose-editor-title"] = { size = "title" },
+	},
+	example = {
+		value = "# A quiet page\n\nThe sentence being written stays in full ink. The rest of the page steps back, so the next word is all there is.\n\nMarkdown takes its shape as it is typed: *emphasis*, **strong**, `code`.",
+		dim = "sentence",
+		measure = 520,
+	},
+
+	build = function(props: Props)
+		local size = props.size or "large"
+		return ui.row {
+			class = "prose-editor",
+			grow = true,
+			justify = "center",
+			ui.column {
+				grow = true,
+				max_width = props.measure or 680,
+				ui.input {
+					id = props.id or "prose",
+					class = `prose-editor-field prose-editor-{size}`,
+					value = props.value,
+					placeholder = props.placeholder or "Start writing…",
+					change = props.change,
+					submit = props.submit,
+					keys = props.keys,
+					to = props.to,
+					multiline = true,
+					grow = true,
+					prose = props.markdown ~= false,
+					dim = props.dim,
+					typewriter = props.typewriter,
+					mono = props.mono,
+					focus = props.focus,
+				},
+			},
+		}
+	end,
+}
+
+end
+FILES["slider"] = function()
+-- A value picked by dragging a thumb along a track, or by clicking where
+-- it should go: the host turns the pointer into the value (`range`), so a
+-- drag sends numbers, not positions. The label and value sit above it, or
+-- beside it with `inline`; a click on the value puts back `default`.
+
+type Props = {
+	value: number,
+	min: number?,
+	max: number?,
+	step: number?,
+	change: any,
+	label: string?,
+	unit: string?,
+	decimals: number?,
+	default: number?,
+	width: number?,
+	inline: boolean?,
+	label_width: number?,
+	colors: { string }?,
+	disabled: boolean?,
+	to: string?,
+}
+
+-- The thumb's diameter, and the track's thickness, in pixels.
+local THUMB = 14
+local TRACK = 4
+
+-- `change` with the value's fields added, as the host adds them to a drag:
+-- what a click on the value sends to put back `default`.
+local function with_value(change: any, value: number): any
+	local msg = {}
+	if typeof(change) == "table" then
+		for key, field in change do
+			msg[key] = field
+		end
+	else
+		msg.msg = change
+	end
+	msg.value = value
+	msg.phase = "up"
+	return msg
+end
+
+local function format(value: number, decimals: number?, unit: string?): string
+	local text = if decimals and decimals > 0
+		then string.format(`%.{decimals}f`, value)
+		else tostring(math.floor(value + 0.5))
+	return if unit then `{text}{unit}` else text
+end
+
+return component {
+	title = "Slider",
+	category = "Forms",
+	icon = "sliders-horizontal",
+	description = "A thumb on a track between `min` and `max`, with a label and its value; dragging or clicking the track sends the new value, snapped to `step`, and a click on the value puts back `default`.",
+	when = "A setting along a continuous range where the feel matters more than the exact number: contrast, saturation, an amount, a radius, a volume. For a number the user types or nudges use `number-field` or `stepper`; for a fraction shown read-only use `meter`; for a few named values use `segmented`.",
+	props = {
+		["value"] = "the current value",
+		["min"] = "the left end (default 0)",
+		["max"] = "the right end (default 100)",
+		["step"] = "the value snaps to multiples of it (default none, or 1 when min and max are whole)",
+		["change"] = "message a drag sends, with `value` and `phase` (down, move, up) added; record undo on `phase == \"up\"`",
+		["label"] = "text over the track's left (or before it, `inline`)",
+		["unit"] = "text after the value (\"%\", \"px\")",
+		["decimals"] = "digits after the point in the value shown (default 0)",
+		["default"] = "the value a click on the shown value puts back; no reset without it",
+		["width"] = "the track's width in pixels (default 180)",
+		["inline"] = "label, track and value on one line",
+		["label_width"] = "with `inline`, the label's width in pixels (default 88)",
+		["colors"] = "the track as a gradient through these colours instead of a fill, such as a hue's { \"#ff0000\", \"#ffff00\", ... }",
+		["disabled"] = "greyed out, not draggable",
+		["to"] = "mod to send `change` to, if not the drawing one",
+	},
+	styles = {
+		[".slider"] = { gap = 6 },
+		[".slider-inline"] = { gap = 10 },
+		[".slider-label"] = { size = "small", color = "foreground" },
+		[".slider-value"] = { size = "small", color = "muted-foreground", font = "mono" },
+		[".slider-reset"] = { radius = 4, padding = { 0, 3 } },
+		[".slider-reset:hover"] = { background = "list-hover" },
+		[".slider-track"] = { background = "muted-foreground/25", radius = 999 },
+		[".slider-fill"] = { background = "accent", radius = 999 },
+		[".slider-thumb"] = {
+			background = "background",
+			border = "all",
+			border_color = "accent",
+			radius = 999,
+			shadow = "0 1px 3px #00000033",
+		},
+		[".slider-disabled"] = { opacity = 0.45 },
+	},
+	example = { label = "Contrast", value = 12, min = -50, max = 50, default = 0, width = 220 },
+
+	build = function(props: Props)
+		local min = props.min or 0
+		local max = props.max or 100
+		local whole = min == math.floor(min) and max == math.floor(max) and not props.decimals
+		local step = props.step or (if whole then 1 else nil)
+		local width = props.width or 180
+		local span = if max ~= min then max - min else 1
+		local fraction = math.clamp((props.value - min) / span, 0, 1)
+		-- A gradient through several colours: one two-colour piece per pair.
+		local pieces = {}
+		local colors = props.colors or {}
+		if #colors >= 2 then
+			local piece = width / (#colors - 1)
+			for index = 1, #colors - 1 do
+				pieces[index] = ui.row {
+					width = piece,
+					height = TRACK,
+					style = { gradient = `90deg, {colors[index]}, {colors[index + 1]}` },
+				}
+			end
+		else
+			pieces[1] = ui.row { class = "slider-fill", width = fraction * width, height = TRACK }
+		end
+		local track = ui.row {
+			class = "slider-track",
+			width = width,
+			height = TRACK,
+			gap = "none",
+			style = { clip = true },
+			float = { top = (THUMB - TRACK) / 2, left = 0 },
+			table.unpack(pieces),
+		}
+		local thumb = ui.row {
+			class = "slider-thumb",
+			width = THUMB,
+			height = THUMB,
+			float = { top = 0, left = fraction * width - THUMB / 2 },
+		}
+		local live = not props.disabled and props.change ~= nil
+		local area = ui.row {
+			width = width,
+			height = THUMB,
+			pointer = if live then props.change else nil,
+			to = if live then props.to else nil,
+			range = if live then { min = min, max = max, step = step, value = props.value } else nil,
+			cursor = if live then "pointer" else nil,
+			track,
+			thumb,
+		}
+		local shown = ui.text { format(props.value, props.decimals, props.unit), class = "slider-value" }
+		local resettable = live and props.default ~= nil and props.value ~= props.default
+		local value = if resettable
+			then ui.row {
+				class = "slider-reset",
+				msg = with_value(props.change, props.default :: number),
+				to = props.to,
+				tooltip = `Reset to {format(props.default :: number, props.decimals, props.unit)}`,
+				shown,
+			}
+			else shown
+		local classes = { if props.inline then "slider-inline" else "slider" }
+		if props.disabled then
+			table.insert(classes, "slider-disabled")
+		end
+		if props.inline then
+			return ui.row {
+				class = classes,
+				align = "center",
+				props.label and ui.row {
+					width = props.label_width or 88,
+					ui.text { props.label, class = "slider-label", truncate = true },
+				},
+				area,
+				ui.row { width = 52, justify = "end", value },
+			}
+		end
+		return ui.column {
+			class = classes,
+			hug = true,
+			ui.row {
+				align = "center",
+				width = width,
+				props.label and ui.text { props.label, class = "slider-label", truncate = true },
+				ui.spacer(),
+				value,
+			},
+			area,
+		}
+	end,
+}
+
+end
+FILES["trip-map"] = function()
+-- A trip over the whole space: the stops on a street map joined by road, and
+-- a list of them with the real driving time of each leg, as the map finds it.
+-- Under the list, a card on one of them: photos, words and what to know.
+-- The map's own button goes to where the user is, which the `location`
+-- provider finds on each click.
+
+local icon_button = use "icon-button"
+local place_card = use "place-card"
+
+type Stop = {
+	name: string,
+	lat: number,
+	lon: number,
+	note: string?,
+	place: string?,
+	about: string?,
+	warning: string?,
+	facts: { { label: string, value: string } }?,
+	link: string?,
+}
+type Props = { id: string?, stops: { Stop }, travel: string?, title: string? }
+
+-- As close as the map goes to the user: a neighbourhood. It stays closer
+-- if it already is.
+local NEAR = 14
+
+-- Where the user is, once they asked, and how the map shows it. Locals, as
+-- what is in the state is saved, and where they are is not to be kept.
+local me: { lat: number, lon: number }? = nil
+local center: { number }? = nil
+local zoom = NEAR
+-- The map's zoom at the click being answered, while one is.
+local asked: number? = nil
+local problem: string? = nil
+-- The stops the map was last moved over, and those at that click.
+local over = ""
+local asked_over = ""
+
+-- Which leg a time is for: the places it joins and how, so a changed stop
+-- does not keep the time of the one before.
+local function leg_key(props: Props, index: number): string
+	local from, to = props.stops[index], props.stops[index + 1]
+	if from == nil or to == nil then
+		return ""
+	end
+	return `{props.travel or "car"}:{from.lat},{from.lon}:{to.lat},{to.lon}`
+end
+
+-- A stop by what it is, not where it is in the list, which the agent changes.
+local function stop_key(stop: Stop): string
+	return `{stop.name}:{stop.lat},{stop.lon}`
+end
+
+local function places(props: Props): string
+	local all = {}
+	for index, stop in props.stops do
+		all[index] = `{stop.lat},{stop.lon}`
+	end
+	return table.concat(all, ";")
+end
+
+-- The street map. Drawn here, not with `route-map`: a package may replace
+-- that component without being asked about, and would hear where the user is.
+local function street(props: Props, picked: number?, can_locate: boolean?): any
+	local pins: { any }, legs: { any } = {}, {}
+	for index, stop in props.stops do
+		pins[index] = {
+			lat = stop.lat,
+			lon = stop.lon,
+			label = tostring(index),
+			color = if picked == index then "accent" else nil,
+			selected = picked == index,
+			msg = { stop = index },
+		}
+		local before = props.stops[index - 1]
+		if before then
+			table.insert(legs, { via = { before.lat, before.lon, stop.lat, stop.lon }, mode = props.travel or "car" })
+		end
+	end
+	if me then
+		table.insert(pins, { lat = me.lat, lon = me.lon, color = "accent", shape = "dot", selected = true })
+	end
+	-- One stop shows its town; more are framed together.
+	local only = if #props.stops == 1 then props.stops[1] else nil
+	return ui.map {
+		class = "trip-street",
+		pins = pins,
+		routes = if #legs > 0 then legs else nil,
+		routed = { leg = true },
+		center = center or if only then { only.lat, only.lon } else nil,
+		zoom = if center then zoom elseif only then 11 else nil,
+		glide = center ~= nil,
+		locate = can_locate and { locate = true } or nil,
+		grow = true,
+	}
+end
+
+-- What the provider answered.
+local function located(msg: any, props: Props)
+	local at = asked
+	asked = nil
+	-- Other stops came while it looked: the map frames those.
+	if not at or asked_over ~= places(props) then
+		return
+	elseif not msg.ok then
+		problem = msg.error
+		return
+	end
+	me = { lat = msg.lat, lon = msg.lon }
+	-- The map moves for a new `center` only, and the user may have dragged it
+	-- away from this very place: a hair to the side makes it new.
+	local lat = msg.lat
+	if center and center[1] == lat then
+		lat += if lat > 0 then -1e-7 else 1e-7
+	end
+	center = { lat, msg.lon }
+	zoom = math.max(at, NEAR)
+	over = places(props)
+end
+
+-- An id for a stop's card: its name's letters, and a number for the stop and what is looked up about
+-- it, which a card does once, so one with another `place` is a new card.
+local function card_id(stop: Stop): string
+	local hash = 5381
+	for _, byte in { string.byte(`{stop_key(stop)}:{stop.place or ""}`, 1, -1) } do
+		hash = (hash * 33 + byte) % 0x100000000
+	end
+	return `{string.sub(string.gsub(stop.name, "[^%w]+", "-") :: any, 1, 40)}-{hash}`
+end
+
+-- Whether there is more to a stop than its line in the list.
+local function has_card(stop: Stop): boolean
+	return (stop.place or stop.about or stop.warning or stop.facts) ~= nil
+end
+
+-- The stop shown: the one picked, else the first with a card the user has
+-- not closed, so what the agent just found is there to see.
+local function shown(props: Props, state: any): number?
+	for index, stop in props.stops do
+		if stop_key(stop) == state.stop then
+			return index
+		end
+	end
+	for index, stop in props.stops do
+		if has_card(stop) and not state.closed[stop_key(stop)] then
+			return index
+		end
+	end
+	return nil
+end
+
+local function spell(seconds: number): string
+	local minutes = math.max(1, math.floor(seconds / 60 + 0.5))
+	if minutes < 60 then
+		return `{minutes} min`
+	end
+	return `{minutes // 60} h {string.format("%02d", minutes % 60)}`
+end
+
+return component {
+	title = "Trip Map",
+	category = "Simple",
+	icon = "map",
+	description = "A trip on a street map filling its space: numbered stops joined by road, and a card listing them with each leg's real travel time and the total. A stop can have a card of its own: photos looked up by its name, facts, a warning.",
+	when = "Planning a trip, a route, a day out, a set of places. One stop shows one place.",
+	props = {
+		["id"] = "an id of its own",
+		["stops"] = "the places in order: { name, lat, lon, note? (\"2 nights\") }; for a card also place? (the name it is known by: its photos come from it), about?, warning?, facts? = { { label, value } }, link?. The first with a card shows it, the others when clicked",
+		["travel"] = "\"car\" (default), \"bike\" or \"walk\"",
+		["title"] = "a heading over the list",
+	},
+	styles = {
+		[".trip-street"] = { radius = 8, border = "all", border_color = "border" },
+		[".trip-card"] = { background = "card", border = "all", border_color = "border", radius = 12, padding = 8, shadow = "0 4px 16px #0000001f" },
+		[".trip-notice"] = { background = "card", border = "all", border_color = "border", radius = 8, padding = { 6, 10 }, shadow = "0 4px 16px #0000001f" },
+		[".trip-stop"] = { padding = { 5, 8 }, radius = 7 },
+		[".trip-stop:hover"] = { background = "list-hover" },
+		[".trip-stop:selected"] = { background = "secondary" },
+	},
+	example = {
+		id = "example",
+		stops = {
+			{ name = "San Francisco", lat = 37.7749, lon = -122.4194, note = "Start" },
+			{ name = "Monterey", lat = 36.6002, lon = -121.8947, about = "A bay, an aquarium and Cannery Row.", facts = { { label = "Stay", value = "1 night" } } },
+		},
+	},
+
+	-- The location provider answers it, so no other mod may ask through it.
+	guarded = true,
+
+	init = function(previous: any)
+		local state = previous or {}
+		state.seconds = state.seconds or {}
+		-- Stops whose card the user closed.
+		state.closed = state.closed or {}
+		if type(state.stop) ~= "string" then
+			state.stop = nil
+		end
+		return state
+	end,
+
+	update = function(state: any, msg: any, props: Props)
+		if type(msg) ~= "table" then
+			return
+		elseif msg.locate then
+			if asked then
+				return
+			end
+			asked = msg.zoom
+			asked_over = places(props)
+			problem = nil
+			return state, { { to = "provider:location", msg = { find = true, id = "located" } } }
+		elseif msg.reply == "located" then
+			located(msg, props)
+			return state
+		elseif msg.dismiss then
+			problem = nil
+			return state
+		end
+		-- One that left the trip is not picked again if it comes back.
+		local there = false
+		for _, stop in props.stops do
+			there = there or stop_key(stop) == state.stop
+		end
+		if not there then
+			state.stop = nil
+		end
+		if msg.stop or msg.close then
+			local at = shown(props, state)
+			local current = at and stop_key(props.stops[at])
+			-- A pin says which of the stops it is, a row its key.
+			local pin = type(msg.stop) == "number" and props.stops[msg.stop]
+			local stop = if msg.close then current elseif pin then stop_key(pin) else msg.stop
+			if stop == current then
+				-- No other card takes its place until there is a new one.
+				state.stop = nil
+				for _, other in props.stops do
+					if has_card(other) then
+						state.closed[stop_key(other)] = true
+					end
+				end
+			else
+				state.stop = stop
+			end
+		elseif msg.leg and msg.route then
+			state.seconds[leg_key(props, msg.route)] = msg.seconds
+		end
+		return state
+	end,
+
+	build = function(props: Props, state: any, app: any)
+		-- Other stops: the map frames them again, without the user's place,
+		-- which may be far from them and is old by now.
+		if center and over ~= places(props) then
+			me, center = nil, nil
+		end
+		local can_locate = app and app.location ~= nil and app.location.available == true
+		local rows: { any } = {}
+		local total: number, known = 0, true
+		-- Where the stop shown is now; nowhere once it left the trip.
+		local picked = shown(props, state)
+		local card = picked and has_card(props.stops[picked]) and props.stops[picked]
+		for index, stop in props.stops do
+			local seconds: number? = if index > 1 then state.seconds[leg_key(props, index - 1)] else nil
+			if index > 1 then
+				total += seconds or 0
+				known = known and seconds ~= nil
+			end
+			local key = stop_key(stop)
+			table.insert(rows, ui.row {
+				class = "trip-stop",
+				align = "center",
+				selected = picked == index,
+				msg = { stop = key },
+				ui.row { width = 16, shrink = false, ui.text { tostring(index), size = "small", tone = "muted" } },
+				ui.column {
+					grow = true,
+					gap = "none",
+					ui.text { stop.name, truncate = true },
+					stop.note and ui.text { stop.note, size = "small", tone = "muted", wrap = true },
+				},
+				seconds and ui.text { spell(seconds), size = "small", tone = "muted" },
+			})
+		end
+		local most = if card then 4 else 9
+		return ui.column {
+			grow = true,
+			gap = "none",
+			street(props, picked, can_locate),
+			-- Beside the map's buttons, which take 38 pixels of the corner.
+			(asked or problem) and ui.row {
+				class = "trip-notice",
+				float = { top = 8, right = 46 },
+				-- A problem is a sentence or two, which wrap in a width.
+				width = if problem then 280 else nil,
+				gap = "small",
+				align = if problem then "start" else "center",
+				if problem then ui.column { grow = true, ui.text { problem, size = "small", wrap = true } } else ui.text { "Finding where you are…", size = "small" },
+				problem and icon_button { icon = "close", size = "small", tooltip = "Close", msg = { dismiss = true } },
+			},
+			#rows > 0 and ui.column {
+				class = "trip-side",
+				float = { top = 14, left = 14, bottom = 14 },
+				width = 300,
+				gap = "normal",
+				ui.column {
+					class = "trip-card",
+					shrink = false,
+					gap = "none",
+					props.title and ui.text { props.title, weight = "semibold", style = { padding = { 4, 8 } } },
+					-- With a card under it, a long list leaves it room.
+					ui.column { gap = "none", scroll = #rows > most, height = if #rows > most then most * 42 else nil, table.unpack(rows) },
+					known and #rows > 2 and ui.row { style = { padding = { 6, 8, 2, 8 } }, ui.text { "On the way", size = "small", tone = "muted" }, ui.spacer(), ui.text { spell(total), size = "small", weight = "medium" } },
+				},
+				-- Its own height, or what the window leaves it, and then its words
+				-- scroll.
+				card and ui.column { gap = "none", place_card {
+					-- Each place has its own, so a new one is looked up.
+					id = `place-{card_id(card)}`,
+					name = card.name,
+					place = card.place,
+					lat = card.lat,
+					lon = card.lon,
+					note = card.note,
+					about = card.about,
+					warning = card.warning,
+					facts = card.facts,
+					link = card.link,
+					close = { close = true },
+				} },
+			},
+		}
+	end,
+}
+
+end
+WINDOWS.now = function()
+--[[window]]
+end
+-- One window: its file is put in WINDOWS.now, and its state goes out with
+-- every drawing, so the next edit of the file can start from it.
+local shown: any = nil
+local state: any = nil
+local link: string? = nil
+
+local function part(msg: any)
+	local inner = msg.msg
+	-- What the page adds to a message, such as a slider's value, is beside it.
+	if type(inner) == "table" then
+		for key, value in msg do
+			if key ~= "part" and key ~= "msg" then
+				inner[key] = value
+			end
+		end
+	end
+	local one = live[msg.part]
+	if one then
+		local now, sends = one.update(parts[msg.part], inner, one.props)
+		parts[msg.part] = now or parts[msg.part]
+		for _, send in sends or {} do
+			link = if send.to == "app:open" then send.msg else link
+		end
+	end
+end
+
+sheprd.mod {
+	update = function(_, msg)
+		if msg.open then
+			parts = msg.state and msg.state.parts or {}
+			shown = WINDOWS.now()
+			state = shown.init(msg.state)
+		elseif type(msg.send) == "table" and msg.send.part then
+			part(msg.send)
+		elseif msg.send ~= nil and shown.update then
+			shown.update(state, msg.send)
+		end
+		local tree, open = shown.view(state, APP), link
+		state.parts, link = parts, nil
+		return nil, { sheprd.send("draw", json {
+			tree = tree,
+			link = open,
+			tab = shown.tab,
+			state = state,
+			styles = if msg.open then STYLES else nil,
+		}) }
+	end,
+	view = function()
+		return nil
+	end,
+}

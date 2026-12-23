@@ -87,6 +87,7 @@ mod requests;
 mod scratch_windows;
 mod selecting;
 mod sharing;
+pub(crate) mod staying;
 mod text;
 mod toasts;
 mod updates;
@@ -729,6 +730,7 @@ impl MoonframeApp {
             Command::Maximize => window.zoom_window(),
             Command::ToggleFullscreen => window.toggle_fullscreen(),
             Command::CloseWindow if self.held(guard::Closing::Window, cx) => {},
+            Command::CloseWindow if self.stays(window, cx) => {},
             Command::CloseWindow => window.remove_window(),
             Command::ShowThemes => self.show_themes(cx),
             Command::Inspect => self.inspect_for(from, cx),
@@ -746,6 +748,7 @@ impl MoonframeApp {
     /// Shares the window's state with the views as `app.window`.
     fn sync_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if window.is_window_active() {
+            staying::active(window);
             let id = self.id;
             self.hub.update(cx, |hub, _| hub.raise(id));
             if window.focused(cx).is_none() {
@@ -899,6 +902,7 @@ impl MoonframeApp {
                 if panel::is(window) {
                     panel::show();
                 } else {
+                    staying::keep(window);
                     window.activate_window();
                 }
             });
@@ -926,16 +930,13 @@ impl MoonframeApp {
         self.layers = Some(layers);
     }
 
-    /// Lays the app over again when the installed packages change: mods
-    /// and providers that stay keep running, and the new folders are
-    /// watched. False if the layers are the same.
-    fn reload_packages(&mut self, cx: &mut Context<Self>) -> bool {
-        let base = self.layers.clone().unwrap_or_else(|| self.folders.roots());
-        self.lay_over(base, cx)
-    }
-
-    /// [`Self::reload_packages`] over `base`, read from the folders already.
-    fn lay_over(&mut self, base: Roots, cx: &mut Context<Self>) -> bool {
+    /// Lays the app over again when the registered entries change, over the
+    /// layers it has: this reads no list of packages. Mods and providers
+    /// that stay keep running, and the new folders are watched. False if
+    /// the entries are the same.
+    pub(crate) fn reload_entries(&mut self, cx: &mut Context<Self>) -> bool {
+        let base = (self.layers.as_ref()).unwrap_or(self.workspace.roots());
+        let base = base.clone();
         let roots = self.hub.read(cx).entry_roots(base);
         if &roots == self.workspace.roots() {
             return false;

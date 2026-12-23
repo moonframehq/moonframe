@@ -42,7 +42,7 @@ pub(super) fn listen(entries: moonframe_core::entries::Entries, cx: &mut App) {
                     };
                     if needs_reload {
                         app.update(cx, |app, cx| {
-                            app.reload_packages(cx);
+                            app.reload_entries(cx);
                         });
                     }
                 }

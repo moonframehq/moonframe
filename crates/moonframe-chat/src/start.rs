@@ -5,10 +5,7 @@ use {
     crate::{Chat, Chats, State, commands, keep, lock, missing, now_ms, offers, place, recording},
     moonframe_providers::Handle,
     serde_json::Value,
-    std::{
-        path::{Path, PathBuf},
-        sync::Arc,
-    },
+    std::{path::Path, sync::Arc},
 };
 
 /// What `{ start = .. }` and `{ warm = .. }` ask for.
@@ -58,7 +55,7 @@ impl Chats {
                 place::own(cwd, moonframe_providers::editable())?
             },
             Some(cwd) => {
-                let home = std::env::var_os("HOME").map(PathBuf::from);
+                let home = moonframe_providers::program::home();
                 place::expand(cwd, home.as_deref())
             },
             None => self.cwd.clone(),
@@ -66,8 +63,7 @@ impl Chats {
         if !cwd.is_absolute() || !cwd.is_dir() {
             return Err(format!("{} is not a folder", cwd.display()));
         }
-        self.serial += 1;
-        let id = format!("{}-{}", now_ms(), self.serial);
+        let id = self.new_id(now_ms());
         Ok(Chat {
             session: ask.load.clone(),
             settings: ask.settings.clone(),
@@ -78,6 +74,20 @@ impl Chats {
                 cwd.display().to_string(),
             )
         })
+    }
+
+    /// An id no chat has, for one made at `now`, in milliseconds. The count
+    /// starts again at each launch, so a saved chat may have the id already
+    /// where the clock stood still or was set back.
+    pub(crate) fn new_id(&mut self, now: u64) -> String {
+        let state = lock(&self.state);
+        loop {
+            self.serial += 1;
+            let id = format!("{now}-{}", self.serial);
+            if state.chat(&id).is_none() {
+                return id;
+            }
+        }
     }
 
     pub(crate) fn start_chat(

@@ -1,0 +1,16 @@
+{
+  "places": [
+    {
+      "id": 2267057,
+      "name": "Lisbon",
+      "region": "Lisbon District, Portugal",
+      "now": { "code": 2, "celsius": 16.4, "day": true },
+      "days": [
+        { "date": "2026-12-22", "code": 2, "high": 17.2, "low": 10.1, "rain": 5 },
+        { "date": "2026-12-23", "code": 61, "high": 15.8, "low": 11.3, "rain": 80 },
+        { "date": "2026-12-24", "code": 0, "high": 16.9, "low": 9.4, "rain": 0 }
+      ]
+    }
+  ],
+  "searching": false
+}

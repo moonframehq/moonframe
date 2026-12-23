@@ -229,9 +229,14 @@ fn guarded(rest: &Path) -> bool {
         .iter()
         .any(|name| matches!(name.as_str(), "provider" | "providers"))
         || names.last().is_some_and(|name| name == "provider.toml")
-        || names
-            .last()
-            .is_some_and(|name| matches!(name.as_str(), "moonframe.toml" | "packages.toml"))
+        || names.last().is_some_and(|name| {
+            matches!(
+                name.as_str(),
+                // The last two: what the user let packages use, and which of
+                // the app's components they may replace.
+                "moonframe.toml" | "packages.toml" | "capabilities.toml" | "replaces.toml"
+            )
+        })
 }
 
 /// `path` with its nearest folder that exists resolved: a file being made
@@ -548,6 +553,8 @@ mod tests {
             "app/Providers/mine/main.wasm",
             "app/moonframe.toml",
             "app/packages.toml",
+            "app/capabilities.toml",
+            "app/replaces.toml",
             "app",
         ] {
             let paths = [PathBuf::from(guarded)];

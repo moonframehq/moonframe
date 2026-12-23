@@ -7,14 +7,16 @@
 //! main thread.
 
 use {
-    super::{App, Contents, List, beside, contents::Asking, printable, source::package_name},
+    super::{
+        App, Contents, DRAWN, List, beside, contents::Asking, printable, source::package_name,
+    },
     moonframe_core::Miniature,
     serde::{Deserialize, Deserializer},
     std::{
         collections::BTreeSet,
         env, fs,
         path::{Path, PathBuf},
-        sync::{Mutex, TryLockError},
+        sync::{Mutex, PoisonError},
     },
 };
 
@@ -240,17 +242,36 @@ pub(crate) fn needed_folders(own: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Held while a package is being changed: two installs in one process would
-/// clone into the same place, and each would write the list it read.
-static CHANGING: Mutex<()> = Mutex::new(());
+/// The folders whose packages are being changed: two installs in one folder
+/// would clone into the same place, and each would write the list it read.
+static CHANGING: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
-fn alone<T>(change: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
-    let _held = match CHANGING.try_lock() {
-        Ok(held) => held,
-        Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
-        Err(TryLockError::WouldBlock) => {
-            return Err("another plugin is being changed; try again when it is done".to_owned());
-        },
+/// A folder in [`CHANGING`], taken out when dropped, also by a panic.
+struct Changing(PathBuf);
+
+impl Changing {
+    /// Claims `own`, unless a change there is still going on.
+    fn claim(own: &Path) -> Option<Self> {
+        // Two spellings of one folder are one folder; one not made yet has
+        // only the spelling it was given.
+        let own = own.canonicalize().unwrap_or_else(|_| own.to_owned());
+        let mut changing = CHANGING.lock().unwrap_or_else(PoisonError::into_inner);
+        // Lazily: a guard made for a refused claim would free the folder.
+        changing.insert(own.clone()).then(|| Self(own))
+    }
+}
+
+impl Drop for Changing {
+    fn drop(&mut self) {
+        let mut changing = CHANGING.lock().unwrap_or_else(PoisonError::into_inner);
+        changing.remove(&self.0);
+    }
+}
+
+/// Runs `change` on the packages in `own`, alone there.
+fn alone<T>(own: &Path, change: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    let Some(_held) = Changing::claim(own) else {
+        return Err("another plugin is being changed; try again when it is done".to_owned());
     };
     change()
 }
@@ -290,7 +311,7 @@ fn install_from(
     always: bool,
     ask: &dyn Fn(Vec<String>) -> bool,
 ) -> Result<(), String> {
-    alone(|| {
+    alone(own, || {
         let writers = super::writers_over(own, shipped);
         super::install(own, source, &|contents| {
             debug_assert_eq!(contents.asking, Asking::Fresh);
@@ -301,6 +322,7 @@ fn install_from(
             if (always || !asks.is_empty()) && !ask(asks) {
                 return Err(DECLINED.to_owned());
             }
+            super::replaced::keep(contents, own, &writers)?;
             // Every capability was on the list the user just allowed.
             super::consent::choose(contents, own, true, &mut |_, _, _| Ok(true))
         })
@@ -322,6 +344,12 @@ pub(super) fn asks(contents: &Contents, writers: &[String]) -> Vec<String> {
     });
     runs.into_iter()
         .chain(replaces.into_iter().map(|name| {
+            if let Some(name) = name.strip_prefix(DRAWN) {
+                return format!(
+                    "components/{name}: takes the place of a component the app draws, and can do \
+                     all the app itself can, such as use the accounts you signed in to"
+                );
+            }
             if name.starts_with("components/") {
                 return format!(
                     "{name}: takes the place of a component the app trusts to know where you are"
@@ -338,7 +366,7 @@ pub(super) fn asks(contents: &Contents, writers: &[String]) -> Vec<String> {
 
 /// Uninstalls the package `id` from `own`; a linked folder stays as it is.
 pub fn remove(own: &Path, id: &str) -> Result<(), String> {
-    alone(|| {
+    alone(own, || {
         if needed(own)?.contains(id) {
             return Err("the app needs it".to_owned());
         }
@@ -348,7 +376,7 @@ pub fn remove(own: &Path, id: &str) -> Result<(), String> {
 
 /// Turns the package `id` in `own` on or off.
 pub fn set_enabled(own: &Path, id: &str, enabled: bool) -> Result<(), String> {
-    alone(|| {
+    alone(own, || {
         if !enabled && needed(own)?.contains(id) {
             return Err("the app needs it".to_owned());
         }
