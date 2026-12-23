@@ -106,6 +106,7 @@ mod simple_calendars;
 mod simple_copies;
 mod simple_examples;
 mod simple_history;
+mod simple_past;
 mod simple_plugins;
 mod simple_reopen;
 mod simple_tabs;

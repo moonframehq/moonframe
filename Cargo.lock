@@ -8484,6 +8484,7 @@ dependencies = [
  "moonframe-mux",
  "moonframe-notes",
  "moonframe-packages",
+ "moonframe-past",
  "moonframe-pi",
  "moonframe-planner",
  "moonframe-procs",
@@ -8982,6 +8983,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonframe-past"
+version = "1.11.0"
+dependencies = [
+ "chrono",
+ "moonframe-core",
+ "moonframe-providers",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "moonframe-pi"
 version = "1.11.0"
 dependencies = [
@@ -9106,6 +9120,7 @@ dependencies = [
  "moonframe-git",
  "moonframe-mux",
  "moonframe-packages",
+ "moonframe-past",
  "moonframe-pi",
  "moonframe-planner",
  "moonframe-procs",

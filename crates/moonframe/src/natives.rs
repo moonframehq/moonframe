@@ -42,6 +42,7 @@ pub(crate) fn natives() -> Natives {
         ("mcp", mcp),
         ("media", media),
         ("notes", notes),
+        ("past", past),
         ("pi", pi),
         ("planner", planner),
         ("procs", procs),
@@ -209,6 +210,16 @@ fn media() -> Box<dyn Native> {
 #[cfg(feature = "notes")]
 fn notes() -> Box<dyn Native> {
     moonframe_notes::native()
+}
+
+#[cfg(feature = "past")]
+fn past() -> Box<dyn Native> {
+    moonframe_past::native()
+}
+
+#[cfg(not(feature = "past"))]
+fn past() -> Box<dyn Native> {
+    Box::new(LeftOut)
 }
 
 #[cfg(feature = "pi")]
@@ -430,6 +441,7 @@ fn words() -> Box<dyn Native> {
         feature = "location",
         feature = "media",
         feature = "notes",
+        feature = "past",
         feature = "pi",
         feature = "planner",
         feature = "procs",
@@ -511,6 +523,7 @@ mod tests {
             "location",
             "media",
             "notes",
+            "past",
             "pi",
             "procs",
             "projects",
