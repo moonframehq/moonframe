@@ -37,7 +37,10 @@ pub(crate) type Status = BTreeMap<String, Known>;
 pub(crate) fn find() -> Option<PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     moonframe_providers::program::find("sheprd", &path).or_else(|| {
-        let home = std::env::var_os("HOME").map(PathBuf::from);
+        if cfg!(windows) {
+            return moonframe_providers::program::sheprd("sheprd");
+        }
+        let home = moonframe_providers::program::home();
         [Some(PathBuf::from("/")), home]
             .into_iter()
             .flatten()

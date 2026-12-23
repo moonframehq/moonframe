@@ -1,0 +1,249 @@
+//! The provider against a chat program that is a process of its own, on every
+//! system: this same executable, which stands in for `sheprd-acp`. It listens
+//! where it is told, speaks the chat protocol, and has an "agent" under it.
+//!
+//! No test harness, as the program is started with `sheprd-acp`'s arguments.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use {
+    herdr_chat_protocol::{
+        Change, ClientMessage, Command, Cursor, ENDPOINT_ENV, EndpointId, Entry, EntryId,
+        EntryKind, ServerMessage, Transcript, VERSION, endpoint_address, read_frame, write_frame,
+    },
+    moonframe_providers::{Event, Handle, Native, from_json, to_json},
+    serde_json::{Value, json},
+    sheprd_client::private_endpoint::{Connection, Listener},
+    std::{
+        path::Path,
+        process::{Command as Program, Stdio},
+        sync::{Arc, Mutex},
+        thread,
+        time::{Duration, Instant},
+    },
+};
+
+const FOLDER: &str = "MOONFRAME_PEER_TEST";
+/// The file that names where the agent listens, which is how it is known to run.
+const AGENT: &str = "agent-endpoint";
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("--help") => println!("Options:\n  --headless"),
+        Some("agents") => println!("claude"),
+        Some("--headless") => serve(&args),
+        Some("peer-agent") => agent(),
+        // Asked for its tests by a runner, or run by it.
+        Some("--list") => {},
+        _ => match std::env::var_os(FOLDER) {
+            Some(folder) => a_chat_starts_answers_outlives_the_app_and_ends(Path::new(&folder)),
+            None => again(),
+        },
+    }
+}
+
+/// Runs the test with a state folder of its own, and as an app opened from
+/// the desktop is on Windows: without a `HOME`.
+fn again() {
+    let builder = tempfile::Builder::new();
+    // Short, as a socket's path must be.
+    let dir = if cfg!(unix) {
+        builder.tempdir_in("/tmp")
+    } else {
+        builder.tempdir()
+    }
+    .unwrap();
+    let folder = dir.path().canonicalize().unwrap();
+    let status = Program::new(std::env::current_exe().unwrap())
+        .env(FOLDER, &folder)
+        .env("XDG_STATE_HOME", &folder)
+        .env_remove("HOME")
+        .env_remove(ENDPOINT_ENV)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    println!("peer: ok");
+}
+
+/// `sheprd-acp --headless`: one conversation, told whole to whoever connects.
+fn serve(args: &[String]) {
+    assert!(args.iter().any(|arg| arg == "claude"), "{args:?}");
+    let endpoint: EndpointId = std::env::var(ENDPOINT_ENV).unwrap().parse().unwrap();
+    let mut agent = Program::new(std::env::current_exe().unwrap())
+        .arg("peer-agent")
+        .stdin(Stdio::null())
+        .spawn()
+        .unwrap();
+    thread::spawn(move || agent.wait());
+    let listener = Listener::bind(&endpoint_address(&endpoint).unwrap()).unwrap();
+    let mut transcript = Transcript::new("Claude");
+    let mut cursor = Cursor::new_epoch();
+    loop {
+        let (mut reader, mut writer, _closer) = listener.accept().unwrap().split().unwrap();
+        while let Ok(Some(message)) = read_frame::<_, ClientMessage>(&mut reader) {
+            let answers = match message {
+                ClientMessage::Hello { .. } => vec![
+                    ServerMessage::Welcome {
+                        agent: "Claude".to_owned(),
+                        pane: None,
+                        version: VERSION,
+                    },
+                    ServerMessage::Snapshot {
+                        cursor,
+                        transcript: Box::new(transcript.clone()),
+                    },
+                ],
+                ClientMessage::Command {
+                    id,
+                    command: Command::Prompt { text, .. },
+                } => {
+                    cursor.seq += 1;
+                    let change = Change::Push {
+                        entry: Entry {
+                            id: EntryId(cursor.seq),
+                            kind: EntryKind::Agent {
+                                text: format!("heard {text}"),
+                            },
+                        },
+                    };
+                    transcript.apply(&change).unwrap();
+                    vec![
+                        ServerMessage::Change { change, cursor },
+                        ServerMessage::Ack { id, rejected: None },
+                    ]
+                },
+                _ => Vec::new(),
+            };
+            for answer in answers {
+                if write_frame(&mut writer, &answer).is_err() {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// What the chat program starts, which has to end with it.
+fn agent() {
+    let endpoint = EndpointId::random();
+    let listener = Listener::bind(&endpoint_address(&endpoint).unwrap()).unwrap();
+    let folder = std::env::var_os(FOLDER).unwrap();
+    let file = Path::new(&folder).join(AGENT);
+    // Whole once it is there.
+    let partial = file.with_extension("partial");
+    std::fs::write(&partial, endpoint.as_str()).unwrap();
+    std::fs::rename(partial, file).unwrap();
+    loop {
+        drop(listener.accept());
+    }
+}
+
+/// Whether anything answers at `endpoint`.
+fn answers(endpoint: &str) -> bool {
+    let address = endpoint_address(&endpoint.parse().unwrap()).unwrap();
+    Connection::connect(&address, Duration::from_millis(200)).is_ok()
+}
+
+struct App {
+    chats: Box<dyn Native>,
+    host: Handle,
+    seen: Arc<Mutex<Vec<Event>>>,
+}
+
+impl App {
+    fn open(folder: &Path) -> Self {
+        let settings = json!({
+            "starters": ["shell"], "program": std::env::current_exe().unwrap(),
+            "cwd": folder, "store": folder.join("chats.json"),
+        });
+        let seen: Arc<Mutex<Vec<Event>>> = Arc::default();
+        let events: moonframe_providers::Events = {
+            let seen = Arc::clone(&seen);
+            Arc::new(move |event| seen.lock().unwrap().push(event))
+        };
+        let host = Handle::new("chat", folder, from_json(&settings).unwrap(), events);
+        let mut chats = moonframe_chat::native();
+        chats.start(&host).unwrap();
+        Self { chats, host, seen }
+    }
+
+    fn send(&mut self, message: &Value) {
+        let message = from_json(message).unwrap();
+        self.chats.receive(&self.host, "shell", message);
+    }
+
+    /// What `found` finds in what the provider said, newest first.
+    fn wait<T>(&mut self, what: &str, found: impl Fn(&Event) -> Option<T>) -> T {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            self.chats.tick(&self.host);
+            if let Some(found) = self.seen.lock().unwrap().iter().rev().find_map(&found) {
+                return found;
+            }
+            assert!(Instant::now() < deadline, "{what}: {}", self.last());
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn answer(&mut self, action: &'static str) -> Value {
+        self.wait(action, move |event| match event {
+            Event::Sent { msg, .. } => Some(to_json(msg)).filter(|msg| msg["action"] == action),
+            _ => None,
+        })
+    }
+
+    /// Waits for a chat that is live and shows `text`.
+    fn shows(&mut self, text: &'static str) {
+        self.wait(text, move |event| {
+            let Event::Published { data, .. } = event else {
+                return None;
+            };
+            let chat = to_json(data)["chats"][0].clone();
+            (chat["status"] == "live" && chat["view"].to_string().contains(text)).then_some(())
+        });
+    }
+
+    fn last(&self) -> Value {
+        let seen = self.seen.lock().unwrap();
+        let last = seen.iter().rev().find_map(|event| match event {
+            Event::Published { data, .. } => Some(to_json(data)),
+            _ => None,
+        });
+        last.unwrap_or_default()
+    }
+}
+
+fn a_chat_starts_answers_outlives_the_app_and_ends(folder: &Path) {
+    let mut app = App::open(folder);
+    app.send(&json!({ "start": "claude" }));
+    let started = app.answer("start");
+    assert_eq!(started["ok"], true, "{started}");
+    let chat = started["chat"].clone();
+    // Sent while it starts: held, and sent as it attaches.
+    app.send(&json!({ "prompt": "one", "chat": chat }));
+    assert_eq!(app.answer("prompt")["ok"], true);
+    app.shows("heard one");
+    let agent = app.wait("the agent runs", |_| {
+        std::fs::read_to_string(folder.join(AGENT)).ok()
+    });
+    assert!(answers(&agent));
+
+    // The app quits: the chat goes on, and the next launch finds it as it was.
+    drop(app);
+    assert!(answers(&agent), "the agent ended with the app");
+    let mut app = App::open(folder);
+    app.shows("heard one");
+    app.send(&json!({ "prompt": "two", "chat": chat }));
+    app.shows("heard two");
+    assert_eq!(app.answer("prompt")["ok"], true);
+
+    // Closing it ends the program and the agent under it.
+    app.send(&json!({ "close": chat }));
+    assert_eq!(app.answer("close")["ok"], true);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while answers(&agent) {
+        assert!(Instant::now() < deadline, "closing left the agent running");
+        thread::sleep(Duration::from_millis(20));
+    }
+}

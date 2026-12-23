@@ -164,12 +164,11 @@ fn it_says_what_it_works_on_while_the_turn_runs() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn the_provider_sends_a_step_once_and_shares_where_it_stands() {
     use herdr_chat_protocol::{ClientMessage, read_frame};
     let chats = Chats::default();
-    let (writer, mut server) = std::os::unix::net::UnixStream::pair().unwrap();
+    let ((_, writer), (mut server, _)) = crate::connection::pair();
     {
         let mut state = lock(&chats.state);
         let mut live = crate::room::tests::busy(1, 0, Phase::Live);
@@ -341,7 +340,6 @@ fn any_view_with_a_draft_holds_it_until_the_last_is_empty() {
     assert!(!held());
 }
 
-#[cfg(unix)]
 #[test]
 fn a_prompt_another_mod_may_not_send_leaves_auto_as_it_was() {
     let chats = provider();

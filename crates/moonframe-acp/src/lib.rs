@@ -830,7 +830,7 @@ impl Acp {
             "allow": self.allow.iter().map(|(name, allow)| (name.clone(), json!(allow.name()))).collect::<serde_json::Map<_, _>>(),
             // The app as the host says an agent changes it: its folders,
             // lowest first, and the command that checks it.
-            "target": self.editable.as_ref().map(|editable| json!({
+            "target": self.editable.as_ref().map(Editable::readable).map(|editable| json!({
                 "title": editable.title,
                 "app": editable.app,
                 "writable": editable.writable,

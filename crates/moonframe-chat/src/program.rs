@@ -1,17 +1,22 @@
 //! Sheprd's chat program (`sheprd-acp`, once `herdr-acp`): finding it, starting a chat in it with no view
 //! of its own, finding where that chat listens, and ending it.
 //!
-//! Herdr learns a chat's endpoint from the pane it runs in; a chat started
-//! here runs in none, so its endpoint is the socket its process listens on,
-//! named after the endpoint's id in herdr's private endpoint folder.
+//! A chat is given the endpoint it listens at as it starts. A program from
+//! before that picks its own, which on Unix is found by its process.
 
 pub(crate) mod bounded;
 pub(crate) mod endpoint;
+mod process;
+
+pub(crate) use self::process::{Process, end};
 
 use {
-    self::bounded::Bounds,
-    crate::offers::{self, Offer},
-    herdr_chat_protocol::{EndpointId, SETTINGS_ENV},
+    self::{bounded::Bounds, process::apart},
+    crate::{
+        connection,
+        offers::{self, Offer},
+    },
+    herdr_chat_protocol::{ENDPOINT_ENV, EndpointId, SETTINGS_ENV},
     std::{
         ffi::OsStr,
         fs::File,
@@ -28,6 +33,10 @@ use {
 pub(crate) const PROGRAMS: &[&str] = &["sheprd-acp", "herdr-acp"];
 /// How long a new chat may take to start listening.
 const LISTEN_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long it has to listen where it was told, before it is looked for
+/// elsewhere.
+#[cfg(unix)]
+const TOLD: Duration = Duration::from_secs(3);
 /// How long `--help` may take before giving up on app-provided MCP servers.
 const HELP_TIMEOUT: Duration = Duration::from_secs(5);
 /// How much of `--help` output to keep in memory; the rest is drained.
@@ -49,7 +58,8 @@ const BUNDLES: &[&str] = &[
 ];
 
 /// Where an installed app keeps the program: in `/Applications`, then in
-/// the user's own `~/Applications`, each app's newest name first.
+/// the user's own `~/Applications`, each app's newest name first; on Windows
+/// where Sheprd's installer put it.
 pub(crate) fn bundled(home: Option<&Path>) -> Vec<PathBuf> {
     let roots = [Some(Path::new("/")), home];
     roots
@@ -62,6 +72,11 @@ pub(crate) fn bundled(home: Option<&Path>) -> Vec<PathBuf> {
                     .map(move |program| root.join(bundle).join(program))
             })
         })
+        .chain(
+            PROGRAMS
+                .iter()
+                .filter_map(|program| moonframe_providers::program::sheprd(program)),
+        )
         .collect()
 }
 
@@ -200,23 +215,6 @@ fn takes_mcp_servers_within(program: &Path, path: &OsStr, timeout: Duration) -> 
     }
 }
 
-/// Forcefully ends a spawned child (and its process group) and reaps it.
-fn kill_and_reap(child: &mut Child) {
-    #[cfg(unix)]
-    {
-        use rustix::process::{Pid, Signal, kill_process_group};
-        if let Some(pid) = i32::try_from(child.id()).ok().and_then(Pid::from_raw) {
-            let _ = kill_process_group(pid, Signal::KILL);
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        end(child.id());
-    }
-    let _ = child.kill();
-    let _ = child.wait();
-}
-
 /// Whether help text lists [`MCP_OPTION`] as one of its options.
 pub(crate) fn help_names_mcp_option(help: &str) -> bool {
     help.lines()
@@ -254,8 +252,8 @@ pub(crate) fn spawn(
     runs: impl FnOnce(u32),
     cancelled: impl Fn() -> bool,
 ) -> Result<(u32, EndpointId), String> {
-    let folders = endpoint::folders();
-    if folders.is_empty() {
+    let told = EndpointId::random();
+    if endpoint::address(&told).is_none() {
         return Err("Sheprd's chat folder is unknown here".to_owned());
     }
     let mut command = Command::new(spawn.program);
@@ -289,9 +287,8 @@ pub(crate) fn spawn(
     command
         .current_dir(spawn.cwd)
         .env("PATH", spawn.path)
-        // A new chat needs its own listening socket, including when Moonframe
-        // was launched from inside another Sheprd chat.
-        .env_remove(herdr_chat_protocol::ENDPOINT_ENV)
+        // Its own, also when the app was launched from inside another chat.
+        .env(ENDPOINT_ENV, told.as_str())
         // Not a Herdr pane or terminal, even when the app runs in one.
         .env_remove("HC_TERMINAL_ID")
         .env_remove("HC_TERMINAL_SOCKET")
@@ -308,11 +305,7 @@ pub(crate) fn spawn(
     if let Some(settings) = spawn.settings {
         command.env(SETTINGS_ENV, settings);
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
+    apart(&mut command);
     let mut child = spawn_retrying_busy(&mut command, Instant::now() + LISTEN_TIMEOUT)
         .map_err(|error| format!("cannot start {}: {error}", spawn.program.display()))?;
     let pid = child.id();
@@ -324,7 +317,18 @@ pub(crate) fn spawn(
             let _ = child.wait();
             return Err("it was closed as it started".into());
         }
-        if let Some(endpoint) = endpoint::listening(pid, &folders) {
+        let listens = if alive(&told) {
+            Some(told.clone())
+        } else {
+            #[cfg(unix)]
+            let own = (started.elapsed() > TOLD)
+                .then(|| endpoint::listening(pid, &endpoint::folders()))
+                .flatten();
+            #[cfg(not(unix))]
+            let own = None;
+            own
+        };
+        if let Some(endpoint) = listens {
             // Reap it whenever it ends; it is not waited on otherwise.
             let _ = thread::Builder::new()
                 .name("chat-reap".to_owned())
@@ -339,62 +343,16 @@ pub(crate) fn spawn(
         if started.elapsed() > LISTEN_TIMEOUT {
             end(pid);
             let _ = child.wait();
-            return Err(
-                "could not find the chat program's listening socket (needs /proc on Linux or lsof)"
-                    .to_owned(),
-            );
+            return Err("the chat program did not start listening in time".to_owned());
         }
-        thread::sleep(Duration::from_millis(100));
+        thread::sleep(Duration::from_millis(20));
     }
 }
 
-/// A process, told apart from a later one of the same number by when it began.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Process {
-    pub(crate) pid: u32,
-    pub(crate) born: String,
-}
-
-impl Process {
-    /// The process `pid`, if it runs and `ps` says when it began.
-    pub(crate) fn of(pid: u32) -> Option<Self> {
-        let output = Command::new("ps")
-            .args(["-o", "lstart=", "-p", &pid.to_string()])
-            // Read the same wherever the Mac is by the next launch.
-            .env("LC_ALL", "C")
-            .env("TZ", "UTC")
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .ok()
-            .filter(|output| output.status.success())?;
-        let born = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-        (!born.is_empty()).then_some(Self { pid, born })
-    }
-}
-
-/// Whether the chat at `endpoint` may still be running: its socket is there.
+/// Whether the chat at `endpoint` may still be running: it has its socket, or
+/// its pipe.
 pub(crate) fn alive(endpoint: &EndpointId) -> bool {
-    endpoint::address(endpoint).is_some_and(|address| address.exists())
-}
-
-/// Ends the chat program `pid` leads and the agent under it.
-#[cfg(unix)]
-pub(crate) fn end(pid: u32) {
-    use rustix::process::{Pid, Signal, kill_process_group};
-    let Some(pid) = i32::try_from(pid).ok().and_then(Pid::from_raw) else {
-        return;
-    };
-    if let Err(error) = kill_process_group(pid, Signal::TERM) {
-        tracing::debug!("chat: cannot end {pid:?}: {error}");
-    }
-}
-
-#[cfg(not(unix))]
-pub(crate) fn end(pid: u32) {
-    let _ = Command::new("taskkill")
-        .args(["/T", "/F", "/PID", &pid.to_string()])
-        .status();
+    endpoint::address(endpoint).is_some_and(|address| connection::listens(&address))
 }
 
 #[cfg(test)]
