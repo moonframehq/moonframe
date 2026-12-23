@@ -17,6 +17,7 @@
 //! has, whichever service that syncs with.
 
 // keep-sorted start
+// keep-sorted start
 mod answer;
 mod consent;
 mod events;
@@ -26,6 +27,7 @@ pub mod mcp;
 mod provider;
 mod sample;
 mod worker;
+// keep-sorted end
 // keep-sorted end
 
 pub use provider::{native, socket};

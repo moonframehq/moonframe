@@ -38,8 +38,10 @@ struct Asks {
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum Message {
+    // keep-sorted start
     Answer { ask: u64, yes: bool },
     Settings(bool),
+    // keep-sorted end
 }
 
 impl Native for Asks {

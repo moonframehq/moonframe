@@ -21,8 +21,10 @@ const HEIGHT: f32 = 560.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Page {
+    // keep-sorted start
     Connections,
     Plugins,
+    // keep-sorted end
 }
 
 impl Page {

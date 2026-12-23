@@ -47,14 +47,16 @@ impl Connection {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
+    // keep-sorted start
     /// It can be connected.
     #[default]
     Available,
     Connected,
-    /// Its sign-in ran out.
-    SignIn,
     /// Why it does not work, in words for the user.
     Failed(String),
+    /// Its sign-in ran out.
+    SignIn,
+    // keep-sorted end
 }
 
 /// Who reads a connection.
@@ -92,15 +94,17 @@ impl Fact {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Act {
-    Connect,
+    // keep-sorted start
     /// Lets one reader read, or no longer.
     Allow {
         who: Who,
         allowed: bool,
     },
-    SignIn,
+    Connect,
     /// Nobody reads it any more, and what the app keeps of it goes.
     Disconnect,
+    SignIn,
+    // keep-sorted end
 }
 
 #[cfg(test)]

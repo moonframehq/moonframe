@@ -48,6 +48,7 @@ pub(crate) type Withdraw = Box<dyn Fn() + Send>;
 pub(crate) type Tell = Box<dyn Fn() + Send>;
 
 pub(crate) enum Job {
+    // keep-sorted start
     /// What the user does in Settings.
     Act(Act, mpsc::Sender<Result<(), String>>),
     /// The user's answer to a question by its number, or why there is none.
@@ -65,6 +66,7 @@ pub(crate) enum Job {
     Quit,
     /// An agent's question, and where its answer goes.
     Tool(Tool, mpsc::Sender<Told>),
+    // keep-sorted end
 }
 
 /// `{ show = { view, at, day } }`, `{ again = true }` or `{ stop = true }`.
@@ -83,8 +85,10 @@ pub(crate) struct Message {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "tool", content = "args", rename_all = "snake_case")]
 pub(crate) enum Tool {
+    // keep-sorted start
     CalendarEvents(Search),
     CalendarStopSharing {},
+    // keep-sorted end
 }
 
 /// A mod that shows some days, and what it last heard of them.

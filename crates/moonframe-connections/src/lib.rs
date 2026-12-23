@@ -41,9 +41,11 @@
 //! ```
 
 // keep-sorted start
+// keep-sorted start
 mod ask;
 mod connection;
 mod service;
+// keep-sorted end
 // keep-sorted end
 
 pub use {
