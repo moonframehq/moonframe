@@ -20,17 +20,6 @@ struct Home {
     program: PathBuf,
 }
 
-/// `folder` as `program` takes a GnuPG home. The gpg in Git for Windows is a
-/// Unix build on MSYS, which reads `C:\...` as relative to where it runs.
-fn home_argument(program: &Path, folder: &Path) -> PathBuf {
-    let msys = cfg!(windows) && program.with_file_name("msys-2.0.dll").is_file();
-    let text = folder.to_string_lossy().replace('\\', "/");
-    match text.split_once(':') {
-        Some((drive, rest)) if msys => format!("/{}{rest}", drive.to_ascii_lowercase()).into(),
-        _ => folder.to_owned(),
-    }
-}
-
 impl Home {
     fn new(program: &Path) -> Result<Self> {
         let mut builder = tempfile::Builder::new();
@@ -49,7 +38,7 @@ impl Home {
     }
 
     fn path(&self) -> PathBuf {
-        home_argument(&self.program, self.directory.path())
+        Gpg::new(&self.program).home_argument(self.directory.path())
     }
 
     fn gpg(&self, args: &[&str]) -> Result<Vec<u8>> {
@@ -66,7 +55,7 @@ impl Home {
     }
 
     fn engine(&self) -> Gpg {
-        Gpg::new(&self.program).with_home(self.path())
+        Gpg::new(&self.program).with_home(self.directory.path())
     }
 }
 

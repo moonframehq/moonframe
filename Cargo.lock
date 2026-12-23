@@ -9335,7 +9335,6 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
- "fs2",
  "imap",
  "imap-proto",
  "mail-builder",
