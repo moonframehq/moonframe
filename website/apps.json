@@ -111,12 +111,22 @@
         ["Keep changing it", "Ask to add, move or remove anything and the window changes in place. Earlier chats come back with their windows."]
       ],
       "screens": [
-        ["Windows", "/img/full/simple.png", "Six windows for six requests: job offers to compare, a running plan, a moving board, a Spanish quiz, a wedding toast and a road trip"],
-        ["Travel", "trip.png", "A road trip on a map, with a list of stops and drive times, beside the chat that planned it"],
-        ["Code", "project.png", "A new Rust project’s files, code editor and shell beside the chat"],
-        ["Just ask", "chat.png", "A plain question answered in Simple’s small chat window"]
+        ["Windows", "/img/full/simple.png", "Four windows for four requests: whether to rent or buy, a bakery’s website, a wedding toast and a weekend trip"],
+        ["Decide", "rent.webp", "A rent or buy calculator with a chart and sliders, beside the chat that asked for it"],
+        ["Code", "project.webp", "A bakery website’s files, code and shell, with the page itself beside the chat"],
+        ["Write", "toast.webp", "A wedding toast in an editor, beside the chat that helps write it"],
+        ["Travel", "trip.webp", "A weekend trip on a map with photos of a stop, a budget tab and the chat"],
+        ["Just ask", "chat.webp", "A plain question answered in Simple’s small chat window"]
       ],
-      "live": "This is live: Simple’s windows, on Moonframe’s own components, running in your browser. The requests and answers here are written in advance. In the app, your own agent answers what you type and writes the window for it.",
+      "film": {
+        "video": "tour.mp4", "poster": "tour.webp", "captions": "tour.vtt", "duration": "2:23",
+        "note": "This is the real app. The agent’s replies are scripted, to keep the film short."
+      },
+      "live": {
+        "title": "Now try it",
+        "intro": "Pick a request, or type your own. Then ask for a change: add something, move the chat, turn it green, undo.",
+        "note": "The windows run for real, right here in your browser, and each request edits their code. The agent is a stand-in that knows a few dozen kinds of request, and the git work is a replay of a change we made to Simple. In the app, your own agent takes any request and writes the window for it."
+      },
       "note": "Chats run through Sheprd and a coding agent such as Claude Code. Install both and sign in to the agent first.",
       "data": "With Claude, a new chat asks before it edits or runs anything, until you switch that off. Your location is used only on macOS, once you allow it."
     },

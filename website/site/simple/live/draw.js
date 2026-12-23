@@ -3,6 +3,8 @@
 // focus, a drag and transitions live through it. Text only ever goes in as
 // text; the icons are ours.
 
+import { map } from "./map.js";
+
 const GAPS = { none: 0, small: 4, normal: 8, large: 16 };
 const SIZES = { small: 12, normal: 14, large: 17, title: 21, headline: 24.5, display: 31.5 };
 const WEIGHTS = { light: 300, normal: 400, medium: 500, semibold: 600, bold: 700 };
@@ -32,8 +34,9 @@ const LOOKS = {
   margin: value => ["margin", edges(value)],
   opacity: value => ["opacity", value],
   padding: value => ["padding", edges(value)],
-  radius: value => ["border-radius", px(value)],
-  shadow: value => ["box-shadow", value],
+  line_height: value => ["line-height", value],
+  radius: value => ["border-radius", edges(value)],
+  shadow: value => ["box-shadow", value === "large" ? "0 12px 40px #0005" : value],
   size: value => ["font-size", px(SIZES[value] ?? value)],
   weight: value => ["font-weight", WEIGHTS[value] ?? value],
 };
@@ -44,6 +47,7 @@ function look(style) {
     const side = typeof style.border === "string" && !["all", "none"].includes(style.border) ? "-" + style.border : "";
     css.push([`border${side}-style`, style.border === "none" ? "none" : "solid"], [`border${side}-width`, "1px"]);
   }
+  if (style.clip) css.push(["overflow", "hidden"]);
   for (const [key, value] of Object.entries(style)) if (LOOKS[key]) css.push(LOOKS[key](value));
   return css;
 }
@@ -52,7 +56,7 @@ function look(style) {
 export function stylesheet(rules, scope) {
   // By name, so `.avatar-circle` comes after the `.avatar` it adds to.
   return Object.entries(rules).sort(([a], [b]) => a < b ? -1 : 1).map(([name, style]) => {
-    const selector = name.replace(/:(selected|over)$/, ".is-$1");
+    const selector = name.replace(/:(selected|over)$/, ".is-$1").replace(/^\.[\w-]+(?=:hover$)/, "$&:not(.is-selected)");
     return `${scope} ${selector}{${look(style).map(pair => pair.join(":")).join(";")}}`;
   }).join("\n");
 }
@@ -64,14 +68,16 @@ function layout(node, parent) {
   if (node.justify) css.push(["justify-content", FLEX[node.justify]]);
   if (width !== undefined) css.push(["width", px(width)]);
   if (height !== undefined && node.type !== "line") css.push(["height", px(height)]);
+  if (node.fit) css.push(["object-fit", node.fit]);
   if (node.max_width) css.push(["max-width", px(node.max_width)], ["width", "100%"]);
   if (node.grow) css.push(["flex", parent === "row" ? "1 1 0" : "1 0 auto"]);
   else if (width !== undefined || node.shrink === false) css.push(["flex-shrink", 0]);
-  if (node.scroll) css.push(["overflow", "auto"], ["min-height", 0], ["flex-basis", 0]);
+  if (node.scroll) css.push(["overflow", "auto"], ["min-height", 0], ...(node.grow ? [["flex-basis", 0]] : []));
   if (node.hug) css.push(["align-self", "flex-start"]);
   if (float) {
     css.push(["position", "absolute"]);
-    const at = typeof float === "object" ? float : { fill: { inset: 0 }, top: { top: 0, left: 0, right: 0 }, bottom: { bottom: 0, left: 0, right: 0 } }[float];
+    const corner = (name, inset) => Object.fromEntries(name.split("-").map(side => [side, inset]));
+    const at = typeof float === "object" ? float.at ? corner(float.at, float.inset ?? 0) : float : { fill: { inset: 0 }, top: { top: 0, left: 0, right: 0 }, bottom: { bottom: 0, left: 0, right: 0 } }[float] ?? corner(float, 0);
     for (const [side, value] of Object.entries(at)) css.push([side, px(value)]);
   }
   if (node.gap && stack) css.push(["gap", px(GAPS[node.gap])]);
@@ -82,11 +88,13 @@ function layout(node, parent) {
   return css;
 }
 
-function patch(old, node, parent, icons) {
+function patch(old, node, parent, icons, send) {
   if (typeof node === "string") node = { type: "text", text: node, c: [] };
-  const tag = node.type === "input" ? "textarea" : node.type === "button" ? "button" : "div";
+  // An overlay's content is drawn over the window while it is open.
+  if (node.type === "overlay") node = { ...node, msg: undefined, width: undefined, height: undefined, class: [node.class ?? [], node.open ? [] : "mf-shut"].flat(), c: node.open ? [{ ...node.content, max_width: node.width, height: undefined }] : [] };
+  const tag = node.type === "image" ? "img" : node.type === "input" ? "textarea" : node.type === "button" ? "button" : "div";
   const same = old?.dataset?.kind === node.type;
-  const el = same ? old : document.createElement(tag);
+  const el = same ? old : node.type === "map" ? map(send) : document.createElement(tag);
   el.dataset.kind = node.type;
   el.node = node;
 
@@ -97,6 +105,7 @@ function patch(old, node, parent, icons) {
   if (node.wrap === false) names.push("mf-whole");
   if (node.dashed) names.push("mf-dashed");
   if (node.type === "row" && node.c.filter(child => child.width >= 200).length > 1) names.push("mf-wide");
+  if (node.spin) names.push("mf-spin");
   if (node.variant) names.push("is-" + node.variant);
   el.className = names.join(" ");
   const css = [...layout(node, parent), ...look(node.style ?? {})].map(pair => pair.join(":")).join(";");
@@ -111,14 +120,16 @@ function patch(old, node, parent, icons) {
   if (slides) for (const [name, value] of [["valuemin", node.range.min], ["valuemax", node.range.max], ["valuenow", node.range.value]]) set("aria-" + name, value);
   if (acts) set("aria-label", node["aria"]);
 
-  if (node.type === "text") { if (el.textContent !== node.text) el.textContent = node.text; }
+  if (node.type === "map") el.update(node);
+  else if (node.type === "image") { const src = new URL(node.src, import.meta.url).href; if (el.src !== src) el.src = src; el.alt = ""; el.draggable = false; }
+  else if (node.type === "text") { if (el.textContent !== node.text) el.textContent = node.text; }
   else if (node.type === "button") el.textContent = node.label;
   else if (node.type === "icon") { if (el.dataset.icon !== node.name) { el.dataset.icon = node.name; el.innerHTML = icons[node.name] ?? ""; } }
   else if (node.type === "input") { set("aria-label", node.placeholder); if (el.value !== node.value) el.value = node.value; }
   else {
     node.c.forEach((child, index) => {
       const before = el.childNodes[index];
-      const drawn = patch(before, child, node.type, icons);
+      const drawn = patch(before, child, node.type, icons, send);
       if (drawn !== before) before ? before.replaceWith(drawn) : el.append(drawn);
     });
     while (el.childNodes.length > node.c.length) el.lastChild.remove();
@@ -149,7 +160,7 @@ export function surface(root, icons, send) {
 
   root.addEventListener("pointerdown", event => {
     if (event.button) return;
-    const slider = near(event, node => node.pointer);
+    const slider = near(event, node => node.pointer && node.range);
     if (slider) {
       const box = slider.getBoundingClientRect(), { min, max } = slider.node.range;
       const at = event => min + (event.clientX - box.left) / box.width * (max - min);
@@ -187,10 +198,14 @@ export function surface(root, icons, send) {
       else if (touch) onward(card);
     });
   });
-  root.addEventListener("click", event => { const el = near(event, node => node.msg !== undefined); if (el) send(el.node.msg); });
+  root.addEventListener("click", event => {
+    if (event.target.node?.type === "overlay") return send(event.target.node.dismiss);
+    const el = near(event, node => node.msg !== undefined); if (el) send(el.node.msg);
+  });
   root.addEventListener("input", event => { if (event.target.node?.change) send({ ...event.target.node.change, value: event.target.value }); });
   root.addEventListener("keydown", event => {
-    const el = event.target, node = el.node;
+    const el = event.target, node = el.node, over = root.querySelector(".mf-overlay:not(.mf-shut)");
+    if (over && event.key === "Escape") return send(over.node.dismiss);
     if (!node || el.tagName !== "DIV") return;
     const turn = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[event.key];
     if (node.pointer && turn) slide(el, node.range.value + turn * (node.range.step || (node.range.max - node.range.min) / 20), "up");
@@ -199,7 +214,7 @@ export function surface(root, icons, send) {
     event.preventDefault();
   });
   return tree => {
-    const before = root.firstElementChild, drawn = patch(before, tree, "column", icons);
+    const before = root.firstElementChild, drawn = patch(before, tree, "column", icons, send);
     if (drawn !== before) root.replaceChildren(drawn);
   };
 }
