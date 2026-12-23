@@ -143,6 +143,10 @@ fidelity *args:
 bench-accounts:
     cargo test --locked --release -p moonmail-app snapshot_with_many_accounts -- --ignored --nocapture
 
+# Time a frame of the Linux menu bar, closed and open, on any system.
+bench-menu:
+    cargo test --locked --release -p moonmail-app --features capture menu_bar_frames -- --ignored --nocapture
+
 bench-check:
     cargo bench --locked -p moonmail-bench --bench backends -- --test
 

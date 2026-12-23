@@ -125,12 +125,21 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", Dismiss, Some("Plugins")),
         KeyBinding::new("cmd-w", Dismiss, Some("Plugins")),
     ]);
+    // ⌘Q's place on Linux. In a terminal it is the shell's (XON, and what
+    // programs bind it to). Bound in the windows' own contexts, so that a
+    // shell menu item with the same shortcut, bound later, wins.
+    if cfg!(target_os = "linux") {
+        cx.bind_keys([KeyBinding::new("ctrl-q", Quit, Some(CTRL_Q_QUITS))]);
+    }
     cx.bind_keys(
         CLOSES_MOD_WINDOW
             .iter()
             .map(|keystroke| KeyBinding::new(keystroke, Dismiss, Some("ModWindow"))),
     );
 }
+
+const CTRL_Q_QUITS: &str =
+    "(MoonframeApp || ModWindow || Gallery || Plugins || ThemePicker) && !Terminal";
 
 /// The keys that close a mod's window: a shell menu item never takes them
 /// there.

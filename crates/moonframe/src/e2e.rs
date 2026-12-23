@@ -67,6 +67,8 @@ mod paste;
 mod pick_block;
 mod plugins;
 mod project_editor;
+#[cfg(all(target_os = "linux", feature = "alacritty"))]
+mod quit_key;
 mod reach_end;
 mod reach_end_bench;
 mod received_window;

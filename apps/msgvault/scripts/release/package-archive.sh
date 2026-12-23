@@ -30,7 +30,7 @@ case $target in
     echo "$out/$name.zip"
     ../../scripts/release/build-windows-installer.sh \
         "$root" "msgvault" "$version" "$(basename "$binary")" "dev.msgvault.app" \
-        "$out" "$name-setup" "https://github.com/moonframehq/msgvault"
+        "$out" "$name-setup" "https://github.com/moonframehq/moonframe/tree/main/apps/msgvault"
     ;;
 *)
     tar -C "$work" -czf "$out/$name.tar.gz" "$name"

@@ -5,7 +5,7 @@ license.workspace      = true
 name                   = "moonmap-app"
 publish.workspace      = true
 rust-version.workspace = true
-version                = "1.0.1"
+version                = "1.0.2"
 
 [[bin]]
 name = "moonmap"

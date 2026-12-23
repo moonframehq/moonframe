@@ -49,7 +49,8 @@ fn main() -> ExitCode {
         .title("Moonbase")
         .app_id("dev.moonframe.moonbase")
         .version(env!("CARGO_PKG_VERSION"))
-        .updates("moonframehq/moonbase")
+        .updates("moonframehq/moonframe")
+        .update_tags("moonbase-v")
         .icon(include_bytes!("../app/icon.png"))
         .project_dir(env!("CARGO_MANIFEST_DIR"));
     let app = if from_checkout() {

@@ -276,6 +276,14 @@ impl Moonframe {
         self
     }
 
+    /// What its release tags start with, such as `notes-v` for `notes-v1.2.3`,
+    /// when the repository [`updates`](Self::updates) names releases other
+    /// apps too. Without it the app takes the repository's latest release.
+    pub fn update_tags(mut self, prefix: &str) -> Self {
+        self.identity.update_tags = Some(prefix.to_owned());
+        self
+    }
+
     /// A URL scheme it opens, such as `notes`: its bundle claims it, and a
     /// `notes:` link opened anywhere (a browser, another app, `open
     /// notes:/new`) brings the app forward and reaches every mod in its

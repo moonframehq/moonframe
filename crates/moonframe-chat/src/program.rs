@@ -5,18 +5,19 @@
 //! here runs in none, so its endpoint is the socket its process listens on,
 //! named after the endpoint's id in herdr's private endpoint folder.
 
+pub(crate) mod bounded;
 pub(crate) mod endpoint;
 
 use {
+    self::bounded::Bounds,
     crate::offers::{self, Offer},
     herdr_chat_protocol::{EndpointId, SETTINGS_ENV},
     std::{
         ffi::OsStr,
         fs::File,
-        io::{self, Read},
+        io,
         path::{Path, PathBuf},
         process::{Child, Command, Stdio},
-        sync::mpsc,
         thread,
         time::{Duration, Instant},
     },
@@ -24,13 +25,19 @@ use {
 
 /// The program's file names, newest first: Sheprd still bundles it under
 /// its old name too, and older installs have only that.
-const PROGRAMS: &[&str] = &["sheprd-acp", "herdr-acp"];
+pub(crate) const PROGRAMS: &[&str] = &["sheprd-acp", "herdr-acp"];
 /// How long a new chat may take to start listening.
 const LISTEN_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long `--help` may take before giving up on app-provided MCP servers.
 const HELP_TIMEOUT: Duration = Duration::from_secs(5);
 /// How much of `--help` output to keep in memory; the rest is drained.
 const HELP_MAX_BYTES: u64 = 256 << 10;
+/// How long looking for the installed agents may take, on a thread of its own.
+const AGENTS_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long it may take where a chat's start waits for it.
+const INSTALLED_TIMEOUT: Duration = Duration::from_secs(5);
+/// How much of the list of agents to keep in memory; the rest is drained.
+const AGENTS_MAX_BYTES: u64 = 4 << 20;
 /// The option that gives a chat's agent an MCP server of the app's. An
 /// older program lacks it and would refuse to start a chat given it.
 const MCP_OPTION: &str = "--mcp-server";
@@ -115,24 +122,39 @@ pub(crate) fn find(
 /// The agents installed here and what they offer, as the program's `agents
 /// --json` lists them, or their names alone from one that refuses `--json`.
 pub(crate) fn agents(program: &Path, path: &OsStr) -> Vec<Offer> {
-    list_agents(program, path, &["agents", "--json"])
-        .or_else(|| list_agents(program, path, &["agents"]))
-        .unwrap_or_default()
+    list_agents(program, path, AGENTS_TIMEOUT, &|| false).unwrap_or_default()
 }
 
-fn list_agents(program: &Path, path: &OsStr, args: &[&str]) -> Option<Vec<Offer>> {
-    let mut command = Command::new(program);
-    command
-        .args(args)
-        .env("PATH", path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let output = spawn_retrying_busy(&mut command, Instant::now() + HELP_TIMEOUT)
-        .and_then(Child::wait_with_output)
-        .ok()
-        .filter(|output| output.status.success())?;
-    Some(offers::parse(&String::from_utf8_lossy(&output.stdout)))
+/// [`agents`], or none when the program did not list them soon enough or
+/// nobody waits for it any more (`cancelled`).
+pub(crate) fn installed(
+    program: &Path,
+    path: &OsStr,
+    cancelled: &dyn Fn() -> bool,
+) -> Option<Vec<Offer>> {
+    list_agents(program, path, INSTALLED_TIMEOUT, cancelled)
+}
+
+fn list_agents(
+    program: &Path,
+    path: &OsStr,
+    timeout: Duration,
+    cancelled: &dyn Fn() -> bool,
+) -> Option<Vec<Offer>> {
+    let bounds = Bounds {
+        deadline: Instant::now() + timeout,
+        keep: AGENTS_MAX_BYTES,
+        cancelled,
+    };
+    let list = |args: &[&str]| {
+        bounded::output(Command::new(program).args(args).env("PATH", path), &bounds)
+            .inspect_err(|error| {
+                tracing::debug!("chat: {} {args:?}: {error}", program.display());
+            })
+            .ok()
+    };
+    let output = list(&["agents", "--json"]).or_else(|| list(&["agents"]))?;
+    Some(offers::parse(&String::from_utf8_lossy(&output)))
 }
 
 /// Spawns `command`, retrying briefly on Linux `ETXTBSY` when a concurrent
@@ -158,72 +180,19 @@ pub(crate) fn takes_mcp_servers(program: &Path, path: &OsStr) -> bool {
 }
 
 fn takes_mcp_servers_within(program: &Path, path: &OsStr, timeout: Duration) -> bool {
-    let mut command = Command::new(program);
-    command
-        .arg("--help")
-        .env("PATH", path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
-    let deadline = Instant::now() + timeout;
-    let Ok(mut child) = spawn_retrying_busy(&mut command, deadline) else {
-        return false;
+    let bounds = Bounds {
+        deadline: Instant::now() + timeout,
+        keep: HELP_MAX_BYTES,
+        cancelled: &|| false,
     };
-    let Some(mut stdout) = child.stdout.take() else {
-        kill_and_reap(&mut child);
-        return false;
-    };
-    let (tx, rx) = mpsc::channel();
-    let Ok(reader) = thread::Builder::new()
-        .name("chat-help".to_owned())
-        .spawn(move || {
-            let mut output = Vec::new();
-            let _ = (&mut stdout).take(HELP_MAX_BYTES).read_to_end(&mut output);
-            let _ = io::copy(&mut stdout, &mut io::sink());
-            let _ = tx.send(output);
-        })
-    else {
-        kill_and_reap(&mut child);
-        return false;
-    };
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                if remaining.is_zero() {
-                    tracing::warn!(
-                        "chat: {} --help did not finish within {timeout:?}; skipping {MCP_OPTION}",
-                        program.display()
-                    );
-                    kill_and_reap(&mut child);
-                    return false;
-                }
-                thread::sleep(remaining.min(Duration::from_millis(10)));
-            },
-            Err(_) => {
-                kill_and_reap(&mut child);
-                return false;
-            },
-        }
-    };
-    if !status.success() {
-        return false;
-    }
-    let remaining = deadline.saturating_duration_since(Instant::now());
-    match rx.recv_timeout(remaining) {
-        Ok(output) => {
-            let _ = reader.join();
-            help_names_mcp_option(&String::from_utf8_lossy(&output))
-        },
-        Err(_) => {
+    match bounded::output(
+        Command::new(program).arg("--help").env("PATH", path),
+        &bounds,
+    ) {
+        Ok(output) => help_names_mcp_option(&String::from_utf8_lossy(&output)),
+        Err(error) => {
             tracing::warn!(
-                "chat: {} --help did not close stdout within {timeout:?}; skipping {MCP_OPTION}",
+                "chat: {} --help: {error}; skipping {MCP_OPTION}",
                 program.display()
             );
             false

@@ -8276,7 +8276,7 @@ dependencies = [
 
 [[package]]
 name = "meridian-layout"
-version = "1.10.0"
+version = "1.11.0"
 
 [[package]]
 name = "metal"
@@ -8433,7 +8433,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "anstream",
  "anstyle",
@@ -8527,7 +8527,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-acp"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "agent-client-protocol-schema",
  "libc",
@@ -8543,7 +8543,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-activity"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "chrono",
  "moonframe-core",
@@ -8557,7 +8557,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-app"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "meridian-layout",
  "moonframe",
@@ -8573,7 +8573,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-audio"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "cpal",
  "libc",
@@ -8607,7 +8607,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-chat"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "base64 0.23.1",
  "moonframe-chat-view",
@@ -8625,7 +8625,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-chat-view"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -8642,7 +8642,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-core"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "chrono",
  "fluent-bundle",
@@ -8668,7 +8668,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-desktop"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "libc",
  "moonframe-audio",
@@ -8686,14 +8686,14 @@ dependencies = [
 
 [[package]]
 name = "moonframe-diagram"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "gpui-kit",
 ]
 
 [[package]]
 name = "moonframe-diagrams"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "moonframe-core",
  "moonframe-diagram",
@@ -8705,7 +8705,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-diskmap"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "disktree-core",
  "disktree-scanner",
@@ -8717,7 +8717,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-docs"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "moonframe-core",
  "moonframe-providers",
@@ -8729,7 +8729,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-documents"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "chrono",
  "moonframe-core",
@@ -8741,7 +8741,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-edit"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "gpui-kit",
  "serde",
@@ -8750,7 +8750,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-edits"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "getrandom 0.4.3",
  "moonframe-core",
@@ -8762,7 +8762,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-forge"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "moonframe-core",
  "moonframe-git",
@@ -8780,14 +8780,14 @@ dependencies = [
 
 [[package]]
 name = "moonframe-frames"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "moonframe-fs"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "chrono",
  "getrandom 0.4.3",
@@ -8806,7 +8806,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-git"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "moonframe-core",
  "moonframe-providers",
@@ -8818,7 +8818,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-history"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "sheprd-usage",
  "sheprd-vcs",
@@ -8828,14 +8828,14 @@ dependencies = [
 
 [[package]]
 name = "moonframe-host-example"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "moonframe",
 ]
 
 [[package]]
 name = "moonframe-html"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "base64 0.23.1",
  "cc",
@@ -8847,7 +8847,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-html-view"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "futures",
  "gpui-kit",
@@ -8857,7 +8857,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-libtorrent"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "cxx",
  "cxx-build",
@@ -8867,7 +8867,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-location"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "dispatch2",
  "moonframe-core",
@@ -8881,7 +8881,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-mcp-servers"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "moonframe-core",
  "moonframe-providers",
@@ -8893,7 +8893,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-media"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "moonframe-core",
  "moonframe-edit",
@@ -8904,7 +8904,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-mux"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "moonframe-terminal",
  "serde_json",
@@ -8915,7 +8915,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-notes"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -8945,7 +8945,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-packages"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "base64 0.23.1",
  "moonframe-core",
@@ -8962,7 +8962,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-pi"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -8979,7 +8979,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-planner"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "chrono",
  "moonframe-core",
@@ -8990,7 +8990,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-portable-example"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "digest 0.1.0",
  "focus",
@@ -9002,7 +9002,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-procs"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "moonframe-core",
  "moonframe-providers",
@@ -9012,7 +9012,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-projects"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "chrono",
  "moonframe-core",
@@ -9032,7 +9032,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-providers"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "base64 0.23.1",
  "futures",
@@ -9064,7 +9064,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-rune"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "block2 0.6.2",
  "lb-wry",
@@ -9112,7 +9112,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-shell"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "moonframe-core",
  "moonframe-providers",
@@ -9124,7 +9124,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-speech"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "block2 0.6.2",
  "cpal",
@@ -9145,7 +9145,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-store"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "moonframe-core",
  "rusqlite",
@@ -9157,7 +9157,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-terminal"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "alacritty_terminal",
  "libghostty-vt",
@@ -9169,7 +9169,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-terminals"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "moonframe-core",
  "moonframe-packages",
@@ -9181,7 +9181,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-torrent"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "chrono",
  "getrandom 0.4.3",
@@ -9202,7 +9202,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-transcripts"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "moonframe-core",
  "moonframe-providers",
@@ -9212,7 +9212,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-usage"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "moonframe-core",
  "moonframe-providers",
@@ -9227,7 +9227,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-voice-core"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "base64 0.23.1",
  "secrecy",
@@ -9250,6 +9250,7 @@ dependencies = [
  "flate2",
  "fontdb 0.24.0",
  "fs2",
+ "gpui_platform_apple",
  "image",
  "kuchikiki",
  "linkify",
@@ -9453,7 +9454,7 @@ dependencies = [
 
 [[package]]
 name = "moonmap-app"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "dispatch2",
@@ -9473,7 +9474,7 @@ dependencies = [
 
 [[package]]
 name = "moonmap-core"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -9502,7 +9503,7 @@ dependencies = [
 
 [[package]]
 name = "msgvault-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "flate2",
@@ -9522,7 +9523,7 @@ dependencies = [
 
 [[package]]
 name = "msgvault-moonframe"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ammonia",
  "chrono",

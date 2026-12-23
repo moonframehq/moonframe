@@ -4,7 +4,7 @@ edition.workspace      = true
 license.workspace      = true
 name                   = "moonmux"
 publish.workspace      = true
-repository             = "https://github.com/moonframehq/moonmux"
+repository             = "https://github.com/moonframehq/moonframe"
 rust-version.workspace = true
 version                = "0.1.0"
 
