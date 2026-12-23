@@ -303,7 +303,7 @@ pub struct Installed {
     /// The checked-out commit, abbreviated.
     pub commit: Option<String>,
     pub contents: Result<Contents, String>,
-    pub(super) folder: PathBuf,
+    pub folder: PathBuf,
 }
 
 pub fn installed(user: &Path) -> Result<Vec<Installed>, String> {

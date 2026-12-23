@@ -299,7 +299,8 @@ fn refuse_taken(user: &Path, name: &str) -> Result<(), String> {
 /// Installs each package the app in `folder` requires that the profile
 /// lacks; how many failed. A requirement given as a path from the app's
 /// folder (`./x`, `../x`) is a package shipped beside it, inside the app's
-/// repository, used in place.
+/// repository, used in place. Where the profile's app is not on, which mods
+/// it trusts is not known, so every mod is asked about.
 fn install_requires(
     profile: &Path,
     shipped: &[PathBuf],
@@ -312,6 +313,11 @@ fn install_requires(
     };
     let mut failed = 0;
     let writers = packages::writers_over(profile, shipped);
+    let known = packages::enabled_layers(profile, true).1.is_some();
+    let ask = |contents: &Contents| match known {
+        true => approve_mod(contents, &writers, yes, profile),
+        false => approve_mod(contents, &packages::all_mods(contents), yes, profile),
+    };
     for source in &app.requires {
         let done = packages::beside(folder, source).and_then(|beside| match beside {
             Some(path) => {
@@ -321,20 +327,14 @@ fn install_requires(
                 let shown = path.display().to_string();
                 println!("Linking {shown}, which it requires…");
                 // Approved with the app, which asked about its capabilities.
-                packages::link_shipped(profile, &shown, &|contents| {
-                    approve_mod(contents, &writers, yes, profile)
-                })
-                .map(Some)
+                packages::link_shipped(profile, &shown, &ask).map(Some)
             },
             None => {
                 if packages::has(profile, &packages::source_id(source)?)? {
                     return Ok(None);
                 }
                 println!("Cloning {source}, which it requires…");
-                packages::install(profile, source, &|contents| {
-                    approve_mod(contents, &writers, yes, profile)
-                })
-                .map(Some)
+                packages::install(profile, source, &ask).map(Some)
             },
         });
         match done {
@@ -388,29 +388,30 @@ fn list(user: &Path) -> Result<(), String> {
 fn update(user: &Path, shipped: &[PathBuf], name: &str, yes: bool) -> Result<(), String> {
     let profile = existing(user, name)?;
     let writers = packages::writers_over(&profile, shipped);
-    // With no app installed, the profile is of one bundled elsewhere: which
-    // mods it trusts is not known here, so every mod is asked about.
+    // With no app here, the profile is of one bundled elsewhere, or its app
+    // is off: which mods it trusts is not known, so every mod is asked about.
     let known = packages::enabled_layers(&profile, true).1.is_some();
     let updated = packages::print_update(&profile, None, &|contents| {
         // The app may change its requirements; an update refuses a package
         // that changes its kind.
+        let any = packages::all_mods(contents);
+        let writers = if known {
+            &writers
+        } else {
+            &any
+        };
         match contents.app {
-            Some(_) => packages::approve(contents, &writers, yes, &profile),
-            None if known => approve_mod(contents, &writers, yes, &profile),
-            None => approve_mod(contents, &packages::all_mods(contents), yes, &profile),
+            Some(_) => packages::approve(contents, writers, yes, &profile),
+            None => approve_mod(contents, writers, yes, &profile),
         }
     });
     // What the app requires now, which may be new.
     let mut missing = 0;
-    let folder = packages::enabled_layers(&profile, true)
-        .1
-        .map(|app| app.path);
     for package in packages::installed(&profile)? {
         if let Ok(contents) = &package.contents
             && contents.app.is_some()
-            && known
         {
-            missing += install_requires(&profile, shipped, folder.as_deref(), contents, yes);
+            missing += install_requires(&profile, shipped, Some(&package.folder), contents, yes);
         }
     }
     updated?;
@@ -736,5 +737,36 @@ mod tests {
         commit("more/mods/desk/main.luau");
         assert!(update(&user, &[], "simple", true).is_err());
         assert!(packages::enabled_layers(&profile, true).1.is_none());
+    }
+
+    /// An app that is off is still updated with what it newly requires, and
+    /// every mod that brings is asked about.
+    #[test]
+    fn updating_an_app_that_is_off_installs_what_it_requires() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |path: &str, text: &str| {
+            let path = dir.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        write("desk/moonframe.toml", "[app]\nname = 'desk'\n");
+        write("desk/main.luau", "return mod {}");
+        write("desk/kit/mods/clock/main.luau", "return mod {}");
+        let user = dir.path().join("user");
+        let app = dir.path().join("desk");
+        link(&user, &[], app.to_str().unwrap(), None, false).unwrap();
+        let profile = paths::profile(&user, "desk");
+        let id = packages::installed(&profile).unwrap().remove(0).id;
+        packages::plugins::set_enabled(&profile, &id, false).unwrap();
+        write(
+            "desk/moonframe.toml",
+            "[app]\nname = 'desk'\nrequires = ['./kit']\n",
+        );
+
+        // Asking fails here, where no one can answer.
+        assert!(update(&user, &[], "desk", false).is_err());
+        assert_eq!(packages::installed(&profile).unwrap().len(), 1);
+        assert_eq!(update(&user, &[], "desk", true), Ok(()));
+        assert_eq!(packages::installed(&profile).unwrap().len(), 2);
     }
 }
