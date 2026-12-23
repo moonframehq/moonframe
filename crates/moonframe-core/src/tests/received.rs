@@ -205,7 +205,7 @@ fn it_draws_nothing_that_reaches_past_it() {
         r#"ui.image { src = "/etc/hosts" }"#,
         r#"ui.input { browser = "main", to = "listener" }"#,
         r#"ui.luau { source = "return mod { view = function() end }" }"#,
-        r#"ui.map {}"#,
+        r#"ui.map { provider = "mapbox-streets", key = "k" }"#,
         r#"ui.markdown { "![x](https://example.com/x.png)", images = true }"#,
         r#"ui.mount "listener""#,
         r#"ui.mount { "listener", id = "a" }"#,

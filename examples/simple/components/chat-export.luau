@@ -1,9 +1,9 @@
--- The share button beside a chat's name, and its panel: what should have
--- gone better, in the user's words, and the whole chat in a zip to send or
--- keep. The `chat` provider writes it (crates/moonframe-chat/src/export.rs);
--- nothing leaves the machine but by what the user picks next.
-
-local icon_button = use "icon-button"
+-- The debug export of a chat, a panel under its share button: what should have
+-- gone better, in the user's words, and the whole chat in a zip for finding
+-- out why. It is not a copy to open again: that is a `.simple` file
+-- (crates/moonframe-chat/src/copy.rs). The `chat` provider writes it
+-- (crates/moonframe-chat/src/export.rs); nothing leaves the machine but by
+-- what the user picks next.
 
 type Props = { chat: string, title: string?, mac: boolean?, hidden: boolean? }
 
@@ -20,7 +20,7 @@ type State = {
 local function file_name(title: string?): string
 	local name = string.gsub(title or "", "[/\\:%c]", " ")
 	name = string.match(name, "^[%s%.]*(.-)[%s%.…]*$") or ""
-	return `{if name == "" then "Chat" else name}.zip`
+	return `{if name == "" then "Chat" else name} (debug).zip`
 end
 
 local function export(props: Props, state: State, more: { [string]: any }): (State, { any })
@@ -37,8 +37,8 @@ end
 return component {
 	title = "Chat Export",
 	category = "Simple",
-	icon = "share",
-	description = "A chat's share button: a note on what should have gone better, and the chat with its tools, window and files in a zip.",
+	icon = "bug",
+	description = "A chat's debug export: a note on what should have gone better, and the chat with its tools, window and files in a zip.",
 	when = "Simple's shell only: the `chat` provider answers those who own the chat.",
 	props = {
 		["chat"] = "the `app.chat` chat",
@@ -71,7 +71,7 @@ return component {
 		elseif msg == "share" then
 			return export(props, state, { id = "share" })
 		elseif msg == "save" then
-			return state, { { to = "app:pick", msg = { kind = "save", name = file_name(props.title), prompt = "Export", reply = { picked = true } } } }
+			return state, { { to = "app:pick", msg = { kind = "save", name = file_name(props.title), prompt = "Export for Debugging", reply = { picked = true } } } }
 		elseif type(msg) ~= "table" then
 			return nil, nil
 		elseif msg.msg == "note" then
@@ -110,7 +110,7 @@ return component {
 			content = ui.column {
 				class = "chat-export",
 				gap = "small",
-				ui.text { "Export this chat", weight = "semibold" },
+				ui.text { "Export for debugging", weight = "semibold" },
 				ui.input {
 					id = "note",
 					class = "chat-export-note",
@@ -123,7 +123,7 @@ return component {
 					focus = true,
 				},
 				ui.text {
-					"A zip of the whole chat: commands and their output, the window's code, pictures and files. Known keys and your home path are hidden, but look before you send it.",
+					"For finding out what went wrong. Simple can't open it again: send a copy for that. The zip holds the whole chat: commands and their output, the window's code, pictures and files. Known keys and your home path are hidden, but look before you send it.",
 					size = "small",
 					tone = "muted",
 					wrap = true,
@@ -144,7 +144,8 @@ return component {
 					ui.button { "Save…", small = true, variant = "primary", disabled = state.busy, msg = "save" },
 				},
 			},
-			icon_button { icon = "share", size = "small", tooltip = "Export this chat", active = state.open, msg = "toggle" },
+			-- Opened from the share panel (components/chat-share), or by an agent.
+			ui.row { width = 0, height = 24, shrink = false },
 		}
 	end,
 }

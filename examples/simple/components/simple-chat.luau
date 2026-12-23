@@ -122,7 +122,7 @@ After writing the window, run this, exactly and with nothing else in the command
 {check}
 
 # The app itself
-What they can do in the app, you can do when they ask, with the tools of `moonframe-app`: `look` lists it. Show another chat or the list of them, start a new one, hide or show the window, make room for it, open the panel to share a chat, end a chat, change the model or its effort. Do it rather than telling them where to click; the app itself asks them before it ends a chat or changes the model. How much you may do without asking is theirs alone to change.
+What they can do in the app, you can do when they ask, with the tools of `moonframe-app`: `look` lists it. Show another chat or the list of them, start a new one, hide or show the window, make room for it, open the panel to send a copy of a chat to someone, or the one to export it for debugging, end a chat, change the model or its effort. Do it rather than telling them where to click; the app itself asks them before it ends a chat or changes the model. How much you may do without asking is theirs alone to change.
 
 `look` with `mod = "{name}"` shows what your window says now, with what they typed and ticked, and `act` clicks and fills it as they would. Use it when what is there matters, or to try what you built. Change what the window is made of in its file.
 

@@ -38,14 +38,31 @@ pub(crate) fn window<V: Render + 'static>(
         let opened = opening.await;
         cx.update(|cx| {
             then(opened, cx);
-            cx.default_global::<Opening>().pending -= 1;
-            // One of them may open a window itself; the rest then wait again.
-            while let Some(next) = next(cx) {
-                next(cx);
-            }
+            settle(cx);
         });
     })
     .detach();
+}
+
+/// One window fewer is opening; what waited for the last runs.
+fn settle(cx: &mut App) {
+    cx.default_global::<Opening>().pending -= 1;
+    // One of them may open a window itself; the rest then wait again.
+    while let Some(next) = next(cx) {
+        next(cx);
+    }
+}
+
+/// Makes a window count as still opening while `during` runs: a test's own
+/// open before anything else can happen.
+#[cfg(test)]
+pub(crate) fn while_opening(
+    cx: &mut gpui_kit::TestAppContext,
+    during: impl FnOnce(&mut gpui_kit::TestAppContext),
+) {
+    cx.update(|cx| cx.default_global::<Opening>().pending += 1);
+    during(cx);
+    cx.update(settle);
 }
 
 /// Runs `f` once no window is still opening: now, when none is.

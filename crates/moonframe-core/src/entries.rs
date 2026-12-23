@@ -198,7 +198,8 @@ impl Entries {
 
     /// Adds the mod in `path`, which someone else sent, as `received:<id>`:
     /// its mod alone, confined, and no provider it ships ever runs. Its
-    /// state is saved as any mod's. Its name, or why not.
+    /// state is saved as any mod's, and starts as the `state.json` beside
+    /// `path` says ([`crate::Workspace::window_state`]). Its name, or why not.
     pub fn add_received(&self, id: &str, path: impl Into<PathBuf>) -> Result<String, String> {
         self.add_alone(RECEIVED, id, path.into())
     }

@@ -250,9 +250,9 @@ fn a_waiting_question_is_in_the_page() {
 
 #[test]
 fn a_shared_file_is_named_after_its_chat() {
-    assert_eq!(file_name("Plan: a trip/../x…"), "Plan a trip x.zip");
-    assert_eq!(file_name("../.."), "Chat.zip");
-    assert!(file_name(&"é".repeat(500)).chars().count() < 70);
+    assert_eq!(file_name("Plan: a trip/../x…"), "Plan a trip x (debug).zip");
+    assert_eq!(file_name("../.."), "Chat (debug).zip");
+    assert!(file_name(&"é".repeat(500)).chars().count() < 80);
 }
 
 #[test]

@@ -237,3 +237,22 @@ fn runtime_entry_handle_updates_every_open_window(cx: &mut TestAppContext) {
         present(cx, false)
     });
 }
+
+/// A provider adds entries as it starts, before the first window is there to
+/// hear of them, so the news waits for it.
+#[gpui_kit::test]
+fn an_entry_added_while_a_window_opens_waits_for_it(cx: &mut TestAppContext) {
+    use moonframe_core::entries::Entries;
+    let entries = Entries::default();
+    let sent = folder("return mod { view = function() return ui.text 'sent' end }");
+    let (_dir, [app, _]) = windows_with_entries(cx, entries.clone());
+    let present = |cx: &mut TestAppContext| {
+        app.read_with(cx, |app, _| app.workspace.slot("received:trip").is_some())
+    };
+    crate::opening::while_opening(cx, |cx| {
+        entries.add_received("trip", sent.path()).unwrap();
+        cx.run_until_parked();
+        assert!(!present(cx), "told before the window was there");
+    });
+    wait_until(cx, "the entry once it is", |cx| present(cx));
+}
