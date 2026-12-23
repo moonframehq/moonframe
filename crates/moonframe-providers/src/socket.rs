@@ -60,8 +60,8 @@ pub(crate) fn run(context: &Context) {
 
 /// `path` with a leading `~/` as the user's home.
 fn expanded(path: &str) -> std::path::PathBuf {
-    match (path.strip_prefix("~/"), std::env::var_os("HOME")) {
-        (Some(rest), Some(home)) => Path::new(&home).join(rest),
+    match (path.strip_prefix("~/"), crate::program::home()) {
+        (Some(rest), Some(home)) => home.join(rest),
         _ => path.into(),
     }
 }

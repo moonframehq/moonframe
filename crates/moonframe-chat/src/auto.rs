@@ -370,7 +370,6 @@ impl Chats {
         if state.autos.on.is_empty() {
             return;
         }
-        #[cfg(unix)]
         let suggests = state.suggests;
         let State {
             autos,
@@ -392,7 +391,6 @@ impl Chats {
                 continue;
             };
             let (stage, send) = auto.look(transcript, held, now);
-            #[cfg(unix)]
             if let Some((entry, step)) = send
                 && let Some(writer) = chat.writer.as_mut()
             {
@@ -409,8 +407,6 @@ impl Chats {
                     auto.count = *count;
                 }
             }
-            #[cfg(not(unix))]
-            drop(send);
             if auto.stage != stage {
                 auto.stage = stage;
                 *dirty = true;

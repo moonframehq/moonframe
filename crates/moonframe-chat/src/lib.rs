@@ -84,13 +84,14 @@
 mod asks;
 mod auto;
 mod commands;
+mod connection;
 pub mod copy;
 mod export;
 mod keep;
+mod link;
 mod missing;
 mod offers;
 mod output;
-#[cfg(unix)]
 mod own;
 mod place;
 mod program;
@@ -104,11 +105,9 @@ mod wake;
 mod warm;
 // keep-sorted end
 
-#[cfg(unix)]
-mod link;
-
 use {
     herdr_chat_protocol::{Command, CommandId, Cursor, EndpointId, Transcript},
+    link::attach,
     moonframe_core::Data,
     moonframe_providers::{Handle, Mods, Native, owner, to_json},
     serde_json::{Value, json},
@@ -122,11 +121,7 @@ use {
     },
 };
 
-#[cfg(unix)]
-use std::os::unix::net::UnixStream;
-
-/// Commands a chat holds until it attaches. Commands go out on Unix alone.
-#[cfg(unix)]
+/// Commands a chat holds until it attaches.
 const MAX_HELD: usize = 8;
 
 /// Makes the provider, for the app's registry.
@@ -137,8 +132,6 @@ pub fn native() -> Box<dyn Native> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Phase {
     Starting,
-    // Only an attached chat is live, and chats attach on Unix alone.
-    #[cfg_attr(not(unix), allow(dead_code))]
     Live,
     Reconnecting,
     Ended(String),
@@ -162,8 +155,7 @@ pub(crate) struct Chat {
     pub(crate) transcript: Option<Transcript>,
     pub(crate) output_revisions: output::Revisions,
     pub(crate) cursor: Option<Cursor>,
-    #[cfg(unix)]
-    pub(crate) writer: Option<UnixStream>,
+    pub(crate) writer: Option<connection::Line>,
     /// Commands sent before it attached, sent as it does.
     pub(crate) held: Vec<(CommandId, Command)>,
     pub(crate) closing: bool,
@@ -190,7 +182,6 @@ impl Chat {
             transcript: None,
             output_revisions: output::Revisions::default(),
             cursor: None,
-            #[cfg(unix)]
             writer: None,
             held: Vec::new(),
             closing: false,
@@ -199,9 +190,7 @@ impl Chat {
     }
 }
 
-/// A command sent and not yet acknowledged: whom to answer. Commands go
-/// out on Unix alone.
-#[cfg_attr(not(unix), allow(dead_code))]
+/// A command sent and not yet acknowledged: whom to answer.
 pub(crate) struct Pending {
     /// The chat it went to: answered with an error if it goes first.
     pub(crate) chat: String,
@@ -216,7 +205,6 @@ pub(crate) struct State {
     pub(crate) chats: Vec<Chat>,
     /// The chat started ahead of its first prompt, shared with no mod.
     pub(crate) warm: Option<warm::Warm>,
-    #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) pending: HashMap<CommandId, Pending>,
     pub(crate) agents: Vec<String>,
     /// What each agent offers a new chat, and that as `app.chat.controls`,
@@ -236,10 +224,8 @@ pub(crate) struct State {
     /// end, the chats' programs keep running for the next attach.
     pub(crate) detached: bool,
     /// Agents change their own windows without asking (`builds`).
-    #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) builds: bool,
     /// Prompts ask for suggestions (`[settings] suggests`, on unless false).
-    #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) suggests: bool,
     /// Auto, by chat.
     pub(crate) autos: auto::Autos,
@@ -349,7 +335,7 @@ impl Native for Chats {
         let settings = to_json(host.settings());
         self.starters = Mods::from_settings(host.settings(), "starters");
         self.keep = keep::from_settings(&settings);
-        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let home = moonframe_providers::program::home();
         self.path = if self.isolated {
             OsString::new()
         } else {
@@ -469,9 +455,8 @@ impl Drop for Chats {
                 end_chat(chat);
                 continue;
             }
-            #[cfg(unix)]
             if let Some(writer) = chat.writer.take() {
-                let _ = writer.shutdown(std::net::Shutdown::Both);
+                writer.close();
             }
         }
         let warm = state.warm.take();
@@ -762,7 +747,6 @@ impl Chats {
 
     /// Sends `command` from `from` to chat `id`, or holds it while the
     /// chat is still starting; answered when the program acknowledges it.
-    #[cfg(unix)]
     fn command(
         &self,
         from: &str,
@@ -802,18 +786,6 @@ impl Chats {
         });
         // Answered when the program acknowledges it.
         Ok(None)
-    }
-
-    #[cfg(not(unix))]
-    fn command(
-        &self,
-        _from: &str,
-        _id: &str,
-        _command: Command,
-        _reply: Value,
-        _action: &'static str,
-    ) -> Result<Option<Value>, String> {
-        Err("chats need a Unix system for now".to_owned())
     }
 
     /// The context `start` gave chat `id`, while its first prompt is unsent.
@@ -876,24 +848,10 @@ impl Chats {
     }
 }
 
-#[cfg(unix)]
-fn attach(shared: Shared, host: Handle, id: String, endpoint: EndpointId) {
-    link::attach(shared, host, id, endpoint);
-}
-
-#[cfg(not(unix))]
-fn attach(shared: Shared, _host: Handle, id: String, _endpoint: EndpointId) {
-    let mut state = lock(&shared);
-    if let Some(chat) = state.chat_mut(&id) {
-        chat.phase = Phase::Failed("chats need a Unix system for now".to_owned());
-    }
-}
-
 /// Ends a chat's program, when it is still the one the chat started.
 fn end_chat(chat: &mut Chat) {
-    #[cfg(unix)]
     if let Some(writer) = chat.writer.take() {
-        let _ = writer.shutdown(std::net::Shutdown::Both);
+        writer.close();
     }
     let alive = chat.endpoint.as_ref().is_some_and(program::alive);
     if alive && let Some(pid) = chat.pid {
