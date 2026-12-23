@@ -16,6 +16,11 @@ such as Claude Code, signed in.
   or write more than a line. Earlier chats are under Cmd-Y.
 - An empty chat has its agent started ahead, so the first prompt does not wait
   for it. One not used within ten minutes is ended, and typing starts another.
+- A new chat offers ideas to start from: simple starters at first, then a
+  few the agent picked for you. At each launch it asks one, in a chat no list
+  shows (`~/.config/moonframe/profiles/simple/ideas`), using the date, your
+  recent chats and what it already knows of you; it uses no tools, and the
+  chat ends once it answered (`components/simple-ideas.luau`).
 - Each chat has a number, and its window is the mod `window-<number>` its
   agent writes in `~/.config/moonframe/profiles/simple/mods`. It reloads as it
   is saved. The chat is the shell's own, so a window that breaks never takes
@@ -31,6 +36,12 @@ such as Claude Code, signed in.
   files in that window's folder, and the command that checks them. The
   components that came with the app it reads without asking too. A window
   can show a web page, so this also lets it reach the web.
+- When a turn ends, the agent may suggest up to three next messages over the
+  box: click one to send it, Option-click to edit it first. **Auto** beside
+  them sends the first one by itself, turn after turn, until the agent has
+  nothing left to suggest, you stop a turn, or ten steps went by. It pauses
+  while you have something typed, and it answers no request: the mode still
+  decides what asks. It is off again after a relaunch.
 - What you can do in the app, its agent can when you ask: show another chat,
   hide the window, start a chat, click and fill the window it built. The app
   asks you before it ends a chat or changes the model. How much it may do without asking,
@@ -49,12 +60,55 @@ such as Claude Code, signed in.
 - Ready-made windows: `trip-map` (stops, cards, routes, times) and `project-window`
   (files, a code editor that saves as you leave a file, a shell). For anything
   else the agent uses the catalogue.
+- The map's "Go to My Location" button, under its zoom buttons, asks macOS
+  where you are on each click, and marks it on the map. The position is not
+  saved, and only the map of a chat's window hears it (`providers/location`). The button shows
+  where macOS answers: in the app bundle, as below.
 - When where you are matters, the agent calls `user_location` and macOS asks
   you the first time. macOS answers only an app bundle: `just bundle-app
   simple`, then open `target/bundle/Simple.app`. From a terminal the agent
   guesses from the time zone, and says so.
 
-## A sidebar
+## Plugins
+
+A package can add to Simple in three places, without changing it. A mod names
+its own with `region`:
+
+| `region` | Where it shows |
+| --- | --- |
+| `sidebar` | on the left, 240 wide |
+| `right` | a tab of the panel on the right, 320 wide |
+| `status`, `status-right` | a line under the chat, at its left or right end |
+
+- Nothing of a place shows until a mod asks for it.
+- A plugin's tab is named by its own `tab = { title = "Notes" }`, else after
+  its mod.
+- The launcher has none of them; they come once the window grows. A panel
+  hides in a window too narrow for it and the chat. Its button, at the right of
+  the bar, makes room.
+- `right`, `status` and `status-right` are the starter app's names too, so one
+  plugin can go in both.
+- `Plugins…` in the app menu installs them. To try one you write:
+  `moonframe --profile simple mod link <folder>`.
+
+A plugin reads what Simple's providers share, as any mod, and can hear which
+chat is shown on `simple/chats` (below). It can't message the shell or a chat.
+
+### Tabs from the chat
+
+The chat's agent can open tabs in the panel too, after the plugins': ask for one
+("keep the budget in a tab"), or press `+` in the panel and it picks what to
+show from the chat.
+
+- They are part of the one file the agent writes, the chat's window, so they
+  need no other permission. The window lists them in `tab.props.tabs` and draws
+  each when its `view` is given `props.tab`; with `window = false` the chat has
+  only tabs.
+- Each chat has its own. A new one comes to the front until you pick a tab
+  yourself; then it gets a dot.
+- A closed one stays in the panel's menu, with the tabs that don't fit.
+
+### A sidebar
 
 Simple has none, and a package can add one without changing Simple. Try
 [Simple Threads](../simple-threads), an inbox of your chats:
@@ -68,6 +122,8 @@ To write another, declare a mod with `region = "sidebar"`. Read the chats from
 show a chat, publish `{ n = heard + 1, chat = <id>, window = <number> }` on
 `simple/open`, or `{ n = heard + 1, new = true }` for a new one. That is all it
 can ask: only the shell starts, prompts or deletes chats.
+
+## Keys
 
 | Keys | |
 | --- | --- |

@@ -24,3 +24,6 @@ starters = ["shell"]
 # Chats remembered before the oldest ended ones are dropped: more than the
 # default 24, for a sidebar that files them away (examples/simple-threads).
 keep = 100
+# The agent may suggest up to three next messages, shown over the box with
+# Auto to follow them. It is on in every app; false stops asking for them.
+suggests = true

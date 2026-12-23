@@ -21,6 +21,7 @@
 
 // keep-sorted start
 mod budget;
+mod closing;
 mod dispatch;
 mod files;
 mod scheduler;
@@ -292,24 +293,7 @@ impl Hub {
         entries::listen(hub.read(cx).launch.entries.clone(), cx);
         cx.on_window_closed(|cx, id| {
             if let Some(hub) = hub_of(cx) {
-                hub.update(cx, |hub, _| {
-                    if let Some(member) = hub.windows.iter().find(|m| m.window == id) {
-                        if member.local_files {
-                            let _ =
-                                hub.providers
-                                    .send_for("fs", "@window", member.id, "close".into());
-                        }
-                        if hub.latest.contains_key("files") {
-                            let _ = hub.providers.send_for(
-                                "files",
-                                "",
-                                member.id,
-                                Data::map([("closed", Data::Bool(true))]),
-                            );
-                        }
-                    }
-                    hub.windows.retain(|member| member.window != id)
-                });
+                hub.update(cx, |hub, _| hub.window_closed(id));
             }
         })
         .detach();

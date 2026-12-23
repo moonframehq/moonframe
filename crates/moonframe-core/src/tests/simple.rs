@@ -2,7 +2,7 @@
 //! window each chat gets, and the trip its map shows.
 use {
     super::*,
-    crate::{Roots, SHELL},
+    crate::{AppLayer, Roots, SHELL},
 };
 
 /// The chat a new one is typed in.
@@ -14,12 +14,18 @@ fn simple(files: &[(&str, &str)]) -> (tempfile::TempDir, Workspace) {
         write(user.path(), path, text);
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let roots = Roots::new([
+    let app = AppLayer {
+        path: root.join("examples/simple"),
+        keep: Vec::new(),
+    };
+    // As it runs: without the starter's own mods.
+    let roots = Roots::profile(
         root.join("app"),
-        root.join("examples/projects"),
-        root.join("examples/simple"),
+        [root.join("examples/projects")],
+        Some(app),
+        None,
         user.path().to_owned(),
-    ]);
+    );
     let mut ws = Workspace::open(roots, false);
     ws.set_host("chat", service(&[]));
     ws.take_outbox();
@@ -359,6 +365,85 @@ fn an_agent_opens_the_export_panel_even_from_earlier_chats() {
 }
 
 #[test]
+fn earlier_chats_give_the_launcher_its_room_back_as_they_close() {
+    let (_user, mut ws) = simple(&[]);
+    let grown = |ws: &mut Workspace| -> Vec<crate::Room> {
+        ws.take_requests()
+            .into_iter()
+            .filter_map(|(_, asked)| match asked {
+                crate::Request::Grow(room) => Some(room),
+                _ => None,
+            })
+            .collect()
+    };
+    ws.take_requests();
+    ws.send(SHELL, SHELL, "history".into());
+    assert!(matches!(grown(&mut ws)[..], [crate::Room::AtLeast { .. }]));
+    ws.send(SHELL, SHELL, "history".into());
+    assert_eq!(grown(&mut ws), [crate::Room::Back]);
+    // Once a chat has made the window larger, closing them leaves it so.
+    ws.send(SHELL, SHELL, "room".into());
+    ws.send(SHELL, SHELL, "history".into());
+    ws.send(SHELL, SHELL, "history".into());
+    assert!(!grown(&mut ws).contains(&crate::Room::Back));
+}
+
+/// What Earlier Chats costs to draw as the chats' views change, `count` of
+/// them, each with a title and the opening of its last answer:
+/// `cargo test --release -p moonframe-core earlier_chats_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "a timing, run by hand"]
+fn earlier_chats_cost() {
+    const ROUNDS: usize = 300;
+    let reply = "Here is the plan for the day: start early on the bluffs, ".repeat(6);
+    for count in [10, 100] {
+        let (_user, mut ws) = simple(&[]);
+        ws.send(SHELL, SHELL, "history".into());
+        let mut took = Vec::new();
+        for round in 0..ROUNDS + 50 {
+            let chats = (0..count).map(|n| {
+                let doing = if n == 0 && round % 2 == 0 {
+                    "working"
+                } else {
+                    "idle"
+                };
+                let view = Data::map([
+                    ("status", doing.into()),
+                    ("title", format!("Chat number {n}").as_str().into()),
+                    ("last", "Done.".into()),
+                    ("reply", reply[..300].into()),
+                ]);
+                Data::map([
+                    ("id", format!("c{n}").as_str().into()),
+                    ("owner", SHELL.into()),
+                    ("cwd", format!("/mods/window-{}", n + 1).as_str().into()),
+                    ("status", "live".into()),
+                    ("view", view),
+                ])
+            });
+            let service = Data::map([
+                ("available", true.into()),
+                ("default", "claude".into()),
+                ("cwd", "/mods".into()),
+                ("chats", Data::List(chats.collect())),
+            ]);
+            let started = std::time::Instant::now();
+            ws.set_host("chat", service);
+            ws.take_outbox();
+            if round >= 50 {
+                took.push(started.elapsed());
+            }
+        }
+        took.sort();
+        println!(
+            "Earlier Chats, {count} chats: p50 {:?}, p95 {:?}",
+            took[ROUNDS / 2],
+            took[ROUNDS * 95 / 100]
+        );
+    }
+}
+
+#[test]
 fn a_chat_opened_asks_for_all_of_it_even_in_a_view_already_there() {
     let (_user, mut ws) = simple(&[]);
     ws.set_host(
@@ -420,4 +505,31 @@ fn an_empty_chat_has_started_ahead_just_what_its_first_prompt_asks_for() {
     assert_eq!(asked[0].get("context"), None);
     started(&mut ws, "c1", "/mods/window-7");
     assert!(warmed(&mut ws).is_empty(), "a started chat needs none");
+}
+
+/// Agents copy the windows in their brief, so each has to be right.
+#[test]
+fn the_windows_the_brief_shows_draw_with_no_problem() {
+    let (_user, mut ws) = simple(&[]);
+    let msg = start(&mut ws);
+    let Some(Data::String(brief)) = msg.get("context") else {
+        panic!("no brief");
+    };
+    let windows: Vec<&str> = brief
+        .split("```lua\n")
+        .skip(1)
+        .map(|rest| rest.split_once("```").unwrap().0)
+        .collect();
+    assert!(windows.len() > 1);
+    for (at, window) in windows.iter().enumerate() {
+        let (_user, mut ws) = simple(&[("mods/window-7/main.luau", window)]);
+        ws.set_host("chat", service(&[("a", "/mods/window-7")]));
+        let (to, msg) = ws
+            .agent_command(SHELL, "show_chat", Some("7:a"), false)
+            .unwrap();
+        ws.send(&to, &to, msg);
+        assert!(ws.problems().is_empty(), "{at}: {:?}", ws.problems());
+        let drawn = ws.slot("window-7").and_then(|slot| slot.view());
+        assert!(drawn.is_some(), "{at} did not draw");
+    }
 }

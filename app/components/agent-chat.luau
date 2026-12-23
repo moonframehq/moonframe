@@ -7,13 +7,13 @@
 -- taken back), Stop and Resume, the pull requests it worked on, pickers
 -- for the agent (switched mid-conversation), mode, model, effort and any
 -- other setting, auto-accept (all of them also before the first prompt),
--- and a composer that grows with its lines, sends on Enter, recalls earlier
--- prompts with Up, completes `/` commands and takes pasted or dropped files.
+-- what the agent suggests sending next, with Auto, and a composer that
+-- grows with its lines, sends on Enter, recalls earlier prompts with Up, completes `/` commands and takes pasted or dropped files.
 --
 -- It draws one chat of `app.chat` from the view the provider prepares
 -- (moonframe-chat-view), so it parses nothing itself. Without `chat` it
--- starts one on the first prompt and tells the mod through `started`.
--- The drawing mod must be in providers/chat's `starters`.
+-- starts one on the first prompt and tells the mod through `started`. The
+-- drawing mod must be in providers/chat's `starters`.
 
 type Props = {
 	id: string?,
@@ -53,6 +53,10 @@ type State = {
 	pick: number,
 	seq: number,
 	error: string?,
+	-- The answer whose suggestions were sent or put away, with its chat.
+	put_away: string?,
+	-- The chat whose Auto was told a draft is being written here.
+	held: string?,
 }
 
 -- Rows drawn at first; "Show earlier" adds as many again.
@@ -60,26 +64,17 @@ local PAGE = 60
 -- Prompts the composer recalls.
 local HISTORY = 100
 
-local AGENT_ICONS: { [string]: string } = {
-	amp = "agent-amp",
-	antigravity = "agent-antigravity",
-	claude = "agent-claude",
-	codex = "agent-codex",
-	copilot = "agent-copilot",
-	cursor = "agent-cursor",
-	gemini = "agent-gemini",
-	kimi = "agent-kimi",
-	muse = "agent-muse",
-	opencode = "agent-opencode",
-	pi = "agent-pi",
-	qwen = "agent-qwen",
-}
+-- The agents with an icon of their own, `agent-<name>`.
+local AGENTS = { "amp", "antigravity", "claude", "codex", "copilot", "cursor", "gemini", "kimi", "muse", "opencode", "pi", "qwen" }
 
 local chat_box = use "chat-box"
 local chat_controls = use "chat-controls"
 local chat_empty = use "chat-empty"
 local chat_markdown = use "chat-markdown"
+local chat_next = use "chat-next"
+local chat_notice = use "chat-notice"
 local chat_prompt = use "chat-prompt"
+local chat_pulls = use "chat-pulls"
 local chat_status = use "chat-status"
 local chat_waiting = use "chat-waiting"
 local chat_warm = use "chat-warm"
@@ -89,7 +84,8 @@ local thinking = use "thinking"
 local tool_group = use "tool-group"
 
 local function agent_icon(agent: string?): any
-	return AGENT_ICONS[string.lower(agent or "")] or "bot"
+	local name = string.lower(agent or "")
+	return if table.find(AGENTS, name) then `agent-{name}` else "bot"
 end
 
 -- The chat this instance draws, from the stand-in or `app.chat`.
@@ -114,9 +110,36 @@ local function chat_id(props: Props, state: State): string?
 	return props.chat or state.chat or (props.view and props.view.id)
 end
 
+-- Something is typed or attached, so nothing else is to be sent.
+local function composing(state: State): boolean
+	return state.draft ~= "" or #state.files > 0
+end
+
 -- A message for the chat provider (or, in a demo, the mod).
 local function tell(props: Props, msg: any): any
 	return { to = props.to or "provider:chat", msg = msg }
+end
+
+-- Tells the provider as a draft begins and ends, Auto on or not: another
+-- view of the chat may turn it on.
+local function hold(props: Props, state: State, sends: { any })
+	local id = if composing(state) and not props.view then chat_id(props, state) else nil
+	if state.held and state.held ~= id then
+		table.insert(sends, tell(props, { auto_hold = false, chat = state.held }))
+	end
+	if id and state.held ~= id then
+		table.insert(sends, tell(props, { auto_hold = true, chat = id }))
+	end
+	state.held = id
+end
+
+-- Auto in the chat drawn, nil while it is off.
+local function auto_of(props: Props, state: State, service: any): any
+	if props.view then
+		return props.view.auto
+	end
+	local id = chat_id(props, state)
+	return id and service and service.auto and service.auto[id] or nil
 end
 
 -- The slash commands that complete what is typed, when it is `/word`.
@@ -291,7 +314,7 @@ end
 local function row_element(row: any, state: State, props: Props, diagrams: { any }?, owners: { [string]: string }?): any
 	local kind = row.type
 	if kind == "user" then
-		return chat_prompt { key = row.key, text = row.text, files = row.files, guest = row.guest, context = row.context ~= nil and row.context ~= false }
+		return chat_prompt { key = row.key, text = row.text, files = row.files, guest = row.guest, auto = row.auto, context = row.context ~= nil and row.context ~= false }
 	elseif kind == "answer" then
 		return ui.column {
 			key = row.key,
@@ -336,32 +359,12 @@ local function row_element(row: any, state: State, props: Props, diagrams: { any
 			ui.icon { name = if row["end"] == "done" then "check" else "circle-alert", size = "small" },
 			ui.text { row.text, size = "small" },
 		}
-	elseif kind == "notice" then
-		local open = state.folds[row.key] == true
-		return ui.column {
+	elseif kind == "notice" or kind == "handoff" then
+		return chat_notice {
 			key = row.key,
-			class = "agent-chat-notice",
-			state = row.level,
-			gap = "small",
-			ui.row {
-				gap = "small",
-				msg = row.details and { fold = row.key },
-				ui.icon { name = if row.level == "info" then "info" else "triangle-alert", size = "small" },
-				ui.column { grow = true, ui.text { row.text, size = "small", wrap = true } },
-				row.details and ui.icon { name = if open then "chevron-down" else "chevron-right", size = "small" },
-			},
-			open and row.details and ui.text { row.details, size = "small", wrap = true, class = "agent-chat-notice-details" },
-		}
-	elseif kind == "handoff" then
-		return ui.row {
-			key = row.key,
-			class = "agent-chat-handoff",
-			gap = "small",
-			align = "center",
-			ui.column { class = "agent-chat-handoff-line", grow = true, height = 1 },
-			ui.icon { name = agent_icon(row.to), size = "small" },
-			ui.text { row.text, size = "small" },
-			ui.column { class = "agent-chat-handoff-line", grow = true, height = 1 },
+			row = row,
+			icon = if kind == "handoff" then agent_icon(row.to) else nil,
+			open = state.folds[row.key] == true,
 		}
 	elseif kind == "image" then
 		return ui.row {
@@ -389,27 +392,6 @@ local function continued_rows(rows: { any }, view: any): number
 		end
 	end
 	return 0
-end
-
--- The pull requests the agent worked on, each opening on GitHub.
-local function pull_requests(view: any): any
-	local pulls = view.pull_requests or {}
-	if #pulls == 0 then
-		return nil
-	end
-	local chips: { any } = {}
-	for _, pull in pulls do
-		table.insert(chips, ui.button {
-			`#{pull.number}` .. (if pull.state then ` · {pull.state}` else ""),
-			icon = if pull.state == "Merged" then "git-merge" else "git-pull-request",
-			small = true,
-			variant = "outline",
-			tooltip = `{pull.repo}#{pull.number}`,
-			to = "app:open",
-			msg = pull.url,
-		})
-	end
-	return ui.row { gap = "small", wrap = true, align = "center", table.unpack(chips) }
 end
 
 local function empty_state(props: Props, service: any): any
@@ -606,7 +588,7 @@ return component {
 	title = "Agent Chat",
 	category = "Data",
 	icon = "messages-square",
-	description = "A whole conversation with a coding agent through Sheprd's sheprd-acp: transcript with folded tool runs and handoffs, what the agent is doing with its stoppable sub-agents and shells, permission questions and questions with choices, a queue to steer or send now, Stop and Resume, pull requests, pickers for the agent (switched mid-conversation), mode, model, effort and other settings, auto-accept, and a multiline composer with history, / commands and attachments.",
+	description = "A whole conversation with a coding agent through Sheprd's sheprd-acp: transcript with folded tool runs and handoffs, what the agent is doing with its stoppable sub-agents and shells, permission questions and questions with choices, a queue to steer or send now, Stop and Resume, pull requests, pickers for the agent (switched mid-conversation), mode, model, effort and other settings, auto-accept, the agent's suggested next messages with Auto to follow them, and a multiline composer with history, / commands and attachments.",
 	when = "Give an app a chat with Claude, Codex, OpenCode, pi or Gemini on the `chat` provider (crates/moonframe-chat) in a few lines; the mod must be in providers/chat's `starters`. For one run of an agent the app starts itself use `agent-run`; for a static message use `chat-message`; for a send box alone use `composer`.",
 	props = {
 		["id"] = "the instance's id (one per chat drawn)",
@@ -634,12 +616,6 @@ return component {
 		[".agent-chat-turn"] = { color = "muted-foreground", padding = { 0, 2 } },
 		[".agent-chat-turn:cancelled"] = { color = "warning" },
 		[".agent-chat-turn:failed"] = { color = "danger" },
-		[".agent-chat-notice"] = { color = "muted-foreground", radius = 8, padding = { 6, 10 }, background = "muted" },
-		[".agent-chat-notice:warning"] = { color = "warning" },
-		[".agent-chat-notice:error"] = { color = "danger" },
-		[".agent-chat-notice-details"] = { font = "mono", color = "muted-foreground" },
-		[".agent-chat-handoff"] = { color = "muted-foreground", padding = { 4, 0 } },
-		[".agent-chat-handoff-line"] = { background = "border" },
 		[".agent-chat-bottom"] = { padding = { 0, 16, 14, 16 }, gap = 8 },
 		[".agent-chat-composer"] = { background = "background", border = true, border_color = "border", radius = 14, padding = { 8, 10 }, shadow = "0 2px 8px #0000000d" },
 		[".agent-chat-field"] = { background = "#00000000", border = "none", shadow = "none", padding = { 4, 2 } },
@@ -683,13 +659,21 @@ end
 		}
 		local id = props.chat or state.chat
 		if id and not props.view then
-			return state, { tell(props, { focus = id }) }
+			local sends = { tell(props, { focus = id }) }
+			state.held = nil -- A new provider was not told.
+			hold(props, state, sends)
+			return state, sends
 		end
 		-- What the agents offer may have changed since another chat ran.
 		if not props.view and not props.to then
 			return state, { tell(props, { refresh = true }) }
 		end
 		return state
+	end,
+
+	-- A draft no longer shown holds nothing: drawn again with it, `init` does.
+	leave = function(state: State, props: any): { any }
+		return if state.held then { tell(props, { auto_hold = false, chat = state.held }) } else {}
 	end,
 
 	update = function(state: State, msg: any, props: any)
@@ -715,6 +699,7 @@ end
 			end
 		elseif kind == "send" then
 			sends = send_prompt(props, state, msg.value or state.draft)
+		elseif kind == "next-shown" then -- Only for `hold`, below.
 		elseif kind == "send-draft" then
 			sends = send_prompt(props, state, state.draft)
 		elseif kind == "paste" then
@@ -734,7 +719,17 @@ end
 		elseif type(msg) == "table" and msg.unfile then
 			table.remove(state.files, msg.unfile)
 		elseif type(msg) == "table" and msg.suggest then
+			-- Gone at once, so a second click sends nothing.
+			state.put_away = if msg.entry then `{id}/{msg.entry}` else state.put_away
 			sends = send_prompt(props, state, msg.suggest)
+		elseif type(msg) == "table" and msg.edit_next then
+			state.draft = msg.edit_next
+			state.seq += 1
+		elseif type(msg) == "table" and msg.put_away then
+			state.put_away = `{id}/{msg.put_away}`
+		elseif type(msg) == "table" and msg.auto ~= nil then
+			state.held = if composing(state) then id else nil
+			chat_msg({ auto = msg.auto, held = state.held ~= nil, id = "agent-chat" })
 		elseif type(msg) == "table" and msg.close_output then
 			state.output = nil
 		elseif type(msg) == "table" and msg.inspect then
@@ -864,6 +859,7 @@ end
 		else
 			return nil
 		end
+		hold(props, state, sends)
 		if props.room ~= nil and fitted and needs_room(state) then
 			table.insert(sends, { to = "parent", msg = props.room })
 		end
@@ -935,9 +931,8 @@ end
 				table.unpack(children),
 			}
 			if view then
-				local pulls = pull_requests(view)
-				if pulls then
-					table.insert(bottom, pulls)
+				if #(view.pull_requests or {}) > 0 then
+					table.insert(bottom, chat_pulls { pulls = view.pull_requests })
 				end
 				local waiting = chat_waiting {
 					view = view,
@@ -950,6 +945,16 @@ end
 					table.insert(bottom, waiting)
 				end
 			end
+		end
+		local auto = auto_of(props, state, service)
+		local offer = view and not composing(state) and view.suggestions or nil
+		if offer and `{chat_id(props, state)}/{offer.entry}` == state.put_away then
+			offer = nil
+		end
+		-- By chat, so it says when another takes this one's place, for `hold`.
+		local id = chat_id(props, state)
+		if auto or offer or (state.held and state.held ~= id) then
+			table.insert(bottom, chat_next { id = `next-{id or ""}`, suggestions = offer, auto = auto, shown = "next-shown" })
 		end
 		if state.error then
 			table.insert(bottom, ui.text { state.error, size = "small", class = "agent-chat-error", wrap = true })

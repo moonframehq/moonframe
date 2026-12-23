@@ -63,6 +63,13 @@ pub(crate) fn job_dispatch() -> (Option<std::num::NonZeroU64>, crate::correlatio
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Origin(Option<u64>);
 
+impl From<Option<u64>> for Origin {
+    /// The window `id` names, for a provider's own tests.
+    fn from(id: Option<u64>) -> Self {
+        Self(id)
+    }
+}
+
 impl Origin {
     /// The window that sent the message, or `None` outside a multi-window dispatch.
     pub fn window(self) -> Option<u64> {

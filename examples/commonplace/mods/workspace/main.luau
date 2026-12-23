@@ -26,6 +26,8 @@ type State = {
 	-- scroll past a page still on its way moves the window once it lands.
 	seen: { first: number, last: number }?,
 	views: { [string]: any },
+	-- The folder of the vault shown.
+	vault: string?,
 }
 
 -- Notes the tree asks for per page, and search results per window.
@@ -392,6 +394,8 @@ end
 return mod {
 	title = "Workspace",
 
+	subscribe = { "provider/notes" },
+
 	init = function(previous: State?): (State, { any })
 		local state: State = previous or { query = "", tabs = {}, folded = {}, pages = 1, offset = 0, views = {} }
 		state.views = {}
@@ -416,6 +420,22 @@ return mod {
 		end
 		if type(msg) ~= "table" then
 			return
+		end
+		if msg.topic == "provider/notes" then
+			local path = msg.value and msg.value.vault and msg.value.vault.path
+			local before = state.vault
+			if not path or path == before then
+				return
+			end
+			state.vault = path
+			if before then
+				-- Another vault: what was open is not in it.
+				state.open, state.notice, state.seen = nil, nil, nil
+				state.tabs, state.folded, state.views = {}, {}, {}
+				state.query, state.pages, state.offset = "", 1, 0
+				return state, watches(state, true)
+			end
+			return state
 		end
 		if msg.view then
 			local data = msg.data

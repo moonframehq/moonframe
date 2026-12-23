@@ -2,7 +2,7 @@
 //! `warm`) that fits, else a new one.
 
 use {
-    crate::{Chat, Chats, State, commands, expand, keep, lock, now_ms, offers, place, recording},
+    crate::{Chat, Chats, State, commands, keep, lock, now_ms, offers, place, recording},
     moonframe_providers::Handle,
     serde_json::Value,
     std::{
@@ -59,7 +59,7 @@ impl Chats {
             },
             Some(cwd) => {
                 let home = std::env::var_os("HOME").map(PathBuf::from);
-                expand(cwd, home.as_deref())
+                place::expand(cwd, home.as_deref())
             },
             None => self.cwd.clone(),
         };
