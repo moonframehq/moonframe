@@ -134,6 +134,7 @@ ship only their selected components.
 
 | Feature | What it includes |
 | --- | --- |
+| `accounts` | The `accounts` native provider (`app.accounts`) and `moonframe mcp accounts`: sign-ins the app keeps, and requests it makes with them for the windows and agents the user allows. Opt-in; includes `secrets`. |
 | `audio` | The `audio` native provider (`app.audio`): full-quality recording, playback, input device selection, stereo dBFS metering, waveform peak envelopes, undoable punch-in/crop/delete editing, and 16/24/32-bit float WAV I/O. Opt-in. |
 | `awake` | `app:awake`: keeping the machine from sleeping during a long job, on macOS, Windows and Linux. Off by default. See [Live video](video.md#long-runs). |
 | `chat-ui` | Umbrella opt-in for chat UI components and icons (`chat-ui-activity`, `chat-ui-composer`, `chat-ui-embeds`, `chat-ui-messages`, `chat-ui-nav`, `chat-ui-people`, `chat-ui-primitives`, `chat-ui-voice`). Off by default in the library; the starter turns it on. |
@@ -378,7 +379,10 @@ Lowest first:
    style: `DIR` on the command line if given, else the bundle's
    `Resources/app`, else `.app_dir` or `.embedded_app`.
 3. **Packages** the user installed (`<app> mod install`). They can replace
-   the app's mods by name, but never its shell.
+   the app's mods and components by name, but never its shell. A component
+   runs as the mod that draws it, so one that replaces the app's is asked
+   about as it is installed, as is a mod the app's providers trust. Without
+   a yes (`replaces.toml` in the user's folder) the app's own is used.
 4. **The user's folder**, `~/.config/<name>`, on top.
 
 Terminals are the app's own: a tmux server named after it (`tmux -L

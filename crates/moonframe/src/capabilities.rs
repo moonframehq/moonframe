@@ -12,6 +12,7 @@ fn compiled() -> std::collections::BTreeMap<String, bool> {
     }
     features![
         // keep-sorted start
+        "accounts",
         "acp",
         "alacritty",
         "audio",

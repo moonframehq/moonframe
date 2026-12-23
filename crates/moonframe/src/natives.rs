@@ -17,6 +17,7 @@ use {
 pub(crate) fn natives() -> Natives {
     let built_in: &[(&str, fn() -> Box<dyn Native>)] = &[
         // keep-sorted start
+        ("accounts", accounts),
         ("acp", acp),
         ("audio", audio),
         ("calendars", calendars),
@@ -61,6 +62,16 @@ pub(crate) fn natives() -> Natives {
             (name.to_owned(), factory)
         })
         .collect()
+}
+
+#[cfg(feature = "accounts")]
+fn accounts() -> Box<dyn Native> {
+    moonframe_accounts::native()
+}
+
+#[cfg(not(feature = "accounts"))]
+fn accounts() -> Box<dyn Native> {
+    Box::new(LeftOut)
 }
 
 #[cfg(feature = "acp")]
@@ -404,6 +415,7 @@ fn words() -> Box<dyn Native> {
 // With every feature on, only the tests make one.
 #[cfg_attr(
     all(
+        feature = "accounts",
         feature = "acp",
         feature = "audio",
         feature = "calendars",
@@ -480,6 +492,7 @@ mod tests {
     fn every_built_in_native_is_registered() {
         let natives = natives();
         for name in [
+            "accounts",
             "acp",
             "audio",
             "calendars",

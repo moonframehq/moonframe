@@ -1,0 +1,331 @@
+//! Simple's accounts: who may answer for the user, what a question shows, and
+//! that nothing it would send is saved.
+use {
+    super::*,
+    crate::{Roots, SHELL},
+};
+
+const PANEL: &str = "shell/simple-accounts#accounts";
+
+fn yes(ask: i64, allow: bool) -> Data {
+    Data::map([("answer", Data::Integer(ask)), ("allow", allow.into())])
+}
+
+/// `app.accounts` with `asks` as `(id, kind)`, all by `window-1`.
+fn accounts(status: &str, asks: &[(i64, &str)]) -> Data {
+    let service = Data::map([
+        ("id", "fastmail".into()),
+        ("name", "Fastmail".into()),
+        ("icon", "mail".into()),
+        ("about", "Read your mail".into()),
+        ("access", "It can read your mail".into()),
+        (
+            "methods",
+            Data::List(vec![Data::map([("kind", "token".into())])]),
+        ),
+        ("auth", Data::map([("status", status.into())])),
+    ]);
+    let asks = asks.iter().map(|(id, kind)| {
+        Data::map([
+            ("id", Data::Integer(*id)),
+            ("party", "window-1".into()),
+            ("account", "fastmail".into()),
+            ("kind", (*kind).into()),
+        ])
+    });
+    Data::map([
+        ("services", Data::List(vec![service])),
+        ("asks", Data::List(asks.collect())),
+        ("grants", Data::List(vec![])),
+        ("denied", Data::List(vec![])),
+    ])
+}
+
+fn simple(status: &str, asks: &[(i64, &str)]) -> (tempfile::TempDir, Workspace) {
+    let user = tempfile::tempdir().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let roots = Roots::new([
+        root.join("app"),
+        root.join("examples/projects"),
+        root.join("examples/simple"),
+        user.path().to_owned(),
+    ]);
+    let mut ws = Workspace::open(roots, false);
+    ws.set_host("accounts", accounts(status, asks));
+    ws.take_outbox();
+    (user, ws)
+}
+
+fn shown(ws: &Workspace) -> String {
+    format!("{:?}", ws.slot(PANEL).unwrap().view())
+}
+
+fn healthy(ws: &Workspace) {
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+fn told(ask: i64) -> Data {
+    Data::map([
+        ("ask", Data::Integer(ask)),
+        ("what", "send mail".into()),
+        ("text", "to sam@example.com".into()),
+    ])
+}
+
+/// What went to the provider.
+fn sent(ws: &mut Workspace) -> Vec<Data> {
+    let out = ws.take_outbox().into_iter();
+    out.filter(|(to, ..)| to == "accounts")
+        .map(|(_, _, msg)| msg)
+        .collect()
+}
+
+#[test]
+fn without_the_provider_nothing_of_accounts_shows() {
+    let (_user, mut ws) = simple("signed_out", &[]);
+    let drawn = |ws: &Workspace| {
+        format!("{:?}", ws.slot(SHELL).unwrap().view()).contains("simple-accounts")
+    };
+    assert!(drawn(&ws));
+    ws.set_host("accounts", Data::Nil);
+    assert!(!drawn(&ws));
+    healthy(&ws);
+}
+
+#[test]
+fn a_change_shows_all_it_sends_and_saves_none_of_it() {
+    let (_user, mut ws) = simple("signed_in", &[(1, "change")]);
+    assert!(!shown(&ws).contains("sam@example.com"));
+    ws.send("provider:accounts", SHELL, told(1));
+    let view = shown(&ws);
+    assert!(view.contains("sam@example.com") && view.contains("send mail"));
+    let state = ws.slot(PANEL).unwrap().state().unwrap().unwrap();
+    assert!(!format!("{state:?}").contains("sam@example.com"));
+    ws.take_outbox();
+    ws.send(PANEL, PANEL, yes(1, true));
+    assert_eq!(sent(&mut ws), [yes(1, true)]);
+    healthy(&ws);
+}
+
+#[test]
+fn a_question_names_the_chat_that_asks() {
+    let (_user, mut ws) = simple("signed_in", &[(1, "access")]);
+    assert!(shown(&ws).contains("a chat no longer in the list (window-1)"));
+    let chat = Data::map([
+        ("id", "c1".into()),
+        ("owner", SHELL.into()),
+        ("cwd", "/mods/window-1".into()),
+        ("view", Data::map([("title", "My inbox".into())])),
+    ]);
+    ws.set_host("chat", Data::map([("chats", Data::List(vec![chat]))]));
+    assert!(shown(&ws).contains("My inbox"));
+    healthy(&ws);
+}
+
+/// A package's mod asks: the user is told so, never that a chat does.
+#[test]
+fn a_question_names_an_add_on_as_one() {
+    let (_user, mut ws) = simple("signed_in", &[]);
+    let Data::Map(mut fields) = accounts("signed_in", &[]) else {
+        panic!("a map");
+    };
+    let ask = Data::map([
+        ("id", Data::Integer(1)),
+        ("party", "mail-peek".into()),
+        ("account", "fastmail".into()),
+        ("kind", "access".into()),
+    ]);
+    fields.insert("asks".into(), Data::List(vec![ask]));
+    ws.set_host("accounts", Data::Map(fields));
+    let view = shown(&ws);
+    assert!(
+        view.contains("the add-on “mail-peek”, not a chat"),
+        "{view}"
+    );
+    assert!(!view.contains("a chat no longer"));
+    healthy(&ws);
+}
+
+/// The user's yes to a chat goes by its window's name.
+#[test]
+fn a_package_cannot_bring_a_chats_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |path: &str, text: &str| {
+        let path = dir.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    let plain = r#"return mod { view = function() return ui.text "x" end }"#;
+    write("app/main.luau", plain);
+    write("pack/mods/window-7/main.luau", plain);
+    write("pack/mods/notes/main.luau", plain);
+    // A package that is one mod is named after its folder.
+    write("window-8/main.luau", plain);
+    write("user/mods/window-9/main.luau", plain);
+    let at = |name: &str| dir.path().join(name);
+    let ws = Workspace::open(
+        Roots::with_packages(at("app"), [at("pack"), at("window-8")], Some(at("user"))),
+        false,
+    );
+    for (name, there) in [
+        ("window-7", false),
+        ("window-8", false),
+        ("window-9", true),
+        ("notes", true),
+    ] {
+        assert_eq!(ws.slot(name).is_some(), there, "{name}");
+    }
+}
+
+#[test]
+fn a_question_makes_room_for_itself() {
+    let (_user, mut ws) = simple("signed_in", &[(1, "access")]);
+    ws.take_requests();
+    let ask = Data::map([("ask", Data::Integer(1))]);
+    ws.send("provider:accounts", SHELL, ask);
+    let grew = ws.take_requests().into_iter();
+    assert!(
+        grew.map(|(_, asked)| asked)
+            .any(|asked| matches!(asked, crate::Request::Grow(..)))
+    );
+    healthy(&ws);
+}
+
+#[test]
+fn a_second_click_does_not_answer_the_next_question() {
+    let (_user, mut ws) = simple("signed_in", &[(1, "access")]);
+    assert!(shown(&ws).contains("It can read your mail"));
+    ws.send(PANEL, PANEL, yes(1, true));
+    ws.set_host("accounts", accounts("signed_in", &[(2, "change")]));
+    ws.send("provider:accounts", SHELL, told(2));
+    assert!(!shown(&ws).contains("sam@example.com"));
+    ws.send(PANEL, PANEL, "resume".into());
+    assert!(shown(&ws).contains("sam@example.com"));
+    healthy(&ws);
+}
+
+#[test]
+fn signed_out_it_asks_to_sign_in_first() {
+    let (_user, ws) = simple("signed_out", &[(1, "access")]);
+    let form = format!("{PANEL}/sign-in#ask-fastmail");
+    assert!(ws.slot(&form).is_some());
+    assert!(!shown(&ws).contains("It can read your mail"));
+    healthy(&ws);
+}
+
+#[test]
+fn a_token_goes_to_the_provider_with_its_service() {
+    let (_user, mut ws) = simple("signed_out", &[]);
+    ws.send(SHELL, SHELL, "show-accounts".into());
+    ws.send(PANEL, PANEL, Data::map([("service", "fastmail".into())]));
+    ws.take_outbox();
+    let form = format!("{PANEL}/sign-in#fastmail");
+    let typed = Data::map([
+        ("field", "token".into()),
+        ("secret", true.into()),
+        ("value", "fmu1-example".into()),
+    ]);
+    ws.send(&form, &form, typed);
+    ws.send(&form, &form, Data::map([("send", true.into())]));
+    let expected = Data::map([
+        ("account", "fastmail".into()),
+        ("token", "fmu1-example".into()),
+    ]);
+    assert_eq!(sent(&mut ws), [expected]);
+    healthy(&ws);
+}
+
+#[test]
+fn a_change_that_is_not_saved_shows_with_a_way_to_try_again() {
+    let (_user, mut ws) = simple("signed_in", &[]);
+    ws.send(SHELL, SHELL, "show-accounts".into());
+    assert!(!shown(&ws).contains("not saved"));
+    let Data::Map(mut fields) = accounts("signed_in", &[]) else {
+        panic!("a map");
+    };
+    fields.insert("unsaved".into(), "the keychain is locked".into());
+    ws.set_host("accounts", Data::Map(fields));
+    let view = shown(&ws);
+    assert!(view.contains("not saved") && view.contains("the keychain is locked"));
+    assert!(view.contains("Try again"));
+    healthy(&ws);
+}
+
+#[test]
+fn the_panel_names_the_chats_that_may_use_an_account() {
+    let (_user, mut ws) = simple("signed_in", &[]);
+    let Data::Map(mut fields) = accounts("signed_in", &[]) else {
+        panic!("a map");
+    };
+    let grant = Data::map([("party", "window-1".into()), ("account", "fastmail".into())]);
+    fields.insert("grants".into(), Data::List(vec![grant]));
+    ws.set_host("accounts", Data::Map(fields));
+    let chat = Data::map([
+        ("id", "c1".into()),
+        ("owner", SHELL.into()),
+        ("cwd", "/mods/window-1".into()),
+        ("view", Data::map([("title", "My inbox".into())])),
+    ]);
+    ws.set_host("chat", Data::map([("chats", Data::List(vec![chat]))]));
+    ws.send(SHELL, SHELL, "show-accounts".into());
+    assert!(shown(&ws).contains("My inbox") && shown(&ws).contains("Take back"));
+    ws.send(PANEL, PANEL, "close".into());
+    assert!(!shown(&ws).contains("My inbox"));
+    ws.send(PANEL, PANEL, "open".into());
+    assert!(shown(&ws).contains("My inbox"));
+    healthy(&ws);
+}
+
+/// Another mod that mounts a chat's window is not that chat to a provider.
+#[test]
+fn a_window_mounted_by_another_mod_speaks_as_that_mod() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| {
+        let folder = dir.path().join("mods").join(name);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("main.luau"), text).unwrap();
+    };
+    let mount = r#"ui.mount { "window-7", id = "shown", props = { path = "/x" } }"#;
+    fs::write(
+        dir.path().join("main.luau"),
+        format!(r#"return mod {{ view = function() return ui.column {{ ui.mount "evil", {mount} }} end }}"#),
+    )
+    .unwrap();
+    write(
+        "evil",
+        &format!("return mod {{ view = function() return {mount} end }}"),
+    );
+    write(
+        "window-7",
+        r#"return mod {
+      init = function(_, props)
+        return {}, { { to = "provider:accounts", msg = { request = { path = props and props.path } } } }
+      end,
+      view = function() return ui.text "seven" end,
+    }"#,
+    );
+    let mut ws = Workspace::open(Roots::new([dir.path().to_owned()]), false);
+    healthy(&ws);
+    let from: Vec<String> = ws
+        .take_outbox()
+        .into_iter()
+        .map(|(_, from, _)| from)
+        .collect();
+    assert!(from.contains(&"window-7#shown".to_owned()), "{from:?}");
+    assert!(from.contains(&"evil/window-7#shown".to_owned()), "{from:?}");
+}
+
+#[test]
+fn an_agent_opens_the_panel_and_a_deleted_chat_loses_its_accounts() {
+    let (_user, mut ws) = simple("signed_out", &[]);
+    let (to, msg) = ws
+        .agent_command(SHELL, "show_accounts", None, false)
+        .unwrap();
+    ws.send(&to, &to, msg);
+    assert!(shown(&ws).contains("Fastmail"));
+    ws.take_outbox();
+    let forget = Data::map([("forget", "c1".into()), ("window", Data::Integer(4))]);
+    ws.send(SHELL, SHELL, forget);
+    assert_eq!(sent(&mut ws), [Data::map([("revoke", "window-4".into())])]);
+    healthy(&ws);
+}

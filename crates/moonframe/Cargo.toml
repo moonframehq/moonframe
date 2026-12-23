@@ -114,6 +114,10 @@ diagram = ["dep:image", "dep:moonframe-diagram", "dep:moonframe-diagrams", "moon
 # scanning, squarified treemap layout and reclaimable findings on disktree.
 # Off by default; the starter turns it on.
 diskmap = ["dep:moonframe-diskmap"]
+# The `accounts` native provider and `moonframe mcp accounts`: sign-ins the
+# app keeps and makes requests with, for windows and agents the user allows.
+# Off by default; the starter turns it on.
+accounts = ["dep:moonframe-accounts", "secrets"]
 # The `location` native provider and `moonframe mcp location`: where the Mac
 # is, for an agent that asks (macOS, from an app bundle).
 location = ["dep:moonframe-location"]
@@ -341,6 +345,7 @@ imagesize.workspace           = true
 keepawake                     = { optional = true, workspace = true }
 latex-rust                    = { optional = true, workspace = true }
 markdown                      = { optional = true, workspace = true }
+moonframe-accounts            = { optional = true, workspace = true }
 moonframe-acp                 = { optional = true, workspace = true }
 moonframe-activity.workspace  = true
 moonframe-audio               = { optional = true, workspace = true }

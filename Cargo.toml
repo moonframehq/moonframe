@@ -14,6 +14,7 @@ members = [
   "apps/msgvault/crates/*",
   "crates/meridian-layout",
   "crates/moonframe",
+  "crates/moonframe-accounts",
   "crates/moonframe-acp",
   "crates/moonframe-activity",
   "crates/moonframe-app",
@@ -163,6 +164,7 @@ meridian-layout       = { path = "crates/meridian-layout" }
 metal                 = "0.33"
 mlua                  = { features = ["luau"], version = "0.12.2" }
 moonframe             = { path = "crates/moonframe" }
+moonframe-accounts    = { path = "crates/moonframe-accounts" }
 moonframe-acp         = { path = "crates/moonframe-acp" }
 moonframe-activity    = { path = "crates/moonframe-activity" }
 moonframe-audio       = { path = "crates/moonframe-audio" }

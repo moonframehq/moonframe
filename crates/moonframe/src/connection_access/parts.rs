@@ -94,7 +94,7 @@ fn made(folder: &Path) -> Option<String> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use super::*;
+    use {super::*, moonframe_core::Replaces};
 
     fn write(folder: &Path) {
         fs::create_dir_all(folder).unwrap();
@@ -159,6 +159,9 @@ mod tests {
         assert!(!answers_for_the_user(&roots, &own, "gone"));
         // Its button would press itself inside the shell.
         component(package.path(), "button.luau");
+        assert!(answers_for_the_user(&roots, &own, SHELL), "it is not used");
+        let agreed = Replaces::These(["button".to_owned()].into());
+        let roots = roots.replacing(package.path(), &agreed);
         assert!(!answers_for_the_user(&roots, &own, SHELL));
     }
 }

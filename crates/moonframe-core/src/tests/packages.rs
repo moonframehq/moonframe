@@ -317,7 +317,15 @@ fn a_package_that_replaces_a_component_is_told_from_one_that_adds_its_own() {
     );
     assert!(!roots.package_replaces_component());
     write(package.path(), "components/card.luau", card);
+    // The app's is used until the user agrees to the package's.
+    assert!(!roots.package_replaces_component());
+    let agreed = crate::Replaces::These(["card".to_owned()].into());
+    let shipped = roots
+        .clone()
+        .replacing(package.path(), &crate::Replaces::Any);
+    let roots = roots.replacing(package.path(), &agreed);
     assert!(roots.package_replaces_component());
+    assert!(!shipped.package_replaces_component(), "part of the app");
     // The user's own is drawn over the package's.
     write(user.path(), "components/card.luau", card);
     assert!(!roots.package_replaces_component());
