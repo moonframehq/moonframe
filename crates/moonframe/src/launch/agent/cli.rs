@@ -695,6 +695,8 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::Builder::new()
             .prefix("mf-uag-")
+            // A folder others can write to is refused, whatever the umask.
+            .permissions(fs::Permissions::from_mode(0o700))
             .tempdir_in("/tmp")
             .unwrap();
         let regular = tmp.path().join("plain.txt");
