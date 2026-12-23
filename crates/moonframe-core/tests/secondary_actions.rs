@@ -277,6 +277,34 @@ fn usage(first: &str) -> Data {
 }
 
 #[test]
+fn usage_catalog_tracks_the_shown_service_even_after_fallback() {
+    fn selected(ws: &Workspace, label: &str) {
+        let shown = control(ws, "usage", "usage.select", label);
+        let catalog = ws.view_actions("usage", READ).unwrap();
+        let mut active = catalog
+            .actions
+            .iter()
+            .filter(|item| item.target.action == "usage.select" && item.selected);
+        assert_eq!(active.next().map(|item| &item.target), Some(&shown));
+        assert!(active.next().is_none());
+    }
+
+    let (_dir, mut ws) = open(Path::new(APP), "usage");
+    ws.set_host("usage", usage("private-1"));
+    ws.send("usage", "usage", "open".into());
+    selected(&ws, "One");
+    let second = control(&ws, "usage", "usage.select", "Two");
+    invoke(&mut ws, "usage", &second);
+    selected(&ws, "Two");
+    ws.send("usage", "usage", Data::map([("tab", "private-1".into())]));
+    selected(&ws, "One");
+    // The stored tab is gone. The sheet now shows the new headline service.
+    ws.set_host("usage", usage("private-new"));
+    selected(&ws, "One");
+    assert!(!ws.has_outgoing());
+}
+
+#[test]
 fn usage_navigation_never_grants_access_or_retargets_a_replaced_service() {
     let owner = "usage";
     let (_dir, mut ws) = open(Path::new(APP), owner);

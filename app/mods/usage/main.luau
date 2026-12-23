@@ -237,8 +237,10 @@ local function sheet(state: State, usage: any, provider: any, offset: number)
 	for index, entry in usage.providers do
 		local pick = if state.open and #usage.providers > 1
 			then bind(state, offset + index, "usage.select", entry.id).target else nil
+		local selected = provider ~= nil and entry.id == provider.id
 		tabs[index] = ui.column {
-			class = if provider and entry.id == provider.id then "usage-tab usage-tab-active" else "usage-tab",
+			class = if selected then "usage-tab usage-tab-active" else "usage-tab",
+			selected = selected,
 			grow = true,
 			align = "center",
 			gap = "none",
