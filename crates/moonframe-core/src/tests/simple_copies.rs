@@ -128,6 +128,8 @@ fn a_copy_is_sent_with_what_its_window_keeps() {
     );
     assert!(ws.take_outbox().is_empty());
 
+    // Reopening the share panel while `app:window-state` is pending keeps the
+    // request alive so `busy` does not get stuck.
     ws.send(SHARE, SHARE, "save".into());
     assert!(matches!(&ws.take_requests()[..], [(_, Request::Pick(_))]));
     ws.send(
@@ -140,6 +142,8 @@ fn a_copy_is_sent_with_what_its_window_keeps() {
         panic!("{requests:?}");
     };
     assert_eq!(asked.reply.get("to"), None);
+    ws.send(SHARE, SHARE, "toggle".into());
+    ws.send(SHARE, SHARE, "open".into());
     let state = ws.window_state(&asked.of, asked.id.as_deref());
     let mut answer = asked.answer(state);
     if let Data::Map(fields) = &mut answer {
@@ -148,6 +152,22 @@ fn a_copy_is_sent_with_what_its_window_keeps() {
     ws.send(SHARE, SHARE, answer);
     let saved = sent(&mut ws, "send_copy");
     assert_eq!(saved.get("to"), Some(&"/out/trip.simple".into()));
+    ws.send(
+        SHARE,
+        SHARE,
+        map([
+            ("action", "send_copy".into()),
+            ("reply", "save".into()),
+            ("ok", true.into()),
+            ("path", "/out/trip.simple".into()),
+        ]),
+    );
+    // Busy cleared, so another share works immediately.
+    ws.send(SHARE, SHARE, "share".into());
+    assert!(matches!(&ws.take_requests()[..], [(
+        _,
+        Request::WindowState(_)
+    )]));
 
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 
@@ -295,4 +315,35 @@ fn a_copy_is_kept_only_once_the_user_says_so_then_shows_with_its_window() {
         Some(&"c1".into())
     );
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
+fn non_table_received_tab_props_do_not_break_simple() {
+    let folder = tempfile::tempdir().unwrap();
+    write(
+        folder.path(),
+        "bad/window/main.luau",
+        r#"return mod {
+          tab = { title = "Bad", props = true },
+          view = function() return ui.text("still confined") end,
+        }"#,
+    );
+    let entries = Entries::default();
+    entries
+        .add_received("bad", folder.path().join("bad/window"))
+        .unwrap();
+    let (_user, mut ws) = simple(&entries);
+    let copy = map([
+        ("id", "bad".into()),
+        ("title", "Bad".into()),
+        ("window", true.into()),
+        ("messages", Data::List(vec![])),
+    ]);
+    ws.set_host("chat", service(&[copy]));
+    ws.send(SHELL, SHELL, map([("copy", "bad".into())]));
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    let theirs = ws
+        .slot("received:bad#shown")
+        .expect("received window mounts");
+    assert_eq!(theirs.error(), None);
 }

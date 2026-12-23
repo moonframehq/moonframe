@@ -53,6 +53,25 @@ const MAX_MESSAGES: usize = 200;
 /// well inside `MAX_ENTRIES`.
 const MAX_SHOWN_MESSAGES: usize = 800;
 const MAX_TEXT: usize = 128 << 10;
+/// Cap any single displayed message so one long answer never crowds out the
+/// rest of the conversation.
+const MAX_MESSAGE_TEXT: usize = 64 << 10;
+/// Trims `text` to at most `max` UTF-8 bytes with a trailing ellipsis.
+fn clipped(text: &str, max: usize) -> std::borrow::Cow<'_, str> {
+    if text.len() <= max {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let ellipsis = "…";
+    let mut end = max.saturating_sub(ellipsis.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut out = String::with_capacity(end + ellipsis.len());
+    out.push_str(&text[..end]);
+    out.push_str(ellipsis);
+    std::borrow::Cow::Owned(out)
+}
+
 /// The names of what stayed behind that an answer lists.
 const MAX_LEFT_OUT: usize = 20;
 
@@ -232,9 +251,10 @@ impl Copies {
             .rev()
             .take(MAX_MESSAGES)
             .map_while(|message| {
-                room = room.checked_sub(message.text.len())?;
+                let text = clipped(&message.text, MAX_MESSAGE_TEXT);
+                room = room.checked_sub(text.len())?;
                 Some(json!({
-                    "who": message.who, "name": message.name, "text": message.text,
+                    "who": message.who, "name": message.name, "text": text,
                     "picture": message.image.is_some(),
                 }))
             })
