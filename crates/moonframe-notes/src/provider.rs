@@ -769,7 +769,6 @@ impl Provider {
     /// Whether an import is writing notes, or wrote them and is not yet
     /// recorded: the external sweep waits so as not to take them as a
     /// person's edits.
-    #[cfg(feature = "history")]
     fn importing(&self) -> bool {
         self.import
             .lock()

@@ -25,11 +25,11 @@ const RETRY: Duration = Duration::from_secs(2);
 pub(super) enum Place {
     /// Opened, and made first when it is not there.
     Folder(PathBuf),
-    /// The one the person chose, not there now.
-    Missing(PathBuf),
+    /// The one the person chose: opened, or waited for.
+    Chosen(PathBuf),
 }
 
-/// A chosen vault that is not there, and when it was last looked for.
+/// A chosen vault that could not be opened, and when it was last tried.
 pub(crate) struct Missing {
     path: PathBuf,
     looked: Instant,
@@ -76,12 +76,7 @@ fn place(fixed: Option<PathBuf>, memory: &Path) -> Place {
     }
     match fs::read_to_string(memory) {
         Ok(text) if !text.trim().is_empty() => {
-            let chosen = PathBuf::from(text.trim_end_matches(['\r', '\n']));
-            if chosen.is_dir() {
-                Place::Folder(chosen)
-            } else {
-                Place::Missing(chosen)
-            }
+            Place::Chosen(PathBuf::from(text.trim_end_matches(['\r', '\n'])))
         },
         _ => Place::Folder(home().join("Commonplace")),
     }
@@ -94,14 +89,32 @@ fn remember(memory: &Path, root: &Path) -> io::Result<()> {
     fs::write(memory, root.display().to_string())
 }
 
-/// Why `root` can't be a vault: a whole disk or home folder, whose every
-/// note would be indexed and kept in history.
+/// Why `root` can't be a vault: a whole disk, or a folder with a home folder
+/// in it, whose every note would be indexed and kept in history.
 fn refusal(root: &Path) -> Option<&'static str> {
     let real = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let home = home();
     let home = home.canonicalize().unwrap_or(home);
-    (real.parent().is_none() || real == home)
+    (is_disk(&real) || home.starts_with(&real))
         .then_some("That is a whole disk or home folder. Choose a folder inside it.")
+}
+
+/// Whether `real` is where a disk is mounted: its parent is on another one.
+fn is_disk(real: &Path) -> bool {
+    let Some(parent) = real.parent() else {
+        return true;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        let device = |path: &Path| fs::metadata(path).ok().map(|meta| meta.dev());
+        matches!((device(real), device(parent)), (Some(one), Some(two)) if one != two)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = parent;
+        false
+    }
 }
 
 /// Whether nothing is in `root` but what Finder leaves there. Any other
@@ -130,37 +143,43 @@ impl Provider {
         memory()
     }
 
-    /// Opens the vault this provider starts with, or says it is missing.
+    /// Opens the vault this provider starts with, or waits for it.
     pub(super) fn open_first(&mut self, host: &Handle) {
         match place(fixed(host), &self.memory()) {
             Place::Folder(root) => self.open(host, root),
-            Place::Missing(path) => {
-                self.reason = Some(format!("{} is not there", path.display()));
-                self.missing = Some(Missing {
-                    path,
-                    looked: Instant::now(),
-                });
-            },
+            Place::Chosen(path) => self.open_chosen(host, path),
         }
     }
 
-    /// Opens a missing vault once its folder is back.
-    pub(super) fn look_for_missing(&mut self, host: &Handle) {
-        let Some(missing) = &mut self.missing else {
-            return;
-        };
-        if missing.looked.elapsed() < RETRY {
-            return;
+    /// Opens the chosen vault, or keeps it to try again. An empty folder is
+    /// not the vault yet: a disk still to be mounted there, or a cloud
+    /// folder still to be filled, must not be given the starting layout.
+    fn open_chosen(&mut self, host: &Handle, path: PathBuf) {
+        if path.is_dir() && !is_empty(&path) {
+            self.open(host, path.clone());
+        } else {
+            self.reason = Some(format!("Nothing at {}", path.display()));
         }
-        missing.looked = Instant::now();
-        if missing.path.is_dir() {
-            let root = missing.path.clone();
-            self.open(host, root);
+        if self.vault.is_none() {
+            self.missing = Some(Missing {
+                path,
+                looked: Instant::now(),
+            });
+        }
+    }
+
+    /// Tries again to open a missing vault, now and then.
+    pub(super) fn look_for_missing(&mut self, host: &Handle) {
+        let due = (self.missing)
+            .take_if(|missing| missing.looked.elapsed() >= RETRY)
+            .map(|missing| missing.path);
+        if let Some(path) = due {
+            self.open_chosen(host, path);
             self.publish(host);
         }
     }
 
-    /// The summary's `missing`: the chosen folder that is not there.
+    /// The summary's `missing`: the chosen folder that could not be opened.
     pub(super) fn missing_path(&self) -> Option<String> {
         self.missing
             .as_ref()
@@ -191,15 +210,14 @@ impl Provider {
             );
         }
         let before = self.vault.as_ref().map(|vault| vault.root().to_path_buf());
-        let missing = self.missing.take();
+        let waited = (self.missing.take(), self.reason.clone());
         self.open(host, root.to_path_buf());
         let Some(vault) = &self.vault else {
             let problem = self.reason.take();
             if let Some(before) = before {
                 self.open(host, before);
             } else {
-                self.reason.clone_from(&problem);
-                self.missing = missing;
+                (self.missing, self.reason) = waited;
             }
             return Err(problem.unwrap_or_else(|| "it did not open".to_string()));
         };
@@ -259,8 +277,7 @@ mod tests {
         let memory = temp.join("data/commonplace/vault");
         let chosen = temp.join("iCloud Drive/My notes");
         fs::create_dir_all(&chosen).unwrap();
-        // Finder's own file leaves the folder an empty one.
-        fs::write(chosen.join(".DS_Store"), "").unwrap();
+        fs::write(chosen.join("Mine.md"), "# Mine\n").unwrap();
         remember(&memory, &chosen).unwrap();
         fs::rename(&chosen, temp.join("away")).unwrap();
 
@@ -274,14 +291,35 @@ mod tests {
         assert_eq!(summary["missing"], chosen.display().to_string());
         assert!(provider.vault.is_none() && !chosen.exists());
 
-        // Back: it opens by itself, with the starting layout as it was empty.
+        let look = |provider: &mut Provider| {
+            provider.missing.as_mut().unwrap().looked -= RETRY;
+            provider.tick(&host);
+            last(&seen, "app", |_| true).unwrap()
+        };
+        // There but empty (Finder's own file is nothing): not filled yet.
+        fs::create_dir(&chosen).unwrap();
+        fs::write(chosen.join(".DS_Store"), "").unwrap();
+        assert_eq!(look(&mut provider)["available"], false);
+        assert_eq!(fs::read_dir(&chosen).unwrap().count(), 1);
+
+        // Back, but it does not open: said why, and tried again.
+        fs::remove_dir_all(&chosen).unwrap();
         fs::rename(temp.join("away"), &chosen).unwrap();
-        provider.missing.as_mut().unwrap().looked -= RETRY;
-        provider.tick(&host);
-        let summary = last(&seen, "app", |_| true).unwrap();
+        fs::write(chosen.join(".commonplace"), "in the way").unwrap();
+        let summary = look(&mut provider);
+        assert_eq!(summary["missing"], chosen.display().to_string());
+        assert!(summary["reason"].as_str().unwrap().starts_with("opening"));
+        fs::remove_file(chosen.join(".commonplace")).unwrap();
+        let summary = look(&mut provider);
         assert_eq!(summary["available"], true, "{summary}");
         assert!(summary.get("missing").is_none_or(Value::is_null));
-        assert!(chosen.join("notes/Welcome.md").exists());
+        assert!(!chosen.join("notes").exists());
+
+        // An empty folder a person picks gets the starting layout.
+        let fresh = temp.join("Fresh");
+        fs::create_dir(&fresh).unwrap();
+        provider.choose(&host, &fresh).unwrap();
+        assert!(fresh.join("notes/Welcome.md").exists());
 
         // Another choice, of notes that are already there: opened as they are.
         let other = temp.join("Other");
@@ -296,7 +334,7 @@ mod tests {
         let answer = last(&seen, "shell", |msg| msg["reply"] == "v").unwrap();
         assert_eq!(answer["ok"], true, "{answer}");
         assert!(!other.join("notes").exists());
-        assert_eq!(place(None, &memory), Place::Folder(other.clone()));
+        assert_eq!(place(None, &memory), Place::Chosen(other.clone()));
 
         // One that does not open leaves this one open, and remembered.
         let file = temp.join("file.md");
@@ -313,7 +351,18 @@ mod tests {
             assert!(answer["error"].is_string());
             assert_eq!(provider.vault.as_ref().unwrap().root(), other);
         }
-        assert_eq!(place(None, &memory), Place::Folder(other));
+        assert_eq!(place(None, &memory), Place::Chosen(other));
+    }
+
+    #[test]
+    fn whole_disks_and_home_folders_are_refused() {
+        let temp = tempfile::tempdir().unwrap();
+        assert_eq!(refusal(temp.path()), None);
+        assert!(refusal(&home()).is_some());
+        assert!(refusal(home().parent().unwrap()).is_some());
+        // Mounted on every Unix, on a device of its own.
+        #[cfg(unix)]
+        assert!(is_disk(Path::new("/dev")));
     }
 
     #[test]

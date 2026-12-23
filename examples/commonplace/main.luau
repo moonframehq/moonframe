@@ -65,9 +65,9 @@ local function known(id: any): boolean
 	return false
 end
 
--- In place of a layout while the chosen vault's folder is not there. It
--- opens by itself once it is.
-local function no_vault(path: string): any
+-- In place of a layout while the chosen vault can't be opened, such as when
+-- its folder is not there. It opens by itself once it can.
+local function no_vault(reason: string): any
 	return ui.column {
 		grow = true,
 		align = "center",
@@ -75,8 +75,8 @@ local function no_vault(path: string): any
 		drag = true,
 		empty_state {
 			icon = "folder-x",
-			title = "Your vault isn't there",
-			message = `Nothing at {path}. It opens by itself once the folder is back.`,
+			title = "Your vault can't be opened",
+			message = `{reason}. It opens by itself once it can.`,
 			action = "Choose Vault Folder…",
 			msg = "choose-vault",
 		},
@@ -138,7 +138,7 @@ return mod {
 	end,
 
 	view = function(state: State, app)
-		local missing = app.notes and app.notes.missing
+		local missing = app.notes and app.notes.missing and (app.notes.reason or `Nothing at {app.notes.missing}`)
 		return ui.column {
 			grow = true,
 			gap = "none",
