@@ -210,6 +210,8 @@ impl MoonframeApp {
         blocks::end(pick.window, cx);
         // However it ended, wait a moment before any mod starts another.
         self.inspector.block_left = Some(Instant::now());
+        // One that may not read the user's chats gets nothing out of them.
+        let picked = picked.filter(|block| self.workspace.may_read_text(&pick.asker, &block.owner));
         let answer = pick.request.answer(picked);
         self.deliver(&pick.asker, answer, cx);
         cx.notify();

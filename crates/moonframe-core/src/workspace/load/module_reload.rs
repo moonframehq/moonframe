@@ -136,9 +136,10 @@ impl Workspace {
             dirty: Some(ViewCause::Load),
             ..Slot::default()
         };
+        let (app, versions) = self.seen_by(key);
         next.render(
-            &self.app,
-            &self.versions,
+            &app,
+            versions,
             &self.stylesheet,
             self.style_generation,
             None,

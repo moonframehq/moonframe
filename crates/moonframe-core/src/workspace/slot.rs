@@ -109,6 +109,13 @@ impl Slot {
         self.module.as_ref().map(Module::state)
     }
 
+    /// Notes the file it is loaded from, and that what follows from that
+    /// (`limited`) is to be found again.
+    pub(super) fn set_source(&mut self, source: Option<PathBuf>) {
+        self.source = source;
+        self.limited.take();
+    }
+
     /// Loads the first of `paths` (highest layer first) that works. A module
     /// that never loaded falls back to the same file in a lower layer, the
     /// app's own, so a broken copy in the user's folder shows the built-in
@@ -144,7 +151,7 @@ impl Slot {
             Ok(source) => self.load_source(name, &source, Some(path), library),
             Err(error) => {
                 if self.module.is_none() {
-                    self.source = Some(path.to_owned());
+                    self.set_source(Some(path.to_owned()));
                 }
                 self.load_error = Some(Error::new(format!(
                     "cannot read {}: {error}",
@@ -202,7 +209,7 @@ impl Slot {
         match loaded {
             Ok(module) => {
                 let previous_source = self.source.take();
-                self.source = source;
+                self.set_source(source);
                 self.rollback = self
                     .module
                     .replace(module)
@@ -223,7 +230,7 @@ impl Slot {
             },
             Err(error) => {
                 if self.module.is_none() {
-                    self.source = source;
+                    self.set_source(source);
                 }
                 self.load_error = Some(error);
             },
@@ -447,7 +454,7 @@ impl Slot {
                         let _ = previous.set_props(&self.props);
                     }
                     self.module = Some(previous);
-                    self.source = previous_source;
+                    self.set_source(previous_source);
                     self.load_error = Some(error.clone());
                     self.fresh = false;
                 }

@@ -31,8 +31,10 @@ impl MoonframeApp {
         let text = request
             .of
             .as_ref()
-            .and_then(|of| self.workspace.drawn_text(of));
-        let answer = request.answer(text, self.selected.clone());
+            .and_then(|of| self.workspace.drawn_text_for(from, of));
+        let selected = (self.selected.clone())
+            .filter(|selected| self.workspace.may_read_text(from, &selected.owner));
+        let answer = request.answer(text, selected);
         self.deliver(from, answer, cx);
     }
 }

@@ -216,6 +216,16 @@ impl Scope {
     }
 }
 
+/// The app's own files that say what runs or what is allowed.
+const GUARDED: &[&str] = &[
+    // What the user let packages use.
+    "capabilities.toml",
+    "moonframe.toml",
+    "packages.toml",
+    // Which of the app's components packages may replace.
+    "replaces.toml",
+];
+
 /// Whether `rest`, a path in a writable folder, configures what runs or
 /// what is allowed: a provider (whose `provider.toml` holds this very
 /// `allow`, and may start a program), or the app's manifests. An agent
@@ -229,14 +239,9 @@ fn guarded(rest: &Path) -> bool {
         .iter()
         .any(|name| matches!(name.as_str(), "provider" | "providers"))
         || names.last().is_some_and(|name| name == "provider.toml")
-        || names.last().is_some_and(|name| {
-            matches!(
-                name.as_str(),
-                // The last two: what the user let packages use, and which of
-                // the app's components they may replace.
-                "moonframe.toml" | "packages.toml" | "capabilities.toml" | "replaces.toml"
-            )
-        })
+        || names
+            .last()
+            .is_some_and(|name| GUARDED.contains(&name.as_str()))
 }
 
 /// `path` with its nearest folder that exists resolved: a file being made
@@ -552,8 +557,8 @@ mod tests {
             "app/providers/acp/provider.toml",
             "app/Providers/mine/main.wasm",
             "app/moonframe.toml",
-            "app/packages.toml",
             "app/capabilities.toml",
+            "app/packages.toml",
             "app/replaces.toml",
             "app",
         ] {

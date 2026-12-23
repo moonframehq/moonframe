@@ -277,7 +277,7 @@ impl Workspace {
         let current = slot.error().is_none()
             && slot.broken().is_empty()
             && slot
-                .invalidation(self.style_generation, &self.versions, window)
+                .invalidation(self.style_generation, self.seen_by(owner).1, window)
                 .is_none();
         if current
             && let Some(layout) = node.layout_report(

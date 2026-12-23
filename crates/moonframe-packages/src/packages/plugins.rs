@@ -216,18 +216,23 @@ fn needed(own: &Path) -> Result<BTreeSet<String>, String> {
     let list = List::read(own)?;
     let mut needed = BTreeSet::new();
     for (id, entry) in &list.package {
-        let folder = entry.folder(own, id);
-        let Ok(Some(app)) = App::read(&folder) else {
-            continue;
-        };
-        for source in &app.requires {
-            needed.extend(match beside(Some(&folder), source) {
-                Ok(Some(path)) => list.linked(&path),
-                _ => super::source_id(source).ok(),
-            });
-        }
+        needed.extend(required(&list, &entry.folder(own, id)));
     }
     Ok(needed)
+}
+
+/// The ids in `list` of the packages the app in `folder` requires; none if
+/// it holds no app.
+pub(super) fn required(list: &List, folder: &Path) -> BTreeSet<String> {
+    let Ok(Some(app)) = App::read(folder) else {
+        return BTreeSet::new();
+    };
+    (app.requires.iter())
+        .filter_map(|source| match beside(Some(folder), source) {
+            Ok(Some(path)) => list.linked(&path),
+            _ => super::source_id(source).ok(),
+        })
+        .collect()
 }
 
 /// The folders of the packages the app in `own` requires.
@@ -336,13 +341,22 @@ pub const DECLINED: &str = "declined";
 /// What `contents` asks to do, a line each, safe to show.
 pub(super) fn asks(contents: &Contents, writers: &[String]) -> Vec<String> {
     let (runs, replaces) = contents.privileged(writers);
+    // In words of their own, first: they are what most plugins that ask for
+    // anything ask for.
+    let permissions = contents.parts().flat_map(|(from, part)| {
+        part.permissions.iter().map(move |(_, what)| match from {
+            Some(from) => format!("{}: {what}", printable(from)),
+            None => what.clone(),
+        })
+    });
     let capabilities = contents.parts().flat_map(|(_, part)| {
         part.asks.iter().flat_map(|(provider, asks)| {
             asks.iter()
                 .map(move |(_, what)| format!("{}: {}", printable(provider), printable(what)))
         })
     });
-    runs.into_iter()
+    permissions
+        .chain(runs)
         .chain(replaces.into_iter().map(|name| {
             if let Some(name) = name.strip_prefix(DRAWN) {
                 return format!(

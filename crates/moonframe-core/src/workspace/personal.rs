@@ -271,7 +271,7 @@ impl Workspace {
             || slot
                 .invalidation(
                     self.style_generation,
-                    &self.versions,
+                    self.seen_by(&key.owner).1,
                     self.mod_windows.get(&key.owner).copied(),
                 )
                 .is_some()
