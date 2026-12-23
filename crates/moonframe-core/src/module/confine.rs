@@ -15,8 +15,7 @@ impl Definition {
             // What it draws with, and what it is called.
             init: self.init,
             update: self.update,
-            // Its last sends as it goes reach past it too.
-            leave: None,
+            leave: self.leave,
             view: self.view,
             component: self.component,
             styles: self.styles,
