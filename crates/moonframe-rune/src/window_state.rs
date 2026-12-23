@@ -50,12 +50,8 @@ impl WindowStates {
             return false;
         }
         let Some(read_saved) = workspace.window_state_reader() else {
-            let state = workspace.window_state_with_saved(&request.of, BTreeMap::new());
-            let sketch = request
-                .sketch
-                .then(|| workspace.window_sketch(&request.of, request.id.as_deref()))
-                .flatten();
-            workspace.send(from, from, request.answer(state, sketch));
+            let answer = workspace.answer_window_state(&request, BTreeMap::new());
+            workspace.send(from, from, answer);
             return true;
         };
         let sender = self.sender.clone();
@@ -80,33 +76,20 @@ impl WindowStates {
             });
         if let Err(error) = spawned {
             tracing::warn!("rune: cannot read saved window state off thread: {error}");
-            let state = workspace.window_state_with_saved(&fallback.of, BTreeMap::new());
-            let sketch = fallback
-                .sketch
-                .then(|| workspace.window_sketch(&fallback.of, fallback.id.as_deref()))
-                .flatten();
-            workspace.send(from, from, fallback.answer(state, sketch));
+            let answer = workspace.answer_window_state(&fallback, BTreeMap::new());
+            workspace.send(from, from, answer);
             return true;
         }
         false
     }
 
-    /// Delivers any completed background reads, merging them with current live
-    /// state on the UI thread.
+    /// Delivers any completed background reads, merging them with what was
+    /// drawn as each was asked, on the UI thread.
     pub(crate) fn take_ready(&self, workspace: &mut Workspace) -> bool {
         let mut changed = false;
         while let Ok(ready) = self.receiver.try_recv() {
-            let state = workspace.window_state_with_saved(&ready.request.of, ready.saved);
-            let sketch = ready
-                .request
-                .sketch
-                .then(|| workspace.window_sketch(&ready.request.of, ready.request.id.as_deref()))
-                .flatten();
-            workspace.send(
-                &ready.from,
-                &ready.from,
-                ready.request.answer(state, sketch),
-            );
+            let answer = workspace.answer_window_state(&ready.request, ready.saved);
+            workspace.send(&ready.from, &ready.from, answer);
             changed = true;
         }
         changed
@@ -187,6 +170,7 @@ mod tests {
             id: Some("shown".into()),
             sketch: false,
             reply: Data::map([("kept", Data::Bool(true))]),
+            drawn: BTreeMap::new(),
         };
         assert!(!states.ask(&mut ws, "other", request.clone(), None));
         assert!(ws.slot("other").unwrap().error().is_some());

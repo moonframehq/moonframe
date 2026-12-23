@@ -610,7 +610,7 @@ impl Workspace {
                 let restored = if owner.starts_with(DEMO) || scratch(&owner) || scratch(&key) {
                     None
                 } else {
-                    match self.returned.remove(&key) {
+                    match self.returned.start(&key) {
                         Some(state) => (state != Data::Nil).then_some(state),
                         None => self.restore(&key),
                     }

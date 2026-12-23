@@ -288,6 +288,11 @@ impl crate::Persist for Memory {
         inner.1 += 1;
     }
 
+    fn forget_states(&self, prefix: &str) {
+        let mut inner = self.0.borrow_mut();
+        inner.0.retain(|key, _| !key.starts_with(prefix));
+    }
+
     fn topics(&self) -> std::collections::BTreeMap<String, Data> {
         self.0
             .borrow()

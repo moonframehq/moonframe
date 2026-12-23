@@ -247,6 +247,14 @@ impl Persist for CorePersist {
         });
     }
 
+    fn forget_states(&self, prefix: &str) {
+        // Both, as what the document lacks is read from SQLite.
+        if let Some(sqlite) = &self.sqlite {
+            sqlite.forget_states(prefix);
+        }
+        self.change(|document| document.state.retain(|key, _| !key.starts_with(prefix)));
+    }
+
     fn topics(&self) -> BTreeMap<String, Data> {
         self.document
             .lock()
@@ -341,5 +349,10 @@ mod tests {
             .join()
             .unwrap();
         assert_eq!(bg, prefixed);
+        // Forgotten in both, so SQLite's does not come back.
+        core.forget_states("mod:window-1#shown/");
+        core.sqlite.as_ref().unwrap().flush();
+        assert_eq!(core.state("mod:window-1#shown/tally#t"), None);
+        assert_eq!(core.state("mod:window-1#shown"), Some(Data::Integer(1)));
     }
 }
