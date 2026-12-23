@@ -71,8 +71,9 @@ just test-ci-plan
 just ci-replay                        # needs gh access to the last 100 merged PRs
 ```
 
-Use **CI passed** for branch protection. The planner and final gate always
-run. The gate checks that every selected job succeeded, including reusable
+Use **CI passed** for branch protection. The planner and final gate run
+unless the run is cancelled, as a newer push, closing or merging does to a pull
+request's. The gate checks that every selected job succeeded, including reusable
 workflows. An unexpected skip fails the gate.
 
 | Change | Expected coverage |
