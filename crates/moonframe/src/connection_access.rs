@@ -19,7 +19,7 @@ use {
 
 mod parts;
 
-pub(crate) use parts::tell_parts_apart;
+pub(crate) use parts::{may_answer, tell_parts_apart};
 
 /// How long a window has to show the dialog, at a slow launch too, and the
 /// user to answer.

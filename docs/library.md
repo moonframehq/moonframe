@@ -472,6 +472,11 @@ start    = "always"
 askers = ["shell"]     # never a mod an agent can write
 ```
 
+A card counts only while this manifest and the mod it names come with the app
+or are the user's own, and no installed package replaces one of the app's
+components: a package's button inside the shell would answer as the shell. The
+app asks in its dialog otherwise.
+
 The types and the asking are a crate of their own, `moonframe-connections`,
 which needs no window: a server or another toolkit can use it alone.
 

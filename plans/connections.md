@@ -104,7 +104,8 @@ apart. It indexes time and text (FTS5). Reads run off the main thread.
 
 (Built for calendars. A window is asked for in the app's own dialog, which no
 mod can draw or answer. The agents are asked for on a card in the chat, which
-only the mods named in the provider's `askers` can answer. The answers are in
+only the mods named in the provider's `askers` can answer, and none while an
+installed package replaces a component of the app's. The answers are in
 the app's state folder, and Settings changes them. A yes is kept with the
 window's folder, not only its name, as a later window may get the same number.)
 

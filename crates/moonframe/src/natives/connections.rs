@@ -1,20 +1,23 @@
 //! The `connections` provider: the questions that wait for a card in the
 //! app's chat (`connect-card`), as `app.connections = { asks }`. Every mod
 //! reads `app`, so it tells what is asked and never what is connected. Only
-//! the mods in `[settings] askers` may answer, as an answer is the user's.
+//! the mods in `[settings] askers` may answer, as an answer is the user's,
+//! and only while no package has a hand in it
+//! (`connection_access::may_answer`): else the app asks in its own dialog.
 
 use {
     crate::{Data, Handle, Native},
     moonframe_connections::{Cards, Connections, Open, State, Watching, shared},
     serde::Deserialize,
     serde_json::json,
-    std::{collections::BTreeSet, sync::mpsc, thread},
+    std::{collections::BTreeSet, path::Path, sync::mpsc, thread},
 };
 
 pub(super) fn native() -> Box<dyn Native> {
     Box::new(Asks {
         connections: shared().clone(),
         settings: crate::connection_access::show_connections,
+        trusts: crate::connection_access::may_answer,
         askers: BTreeSet::new(),
         kept: None,
     })
@@ -24,6 +27,8 @@ struct Asks {
     connections: Connections,
     /// Opens Settings at the connections.
     settings: fn() -> Result<(), String>,
+    /// Whether a mod may answer as this provider, in its folder, says.
+    trusts: fn(&Path, &str) -> bool,
     askers: BTreeSet<String>,
     /// While both are kept, questions come as cards and changes wake the
     /// thread that publishes them, which ends with the second.
@@ -44,6 +49,7 @@ impl Native for Asks {
             self.askers = askers
                 .iter()
                 .filter_map(|name| name.as_str().map(str::to_owned))
+                .filter(|name| (self.trusts)(host.dir(), name))
                 .collect();
         }
         // With nobody to show a card, the app asks in its dialog.
@@ -81,7 +87,7 @@ impl Native for Asks {
 
     fn tick(&mut self, _host: &Handle) {}
 
-    fn receive(&mut self, _host: &Handle, from: &str, message: Data) {
+    fn receive(&mut self, host: &Handle, from: &str, message: Data) {
         // The host's own news.
         if from.is_empty() {
             return;
@@ -90,6 +96,16 @@ impl Native for Asks {
         if !self.askers.contains(sender) {
             // Not a failure of the provider's: that would take the card away.
             tracing::warn!("connections: {sender} may not answer for the user");
+            return;
+        }
+        // Again, as a package may have come since the card did. Whoever
+        // waits hears that nobody will answer, and is asked about in the
+        // dialog next.
+        if !(self.trusts)(host.dir(), sender) {
+            tracing::warn!("connections: a package changes what {sender} draws, so the app asks");
+            self.askers.clear();
+            self.kept = None;
+            host.publish_json(&json!({ "asks": [] }));
             return;
         }
         let done = serde_json::from_value::<Message>(moonframe_providers::to_json(&message))
@@ -192,11 +208,15 @@ mod tests {
         panic!("still waiting: {:?}", seen.lock().unwrap());
     }
 
-    #[test]
-    fn only_an_asker_answers_a_card_and_the_agent_hears_it() {
-        let connections = Connections::default();
-        let _two = connections.add("calendars", Two);
-        let seen = Arc::new(Mutex::new(Vec::new()));
+    type Seen = Arc<Mutex<Vec<Data>>>;
+
+    /// A provider that names the shell, what it publishes, and how often it
+    /// failed.
+    fn provider(
+        connections: &Connections,
+        trusts: fn(&Path, &str) -> bool,
+    ) -> (Asks, Handle, Seen, Arc<Mutex<u32>>) {
+        let seen = Seen::default();
         let failed = Arc::new(Mutex::new(0));
         let (publishes, fails) = (Arc::clone(&seen), Arc::clone(&failed));
         let settings = Data::map([("askers", Data::List(vec!["shell".into()]))]);
@@ -216,12 +236,17 @@ mod tests {
         let mut asks = Asks {
             connections: connections.clone(),
             settings: || Ok(()),
+            trusts,
             askers: BTreeSet::new(),
             kept: None,
         };
         asks.start(&host).unwrap();
+        (asks, host, seen, failed)
+    }
+
+    fn ask(connections: &Connections) -> thread::JoinHandle<Result<bool, String>> {
         let asked = connections.clone();
-        let waits = thread::spawn(move || {
+        thread::spawn(move || {
             asked.ask(&Question {
                 service: "calendars".to_owned(),
                 id: "mac".to_owned(),
@@ -233,18 +258,47 @@ mod tests {
                 promise: String::new(),
                 who: Who::Agents,
             })
-        });
+        })
+    }
+
+    fn yes(card: &Data) -> Data {
+        let number = card.get("id").cloned().unwrap();
+        Data::map([("answer", Data::map([("ask", number), ("yes", true.into())]))])
+    }
+
+    #[test]
+    fn only_an_asker_answers_a_card_and_the_agent_hears_it() {
+        let connections = Connections::default();
+        let _two = connections.add("calendars", Two);
+        let (mut asks, host, seen, failed) = provider(&connections, |_, _| true);
+        let waits = ask(&connections);
         let card = until(&seen, |asks| asks.len() == 1);
         assert_eq!(card.get("others"), Some(&true.into()));
-        let number = card.get("id").cloned().unwrap();
-        let yes = Data::map([("answer", Data::map([("ask", number), ("yes", true.into())]))]);
         // A window an agent wrote may draw the card too; its click is nothing.
         for from in ["window-7", "window-7/connect-card#c", "shell-2"] {
-            asks.receive(&host, from, yes.clone());
+            asks.receive(&host, from, yes(&card));
         }
         assert_eq!((*failed.lock().unwrap(), connections.open().len()), (0, 1));
-        asks.receive(&host, "shell/simple-chat/agent-chat#1", yes);
+        asks.receive(&host, "shell/simple-chat/agent-chat#1", yes(&card));
         assert_eq!(waits.join().unwrap(), Ok(true));
         until(&seen, <[Data]>::is_empty);
+    }
+
+    #[test]
+    fn where_a_package_has_a_hand_in_it_the_dialog_asks() {
+        let connections = Connections::default();
+        connections.ask_through(|_| Ok(false));
+        let (_asks, ..) = provider(&connections, |_, _| false);
+        assert_eq!(ask(&connections).join().unwrap(), Ok(false));
+
+        // One that came while the card showed: its yes is not the user's.
+        let (mut asks, host, seen, _) = provider(&connections, |_, _| true);
+        let waits = ask(&connections);
+        let card = until(&seen, |asks| asks.len() == 1);
+        asks.trusts = |_, _| false;
+        asks.receive(&host, "shell", yes(&card));
+        assert!(waits.join().unwrap().is_err());
+        until(&seen, <[Data]>::is_empty);
+        assert_eq!(ask(&connections).join().unwrap(), Ok(false));
     }
 }

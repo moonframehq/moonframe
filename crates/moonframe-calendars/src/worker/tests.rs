@@ -317,6 +317,25 @@ fn a_window_that_asks_and_stops_in_turn_gets_one_question_and_its_no_counts() {
     assert_eq!(desk.asked.lock().unwrap().len(), 1, "not again at once");
 }
 
+#[test]
+fn a_provider_that_stops_takes_its_questions_with_it() {
+    let mut idle = desk(Box::new(Sample), true);
+    idle.worker.take(Job::Quit);
+    assert!(idle.taken.lock().unwrap().is_empty(), "it asked nothing");
+
+    let mut desk = desk(Box::new(Sample), true);
+    let (reply, told) = mpsc::channel();
+    let tool = Tool::CalendarEvents(Search::default());
+    desk.worker.take(Job::Tool(tool, reply));
+    let settled = Arc::clone(&desk.worker.asking[0].settled);
+    let (jobs, inbox) = mpsc::channel();
+    jobs.send(Job::Quit).unwrap();
+    desk.worker.run(&inbox);
+    assert!(settled.load(Ordering::SeqCst));
+    assert_eq!(*desk.taken.lock().unwrap(), [None]);
+    assert!(told.recv().unwrap().is_err());
+}
+
 /// One more event each time it is told of a change.
 struct Growing(Arc<AtomicU32>);
 

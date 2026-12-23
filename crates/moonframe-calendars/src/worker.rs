@@ -176,7 +176,10 @@ impl Worker {
                 inbox.recv_timeout(until_tomorrow().min(NAP))
             };
             match next {
-                Ok(Job::Quit) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                Ok(Job::Quit) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    self.stop();
+                    return;
+                },
                 Ok(job) => self.take(job),
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     if self.day != today() {
@@ -198,7 +201,7 @@ impl Worker {
             Job::Answered(number, answer) => self.answered(number, answer),
             Job::Changed => self.refresh(),
             Job::Heard { from, origin, msg } => self.heard(from, origin, msg),
-            Job::Quit => {},
+            Job::Quit => self.stop(),
             Job::Tool(Tool::CalendarEvents(search), reply) => self.tool(search, reply),
             Job::Tool(Tool::CalendarStopSharing {}, reply) => {
                 let told = self.consent.revoke(None);
@@ -211,6 +214,21 @@ impl Worker {
                     "No window or agent of this app can read the user's calendars now.".to_owned()
                 }));
             },
+        }
+    }
+
+    /// The provider is gone, so nobody hears an answer: what the user is
+    /// asked goes too, and the agents that wait are told.
+    fn stop(&mut self) {
+        // Else a card of the worker that came after this one would go.
+        if !self.asking.is_empty() {
+            for asked in self.asking.drain(..) {
+                asked.settled.store(true, Ordering::SeqCst);
+            }
+            (self.withdraw)(None);
+        }
+        for (_, reply) in self.waiting.drain(..) {
+            let _ = reply.send(Err("the calendars were just stopped: try again".to_owned()));
         }
     }
 

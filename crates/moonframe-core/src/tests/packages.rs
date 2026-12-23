@@ -302,3 +302,23 @@ fn keeping_feedback_keeps_its_window() {
     assert!(!brings(&["terminal"]));
     assert!(!brings(&[]));
 }
+
+#[test]
+fn a_package_that_replaces_a_component_is_told_from_one_that_adds_its_own() {
+    let (builtin, package) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let user = tempfile::tempdir().unwrap();
+    let card = "return component { build = function() return nil end }";
+    write(builtin.path(), "components/card.luau", card);
+    write(package.path(), "components/tree.luau", card);
+    let roots = crate::Roots::with_packages(
+        builtin.path().to_owned(),
+        [package.path().to_owned()],
+        Some(user.path().to_owned()),
+    );
+    assert!(!roots.package_replaces_component());
+    write(package.path(), "components/card.luau", card);
+    assert!(roots.package_replaces_component());
+    // The user's own is drawn over the package's.
+    write(user.path(), "components/card.luau", card);
+    assert!(!roots.package_replaces_component());
+}

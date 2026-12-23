@@ -8587,7 +8587,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-calendars"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "block2 0.6.2",
  "chrono",
@@ -8634,7 +8634,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-connections"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "serde",
  "serde_json",
