@@ -7,8 +7,8 @@
 -- taken back), Stop and Resume, the pull requests it worked on, pickers
 -- for the agent (switched mid-conversation), mode, model, effort and any
 -- other setting, auto-accept (all of them also before the first prompt),
--- what the agent suggests sending next, with Auto, and a composer that grows with its lines, sends on Enter, recalls earlier
--- prompts with Up, completes `/` commands and takes pasted or dropped files.
+-- what the agent suggests sending next, with Auto, and a composer that
+-- grows with its lines, sends on Enter, recalls earlier prompts with Up, completes `/` commands and takes pasted or dropped files.
 --
 -- It draws one chat of `app.chat` from the view the provider prepares
 -- (moonframe-chat-view), so it parses nothing itself. Without `chat` it
@@ -54,9 +54,8 @@ type State = {
 	error: string?,
 	-- The answer whose suggestions were sent or put away.
 	put_away: string?,
-	-- Auto was turned on here, and was told a draft is being written.
-	auto: boolean?,
-	held: boolean?,
+	-- The chat whose Auto was told a draft is being written here.
+	held: string?,
 }
 
 -- Rows drawn at first; "Show earlier" adds as many again.
@@ -64,20 +63,8 @@ local PAGE = 60
 -- Prompts the composer recalls.
 local HISTORY = 100
 
-local AGENT_ICONS: { [string]: string } = {
-	amp = "agent-amp",
-	antigravity = "agent-antigravity",
-	claude = "agent-claude",
-	codex = "agent-codex",
-	copilot = "agent-copilot",
-	cursor = "agent-cursor",
-	gemini = "agent-gemini",
-	kimi = "agent-kimi",
-	muse = "agent-muse",
-	opencode = "agent-opencode",
-	pi = "agent-pi",
-	qwen = "agent-qwen",
-}
+-- The agents with an icon of their own, `agent-<name>`.
+local AGENTS = { "amp", "antigravity", "claude", "codex", "copilot", "cursor", "gemini", "kimi", "muse", "opencode", "pi", "qwen" }
 
 local chat_box = use "chat-box"
 local chat_controls = use "chat-controls"
@@ -95,7 +82,8 @@ local thinking = use "thinking"
 local tool_group = use "tool-group"
 
 local function agent_icon(agent: string?): any
-	return AGENT_ICONS[string.lower(agent or "")] or "bot"
+	local name = string.lower(agent or "")
+	return if table.find(AGENTS, name) then `agent-{name}` else "bot"
 end
 
 -- The chat this instance draws, from the stand-in or `app.chat`.
@@ -125,6 +113,24 @@ local function composing(state: State): boolean
 	return state.draft ~= "" or #state.files > 0
 end
 
+-- A message for the chat provider (or, in a demo, the mod).
+local function tell(props: Props, msg: any): any
+	return { to = props.to or "provider:chat", msg = msg }
+end
+
+-- Tells the provider as a draft begins and ends, Auto on or not: another
+-- view of the chat may turn it on.
+local function hold(props: Props, state: State, sends: { any })
+	local id = if composing(state) and not props.view then chat_id(props, state) else nil
+	if state.held and state.held ~= id then
+		table.insert(sends, tell(props, { auto_hold = false, chat = state.held }))
+	end
+	if id and state.held ~= id then
+		table.insert(sends, tell(props, { auto_hold = true, chat = id }))
+	end
+	state.held = id
+end
+
 -- Auto in the chat drawn, nil while it is off.
 local function auto_of(props: Props, state: State, service: any): any
 	if props.view then
@@ -132,11 +138,6 @@ local function auto_of(props: Props, state: State, service: any): any
 	end
 	local id = chat_id(props, state)
 	return id and service and service.auto and service.auto[id] or nil
-end
-
--- A message for the chat provider (or, in a demo, the mod).
-local function tell(props: Props, msg: any): any
-	return { to = props.to or "provider:chat", msg = msg }
 end
 
 -- The slash commands that complete what is typed, when it is `/word`.
@@ -692,7 +693,11 @@ end
 		}
 		local id = props.chat or state.chat
 		if id and not props.view then
-			return state, { tell(props, { focus = id }) }
+			local sends = { tell(props, { focus = id }) }
+			-- The provider may be a new one, which was not told.
+			state.held = nil
+			hold(props, state, sends)
+			return state, sends
 		end
 		-- What the agents offer may have changed since another chat ran.
 		if not props.view and not props.to then
@@ -752,8 +757,8 @@ end
 		elseif type(msg) == "table" and msg.put_away then
 			state.put_away = msg.put_away
 		elseif type(msg) == "table" and msg.auto ~= nil then
-			state.auto, state.held = msg.auto, composing(state)
-			chat_msg({ auto = msg.auto, held = state.held, id = "agent-chat" })
+			state.held = if composing(state) then id else nil
+			chat_msg({ auto = msg.auto, held = state.held ~= nil, id = "agent-chat" })
 		elseif type(msg) == "table" and msg.close_output then
 			state.output = nil
 		elseif type(msg) == "table" and msg.inspect then
@@ -883,10 +888,7 @@ end
 		else
 			return nil
 		end
-		if state.auto and composing(state) ~= state.held then
-			state.held = composing(state)
-			chat_msg({ auto_hold = state.held })
-		end
+		hold(props, state, sends)
 		if props.room ~= nil and fitted and needs_room(state) then
 			table.insert(sends, { to = "parent", msg = props.room })
 		end

@@ -1,5 +1,6 @@
 use {
     super::*,
+    crate::Data,
     herdr_chat_protocol::{Entry, EntryId, TurnSummary},
 };
 
@@ -45,8 +46,12 @@ fn turn(end: TurnEnd) -> EntryKind {
     )
 }
 
+fn view(window: Option<u64>, from: &str) -> View {
+    (Origin::from(window), from.to_owned())
+}
+
 fn next(auto: &Auto, chat: &Transcript) -> (Stage, Option<String>) {
-    let (stage, send) = auto.look(chat, Instant::now());
+    let (stage, send) = auto.look(chat, false, Instant::now());
     (stage, send.map(|(_, step)| step))
 }
 
@@ -63,7 +68,7 @@ fn it_sends_the_first_suggestion_of_an_agent_that_heard_of_it() {
     let untold = [prompt("Go".to_owned()), agent("Merge it")];
     assert_eq!(next(&Auto::default(), &chat(&untold)), (Stage::Idle, None));
     // Unless the user saw it as they turned Auto on.
-    let seen = Auto::new(Some(&chat(&untold)), false);
+    let seen = Auto::new(Some(&chat(&untold)));
     assert_eq!(next(&seen, &chat(&untold)).1.as_deref(), Some("Merge it"));
 }
 
@@ -71,7 +76,7 @@ fn it_sends_the_first_suggestion_of_an_agent_that_heard_of_it() {
 fn a_turn_running_as_it_is_turned_on_is_not_followed() {
     let mut running = chat(&[prompt("Go".to_owned()), agent("Merge it")]);
     running.status = Status::Working;
-    let auto = Auto::new(Some(&running), false);
+    let auto = Auto::new(Some(&running));
     assert_eq!(next(&auto, &running), (Stage::Watching, None));
     running.status = Status::Idle;
     assert_eq!(next(&auto, &running), (Stage::Idle, None));
@@ -80,22 +85,18 @@ fn a_turn_running_as_it_is_turned_on_is_not_followed() {
 #[test]
 fn a_draft_a_sent_step_and_a_command_send_nothing() {
     let ready = chat(&[user("Go"), agent("Add stops")]);
-    let held = Auto {
-        held: true,
-        ..Auto::default()
-    };
-    assert_eq!(next(&held, &ready), (Stage::Watching, None));
     let now = Instant::now();
+    assert_eq!(Auto::default().look(&ready, true, now), (Stage::Held, None));
     let sent = Auto {
-        sent: Some(("e2".to_owned(), now)),
+        sent: Some((Sender::Auto, "e2".to_owned(), now)),
         ..Auto::default()
     };
     assert!(matches!(
-        sent.look(&ready, now),
+        sent.look(&ready, false, now),
         (Stage::Working { .. }, None)
     ));
     assert_eq!(
-        sent.look(&ready, now + START),
+        sent.look(&ready, false, now + START),
         (Stage::Stopped("unsent"), None)
     );
     let command = chat(&[user("Go"), agent("/clear")]);
@@ -114,7 +115,7 @@ fn it_stops_at_the_limit_until_the_user_writes_or_resumes() {
         next(&Auto::default(), &full),
         (Stage::Stopped("limit"), None)
     );
-    assert!(next(&Auto::new(Some(&full), false), &full).1.is_some());
+    assert!(next(&Auto::new(Some(&full)), &full).1.is_some());
     kinds.extend([user("Go on"), agent("More")]);
     assert_eq!(
         next(&Auto::default(), &chat(&kinds)).1.as_deref(),
@@ -143,11 +144,7 @@ fn a_step_that_suggests_itself_and_a_stopped_turn_stop_it() {
             next(&Auto::default(), &stopped),
             (Stage::Stopped(why), None)
         );
-        assert!(
-            next(&Auto::new(Some(&stopped), false), &stopped)
-                .1
-                .is_some()
-        );
+        assert!(next(&Auto::new(Some(&stopped)), &stopped).1.is_some());
     }
 }
 
@@ -182,8 +179,8 @@ fn the_provider_sends_a_step_once_and_shares_where_it_stands() {
         state.suggests = true;
     }
     let on = json!({ "auto": true, "chat": "c1" });
-    assert!(chats.set_auto("other", "c1", &on).is_err());
-    chats.set_auto("shell", "c1", &on).unwrap();
+    assert!(chats.set_auto(view(None, "other"), "c1", &on).is_err());
+    chats.set_auto(view(None, "shell"), "c1", &on).unwrap();
     chats.drive_autos();
     chats.drive_autos();
     let auto = shared(&lock(&chats.state));
@@ -191,7 +188,11 @@ fn the_provider_sends_a_step_once_and_shares_where_it_stands() {
     assert_eq!(auto["c1"]["step"], "Add stops");
     // Once: the chat's only connection holds one prompt, then ends.
     chats
-        .set_auto("shell", "c1", &json!({ "auto": false, "chat": "c1" }))
+        .set_auto(
+            view(None, "shell"),
+            "c1",
+            &json!({ "auto": false, "chat": "c1" }),
+        )
         .unwrap();
     assert_eq!(shared(&lock(&chats.state)), json!({}));
     lock(&chats.state).chats.clear();
@@ -217,11 +218,11 @@ fn a_users_prompt_tells_the_agent_only_while_auto_is_on() {
         .chats
         .push(crate::room::tests::busy(1, 0, Phase::Live));
     let go = |text: &str| crate::commands::typed(text.to_owned(), Vec::new());
-    assert_eq!(mark(&mut state, "c1", go("Go")), go("Go"));
-    state.autos.insert("c1".to_owned(), Auto::default());
-    assert_eq!(mark(&mut state, "c1", go("/clear")), go("/clear"));
+    assert_eq!(mark(&state, "c1", go("Go")).0, go("Go"));
+    state.autos.on.insert("c1".to_owned(), Auto::default());
+    assert_eq!(mark(&state, "c1", go("/clear")).0, go("/clear"));
     assert_eq!(
-        mark(&mut state, "c1", go("Go")),
+        mark(&state, "c1", go("Go")).0,
         go(&tell(Sender::User, "Go"))
     );
 }
@@ -233,19 +234,35 @@ fn a_prompt_of_the_users_takes_the_place_of_what_was_suggested() {
     let answered = chat(&[user("Go"), agent("Add stops")]);
     live.transcript = Some(answered.clone());
     state.chats.push(live);
-    state.autos.insert("c1".to_owned(), Auto::default());
-    assert!(next(&state.autos["c1"], &answered).1.is_some());
+    state.autos.on.insert("c1".to_owned(), Auto::default());
+    assert!(next(&state.autos.on["c1"], &answered).1.is_some());
     let own = crate::commands::typed("Something else".to_owned(), Vec::new());
-    mark(&mut state, "c1", own);
+    let (_, entry) = mark(&state, "c1", own);
+    // Marking alone changes nothing: the prompt may yet be refused.
+    assert!(next(&state.autos.on["c1"], &answered).1.is_some());
+    state.autos.answered("c1", entry);
     // The chat does not show their prompt yet.
-    assert_eq!(next(&state.autos["c1"], &answered), (Stage::Watching, None));
+    assert_eq!(
+        next(&state.autos.on["c1"], &answered),
+        (Stage::Watching, None)
+    );
+    // One that never shows does not leave it waiting.
+    let late = Instant::now() + START;
+    let auto = &state.autos.on["c1"];
+    assert_eq!(
+        auto.look(&answered, false, late).0,
+        Stage::Stopped("unsent")
+    );
     let after = chat(&[
         user("Go"),
         agent("Add stops"),
         user("Something else"),
         agent("More"),
     ]);
-    assert_eq!(next(&state.autos["c1"], &after).1.as_deref(), Some("More"));
+    assert_eq!(
+        next(&state.autos.on["c1"], &after).1.as_deref(),
+        Some("More")
+    );
 }
 
 #[test]
@@ -266,4 +283,78 @@ fn the_limit_holds_when_the_chat_drops_its_oldest_entries() {
     assert_eq!(next(&auto, &cut), (Stage::Stopped("limit"), None));
     // The user's own prompt is there: what follows it is all that counts.
     assert_eq!(next(&auto, &full).1.as_deref(), Some("Step 1"));
+}
+
+#[test]
+fn a_chat_that_failed_or_ended_stops_it() {
+    let mut over = chat(&[user("Go"), agent("Add stops"), by_auto("Add stops")]);
+    for status in [
+        Status::Failed {
+            message: "lost".to_owned(),
+        },
+        Status::Exited {
+            message: "bye".to_owned(),
+        },
+    ] {
+        over.status = status;
+        let look = next(&Auto::default(), &over);
+        assert_eq!(look, (Stage::Stopped("failed"), None));
+    }
+}
+
+/// The provider with the chat `c1` of `shell`, live.
+fn provider() -> Chats {
+    let mut chats = Chats::default();
+    chats.starters = crate::Mods::from_settings(
+        &Data::map([("starters", Data::List(vec!["shell".into()]))]),
+        "starters",
+    );
+    let live = crate::room::tests::busy(1, 0, Phase::Live);
+    lock(&chats.state).chats.push(live);
+    chats
+}
+
+#[test]
+fn any_view_with_a_draft_holds_it_until_the_last_is_empty() {
+    let chats = provider();
+    let held = || lock(&chats.state).autos.holds("c1");
+    let hold = |view: View, held: bool| {
+        assert!(chats.heard_hold(view, &json!({ "auto_hold": held, "chat": "c1" })));
+    };
+    // Before Auto is on, by the view of the same name in two windows.
+    hold(view(Some(1), "shell"), true);
+    hold(view(Some(2), "shell"), true);
+    let on = json!({ "auto": true, "chat": "c1", "held": false });
+    chats.set_auto(view(Some(3), "shell"), "c1", &on).unwrap();
+    assert!(held());
+    hold(view(Some(1), "shell"), false);
+    assert!(held());
+    // A window closes with its draft; no mod can say so for it.
+    let closed = json!({ "closed": true });
+    assert!(!chats.heard_hold(view(Some(2), "shell"), &closed));
+    assert!(chats.heard_hold(view(Some(2), ""), &closed));
+    assert!(!held());
+    // Another mod's drafts are of no concern to the chat.
+    hold(view(Some(1), "other"), true);
+    assert!(!held());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_prompt_another_mod_may_not_send_leaves_auto_as_it_was() {
+    let chats = provider();
+    let ready = chat(&[user("Go"), agent("Add stops")]);
+    {
+        let mut state = lock(&chats.state);
+        state.chats[0].transcript = Some(ready.clone());
+        state.autos.on.insert("c1".to_owned(), Auto::default());
+    }
+    let own = || crate::commands::typed("Mine".to_owned(), Vec::new());
+    // Not its chat, then a chat with no connection to take it.
+    for from in ["other", "shell"] {
+        let sent = chats.command(from, "c1", own(), json!(1), "prompt");
+        assert!(sent.is_err());
+        let state = lock(&chats.state);
+        assert!(next(&state.autos.on["c1"], &ready).1.is_some());
+    }
 }

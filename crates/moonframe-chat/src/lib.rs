@@ -195,8 +195,8 @@ pub(crate) struct State {
     /// Prompts ask for suggestions (`[settings] suggests`, on unless false).
     #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) suggests: bool,
-    /// The chats Auto is on in.
-    pub(crate) autos: HashMap<String, auto::Auto>,
+    /// Auto, by chat.
+    pub(crate) autos: auto::Autos,
 }
 
 impl State {
@@ -308,7 +308,7 @@ impl Native for Chats {
             .get("program")
             .and_then(Value::as_str)
             .filter(|path| !path.is_empty())
-            .map(|path| expand(path, home.as_deref()));
+            .map(|path| place::expand(path, home.as_deref()));
         let (shipped, bundled) = if self.isolated {
             (Vec::new(), Vec::new())
         } else {
@@ -334,8 +334,10 @@ impl Native for Chats {
             Some(cwd) if cwd.starts_with(place::USER) => {
                 place::own(cwd, moonframe_providers::editable())?
             },
-            Some(cwd) => expand(cwd, home.as_deref()),
-            None => repository(host.dir()).unwrap_or_else(|| home.clone().unwrap_or_default()),
+            Some(cwd) => place::expand(cwd, home.as_deref()),
+            None => {
+                place::repository(host.dir()).unwrap_or_else(|| home.clone().unwrap_or_default())
+            },
         };
         self.default_agent = settings
             .get("agent")
@@ -374,6 +376,9 @@ impl Native for Chats {
 
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
         let message = to_json(&message);
+        if self.heard_hold((host.origin(), from.to_owned()), &message) {
+            return;
+        }
         let reply = message.get("id").cloned();
         let result = self.handle(host, from, &message);
         let answer = result.and_then(|(action, result)| match result {
@@ -477,7 +482,10 @@ impl Chats {
                 message,
             ),
             "close" => self.close(host, owner, text("close").unwrap_or_default()),
-            "auto" | "auto_hold" => self.set_auto(owner, text("chat").unwrap_or_default(), message),
+            "auto" => {
+                let view = (host.origin(), from.to_owned());
+                self.set_auto(view, text("chat").unwrap_or_default(), message)
+            },
             _ => {
                 let id = commands::chat_of(action, message).unwrap_or_default();
                 // A prompt without a context of its own takes its start's.
@@ -548,7 +556,7 @@ impl Chats {
             Some(cwd) if cwd.starts_with(place::USER) => {
                 place::own(cwd, moonframe_providers::editable())?
             },
-            Some(cwd) => expand(cwd, home.as_deref()),
+            Some(cwd) => place::expand(cwd, home.as_deref()),
             None => self.cwd.clone(),
         };
         let context = context.map(|context| place::named(context, asked.unwrap_or(""), &cwd));
@@ -743,7 +751,7 @@ impl Chats {
         action: &'static str,
     ) -> Result<Option<Value>, String> {
         let mut state = lock(&self.state);
-        let command = auto::mark(&mut state, id, command);
+        let (command, answered) = auto::mark(&state, id, command);
         let suggests = state.suggests;
         let chat = state
             .chat_mut(id)
@@ -764,6 +772,7 @@ impl Chats {
             },
             None => return Err("the chat is not running".to_owned()),
         }
+        state.autos.answered(id, answered);
         state.pending.insert(command_id, Pending {
             chat: id.to_owned(),
             to: from.to_owned(),
@@ -973,25 +982,6 @@ fn now_ms() -> u64 {
         .map_or(0, |since| {
             u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
         })
-}
-
-fn expand(path: &str, home: Option<&Path>) -> PathBuf {
-    match (path.strip_prefix("~/"), home) {
-        (Some(rest), Some(home)) => home.join(rest),
-        _ if path == "~" => home.map(Path::to_path_buf).unwrap_or_default(),
-        _ => PathBuf::from(path),
-    }
-}
-
-/// The git repository holding the app the provider folder `dir` is in.
-fn repository(dir: &Path) -> Option<PathBuf> {
-    let start = dir.join("..").join("..");
-    let start = std::path::absolute(&start).unwrap_or(start);
-    let start = start.canonicalize().unwrap_or(start);
-    start
-        .ancestors()
-        .find(|folder| folder.join(".git").exists())
-        .map(Path::to_path_buf)
 }
 
 #[cfg(test)]

@@ -108,6 +108,26 @@ fn next(parent: &Path, stem: &str) -> Result<PathBuf, String> {
     Err(format!("{}: no free number", parent.display()))
 }
 
+/// `path` with `~` as the user's folder.
+pub(crate) fn expand(path: &str, home: Option<&Path>) -> PathBuf {
+    match (path.strip_prefix("~/"), home) {
+        (Some(rest), Some(home)) => home.join(rest),
+        _ if path == "~" => home.map(Path::to_path_buf).unwrap_or_default(),
+        _ => PathBuf::from(path),
+    }
+}
+
+/// The git repository holding the app the provider folder `dir` is in.
+pub(crate) fn repository(dir: &Path) -> Option<PathBuf> {
+    let start = dir.join("..").join("..");
+    let start = std::path::absolute(&start).unwrap_or(start);
+    let start = start.canonicalize().unwrap_or(start);
+    start
+        .ancestors()
+        .find(|folder| folder.join(".git").exists())
+        .map(Path::to_path_buf)
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {

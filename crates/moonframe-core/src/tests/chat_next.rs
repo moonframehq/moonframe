@@ -95,21 +95,37 @@ fn a_click_sends_a_suggestion_once_and_editing_keeps_it_in_the_box() {
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
 
+/// The draft of `CHAT` becomes `value`.
+fn typed(ws: &mut Workspace, value: &str) {
+    let msg = Data::map([("msg", "draft".into()), ("value", value.into())]);
+    ws.send(CHAT, CHAT, msg);
+}
+
 #[test]
-fn auto_is_turned_on_held_by_a_draft_and_says_where_it_stands() {
+fn a_draft_holds_auto_whether_or_not_it_was_turned_on_here() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = app(dir.path());
+    // Another view of the chat may turn it on: only the flips are told.
+    for (draft, held) in [("H", vec![true]), ("He", vec![]), ("", vec![false])] {
+        typed(&mut ws, draft);
+        let held: Vec<Data> = held.into_iter().map(Data::from).collect();
+        assert_eq!(sent(&mut ws, "auto_hold"), held, "{draft:?}");
+    }
+    typed(&mut ws, "H");
+    ws.take_outbox();
+    ws.send(NEXT, CHAT, Data::map([("auto", true.into())]));
+    let on = ws.take_outbox();
+    let (_, _, on) = on.first().unwrap();
+    assert_eq!(on.get("held"), Some(&Data::from(true)));
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
+fn auto_is_turned_on_and_says_where_it_stands() {
     let dir = tempfile::tempdir().unwrap();
     let mut ws = app(dir.path());
     ws.send(NEXT, CHAT, Data::map([("auto", true.into())]));
     assert_eq!(sent(&mut ws, "auto"), [Data::from(true)]);
-    for (typed, held) in [("H", vec![true]), ("He", vec![]), ("", vec![false])] {
-        ws.send(
-            CHAT,
-            CHAT,
-            Data::map([("msg", "draft".into()), ("value", typed.into())]),
-        );
-        let held: Vec<Data> = held.into_iter().map(Data::from).collect();
-        assert_eq!(sent(&mut ws, "auto_hold"), held, "{typed:?}");
-    }
     let stage = |state: &str| {
         Data::map([
             ("state", state.into()),
@@ -126,6 +142,8 @@ fn auto_is_turned_on_held_by_a_draft_and_says_where_it_stands() {
         "{band}"
     );
     assert!(!band.contains("Two days"), "Auto sends the first itself");
+    ws.set_host("chat", service(stage("held")));
+    assert!(said(&ws).contains("being written"), "{}", said(&ws));
     ws.set_host("chat", service(stage("stopped")));
     let band = said(&ws);
     assert!(

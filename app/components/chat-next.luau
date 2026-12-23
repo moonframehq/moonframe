@@ -21,12 +21,14 @@ local STOPPED: { [string]: string } = {
 	cancelled = "Auto paused: the turn was stopped.",
 	failed = "Auto stopped: the last turn did not finish.",
 	repeated = "Auto stopped: the last turn suggested the same step again.",
-	unsent = "Auto stopped: the next step was not sent.",
+	unsent = "Auto stopped: the last message was not sent.",
 }
 
 local function status(auto: any): string
 	if auto.state == "working" then
 		return `Auto · “{auto.step}” · step {auto.count} of {auto.limit}`
+	elseif auto.state == "held" then
+		return "Auto · waits while a message is being written"
 	elseif auto.state == "idle" then
 		return "Auto · waiting for you"
 	elseif auto.state == "stopped" then

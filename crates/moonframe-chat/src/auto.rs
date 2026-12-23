@@ -6,13 +6,15 @@
 //! Messages, from the chat's own starter:
 //! - `{ auto = bool, chat, held? }` turns it on or off. On, it also starts
 //!   over after a stop, and sends at once what the chat suggests then.
-//! - `{ auto_hold = bool, chat }`: the user has something typed, so nothing
-//!   is sent meanwhile.
+//! - `{ auto_hold = bool, chat }`: the user has something typed in the view
+//!   that says so, or no longer. Nothing is sent while any view of the chat
+//!   holds it, so each says so whether Auto is on or not: another may turn it
+//!   on. A window that closes takes its holds along. It is not answered.
 //!
 //! `app.chat.auto[chat]`, for a chat it is on in, is `{ state, step?, count,
-//! limit, why? }`: `"watching"` (a turn runs, or a question or a draft
-//! waits), `"working"` on `step`, `"idle"` (nothing suggested) or
-//! `"stopped"`, with `why` `"limit" "repeated" "cancelled" "failed"
+//! limit, why? }`: `"watching"` (a turn runs or a question waits),
+//! `"working"` on `step`, `"held"` by a draft, `"idle"` (nothing suggested)
+//! or `"stopped"`, with `why` `"limit" "repeated" "cancelled" "failed"
 //! "unsent"`. A prompt it sent has `auto` in its row.
 //!
 //! It is off until the user turns it on, and again after a relaunch. It
@@ -34,8 +36,12 @@ use {
         auto::{Sender, tell, told},
         suggestions, unframe,
     },
+    moonframe_providers::native::Origin,
     serde_json::{Map, Value, json},
-    std::time::{Duration, Instant},
+    std::{
+        collections::{BTreeSet, HashMap},
+        time::{Duration, Instant},
+    },
 };
 
 /// Prompts sent in a row before the user is asked to carry on.
@@ -43,20 +49,51 @@ pub(crate) const MAX_STEPS: usize = 10;
 /// How long a sent prompt may take to show in the chat.
 const START: Duration = Duration::from_secs(30);
 
+/// Auto in every chat.
+#[derive(Debug, Default)]
+pub(crate) struct Autos {
+    /// The chats it is on in.
+    on: HashMap<String, Auto>,
+    /// The chats a draft holds, on or not, each with the view it is in.
+    holds: BTreeSet<(String, View)>,
+}
+
+/// A view of a chat: its window, and its name, which two windows can share.
+pub(crate) type View = (Origin, String);
+
+impl Autos {
+    fn hold(&mut self, chat: &str, view: View, held: bool) {
+        let hold = (chat.to_owned(), view);
+        if held {
+            self.holds.insert(hold);
+        } else {
+            self.holds.remove(&hold);
+        }
+    }
+
+    fn holds(&self, id: &str) -> bool {
+        self.holds.iter().any(|(chat, _)| chat == id)
+    }
+
+    /// A prompt of the user's went to chat `id`, after the answer `entry`.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) fn answered(&mut self, id: &str, entry: Option<String>) {
+        if let (Some(auto), Some(entry)) = (self.on.get_mut(id), entry) {
+            auto.sent = Some((Sender::User, entry, Instant::now()));
+        }
+    }
+}
+
 /// Auto in one chat it is on in.
 #[derive(Debug, Default)]
 pub(crate) struct Auto {
-    /// The user has something typed.
-    held: bool,
     /// The newest entry as the user last turned it on: a stop before it is
     /// over, and steps before it no longer count.
     from: u64,
     /// The answer whose suggestions were on screen then.
     seen: Option<String>,
-    /// The answer whose suggestion was sent, and when.
-    sent: Option<(String, Instant)>,
-    /// The answer the user wrote after: their own prompt is on its way.
-    answered: Option<String>,
+    /// The prompt on its way: who sent it, after which answer, and when.
+    sent: Option<(Sender, String, Instant)>,
     /// Prompts sent in a row as of the last one: a long chat loses its
     /// oldest entries, and must not lose the count with them.
     count: usize,
@@ -72,14 +109,14 @@ enum Stage {
         step: String,
         count: usize,
     },
+    Held,
     Idle,
     Stopped(&'static str),
 }
 
 impl Auto {
-    fn new(transcript: Option<&Transcript>, held: bool) -> Self {
+    fn new(transcript: Option<&Transcript>) -> Self {
         Self {
-            held,
             from: transcript
                 .and_then(|transcript| transcript.entries.last())
                 .map_or(0, |entry| entry.id.0),
@@ -89,7 +126,17 @@ impl Auto {
     }
 
     /// Where it stands, and the answer and message to send now, if any.
-    fn look(&self, chat: &Transcript, now: Instant) -> (Stage, Option<(String, String)>) {
+    /// `held`: a draft waits in some view of the chat.
+    fn look(
+        &self,
+        chat: &Transcript,
+        held: bool,
+        now: Instant,
+    ) -> (Stage, Option<(String, String)>) {
+        // Its program will not end the turn it was in.
+        if matches!(chat.status, Status::Failed { .. } | Status::Exited { .. }) {
+            return (Stage::Stopped("failed"), None);
+        }
         let (steps, last) = self.prompts(chat);
         let busy = chat.status != Status::Idle || chat.turn.is_some() || !chat.queued.is_empty();
         if busy || chat.read_only || !chat.permissions.is_empty() {
@@ -111,21 +158,18 @@ impl Auto {
         let Some(step) = offer.steps.into_iter().next() else {
             return (Stage::Idle, None);
         };
-        if let Some((entry, at)) = &self.sent
+        if let Some((sender, entry, at)) = &self.sent
             && *entry == offer.entry
         {
-            let stage = if now.duration_since(*at) < START {
-                Stage::Working {
+            let stage = match sender {
+                _ if now.saturating_duration_since(*at) >= START => Stage::Stopped("unsent"),
+                Sender::User => Stage::Watching,
+                Sender::Auto => Stage::Working {
                     step,
                     count: steps + 1,
-                }
-            } else {
-                Stage::Stopped("unsent")
+                },
             };
             return (stage, None);
-        }
-        if self.answered.as_ref() == Some(&offer.entry) {
-            return (Stage::Watching, None);
         }
         let heard = matches!(last, Some((Some(_), _)));
         // A command would do something other than what its words say.
@@ -138,8 +182,8 @@ impl Auto {
         if steps >= MAX_STEPS {
             return (Stage::Stopped("limit"), None);
         }
-        if self.held {
-            return (Stage::Watching, None);
+        if held {
+            return (Stage::Held, None);
         }
         let stage = Stage::Working {
             step: step.clone(),
@@ -211,6 +255,7 @@ impl Auto {
         let (state, step, count, why) = match &self.stage {
             Stage::Watching => ("watching", None, 0, None),
             Stage::Working { step, count } => ("working", Some(step), *count, None),
+            Stage::Held => ("held", None, 0, None),
             Stage::Idle => ("idle", None, 0, None),
             Stage::Stopped(why) => ("stopped", None, 0, Some(why)),
         };
@@ -222,6 +267,7 @@ impl Auto {
 pub(crate) fn shared(state: &State) -> Value {
     let chats: Map<String, Value> = state
         .autos
+        .on
         .iter()
         .map(|(chat, auto)| (chat.clone(), auto.shared()))
         .collect();
@@ -230,34 +276,67 @@ pub(crate) fn shared(state: &State) -> Value {
 
 /// `command` to chat `id`: while Auto is on, a prompt of the user's goes
 /// with what its agent hears about Auto, and in place of what was suggested
-/// before it. A `/` command stays as it is, and so
-/// do a recording's prompts, whose words are its keys.
+/// before it: the answer that suggested it, for [`Autos::answered`] once the
+/// prompt is sent. A `/` command stays as it is, and so do a recording's
+/// prompts, whose words are its keys.
 #[cfg_attr(not(unix), allow(dead_code))]
-pub(crate) fn mark(state: &mut State, id: &str, mut command: Command) -> Command {
-    let State { autos, chats, .. } = state;
-    if let Some(auto) = autos.get_mut(id)
-        && let Some(chat) = chats.iter().find(|chat| chat.id == id)
+pub(crate) fn mark(state: &State, id: &str, mut command: Command) -> (Command, Option<String>) {
+    let mut answered = None;
+    if state.autos.on.contains_key(id)
+        && let Some(chat) = state.chat(id)
         && let Command::Prompt { text, .. } = &mut command
     {
         let offer = chat.transcript.as_ref().and_then(suggestions);
-        auto.answered = offer.map(|offer| offer.entry);
-        if text.starts_with('/') || chat.agent == recording::AGENT {
-            return command;
+        answered = offer.map(|offer| offer.entry);
+        if !text.starts_with('/') && chat.agent != recording::AGENT {
+            *text = tell(Sender::User, text);
         }
-        *text = tell(Sender::User, text);
     }
-    command
+    (command, answered)
 }
 
 impl Chats {
-    /// `{ auto = bool, chat }` and `{ auto_hold = bool, chat }`.
+    /// Takes what a view says of its draft, and a window's closing: news
+    /// that is shared with no one, so it is neither answered nor published.
+    pub(crate) fn heard_hold(&self, view: View, message: &Value) -> bool {
+        // The app itself, which no mod can pass for: its names are not empty.
+        if view.1.is_empty() && message.get("closed").is_some() {
+            let mut state = lock(&self.state);
+            state
+                .autos
+                .holds
+                .retain(|(_, (origin, _))| *origin != view.0);
+            return true;
+        }
+        let Some(held) = message.get("auto_hold").and_then(Value::as_bool) else {
+            return false;
+        };
+        let id = message.get("chat").and_then(Value::as_str);
+        let mut state = lock(&self.state);
+        let State { autos, chats, .. } = &mut *state;
+        autos
+            .holds
+            .retain(|(id, _)| chats.iter().any(|chat| chat.id == *id));
+        if let Some(id) = id
+            && self.starters.allows(&view.1)
+            && chats
+                .iter()
+                .any(|chat| chat.id == id && chat.owner == crate::owner(&view.1))
+        {
+            autos.hold(id, view, held);
+        }
+        true
+    }
+
+    /// `{ auto = bool, chat, held? }`.
     pub(crate) fn set_auto(
         &self,
-        owner: &str,
+        view: View,
         id: &str,
         message: &Value,
     ) -> Result<Option<Value>, String> {
         let flag = |key: &str| message.get(key).and_then(Value::as_bool);
+        let owner = crate::owner(&view.1);
         let mut state = lock(&self.state);
         let state = &mut *state;
         let chat = state
@@ -265,23 +344,20 @@ impl Chats {
             .iter()
             .find(|chat| chat.id == id && chat.owner == owner)
             .ok_or("no such chat")?;
-        match flag("auto") {
-            Some(true) if matches!(chat.phase, Phase::Ended(_) | Phase::Failed(_)) => {
-                return Err("the chat is not running".to_owned());
-            },
-            Some(true) => {
-                let held = flag("held").unwrap_or(false);
-                let auto = Auto::new(chat.transcript.as_ref(), held);
-                state.autos.insert(id.to_owned(), auto);
-            },
-            Some(false) => {
-                state.autos.remove(id);
-            },
-            None => {
-                if let Some(auto) = state.autos.get_mut(id) {
-                    auto.held = flag("auto_hold").unwrap_or(false);
-                }
-            },
+        if flag("auto") != Some(true) {
+            state.autos.on.remove(id);
+        } else if matches!(chat.phase, Phase::Ended(_) | Phase::Failed(_)) {
+            return Err("the chat is not running".to_owned());
+        } else {
+            let mut auto = Auto::new(chat.transcript.as_ref());
+            // Turned on in a second view too: what is on its way goes once.
+            auto.sent = (state.autos.on.remove(id))
+                .and_then(|old| old.sent)
+                .filter(|(_, _, at)| at.elapsed() < START);
+            state.autos.on.insert(id.to_owned(), auto);
+            if let Some(held) = flag("held") {
+                state.autos.hold(id, view, held);
+            }
         }
         Ok(Some(json!({ "chat": id })))
     }
@@ -290,7 +366,7 @@ impl Chats {
     pub(crate) fn drive_autos(&self) {
         let now = Instant::now();
         let mut state = lock(&self.state);
-        if state.autos.is_empty() {
+        if state.autos.on.is_empty() {
             return;
         }
         #[cfg(unix)]
@@ -301,7 +377,7 @@ impl Chats {
             dirty,
             ..
         } = &mut *state;
-        autos.retain(|id, _| {
+        autos.on.retain(|id, _| {
             let running = chats.iter().any(|chat| {
                 chat.id == *id && !matches!(chat.phase, Phase::Ended(_) | Phase::Failed(_))
             });
@@ -309,10 +385,12 @@ impl Chats {
             running
         });
         for chat in chats.iter_mut().filter(|chat| chat.phase == Phase::Live) {
-            let (Some(auto), Some(transcript)) = (autos.get_mut(&chat.id), &chat.transcript) else {
+            let held = autos.holds(&chat.id);
+            let (Some(auto), Some(transcript)) = (autos.on.get_mut(&chat.id), &chat.transcript)
+            else {
                 continue;
             };
-            let (stage, send) = auto.look(transcript, now);
+            let (stage, send) = auto.look(transcript, held, now);
             #[cfg(unix)]
             if let Some((entry, step)) = send
                 && let Some(writer) = chat.writer.as_mut()
@@ -325,7 +403,7 @@ impl Chats {
                     crate::commands::typed(text, Vec::new()),
                     suggests,
                 );
-                auto.sent = Some((entry, now));
+                auto.sent = Some((Sender::Auto, entry, now));
                 if let Stage::Working { count, .. } = &stage {
                     auto.count = *count;
                 }
