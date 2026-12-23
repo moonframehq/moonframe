@@ -261,17 +261,22 @@ pub(crate) fn finish_batch(root: &Path, batch: &Batch) -> Result<(), Error> {
     Ok(())
 }
 
-/// `Folder/Title (conflict 2026-11-10 1412).md`, numbered if that is taken.
+/// `Folder/Title (conflict 2026-11-10 1412).md`, numbered if that is taken;
+/// a briefing's HTML keeps `.html`, so its copy is still a report.
 pub(crate) fn conflict_name(relative: &str, stamp: &str, taken: impl Fn(&str) -> bool) -> String {
     let (folder, name) = match relative.rsplit_once('/') {
         Some((folder, name)) => (format!("{folder}/"), name),
         None => (String::new(), relative),
     };
-    let stem = text::strip_md(name);
-    let mut candidate = format!("{folder}{stem} (conflict {stamp}).md");
+    let (stem, extension) = if crate::briefing::is_html_any(relative) {
+        (&name[..name.len() - ".html".len()], "html")
+    } else {
+        (text::strip_md(name), "md")
+    };
+    let mut candidate = format!("{folder}{stem} (conflict {stamp}).{extension}");
     let mut number = 2;
     while taken(&candidate) {
-        candidate = format!("{folder}{stem} (conflict {stamp} {number}).md");
+        candidate = format!("{folder}{stem} (conflict {stamp} {number}).{extension}");
         number += 1;
     }
     candidate
@@ -482,6 +487,10 @@ mod tests {
         assert_eq!(
             conflict_name("notes/A.md", "2026-11-10 1412", taken),
             "notes/A (conflict 2026-11-10 1412 2).md"
+        );
+        assert_eq!(
+            conflict_name("briefings/a.html", "2026-11-10 1412", |_| false),
+            "briefings/a (conflict 2026-11-10 1412).html"
         );
         assert_eq!(
             conflict_name("B.md", "2026-11-10 1412", |_| false),

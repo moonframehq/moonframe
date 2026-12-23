@@ -1,7 +1,8 @@
 -- The wiki panel (the Workspace layout's right pane): Karpathy's loop over
--- the vault. Ingest a raw/ source, Ask with "file back", and Lint, each run
--- by a coding agent through the built-in `acp` provider in the vault's
--- folder and kept to wiki/ and index.md (providers/acp `within`). The notes
+-- the vault. Ingest a raw/ source, Ask with "file back", Brief (an HTML
+-- briefing on a topic, plans/commonplace.md 7.3) and Lint, each run by a
+-- coding agent through the built-in `acp` provider in the vault's folder
+-- and kept to wiki/, briefings/ and index.md (providers/acp `within`). The notes
 -- provider brackets each run (`wiki = { begin }` and `{ finish }`): it adds
 -- the log.md entry, commits the run as one change, and takes back what the
 -- agent may not change as proposals. Each run then opens for review, with
@@ -15,7 +16,7 @@ local dialog = use "dialog"
 local diff_view = use "diff-view"
 local icon_button = use "icon-button"
 
-type Run = { wiki: string, acp: string?, op: string, title: string, question: string?, drafts: string? }
+type Run = { wiki: string, acp: string?, op: string, title: string, question: string?, drafts: string?, briefing: string? }
 
 type State = {
 	views: { [string]: any },
@@ -69,12 +70,29 @@ local ASK = [==[
 
 This run answers the user's question, which follows. Read index.md first, then the wiki pages it points to, then the raw/ sources to check them. Write nothing: this run only answers. Cite each claim with a [[wiki page]] or a [[raw/source]] link. Reply with the answer alone, written for the user to keep: no notes on what you read, changed or did not change, since the user may file it back into the wiki as a page.]==]
 
+-- How a briefing is written: the brief run's whole work, and lint's report.
+local BRIEFING = [==[
+A briefing is a designed report the user reads in the app, in two files at the path `briefing` from the context (it has no extension):
+- `<briefing>.html`: one self-contained HTML document. Put all CSS in a <style> element in <head>, and draw any chart as inline <svg>. No <script>, no external stylesheets, fonts or images (they are not loaded): a picture is inline SVG or a data: URL. Support light and dark with `@media (prefers-color-scheme: dark)`. Keep it readable at 600 to 900 pixels wide. Cite the vault's notes as <a href="note:Page title">…</a> (or write [[Page title]] in the text); cite the web with https links.
+- `<briefing>.md`: its companion note. Frontmatter: `type: briefing`, `title:` (the briefing's title), `sources:` (a list of "[[...]]" links to every note and raw/ source it cites), `prompt:` (what was asked); then a summary of the briefing in a few sentences of Markdown, with [[links]] to the main pages.
+Write nothing else under briefings/.]==]
+
 local LINT = [==[
 
 
-This run lints the wiki. The engine already found the mechanical problems, in the context as `findings`: `orphans` (wiki pages nothing links to), `unresolved` (links to pages that don't exist), `unsourced` (wiki pages linking no raw/ source), `stale` (pages whose `checked:` date is missing or older than `stale_days`). Fix what you can in wiki/: link orphans from related pages, create pages for concepts that are linked but missing, add the missing source links, check stale pages against their sources and update `checked:`. Then look for what only reading finds: contradictions between pages, and claims a newer source overturns. Propose fixes to pages outside wiki/. End with a short report of what you found and changed.]==]
+This run lints the wiki. The engine already found the mechanical problems, in the context as `findings`: `orphans` (wiki pages nothing links to), `unresolved` (links to pages that don't exist), `unsourced` (wiki pages linking no raw/ source), `stale` (pages whose `checked:` date is missing or older than `stale_days`). Fix what you can in wiki/: link orphans from related pages, create pages for concepts that are linked but missing, add the missing source links, check stale pages against their sources and update `checked:`. Then look for what only reading finds: contradictions between pages, and claims a newer source overturns. Propose fixes to pages outside wiki/. Then write the report of what you found and changed as a briefing: the wiki's health at a glance (counts of each finding, a small chart), then each finding with links to its pages. End with a short report of what you found and changed.
+
+]==] .. BRIEFING
+
+local BRIEF = [==[
+
+
+This run writes a briefing on the topic that follows. Read index.md first, then search the vault (wiki/, notes/, journal/, raw/) for what bears on the topic, and read it. Write only the briefing: what the vault says, organized for the user to read in a few minutes, with every claim cited. Do not change any other page. End with one or two sentences on what the briefing covers.
+
+]==] .. BRIEFING
 
 local OPS = {
+	brief = { label = "Brief", icon = "newspaper" },
 	ingest = { label = "Ingest", icon = "file-input" },
 	query = { label = "Ask", icon = "message-circle" },
 	lint = { label = "Lint", icon = "list-checks" },
@@ -192,7 +210,8 @@ local function start_agent(state: State, msg: any)
 	local run = state.run :: Run
 	run.wiki = msg.run
 	run.drafts = msg.drafts
-	local context: { [string]: any } = { today = state.today, drafts = run.drafts }
+	run.briefing = msg.briefing
+	local context: { [string]: any } = { today = state.today, drafts = run.drafts, briefing = run.briefing }
 	local instructions = COMMON
 	local words = run.title
 	if run.op == "ingest" then
@@ -202,6 +221,9 @@ local function start_agent(state: State, msg: any)
 	elseif run.op == "query" then
 		instructions ..= ASK
 		words = run.question or run.title
+	elseif run.op == "brief" then
+		instructions ..= BRIEF
+		words = `Brief me on {run.title}`
 	else
 		instructions ..= LINT
 		context.findings = state.views.lint
@@ -307,11 +329,19 @@ local function actions(state: State, raw: { any }): Element
 				ui.button { "Ingest", icon = "file-input", small = true, disabled = busy, msg = "pick" },
 			},
 			ui.button { "Lint", icon = "list-checks", small = true, disabled = busy, msg = "lint" },
+			ui.button {
+				"Brief me",
+				icon = "newspaper",
+				small = true,
+				disabled = busy or string.match(state.question, "%S") == nil,
+				tooltip = "A briefing on what you typed below, as an HTML report",
+				msg = { ask = true, brief = true },
+			},
 		},
 		ui.input {
 			id = "wiki-ask",
 			value = state.question,
-			placeholder = if busy then "The agent is working…" else "Ask the wiki…",
+			placeholder = if busy then "The agent is working…" else "Ask the wiki, or brief me on…",
 			change = { question = true },
 			submit = { ask = true },
 			disabled = busy,
@@ -527,6 +557,11 @@ return mod {
 			end
 			state.question = ""
 			state.answer = nil
+			-- "Brief me on X" (or the Brief button) asks for a briefing.
+			local topic: string? = if msg.brief then words else string.match(words, "^[Bb]rief me on%s+(.+)$") or string.match(words, "^[Bb]rief:%s*(.+)$")
+			if topic then
+				return begin(state, "brief", topic, {})
+			end
 			return begin(state, "query", words, { question = words })
 		elseif msg.ingest and not state.run then
 			return begin(state, "ingest", msg.ingest, {})
@@ -569,11 +604,21 @@ return mod {
 			end
 			return finish(state, not msg.ok)
 		elseif msg.reply == "wiki-finish" then
+			local briefing = state.run and state.run.briefing
 			state.run = nil
 			if not msg.ok then
 				state.notice = { text = msg.error or "The run could not be recorded.", tone = "danger" }
 			elseif msg.record and msg.record.status == "review" then
-				return open_review(state, msg.record.id)
+				local sends: { any } = {}
+				-- The briefing it wrote opens beside the review.
+				for _, page in msg.record.pages or {} do
+					if briefing and page.path == `{briefing}.md` then
+						table.insert(sends, { to = "workspace", msg = { open = page.path } })
+					end
+				end
+				local _, review = open_review(state, msg.record.id)
+				table.move(review, 1, #review, #sends + 1, sends)
+				return state, sends
 			elseif msg.record then
 				state.notice = { text = `{msg.record.op}: nothing to review` }
 			end

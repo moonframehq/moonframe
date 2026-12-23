@@ -929,3 +929,19 @@ fn the_journal_skips_only_the_snapshot_history_began_with() {
     // The fixture's notes came in with the snapshot: not that day's work.
     assert!(!points.contains("[[Forgetting curve]]"), "{points}");
 }
+
+#[test]
+fn writes_notes_only_never_a_briefings_html() {
+    let (temp, mut server) = server();
+    for tool in ["write", "propose_edit"] {
+        let refused = call(
+            &mut server,
+            tool,
+            json!({ "path": "briefings/b.html", "text": "<p>x</p>", "reason": "r" }),
+        )
+        .unwrap_err();
+        assert!(refused.contains("not a note"), "{tool}: {refused}");
+    }
+    assert!(!temp.path().join("vault/briefings/b.html").exists());
+    assert!(!temp.path().join("briefings/b.html").exists());
+}

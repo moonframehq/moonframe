@@ -60,7 +60,11 @@ impl Owner {
     /// The owner a path has by its folder, before any `owner:` key.
     pub fn of_path(path: &str) -> Self {
         let lower = path.to_lowercase();
-        if lower.starts_with("wiki/") || lower == "index.md" || lower == "log.md" {
+        if lower.starts_with("wiki/")
+            || lower.starts_with("briefings/")
+            || lower == "index.md"
+            || lower == "log.md"
+        {
             Self::Llm
         } else if lower.starts_with("raw/") || lower.starts_with("sources/") {
             Self::Source

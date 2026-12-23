@@ -8757,6 +8757,7 @@ dependencies = [
  "libc",
  "markdown",
  "moonframe-core",
+ "moonframe-html",
  "moonframe-packages",
  "moonframe-providers",
  "notify",
