@@ -39,26 +39,28 @@ local function options_of(control: any): { any }
 	return options
 end
 
--- The value a control shows, and its name: what was picked, else its own.
-local function current(control: any, picks: any): (string, string)
+-- The value a control shows, its name, and whether it is a mode that never
+-- asks: what was picked, else its own.
+local function current(control: any, picks: any): (string, string, boolean)
 	local picked = nil
 	if picks and control.send == "mode" then
 		picked = picks.mode
 	elseif picks and picks.settings then
 		picked = picks.settings[control.id]
 	end
+	local free = control.free == true
 	if picked == nil then
-		return control.current, control.current_name
+		return control.current, control.current_name, free
 	end
 	for _, choice in control.choices or {} do
 		if choice.id == picked then
-			return choice.id, choice.name
+			return choice.id, choice.name, choice.free == true
 		end
 	end
 	if control.kind == "toggle" then
-		return tostring(picked), control.current_name
+		return tostring(picked), control.current_name, false
 	end
-	return control.current, control.current_name
+	return control.current, control.current_name, free
 end
 
 local function control_element(name: string, control: any, props: Props): any
@@ -142,7 +144,12 @@ return component {
 		if props.picks and props.picks.auto_accept ~= nil then
 			auto_accept = props.picks.auto_accept
 		end
-		-- Always there: a mode's name does not say what happens to a request.
+		-- A mode that never asks says so by its name; any other's does not say
+		-- what happens to a request.
+		local free = controls.mode and select(3, current(controls.mode, props.picks))
+		if free and not auto_accept then
+			return ui.row { gap = if props.compact then "none" else "small", align = "center", wrap = true, table.unpack(children) }
+		end
 		table.insert(children, ui.button {
 			(if auto_accept then "Auto-accepting" elseif props.compact then nil else "Asks first") :: any,
 			icon = if auto_accept then "zap" else "shield",

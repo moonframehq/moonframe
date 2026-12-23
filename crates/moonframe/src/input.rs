@@ -265,7 +265,8 @@ struct Field {
     /// The last `value` the mod passed, to tell a new one from the same.
     applied: Option<String>,
     placeholder: Option<String>,
-    rows: Option<u32>,
+    /// Its `rows` and `max_rows`: with those it grows with its wrapped lines.
+    rows: Option<(u32, Option<u32>)>,
     /// The code editor's last `line`, to move the caret as it changes.
     line: Option<u32>,
     /// The last `caret`, to move the caret as it changes.
@@ -434,11 +435,14 @@ impl Inputs {
             editor.set_placeholder(input.placeholder.as_deref().unwrap_or(""), window, cx);
             field.placeholder = input.placeholder.clone();
         }
-        let rows = input.visible_rows(&editor.value(cx));
+        let rows = (input.rows, input.max_rows);
         if let Editor::Lines(state) = &editor
             && field.rows != Some(rows)
         {
-            state.update(cx, |state, cx| state.set_rows(rows as usize, cx));
+            state.update(cx, |state, cx| match input.max_rows {
+                Some(most) => state.set_auto_grow(input.rows as usize, most as usize, cx),
+                None => state.set_rows(input.rows as usize, cx),
+            });
             field.rows = Some(rows);
         }
         #[cfg(feature = "prose")]

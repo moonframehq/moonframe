@@ -5,7 +5,7 @@ use {
         simple_plugins::{shown, simple, sized},
         *,
     },
-    crate::{Request, SHELL},
+    crate::{Request, Room, SHELL},
 };
 
 const PANEL: &str = "shell/side-panel#side";
@@ -178,7 +178,15 @@ fn a_chat_can_have_tabs_and_no_window() {
     let asked: Vec<_> = (ws.take_requests().into_iter())
         .map(|(_, request)| request)
         .collect();
-    let room = |request: &Request| matches!(request, Request::Grow(1000.0, 480.0));
+    let room = |request: &Request| {
+        matches!(
+            request,
+            Request::Grow(Room::AtLeast {
+                width: 1000.0,
+                height: 480.0
+            })
+        )
+    };
     assert!(asked.iter().any(room), "{asked:?}");
     sized(&mut ws, 1000, 480);
     assert_eq!(shown(&ws), ["right"]);
@@ -292,7 +300,13 @@ fn an_agent_asks_for_room_for_the_panel_too() {
         ws.send(SHELL, SHELL, "make-room".into());
         let asked = ws.take_requests();
         assert!(
-            matches!(asked[..], [(_, Request::Grow(1500.0, 760.0))]),
+            matches!(asked[..], [(
+                _,
+                Request::Grow(Room::AtLeast {
+                    width: 1500.0,
+                    height: 760.0
+                })
+            )]),
             "{asked:?}"
         );
     }

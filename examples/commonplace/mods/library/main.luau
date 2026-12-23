@@ -25,6 +25,8 @@ type State = {
 	-- scroll past a page still on its way moves the window once it lands.
 	seen: { first: number, last: number }?,
 	views: { [string]: any },
+	-- The folder of the vault shown.
+	vault: string?,
 	-- What the shell puts beside this layout (the agent chat), in pixels.
 	beside: number?,
 }
@@ -351,7 +353,7 @@ local function editor(state: State)
 			state.open and icon_button { icon = "trash-2", tooltip = "Move to the trash", size = "small", msg = "trash" },
 		},
 		if note and note.text
-			then ui.column { grow = true, scroll = true, note_page { id = "library", note = note } }
+			then ui.column { grow = true, scroll = true, note_page { id = "library", note = note, live = true } }
 			else ui.column { grow = true, align = "center", justify = "center", ui.text { if state.open then "Opening…" else "Pick a note.", class = "muted" } },
 	}
 end
@@ -402,6 +404,8 @@ end
 return mod {
 	title = "Library",
 
+	subscribe = { "provider/notes" },
+
 	init = function(previous: State?): (State, { any })
 		local state: State = previous or { section = "notes", query = "", tab = "links", offset = 0, views = {} }
 		-- Views come again from the provider; keep none from before.
@@ -434,6 +438,21 @@ return mod {
 				return state, { { to = "app:pick", msg = { kind = "folder", prompt = "Choose the folder of Notes.app's Markdown export", reply = { picked_export = true } } } }
 			end
 			return
+		end
+		if msg.topic == "provider/notes" then
+			local path = msg.value and msg.value.vault and msg.value.vault.path
+			local before = state.vault
+			if not path or path == before then
+				return
+			end
+			state.vault = path
+			if before then
+				-- Another vault: what was open is not in it.
+				state.open, state.tag, state.notice, state.seen = nil, nil, nil, nil
+				state.query, state.offset, state.views = "", 0, {}
+				return state, watches(state, true)
+			end
+			return state
 		end
 		if msg.picked_export then
 			if msg.paths and msg.paths[1] then
@@ -540,6 +559,13 @@ return mod {
 			return open(state, msg.open)
 		elseif msg.tab then
 			state.tab = msg.tab
+		elseif type(msg.live_write) == "table" then
+			-- A live block's write (note-page keeps it to one of set_prop,
+			-- task, link, unlink): to the vault as this editor's, under the
+			-- same ownership and authorship rules as any other.
+			local write = table.clone(msg.live_write)
+			write.id = "live-write"
+			return state, { { to = "provider:notes", msg = write } }
 		elseif msg.beside then
 			state.beside = msg.beside
 		elseif msg.edit and state.open then

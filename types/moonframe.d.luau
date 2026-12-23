@@ -4661,11 +4661,13 @@ export type ZoomMsg = {
 -- What `{ to = "app:grow", msg = ... }` makes room for: the window becomes
 -- at least this wide and high, in points and within its screen, and never
 -- smaller than it is, easing there. On macOS it moves up and left as far
--- as it takes to stay on its screen.
+-- as it takes to stay on its screen. `"back"` gives the room back once
+-- what needed it is gone: the window eases to its size before the grows
+-- that made it larger, unless the user has resized it since.
 export type GrowMsg = {
 	width: number,
 	height: number,
-}
+} | "back"
 
 -- What `{ to = "app:web-window", msg = ... }` opens: an https address in a
 -- window of its own sharing the app's browsers' sign-ins (macOS; elsewhere
@@ -5531,6 +5533,7 @@ type UseAgentChatProps = {
 	read modes: { [string]: string }?,
 	read compact: boolean?,
 	read room: any?,
+	read warm: boolean?,
 	read placeholder: string?,
 	read suggestions: { any }?,
 	read title: string?,
@@ -6011,12 +6014,19 @@ type UseChatQuestionProps = {
 	read permission: any,
 }
 type UseChatQuestionState = any
+type UseChatStatusProps = {
+	read chat: any,
+	read open: boolean?,
+	read toggle: any,
+}
 type UseChatWaitingProps = {
 	read view: any,
 	read chat: string?,
 	read plan_open: boolean?,
 	read plan_toggle: any,
+	read whole: { [string]: boolean }?,
 }
+type UseChatWarmProps = { read id: string, read agent: string?, read start: any, read to: string? }
 type UseChatWorkingProps = {
 	read working: boolean?,
 	read waiting: boolean?,
@@ -8952,7 +8962,9 @@ type UseProps = {
 	["chat-message"]: UseChatMessageProps,
 	["chat-prompt"]: UseChatPromptProps,
 	["chat-question"]: UseChatQuestionProps,
+	["chat-status"]: UseChatStatusProps,
 	["chat-waiting"]: UseChatWaitingProps,
+	["chat-warm"]: UseChatWarmProps,
 	["chat-working"]: UseChatWorkingProps,
 	["checkbox"]: UseCheckboxProps,
 	["checks"]: UseChecksProps,

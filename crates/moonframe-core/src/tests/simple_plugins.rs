@@ -3,7 +3,7 @@
 //! panel's tabs are in `simple_tabs`.
 use {
     super::*,
-    crate::{AppLayer, Request, Roots, SHELL, WindowState},
+    crate::{AppLayer, Request, Room, Roots, SHELL, WindowState},
 };
 
 /// Simple with a plugin of one mod for each of `regions`.
@@ -93,16 +93,28 @@ fn a_plugin_shows_in_the_place_it_names() {
 #[test]
 fn a_launcher_shows_none_and_its_button_makes_room() {
     let (_dir, mut ws) = simple(&["right", "status"]);
-    sized(&mut ws, 680, 136);
+    sized(&mut ws, 680, 184);
     assert_eq!(shown(&ws), Vec::<String>::new());
     panel(&mut ws, true, 960);
     let asked = ws.take_requests();
     assert!(
-        matches!(asked[..], [(_, Request::Grow(960.0, 480.0))]),
+        matches!(asked[..], [(
+            _,
+            Request::Grow(Room::AtLeast {
+                width: 960.0,
+                height: 480.0
+            })
+        )]),
         "{asked:?}"
     );
     sized(&mut ws, 960, 480);
     assert_eq!(shown(&ws), ["status", "status-right", "right"]);
+    // Closing Earlier Chats leaves the panel its room.
+    ws.send(SHELL, SHELL, "history".into());
+    ws.send(SHELL, SHELL, "history".into());
+    let asked = ws.take_requests();
+    let back = |(_, request): &(_, Request)| matches!(request, Request::Grow(Room::Back));
+    assert!(!asked.iter().any(back), "{asked:?}");
 }
 
 #[test]
@@ -132,7 +144,15 @@ fn a_chat_s_window_asks_for_room_beside_the_panel() {
         .map(|(_, request)| request)
         .collect();
     // The room a window gets alone, and what the plugins take.
-    let whole = |request: &Request| matches!(request, Request::Grow(1500.0, 788.0));
+    let whole = |request: &Request| {
+        matches!(
+            request,
+            Request::Grow(Room::AtLeast {
+                width: 1500.0,
+                height: 788.0
+            })
+        )
+    };
     assert!(asked.iter().any(whole), "{asked:?}");
     sized(&mut ws, 1500, 788);
     assert_eq!(shown(&ws), ["status", "status-right", "right"]);

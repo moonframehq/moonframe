@@ -468,7 +468,7 @@ fn flush(
         .iter()
         .rev()
         .find(|tool| tool::running(tool.status))
-        .and_then(|tool| text::first_line(&tool.title, 300));
+        .and_then(|tool| text::first_line(&text::called(&tool.title), 300));
     let files = totals(&items);
     let mut diagrams: Vec<DiagramRef> = Vec::new();
     for tool in &tools {
@@ -559,4 +559,18 @@ pub(crate) fn last_line(rows: &[Row]) -> Option<String> {
         Row::User { text, .. } => text::first_line(text, 200),
         _ => None,
     })
+}
+
+/// The opening of the agent's last answer, as plain text for a list of
+/// chats; `None` before it has answered, or when that answer is only code.
+pub(crate) fn reply(transcript: &Transcript) -> Option<String> {
+    let text = transcript
+        .entries
+        .iter()
+        .rev()
+        .find_map(|entry| match &entry.kind {
+            EntryKind::Agent { text } if !text.trim().is_empty() => Some(text),
+            _ => None,
+        })?;
+    text::plain(text, 300)
 }

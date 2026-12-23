@@ -66,7 +66,7 @@ return component {
 	},
 	styles = {
 		[".place-card"] = { background = "card", border = "all", border_color = "border", radius = 12, shadow = "0 4px 16px #0000001f", clip = true },
-		[".place-photo"] = { background = "secondary" },
+		[".place-photo"] = { background = "secondary", radius = { 11, 11, 0, 0 } },
 		[".place-tool"] = { background = "#00000080", color = "#ffffff", radius = 999, padding = { 3, 8 } },
 		[".place-tool:hover"] = { background = "#000000b0" },
 		[".place-body"] = { padding = { 12, 14, 14, 14 }, gap = 10 },
@@ -165,11 +165,13 @@ return component {
 
 		return ui.column {
 			class = "place-card",
-			width = width,
+			-- Not `width`, which would keep it from giving up height.
+			max_width = width,
 			gap = "none",
 			picture,
 			ui.column {
 				class = "place-body",
+				scroll = true,
 				ui.row {
 					align = "start",
 					gap = "small",

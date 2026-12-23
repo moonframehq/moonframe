@@ -67,6 +67,7 @@ fn a_started_program_gets_them_after_the_agent() {
                 log: None,
                 mcp_servers: &[],
             },
+            |_| {},
             || false,
         );
         assert!(started.is_err());

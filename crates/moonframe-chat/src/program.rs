@@ -58,6 +58,19 @@ pub(crate) fn bundled(home: Option<&Path>) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Where an app bundle ships the program, beside its own executable
+/// (`Contents/MacOS` on macOS, `bin` on Linux): a released app carries the
+/// one it was built against, so it chats on a machine without Sheprd.
+pub(crate) fn shipped(executable: Option<&Path>) -> Vec<PathBuf> {
+    let Some(folder) = executable.and_then(Path::parent) else {
+        return Vec::new();
+    };
+    PROGRAMS
+        .iter()
+        .map(|program| folder.join(format!("{program}{}", std::env::consts::EXE_SUFFIX)))
+        .collect()
+}
+
 /// Where the program was found, and a `program` setting that named no file
 /// and so was passed over for the search.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -66,24 +79,33 @@ pub(crate) struct Found {
     pub(crate) missing: Option<PathBuf>,
 }
 
-/// Where the program is: the setting when it names a file, else the search
-/// path, then inside an installed app (`bundled`).
-pub(crate) fn find(setting: Option<&Path>, path: &OsStr, bundled: &[PathBuf]) -> Found {
+/// Where the program is: the setting when it names a file, else the one
+/// this app ships (`shipped`), the search path, then inside an installed
+/// app (`bundled`).
+pub(crate) fn find(
+    setting: Option<&Path>,
+    shipped: &[PathBuf],
+    path: &OsStr,
+    bundled: &[PathBuf],
+) -> Found {
     if let Some(setting) = setting.filter(|setting| setting.is_file()) {
         return Found {
             program: Some(setting.to_path_buf()),
             missing: None,
         };
     }
-    let on_path = PROGRAMS
-        .iter()
-        .find_map(|program| moonframe_providers::program::find(program, path));
-    let program = on_path.or_else(|| {
-        bundled
+    let first = |candidates: &[PathBuf]| {
+        candidates
             .iter()
             .find(|candidate| candidate.is_file())
             .cloned()
-    });
+    };
+    let on_path = || {
+        PROGRAMS
+            .iter()
+            .find_map(|program| moonframe_providers::program::find(program, path))
+    };
+    let program = first(shipped).or_else(on_path).or_else(|| first(bundled));
     Found {
         program,
         missing: setting.map(Path::to_path_buf),
@@ -256,9 +278,11 @@ pub(crate) struct Spawn<'a> {
 
 /// Starts the chat program with no view, in a process group of its own so
 /// it outlives the app (the next launch attaches again) and ends whole.
-/// Answers its process id and the endpoint it listens on.
+/// Tells `runs` its process id at once, and answers that and the endpoint it
+/// listens on.
 pub(crate) fn spawn(
     spawn: &Spawn<'_>,
+    runs: impl FnOnce(u32),
     cancelled: impl Fn() -> bool,
 ) -> Result<(u32, EndpointId), String> {
     let folders = endpoint::folders();
@@ -323,12 +347,13 @@ pub(crate) fn spawn(
     let mut child = spawn_retrying_busy(&mut command, Instant::now() + LISTEN_TIMEOUT)
         .map_err(|error| format!("cannot start {}: {error}", spawn.program.display()))?;
     let pid = child.id();
+    runs(pid);
     let started = Instant::now();
     loop {
         if cancelled() {
             end(pid);
             let _ = child.wait();
-            return Err("the recording ended".into());
+            return Err("it was closed as it started".into());
         }
         if let Some(endpoint) = endpoint::listening(pid, &folders) {
             // Reap it whenever it ends; it is not waited on otherwise.
@@ -351,6 +376,31 @@ pub(crate) fn spawn(
             );
         }
         thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// A process, told apart from a later one of the same number by when it began.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Process {
+    pub(crate) pid: u32,
+    pub(crate) born: String,
+}
+
+impl Process {
+    /// The process `pid`, if it runs and `ps` says when it began.
+    pub(crate) fn of(pid: u32) -> Option<Self> {
+        let output = Command::new("ps")
+            .args(["-o", "lstart=", "-p", &pid.to_string()])
+            // Read the same wherever the Mac is by the next launch.
+            .env("LC_ALL", "C")
+            .env("TZ", "UTC")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .filter(|output| output.status.success())?;
+        let born = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        (!born.is_empty()).then_some(Self { pid, born })
     }
 }
 

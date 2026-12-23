@@ -1,0 +1,125 @@
+//! What a `start` asks for, and the chat it gets: one started ahead (see
+//! `warm`) that fits, else a new one.
+
+use {
+    crate::{Chat, Chats, State, commands, expand, keep, lock, now_ms, offers, place, recording},
+    moonframe_providers::Handle,
+    serde_json::Value,
+    std::{
+        path::{Path, PathBuf},
+        sync::Arc,
+    },
+};
+
+/// What `{ start = .. }` and `{ warm = .. }` ask for.
+pub(crate) struct Ask {
+    pub(crate) agent: String,
+    /// The folder, as the message names it.
+    pub(crate) cwd: Option<String>,
+    /// The settings picked, encoded.
+    pub(crate) settings: Option<String>,
+    context: Option<String>,
+    load: Option<String>,
+}
+
+impl Chats {
+    /// Reads `message`, whose `action` names the agent.
+    pub(crate) fn ask(&self, message: &Value, action: &str) -> Result<Ask, String> {
+        let text = |key: &str| message.get(key).and_then(Value::as_str);
+        let agent = text(action)
+            .filter(|agent| !agent.is_empty())
+            .unwrap_or(&self.default_agent)
+            .to_owned();
+        if agent == recording::AGENT && self.fixture.is_none() {
+            return Err(self
+                .fixture_error
+                .clone()
+                .unwrap_or_else(|| "Mockup needs a configured chat fixture".into()));
+        }
+        if !agent
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            return Err(format!("`{agent}` is not an agent's name"));
+        }
+        Ok(Ask {
+            cwd: text("cwd").map(str::to_owned),
+            settings: offers::settings(message, &agent, &lock(&self.state).offers)?,
+            context: commands::context_of(message)?,
+            load: text("load").map(str::to_owned),
+            agent,
+        })
+    }
+
+    /// A chat as `ask` wants it, in its folder, which is made if need be.
+    pub(crate) fn new_chat(&mut self, owner: &str, ask: &Ask) -> Result<Chat, String> {
+        let cwd = match ask.cwd.as_deref() {
+            Some(cwd) if cwd.starts_with(place::USER) => {
+                place::own(cwd, moonframe_providers::editable())?
+            },
+            Some(cwd) => {
+                let home = std::env::var_os("HOME").map(PathBuf::from);
+                expand(cwd, home.as_deref())
+            },
+            None => self.cwd.clone(),
+        };
+        if !cwd.is_absolute() || !cwd.is_dir() {
+            return Err(format!("{} is not a folder", cwd.display()));
+        }
+        self.serial += 1;
+        let id = format!("{}-{}", now_ms(), self.serial);
+        Ok(Chat {
+            session: ask.load.clone(),
+            settings: ask.settings.clone(),
+            ..Chat::starting(
+                id,
+                owner.to_owned(),
+                ask.agent.clone(),
+                cwd.display().to_string(),
+            )
+        })
+    }
+
+    pub(crate) fn start_chat(
+        &mut self,
+        host: &Handle,
+        owner: &str,
+        message: &Value,
+    ) -> Result<(String, String), String> {
+        let ask = self.ask(message, "start")?;
+        let shared = Arc::clone(&self.state);
+        if ask.load.is_none() {
+            // Taken and listed under one lock: its threads end a chat that
+            // is in neither place.
+            let mut state = lock(&shared);
+            if let Some(chat) = state.take_warm(owner, &ask) {
+                return Ok(self.list(&mut state, chat, &ask));
+            }
+        }
+        let chat = self.new_chat(owner, &ask)?;
+        let (id, cwd) = self.list(&mut lock(&shared), chat, &ask);
+        self.launch(host, &id, &ask.agent, Path::new(&cwd), ask.load);
+        Ok((id, cwd))
+    }
+
+    /// Puts `chat` first among the chats, with the context `ask` gives it, and
+    /// answers its id and folder.
+    fn list(&mut self, state: &mut State, mut chat: Chat, ask: &Ask) -> (String, String) {
+        let (id, cwd) = (chat.id.clone(), chat.cwd.clone());
+        let asked = ask.cwd.as_deref().unwrap_or("");
+        let context = ask.context.clone();
+        chat.context = context.map(|context| place::named(context, asked, Path::new(&cwd)));
+        state.chats.insert(0, chat);
+        keep::trim(state, ask.agent == recording::AGENT, self.keep);
+        if self
+            .output_cache
+            .as_ref()
+            .is_some_and(|cached| state.chat(cached.chat_id()).is_none())
+        {
+            self.output_cache = None;
+        }
+        state.shown.show(&id);
+        state.unsaved |= ask.agent != recording::AGENT;
+        (id, cwd)
+    }
+}

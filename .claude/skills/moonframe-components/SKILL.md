@@ -86,7 +86,7 @@ for the API, limits, caller identity and build policies.
 | `ui.html { id = "brief", html = state.html, link = { type = "open" } }` | an HTML document laid out by litehtml off the UI thread and drawn by the host in GPUI on every platform: tables, flex and grid, borders, gradients, `@media` and `prefers-color-scheme` (following the theme, or `dark`), in the theme's font unless the document sets one; it scrolls, a drag selects, ⌘C copies and ⌘A selects all. No JavaScript, no network (only `data:` pictures show; a remote one draws its alt text), no outside stylesheets; a document over 2 MiB, 16,384 elements or 256 levels deep shows as plain text. An `http` or `https` link opens in the system browser; any other link (`note:Inbox`, `mailto:`, an app's own scheme; never `javascript:`, `file:`, `data:`, `blob:` or `about:`) is the `link` message, with `url` added, so the app opens it; a relative link does nothing. For a designed report or a briefing a mod writes; `ui.document` is the sealed native web view, `ui.markdown` the themed text. Built with the `html` feature (the starter has it; `app.capabilities.html` says so; elsewhere it marks its spot) | `html` (the document or a fragment), `font` (a family), `size` (pixels, else 14), `dark`, `link`, `id`, `class`, `style` |
 | `ui.tracks { id = "timeline", document = edit, playhead = t }` | a multitrack timeline of an edit document (moonframe-edit; the format is in plans/cutaway.md): a ruler with markers, track headers with mute or hide and lock, clips with their names and waveforms (from `peaks`), and the playhead, drawn in Rust in the theme's colors. A click on the ruler or an empty row scrubs; a click selects (shift adds), a drag moves a clip and those linked to it (or to another track of its kind), its ends trim it (⌥ ripples), snapping to edges, the playhead and markers; the blade splits; S splits at the playhead, ⌫ deletes (⇧ ripples), M marks, ←/→ step a frame (⇧ a second), Space asks to play, = and − zoom, ⌘0 fits; scroll pans, ⌘-scroll or a pinch zooms. It never changes the document: it tells the mod `{ edit = { ops, label } }` with the operations a gesture means (`insert`, `remove`, `move`, `trim`, `split`, `cut_range`, `set`, `set_track`, `mark`, …, the same an agent sends), and `selected`, `seek`, `play`, `open`, `tool`, `zoom`. Built with the `tracks` feature (the starter has it; `app.capabilities.tracks` says so) | `document` (`fps`, `media`, `tracks` each `id`, `kind` `video` `audio` `title` `caption`, `name`, `muted`, `hidden`, `locked`, `clips` each `id`, `start`, `duration`, `media`, `in`, `text`, `name`, `link`; `markers` each `id`, `at`, `label`, `tone`; or the document as JSON text, whole or in parts), `playhead`, `selected` (clip ids, or their list as JSON text), `peaks` (`{ [media] = { rate, values } }`), `tool` (`select`, `blade`), `snap`, `follow`, `camera` (`fit` or `zoom` pixels per second, acted on with each new `seq`), `scroll_needs_focus`, `id`, `class`, `style` |
 | `ui.view { name = "chart", id = "sales", props = {...} }` | a view the app writes in Rust and registers by `name` (apps on the Moonframe library; the starter registers none): what Luau can't draw, such as an editor or a canvas. Kept by mod and `id`, it gets `props` again when they change, and sends this mod's `update` messages of its own | `name`, `id`, `props`, `class`, `style` |
-| `ui.luau { id = "pick", source = text, approved = state.approved, run = { kind = "ran" }, send = { kind = "picked" } }` | a Luau component given as text (a note's block, an agent's answer): a mod's main chunk, `mod { init, update, view }`, run on a worker thread under tighter budgets than a mod (200,000 instruction checks a call, 2 MiB, 400 elements, 32 KiB of source) and drawn here. It sees no `app`, its controls reach only its own `update`, it runs no app command, and it may not draw a terminal, browser, document, video, image, map, list, view, mount, region or another `ui.luau`; its one way out is `send "parent" (data)` from `update`, one per click, which reaches this mod as `send` with `data` added (up to 8 KB). Until `trusted = true` or `approved` lists its hash it shows as code with a Run button, which runs it for this mod until the app quits and sends `run` with `hash` (SHA-256 of the source) added, for the mod to keep in `approved`. A new source starts it over | `id`, `source`, `trusted`, `approved`, `run`, `send`, `class`, `style` |
+| `ui.luau { id = "pick", source = text, approved = state.approved, run = { kind = "ran" }, send = { kind = "picked" } }` | a Luau component given as text (a note's block, an agent's answer): a mod's main chunk, `mod { init, update, view }`, run on a worker thread under tighter budgets than a mod (200,000 instruction checks a call, 2 MiB, 400 elements, 32 KiB of source) and drawn here. It sees no `app`, its controls reach only its own `update`, it runs no app command, and it may not draw a terminal, browser, document, video, image, map, list, view, mount, region, overlay, popover or another `ui.luau` (it is clipped to its box), nor anything that sends without the person using one of its controls (a stack's `measure`, `outside`, `keys`, `wheel`, `hover`, `drop`, `carry`, `accept`, trackpad gestures or `at_end`/`scroll_end`/`reach_end`; a split's `resize` or `reach_end`; an input's `focus`, `blur`, `select` or `scrolled`; markdown's `outline`, `section`, `found` or `scrolled`); its one way out is `send "parent" (data)` from `init` or `update`, one per call, which reaches this mod as `send` with `data` added (up to 8 KB), and `person = true` when a control the person used caused it (act on nothing else as the person's); the mod answers it with a send to `luau:<id>`, which reaches its `update`. Until `trusted = true` or `approved` lists its hash it shows as code with a Run button, which runs it for this mod until the app quits and sends `run` with `hash` (SHA-256 of the source) added, for the mod to keep in `approved`. A new source starts it over | `id`, `source`, `trusted`, `approved`, `run`, `send`, `class`, `style` |
 
 ### Controls
 
@@ -453,7 +453,9 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`chat-message`](#chat-message) | Data | Each turn of a conversation with an agent or a person, stacked in a scrolling column over a `composer`. For a comment on a pull request use `comment-card`; for a notification use `toast`. |
 | [`chat-prompt`](#chat-prompt) | Data | A user's row in an agent conversation of your own; `agent-chat` draws it already. For messages between people use `message-row`. |
 | [`chat-question`](#chat-question) | Data | A permission in `app.chat`'s view that carries a `question`; `agent-chat` draws it already. For a yes/no permission use the permission's options as buttons; for a form of your own use `form-grid`. |
+| [`chat-status`](#chat-status) | Data | Under a conversation of your own drawn from `app.chat`; `agent-chat` draws it already. |
 | [`chat-waiting`](#chat-waiting) | Data | Between an agent conversation from `app.chat`'s view and its composer; `agent-chat` draws it already. For one run's question use `agent-run`; for a plain confirmation use `confirm`. |
+| [`chat-warm`](#chat-warm) | Data | `agent-chat` draws it with `warm = true`; use it beside a composer of your own that starts chats on the `chat` provider. |
 | [`chat-working`](#chat-working) | Data | Under an agent conversation drawn from `app.chat`'s view; `agent-chat` draws it already. For one run's status use `agent-run`; for a plain spinner use `loading`. |
 | [`code-view`](#code-view) | Data | Show code or a log read-only: a file at a line, a snippet in a comment, a test's output. For changes use `diff-view`; for a live shell use `terminal`. |
 | [`comment-card`](#comment-card) | Data | Comments in a pull request conversation, review threads, notes left by agents or people. Stack them in a column. For a numbered review note with a remove button use `note-card`; for events in order use `timeline`. |
@@ -1897,8 +1899,9 @@ A whole mod using it, with state: `app/components/demos/transport-bar.luau`.
 | `title` | the empty chat's heading (default "Ask the agent") |
 | `to` | where its commands go (default "provider:chat"; "parent" sends them to the mod, as a demo does) |
 | `view` | stands in for the `app.chat` chat { id, status, error?, session?, view }, for a preview or demo |
+| `warm` | starts the agent while the chat is still empty, so the first prompt does not wait for it; one not used within ten minutes is ended, and started again as the user types |
 
-**Styles:** `.agent-chat` `.agent-chat-bottom` `.agent-chat-composer` `.agent-chat-ended` `.agent-chat-error` `.agent-chat-field` `.agent-chat-file` `.agent-chat-handoff` `.agent-chat-handoff-line` `.agent-chat-notice` `.agent-chat-notice:error` `.agent-chat-notice:warning` `.agent-chat-notice-details` `.agent-chat-transcript` `.agent-chat-turn` `.agent-chat-turn:cancelled` `.agent-chat-turn:failed` `.agent-chat-working`
+**Styles:** `.agent-chat` `.agent-chat-bottom` `.agent-chat-composer` `.agent-chat-error` `.agent-chat-field` `.agent-chat-file` `.agent-chat-handoff` `.agent-chat-handoff-line` `.agent-chat-notice` `.agent-chat-notice:error` `.agent-chat-notice:warning` `.agent-chat-notice-details` `.agent-chat-transcript` `.agent-chat-turn` `.agent-chat-turn:cancelled` `.agent-chat-turn:failed`
 
 ```lua
 local agent_chat = use "agent-chat"
@@ -2225,6 +2228,26 @@ local chat_question = use "chat-question"
 chat_question { id = "example", permission = { id = 1, question = { header = "Tab detail", multiple = false, options = { { description = "Shortest; best for many tabs", label = "Title only" }, { description = "Shows which agent runs there", label = "Title and agent" } }, text = "How much should each tab show?" }, title = "How should tabs show?" } }
 ```
 
+#### `chat-status`
+
+**Chat Status.** How an agent chat stands, in a line: starting, reconnecting, what the agent is doing (`chat-working`), or why it stopped with a Resume button; nothing while it is idle.
+
+**When:** Under a conversation of your own drawn from `app.chat`; `agent-chat` draws it already.
+
+| Prop | Meaning |
+| --- | --- |
+| `chat` | the `app.chat` chat |
+| `open` | sub-agents and shells are listed rather than counted |
+| `toggle` | message sent when their count is clicked; Resume sends `"resume"` |
+
+**Styles:** `.agent-chat-ended` `.agent-chat-working`
+
+```lua
+local chat_status = use "chat-status"
+
+chat_status { chat = { error = "The chat program ended", session = "s1", status = "ended" } }
+```
+
 #### `chat-waiting`
 
 **Chat Waiting.** What waits on the user above an agent's composer: its plan, permission questions with the agent's options, questions with choices, guests' prompts to allow, and queued prompts to take back, steer into the turn or send now.
@@ -2237,13 +2260,33 @@ chat_question { id = "example", permission = { id = 1, question = { header = "Ta
 | `plan_open` | the plan is listed item by item rather than folded |
 | `plan_toggle` | message sent when the plan's line is clicked |
 | `view` | the chat's view: its `plan`, `permissions`, `queue`, `status` and `can_steer` |
+| `whole` | which long requests show whole, by `request-<permission id>`: the others show their beginning and end, with no button that allows them, and a click sends `{ fold = "request-<permission id>" }` |
 
-**Styles:** `.chat-waiting` `.chat-waiting-answer` `.chat-waiting-answer:hover` `.chat-waiting-guest` `.chat-waiting-mark` `.chat-waiting-permission` `.chat-waiting-permission-icon` `.chat-waiting-permission-tool` `.chat-waiting-plan` `.chat-waiting-plan-done` `.chat-waiting-plan-running` `.chat-waiting-queued` `.chat-waiting-queued:held`
+**Styles:** `.chat-waiting` `.chat-waiting-answer` `.chat-waiting-answer:hover` `.chat-waiting-guest` `.chat-waiting-mark` `.chat-waiting-more` `.chat-waiting-more:hover` `.chat-waiting-permission` `.chat-waiting-permission-icon` `.chat-waiting-permission-tool` `.chat-waiting-plan` `.chat-waiting-plan-done` `.chat-waiting-plan-running` `.chat-waiting-queued` `.chat-waiting-queued:held`
 
 ```lua
 local chat_waiting = use "chat-waiting"
 
 chat_waiting { chat = "example", plan_open = false, view = { can_steer = true, permissions = { { id = 7, options = { { allows = true, id = "yes", kind = "allow_once", name = "Allow" }, { allows = false, id = "no", kind = "reject_once", name = "Reject" } }, title = "Run a command?", tool = "rm -rf build" } }, plan = { current = "Write the tests", done = 1, items = {  }, total = 3 }, queue = { { held = false, id = "q1", steered = false, text = "Also update the README" }, { held = false, id = "q2", steered = true, text = "Use tabs, not spaces" } }, status = "working" } }
+```
+
+#### `chat-warm`
+
+**Chat Warm.** Starts a coding agent ahead of a chat's first prompt, as it is first drawn, so that prompt does not wait for it; draws nothing.
+
+**When:** `agent-chat` draws it with `warm = true`; use it beside a composer of your own that starts chats on the `chat` provider.
+
+| Prop | Meaning |
+| --- | --- |
+| `agent` | the agent (default the provider's) |
+| `id` | names what is started: with another agent or setting, another id |
+| `start` | what the `start` will ask for: `cwd`, `mode`, `settings`, `auto_accept`; only one that asks for the same takes it |
+| `to` | where it is sent (default "provider:chat") |
+
+```lua
+local chat_warm = use "chat-warm"
+
+chat_warm { agent = "claude", id = "example", to = "parent" }
 ```
 
 #### `chat-working`
