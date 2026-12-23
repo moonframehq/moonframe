@@ -15,11 +15,11 @@ type Props = {
 	-- The plugins' mods, and what each calls its tab, by mod.
 	plugins: { string },
 	titles: { [string]: string }?,
-	-- The chat shown, once started, whether its agent can be asked, whether
-	-- it is at work, and the newest entry of the chat.
+	-- The chat shown, once started, whether its agent can be asked, the
+	-- prompts it is at or has waiting, and the newest entry of the chat.
 	chat: string?,
 	live: boolean?,
-	working: boolean?,
+	prompts: { string }?,
 	newest: string?,
 	-- The chat's window, and the tabs it lists.
 	mod: string?,
@@ -35,9 +35,11 @@ type Kept = {
 	closed: { [string]: boolean },
 	-- What the chat was as `+` was clicked, until its answer.
 	asked: { newest: string?, count: number }?,
+	-- Why the agent could not be asked.
+	error: string?,
 }
 
-type State = { chats: { [string]: Kept }, menu: boolean, error: string? }
+type State = { chats: { [string]: Kept }, menu: boolean }
 
 local NEW = ""
 local BUILDING = "building"
@@ -45,6 +47,9 @@ local BUILDING = "building"
 local ROOM = 3
 -- Tabs an agent may list.
 local MOST = 8
+
+-- How a reply names the chat it is about, as another may show by then.
+local REPLY = "side-panel:"
 
 local ASK = "Show me this in a tab."
 -- For the agent alone, as an earlier chat was started without it.
@@ -112,7 +117,7 @@ local function building(props: Props, keep: Kept, count: number): boolean
 	if not asked or count > asked.count then
 		return false
 	end
-	return props.live == true and (props.working == true or props.newest == asked.newest)
+	return props.live == true and (props.newest == asked.newest or table.find(props.prompts or {}, ASK) ~= nil)
 end
 
 type Shown = { open: { Tab }, closed: { Tab }, front: string? }
@@ -167,7 +172,7 @@ return component {
 		["titles"] = "what those call their tabs, by mod",
 		["chat"] = "the chat shown, once started",
 		["live"] = "its agent can be asked for a tab",
-		["working"] = "its agent is at work",
+		["prompts"] = "the prompts its agent is at or has waiting",
 		["newest"] = "the chat's newest entry",
 		["mod"] = "the chat's window, once written",
 		["listed"] = "the tabs it lists: { id, title }",
@@ -205,12 +210,13 @@ return component {
 		elseif msg.ask and props.chat then
 			keep.asked = msg.ask
 			keep.front = BUILDING
-			state.error = nil
-			return state, { { to = "provider:chat", msg = { prompt = ASK, context = HOW, chat = props.chat, id = "side-panel" } } }
-		elseif msg.reply == "side-panel" then
+			keep.error = nil
+			return state, { { to = "provider:chat", msg = { prompt = ASK, context = HOW, chat = props.chat, id = REPLY .. props.chat } } }
+		elseif type(msg.reply) == "string" and string.sub(msg.reply, 1, #REPLY) == REPLY then
 			if not msg.ok then
-				keep.asked = nil
-				state.error = msg.error or "The agent could not be asked."
+				local of = kept(state, string.sub(msg.reply, #REPLY + 1))
+				of.asked = nil
+				of.error = msg.error or "The agent could not be asked."
 			end
 		else
 			return nil, nil
@@ -302,7 +308,7 @@ return component {
 				},
 				icon_button { icon = "panel-right", size = "small", tooltip = "Hide the panel", msg = "hide" },
 			},
-			state.error and ui.text { state.error, size = "small", tone = "danger", wrap = true, style = { padding = { 0, 14, 8, 14 } } },
+			keep.error and ui.text { keep.error, size = "small", tone = "danger", wrap = true, style = { padding = { 0, 14, 8, 14 } } },
 			body,
 		}
 	end,

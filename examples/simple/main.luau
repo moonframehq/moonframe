@@ -105,6 +105,22 @@ local function record(app: any, id: string): any
 	return nil
 end
 
+-- The prompts a chat's agent is at or has waiting.
+local function prompts(view: any): { string }
+	local out: { string } = {}
+	for _, queued in (view and view.queued) or {} do
+		table.insert(out, queued.text)
+	end
+	local rows = (view and view.status == "working" and view.rows) or {}
+	for index = #rows, 1, -1 do
+		if rows[index].type == "user" then
+			table.insert(out, rows[index].text)
+			break
+		end
+	end
+	return out
+end
+
 -- A chat's name: its session's, else how it began.
 local function title_of(app: any, chat: Chat): string
 	local live = record(app, chat.chat)
@@ -657,7 +673,7 @@ return mod<<State>> {
 					titles = plugin_titles,
 					chat = chat and chat.chat,
 					live = live ~= nil and live.status == "live",
-					working = live ~= nil and live.view ~= nil and live.view.status == "working",
+					prompts = prompts(live and live.view),
 					newest = live and live.view and live.view.newest,
 					mod = if written and chat then `window-{chat.window}` else nil,
 					listed = place.tabs,

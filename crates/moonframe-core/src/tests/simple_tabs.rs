@@ -23,9 +23,29 @@ fn window(tabs: &str, more: &str) -> String {
 const BUDGET: &str = "{ id = 'budget', title = 'Budget' }";
 const PACKING: &str = "{ id = 'packing', title = 'Packing' }";
 
+/// What `+` asks for.
+const ASK: &str = "Show me this in a tab.";
+
 /// The chat `a`, whose agent is `doing`, up to its entry `newest`.
 fn chat(ws: &mut Workspace, doing: &str, newest: &str) {
-    let view = Data::map([("status", doing.into()), ("newest", newest.into())]);
+    chat_on(ws, doing, newest, ASK, &[]);
+}
+
+/// The same, on the prompt `last` and with others `waiting`.
+fn chat_on(ws: &mut Workspace, doing: &str, newest: &str, last: &str, waiting: &[&str]) {
+    let text = |text: &str| Data::map([("type", "user".into()), ("text", text.into())]);
+    let view = Data::map([
+        ("status", doing.into()),
+        ("newest", newest.into()),
+        (
+            "rows",
+            Data::List(vec![text(last), Data::map([("type", "answer".into())])]),
+        ),
+        (
+            "queued",
+            Data::List(waiting.iter().map(|waits| text(waits)).collect()),
+        ),
+    ]);
     let chat = Data::map([
         ("id", "a".into()),
         ("owner", SHELL.into()),
@@ -209,6 +229,47 @@ fn an_agent_that_opens_no_tab_leaves_none() {
     chat(&mut ws, "working", "e2");
     chat(&mut ws, "idle", "e3");
     assert_eq!(words(&ws)[0], "No tabs yet");
+    // Nor does it wait for one again as the agent does something else.
+    chat_on(&mut ws, "working", "e4", "And the weather?", &[]);
+    assert_eq!(words(&ws)[0], "No tabs yet");
+}
+
+#[test]
+fn a_tab_asked_for_while_the_agent_works_waits_its_turn() {
+    let (_dir, mut ws) = on_chat(&[], None);
+    sized(&mut ws, 1000, 480);
+    ws.send(SHELL, SHELL, Data::map([("panel", true.into())]));
+    let ask = Data::map([("newest", "e1".into()), ("count", Data::Integer(0))]);
+    ws.send(PANEL, PANEL, Data::map([("ask", ask)]));
+    chat_on(&mut ws, "working", "e2", "And the weather?", &[ASK]);
+    assert_eq!(words(&ws)[0], "New tab");
+}
+
+#[test]
+fn a_reply_is_about_the_chat_that_asked() {
+    let (_dir, mut ws) = on_chat(&[], None);
+    sized(&mut ws, 1000, 480);
+    ws.send(SHELL, SHELL, Data::map([("panel", true.into())]));
+    ws.take_outbox();
+    let ask = Data::map([("newest", "e1".into()), ("count", Data::Integer(0))]);
+    ws.send(PANEL, PANEL, Data::map([("ask", ask)]));
+    let sent = ws.take_outbox();
+    let id = (sent.iter())
+        .find_map(|(_, _, msg)| msg.get("prompt").and(msg.get("id")))
+        .unwrap();
+    // Another chat shows by the time the agent turns out to be gone.
+    let other = Data::map([("chat", "b".into()), ("window", Data::Integer(8))]);
+    ws.send(SHELL, SHELL, Data::map([("open", other)]));
+    let failed = Data::map([
+        ("reply", id.clone()),
+        ("ok", false.into()),
+        ("error", "It ended.".into()),
+    ]);
+    ws.send(PANEL, PANEL, failed);
+    assert!(!words(&ws).contains(&"It ended.".to_owned()));
+    let first = Data::map([("chat", "a".into()), ("window", Data::Integer(7))]);
+    ws.send(SHELL, SHELL, Data::map([("open", first)]));
+    assert_eq!(words(&ws)[..2], ["It ended.", "No tabs yet"]);
 }
 
 #[test]
