@@ -73,13 +73,19 @@ fn only_starters_drive_chats() {
     assert_eq!(answer["ok"], false);
     assert_eq!(answer["reply"], "a");
     assert!(answer["error"].as_str().unwrap().contains("starters"));
+    // Nor may it show a chat: the chats shown are shared whole.
+    chats.receive(&host, "other", message(r#"{ "focus": "7", "id": "f" }"#));
+    assert_eq!(replies(&seen)[1]["ok"], false);
+    assert_eq!(lock(&chats.state).shown.rank("7"), None);
+    chats.receive(&host, "chat", message(r#"{ "focus": "7" }"#));
+    assert!(lock(&chats.state).shown.rank("7").is_some());
     // A starter gets a chat, which fails without the program.
     chats.receive(
         &host,
         "chat/composer#main",
         message(r#"{ "start": "claude" }"#),
     );
-    let answer = &replies(&seen)[1];
+    let answer = &replies(&seen)[2];
     assert_eq!(answer["ok"], true, "{answer}");
     let shared = published(&seen);
     assert_eq!(shared["available"], false);
@@ -198,7 +204,7 @@ fn chats_shown_in_two_windows_both_keep_what_their_menus_offer() {
     };
     for id in &ids[..2] {
         let focus = json!({ "focus": id }).to_string();
-        chats.receive(&host, "a view", message(&focus));
+        chats.receive(&host, "chat/agent-chat#main", message(&focus));
     }
     let offered = |id: &str| {
         let shared = published(&seen);
