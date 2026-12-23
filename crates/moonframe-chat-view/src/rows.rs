@@ -3,7 +3,11 @@
 //! and a prompt loses its context frame and its file lines.
 
 use {
-    crate::{Limits, text, tool, unframe},
+    crate::{
+        Limits,
+        auto::{Sender, told},
+        suggest, text, tool, unframe,
+    },
     herdr_chat_protocol::{
         ATTACHED, Agent, Author, Entry, EntryKind, Guest, HandedOver, NoticeLevel, Tool,
         Transcript, TurnEnd,
@@ -30,6 +34,9 @@ pub enum Row {
         /// than typing it: `Bob via tma`.
         #[serde(skip_serializing_if = "Option::is_none")]
         guest: Option<String>,
+        /// Auto sent it, not the user.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        auto: bool,
     },
     /// The agent's answer, Markdown.
     Answer {
@@ -237,7 +244,11 @@ pub(crate) fn rows(transcript: &Transcript, working: bool, limits: &Limits) -> V
             EntryKind::Tool(_) | EntryKind::Thought { .. } => run.push(entry),
             other => {
                 flush(&mut rows, &mut run, &steps, false, limits);
-                rows.push(row(key, other, streaming, limits));
+                let row = row(key, other, streaming, limits);
+                // An answer may hold nothing but suggestions.
+                if !matches!(&row, Row::Answer { text, .. } if text.is_empty()) {
+                    rows.push(row);
+                }
             },
         }
     }
@@ -258,7 +269,7 @@ fn row(key: String, kind: &EntryKind, streaming: bool, limits: &Limits) -> Row {
         EntryKind::Handoff(handed) => handoff(key, handed),
         EntryKind::Agent { text } => Row::Answer {
             key,
-            text: text::tail(text, limits.answer),
+            text: text::tail(&suggest::without(text, streaming), limits.answer),
             streaming,
         },
         EntryKind::Image { author, .. } => Row::Image {
@@ -391,6 +402,7 @@ fn user(key: String, text: &str, files: usize, guest: Option<&Guest>, limits: &L
         files: names,
         context: context.is_some(),
         guest: guest.map(guest_name),
+        auto: told(text).0 == Some(Sender::Auto),
     }
 }
 

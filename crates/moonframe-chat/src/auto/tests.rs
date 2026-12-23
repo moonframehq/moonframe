@@ -1,0 +1,249 @@
+use {
+    super::*,
+    herdr_chat_protocol::{Entry, EntryId, TurnSummary},
+};
+
+/// A chat after `kinds`, with ids from 1, waiting for a prompt.
+fn chat(kinds: &[EntryKind]) -> Transcript {
+    let mut transcript = Transcript::new("Claude");
+    transcript.status = Status::Idle;
+    for (kind, id) in kinds.iter().zip(1..) {
+        transcript.entries.push(Entry {
+            id: EntryId(id),
+            kind: kind.clone(),
+        });
+    }
+    transcript
+}
+
+fn prompt(text: String) -> EntryKind {
+    EntryKind::User {
+        text,
+        files: 0,
+        note: None,
+        guest: None,
+    }
+}
+
+fn user(text: &str) -> EntryKind {
+    prompt(tell(Sender::User, text))
+}
+
+fn by_auto(text: &str) -> EntryKind {
+    prompt(tell(Sender::Auto, text))
+}
+
+fn agent(next: &str) -> EntryKind {
+    EntryKind::Agent {
+        text: format!("Done.\n::next {next}"),
+    }
+}
+
+fn turn(end: TurnEnd) -> EntryKind {
+    EntryKind::Turn(
+        serde_json::from_value::<TurnSummary>(json!({ "end": end, "duration_ms": 1000 })).unwrap(),
+    )
+}
+
+fn next(auto: &Auto, chat: &Transcript) -> (Stage, Option<String>) {
+    let (stage, send) = auto.look(chat, Instant::now());
+    (stage, send.map(|(_, step)| step))
+}
+
+#[test]
+fn it_sends_the_first_suggestion_of_an_agent_that_heard_of_it() {
+    let told = chat(&[user("Go"), agent("Add stops"), turn(TurnEnd::Done)]);
+    let (stage, send) = next(&Auto::default(), &told);
+    assert_eq!(send.as_deref(), Some("Add stops"));
+    assert_eq!(stage, Stage::Working {
+        step: "Add stops".to_owned(),
+        count: 1
+    });
+    // An agent that was not told may suggest what only the user may do.
+    let untold = [prompt("Go".to_owned()), agent("Merge it")];
+    assert_eq!(next(&Auto::default(), &chat(&untold)), (Stage::Idle, None));
+    // Unless the user saw it as they turned Auto on.
+    let seen = Auto::new(Some(&chat(&untold)), false);
+    assert_eq!(next(&seen, &chat(&untold)).1.as_deref(), Some("Merge it"));
+}
+
+#[test]
+fn a_turn_running_as_it_is_turned_on_is_not_followed() {
+    let mut running = chat(&[prompt("Go".to_owned()), agent("Merge it")]);
+    running.status = Status::Working;
+    let auto = Auto::new(Some(&running), false);
+    assert_eq!(next(&auto, &running), (Stage::Watching, None));
+    running.status = Status::Idle;
+    assert_eq!(next(&auto, &running), (Stage::Idle, None));
+}
+
+#[test]
+fn a_draft_a_sent_step_and_a_command_send_nothing() {
+    let ready = chat(&[user("Go"), agent("Add stops")]);
+    let held = Auto {
+        held: true,
+        ..Auto::default()
+    };
+    assert_eq!(next(&held, &ready), (Stage::Watching, None));
+    let now = Instant::now();
+    let sent = Auto {
+        sent: Some(("e2".to_owned(), now)),
+        ..Auto::default()
+    };
+    assert!(matches!(
+        sent.look(&ready, now),
+        (Stage::Working { .. }, None)
+    ));
+    assert_eq!(
+        sent.look(&ready, now + START),
+        (Stage::Stopped("unsent"), None)
+    );
+    let command = chat(&[user("Go"), agent("/clear")]);
+    assert_eq!(next(&Auto::default(), &command), (Stage::Idle, None));
+}
+
+#[test]
+fn it_stops_at_the_limit_until_the_user_writes_or_resumes() {
+    let mut kinds = vec![user("Go"), agent("Step 0")];
+    for step in 0..MAX_STEPS {
+        kinds.push(by_auto(&format!("Step {step}")));
+        kinds.push(agent(&format!("Step {}", step + 1)));
+    }
+    let full = chat(&kinds);
+    assert_eq!(
+        next(&Auto::default(), &full),
+        (Stage::Stopped("limit"), None)
+    );
+    assert!(next(&Auto::new(Some(&full), false), &full).1.is_some());
+    kinds.extend([user("Go on"), agent("More")]);
+    assert_eq!(
+        next(&Auto::default(), &chat(&kinds)).1.as_deref(),
+        Some("More")
+    );
+}
+
+#[test]
+fn a_step_that_suggests_itself_and_a_stopped_turn_stop_it() {
+    let again = chat(&[
+        user("Go"),
+        agent("Fix it"),
+        by_auto("Fix it"),
+        agent("Fix it"),
+    ]);
+    assert_eq!(
+        next(&Auto::default(), &again),
+        (Stage::Stopped("repeated"), None)
+    );
+    for (end, why) in [
+        (TurnEnd::Cancelled, "cancelled"),
+        (TurnEnd::Failed, "failed"),
+    ] {
+        let stopped = chat(&[user("Go"), agent("More"), turn(end)]);
+        assert_eq!(
+            next(&Auto::default(), &stopped),
+            (Stage::Stopped(why), None)
+        );
+        assert!(
+            next(&Auto::new(Some(&stopped), false), &stopped)
+                .1
+                .is_some()
+        );
+    }
+}
+
+#[test]
+fn it_says_what_it_works_on_while_the_turn_runs() {
+    let mut running = chat(&[user("Go"), agent("Add stops"), by_auto("Add stops")]);
+    running.status = Status::Working;
+    assert_eq!(
+        next(&Auto::default(), &running),
+        (
+            Stage::Working {
+                step: "Add stops".to_owned(),
+                count: 1
+            },
+            None
+        )
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn the_provider_sends_a_step_once_and_shares_where_it_stands() {
+    use herdr_chat_protocol::{ClientMessage, read_frame};
+    let chats = Chats::default();
+    let (writer, mut server) = std::os::unix::net::UnixStream::pair().unwrap();
+    {
+        let mut state = lock(&chats.state);
+        let mut live = crate::room::tests::busy(1, 0, Phase::Live);
+        live.transcript = Some(chat(&[prompt("Go".to_owned()), agent("Add stops")]));
+        live.writer = Some(writer);
+        state.chats.push(live);
+        state.suggests = true;
+    }
+    let on = json!({ "auto": true, "chat": "c1" });
+    assert!(chats.set_auto("other", "c1", &on).is_err());
+    chats.set_auto("shell", "c1", &on).unwrap();
+    chats.drive_autos();
+    chats.drive_autos();
+    let auto = shared(&lock(&chats.state));
+    assert_eq!(auto["c1"]["state"], "working");
+    assert_eq!(auto["c1"]["step"], "Add stops");
+    // Once: the chat's only connection holds one prompt, then ends.
+    chats
+        .set_auto("shell", "c1", &json!({ "auto": false, "chat": "c1" }))
+        .unwrap();
+    assert_eq!(shared(&lock(&chats.state)), json!({}));
+    lock(&chats.state).chats.clear();
+    let Some(ClientMessage::Command {
+        command: Command::Prompt { text, .. },
+        ..
+    }) = read_frame(&mut server).unwrap()
+    else {
+        panic!("a prompt")
+    };
+    assert_eq!(told(&text), (Some(Sender::Auto), "Add stops"));
+    assert!(
+        read_frame::<_, ClientMessage>(&mut server)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn a_users_prompt_tells_the_agent_only_while_auto_is_on() {
+    let mut state = State::default();
+    state
+        .chats
+        .push(crate::room::tests::busy(1, 0, Phase::Live));
+    let go = |text: &str| crate::commands::typed(text.to_owned(), Vec::new());
+    assert_eq!(mark(&mut state, "c1", go("Go")), go("Go"));
+    state.autos.insert("c1".to_owned(), Auto::default());
+    assert_eq!(mark(&mut state, "c1", go("/clear")), go("/clear"));
+    assert_eq!(
+        mark(&mut state, "c1", go("Go")),
+        go(&tell(Sender::User, "Go"))
+    );
+}
+
+#[test]
+fn a_prompt_of_the_users_takes_the_place_of_what_was_suggested() {
+    let mut state = State::default();
+    let mut live = crate::room::tests::busy(1, 0, Phase::Live);
+    let answered = chat(&[user("Go"), agent("Add stops")]);
+    live.transcript = Some(answered.clone());
+    state.chats.push(live);
+    state.autos.insert("c1".to_owned(), Auto::default());
+    assert!(next(&state.autos["c1"], &answered).1.is_some());
+    let own = crate::commands::typed("Something else".to_owned(), Vec::new());
+    mark(&mut state, "c1", own);
+    // The chat does not show their prompt yet.
+    assert_eq!(next(&state.autos["c1"], &answered), (Stage::Watching, None));
+    let after = chat(&[
+        user("Go"),
+        agent("Add stops"),
+        user("Something else"),
+        agent("More"),
+    ]);
+    assert_eq!(next(&state.autos["c1"], &after).1.as_deref(), Some("More"));
+}

@@ -451,7 +451,10 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`chat-controls`](#chat-controls) | Data | Under the composer of an agent conversation from `app.chat`, or where a mod starts one with a model the user picks; `agent-chat` draws it already. For one choice of your own use `dropdown`; for a page of settings use `settings-row`. |
 | [`chat-empty`](#chat-empty) | Data | `agent-chat` draws it; use it over a composer of your own. |
 | [`chat-message`](#chat-message) | Data | Each turn of a conversation with an agent or a person, stacked in a scrolling column over a `composer`. For a comment on a pull request use `comment-card`; for a notification use `toast`. |
+| [`chat-next`](#chat-next) | Data | A chat of your own on the `chat` provider; `agent-chat` draws it already. For the ideas an empty chat starts with use `chat-empty`. |
+| [`chat-notice`](#chat-notice) | Data | A `notice` or `handoff` row in an agent conversation of your own; `agent-chat` draws it already. For a message of the app itself use `banner`. |
 | [`chat-prompt`](#chat-prompt) | Data | A user's row in an agent conversation of your own; `agent-chat` draws it already. For messages between people use `message-row`. |
+| [`chat-pulls`](#chat-pulls) | Data | A chat of your own on the `chat` provider; `agent-chat` draws it already. |
 | [`chat-question`](#chat-question) | Data | A permission in `app.chat`'s view that carries a `question`; `agent-chat` draws it already. For a yes/no permission use the permission's options as buttons; for a form of your own use `form-grid`. |
 | [`chat-waiting`](#chat-waiting) | Data | Between an agent conversation from `app.chat`'s view and its composer; `agent-chat` draws it already. For one run's question use `agent-run`; for a plain confirmation use `confirm`. |
 | [`chat-working`](#chat-working) | Data | Under an agent conversation drawn from `app.chat`'s view; `agent-chat` draws it already. For one run's status use `agent-run`; for a plain spinner use `loading`. |
@@ -1875,7 +1878,7 @@ A whole mod using it, with state: `app/components/demos/transport-bar.luau`.
 
 #### `agent-chat`
 
-**Agent Chat.** A whole conversation with a coding agent through Sheprd's sheprd-acp: transcript with folded tool runs and handoffs, what the agent is doing with its stoppable sub-agents and shells, permission questions and questions with choices, a queue to steer or send now, Stop and Resume, pull requests, pickers for the agent (switched mid-conversation), mode, model, effort and other settings, auto-accept, and a multiline composer with history, / commands and attachments.
+**Agent Chat.** A whole conversation with a coding agent through Sheprd's sheprd-acp: transcript with folded tool runs and handoffs, what the agent is doing with its stoppable sub-agents and shells, permission questions and questions with choices, a queue to steer or send now, Stop and Resume, pull requests, pickers for the agent (switched mid-conversation), mode, model, effort and other settings, auto-accept, the agent's suggested next messages with Auto to follow them, and a multiline composer with history, / commands and attachments.
 
 **When:** Give an app a chat with Claude, Codex, OpenCode, pi or Gemini on the `chat` provider (crates/moonframe-chat) in a few lines; the mod must be in providers/chat's `starters`. For one run of an agent the app starts itself use `agent-run`; for a static message use `chat-message`; for a send box alone use `composer`.
 
@@ -1898,7 +1901,7 @@ A whole mod using it, with state: `app/components/demos/transport-bar.luau`.
 | `to` | where its commands go (default "provider:chat"; "parent" sends them to the mod, as a demo does) |
 | `view` | stands in for the `app.chat` chat { id, status, error?, session?, view }, for a preview or demo |
 
-**Styles:** `.agent-chat` `.agent-chat-bottom` `.agent-chat-composer` `.agent-chat-ended` `.agent-chat-error` `.agent-chat-field` `.agent-chat-file` `.agent-chat-handoff` `.agent-chat-handoff-line` `.agent-chat-notice` `.agent-chat-notice:error` `.agent-chat-notice:warning` `.agent-chat-notice-details` `.agent-chat-transcript` `.agent-chat-turn` `.agent-chat-turn:cancelled` `.agent-chat-turn:failed` `.agent-chat-working`
+**Styles:** `.agent-chat` `.agent-chat-bottom` `.agent-chat-composer` `.agent-chat-ended` `.agent-chat-error` `.agent-chat-field` `.agent-chat-file` `.agent-chat-transcript` `.agent-chat-turn` `.agent-chat-turn:cancelled` `.agent-chat-turn:failed` `.agent-chat-working`
 
 ```lua
 local agent_chat = use "agent-chat"
@@ -2184,6 +2187,47 @@ chat_message {
 }
 ```
 
+#### `chat-next`
+
+**Chat Next.** An agent's suggested next messages as up to three chips over the composer, with the Auto switch that sends the first one by itself, and Auto's band while it is on.
+
+**When:** A chat of your own on the `chat` provider; `agent-chat` draws it already. For the ideas an empty chat starts with use `chat-empty`.
+
+| Prop | Meaning |
+| --- | --- |
+| `auto` | the chat's `app.chat.auto[id]`: { state, step?, count, limit, why? }; nil while Auto is off |
+| `id` | the instance's id |
+| `suggestions` | a chat view's `suggestions`: { entry, steps }; nil hides the chips |
+
+**Styles:** `.chat-next` `.chat-next-auto` `.chat-next-band` `.chat-next-chip` `.chat-next-chip:hover` `.chat-next-chip:main` `.chat-next-dot` `.chat-next-dot:stopped` `.chat-next-label`
+
+```lua
+local chat_next = use "chat-next"
+
+chat_next { id = "example", suggestions = { entry = "e4", steps = { "Add places to eat", "Make it two days", "Show the drive times" } } }
+```
+
+#### `chat-notice`
+
+**Chat Notice.** A notice of an agent's session (info, warning or error, with details that fold out), or the divider where another agent took over.
+
+**When:** A `notice` or `handoff` row in an agent conversation of your own; `agent-chat` draws it already. For a message of the app itself use `banner`.
+
+| Prop | Meaning |
+| --- | --- |
+| `icon` | the icon of the agent a handoff went to |
+| `key` | the row's key, so it stays in place as others arrive |
+| `open` | the details show; a click on a notice with any sends `{ fold = row.key }` |
+| `row` | the row of a chat view: { type = "notice", key, level, text, details? } or { type = "handoff", key, text } |
+
+**Styles:** `.agent-chat-handoff` `.agent-chat-handoff-line` `.agent-chat-notice` `.agent-chat-notice:error` `.agent-chat-notice:warning` `.agent-chat-notice-details`
+
+```lua
+local chat_notice = use "chat-notice"
+
+chat_notice { open = true, row = { details = "exit status 1", key = "e1", level = "warning", text = "The agent restarted", type = "notice" } }
+```
+
 #### `chat-prompt`
 
 **Chat Prompt.** A prompt the user sent an agent: a bubble at the right with its files, the guest who wrote it, and whether context went along.
@@ -2192,6 +2236,7 @@ chat_message {
 
 | Prop | Meaning |
 | --- | --- |
+| `auto` | Auto sent it, not the user |
 | `context` | the app sent context of its own with it |
 | `files` | names of the files sent with it |
 | `guest` | who wrote it, when not the user |
@@ -2204,6 +2249,22 @@ chat_message {
 local chat_prompt = use "chat-prompt"
 
 chat_prompt { context = true, files = { "main.rs" }, text = "What changed in this file?" }
+```
+
+#### `chat-pulls`
+
+**Chat Pulls.** The pull requests an agent worked on in a chat, as small buttons with their number and state that open them in the browser.
+
+**When:** A chat of your own on the `chat` provider; `agent-chat` draws it already.
+
+| Prop | Meaning |
+| --- | --- |
+| `pulls` | a chat view's `pull_requests`: { url, repo, number, state? } |
+
+```lua
+local chat_pulls = use "chat-pulls"
+
+chat_pulls { pulls = { { number = 42, repo = "moonframehq/moonframe", state = "Merged", url = "https://github.com/moonframehq/moonframe/pull/42" } } }
 ```
 
 #### `chat-question`

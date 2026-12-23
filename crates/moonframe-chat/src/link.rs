@@ -80,7 +80,10 @@ fn closing(shared: &Shared, id: &str) -> bool {
 
 /// One connection, until it drops; true when the program said it exits.
 fn session(shared: &Shared, host: &Handle, id: &str, mut stream: UnixStream) -> bool {
-    let since = lock(shared).chat(id).and_then(|chat| chat.cursor);
+    let (since, suggests) = {
+        let state = lock(shared);
+        (state.chat(id).and_then(|chat| chat.cursor), state.suggests)
+    };
     let hello = ClientMessage::Hello {
         client: ClientKind::Gui,
         revision: REVISION,
@@ -102,7 +105,7 @@ fn session(shared: &Shared, host: &Handle, id: &str, mut stream: UnixStream) -> 
                 // What was sent while it started goes first.
                 let mut writer = writer;
                 for (command_id, held) in std::mem::take(&mut chat.held) {
-                    if !command(&mut writer, command_id, held) {
+                    if !command(&mut writer, command_id, held, suggests) {
                         return false;
                     }
                 }
@@ -224,7 +227,7 @@ fn answer_own(chat: &mut Chat, answered: &mut Vec<PermissionId>) -> bool {
             continue;
         }
         answered.push(*permission);
-        if !command(writer, CommandId::random(), answer) {
+        if !command(writer, CommandId::random(), answer, false) {
             return false;
         }
     }
@@ -232,8 +235,33 @@ fn answer_own(chat: &mut Chat, answered: &mut Vec<PermissionId>) -> bool {
 }
 
 /// Sends `command` to the chat's program; false when it is not attached.
-pub(crate) fn command(writer: &mut UnixStream, id: CommandId, command: Command) -> bool {
-    write_frame(writer, &ClientMessage::Command { command, id }).is_ok()
+/// With `suggests`, a prompt asks the agent for the messages it suggests
+/// next (moonframe-chat-view's `Suggestions`).
+pub(crate) fn command(
+    writer: &mut UnixStream,
+    id: CommandId,
+    command: Command,
+    suggests: bool,
+) -> bool {
+    let asks = suggests && matches!(command, Command::Prompt { .. });
+    let message = ClientMessage::Command { command, id };
+    if !asks {
+        return write_frame(writer, &message).is_ok();
+    }
+    asking(&message).is_some_and(|message| write_frame(writer, &message).is_ok())
+}
+
+/// A prompt whose origin says suggestions show as buttons. The pinned
+/// protocol predates `Origin::suggests`, which Sheprd's chat program reads
+/// (an older one ignores it): once the pin has it, set it in `commands`.
+fn asking(message: &ClientMessage) -> Option<serde_json::Value> {
+    let mut message = serde_json::to_value(message).ok()?;
+    if let Some(origin) = message.pointer_mut("/command/origin")
+        && origin.is_object()
+    {
+        origin["suggests"] = json!(true);
+    }
+    Some(message)
 }
 
 #[cfg(test)]

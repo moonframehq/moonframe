@@ -27,6 +27,12 @@ Claude Code, signed in.
   files in that window's folder, and the command that checks them. The
   components that came with the app it reads without asking too. A window
   can show a web page, so this also lets it reach the web.
+- When a turn ends, the agent may suggest up to three next messages over the
+  box: click one to send it, Option-click to edit it first. **Auto** beside
+  them sends the first one by itself, turn after turn, until the agent has
+  nothing left to suggest, you stop a turn, or ten steps went by. It pauses
+  while you have something typed, and it answers no request: the mode still
+  decides what asks. It is off again after a relaunch.
 - What you can do in the app, its agent can when you ask: show another chat,
   hide the window, start a chat, click and fill the window it built. The app
   asks you before it ends a chat or changes the model. How much it may do without asking,

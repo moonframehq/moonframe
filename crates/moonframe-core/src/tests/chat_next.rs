@@ -1,0 +1,136 @@
+//! What an agent suggests sending next, and Auto, in `agent-chat`.
+use super::*;
+
+const CHAT: &str = "shell/agent-chat#test";
+const NEXT: &str = "shell/agent-chat#test/chat-next#next";
+
+/// An app that draws the chat `c` of `app.chat`.
+fn app(dir: &Path) -> Workspace {
+    write(
+        dir,
+        "main.luau",
+        r#"
+local chat = use "agent-chat"
+return mod { view = function() return chat { id = "test", chat = "c" } end }
+"#,
+    );
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
+    let mut ws = Workspace::open(
+        crate::Roots::bundled(root, vec![], crate::AppLayer {
+            path: dir.into(),
+            keep: vec![],
+        }),
+        false,
+    );
+    ws.set_host("chat", service(Data::Nil));
+    ws.take_outbox();
+    ws
+}
+
+fn service(auto: Data) -> Data {
+    let steps = Data::List(vec!["Add stops".into(), "Two days".into()]);
+    let suggestions = Data::map([("entry", "e2".into()), ("steps", steps)]);
+    let view = Data::map([
+        ("status", "idle".into()),
+        ("accepts", true.into()),
+        ("rows", Data::List(Vec::new())),
+        ("suggestions", suggestions),
+    ]);
+    let chat = Data::map([
+        ("id", "c".into()),
+        ("status", "live".into()),
+        ("view", view),
+    ]);
+    Data::map([
+        ("available", true.into()),
+        ("chats", Data::List(vec![chat])),
+        ("auto", Data::map([("c", auto)])),
+    ])
+}
+
+/// What the chips and the band say.
+fn said(ws: &Workspace) -> String {
+    ws.slot(NEXT)
+        .and_then(|slot| slot.view())
+        .map(|view| format!("{view:?}"))
+        .unwrap_or_default()
+}
+
+fn sent(ws: &mut Workspace, key: &str) -> Vec<Data> {
+    let sent = ws.take_outbox().into_iter();
+    sent.filter_map(|(_, _, msg)| msg.get(key).cloned())
+        .collect()
+}
+
+#[test]
+fn a_click_sends_a_suggestion_once_and_editing_keeps_it_in_the_box() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = app(dir.path());
+    let chips = said(&ws);
+    assert!(
+        chips.contains("Add stops") && chips.contains("Two days"),
+        "{chips}"
+    );
+
+    let pick = |key: &str| Data::map([(key, "Add stops".into()), ("entry", "e2".into())]);
+    ws.send(NEXT, CHAT, pick("edit_next"));
+    assert_eq!(sent(&mut ws, "prompt"), []);
+    assert!(
+        !said(&ws).contains("Two days"),
+        "a draft puts the chips away"
+    );
+    ws.send(
+        CHAT,
+        CHAT,
+        Data::map([("msg", "draft".into()), ("value", "".into())]),
+    );
+    assert!(said(&ws).contains("Two days"));
+
+    ws.send(NEXT, CHAT, pick("suggest"));
+    assert_eq!(sent(&mut ws, "prompt"), [Data::from("Add stops")]);
+    assert!(
+        !said(&ws).contains("Two days"),
+        "gone before the turn starts"
+    );
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
+fn auto_is_turned_on_held_by_a_draft_and_says_where_it_stands() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = app(dir.path());
+    ws.send(NEXT, CHAT, Data::map([("auto", true.into())]));
+    assert_eq!(sent(&mut ws, "auto"), [Data::from(true)]);
+    for (typed, held) in [("H", vec![true]), ("He", vec![]), ("", vec![false])] {
+        ws.send(
+            CHAT,
+            CHAT,
+            Data::map([("msg", "draft".into()), ("value", typed.into())]),
+        );
+        let held: Vec<Data> = held.into_iter().map(Data::from).collect();
+        assert_eq!(sent(&mut ws, "auto_hold"), held, "{typed:?}");
+    }
+    let stage = |state: &str| {
+        Data::map([
+            ("state", state.into()),
+            ("step", "Add stops".into()),
+            ("count", 2.into()),
+            ("limit", 10.into()),
+            ("why", "limit".into()),
+        ])
+    };
+    ws.set_host("chat", service(stage("working")));
+    let band = said(&ws);
+    assert!(
+        band.contains("step 2 of 10") && band.contains("Turn off"),
+        "{band}"
+    );
+    assert!(!band.contains("Two days"), "Auto sends the first itself");
+    ws.set_host("chat", service(stage("stopped")));
+    let band = said(&ws);
+    assert!(
+        band.contains("Resume") && band.contains("Two days"),
+        "{band}"
+    );
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}

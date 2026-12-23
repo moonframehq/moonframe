@@ -45,6 +45,8 @@
 //!   background shell, leaving the turn running.
 //! - `{ agent = "<agent>", chat }` hands the conversation to another
 //!   installed agent while the chat is idle (a new chat offers them all).
+//! - `{ auto = bool, chat }` has it send what its agent suggests next by
+//!   itself (see `auto`, and `app.chat.auto`).
 //! - `{ resume = chat }` starts an ended chat again on its agent session;
 //!   `{ close = chat }` ends its program and forgets it.
 //! - `{ export = chat, note?, title?, to?, show? }` zips all of it (see `export`).
@@ -71,6 +73,7 @@
 
 // keep-sorted start
 mod asks;
+mod auto;
 mod commands;
 mod export;
 mod keep;
@@ -187,6 +190,11 @@ pub(crate) struct State {
     /// Agents change their own windows without asking (`builds`).
     #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) builds: bool,
+    /// Prompts ask for suggestions (`[settings] suggests`, on unless false).
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) suggests: bool,
+    /// The chats Auto is on in.
+    pub(crate) autos: HashMap<String, auto::Auto>,
 }
 
 impl State {
@@ -315,6 +323,7 @@ impl Native for Chats {
         let on = |name: &str| settings.get(name).and_then(Value::as_bool) == Some(true);
         (self.raw, self.asks) = (on("raw"), on("asks"));
         lock(&self.state).builds = on("builds");
+        lock(&self.state).suggests = settings.get("suggests") != Some(&Value::Bool(false));
         self.cwd = match settings.get("cwd").and_then(Value::as_str) {
             Some(cwd) if cwd.starts_with(place::USER) => {
                 place::own(cwd, moonframe_providers::editable())?
@@ -347,6 +356,7 @@ impl Native for Chats {
     }
 
     fn tick(&mut self, host: &Handle) {
+        self.drive_autos();
         {
             let mut state = lock(&self.state);
             if state.ticking && now_ms().saturating_sub(state.published_ms) >= 1000 {
@@ -458,6 +468,7 @@ impl Chats {
                 message,
             ),
             "close" => self.close(host, owner, text("close").unwrap_or_default()),
+            "auto" | "auto_hold" => self.set_auto(owner, text("chat").unwrap_or_default(), message),
             _ => {
                 let id = commands::chat_of(action, message).unwrap_or_default();
                 // A prompt without a context of its own takes its start's.
@@ -723,6 +734,8 @@ impl Chats {
         action: &'static str,
     ) -> Result<Option<Value>, String> {
         let mut state = lock(&self.state);
+        let command = auto::mark(&mut state, id, command);
+        let suggests = state.suggests;
         let chat = state
             .chat_mut(id)
             .filter(|chat| chat.owner == owner(from))
@@ -730,7 +743,7 @@ impl Chats {
         let command_id = CommandId::random();
         match chat.writer.as_mut() {
             Some(writer) => {
-                if !link::command(writer, command_id, command) {
+                if !link::command(writer, command_id, command, suggests) {
                     return Err("the chat's program did not take it".to_owned());
                 }
             },
@@ -794,6 +807,7 @@ impl Chats {
             "default": self.default_agent,
             "cwd": self.cwd.display().to_string(),
             "chats": [],
+            "auto": auto::shared(&state),
         });
         if self.program.is_none() {
             published["reason"] = json!(

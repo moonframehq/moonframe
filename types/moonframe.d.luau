@@ -5999,12 +5999,27 @@ type UseChatMessageProps = {
 	read text: string?,
 	read [number]: any,
 }
+type UseChatNextProps = {
+	read id: string?,
+	read suggestions: any,
+	read auto: any,
+}
+type UseChatNoticeProps = {
+	read key: string?,
+	read row: any,
+	read icon: any,
+	read open: boolean?,
+}
 type UseChatPromptProps = {
 	read key: string?,
 	read text: string,
 	read files: { string }?,
 	read guest: string?,
 	read context: boolean?,
+	read auto: boolean?,
+}
+type UseChatPullsProps = {
+	read pulls: { any }?,
 }
 type UseChatQuestionProps = {
 	read id: string?,
@@ -8950,7 +8965,10 @@ type UseProps = {
 	["chat-empty"]: UseChatEmptyProps,
 	["chat-markdown"]: UseChatMarkdownProps,
 	["chat-message"]: UseChatMessageProps,
+	["chat-next"]: UseChatNextProps,
+	["chat-notice"]: UseChatNoticeProps,
 	["chat-prompt"]: UseChatPromptProps,
+	["chat-pulls"]: UseChatPullsProps,
 	["chat-question"]: UseChatQuestionProps,
 	["chat-waiting"]: UseChatWaitingProps,
 	["chat-working"]: UseChatWorkingProps,
