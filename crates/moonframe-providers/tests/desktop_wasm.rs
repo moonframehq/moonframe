@@ -32,7 +32,7 @@ use {
         sync::{
             Arc, Mutex,
             atomic::{AtomicUsize, Ordering},
-            mpsc::{self, Receiver},
+            mpsc::{self, Receiver, RecvTimeoutError},
         },
         time::{Duration, Instant},
     },
@@ -70,15 +70,22 @@ impl ObjectSource for OversizedSource {
 }
 
 fn next_published(events: &Receiver<Event>) -> Value {
-    let deadline = Instant::now() + TIMEOUT;
+    published_within(events, TIMEOUT)
+        .unwrap_or_else(|| panic!("timed out waiting for provider publication"))
+}
+
+fn published_within(events: &Receiver<Event>, limit: Duration) -> Option<Value> {
+    let deadline = Instant::now() + limit;
     loop {
-        let remain = deadline
-            .checked_duration_since(Instant::now())
-            .unwrap_or_else(|| panic!("timed out waiting for provider publication"));
-        match events.recv_timeout(remain).unwrap() {
-            Event::Published { data, .. } => return moonframe_providers::to_json(&data),
-            Event::Failed { problem, .. } => panic!("provider failed unexpectedly: {problem}"),
-            _ => {},
+        let remain = deadline.saturating_duration_since(Instant::now());
+        match events.recv_timeout(remain) {
+            Ok(Event::Published { data, .. }) => return Some(moonframe_providers::to_json(&data)),
+            Ok(Event::Failed { problem, .. }) => {
+                panic!("provider failed unexpectedly: {problem}")
+            },
+            Ok(_) => {},
+            Err(RecvTimeoutError::Timeout) => return None,
+            Err(RecvTimeoutError::Disconnected) => panic!("the providers have gone"),
         }
     }
 }
@@ -581,6 +588,8 @@ fn reload_and_revoke_invalidate_old_epoch_aliases_and_stop_watchers() {
     providers.reload();
 
     // Wait for epoch 2 to handle a fresh describe call (proving epoch 2 is live and bound).
+    // One still queued for epoch 1 when it is replaced goes unanswered, so
+    // each try waits a moment only.
     let deadline = Instant::now() + TIMEOUT;
     loop {
         assert!(Instant::now() < deadline, "epoch 2 did not become ready");
@@ -589,8 +598,10 @@ fn reload_and_revoke_invalidate_old_epoch_aliases_and_stop_watchers() {
             "acme:reloadable",
             json!({"cmd": "describe"}),
         );
-        let pub_now = next_published(&events);
-        if bind_count.load(Ordering::SeqCst) >= 2 && pub_now["last"]["ok"] == true {
+        let answer = published_within(&events, Duration::from_secs(1));
+        if bind_count.load(Ordering::SeqCst) >= 2
+            && answer.is_some_and(|answer| answer["last"]["ok"] == true)
+        {
             break;
         }
         std::thread::sleep(Duration::from_millis(20));
@@ -606,7 +617,13 @@ fn reload_and_revoke_invalidate_old_epoch_aliases_and_stop_watchers() {
         "acme:reloadable",
         json!({"cmd": "status", "op": old_op}),
     );
-    let status_old = next_published(&events);
+    // Earlier tries may still be answered first, successfully.
+    let status_old = loop {
+        let answer = next_published(&events);
+        if answer["last"]["ok"] != true {
+            break answer;
+        }
+    };
     assert_eq!(status_old["last"]["code"], "denied");
     assert_eq!(status_old["events"], json!([]));
 
