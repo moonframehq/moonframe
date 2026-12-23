@@ -27,7 +27,10 @@ impl<'w> Draw<'w> for LuauMount {
         match painter.workspace.luau(place.owner, self) {
             Shown::Drawn { key, tree } => {
                 let root = place.mounted(key);
+                // Clipped to its box: nothing it floats covers, or takes
+                // clicks meant for, the page around it.
                 frame
+                    .overflow_hidden()
                     .child(tree.draw(painter, &root, cx))
                     .into_any_element()
             },
