@@ -29,9 +29,6 @@ use {
 mod tile;
 mod view;
 
-const WIDTH: f32 = 720.;
-const HEIGHT: f32 = 560.;
-
 /// The reviewed list, as far as it has arrived.
 enum Listed {
     Loading,
@@ -107,13 +104,18 @@ impl PluginsWindow {
     }
 
     /// Opens a window of its own for it, where Settings does not hold it, on the plugins in `list` if one is named; `then` gets the handle to raise it.
-    #[cfg_attr(all(feature = "connections", not(test)), allow(dead_code))]
+    #[cfg_attr(
+        all(feature = "connections", not(all(test, unix, feature = "markdown"))),
+        allow(dead_code)
+    )]
     pub(crate) fn open(
         folders: Folders,
         list: Option<PathBuf>,
         then: impl FnOnce(Option<WindowHandle<Root>>, &mut App) + 'static,
         cx: &mut App,
     ) {
+        const WIDTH: f32 = 720.;
+        const HEIGHT: f32 = 560.;
         let bounds = Bounds::centered(None, size(px(WIDTH), px(HEIGHT)), cx);
         let options = WindowOptions {
             focus: !crate::background(),
