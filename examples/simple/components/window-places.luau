@@ -41,6 +41,8 @@ type Props = {
 	-- grows for a chat's window besides.
 	taken: number,
 	room: number,
+	-- How wide the app's window is now.
+	width: number?,
 	hidden: boolean?,
 }
 
@@ -197,6 +199,23 @@ local function beside(state: State, props: Props, app: any): number
 	return width - props.taken - chat
 end
 
+-- Whether a pane whose window closes fits beside the chat now. Only the chat
+-- shown says what else takes room; another's goes by when it was placed.
+local function fits_now(state: State, props: Props, chat: string, key: string): boolean
+	local views = state.chats[chat]
+	if chat ~= props.chat or not props.width then
+		return views[key].fits
+	end
+	local place = props.place or {}
+	local room = beside(state, props, { window = { width = props.width } })
+	for other, view in views do
+		if other ~= key and view.at == "beside" then
+			room -= if other == "main" then number(place.min, MAIN_MIN, 200, 1600) else view.min
+		end
+	end
+	return room >= views[key].min
+end
+
 -- What has to be placed: views not placed yet, those the agent now wants
 -- elsewhere, and those it no longer lists.
 local function unplaced(state: State, props: Props, app: any): { any }?
@@ -259,6 +278,7 @@ return component {
 		["place"] = "the window's `tab.props`: `panes`, `tabs`, where the chat goes",
 		["taken"] = "how much of the app's window packages and the panel take",
 		["room"] = "how wide the app's window grows for a chat's window, without those",
+		["width"] = "how wide the app's window is now",
 		["hidden"] = "draw no button",
 	},
 	styles = {
@@ -336,7 +356,7 @@ return component {
 			end
 			-- Back beside the chat, but for a pane there is no room for. One
 			-- whose window was refused, as too many are open, shows anyway.
-			view.at = if not msg.refused and string.sub(msg.closed, 1, 5) == "pane-" and not view.fits then "hidden" else "beside"
+			view.at = if not msg.refused and string.sub(msg.closed, 1, 5) == "pane-" and not fits_now(state, props, msg.chat, msg.closed) then "hidden" else "beside"
 			return state, { placed(state) }
 		elseif msg.forget then
 			local sends: { any } = {}

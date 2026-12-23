@@ -209,6 +209,22 @@ fn closing_a_window_puts_its_view_back_where_there_is_room() {
 }
 
 #[test]
+fn closing_a_window_goes_by_the_room_there_is_now() {
+    // Placed with no room beside, then the app is made wide enough.
+    let (_dir, mut ws) = on_chat(1180, &format!("panes = {{ {PAGE} }}"));
+    let (opened, _) = windows(&mut ws);
+    sized(&mut ws, 1900, 900);
+    gone(&mut ws, &opened[0]);
+    assert_eq!(beside(&ws), ["shown", "pane-page"]);
+    // Moved out again, and the app narrowed: beside, it would be squeezed.
+    place(&mut ws, "pane-page", "window");
+    let (opened, _) = windows(&mut ws);
+    sized(&mut ws, 1180, 900);
+    gone(&mut ws, &opened[0]);
+    assert_eq!(beside(&ws), ["shown"]);
+}
+
+#[test]
 fn a_view_no_longer_listed_or_a_chat_deleted_closes_its_windows() {
     let (dir, mut ws) = on_chat(1180, &format!("panes = {{ {PAGE} }}"));
     windows(&mut ws);
