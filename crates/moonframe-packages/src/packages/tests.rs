@@ -948,18 +948,22 @@ fn a_component_that_shadows_a_trusted_one_is_named() {
     write(
         &user,
         "providers/location/provider.toml",
-        "kind = \"native\"\n[settings]\ncomponents = [\"trip-map\"]\n",
+        "kind = \"native\"\n[settings]\ncomponents = [\"window-*/trip-map\"]\n",
     );
     let remote = repo(dir.path(), "maps", &[
         ("components/trip-map.luau", "return component {}"),
         ("components/pill.luau", "return component {}"),
         // A mod of that name takes no component's place.
         ("mods/trip-map/main.luau", &counter("t")),
+        // One of a window's name would draw the trusted component as its own.
+        ("mods/window-7/main.luau", &counter("w")),
+        ("mods/window-frame/main.luau", &counter("f")),
     ]);
     let (_, contents) = install(&user, remote.to_str().unwrap(), &yes).unwrap();
     let trusted = writers(&user);
     assert_eq!(contents.writers(&trusted).collect::<Vec<_>>(), [
-        "components/trip-map"
+        "window-7",
+        "components/trip-map",
     ]);
     // The Plugins window says so too, and what for.
     let asked = plugins::asks(&contents, &trusted);

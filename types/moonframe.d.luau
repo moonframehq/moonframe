@@ -5446,6 +5446,10 @@ export type Component<Props> = {
 	-- Sends `to = "parent"` reach the module that drew it.
 	update: ((state: any, msg: any, props: Props) -> ...any)?,
 	subscribe: { string }?,
+	-- With `update`: only its own controls, the module that draws it, what
+	-- it draws, the app, providers and topics may message it. For one a
+	-- provider trusts, as what drives it would borrow its rights.
+	guarded: boolean?,
 	tab: TabEntry?,
 }
 

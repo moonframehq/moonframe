@@ -37,7 +37,8 @@ pub fn native() -> Box<dyn Native> {
 /// ask, of the chats already running too.
 struct Location {
     listening: Option<Listening>,
-    /// The components that may ask, whoever draws them.
+    /// The components that may ask, each with the mods whose own it is:
+    /// `window-*/trip-map`.
     components: Vec<String>,
     find: Find,
 }
@@ -112,8 +113,8 @@ impl Native for Location {
         }
         let id = message.get("id").and_then(Data::as_str).unwrap_or("find");
         let id = id.to_owned();
-        if !drawn_by(from).is_some_and(|name| self.components.iter().any(|one| one == name)) {
-            let why = "providers/location's `components` does not list it".to_owned();
+        if !self.components.iter().any(|one| names(one, from)) {
+            let why = "providers/location's `components` does not list it for this mod".to_owned();
             host.send(from, reply(id, Err(why)));
             return;
         }
@@ -145,16 +146,30 @@ fn components(settings: &Data) -> Vec<String> {
     }
 }
 
-/// The component a message is from: `window-1/trip-map#trip` is
-/// `trip-map`. A mod's own message is from none, and so is one from an
-/// external entry (`acme:notes`) or a scratch window (`scratch:notes`):
-/// those may bring a component of any name, which only they see.
-fn drawn_by(from: &str) -> Option<&str> {
-    if from.contains(':') {
-        return None;
+/// Whether `listed`, `<mod>/<component>`, names the component a message is
+/// from: `window-*/trip-map` does `window-1#shown/trip-map#trip`, where the
+/// `*` is a number. The mod draws it itself, so another mod that draws the
+/// same component does not borrow the right. An external entry
+/// (`acme:notes`) and a scratch window (`scratch:notes`) may bring a mod and
+/// a component of any name, so they never match.
+fn names(listed: &str, from: &str) -> bool {
+    let bare = |key: &str| key.split('#').next().unwrap_or(key).to_owned();
+    let (Some((owner, component)), Some((from_owner, from_component))) =
+        (listed.split_once('/'), from.split_once('/'))
+    else {
+        return false;
+    };
+    // One drawn deeper (`a/b#1/c#2`) belongs to what is between.
+    if from.contains(':') || from_component.contains('/') || bare(from_component) != component {
+        return false;
     }
-    let (_, component) = from.rsplit_once('/')?;
-    component.split('#').next()
+    let from_owner = bare(from_owner);
+    match owner.strip_suffix('*') {
+        Some(prefix) => from_owner.strip_prefix(prefix).is_some_and(|number| {
+            !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+        }),
+        None => from_owner == owner,
+    }
 }
 
 /// The answer to a component's question `id`.
@@ -247,7 +262,7 @@ mod tests {
         );
         let mut location = Location {
             listening: None,
-            components: vec!["trip-map".to_owned()],
+            components: vec!["window-*/trip-map".to_owned()],
             find: || {
                 Ok(Fix {
                     lat: 48.8566,
@@ -263,12 +278,21 @@ mod tests {
             assert_eq!(to, from);
             msg
         };
-        let told = asks("window-1/trip-map#trip");
-        assert_eq!(told.get("ok"), Some(&Data::Bool(true)));
-        assert_eq!(told.get("lat"), Some(&Data::Number(48.8566)));
+        for from in ["window-1/trip-map#trip", "window-12#shown/trip-map#trip"] {
+            let told = asks(from);
+            assert_eq!(told.get("ok"), Some(&Data::Bool(true)), "{from}");
+            assert_eq!(told.get("lat"), Some(&Data::Number(48.8566)), "{from}");
+        }
         // Neither a mod of that name, nor another component, nor one that
         // an entry or a scratch window may have brought itself.
         for from in [
+            // Another mod's, which could ask without a click, or one that
+            // a component of the window's draws.
+            "notes/trip-map#trip",
+            "notes#window-1/trip-map#trip",
+            "window-/trip-map#trip",
+            "window-one/trip-map#trip",
+            "window-1/other#a/trip-map#trip",
             "trip-map",
             "trip-map#1",
             "window-1",

@@ -33,8 +33,9 @@ local zoom = NEAR
 -- The map's zoom at the click being answered, while one is.
 local asked: number? = nil
 local problem: string? = nil
--- The stops the map was last moved over.
+-- The stops the map was last moved over, and those at that click.
 local over = ""
+local asked_over = ""
 
 -- Which leg a time is for: the places it joins and how, so a changed stop
 -- does not keep the time of the one before.
@@ -63,7 +64,8 @@ end
 local function located(msg: any, props: Props)
 	local at = asked
 	asked = nil
-	if not at then
+	-- Other stops came while it looked: the map frames those.
+	if not at or asked_over ~= places(props) then
 		return
 	elseif not msg.ok then
 		problem = msg.error
@@ -147,6 +149,9 @@ return component {
 		},
 	},
 
+	-- The location provider answers it, so no other mod may ask through it.
+	guarded = true,
+
 	init = function(previous: any)
 		local state = previous or {}
 		state.seconds = state.seconds or {}
@@ -166,6 +171,7 @@ return component {
 				return
 			end
 			asked = msg.zoom
+			asked_over = places(props)
 			problem = nil
 			return state, { { to = "provider:location", msg = { find = true, id = "located" } } }
 		elseif msg.reply == "located" then

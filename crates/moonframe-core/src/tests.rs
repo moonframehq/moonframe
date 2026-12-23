@@ -48,6 +48,7 @@ mod flow_diagram;
 mod focus_keys;
 mod font_size;
 mod gestures;
+mod guarded_components;
 mod history;
 mod hover_within;
 mod icon_view_cost;

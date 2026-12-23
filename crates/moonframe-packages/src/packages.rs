@@ -340,8 +340,9 @@ const GATE_KEYS: &[&str] = &[
     // keep-sorted end
 ];
 
-/// The key that names components, not mods (location's): a trusted one is
-/// listed as `components/<name>`.
+/// The key that names components and the mods that draw them, as
+/// `<mod>/<component>` (location's): listed as the mod, whose name may end
+/// in `*`, and as `components/<component>`.
 const COMPONENTS: &str = "components";
 
 const GATED: &[(&str, &str, &[&str])] = &[
@@ -380,6 +381,11 @@ const GATED: &[(&str, &str, &[&str])] = &[
         "gitlab",
         include_str!("../../../app/providers/gitlab/provider.toml"),
         &["accounts"],
+    ),
+    (
+        "location",
+        include_str!("../../../examples/simple/providers/location/provider.toml"),
+        &["components"],
     ),
     (
         "speech",
@@ -455,7 +461,8 @@ pub fn writers(user: &Path) -> Vec<String> {
         .flat_map(|(key, value)| match value {
             toml::Value::Array(names) if key == COMPONENTS => names
                 .iter()
-                .filter_map(|name| Some(format!("{COMPONENTS}/{}", name.as_str()?)))
+                .filter_map(|name| name.as_str()?.split_once('/'))
+                .flat_map(|(owner, name)| [owner.to_owned(), format!("{COMPONENTS}/{name}")])
                 .collect(),
             // A list of mod names, or a table keyed by them (acp's `allow`).
             toml::Value::Array(names) => names

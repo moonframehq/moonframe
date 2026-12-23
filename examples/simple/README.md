@@ -49,7 +49,7 @@ such as Claude Code, signed in.
   else the agent uses the catalogue.
 - The map's "Go to My Location" button, under its zoom buttons, asks macOS
   where you are on each click, and marks it on the map. The position is not
-  saved, and only the map hears it (`providers/location`). The button shows
+  saved, and only the map of a chat's window hears it (`providers/location`). The button shows
   where macOS answers: in the app bundle, as below.
 - When where you are matters, the agent calls `user_location` and macOS asks
   you the first time. macOS answers only an app bundle: `just bundle-app

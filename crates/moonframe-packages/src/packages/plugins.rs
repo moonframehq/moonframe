@@ -325,7 +325,7 @@ pub(super) fn asks(contents: &Contents, writers: &[String]) -> Vec<String> {
             }
             format!(
                 "{name}: takes the place of a mod the app trusts to start agents, save files, \
-                 commit and push, or read sign-ins"
+                 commit and push, read sign-ins, or know where you are"
             )
         }))
         .chain(capabilities)

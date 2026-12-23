@@ -209,7 +209,8 @@ struct Definition {
     /// Sent with the files or picture pasted while no text field or
     /// terminal has focus.
     paste: Option<Data>,
-    /// No other mod may message it.
+    /// No other mod may message it, or for a component, nothing but what
+    /// draws it and what it draws.
     guarded: bool,
     /// What agents may do with it.
     agents: Option<agents::Agents>,
@@ -242,7 +243,7 @@ impl Definition {
             about: None,
             keys: Keys::default(),
             paste: None,
-            guarded: false,
+            guarded: table.get::<Option<bool>>("guarded")?.unwrap_or_default(),
             agents: None,
             meta: Meta::default(),
         })

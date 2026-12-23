@@ -218,11 +218,12 @@ impl Contents {
     /// privileged messages (acp's agent starts, git's commit and push, docs'
     /// saves, usage's Keychain and SSH): a package's mod of that name takes the place of
     /// the user's, and with it that right. So does a component, listed as
-    /// `components/<name>` (location's).
+    /// `components/<name>` (location's), and a mod whose name one like
+    /// `window-*` covers.
     pub(crate) fn writers<'a>(&'a self, writers: &'a [String]) -> impl Iterator<Item = &'a str> {
         self.mods
             .iter()
-            .filter(|name| writers.contains(name))
+            .filter(|name| writers.iter().any(|trusted| covers(trusted, name)))
             .map(String::as_str)
             .chain(writers.iter().map(String::as_str).filter(|trusted| {
                 trusted
@@ -488,4 +489,16 @@ impl fmt::Display for Provider {
             Self::Broken(problem) => write!(f, "broken: {}", printable(problem)),
         }
     }
+}
+
+/// Whether `trusted` is `name`, or ends in a `*` that stands for the number
+/// `name` ends in.
+fn covers(trusted: &str, name: &str) -> bool {
+    trusted == name
+        || trusted
+            .strip_suffix('*')
+            .and_then(|start| name.strip_prefix(start))
+            .is_some_and(|number| {
+                !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+            })
 }

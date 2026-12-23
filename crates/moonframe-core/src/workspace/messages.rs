@@ -383,15 +383,27 @@ impl Workspace {
     /// Whether `from` may message `to`: always, unless `to` is a `guarded`
     /// mod or a component one draws. What those send on carries that mod's
     /// name, and providers grant rights by name, so another mod that could
-    /// drive them would borrow the rights.
+    /// drive them would borrow the rights. A component may be `guarded`
+    /// itself, whatever draws it: only that, and what it draws, reach it.
     fn hears_from(&self, to: &str, from: &str) -> bool {
         let top = |key: &str| key.split('/').next().unwrap_or(key).to_owned();
         let host = [PROVIDER, TOPIC, APP];
-        if host.iter().any(|host| from.starts_with(host)) || top(from) == top(to) {
+        if from == to || host.iter().any(|host| from.starts_with(host)) {
             return true;
         }
-        let module = self.slot(&top(to)).and_then(|slot| slot.module.as_ref());
-        !module.is_some_and(Module::guarded)
+        let guarded = |key: &str| {
+            let module = self.slot(key).and_then(|slot| slot.module.as_ref());
+            module.is_some_and(Module::guarded)
+        };
+        let within = |inner: &str, outer: &str| {
+            let rest = inner.strip_prefix(outer);
+            rest.is_some_and(|rest| rest.starts_with('/'))
+        };
+        if to.contains('/') && guarded(to) {
+            let drawn_by = to.rsplit_once('/').map(|(owner, _)| owner);
+            return drawn_by == Some(from) || within(from, to);
+        }
+        top(from) == top(to) || !guarded(&top(to))
     }
 
     /// Delivers `value` to each module that hears the topic `name`, and
