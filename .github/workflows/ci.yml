@@ -235,7 +235,9 @@ jobs:
         runner: [macos-15, ubuntu-24.04, ubuntu-24.04-arm, windows-2025]
     # Our own Macs and ARM Linux VMs when the `changes` job picked them.
     runs-on: ${{ fromJSON(matrix.runner == 'macos-15' && needs.changes.outputs.macos || matrix.runner == 'ubuntu-24.04-arm' && needs.changes.outputs.linux_arm || toJSON(matrix.runner)) }}
-    timeout-minutes: 90
+    # Windows takes about two hours without a cache, which only a run that
+    # passes on main saves.
+    timeout-minutes: ${{ matrix.runner == 'windows-2025' && 150 || 90 }}
     permissions:
       contents: read
     steps:
