@@ -4,7 +4,7 @@ license.workspace      = true
 name                   = "moonmap-core"
 publish.workspace      = true
 rust-version.workspace = true
-version                = "1.0.1"
+version                = "1.0.2"
 
 [dependencies]
 serde.workspace      = true

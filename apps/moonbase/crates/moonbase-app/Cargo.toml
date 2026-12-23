@@ -5,7 +5,7 @@ edition.workspace      = true
 license.workspace      = true
 name                   = "moonbase-app"
 publish.workspace      = true
-repository             = "https://github.com/moonframehq/moonbase"
+repository             = "https://github.com/moonframehq/moonframe"
 rust-version.workspace = true
 version                = "0.1.0"
 

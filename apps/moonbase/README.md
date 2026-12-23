@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/moonframehq/moonbase/releases"><b>Download</b></a> ·
+  <a href="https://github.com/moonframehq/moonframe/releases?q=moonbase-v"><b>Download</b></a> ·
   <a href="#gallery">Gallery</a> ·
   <a href="#embed-in-another-moonframe-app">Embed</a> ·
   <a href="#cli">CLI</a> ·

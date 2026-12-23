@@ -287,6 +287,12 @@ impl Moonframe {
         self
     }
 
+    /// Recorded with [`updates`](Self::updates).
+    pub fn update_tags(mut self, prefix: &str) -> Self {
+        self.identity.update_tags = Some(prefix.to_owned());
+        self
+    }
+
     pub fn app_dir(mut self, dir: impl Into<PathBuf>) -> Self {
         self.app = Some(AppSource::Dir(dir.into()));
         self

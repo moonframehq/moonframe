@@ -90,7 +90,7 @@ use {
 };
 
 /// Where this app's releases are, for Settings > Updates.
-const RELEASES: &str = "https://github.com/moonframehq/moonmux/releases";
+const RELEASES: &str = "https://github.com/moonframehq/moonframe/releases?q=moonmux-v";
 /// Ticks between looks for installed agents and backends.
 const PROGRAMS_EVERY: u64 = 10;
 /// Ticks between looks at herdr-core's machines.

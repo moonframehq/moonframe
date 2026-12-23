@@ -30,7 +30,7 @@ case $target in
     echo "$out/$name.zip"
     ../../scripts/release/build-windows-installer.sh \
         "$root" "Moonmux" "$version" "$(basename "$binary")" "dev.moonmux.app" \
-        "$out" "$name-setup" "https://github.com/moonframehq/moonmux"
+        "$out" "$name-setup" "https://github.com/moonframehq/moonframe/tree/main/apps/moonmux"
     ;;
 *)
     tar -C "$work" -czf "$out/$name.tar.gz" "$name"
