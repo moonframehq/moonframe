@@ -62,7 +62,7 @@ type Publication = (Data, Option<moonframe_core::perf::ProviderInput>);
 
 pub(crate) struct Hub {
     /// The app's providers, which publish data as `app.<name>`.
-    providers: Providers,
+    pub(super) providers: Providers,
     /// How each process or socket provider's link stands: `app.links`.
     links: BTreeMap<String, Data>,
     /// How each provider's run stands: `app.providers`.
@@ -82,6 +82,9 @@ pub(crate) struct Hub {
     /// Open scratch windows across all main windows: canonical folder to
     /// `(entry name, owning window)`.
     scratch: HashMap<PathBuf, (String, WeakEntity<MoonframeApp>)>,
+    /// The Plugins window while it is open: one for the app, so no two show
+    /// what is installed differently.
+    pub(super) plugins: Option<WindowHandle<Root>>,
     visible_mods_only: bool,
 }
 
@@ -129,6 +132,11 @@ impl Hub {
 
     pub(super) fn entries(&self) -> &moonframe_core::entries::Entries {
         &self.launch.entries
+    }
+
+    #[cfg(test)]
+    pub(crate) fn runs_provider(&self, name: &str) -> bool {
+        self.providers.running(name)
     }
 
     pub(super) fn entry_roots(&self, roots: Roots) -> Roots {
@@ -272,6 +280,7 @@ impl Hub {
                 tailor: None,
                 zoom: zooming::Zoom::default(),
                 scratch: HashMap::new(),
+                plugins: None,
                 visible_mods_only: workspace.visible_mods_only(),
             }
         });
@@ -400,18 +409,15 @@ impl Hub {
         }
     }
 
-    /// Restarts the providers whose folders changed (from `roots`, if
-    /// given); the names of those that are gone, and `app.providers`
+    /// Restarts the providers whose folders `change` finds changed; the
+    /// names of those that are gone, and `app.providers`
     /// shared again without them.
     pub(super) fn reload_providers(
         &mut self,
-        roots: Option<Roots>,
+        change: impl FnOnce(&mut Providers),
     ) -> (Vec<String>, Vec<(WeakEntity<MoonframeApp>, Delivery)>) {
         let before: Vec<String> = self.providers.names().map(str::to_owned).collect();
-        match roots {
-            Some(roots) => self.providers.set_roots(roots),
-            None => self.providers.reload(),
-        }
+        change(&mut self.providers);
         let gone: Vec<String> = before
             .into_iter()
             .filter(|name| !self.providers.names().any(|now| now == name.as_str()))
@@ -849,6 +855,7 @@ fn menu_actions(cx: &mut App) {
         on_front(cx, |app, cx| app.show_component(&action.name, cx));
     });
     cx.on_action(|_: &ShowThemes, cx| on_front(cx, MoonframeApp::show_themes));
+    cx.on_action(|_: &ShowPlugins, cx| on_front(cx, MoonframeApp::show_plugins));
     cx.on_action(|action: &SetAppearance, cx| {
         on_front(cx, |app, cx| app.set_appearance(action.appearance, cx));
     });

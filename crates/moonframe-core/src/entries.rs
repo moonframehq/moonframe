@@ -367,12 +367,13 @@ impl Entry {
 
 /// Each `components/<name>.luau` under an entry's folder, by name.
 pub(crate) fn components(folder: &Path) -> BTreeMap<String, PathBuf> {
-    let Ok(read) = std::fs::read_dir(folder.join("components")) else {
+    let Ok(read) = crate::disk::list(&folder.join("components")) else {
         return BTreeMap::new();
     };
-    read.flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.is_file() && path.extension().is_some_and(|ext| ext == "luau"))
+    read.into_iter()
+        .filter(|path| {
+            crate::disk::is_file(path) && path.extension().is_some_and(|ext| ext == "luau")
+        })
         .filter_map(|path| Some((path.file_stem()?.to_str()?.to_owned(), path.clone())))
         .collect()
 }

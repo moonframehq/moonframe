@@ -30,6 +30,8 @@ mod release;
 // keep-sorted end
 
 #[cfg(feature = "updates")]
+pub(crate) use release::text;
+#[cfg(feature = "updates")]
 pub use {
     beta::{beta, load as load_beta, set_beta},
     install::{relaunch, stage},

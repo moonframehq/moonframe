@@ -63,6 +63,7 @@ mod page_width_bench;
 mod panel_window;
 mod paste;
 mod pick_block;
+mod plugins;
 mod project_editor;
 mod reach_end;
 mod reach_end_bench;
