@@ -25,6 +25,7 @@ pub(crate) fn natives() -> Natives {
         ("gitlab", moonframe_forge::gitlab),
         ("history", moonframe_transcripts::native),
         ("library", moonframe_documents::native),
+        ("past", moonframe_past::native),
         ("pi", moonframe_pi::pi),
         ("planner", moonframe_planner::native),
         ("procs", moonframe_procs::native),

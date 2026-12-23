@@ -54,6 +54,7 @@ moonframe-fs.workspace          = true
 moonframe-git.workspace         = true
 moonframe-mux                   = { features = ["herdr-core", "terminal"], workspace = true }
 moonframe-packages              = { default-features = false, path = "../moonframe-packages" }
+moonframe-past.workspace        = true
 moonframe-pi.workspace          = true
 moonframe-planner.workspace     = true
 moonframe-procs.workspace       = true
