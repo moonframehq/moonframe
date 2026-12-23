@@ -1,25 +1,18 @@
 local slider = use "slider"
 
--- 1: two offers. 2: a third beside them.
-local STEP = {step}
-
--- Out of 10: the first two from what they said, the others guesses to correct.
 local MATTERS = {
-	{ key = "pay", label = "Pay", harbor = 7, fennel = 5, quill = 9 },
-	{ key = "time", label = "Free time", harbor = 5, fennel = 9, quill = 4 },
-	{ key = "remote", label = "Working from home", harbor = 4, fennel = 10, quill = 1 },
-	{ key = "growth", label = "Room to grow", harbor = 7, fennel = 6, quill = 8 },
-	{ key = "people", label = "The team", harbor = 7, fennel = 7, quill = 5 },
+	{ key = "pay", label = "Pay", weight = 6 },
+	{ key = "time", label = "Free time", weight = 8 },
+	{ key = "remote", label = "Working from home", weight = 5 },
+	{ key = "growth", label = "Room to grow", weight = 7 },
+	{ key = "people", label = "The team", weight = 5 },
 }
+-- Out of 10: pay, time and remote from what they said, the others are guesses.
 local OFFERS = {
-	{ key = "harbor", name = "Harbor", about = "$112,000 · 2 days at home · 5-day week" },
-	{ key = "fennel", name = "Fennel", about = "$98,000 · fully remote · 4-day week" },
+	{ key = "harbor", name = "Harbor", about = "$112,000 · 2 days at home · 5-day week", pay = 7, time = 5, remote = 4, growth = 7, people = 7 },
+	{ key = "fennel", name = "Fennel", about = "$98,000 · fully remote · 4-day week", pay = 5, time = 9, remote = 10, growth = 6, people = 7 },
 }
-if STEP == 2 then
-	table.insert(OFFERS, { key = "quill", name = "Quill", about = "$125,000 · in the office · 5-day week" })
-end
-local DEFAULTS = { pay = 6, time = 8, remote = 5, growth = 7, people = 5 }
-local BAR = if STEP == 2 then 172 else 250
+local BAR = ({ 250, 250, 172, 124 })[#OFFERS] or 124
 local SLIDER = 290
 
 return mod {
@@ -27,7 +20,10 @@ return mod {
 	agents = true,
 	init = function(previous)
 		local state = previous or {}
-		state.weight = state.weight or table.clone(DEFAULTS)
+		state.weight = state.weight or {}
+		for _, item in MATTERS do
+			state.weight[item.key] = state.weight[item.key] or item.weight
+		end
 		return state
 	end,
 	update = function(state, msg)
@@ -41,7 +37,7 @@ return mod {
 			local weight = state.weight[item.key]
 			sum += weight
 			for _, offer in OFFERS do
-				score[offer.key] = (score[offer.key] or 0) + weight * item[offer.key]
+				score[offer.key] = (score[offer.key] or 0) + weight * (offer[item.key] or 5)
 			end
 		end
 		local best = 0
@@ -57,9 +53,9 @@ return mod {
 			local rows = {}
 			for _, item in MATTERS do
 				table.insert(rows, ui.column { style = { gap = 5 },
-					ui.row { ui.text { item.label, size = "small", tone = "muted" }, ui.spacer(), ui.text { tostring(item[offer.key]), size = "small" } },
+					ui.row { ui.text { item.label, size = "small", tone = "muted" }, ui.spacer(), ui.text { tostring(offer[item.key] or 5), size = "small" } },
 					ui.row { height = 5, width = BAR, style = { background = "secondary", radius = 3 },
-						ui.row { height = 5, width = BAR * item[offer.key] / 10, style = { background = color, radius = 3 } },
+						ui.row { height = 5, width = BAR * (offer[item.key] or 5) / 10, style = { background = color, radius = 3 } },
 					},
 				})
 			end
@@ -79,7 +75,7 @@ return mod {
 		for index = 1, #MATTERS, 2 do
 			local pair = {}
 			for _, item in { MATTERS[index], MATTERS[index + 1] } do
-				table.insert(pair, slider { label = item.label, value = state.weight[item.key], min = 0, max = 10, default = DEFAULTS[item.key], width = SLIDER, change = { weigh = item.key } })
+				table.insert(pair, slider { label = item.label, value = state.weight[item.key], min = 0, max = 10, default = item.weight, width = SLIDER, change = { weigh = item.key } })
 			end
 			table.insert(sliders, ui.row { style = { gap = 20 }, table.unpack(pair) })
 		end
