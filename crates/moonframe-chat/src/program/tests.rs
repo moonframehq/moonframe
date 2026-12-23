@@ -1,7 +1,7 @@
 use crate::program::help_names_mcp_option;
 #[cfg(unix)]
 use {
-    crate::program::{takes_mcp_servers, takes_mcp_servers_within},
+    crate::program::{list_agents, takes_mcp_servers, takes_mcp_servers_within},
     std::{
         ffi::OsStr,
         os::unix::fs::PermissionsExt,
@@ -97,4 +97,46 @@ fn help_check_bounds_a_stalling_program_and_reaps_it() {
         .unwrap();
     let pid = Pid::from_raw(raw).unwrap();
     assert!(test_kill_process(pid).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_stalling_list_of_agents_is_given_up_when_late_or_no_longer_wanted() {
+    let dir = tempfile::tempdir().unwrap();
+    let stalling = dir.path().join("stalling");
+    std::fs::write(&stalling, "#!/bin/sh\nsleep 60\n").unwrap();
+    std::fs::set_permissions(&stalling, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = OsStr::new("/usr/bin:/bin");
+
+    let started = Instant::now();
+    let late = list_agents(&stalling, path, Duration::from_millis(300), &|| false);
+    assert!(late.is_none());
+    // Closed once it runs: long before it would be late.
+    let closed = || started.elapsed() > Duration::from_millis(600);
+    assert!(list_agents(&stalling, path, Duration::from_secs(50), &closed).is_none());
+    assert!(started.elapsed() < Duration::from_secs(20));
+}
+
+#[cfg(unix)]
+#[test]
+fn what_an_ended_program_left_running_is_killed_when_late() {
+    use rustix::process::{Pid, test_kill_process};
+    let dir = tempfile::tempdir().unwrap();
+    for (name, exit) in [("done", 0), ("failed", 1)] {
+        let leaving = dir.path().join(name);
+        let script = format!("#!/bin/sh\nsleep 60 &\necho $! > \"$0.pid\"\nexit {exit}\n");
+        std::fs::write(&leaving, script).unwrap();
+        std::fs::set_permissions(&leaving, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Long enough for a busy machine to start the shell.
+        let path = OsStr::new("/usr/bin:/bin");
+        assert!(list_agents(&leaving, path, Duration::from_secs(2), &|| false).is_none());
+        let pid = std::fs::read_to_string(leaving.with_extension("pid")).unwrap();
+        let pid = Pid::from_raw(pid.trim().parse().unwrap()).unwrap();
+        // Its new parent reaps it soon.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while test_kill_process(pid).is_ok() {
+            assert!(Instant::now() < deadline, "{name} left it running");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
 }

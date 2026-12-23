@@ -10,7 +10,8 @@ moonframe --profile simple
 
 Its chats run in Sheprd's `sheprd-acp`, which a released Simple carries
 inside it; a linked one uses the one Sheprd installed. It needs an agent,
-such as Claude Code, signed in.
+such as Claude Code, signed in. New chats start with Claude, or while that is
+not installed, with the first agent that is.
 
 - The first time it opens as a launcher, on a new chat, and grows as you send,
   open a menu or write more than a line. Earlier chats are under Cmd-Y.
