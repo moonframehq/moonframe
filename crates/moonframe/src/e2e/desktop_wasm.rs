@@ -135,6 +135,9 @@ fn wait_for_text(cx: &mut TestAppContext, app: &Entity<MoonframeApp>, needle: &s
     let deadline = Instant::now() + Duration::from_secs(20);
     let target = TextOf::Mod("shell".into());
     loop {
+        // A burst can exhaust the hub's delivery budget between "running"
+        // and "completed". Wall-clock sleep doesn't fire GPUI's test timers.
+        cx.executor().advance_clock(Duration::from_millis(2));
         cx.run_until_parked();
         let text = app.read_with(cx, |app, _| {
             app.workspace.drawn_text(&target).unwrap_or_default()

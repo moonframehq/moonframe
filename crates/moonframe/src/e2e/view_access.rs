@@ -136,6 +136,7 @@ fn reads_list_coverage_without_drawing_more_rows(cx: &mut TestAppContext) {
     });
 }
 
+#[cfg(any(feature = "acp", feature = "chat"))]
 #[gpui_kit::test]
 fn an_agent_uses_the_view_and_commands_a_mod_offers(cx: &mut TestAppContext) {
     let mut window = open(

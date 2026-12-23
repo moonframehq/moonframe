@@ -13,7 +13,7 @@ use {
     crate::{Context, Event, json},
     moonframe_core::{Data, Error},
     std::{
-        cell::Cell,
+        cell::RefCell,
         collections::BTreeMap,
         panic::{AssertUnwindSafe, catch_unwind},
         path::{Path, PathBuf},
@@ -29,8 +29,9 @@ use {
 
 mod access;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub(crate) struct Dispatch {
+    pub(crate) ticket: crate::correlation::Ticket,
     pub(crate) window: Option<u64>,
     pub(crate) sequence: Option<std::num::NonZeroU64>,
 }
@@ -38,11 +39,23 @@ pub(crate) struct Dispatch {
 thread_local! {
     /// The window whose message the provider on this thread is handling,
     /// which what it sends meanwhile answers.
-    static ANSWERING: Cell<Option<Dispatch>> = const { Cell::new(None) };
+    static ANSWERING: RefCell<Option<Dispatch>> = const { RefCell::new(None) };
 }
 
 pub(crate) fn dispatch_sequence() -> Option<std::num::NonZeroU64> {
-    ANSWERING.get()?.sequence
+    ANSWERING.with_borrow(|current| current.as_ref()?.sequence)
+}
+
+/// Snapshot both fields from one receive. Count even a refresh toward
+/// fan-out, though it never carries a request token itself.
+pub(crate) fn job_dispatch() -> (Option<std::num::NonZeroU64>, crate::correlation::Ticket) {
+    ANSWERING.with_borrow(|current| match current {
+        Some(dispatch) => (
+            dispatch.sequence,
+            crate::correlation::Proof::claim(&dispatch.ticket),
+        ),
+        None => (None, None),
+    })
 }
 
 /// Which of the app's windows a message came from, kept by a native
@@ -218,7 +231,7 @@ impl Handle {
     /// `receive` returns (each tick, say) still reaches only that window's
     /// mod. Outside `receive` it is every window.
     pub fn origin(&self) -> Origin {
-        Origin(ANSWERING.get().and_then(|dispatch| dispatch.window))
+        Origin(ANSWERING.with_borrow(|current| current.as_ref()?.window))
     }
 
     /// Sends `msg` to the mod `to` in the window `origin` names, as
@@ -392,7 +405,11 @@ pub(crate) fn run(context: &Context, factory: Option<Factory>) {
                     }
                     Ok(())
                 });
-                ANSWERING.set(None);
+                if let Some(dispatch) = ANSWERING.take()
+                    && result.is_ok()
+                {
+                    crate::correlation::Proof::finish(&dispatch.ticket);
+                }
                 result
             },
             Err(RecvTimeoutError::Timeout) => guarded(&mut || {
@@ -438,6 +455,7 @@ mod tests {
         };
         let host = Handle::new("p", Path::new("."), Data::Nil, events);
         ANSWERING.set(Some(Dispatch {
+            ticket: None,
             window: Some(3),
             sequence: std::num::NonZeroU64::new(1),
         }));
