@@ -17,7 +17,7 @@ const amount = text => {
   const found = /\$?\s?(\d[\d,]*(?:\.\d+)?)\s?(k\b)?/i.exec(text);
   return found && Number(found[1].replace(/,/g, "")) * (found[2] ? 1000 : 1);
 };
-const pieces = text => text.split(/\s*(?:,|;|\n|&|\band\b)\s*/i).map(tidy).filter(Boolean).slice(0, 12).map(item => capital(item.slice(0, 60)));
+const pieces = text => [...new Set(text.split(/\s*(?:,|;|\n|&|\band\b)\s*/i).map(tidy).filter(Boolean).map(item => capital(item.slice(0, 60))))].slice(0, 12);
 const joined = items => items.length < 2 ? items.join("") : items.slice(0, -1).join(", ") + " and " + items.at(-1);
 const strong = items => joined(items.map(item => `**${item.replace(/\*/g, "")}**`));
 
@@ -41,6 +41,20 @@ function find(rows, name, words) {
     if (share > most) [best, most] = [row, share];
   }
   return most >= 0.3 ? best : undefined;
+}
+
+// "It is not done", "I haven't started".
+const NOT = /\b(?:not|never|undo|(?:has|have|had|is|are|was|were|did|do|does)nt)\b|n't\b/i;
+
+// Names for new rows that neither the file nor what the window kept uses.
+function unused(at) {
+  const given = new Set(), known = at.source + JSON.stringify(at.state);
+  return base => {
+    let name = base;
+    for (let next = 2; given.has(name) || new RegExp(`\\b${name}\\b`).test(known); next++) name = base + next;
+    given.add(name);
+    return name;
+  };
 }
 
 const ADD = /\b(?:add|include|put in|also need|we need|i need|don'?t forget|remember|throw in)\b:?\s*(?:an?other\s+)?(.+)/i;
@@ -121,7 +135,7 @@ const EDITS = {
       const remote = /\b(?:fully |all |100% )?remote\b/i.test(words), home = Number(/(\d) days? (?:at home|from home|remote|wfh)/i.exec(digits(words))?.[1] ?? 0), short = /\b(?:4|four)[- ]day\b/i.test(words);
       const where = home ? count(home, "day") + " at home" : remote ? "fully remote" : "in the office";
       const scores = `pay = ${rate(pay)}, time = ${Math.min(10, (short ? 7 : 4) + (home ? 1 : remote ? 2 : 0))}, remote = ${home ? Math.min(10, home * 2) : remote ? 10 : 1}, growth = 6, people = 6`;
-      at.source = write(at.source, "OFFERS", [...offers, `\t{ key = "o${offers.length}${pay}", name = ${quote(called)}, about = "$${pay.toLocaleString("en-US")} · ${where} · ${short ? 4 : 5}-day week", ${scores} },`]);
+      at.source = write(at.source, "OFFERS", [...offers, `\t{ key = "${unused(at)("offer")}", name = ${quote(called)}, about = "$${pay.toLocaleString("en-US")} · ${where} · ${short ? 4 : 5}-day week", ${scores} },`]);
       return at.say(`**${called}** is in, next to the others.\n\nI gave it 6 for growth and for the team, because you haven't said. What are they like?`);
     }
     const matters = lines(at.source, "MATTERS"), label = row => field(row, "label");
@@ -144,7 +158,7 @@ const EDITS = {
       }
     }
     if (extra) {
-      const item = capital(tidy(extra).replace(/^(?:for|a score for|a row for)\s+/i, "").slice(0, 28)), key = "m" + (plain(item).match(/[a-z]+/g) ?? ["x"]).join("");
+      const item = capital(tidy(extra).replace(/^(?:for|a score for|a row for)\s+/i, "").slice(0, 28)), key = unused(at)("m" + (plain(item).match(/[a-z]+/g) ?? ["x"]).join(""));
       if (matters.length > 7) return at.say("Eight things is plenty to weigh at once. Take one out first.");
       at.source = write(at.source, "MATTERS", [...matters, `\t{ key = "${key}", label = ${quote(item)}, weight = 5 },`]);
       return at.say(`**${item}** counts too now. Every offer starts at 5 out of 10, so tell me how each one does, like "${name(offers[0])} gets 8 for ${item.toLowerCase()}".`);
@@ -182,10 +196,10 @@ const EDITS = {
     }
     const ran = /\b(?:did|done|finished|tick|ran|completed)\b.*\bweeks? (\d+)/i.exec(text) ?? /\bweeks? (\d+)\b.*\b(?:done|did|finished)/i.exec(text);
     if (ran) {
-      const week = Math.min(Number(ran[1]), Number(valueOf(at.source, "WEEKS"))), done = { ...at.state.done };
-      for (const kind of ["easy", "quick", week === Number(valueOf(at.source, "WEEKS")) ? "race" : "long"]) done[`${week}-${kind}`] = true;
+      const not = NOT.test(text), week = Math.min(Number(ran[1]), Number(valueOf(at.source, "WEEKS"))), done = { ...at.state.done };
+      for (const kind of ["easy", "quick", week === Number(valueOf(at.source, "WEEKS")) ? "race" : "long"]) done[`${week}-${kind}`] = !not;
       at.state = { ...at.state, done, week };
-      say(`Week ${week} is ticked. Nice work.`);
+      say(not ? `Week ${week} isn't ticked any more.` : `Week ${week} is ticked. Nice work.`);
     }
     return did;
   },
@@ -211,13 +225,13 @@ const EDITS = {
     if (more) {
       const names = /local NAMES = (.*)/.exec(at.source)[1], who = [...names.matchAll(/(\w\w) = "([^"]+)"/g)].find(([, , name]) => new RegExp(`\\bfor ${name}\\b`, "i").test(more))?.[1] ?? "ME";
       const text = more.replace(when?.said ?? /$^/, "").replace(/\bfor (?:Alex|Sofia|me)\b/i, "").replace(/^(?:a |an |the )?(?:task|card|item|todo|reminder)s?(?: called)?(?: to)?[: ]\s*/i, "");
-      const rows = pieces(text).map((item, index) => `\t{ id = "t${tasks.length + index}x${Object.keys(at.state.at ?? {}).length}", at = "todo", title = ${quote(item)}, ${when ? `date = "By ${when.text}", due = ${when.due}, ` : ""}owner = "${who}" },`);
+      const id = unused(at), rows = pieces(text).map(item => `\t{ id = "${id("task")}", at = "todo", title = ${quote(item)}, ${when ? `date = "By ${when.text}", due = ${when.due}, ` : ""}owner = "${who}" },`);
       if (!rows.length) return at.say('What should the card say? Try "add: call the landlord by March 1".');
       at.source = write(at.source, "TASKS", [...tasks, ...rows]);
       return at.say(`Added ${strong(pieces(text))} to do${when ? ", by " + when.text : ""}. Drag it when it's under way.`);
     }
     const row = find(tasks, title, words);
-    const to = /\b(?:done|did|finished|booked|sold|signed|sorted|completed?|told|packed|bought|switched)\b/i.test(words) ? ["done", "done"] : /\b(?:started|under way|underway|doing|working on|in progress)\b/i.test(words) ? ["doing", "under way"] : /\b(?:not done|to ?do|undo)\b/i.test(words) ? ["todo", "to do"] : undefined;
+    const to = NOT.test(words) || /\bto ?do\b/i.test(words) ? ["todo", "to do"] : /\b(?:done|did|finished|booked|sold|signed|sorted|completed?|told|packed|bought|switched)\b/i.test(words) ? ["done", "done"] : /\b(?:started|under way|underway|doing|working on|in progress)\b/i.test(words) ? ["doing", "under way"] : undefined;
     if (row && to) {
       at.send.push({ drop: to[0], phase: "drop", carry: { task: field(row, "id") }, y: 0 });
       return at.say(`**${title(row)}** is ${to[1]}.`);
@@ -247,7 +261,7 @@ const EDITS = {
 
   toast(words, at) {
     const text = at.state.text ?? "", paragraphs = text.split(/\n\n+/);
-    const put = next => { at.source = at.source.replace(/local DRAFT = \[\[[\s\S]*?\]\]/, () => `local DRAFT = [[${next.replaceAll("]]", "] ]")}]]`); };
+    const put = next => { at.source = at.source.replace(/local DRAFT = \[\[[\s\S]*?\]\]/, () => `local DRAFT = [[${next.replace(/\](?=\]|$)/g, "] ")}]]`); };
     const swap = /\b(\w+)(?:'s name)? is (?:called |named |actually |really )?([A-Z][\w-]*),? not (?:\w+)/.exec(words);
     const names = /\b([A-Z][\w-]*),? not ([A-Z][\w-]*)/.exec(words) ?? undefined, change = RENAME.exec(words);
     const [from, to] = names ? [names[2], names[1]] : change ? [tidy(change[1]), tidy(change[2])] : swap ? [swap[1], swap[2]] : [];
@@ -288,14 +302,17 @@ const EDITS = {
     const tick = /\b(?:done|got|have|bought|packed|tick|check(?:ed)?(?: off)?|finished|did)\b/i.test(words) && !ADD.test(words);
     const found = tick && !all && find(items, name, words);
     if (tick && (all || found)) {
-      for (const item of all ? items : [found]) done[name(item)] = true;
+      const not = NOT.test(words);
+      for (const item of all ? items : [found]) done[name(item)] = !not;
       at.state = { ...at.state, done };
+      if (not) return at.say(all ? "Nothing is ticked now." : `**${name(found)}** isn't ticked any more.`);
       return at.say(all ? "All ticked. That's everything." : `**${name(found)}** is ticked.`);
     }
     const more = after(words, ADD) || (/\?|^(?:no|yes|hm+|wh\w+|huh|stop|test|make|show|in)\b/i.test(words) || !/,/.test(words) && words.split(/\s+/).length > 3 ? undefined : words);
     if (more) {
       const have = items.map(name), fresh = pieces(more).filter(item => !have.includes(item));
       if (!fresh.length) return at.say("That's on it already.");
+      if (fresh.some(item => done[item])) at.state = { ...at.state, done: Object.fromEntries(Object.entries(done).filter(([item]) => !fresh.includes(item))) };
       save([...items, ...fresh.map(item => `\t${quote(item)},`)]);
       return at.say(`Added ${strong(fresh)}.`);
     }
@@ -406,7 +423,7 @@ const EDITS = {
       if (main) return at.say("main has nothing to propose. Pick a worktree at the left first.");
       if (pr(tree)) return at.say(`It has one: **#${pr(tree)}**.`);
       if (work(tree) === "clean") return at.say("Nothing changed there yet, so there's nothing to open a pull request for.");
-      const committed = commit(), branch = name(tree), number = branch === "simple-ideas" ? 601 : 640;
+      const committed = commit(), branch = name(tree), number = branch === "simple-ideas" ? 601 : Math.max(639, ...trees.map(pr)) + 1;
       at.ran.push(`git push -u origin ${branch}`, "gh pr create --fill");
       save(tree, put(put(put(tree, "work", '"open"'), "pr", number), "checks", '"pending"'));
       at.later = source => {
@@ -462,13 +479,14 @@ const EDITS = {
     if (factor) {
       if (matters.length > 5) return at.say("Six things is plenty to score. Take one out first.");
       const item = pieces(factor)[0];
-      at.source = write(at.source, "MATTERS", [...matters, `\t{ key = "m${matters.length}${plain(item).replace(/[^a-z]/g, "")}", label = ${quote(item)} },`]);
+      at.source = write(at.source, "MATTERS", [...matters, `\t{ key = "${unused(at)("matter")}", label = ${quote(item)} },`]);
       return at.say(`You can score **${item.toLowerCase()}** too now.`);
     }
     if (more) {
       const extra = pieces(more.replace(/^(?:a |the )?(?:third|fourth|new|other|another)(?: (?:option|one))?:?\s+/i, "")).slice(0, 4 - options.length);
       if (!extra.length) return at.say("Four fit side by side here. Tell me which one to drop first.");
-      at.source = write(at.source, "OPTIONS", [...options, ...extra.map((item, index) => `\t{ key = "o${options.length + index}${plain(item).replace(/[^a-z]/g, "")}", name = ${quote(item)} },`)]);
+      const key = unused(at);
+      at.source = write(at.source, "OPTIONS", [...options, ...extra.map(item => `\t{ key = "${key("option")}", name = ${quote(item)} },`)]);
       return at.say(`${strong(extra)} ${extra.length > 1 ? "are" : "is"} in. Everything starts at 5.`);
     }
   },
@@ -597,7 +615,7 @@ const TALK = [
   [/^(?:thanks?|thank you|thx|ty|merci|gracias|great|cool|nice|wow|awesome|perfect|love it|amazing|good job|well done|ok(?:ay)?|lol|haha+)\b[\s,!.]*(?:you|so much|a lot|one|job|work|stuff|thanks|cool|great|it works|this is \w+)?[\s!.]*$/i, () => "Glad you like it. Want to change anything?"],
   [/^(?:bye|goodbye|see you|ciao)\b/i, () => "Bye! In the app, this chat would be waiting for you with its window."],
   [/\bhow are you\b/i, () => "Good, thanks. What are we making?"],
-  [/^(?:tell|know|got|do you know|make me laugh).{0,12}(?:joke|laugh|$)/i, () => "I asked for a window, and it opened up to me.\n\nI'm better at lists."],
+  [/^(?:tell|know|got|do you know)\b.{0,16}\bjokes?\b|^make me laugh\b/i, () => "I asked for a window, and it opened up to me.\n\nI'm better at lists."],
   [/\bwhy is the sky blue\b/i, () => "Sunlight is a mix of every color. As it crosses the air, tiny molecules scatter **blue light** far more than red, so blue reaches your eyes from every direction.\n\nNo window needed for that one."],
   [/\bwhat(?:'s| is) the (?:time|date)|what (?:time|day) is it\b/i, () => `It's ${new Date().toLocaleString("en-US", { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })}.`],
   [/^(?:how much (?:is|does) (?:it|this|simple)|how (?:do|can) i (?:get|install|download|try)|is (?:it|this|simple) (?:free|open)|where (?:do|can) i (?:get|download)|pricing|price|download|install)\b/i, () => "Simple is free and open source. You bring your own coding agent. There's more under **Get Simple**, further down this page."],
@@ -619,6 +637,8 @@ export function reply(words, chat) {
   for (const [pattern, answer] of TALK) if (pattern.test(words)) return { say: answer() };
   const total = sum(words);
   if (total !== undefined) return { say: `**${total}**` };
+
+  if (chat.id && /^(?:(?:please|no|wait|actually)[ ,]+)*(?:don'?t|do not|never) (?:add|change|commit|delete|drop|merge|move|open|push|remove|rename)\b/i.test(words)) return { say: "Fine, I left it as it is." };
 
   const said = [], at = { source: chat.source, state: chat.state ?? {}, send: [], ran: [], say: line => (said.push(line), true) };
   const opened = opening(words, chat);

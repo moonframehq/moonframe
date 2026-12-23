@@ -72,10 +72,10 @@ for (const idea of ideas()) assert(chat().say(idea).source, idea);
 const CHATS = {
   offers: [["Add a third offer from Acme, $130k, two days at home", "Acme", "$130,000 · 2 days at home"], ["Harbor went up to $125k", "$125,000"], ["Also score the commute", "The commute|Commute"], ["Fennel gets 9 for commute", "9"], ["Remove Harbor", "-Harbor"], ["I don't care about pay"], ["the team matters most"], ["which one should I take?"], ["rename Fennel to Basil", "Basil", "-Fennel"], ["put the chat on the left and make it green"]],
   run: [["show it as a calendar", "Kilometers a day"], ["make it a half marathon in 12 weeks", "21"], ["in miles please", "Miles a day", "13"], ["long runs on Friday"], ["quick runs on Sunday"], ["add a race-day list", "Bib and pins"], ["remove the race-day list", "-Bib and pins"], ["I did week 2"], ["back to the weekly view", "Week 2"], ["six weeks", "-W7"]],
-  move: [["Add: call the landlord and measure the windows by March 1", "Call the landlord", "Measure the windows", "By Mar 1"], ["the van is booked", "3 of 11 done"], ["I finished packing the books", "4 of 11 done"], ["remove the sofa", "-Sell the old sofa"], ["We move on April 3 instead", "Moving on Apr 3"], ["as a list by date", "Soonest first"], ["change Sofia to Ben", "Ben", "-Sofia"], ["add buy tape for Alex", "Buy tape"]],
+  move: [["Add: call the landlord and measure the windows by March 1", "Call the landlord", "Measure the windows", "By Mar 1"], ["the van is booked", "3 of 11 done"], ["the van is not done", "2 of 11 done"], ["we haven't booked the van", "2 of 11 done"], ["don't remove the sofa", "Sell the old sofa"], ["the van is booked", "3 of 11 done"], ["I finished packing the books", "4 of 11 done"], ["remove the sofa", "-Sell the old sofa"], ["We move on April 3 instead", "Moving on Apr 3"], ["as a list by date", "Soonest first"], ["change Sofia to Ben", "Ben", "-Sofia"], ["add buy tape for Alex", "Buy tape"]],
   verbs: [["add querer", "tener"], ["show them all on one page", "quise", "6 verbs"], ["remove tener", "-tuve"], ["add three more", "8 verbs"], ["quiz me", "Pick one"], ["next"], ["start again", "0 right"]],
-  toast: [["Change Maya to Anna", "Anna", "-Maya"], ["Add that they met at a bus stop in the rain", "They met at a bus stop"], ["shorter"], ["He once fixed my bike in the dark with a spoon", "with a spoon"], ["it's Tim, not Tom", "Tim", "-Tom"], ['add ]] "quotes" \\ and { braces }', "braces"]],
-  list: [["milk, eggs and bread", "Milk", "Eggs", "Bread"], ["add coffee", "Coffee"], ["I got the milk", "1 of 4"], ["great, add tea", "Tea"], ["sort it"], ["remove eggs", "-Eggs"], ["clear the done ones", "-Milk"], ["call it Saturday shop", "Saturday shop"], ['add "x\\" and {y}', "{y}"], ["add red onions", "Red onions"], ["everything is done", "All done"]],
+  toast: [["Change Maya to Anna", "Anna", "-Maya"], ["Add that they met at a bus stop in the rain", "They met at a bus stop"], ["shorter"], ["He once fixed my bike in the dark with a spoon", "with a spoon"], ["it's Tim, not Tom", "Tim", "-Tom"], ['add ]] "quotes" \\ and { braces }', "braces"], ["add [a [note]]", "note"]],
+  list: [["milk, eggs and bread", "Milk", "Eggs", "Bread"], ["add coffee", "Coffee"], ["I got the milk", "1 of 4"], ["I haven't got the milk", "0 of 4"], ["got the milk", "1 of 4"], ["great, add tea", "Tea"], ["sort it"], ["remove eggs", "-Eggs"], ["clear the done ones", "-Milk"], ["call it Saturday shop", "Saturday shop"], ['add "x\\" and {y}', "{y}"], ["add red onions", "Red onions"], ["everything is done", "All done"]],
   budget: [["hotel $420 and parking $30.50", "Hotel", "$450.50"], ["5 people", "for 5"], ["add a 20% tip", "Tip", "$540.60"], ["hotel is $1,200 now", "$1,200"], ["remove parking", "-Parking"]],
   compare: [["add staying home", "Staying home"], ["score them on weather too", "Weather"], ["the first gets 9 for weather", "First one is ahead"], ["rename second one to Porto", "Porto"], ["remove staying home", "-Staying home"]],
   trip: [["Skip Santa Cruz, and add McWay Falls at the end.", "McWay Falls", "-Santa Cruz"], ["add Carmel and half moon bay", "Carmel", "Half Moon Bay"], ["add a budget for four", "About $"], ["3 nights"], ["remove the budget", "-Example prices"], ["add Paris"], ["drive it the other way"], ["remove Monterey", "-Monterey"], ["the coast is too long, skip san francisco", "-San Francisco"]],
@@ -120,6 +120,19 @@ talk = chat("offers");
 const before = texts(talk.drawn).filter(text => /^\d+%$/.test(text));
 talk.send({ weigh: "time", value: 0 });
 assert.notDeepEqual(before, texts(talk.drawn).filter(text => /^\d+%$/.test(text)));
+
+// Rows added after others went keep ids of their own.
+for (const [id, first, gone, then] of [["move", "add buy tape and buy string", "remove the sofa", "add buy labels"], ["offers", "Add Acme, $120k", "remove Harbor", "Add Umbra, $120k"], ["compare", "add Porto", "remove Porto", "add Faro"]]) {
+  talk = chat(id);
+  const file = [first, gone, then].map(words => talk.say(words).source).at(-1);
+  const names = [...file.slice(0, file.indexOf("return mod")).matchAll(/^\t\{ (?:id|key) = "([^"]+)"/gm)].map(([, name]) => name);
+  assert.equal(new Set(names).size, names.length, `${id}: ${names}`);
+}
+
+// The last week keeps all of its runs, whatever days they are on.
+talk = chat("run");
+for (const words of ["easy runs on Monday", "quick runs on Sunday", "show it as a calendar"]) talk.say(words);
+assert.equal(nodes(talk.drawn.tree).filter(node => node.msg?.tick?.startsWith("8-")).length, 3);
 
 // A file that doesn't run leaves the last window up.
 assert.throws(() => draw({ open: "return mod {" }));

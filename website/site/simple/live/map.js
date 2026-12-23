@@ -89,6 +89,6 @@ export function map(send) {
     if (stopped !== framed) { const first = !framed; framed = stopped; frame(!first); } else place();
     if (stopped !== told) { told = stopped; legs.forEach(({ seconds }, index) => send({ ...node.routed, route: index + 1, seconds })); }
   }
-  el.update = async now => { node = now; data ??= await road; if (node === now) draw(); };
+  el.update = async now => { node = now; data ??= await road; if (node === now && el.isConnected) draw(); };
   return el;
 }

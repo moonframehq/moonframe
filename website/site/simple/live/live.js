@@ -62,6 +62,7 @@ async function main() {
   // One message at a time; of a drag's moves, only the latest waits.
   let busy = false, queue = [];
   async function send(message) {
+    if (!chat.id) return;
     const last = queue.at(-1);
     if (last && last.phase === "move" && message.phase === "move") queue.pop();
     queue.push(message);
@@ -120,10 +121,13 @@ async function main() {
     return el;
   }
 
-  // Puts a window's file on screen; the window grows for the first one.
+  // Puts a window's file on screen; the window grows for the first one. A chat
+  // left meanwhile puts nothing in the next one.
   async function put(id, source, state, messages = []) {
+    const now = chat;
     let drawn = await ask({ open: source, state });
-    for (const message of messages) drawn = await ask({ send: message });
+    for (const message of messages) if (now === chat) drawn = await ask({ send: message });
+    if (now !== chat) return;
     const first = !chat.id, other = chat.id !== id, before = other ? "" : chat.source;
     // After live.css, so a component's look wins over the defaults.
     styled ||= document.body.appendChild(make("style"));
@@ -131,6 +135,8 @@ async function main() {
     live.dataset.chat = drawn.tab.props.chat;
     live.dataset.open = "";
     Object.assign(chat, { id, source });
+    // Another window starts afresh: a map tells it the driving times again.
+    if (other) pane.replaceChildren();
     show(drawn);
     list(before);
     if (other) flip(false);
@@ -172,17 +178,24 @@ async function main() {
     if (now !== turn) return;
 
     const was = { id: chat.id, source: chat.source, state: chat.state, look };
+    let back;
     let done = step?.window ? { id: step.window, source: windows[step.window], state: {}, say: step.answer } : reply(words, { ...chat, windows, look });
     if (step) done.say = step.answer;
     if (done.undo) {
-      const back = chat.past.pop();
+      back = chat.past.pop();
       done = back ? { ...back, say: "It's back the way it was." } : { say: "There's nothing to undo yet." };
-      if (back && !back.id) { delete live.dataset.open; chat.id = chat.source = undefined; done.source = undefined; }
-    } else if (done.source || done.look) chat.past.push(was);
+      // Only the look changed: what they did in the window since stays.
+      if (back?.dressed) done.source = undefined;
+      else if (back && !back.id) { flip(false); delete live.dataset.open; chat.id = chat.source = chat.state = undefined; }
+    }
+    // A look from before is whole; one asked for changes a part.
+    const wanted = done.look && (back ? done.look : { ...look, ...done.look });
+    const restyled = wanted && Object.keys({ ...look, ...wanted }).some(key => wanted[key] !== look[key]);
+    const edited = done.source && (done.source !== chat.source || done.state !== chat.state || done.send?.length);
+    if (!back && (edited || restyled)) chat.past.push({ ...was, dressed: !edited });
 
-    if (done.look) {
-      const wanted = { ...look, ...done.look };
-      if (Object.keys(wanted).some(key => wanted[key] !== look[key])) {
+    if (wanted) {
+      if (restyled) {
         const lines = kept => Object.entries(kept).map(pair => pair.join()).join("\n");
         work.before(card("style.luau", lines(look), lines(wanted)));
       }
@@ -190,14 +203,17 @@ async function main() {
     }
     for (const command of done.ran ?? []) { work.before(ran(command)); log.scrollTop = log.scrollHeight; await wait(260); }
     if (now !== turn) return;
-    if (done.source && (done.source !== chat.source || done.state !== chat.state || done.send?.length)) {
+    if (edited) {
       const before = chat.id === done.id ? chat.source : "";
       try {
-        await put(done.id, done.source, done.state, done.send);
+        // What they did in the window while this one worked stays.
+        await put(done.id, done.source, done.state === was.state ? chat.state : done.state, done.send);
+        if (now !== turn) return;
         if (before !== done.source) work.before(card("main.luau", before, done.source));
       } catch (error) {
         console.error(error);
-        chat.past.pop();
+        if (now !== turn) return;
+        if (!back) restyled ? chat.past.at(-1).dressed = true : chat.past.pop();
         done.say = "That edit didn't run, so I left the window as it was.";
       }
       await wait(250);
@@ -207,17 +223,20 @@ async function main() {
     work.classList.add("done");
     work.textContent = `Worked ${Math.max(1, Math.round((performance.now() - from) / 1000))}s`;
     // A window changed in the visitor's own way leaves the written chat.
-    if (!step && done.source) chat.steps = [];
+    if (!step && edited) chat.steps = [];
     offer();
     log.scrollTop = log.scrollHeight;
-    if (done.later) wait(3500).then(() => { line = line.then(() => now === turn && report(done.later)).catch(console.error); });
+    if (done.later) wait(3500).then(() => { line = line.then(() => now === turn && report(done.id, done.later)).catch(console.error); });
   }
 
   // What the agent comes back with by itself, such as checks that finished.
-  async function report(later) {
-    const before = chat.source, news = before && later(before);
+  // It holds for the versions an undo goes back to as well.
+  async function report(id, later) {
+    for (const kept of chat.past) if (kept.id === id) kept.source = later(kept.source)?.source ?? kept.source;
+    const now = chat, before = chat.source, news = chat.id === id && later(before);
     if (!news) return;
-    await put(chat.id, news.source, chat.state);
+    await put(id, news.source, chat.state);
+    if (now !== chat) return;
     say(card("main.luau", before, news.source));
     say(prose(news.say));
   }

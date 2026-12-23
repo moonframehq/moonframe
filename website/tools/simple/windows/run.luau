@@ -20,13 +20,18 @@ local RACE = { "Bib and pins", "Shoes you have run in", "Breakfast 3 hours befor
 -- The long run grows from 5 km to just under the race, then the last week rests.
 local function runs(week)
 	local last = week == WEEKS
+	-- Race day is a Sunday, so a run that is on Sundays takes a free day.
+	local free = 1
+	while free == DAY.easy or free == DAY.quick do
+		free += 1
+	end
 	local part = (week - 1) / math.max(1, WEEKS - 2)
 	local function grow(from, to)
 		return math.floor(from + (to - from) * part + 0.5)
 	end
 	return {
-		{ day = if last and DAY.easy == 7 then 1 else DAY.easy, kind = "easy", km = if last then 3 else grow(4, GOAL * 0.55) },
-		{ day = if last and DAY.quick == 7 then 1 else DAY.quick, kind = "quick", km = if last then 3 else grow(3, GOAL * 0.5) },
+		{ day = if last and DAY.easy == 7 then free else DAY.easy, kind = "easy", km = if last then 3 else grow(4, GOAL * 0.55) },
+		{ day = if last and DAY.quick == 7 then free else DAY.quick, kind = "quick", km = if last then 3 else grow(3, GOAL * 0.5) },
 		{ day = if last then 7 else DAY.long, kind = if last then "race" else "long", km = if last then GOAL else grow(5, GOAL * 0.9) },
 	}
 end
