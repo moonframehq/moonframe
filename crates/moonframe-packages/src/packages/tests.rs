@@ -961,4 +961,13 @@ fn a_component_that_shadows_a_trusted_one_is_named() {
     assert_eq!(contents.writers(&trusted).collect::<Vec<_>>(), [
         "components/trip-map"
     ]);
+    // The Plugins window says so too, and what for.
+    let asked = plugins::asks(&contents, &trusted);
+    assert!(
+        asked
+            .iter()
+            .any(|line| line.starts_with("components/trip-map:")
+                && line.ends_with("know where you are")),
+        "{asked:?}"
+    );
 }

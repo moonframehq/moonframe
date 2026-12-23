@@ -146,8 +146,13 @@ fn components(settings: &Data) -> Vec<String> {
 }
 
 /// The component a message is from: `window-1/trip-map#trip` is
-/// `trip-map`. A mod's own message is from none.
+/// `trip-map`. A mod's own message is from none, and so is one from an
+/// external entry (`acme:notes`) or a scratch window (`scratch:notes`):
+/// those may bring a component of any name, which only they see.
 fn drawn_by(from: &str) -> Option<&str> {
+    if from.contains(':') {
+        return None;
+    }
     let (_, component) = from.rsplit_once('/')?;
     component.split('#').next()
 }
@@ -261,12 +266,15 @@ mod tests {
         let told = asks("window-1/trip-map#trip");
         assert_eq!(told.get("ok"), Some(&Data::Bool(true)));
         assert_eq!(told.get("lat"), Some(&Data::Number(48.8566)));
-        // Neither a mod of that name nor another component.
+        // Neither a mod of that name, nor another component, nor one that
+        // an entry or a scratch window may have brought itself.
         for from in [
             "trip-map",
             "trip-map#1",
             "window-1",
             "window-1/other#trip-map",
+            "acme:notes/trip-map#trip",
+            "scratch:notes/trip-map#trip",
         ] {
             let told = asks(from);
             assert_eq!(told.get("ok"), Some(&Data::Bool(false)), "{from}");

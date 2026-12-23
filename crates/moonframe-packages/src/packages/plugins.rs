@@ -308,7 +308,7 @@ fn install_from(
 pub const DECLINED: &str = "declined";
 
 /// What `contents` asks to do, a line each, safe to show.
-fn asks(contents: &Contents, writers: &[String]) -> Vec<String> {
+pub(super) fn asks(contents: &Contents, writers: &[String]) -> Vec<String> {
     let (runs, replaces) = contents.privileged(writers);
     let capabilities = contents.parts().flat_map(|(_, part)| {
         part.asks.iter().flat_map(|(provider, asks)| {
@@ -318,6 +318,11 @@ fn asks(contents: &Contents, writers: &[String]) -> Vec<String> {
     });
     runs.into_iter()
         .chain(replaces.into_iter().map(|name| {
+            if name.starts_with("components/") {
+                return format!(
+                    "{name}: takes the place of a component the app trusts to know where you are"
+                );
+            }
             format!(
                 "{name}: takes the place of a mod the app trusts to start agents, save files, \
                  commit and push, or read sign-ins"
