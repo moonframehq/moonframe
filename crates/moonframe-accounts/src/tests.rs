@@ -2,7 +2,6 @@ use {
     crate::{
         fetch::{Answer, Fetch},
         keep::{Keep, pass},
-        mcp,
         provider::{
             Accounts, Asker, LONGEST, MAX_AT_ONCE, MAX_SHOWN, PATIENCE, heard, masked, party,
         },
@@ -17,6 +16,10 @@ use {
         time::{Duration, Instant},
     },
 };
+
+// The socket's tests run where it is a file.
+#[cfg(unix)]
+use crate::mcp;
 
 const TOKEN: &str = "fmu1-a-real-token";
 
