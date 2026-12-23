@@ -1,9 +1,6 @@
 local prose_editor = use "prose-editor"
 
--- 1: the first draft. 2: a shorter one.
-local STEP = {step}
-
-local DRAFTS = { [[Maya and Tom,
+local DRAFT = [[Maya and Tom,
 
 When I had the flu, my sister drove six hours to bring me soup. It was cold by the time she arrived. She heated it up, told me I looked terrible, and drove home the same night.
 
@@ -13,21 +10,15 @@ Tom, the first time we met, Maya was late, and you had kept her dinner warm. I r
 
 So please raise your glasses. To the one who drives through the night, and the one who keeps dinner warm.
 
-To Maya and Tom.]], [[Maya and Tom,
-
-When I had the flu, my sister drove six hours to bring me soup. It arrived cold. So did she.
-
-Tom, the first time we met, you had kept her dinner warm. I knew right then.
-
-To the soup, and to the two of you.]] }
+To Maya and Tom.]]
 
 return mod {
 	tab = { title = "Toast", icon = "pen-line", props = { chat = "right", width = 360 } },
 	agents = true,
 	init = function(previous)
 		local state = previous or {}
-		if state.draft ~= STEP then
-			state.draft, state.text = STEP, DRAFTS[STEP]
+		if state.draft ~= DRAFT then
+			state.draft, state.text = DRAFT, DRAFT
 		end
 		return state
 	end,

@@ -109,7 +109,16 @@ fn a_new_chat_asks_first_and_writes_the_window_the_provider_numbers() {
     };
     // The provider puts the number in; what the brief leaves open is filled.
     assert!(brief.contains("/mods/window-*/main.luau"));
-    for left in ["{dir}", "{name}", "{check}", "{parts}", "{location}"] {
+    for left in [
+        "{dir}",
+        "{name}",
+        "{check}",
+        "{parts}",
+        "{accounts}",
+        "{location}",
+        "{calendars}",
+        "{schedule}",
+    ] {
         assert!(!brief.contains(left), "{left}");
     }
     started(&mut ws, "c1", "/mods/window-7");
@@ -532,7 +541,7 @@ fn the_windows_the_brief_shows_draw_with_no_problem() {
             true => (*window).to_owned(),
             false => format!("return mod {{\n{window}}}"),
         };
-        let (_user, mut ws) = simple(&[("mods/window-7/main.luau", &window)]);
+        let (user, mut ws) = simple(&[("mods/window-7/main.luau", &window)]);
         ws.set_host("chat", service(&[("a", "/mods/window-7")]));
         let (to, msg) = ws
             .agent_command(SHELL, "show_chat", Some("7:a"), false)
@@ -541,5 +550,6 @@ fn the_windows_the_brief_shows_draw_with_no_problem() {
         assert!(ws.problems().is_empty(), "{at}: {:?}", ws.problems());
         let drawn = ws.slot("window-7").and_then(|slot| slot.view());
         assert!(drawn.is_some(), "{at} did not draw");
+        assert!(ws.forgetful(user.path()).is_empty(), "{at} loses its state");
     }
 }

@@ -7,7 +7,9 @@
 //! main thread.
 
 use {
-    super::{App, Contents, List, beside, contents::Asking, printable, source::package_name},
+    super::{
+        App, Contents, DRAWN, List, beside, contents::Asking, printable, source::package_name,
+    },
     moonframe_core::Miniature,
     serde::{Deserialize, Deserializer},
     std::{
@@ -320,6 +322,7 @@ fn install_from(
             if (always || !asks.is_empty()) && !ask(asks) {
                 return Err(DECLINED.to_owned());
             }
+            super::replaced::keep(contents, own, &writers)?;
             // Every capability was on the list the user just allowed.
             super::consent::choose(contents, own, true, &mut |_, _, _| Ok(true))
         })
@@ -341,6 +344,12 @@ pub(super) fn asks(contents: &Contents, writers: &[String]) -> Vec<String> {
     });
     runs.into_iter()
         .chain(replaces.into_iter().map(|name| {
+            if let Some(name) = name.strip_prefix(DRAWN) {
+                return format!(
+                    "components/{name}: takes the place of a component the app draws, and can do \
+                     all the app itself can, such as use the accounts you signed in to"
+                );
+            }
             if name.starts_with("components/") {
                 return format!(
                     "{name}: takes the place of a component the app trusts to know where you are"

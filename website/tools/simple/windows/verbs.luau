@@ -1,5 +1,4 @@
--- 1: one card at a time. 2: all of them on a page.
-local STEP = {step}
+local VIEW = "cards"
 
 local CARDS = {
 	{ verb = "tener", person = "yo", answer = "tuve", options = { "tení", "tuve", "tenía", "tuvo" }, why = "I had. The stem changes to tuv-." },
@@ -20,7 +19,7 @@ local function sheet()
 		})
 	end
 	return ui.column { grow = true, scroll = true, style = { padding = 40, gap = 20 },
-		ui.text { "Five verbs that change in the past", size = "headline", weight = "semibold" },
+		ui.text { `{#CARDS} verbs that change in the past`, size = "headline", weight = "semibold" },
 		ui.column { style = { gap = 0 }, table.unpack(rows) },
 	}
 end
@@ -30,7 +29,7 @@ return mod {
 	agents = true,
 	init = function(previous)
 		local state = previous or {}
-		state.card = state.card or 1
+		state.card = math.min(state.card or 1, #CARDS)
 		state.right = state.right or 0
 		return state
 	end,
@@ -50,13 +49,13 @@ return mod {
 		end
 	end,
 	view = function(state, app)
-		if STEP == 2 then
+		if VIEW == "page" then
 			return sheet()
 		end
 		local card, picked = CARDS[state.card], state.picked
 		local dots = {}
 		for index = 1, #CARDS do
-			table.insert(dots, ui.row { width = 44, height = 5, style = { radius = 3, background = if index <= state.card then "accent" else "secondary" } })
+			table.insert(dots, ui.row { width = 220 / #CARDS, height = 5, style = { radius = 3, background = if index <= state.card then "accent" else "secondary" } })
 		end
 		local options = {}
 		for _, option in card.options do

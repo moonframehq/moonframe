@@ -115,6 +115,11 @@ class PlanTests(unittest.TestCase):
         plan = Plan(repo / "app", repo / "examples/lightbox", [])
         self.assertTrue({"video", "awake"} <= plan.chosen["features"])
 
+    def test_simple_can_be_sealed_with_its_native_providers(self):
+        repo = Path(__file__).resolve().parent.parent
+        plan = Plan(repo / "app", repo / "examples/simple", [repo / "examples/projects"])
+        self.assertLessEqual({"calendars", "connections", "mcp-servers"}, plan.chosen["features"])
+
     def test_document_capabilities_can_be_requested_explicitly(self):
         for feature in ("math", "syntax"):
             with self.subTest(feature=feature):

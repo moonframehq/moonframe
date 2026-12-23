@@ -331,6 +331,8 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   reopens where and as large as it last was, kept within the screen;
   `window = { remember = false }` opens it at its `size`, centered, instead,
   and `remember = "first"` only each new window (`new-window`).
+  `stay_open = true` keeps the app open when its last window closes, on
+  macOS: a click on its Dock icon brings the window back as it was.
 - **A mod's own window** takes `titlebar = "hidden"` and `traffic_lights`
   in its `window` too, beside `size` and `min_size`, with `drag = true` on
   what moves it. `material = "sidebar"` shows macOS's translucent sidebar
@@ -411,7 +413,10 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 
 | Component | Category | Use it for |
 | --- | --- | --- |
+| [`account-row`](#account-row) | Accounts | A settings page or panel listing what the app can connect to (mail, model providers, forges), one row each. The mod keeps which is open and draws that service's `sign-in` as the child. For any other setting use `settings-row`. |
+| [`sign-in`](#sign-in) | Accounts | Connecting an account: a mail server, a model provider, a forge. Put it in a `dialog`, a settings page, or under an `account-row`. The provider at `to` keeps the sign-in and publishes `auth`; the mod drawing this must be one it takes sign-ins from. For GitHub and GitLab use `forge-sign-in`. |
 | [`agent-run`](#agent-run) | Agents | Show what an agent started through `app.acp` is doing or did, with Stop and the answers to its permission questions. For the Send feedback dialog, which lists runs with this, use `feedback`; for a chat transcript use `chat-message`. |
+| [`connect-card`](#connect-card) | Agents | In a chat of your own that shows `app.connections.asks`; `agent-chat` has it already. The mod that draws it must be in the `connections` provider's `askers`. |
 | [`diagram-card`](#diagram-card) | Agents | In a chat or an agent run, for the `app.diagrams` entry its `diagram_*` tool calls showed (`tool-group` and `agent-run` draw it from their `diagrams` prop). For a diagram the mod owns use `ui.diagram`; for Mermaid in an answer a ```mermaid fence draws by itself. |
 | [`feedback`](#feedback) | Agents | Let the user ask for a change to the app itself, from inside it, and follow what the agent does (`app.acp`). For one run on its own use `agent-run`; for a plain form use `dialog`; for chatting with an agent use `composer`. |
 | [`accordion`](#accordion) | Containers | A stack of foldable sections of the same kind: a merge request's checks, files and activity, or groups of settings. The mod decides whether opening one closes the others. For one foldable block use `collapsible`; for sidebar groups use `sidebar-section`; for switching between views use `tabs`. |
@@ -576,7 +581,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`diff-view`](#diff-view) | Git | Show a file's changes for review: a review pane, a checkpoint, a commit. Stack one per file in a scrolling column. For only the size of a change use `diff-counts`; for a file without changes use `code-view`. |
 | [`forge-account`](#forge-account) | Git | The account control beside `forge-pr` in a title bar or sidebar footer. What the click opens is the app's: show `forge-sign-in` in a `dialog` or a popover, or a settings page of your own. |
 | [`forge-pr`](#forge-pr) | Git | Wherever a branch shows its pull request: the title bar (the current branch, falling back to uncommitted lines), beside each worktree or branch in a sidebar (`branch = worktree.branch`). It reads the forge provider's data; for a number you already have use `pr-badge`, for a whole list row `pr-row`. |
-| [`forge-sign-in`](#forge-sign-in) | Git | The body of the app's own sign-in, opened from `forge-account` or a settings page. Draw your own instead from `app.github.auth` when it should look different; send the provider the same messages. |
+| [`forge-sign-in`](#forge-sign-in) | Git | The body of the app's own sign-in, opened from `forge-account` or a settings page. For any other service use `sign-in`. |
 | [`pr-badge`](#pr-badge) | Git | A pull or merge request referenced inline: beside a branch in a sidebar, in a title bar, in a tab. For a full list row use `pr-row`; for CI details use `checks`; for an agent's state use `status-dot`. |
 | [`pr-row`](#pr-row) | Git | Lists of pull requests, merge requests or issues, as in an orchestrator or review queue; stack rows in a scrolling column, under `section` headings per group. For a PR referenced inline use `pr-badge`; for a generic data grid use `table`; for its CI use `checks`. |
 | [`mockups`](#mockups) | Layout | Showing the user a few ideas for a change before making it, so they can pick one: `moonframe mockup open` builds a throwaway mod around it. Not for real content; for choosing between options inside the app use `choice-cards`. |
@@ -671,6 +676,88 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`ghostty-terminal`](#ghostty-terminal) | Terminals | A shell drawn by Ghostty's emulator; same as `terminal` with the other engine. |
 | [`terminal`](#terminal) | Terminals | A live shell (alacritty engine) filling its space: a pane, a bottom panel. |
 
+### Accounts
+
+#### `account-row`
+
+**Account Row.** A service in a list of accounts: icon, name, who is signed in or what is wrong, and Sign in or Manage; its `sign-in` opens under it.
+
+**When:** A settings page or panel listing what the app can connect to (mail, model providers, forges), one row each. The mod keeps which is open and draws that service's `sign-in` as the child. For any other setting use `settings-row`.
+
+| Prop | Meaning |
+| --- | --- |
+| `[children]` | shown while open: the service's `sign-in` |
+| `about` | what connecting it gives, while signed out |
+| `auth` | where its sign-in stands, as `sign-in` takes it |
+| `icon` | icon name |
+| `msg` | message a click sends, to open or close it |
+| `name` | the service, as the user knows it |
+| `open` | show the children under the row |
+| `to` | mod to send `msg` to, if not the drawing one |
+
+**Styles:** `.account-row` `.account-row:open` `.account-row-body` `.account-row-head` `.account-row-head:hover` `.account-row-icon` `.account-row-on`
+
+```lua
+local account_row = use "account-row"
+local sign_in = use "sign-in"
+
+account_row {
+	name = "Fastmail", icon = "mail", about = "Read and send mail",
+	auth = app.mail and app.mail.auth,
+	open = state.open == "fastmail", msg = { account = "fastmail" },
+	sign_in { id = "fastmail", name = "Fastmail", auth = app.mail and app.mail.auth, to = "provider:mail", methods = METHODS },
+}
+```
+
+A whole mod using it, with state: `app/components/demos/account-row.luau`.
+
+#### `sign-in`
+
+**Sign-in.** Signing in to one service in any of the ways it takes (browser, device code, API key, name and password, a CLI's sign-in): the form, the wait, what went wrong, then who is signed in and Sign out.
+
+**When:** Connecting an account: a mail server, a model provider, a forge. Put it in a `dialog`, a settings page, or under an `account-row`. The provider at `to` keeps the sign-in and publishes `auth`; the mod drawing this must be one it takes sign-ins from. For GitHub and GitLab use `forge-sign-in`.
+
+| Prop | Meaning |
+| --- | --- |
+| `about` | what signing in is for, in a sentence |
+| `account` | which service this is, for a provider that signs in to several: goes with each message to `to` |
+| `auth` | where it stands: { status = checking \| signed_out \| pending \| verifying \| signed_in \| expired, login?, detail?, picture?, error?, code?, url?, complete_url?, fixed? }; nil reads as checking. `detail` says how it is signed in, `fixed` that it can't sign out here |
+| `dismiss` | sent to the drawing mod by a "Not now" button; without it there is none |
+| `done` | sent to the drawing mod, with `login`, once signed in |
+| `icon` | icon name shown while signed out and once signed in without a picture |
+| `id` | the instance's id, one per service; default "sign-in" |
+| `methods` | the ways in, the best first: { kind = browser \| device \| token \| fields \| cli, id?, label?, icon?, about?, help = { label, url }?, placeholder?, fields = { { id, label, placeholder?, secret?, optional? } }? } |
+| `name` | the service, as the user knows it |
+| `to` | the provider that signs in (`provider:<name>`); without it the drawing mod hears the messages, with `account = id` |
+
+**Styles:** `.sign-in` `.sign-in-code` `.sign-in-error` `.sign-in-label` `.sign-in-link` `.sign-in-muted`
+
+```lua
+local sign_in = use "sign-in"
+
+sign_in {
+	id = "fastmail",
+	name = "Fastmail",
+	icon = "mail",
+	about = "Lets this app read and send your mail.",
+	auth = app.mail and app.mail.auth,
+	to = "provider:mail",
+	done = "signed-in",
+	methods = {
+		{ kind = "browser" },
+		{ kind = "token", help = { label = "Get a token", url = "https://app.fastmail.com/settings/security/tokens" } },
+	},
+}
+
+-- What the provider hears, answering each with { reply, action, ok, login | message | error }:
+--   { sign_in = true, method = "browser" }                      a browser or device sign-in
+--   { token = "..." }                                           a pasted token or key
+--   { sign_in = true, method = "fields", fields = { ... } }     a form
+--   { use_cli = true }   { cancel = true }   { sign_out = true }
+```
+
+A whole mod using it, with state: `app/components/demos/sign-in.luau`.
+
 ### Agents
 
 #### `agent-run`
@@ -694,6 +781,25 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 local agent_run = use "agent-run"
 
 agent_run { request = true, run = { agent = "claude", agent_title = "Claude", id = "1", message = "The status bar is the row at the bottom of app/main.luau; I'll raise its height.", plan = { { content = "Find the status bar's row", status = "completed" }, { content = "Make it 36px tall", status = "in_progress" }, { content = "Run just check", status = "pending" } }, question = { options = { { id = "allow", kind = "allow_once", name = "Allow" }, { id = "always", kind = "allow_always", name = "Always allow" }, { id = "reject", kind = "reject_once", name = "Reject" } }, title = "Edit app/main.luau" }, started = 0, status = "waiting", text = "Make the status bar taller", tool_count = 3, tools = { { id = "a", kind = "read", status = "completed", title = "Read app/main.luau" }, { id = "b", kind = "edit", status = "pending", title = "Edit app/main.luau" } } } }
+```
+
+#### `connect-card`
+
+**Connect Card.** Asks whether the app's agents may read one of the user's accounts: what it is, what happens to what they read, Not Now and Connect.
+
+**When:** In a chat of your own that shows `app.connections.asks`; `agent-chat` has it already. The mod that draws it must be in the `connections` provider's `askers`.
+
+| Prop | Meaning |
+| --- | --- |
+| `asks` | `app.connections.asks`, of { id, title, icon?, color?, promise?, others? }: the first shows, and nothing without one |
+| `to` | where the answer goes (default "provider:connections") |
+
+**Styles:** `.connect-card` `.connect-card-icon`
+
+```lua
+local connect_card = use "connect-card"
+
+connect_card { asks = { { color = "#ef4444", icon = "calendar-days", id = 1, others = true, promise = "It can't change your events.", title = "This Mac's calendars" } }, to = "demo" }
 ```
 
 #### `diagram-card`
@@ -1891,6 +1997,7 @@ A whole mod using it, with state: `app/components/demos/transport-bar.luau`.
 | Prop | Meaning |
 | --- | --- |
 | `agent` | the agent a new chat starts (default `app.chat.default`); the composer offers the others |
+| `asks` | false where there is no room for a `connect-card`, what the app asks before its agents read an account (default true) |
 | `brief` | text for the agent before the first prompt of a chat it starts, once: what the app is and what it may do; needs no `context`, which goes with every prompt instead |
 | `chat` | the `app.chat` chat to draw; without it the first prompt starts one, and `started` says which |
 | `compact` | a small window's look: the field on one line with its buttons, and under it one quiet line with the model, the effort and what the chat used |
@@ -5895,16 +6002,15 @@ forge_pr { brand = true, forge = { auth = { cli = false, device = true, host = "
 
 #### `forge-sign-in`
 
-**Forge Sign-in.** Sign in to GitHub or GitLab from the provider's state: a device code with Open and Copy, the gh/glab sign-in; who is signed in and Sign out.
+**Forge Sign-in.** Sign in to GitHub or GitLab from the provider's state: a device code with Open and Copy, the gh/glab sign-in, a pasted token; who is signed in and Sign out.
 
-**When:** The body of the app's own sign-in, opened from `forge-account` or a settings page. Draw your own instead from `app.github.auth` when it should look different; send the provider the same messages.
+**When:** The body of the app's own sign-in, opened from `forge-account` or a settings page. For any other service use `sign-in`.
 
 | Prop | Meaning |
 | --- | --- |
+| `done` | sent to the drawing mod, with `login`, once signed in |
 | `forge` | `app.github` or `app.gitlab` |
 | `provider` | github (default) \| gitlab: the provider its buttons talk to |
-
-**Styles:** `.forge-sign-in` `.forge-sign-in-code` `.forge-sign-in-error` `.forge-sign-in-muted`
 
 ```lua
 local forge_sign_in = use "forge-sign-in"

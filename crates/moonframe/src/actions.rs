@@ -12,6 +12,7 @@ gpui_kit::actions!(moonframe, [
     BrowseComponents,
     ShowThemes,
     ShowPlugins,
+    ShowSettings,
     AboutApp,
     BuildApp,
     CheckForUpdates,
@@ -116,6 +117,11 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", Dismiss, Some("Gallery")),
         KeyBinding::new("cmd-w", Dismiss, Some("Gallery")),
         KeyBinding::new("cmd-w", Dismiss, Some("ThemePicker")),
+        // A shell menu item with the same shortcut, bound later, wins.
+        #[cfg(feature = "connections")]
+        KeyBinding::new("cmd-,", ShowSettings, Some("MoonframeApp")),
+        KeyBinding::new("escape", Dismiss, Some("Settings")),
+        KeyBinding::new("cmd-w", Dismiss, Some("Settings")),
         KeyBinding::new("escape", Dismiss, Some("Plugins")),
         KeyBinding::new("cmd-w", Dismiss, Some("Plugins")),
     ]);
@@ -155,6 +161,11 @@ pub(crate) fn menus(shell: &[AppMenu]) -> Vec<Menu> {
         MenuItem::separator(),
         MenuItem::action("New Window", NewWindow),
     ];
+    // Only an app that is, or can be, connected to something.
+    #[cfg(feature = "connections")]
+    if !moonframe_connections::shared().is_empty() {
+        app_items.push(MenuItem::action(settings_label(shell), ShowSettings));
+    }
     // A sealed app keeps what it was built with.
     if !cfg!(feature = "sealed") {
         app_items.push(MenuItem::action("Plugins…", ShowPlugins));
@@ -243,6 +254,21 @@ pub(crate) fn menus(shell: &[AppMenu]) -> Vec<Menu> {
     bar.push(Menu::new("View").items(view_items));
     bar.extend(last);
     bar
+}
+
+/// What the menu calls Moonframe's own Settings: by what they are for in an
+/// app whose shell has a Settings item of its own.
+#[cfg(feature = "connections")]
+fn settings_label(shell: &[AppMenu]) -> &'static str {
+    let own = shell
+        .iter()
+        .flat_map(|menu| &menu.items)
+        .any(|entry| matches!(entry, MenuEntry::Item(item) if item.label.starts_with("Settings")));
+    if own {
+        "Connections…"
+    } else {
+        "Settings…"
+    }
 }
 
 /// A shell menu's items, each sending its id when chosen.

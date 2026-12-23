@@ -1,0 +1,9 @@
+# Runs the project's tasks: the app's built-in `shell` provider
+# (crates/moonframe-shell), in your login shell, in the project's folder,
+# with your access. Only the mod below may ask, and it asks only for the
+# tasks it read in the project's own files, when you click one.
+interval = 0.25
+kind     = "native"
+
+[settings]
+runners = ["tasks"]

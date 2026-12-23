@@ -22,6 +22,7 @@ const PR_FIELDS: &str = "number title state isDraft url headRefName baseRefName 
 headRepository { nameWithOwner } \
 additions deletions changedFiles reviewDecision mergeable mergeStateStatus \
 author { __typename login avatarUrl(size: 64) ... on User { name } } \
+reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } } } } \
 commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 50) { \
 checkRunCountsByState { state count } statusContextCountsByState { state count } nodes { \
 __typename ... on CheckRun { name status conclusion detailsUrl } \
@@ -143,7 +144,13 @@ fn response(mut answer: Value) -> Result<Value, Failure> {
         }) {
             return Err(Failure::RateLimited);
         }
-        if let Some(error) = errors.first() {
+        // A team asked to review may be hidden from the token: that reviewer
+        // is null, and the rest of the answer stands.
+        let hidden = |error: &&Value| {
+            let path = error["path"].as_array();
+            path.is_some_and(|path| path.iter().any(|step| step == "reviewRequests"))
+        };
+        if let Some(error) = errors.iter().find(|error| !hidden(error)) {
             return Err(Failure::Status(200, http::message(error)));
         }
     }
@@ -337,6 +344,7 @@ fn pull_request(pr: &Value, avatars: &Avatars, details: bool) -> Value {
         "author": author(&pr["author"], avatars),
         "updated": shape::seconds(pr.get("updatedAt")),
         "review_decision": review,
+        "reviewers": nodes(&pr["reviewRequests"]).filter_map(|asked| asked["requestedReviewer"]["login"].as_str()).collect::<Vec<_>>(),
         "mergeable": mergeable,
         "merge_state": merge_state,
         "additions": pr["additions"],

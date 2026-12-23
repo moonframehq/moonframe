@@ -127,6 +127,9 @@ fn leave(closing: Closing, cx: &mut App) {
         // Quit came from the item's menu with the panel hidden: the mod
         // answers in it, so it shows.
         panel::show();
+    } else {
+        // As does a window hidden in place of closing.
+        staying::show(cx);
     }
 }
 
@@ -140,8 +143,10 @@ impl MoonframeApp {
                 panel::hide();
                 return false;
             }
-            !app.update(cx, |app, cx| app.held(Closing::Window, cx))
-                .unwrap_or(false)
+            !app.update(cx, |app, cx| {
+                app.held(Closing::Window, cx) || app.stays(window, cx)
+            })
+            .unwrap_or(false)
         });
     }
 
@@ -249,6 +254,7 @@ impl MoonframeApp {
             },
             Guard::Stop => self.close_guard = None,
             Guard::Release => match self.close_guard.take().and_then(|guard| guard.waiting) {
+                Some((Closing::Window, _)) if self.stays(window, cx) => {},
                 Some((Closing::Window, _)) => window.remove_window(),
                 // Unless a mod in another window holds it back too.
                 Some((Closing::Quit, _)) => cx.defer(quit),

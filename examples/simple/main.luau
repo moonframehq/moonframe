@@ -21,6 +21,7 @@ local make_room = use "make-room"
 local mcp_servers = use "mcp-servers"
 local room_check = use "room-check"
 local side_panel = use "side-panel"
+local simple_accounts = use "simple-accounts"
 local simple_chat = use "simple-chat"
 local simple_ideas = use "simple-ideas"
 local window_frame = use "window-frame"
@@ -52,6 +53,8 @@ type State = {
 	-- The window has grown past the launcher, so closing Earlier Chats
 	-- leaves it as it is rather than giving the room back.
 	roomy: boolean,
+	-- The Accounts panel shows.
+	accounts: boolean?,
 	-- The Tools panel is open, so closing Earlier Chats keeps the room it
 	-- needs (components/mcp-servers).
 	tools: boolean,
@@ -217,6 +220,7 @@ local COMMANDS: { AgentCommand } = {
 	{ name = "hide_window", about = "Show only the chat, without its window.", msg = "hide-window" },
 	{ name = "show_window", about = "Show the chat's window beside it again.", msg = "show-window" },
 	{ name = "make_room", about = "Make the app's window larger, if it is smaller than a chat's window needs.", msg = "make-room" },
+	{ name = "show_accounts", about = "Open the panel where the user signs in to services, such as their mail, and sees which chats may use them.", msg = "show-accounts" },
 	{ name = "share_chat", about = "Open the panel where the user shares or saves the chat shown, with all in it.", msg = "share-chat" },
 	{ name = "delete_chat", about = "End a chat and take it off the list, for good.", msg = "delete-chat", value = "a chat's `id` in `chats`", asks = true },
 	{ name = "add_favorite", about = "Mark a chat as a favorite, offered with each new chat and never dropped for being old.", msg = "add-favorite", value = "a chat's `id` in `chats`" },
@@ -226,6 +230,34 @@ local COMMANDS: { AgentCommand } = {
 	{ name = "show_tools", about = "Open the panel of the user's MCP servers, to add one, sign in or turn one off.", msg = "show-tools" },
 	{ name = "add_mcp_server", about = "Add an MCP server that every chat gets from now on (chats started before may need starting again). Never one the user did not ask for.", msg = "add-mcp", value = "a preset's `id` in `mcp.presets`, or the server's https URL", asks = true },
 }
+
+-- Each chat's title by its window's mod: who asks for an account. The shell
+-- draws as a chat streams, so it is one pass, and none unless they show: in
+-- a question, or in the open panel.
+local function parties(state: State, app: any): { [string]: string }
+	local titles: { [string]: string } = {}
+	local accounts = app.accounts
+	if #accounts.asks == 0 and not (state.accounts and #accounts.grants + #accounts.denied > 0) then
+		return titles
+	end
+	for _, chat in state.chats do
+		titles[`window-{chat.window}`] = chat.title or "New chat"
+	end
+	for _, chat in (app.chat and app.chat.chats) or {} do
+		local number = window_number(chat.cwd)
+		if number and chat.owner == "shell" then
+			local party = `window-{number}`
+			titles[party] = (chat.view and chat.view.title) or titles[party] or "New chat"
+		end
+	end
+	return titles
+end
+
+-- Takes back what the window of that number may use: its chat is gone, or
+-- a new one has its number.
+local function revoke(number: number): any
+	return { to = "provider:accounts", msg = { revoke = `window-{number}` } }
+end
 
 -- What an agent is told of the app as it shows.
 local function tells(state: State, app: any): any
@@ -349,7 +381,7 @@ local function past(state: State, app: any): Element
 						working and ui.icon { name = "loader-circle", size = "small", spin = true },
 						ui.text { kind, size = "small", tone = "muted" },
 						star(chat.chat, index <= marked),
-						icon_button { icon = "trash-2", size = "small", tooltip = "Delete this chat", msg = { forget = chat.chat } },
+						icon_button { icon = "trash-2", size = "small", tooltip = "Delete this chat", msg = { forget = chat.chat, window = chat.window } },
 					},
 					reply and ui.text { reply, class = "past-reply", size = "small", tone = "muted", lines = 2 },
 				},
@@ -522,7 +554,7 @@ local function open(state: State, chat: any): { any }
 end
 
 -- Takes a chat off the list, and ends it.
-local function forget(state: State, id: string): (State, { any })
+local function forget(state: State, id: string, window: number?): (State, { any })
 	for index, chat in state.chats do
 		if chat.chat == id then
 			table.remove(state.chats, index)
@@ -532,7 +564,11 @@ local function forget(state: State, id: string): (State, { any })
 			break
 		end
 	end
-	return state, { { to = "provider:chat", msg = { close = id } } }
+	local sends: { any } = { { to = "provider:chat", msg = { close = id } } }
+	if window then
+		table.insert(sends, revoke(window))
+	end
+	return state, sends
 end
 
 -- One of `COMMANDS` with a value, as an agent ran it.
@@ -544,7 +580,7 @@ local function run(state: State, command: string, value: string): (State, { any 
 	if command == "show-chat" then
 		return state, open(state, { window = tonumber(number), chat = id })
 	elseif command == "delete-chat" then
-		return forget(state, id)
+		return forget(state, id, tonumber(number))
 	elseif command == "add-favorite" or command == "remove-favorite" then
 		return state, { { to = "provider:chat", msg = { favorite = id, on = command == "add-favorite" } } }
 	elseif command == "set-model" or command == "set-effort" then
@@ -615,6 +651,10 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg == "hide-window" or msg == "show-window" then
 		state.alone = msg == "hide-window"
 		state.history = false
+	elseif msg == "accounts-open" or msg == "accounts-closed" then
+		state.accounts = msg == "accounts-open"
+	elseif msg == "show-accounts" then
+		return state, { { to = "simple-accounts#accounts", msg = "open" } }
 	elseif msg == "tools-open" then
 		state.tools = true
 	elseif msg == "tools-closed" then
@@ -648,6 +688,11 @@ local function step(state: State, msg: any): (State?, { any }?)
 		end
 	elseif type(msg.msg) == "string" and string.match(msg.msg, "^%l+%-%l+$") then
 		return run(state, msg.msg, msg.value or "")
+	elseif msg.ask then
+		-- A question about an account, from the `accounts` provider, with what
+		-- a change would send.
+		state.roomy = true
+		return state, { { to = "simple-accounts#accounts", msg = msg } }
 	elseif msg.ideas then
 		state.ideas = msg.ideas
 	elseif msg.topic == "simple/open" then
@@ -686,19 +731,20 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg.started then
 		-- The first prompt of the chat of that number started its session.
 		local number = window_number(msg.cwd)
+		state.roomy = true
 		if number then
 			state.current = msg.started
 			state.last = math.max(state.last, msg.started)
 			table.insert(state.chats, 1, { n = msg.started, window = number, chat = msg.chat, title = first_line(msg.prompt or "") })
+			return state, { { to = "app:grow", msg = CHAT }, revoke(number) }
 		end
-		state.roomy = true
 		return state, { { to = "app:grow", msg = CHAT } }
 	elseif msg.msg == "link" then
 		if string.match(msg.url or "", "^https?://") then
 			return state, { { to = "app:open", msg = msg.url } }
 		end
 	elseif msg.forget then
-		return forget(state, msg.forget)
+		return forget(state, msg.forget, msg.window)
 	end
 	return nil, nil
 end
@@ -710,7 +756,7 @@ return mod<<State>> {
 
 	agents = { commands = COMMANDS, tells = tells, question = question },
 
-	window = { titlebar = "hidden", traffic_lights = { x = 14, y = 14 }, size = { width = LAUNCHER.width, height = LAUNCHER.height }, min_size = { width = 640, height = LAUNCHER.height }, remember = "first" },
+	window = { titlebar = "hidden", traffic_lights = { x = 14, y = 14 }, size = { width = LAUNCHER.width, height = LAUNCHER.height }, min_size = { width = 640, height = LAUNCHER.height }, remember = "first", stay_open = true },
 
 	about = {
 		version = "0.1",
@@ -847,6 +893,7 @@ return mod<<State>> {
 				simple_ideas { id = "ideas", app = app, found = "ideas", topics = state.chats },
 				-- Drawn in Earlier Chats too, to hear an agent open it from there.
 				chat and chat_export { id = `export-{chat.n}`, hidden = state.history, chat = chat.chat, title = title_of(live, chat), mac = app.window.platform == "macos" },
+				app.accounts and simple_accounts { id = "accounts", accounts = app.accounts, chats = parties(state, app) },
 				mcp_servers { id = "tools", mcp = app.mcp },
 				icon_button { icon = "history", size = "small", tooltip = "Earlier chats (⌘Y)", active = state.history, msg = "history" },
 				icon_button { icon = "square-pen", size = "small", tooltip = "New chat (⌘N)", msg = "new" },

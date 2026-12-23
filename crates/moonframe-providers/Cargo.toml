@@ -63,6 +63,7 @@ wasm = ["dep:wasmtime", "dep:wasmtime-wasi", "system"]
 
 [dependencies]
 base64                       = { optional = true, workspace = true }
+chrono.workspace             = true
 herdr-credentials            = { optional = true, workspace = true }
 moonframe-core.workspace     = true
 moonframe-desktop            = { optional = true, workspace = true }
@@ -84,6 +85,13 @@ url.workspace                = true
 wasmtime                     = { optional = true, workspace = true }
 wasmtime-wasi                = { optional = true, workspace = true }
 webpki-roots                 = { optional = true, workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2.workspace    = true
+dispatch2.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { features = ["event", "time"], workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

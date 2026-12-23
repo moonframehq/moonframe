@@ -489,8 +489,8 @@ fn parse(words: &[String]) -> Result<Option<Request>, String> {
 
 /// `~/...` under the home folder; anything else as it is.
 fn expand(dir: &str) -> PathBuf {
-    match (dir.strip_prefix("~"), std::env::var_os("HOME")) {
-        (Some(rest), Some(home)) => PathBuf::from(home).join(rest.trim_start_matches('/')),
+    match (dir.strip_prefix("~"), moonframe_providers::program::home()) {
+        (Some(rest), Some(home)) => home.join(rest.trim_start_matches('/')),
         _ => PathBuf::from(dir),
     }
 }

@@ -150,6 +150,55 @@ fn links_out_of_the_window_ask() {
     assert!(!rig.edits(&rig.path("link.luau")));
 }
 
+#[cfg(windows)]
+#[test]
+fn a_windows_path_is_taken_for_the_file_it_leads_to() {
+    let rig = rig();
+    let whole = rig.window.canonicalize().unwrap().display().to_string();
+    let drive = whole.strip_prefix(r"\\?\").unwrap();
+    let (letter, rest) = drive.split_at(1);
+    // The same folder, however its drive and separators are written.
+    for window in [
+        whole.clone(),
+        format!("{}{rest}", letter.to_lowercase()),
+        format!("{}{rest}", letter.to_uppercase()),
+        drive.replace('\\', "/"),
+    ] {
+        assert!(rig.edits(&format!(r"{window}\main.luau")), "{window}");
+    }
+    for path in [
+        // Streams in a file, which its folder doesn't show.
+        format!(r"{drive}\main.luau:hidden.luau"),
+        format!(r"{drive}\run.cmd:main.luau"),
+        // No separators to Windows here, but maybe to the agent.
+        format!(r"{whole}\a/../../window-2/main.luau"),
+        format!(r"{whole}\..\window-2\main.luau"),
+        // On the drive the agent is on, or in its folder there.
+        format!("{}\\main.luau", &rest[1..]),
+        format!("{letter}:main.luau"),
+        r"\\server\share\main.luau".to_owned(),
+    ] {
+        assert!(!rig.edits(&path), "{path}");
+    }
+}
+
+/// A junction, which any user can make, unlike a symbolic link.
+#[cfg(windows)]
+#[test]
+fn junctions_out_of_the_window_ask() {
+    let rig = rig();
+    // `mklink` takes a `/` for an option.
+    let mods = rig.dir.path().join("user").join("mods");
+    let made = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(mods.join("window-1").join("away"))
+        .arg(mods.join("window-2"))
+        .status()
+        .unwrap();
+    assert!(made.success() && mods.join("window-1").join("away").is_dir());
+    assert!(!rig.edits(&rig.path(r"away\main.luau")));
+}
+
 #[test]
 fn the_apps_own_components_are_read_without_asking() {
     let rig = rig();
@@ -238,7 +287,13 @@ fn an_agent_manages_the_app_with_the_apps_own_tools_only() {
             "{name}"
         );
     }
+    for name in ["accounts", "account_request"] {
+        let name = format!("mcp__moonframe-accounts__{name}");
+        assert!(tool(&name, json!({})), "{name}");
+    }
     for name in [
+        "mcp__moonframe-accounts__answer",
+        "mcp__moonframe-app__accounts__accounts",
         "mcp__moonframe-app__other",
         "mcp__moonframe-app__look; rm -rf ~",
         "mcp__moonframe-apps__look",
