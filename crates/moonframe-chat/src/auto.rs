@@ -21,7 +21,8 @@
 //! that were on screen as it was turned on, never a guest's turn, and stops
 //! after [`MAX_STEPS`] prompts in a row, when a step suggests itself again,
 //! and when a turn is stopped or fails. All but the switch is read from the
-//! transcript, so every view of the chat agrees.
+//! transcript, so every view of the chat agrees; the count is kept too, as
+//! a long chat drops its oldest entries.
 //!
 //! It runs here and not in a view, so a chat goes on while another shows,
 //! and one shown in two windows sends each step once.
@@ -56,6 +57,9 @@ pub(crate) struct Auto {
     sent: Option<(String, Instant)>,
     /// The answer the user wrote after: their own prompt is on its way.
     answered: Option<String>,
+    /// Prompts sent in a row as of the last one: a long chat loses its
+    /// oldest entries, and must not lose the count with them.
+    count: usize,
     /// As last published.
     stage: Stage,
 }
@@ -157,18 +161,31 @@ impl Auto {
         });
         let mut last = None;
         let mut steps = 0;
+        let mut whole = false;
         for (id, sender, guest, text) in prompts.by_ref() {
             last = last.or(Some((sender, text)));
             if id <= self.from {
+                whole = true;
                 break;
             }
             match sender {
                 Some(Sender::Auto) => steps += 1,
                 _ if guest => {},
-                _ => break,
+                _ => {
+                    whole = true;
+                    break;
+                },
             }
         }
-        (steps, last)
+        // Without where the row began, some of it may be gone.
+        (
+            if whole {
+                steps
+            } else {
+                steps.max(self.count)
+            },
+            last,
+        )
     }
 
     /// Why the last turn ended, when that stops Auto.
@@ -309,6 +326,9 @@ impl Chats {
                     suggests,
                 );
                 auto.sent = Some((entry, now));
+                if let Stage::Working { count, .. } = &stage {
+                    auto.count = *count;
+                }
             }
             #[cfg(not(unix))]
             drop(send);

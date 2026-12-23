@@ -105,7 +105,6 @@ return component {
 					ui.text { "Auto", size = "small", class = "chat-next-label" },
 				})
 			end
-			table.insert(row, ui.text { "Next", size = "small", class = "chat-next-label" })
 			for index, step in offer.steps do
 				table.insert(row, ui.row {
 					class = "chat-next-chip",

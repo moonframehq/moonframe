@@ -247,3 +247,23 @@ fn a_prompt_of_the_users_takes_the_place_of_what_was_suggested() {
     ]);
     assert_eq!(next(&state.autos["c1"], &after).1.as_deref(), Some("More"));
 }
+
+#[test]
+fn the_limit_holds_when_the_chat_drops_its_oldest_entries() {
+    let full = chat(&[
+        user("Go"),
+        agent("Step 0"),
+        by_auto("Step 0"),
+        agent("Step 1"),
+    ]);
+    let mut cut = full.clone();
+    cut.truncated = true;
+    cut.entries.drain(..2);
+    let auto = Auto {
+        count: MAX_STEPS,
+        ..Auto::default()
+    };
+    assert_eq!(next(&auto, &cut), (Stage::Stopped("limit"), None));
+    // The user's own prompt is there: what follows it is all that counts.
+    assert_eq!(next(&auto, &full).1.as_deref(), Some("Step 1"));
+}
