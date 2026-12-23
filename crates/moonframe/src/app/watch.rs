@@ -381,9 +381,8 @@ fn watch(
         while changes.next().await.is_some() {
             let pending = pending.clone();
             let loader = loader.clone();
-            let folders = folders.clone();
             let settle = cx.background_executor().timer(SETTLE);
-            let (burst, catalogue, base) = cx
+            let (burst, catalogue) = cx
                 .background_executor()
                 .spawn(async move {
                     settle.await;
@@ -395,17 +394,29 @@ fn watch(
                     } else {
                         None
                     };
-                    // The lists of packages, and what they may replace.
-                    let base = burst.packages.then(|| folders.roots());
-                    (burst, catalogue, base)
+                    (burst, catalogue)
                 })
                 .await;
-            let reloaded = this.update(cx, |this, cx| {
+            if burst.packages {
                 // Kept before it shows, so it can be undone.
-                this.snapshot("changed", cx);
-                // Lays the app over again, reloading everything in it.
-                if base.is_some_and(|base| this.lay_over(base, cx)) {
-                    return;
+                let before = this.update(cx, |this, cx| {
+                    this.snapshot("changed", cx);
+                    this.workspace.roots().clone()
+                });
+                let Ok(before) = before else {
+                    break;
+                };
+                plugins::packages_changed(folders.clone(), cx).await;
+                // Laid over again, everything in it was loaded.
+                match this.read_with(cx, |this, _| this.workspace.roots() != &before) {
+                    Ok(true) => continue,
+                    Ok(false) => {},
+                    Err(_) => break,
+                }
+            }
+            let reloaded = this.update(cx, |this, cx| {
+                if !burst.packages {
+                    this.snapshot("changed", cx);
                 }
                 if !matches!(burst.modules, Modules::Unchanged) {
                     #[cfg(test)]

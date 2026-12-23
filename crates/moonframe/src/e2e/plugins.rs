@@ -6,7 +6,7 @@ use {
     crate::{
         app::{
             Hub, Launch, MoonframeApp, main_windows,
-            plugins::{lay_over_read, read_ahead},
+            plugins::{lay_over_read, packages_changed, read_ahead},
         },
         backends::Backends,
         hosted::Registry,
@@ -294,7 +294,8 @@ async fn what_was_read_for_a_change_outlives_a_window_but_not_a_permission(
     // The host changes what it allows while they are read: what was read
     // under the old terms changes nothing.
     packages::plugins::set_enabled(user.path(), "local/sample", false).unwrap();
-    let ahead = cx.update(|cx| read_ahead(folders, cx)).unwrap().await;
+    let ahead = cx.update(|cx| read_ahead(folders.clone(), cx));
+    let ahead = ahead.unwrap().await;
     let outside = tempfile::tempdir().unwrap();
     let policy = RootPolicy::default();
     entries.add_root("host", outside.path(), policy).unwrap();
@@ -304,6 +305,17 @@ async fn what_was_read_for_a_change_outlives_a_window_but_not_a_permission(
     entries.add_entry("host", "notes", &notes).unwrap();
     assert!(!cx.update(|cx| lay_over_read(ahead, cx)));
     assert_eq!(runs(cx), (true, true));
+
+    // A slow read, such as the watcher's, ends after the package was turned
+    // off: it does not start it again.
+    packages::plugins::set_enabled(user.path(), "local/sample", true).unwrap();
+    let older = cx.update(|cx| read_ahead(folders.clone(), cx)).unwrap();
+    let older = older.await;
+    packages::plugins::set_enabled(user.path(), "local/sample", false).unwrap();
+    packages_changed(folders, &mut cx.to_async()).await;
+    assert_eq!(runs(cx), (false, false));
+    assert!(!cx.update(|cx| lay_over_read(older, cx)));
+    assert_eq!(runs(cx), (false, false));
 }
 
 /// The answers are read off the window's thread as the file changes, and
