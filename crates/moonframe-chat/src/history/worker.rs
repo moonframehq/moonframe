@@ -8,7 +8,6 @@ use {
         pages::{self, Now, Place},
         past::Stands,
         retention::Keep,
-        said,
         save::Words,
     },
     crate::{Chat, Phase, Shared, keep, lock, now_ms, recording, wake},
@@ -48,6 +47,8 @@ pub(super) struct Worker {
     pub(super) unkept: Vec<Words>,
     /// The chats' records, where it did not take those.
     pub(super) unrecorded: Option<Vec<Record>>,
+    /// Chats it did not delete, though it was asked to.
+    pub(super) undeleted: Vec<String>,
     /// Chats deleted since launch, which what was sent before they were must
     /// not bring back.
     pub(super) deleted: HashSet<String>,
@@ -118,12 +119,16 @@ impl Worker {
 
     /// Whether something the chats sent is not kept yet.
     fn fails(&self) -> bool {
-        self.unrecorded.is_some() || !self.unkept.is_empty()
+        self.unrecorded.is_some() || !self.unkept.is_empty() || !self.undeleted.is_empty()
     }
 
     /// Keeps what is still to be kept: what just came, and what the database
     /// refused before. Nothing else it does says that those are safe.
     pub(super) fn keep(&mut self, now: u64) {
+        for chat in std::mem::take(&mut self.undeleted) {
+            let deleted = self.forget(&chat);
+            self.log(deleted);
+        }
         if let Some(mut records) = self.unrecorded.take() {
             records.retain(|record| !self.deleted.contains(&record.id));
             let kept = self.db.whole(|db| {
@@ -151,6 +156,25 @@ impl Worker {
             self.log(saved);
         }
         lock(&self.shared).history.failing = self.fails();
+    }
+
+    /// Deletes a chat the user closed, now or once the database lets it.
+    fn forget(&mut self, chat: &str) -> Result<()> {
+        // One that was never kept is gone already, and stays so.
+        self.deleted.insert(chat.to_owned());
+        let found = self
+            .db
+            .one("SELECT n FROM chats WHERE id = ?", [chat], |row| {
+                row.get::<_, i64>(0)
+            });
+        let deleted = found.and_then(|n| n.map_or(Ok(()), |n| self.delete(&[n])));
+        if deleted.is_err() {
+            self.undeleted.push(chat.to_owned());
+        }
+        lock(&self.shared).history.failing = self.fails();
+        deleted.map_err(|fault| {
+            format!("This chat could not be deleted yet, and will be tried again: {fault}").into()
+        })
     }
 
     pub(super) fn work(&mut self, job: Job) {
@@ -194,27 +218,31 @@ impl Worker {
                 self.changed |= matches!(read, Ok(1..));
                 self.log(read.map(|_| ()));
             },
-            Job::Delete(chat) => {
-                // One that was never kept is gone already, and stays so.
-                self.deleted.insert(chat.clone());
-                let found = self
-                    .db
-                    .one("SELECT n FROM chats WHERE id = ?", [chat], |row| {
-                        row.get::<_, i64>(0)
-                    });
-                let deleted = found.and_then(|n| n.map_or(Ok(()), |n| self.delete(&[n])));
+            Job::Delete(chat, ask) => {
+                let deleted = self.forget(&chat);
+                self.tell();
+                if let Some(ask) = ask {
+                    let answer = match &deleted {
+                        Ok(()) => Ok(json!({ "chat": chat })),
+                        Err(fault) => Err(fault.to_string()),
+                    };
+                    ask.answer(&self.host, answer);
+                }
                 self.log(deleted);
             },
             Job::Fill(chat) => {
                 let words = self.find(&chat).and_then(|n| self.db.messages(n));
                 if let Ok(words) = words {
                     let mut state = lock(&self.shared);
-                    if let Some(chat) = state.chats.iter_mut().find(|found| found.id == chat) {
-                        chat.recall(said::entries(words));
-                        state.dirty = true;
-                    }
+                    let mut chats = state.chats.iter_mut();
+                    let changed = chats
+                        .find(|found| found.id == chat)
+                        .is_some_and(|chat| chat.recall(words));
+                    state.dirty |= changed;
                     drop(state);
-                    self.host.wake();
+                    if changed {
+                        self.host.wake();
+                    }
                 }
             },
             Job::Launch => {
@@ -380,16 +408,23 @@ impl Worker {
             "favorite" => {
                 let on = on("on").ok_or("`on` is true or false")?;
                 self.db.favorite(&ask.owner, named()?, on, now)?;
+                // A record still to be kept is from before this.
+                for record in self.unrecorded.iter_mut().flatten() {
+                    if record.id == named()? {
+                        record.favorite = on;
+                    }
+                }
                 self.changed = true;
                 json!({ "chat": value })
             },
             "close" => {
-                let n = self.db.one(
-                    "SELECT n FROM chats WHERE id = ? AND owner = ?",
+                let there = self.db.one(
+                    "SELECT 1 FROM chats WHERE id = ? AND owner = ?",
                     [named()?, &ask.owner],
-                    |row| row.get(0),
+                    |_| Ok(()),
                 )?;
-                self.delete(&[n.ok_or("no such chat")?])?;
+                there.ok_or("no such chat")?;
+                self.forget(named()?)?;
                 json!({ "chat": value })
             },
             "read" => {
@@ -467,7 +502,7 @@ impl Worker {
             },
         )?;
         let (n, mut chat): (i64, Chat) = found.ok_or("no such chat")?;
-        chat.recall(said::entries(self.db.messages(n)?));
+        chat.recall(self.db.messages(n)?);
         let mut state = lock(&self.shared);
         // Asked for twice, it is there already.
         if !state.chats.iter().any(|loaded| loaded.id == id) {

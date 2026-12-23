@@ -616,7 +616,10 @@ impl Chats {
                 lock(&self.state).examples.handle(action, message)
             },
             "favorite" => keep::favorite(&self.state, owner, message),
-            "close" => self.close(host, owner, text("close").unwrap_or_default()),
+            "close" => {
+                let id = text("close").unwrap_or_default();
+                self.close(host, (from, owner), id, message)
+            },
             "auto" => {
                 let view = (host.origin(), from.to_owned());
                 self.set_auto(view, text("chat").unwrap_or_default(), message)

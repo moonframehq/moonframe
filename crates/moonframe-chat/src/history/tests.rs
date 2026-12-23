@@ -585,7 +585,10 @@ fn a_failed_resume_keeps_the_words_and_says_why() {
     chat.hold();
     chat.transcript = Some(Transcript::new("Claude"));
     chat.draw();
-    assert!(!chat.silent());
+    assert!(
+        chat.told()
+            .is_some_and(|told| told.entries.iter().any(super::said::is))
+    );
     let transcript = chat.transcript.as_mut().unwrap();
     transcript.status = Status::Failed {
         message: "no session".to_owned(),
@@ -652,4 +655,62 @@ fn a_turn_told_twice_is_kept_once() {
     drop(app);
     let db = Db::open(&dir.path().join("chats.sqlite")).unwrap();
     assert_eq!(db.messages(1).unwrap().len(), 2);
+}
+
+#[test]
+fn what_the_agent_does_not_tell_again_stays_shown() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::open(dir.path(), SETTINGS);
+    let id = app.start();
+    for (ask, answer) in [("One", "First"), ("Two", "Second"), ("Three", "Third")] {
+        app.turn(&id, ask, answer);
+    }
+    app.rows("recent");
+    // The agent starts again and tells the last turn alone.
+    {
+        let mut state = lock(&app.chats.state);
+        let chat = state.chat_mut(&id).unwrap();
+        chat.hold();
+        let mut transcript = Transcript::new("Claude");
+        transcript.status = Status::Idle;
+        for (n, kind) in [(1, user("Three")), (2, agent("Third"))] {
+            transcript.entries.push(Entry {
+                id: EntryId(n),
+                kind,
+            });
+        }
+        chat.transcript = Some(transcript);
+        heard(&mut state, &id, Told::All);
+    }
+    let said = |app: &App| -> Vec<String> {
+        let state = lock(&app.chats.state);
+        let told = state.chat(&id).unwrap().told().unwrap();
+        super::said::of(told)
+            .into_iter()
+            .map(|said| said.text)
+            .collect()
+    };
+    let all = ["One", "First", "Two", "Second", "Three", "Third"];
+    assert_eq!(said(&app), all);
+    app.turn(&id, "Four", "Fourth");
+    app.rows("recent");
+    assert_eq!(said(&app)[..6], all);
+    assert_eq!(said(&app)[6..], ["Four", "Fourth"]);
+    // It keeps its own ids, by which a tool's output is asked for.
+    {
+        let state = lock(&app.chats.state);
+        let told = state.chat(&id).unwrap().told().unwrap();
+        assert_eq!(told.entries.last().unwrap().id, EntryId(4));
+    }
+    // It lets go of its start as it goes on: that is brought back too.
+    {
+        let mut state = lock(&app.chats.state);
+        let chat = state.chat_mut(&id).unwrap();
+        chat.transcript.as_mut().unwrap().entries.drain(..2);
+        heard(&mut state, &id, Told::Cut);
+    }
+    app.turn(&id, "Five", "Fifth");
+    app.rows("recent");
+    assert_eq!(said(&app)[..6], all);
+    assert_eq!(said(&app)[6..], ["Four", "Fourth", "Five", "Fifth"]);
 }

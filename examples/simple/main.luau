@@ -658,6 +658,10 @@ local function step(state: State, msg: any): (State?, { any }?)
 		return state, asked(state, msg.value)
 	elseif msg.topic == "app/suggested" then
 		local last = state.suggested
+		if not state.current then
+			-- For the new chat, which a copy or an example may be over.
+			empty(state)
+		end
 		state.suggested = { n = (if last then last.n else 0) + 1, seat = state.current or state.last + 1, text = msg.value.text, by = msg.value.by }
 		return state, close_history(state)
 	elseif msg.sidebar ~= nil then
@@ -702,7 +706,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 			chat.room = (chat.room or 0) + 1
 		end
 		return state, nil
-	elseif msg.action == "favorite" then
+	elseif msg.action == "favorite" or msg.action == "close" then
 		state.refused = if msg.ok then nil else msg.error
 		return state, nil
 	elseif msg.favorite then

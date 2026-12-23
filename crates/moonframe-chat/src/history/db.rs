@@ -207,6 +207,16 @@ impl Db {
         self.releasing(&record.id, now, |db| db.put(record, now))
     }
 
+    /// Keeps `record` only where the chat is not kept yet. Words may be saved
+    /// late, and what came with them must not undo what changed since.
+    pub(super) fn add(&self, record: &Record, now: u64) -> Result<()> {
+        let there = self.one("SELECT 1 FROM chats WHERE id = ?", [&record.id], |_| Ok(()))?;
+        if there.is_none() {
+            self.put(record, now)?;
+        }
+        Ok(())
+    }
+
     fn put(&self, record: &Record, now: u64) -> Result<bool> {
         let created = match record.created {
             0 => now,

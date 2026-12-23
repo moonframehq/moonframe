@@ -365,6 +365,7 @@ fn worker(dir: &Path) -> Worker {
         purge: false,
         unkept: Vec::new(),
         unrecorded: None,
+        undeleted: Vec::new(),
         deleted: HashSet::new(),
         unheard: Vec::new(),
     }
@@ -421,7 +422,52 @@ fn what_was_sent_before_a_chat_went_does_not_bring_it_back() {
         .unwrap();
     assert_eq!(left, ["new"]);
     // Nor does one closed before it was ever kept.
-    worker.work(Job::Delete("never".to_owned()));
+    worker.work(Job::Delete("never".to_owned(), None));
     worker.work(Job::Save(Box::new(said_by("never", NOW, &["Gone"]))));
     assert!(find(&worker.db, "gone").is_empty());
+}
+
+#[test]
+fn a_chat_not_deleted_yet_is_said_so_and_goes_later() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut worker = worker(dir.path());
+    say(&worker.db, "a", NOW, &["Some words", "Yes"]);
+    let refuse = "CREATE TRIGGER refuse BEFORE DELETE ON chats
+                  BEGIN SELECT RAISE(ABORT, 'no room'); END";
+    worker.db.run(refuse, []).unwrap();
+    let (host, seen) = crate::tests::host("{}", dir.path());
+    worker.host = host.clone();
+    let message = json!({ "close": "a" });
+    let ask = Ask::of(&host, ("shell", "shell"), "close", &message);
+    worker.work(Job::Delete("a".to_owned(), Some(ask)));
+    let answer = replies(&seen).pop().unwrap();
+    assert_eq!(
+        (&answer["ok"], &answer["action"]),
+        (&json!(false), &json!("close"))
+    );
+    assert!(lock(&worker.shared).history.failing);
+    assert_eq!(find(&worker.db, "some").len(), 1);
+    worker.db.run("DROP TRIGGER refuse", []).unwrap();
+    worker.keep(NOW);
+    assert!(!lock(&worker.shared).history.failing);
+    assert!(find(&worker.db, "some").is_empty());
+}
+
+#[test]
+fn words_kept_late_undo_nothing_that_changed_since() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut worker = worker(dir.path());
+    let words = said_by("a", NOW, &["Some words", "Yes"]);
+    let mut record = words.record.clone();
+    record.favorite = true;
+    worker.work(Job::Records(vec![record]));
+    worker.work(Job::Save(Box::new(words)));
+    let favorite = worker
+        .db
+        .one("SELECT favorite FROM chats", [], |row| {
+            row.get::<_, bool>(0)
+        })
+        .unwrap();
+    assert_eq!(favorite, Some(true));
+    assert_eq!(find(&worker.db, "some").len(), 1);
 }

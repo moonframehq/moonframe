@@ -85,7 +85,8 @@ pub use {
         Notification, NowPlaying, Paper, Pdf, PdfSource, Pick, PickBlock, PickKind, PickedBlock,
         PrivacyPane, PrivacyRequest, Request, Room, SOUND_TYPES, ScratchWindow, Selected,
         SelectionRequest, Share, Sound, Splice, StatusEntry, StatusIcon, StatusItem, StatusLook,
-        Suggestion, TextOf, TextRequest, TryVariant, WindowRequest, WindowStateRequest, public_address,
+        Suggestion, TextOf, TextRequest, TryVariant, WindowRequest, WindowStateRequest,
+        public_address,
     },
     roots::{AppLayer, Grants, Replaces, Roots, mod_name},
     schema::{

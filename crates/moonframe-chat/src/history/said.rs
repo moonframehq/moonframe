@@ -34,12 +34,13 @@ impl Said {
     }
 }
 
-/// Whether anybody said something in `transcript` yet.
-pub(super) fn any(transcript: &Transcript) -> bool {
-    transcript
-        .entries
-        .iter()
-        .any(|entry| matches!(entry.kind, EntryKind::User { .. } | EntryKind::Agent { .. }))
+/// The first id of what was kept, far from those an agent's entries have:
+/// these are asked for by theirs.
+const KEPT_IDS: u64 = 1 << 62;
+
+/// Whether `entry` is something somebody said.
+pub(super) fn is(entry: &Entry) -> bool {
+    matches!(entry.kind, EntryKind::User { .. } | EntryKind::Agent { .. })
 }
 
 pub(super) fn of(transcript: &Transcript) -> Vec<Said> {
@@ -67,7 +68,7 @@ pub(super) fn of(transcript: &Transcript) -> Vec<Said> {
 /// `said` as a transcript's entries.
 pub(super) fn entries(said: Vec<Said>) -> Vec<Entry> {
     said.into_iter()
-        .zip(1..)
+        .zip(KEPT_IDS..)
         .map(|(said, id)| Entry {
             id: EntryId(id),
             kind: if said.user {
@@ -202,6 +203,57 @@ pub(super) fn merge(kept: &[Said], told: &[Said]) -> Merge {
             false => more(kept.len(), b.start),
         }
     }
+}
+
+/// What `told` leaves out of all that was `kept`.
+#[derive(Debug, Eq, PartialEq)]
+pub(super) struct Missing {
+    /// How many of those kept come before it, from the first.
+    pub(super) keep: usize,
+    /// All of `told` is among those.
+    pub(super) known: bool,
+}
+
+/// What to show over `told`, which may be all of the chat, its end, a part
+/// of it, or only what is new to an agent that lost its session.
+pub(super) fn missing(kept: &[Said], told: &[Said]) -> Missing {
+    let before = |keep: usize| Missing { keep, known: false };
+    if kept.is_empty() || told.is_empty() {
+        return before(kept.len());
+    }
+    let ours = turns(kept);
+    let mut theirs = turns(told);
+    let mut lost = None;
+    if theirs[0].prompt().is_none() && ours[0].prompt().is_some() {
+        // The end of a turn that lost its prompt.
+        lost = Some(theirs.remove(0));
+    }
+    let mut keep = kept.len();
+    if let Some(first) = theirs.first() {
+        if let Some((last, at)) = meet(&ours, &theirs) {
+            let from = last.saturating_sub(at);
+            let from = if same_prompt(&ours[from], first) {
+                from
+            } else {
+                let found = ours.iter().rposition(|turn| same_prompt(turn, first));
+                found.unwrap_or(from)
+            };
+            keep = ours[from].start;
+        } else if ours
+            .windows(theirs.len())
+            .any(|part| part.iter().zip(&theirs).all(|(a, b)| same_turn(a, b)))
+        {
+            return Missing { keep, known: true };
+        }
+    }
+    let Some(lost) = lost else {
+        return before(keep);
+    };
+    let first = &lost.all[0].text;
+    let at = kept[..keep]
+        .iter()
+        .rposition(|said| !said.user && same(&said.text, first));
+    before(at.unwrap_or(keep))
 }
 
 /// Where the last turn kept is in what is told: their places in `ours` and

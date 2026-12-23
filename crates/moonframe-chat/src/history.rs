@@ -79,8 +79,8 @@ enum Job {
     Ask(Ask),
     /// Another day began.
     Day,
-    /// The user closed this chat.
-    Delete(String),
+    /// The user closed this chat; who did hears whether it is gone.
+    Delete(String, Option<Ask>),
     /// Bring back what was said in a chat that is loaded.
     Fill(String),
     /// The chats of the last launch are all told.
@@ -95,7 +95,7 @@ enum Job {
 }
 
 /// A mod's message, and whom to answer.
-struct Ask {
+pub(crate) struct Ask {
     from: Origin,
     to: String,
     owner: String,
@@ -104,6 +104,23 @@ struct Ask {
 }
 
 impl Ask {
+    /// `message` of the mod `owner`, sent by `from` in the window `host` is
+    /// handling now.
+    pub(crate) fn of(
+        host: &Handle,
+        (from, owner): (&str, &str),
+        action: &'static str,
+        message: &Value,
+    ) -> Self {
+        Self {
+            from: host.origin(),
+            to: from.to_owned(),
+            owner: owner.to_owned(),
+            action,
+            message: message.clone(),
+        }
+    }
+
     fn answer(&self, host: &Handle, result: Result<Value, String>) {
         let mut answer = result.unwrap_or_else(|error| json!({ "ok": false, "error": error }));
         if answer.get("ok").is_none() {
@@ -189,9 +206,9 @@ impl History {
         places.is_some_and(|(user, chats)| cwd.starts_with(user) && !cwd.starts_with(chats))
     }
 
-    /// The chat `id`, closed, goes for good.
-    pub(crate) fn forget(&self, id: &str) {
-        self.send(Job::Delete(id.to_owned()));
+    /// The chat `id`, closed, goes for good, and `ask` is answered then.
+    pub(crate) fn forget(&self, id: &str, ask: Option<Ask>) {
+        self.send(Job::Delete(id.to_owned(), ask));
     }
 }
 
@@ -202,6 +219,8 @@ pub(crate) enum Told {
     All,
     Prompt,
     TurnEnded,
+    /// The start of a long chat was let go.
+    Cut,
     Other,
 }
 
@@ -217,6 +236,10 @@ impl Told {
                 EntryKind::Turn(_) => Self::TurnEnded,
                 _ => Self::Other,
             },
+            ServerMessage::Change {
+                change: Change::Truncate { .. },
+                ..
+            } => Self::Cut,
             _ => Self::Other,
         }
     }
@@ -233,6 +256,9 @@ pub(crate) fn heard(state: &mut State, id: &str, told: Told) {
     };
     if state.history.is_errand(&chat.cwd) {
         return;
+    }
+    if matches!(told, Told::All | Told::Cut) {
+        chat.told_again();
     }
     chat.draw();
     let Some(transcript) = chat.transcript.as_ref() else {
@@ -252,7 +278,7 @@ pub(crate) fn heard(state: &mut State, id: &str, told: Told) {
         Told::Prompt => Some(When::During),
         Told::TurnEnded => Some(When::Finished),
         Told::Other if was == Stands::Working && stands != was => Some(When::Finished),
-        Told::Other => None,
+        Told::Other | Told::Cut => None,
     };
     let title = title(transcript);
     let named = title.is_some() && title != chat.past.title;
@@ -261,6 +287,10 @@ pub(crate) fn heard(state: &mut State, id: &str, told: Told) {
     }
     if (was == Stands::Working) != (stands == Stands::Working) {
         state.history.send(Job::Working);
+    }
+    // Asked for once what it told is kept, and never as an answer streams.
+    if matches!(when, Some(When::Told | When::Finished)) && state.shown.rank(id).is_some() {
+        state.fill(id);
     }
 }
 
@@ -339,6 +369,7 @@ impl Chats {
             purge: false,
             unkept: Vec::new(),
             unrecorded: None,
+            undeleted: Vec::new(),
             deleted: HashSet::new(),
             unheard: Vec::new(),
         };
@@ -369,7 +400,7 @@ impl Chats {
         state.keep_records();
         for chat in &state.chats {
             if state.history.is_errand(&chat.cwd) {
-                state.history.forget(&chat.id);
+                state.history.forget(&chat.id, None);
             }
         }
         state.history.send(Job::Launch);
@@ -440,23 +471,19 @@ impl Chats {
             }
             return Ok(Some(json!({ "chat": id })));
         }
-        state.history.send(Job::Ask(Ask {
-            from: host.origin(),
-            to: from.to_owned(),
-            owner: owner.to_owned(),
-            action,
-            message: message.clone(),
-        }));
+        let ask = Ask::of(host, (from, owner), action, message);
+        state.history.send(Job::Ask(ask));
         // Answered from the history's own thread.
         Ok(None)
     }
 }
 
 impl State {
-    /// Has what was said in the chat `id` shown, where nothing is.
+    /// Has all that was said in the chat `id` shown, where its agent may tell
+    /// less.
     pub(crate) fn fill(&self, id: &str) {
         let mut chats = self.chats.iter();
-        if self.history.on() && chats.any(|chat| chat.id == id && chat.silent()) {
+        if self.history.on() && chats.any(|chat| chat.id == id && !chat.past.whole) {
             self.history.send(Job::Fill(id.to_owned()));
         }
     }

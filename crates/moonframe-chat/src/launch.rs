@@ -2,7 +2,9 @@
 //! agent's session, and ended.
 
 use {
-    crate::{Chats, Phase, attach, end_chat, lock, missing, place, program, recording},
+    crate::{
+        Chats, Phase, attach, end_chat, history::Ask, lock, missing, place, program, recording,
+    },
     moonframe_providers::Handle,
     serde_json::{Value, json},
     std::{
@@ -187,8 +189,9 @@ impl Chats {
     pub(crate) fn close(
         &mut self,
         host: &Handle,
-        owner: &str,
+        (from, owner): (&str, &str),
         id: &str,
+        message: &Value,
     ) -> Result<Option<Value>, String> {
         let mut state = lock(&self.state);
         let at = state
@@ -199,7 +202,11 @@ impl Chats {
         let mut chat = state.chats.remove(at);
         chat.closing = true;
         state.settle(host, id, "the chat was closed");
-        state.history.forget(id);
+        let kept = state.history.on();
+        if kept {
+            let ask = Ask::of(host, (from, owner), "close", message);
+            state.history.forget(id, Some(ask));
+        }
         state.unsaved |= chat.agent != recording::AGENT;
         drop(state);
         end_chat(&mut chat);
@@ -210,6 +217,7 @@ impl Chats {
         {
             self.output_cache = None;
         }
-        Ok(Some(json!({ "chat": id })))
+        // With a history, answered once the chat is gone from that too.
+        Ok((!kept).then(|| json!({ "chat": id })))
     }
 }

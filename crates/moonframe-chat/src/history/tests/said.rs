@@ -3,7 +3,7 @@
 use {
     crate::history::{
         day, pages,
-        said::{Merge, Said, merge},
+        said::{Merge, Said, merge, missing},
         words,
     },
     chrono::{FixedOffset, TimeZone as _},
@@ -126,4 +126,25 @@ fn a_time_reads_as_a_list_says_it() {
         );
     }
     assert_ne!(day::of(now, &zone), day::of(now - 2 * 3_600_000, &zone));
+}
+
+#[test]
+fn what_is_left_out_is_found() {
+    let kept = told(&["> A", "a", "> B", "b", "b2", "> C", "c"]);
+    let left = |lines: &[&str]| {
+        let missing = missing(&kept, &told(lines));
+        (missing.keep, missing.known)
+    };
+    // All of it, and more.
+    assert_eq!(
+        left(&["> A", "a", "> B", "b", "b2", "> C", "c", "> D"]),
+        (0, false)
+    );
+    // Its end, from a prompt or the middle of a turn.
+    assert_eq!(left(&["> C", "c"]), (5, false));
+    assert_eq!(left(&["b2", "> C", "c", "> D", "d"]), (4, false));
+    // Its start alone.
+    assert_eq!(left(&["> A", "a"]), (7, true));
+    // Only what is new.
+    assert_eq!(left(&["> D", "d"]), (7, false));
 }

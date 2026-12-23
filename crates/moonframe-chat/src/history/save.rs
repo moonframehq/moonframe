@@ -40,7 +40,7 @@ pub(crate) struct Words {
 impl Db {
     pub(super) fn save(&self, words: &Words, now: u64) -> Result<()> {
         self.whole(|db| {
-            db.record(&words.record, now)?;
+            db.add(&words.record, now)?;
             let found = db.one(
                 "SELECT n, heard, title FROM chats WHERE id = ?",
                 [&words.record.id],
