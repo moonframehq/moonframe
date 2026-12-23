@@ -177,6 +177,8 @@ class Selection(unittest.TestCase):
         # Closing a pull request joins its group, and starts no job.
         self.assertIn("types: [opened, synchronize, reopened, closed]", workflow)
         self.assertRegex(workflow, r"group: .*github\.event\.pull_request\.number")
+        # Merged, its `github.ref` is main's, which alone cancels nothing.
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' ||", workflow)
         for job in ("changes", "ci-passed"):
             body = workflow.split(f"\n  {job}:\n")[1].split("runs-on:")[0]
             self.assertIn("github.event.action != 'closed'", body)
