@@ -365,7 +365,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             );
             return ExitCode::from(2);
         };
-        return packages::run(&own, words);
+        return packages::run(&own, &folders.shipped(), words);
     }
     if cfg!(feature = "studio")
         && let Some(Command::History(words)) = &args.command

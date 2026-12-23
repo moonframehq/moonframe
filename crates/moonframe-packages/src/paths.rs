@@ -358,6 +358,18 @@ impl Folders {
         })
     }
 
+    /// The folders of the app that are not in [`Folders::own`]: a host's, or
+    /// those bundled with the binary. Packages go over them, so the mods
+    /// their providers trust are the app's to name when one is installed.
+    pub fn shipped(&self) -> Vec<PathBuf> {
+        let host = self.host.iter().map(|host| host.path.clone());
+        let bundled = self.bundled.iter().flat_map(|bundled| {
+            let packages = bundled.packages.iter().cloned();
+            packages.chain([bundled.app.path.clone()])
+        });
+        host.chain(bundled).collect()
+    }
+
     /// The app as installed, when it runs from its bundle's own files: an
     /// installed binary can be pointed at a folder of the user's instead.
     pub fn installed(&self) -> Option<Installed> {

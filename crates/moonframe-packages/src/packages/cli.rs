@@ -50,15 +50,16 @@ The window picks up every change as it happens.
 To publish a package, push its repository anywhere git can clone from and
 share `moonframe mod install <where>`.";
 
-/// Runs `args`, the words after `mod`, on the user's folder `user`.
-pub fn run(user: &Path, args: &[String]) -> ExitCode {
+/// Runs `args`, the words after `mod`, on the user's folder `user`, over the
+/// app in the `shipped` folders (see [`super::writers_over`]).
+pub fn run(user: &Path, shipped: &[PathBuf], args: &[String]) -> ExitCode {
     let yes = args.iter().any(|arg| arg == "--yes" || arg == "-y");
     let words: Vec<&str> = args
         .iter()
         .map(String::as_str)
         .filter(|arg| !matches!(*arg, "--yes" | "-y"))
         .collect();
-    let writers = super::writers(user);
+    let writers = super::writers_over(user, shipped);
     let approve_any = {
         let writers = writers.clone();
         move |contents: &Contents| approve(contents, &writers, yes, user)

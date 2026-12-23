@@ -399,12 +399,23 @@ const GATED: &[(&str, &str, &[&str])] = &[
 /// [`GATE_KEYS`] (and `[http] grants`) found in the user's or installed
 /// packages' `providers/*` manifests, enabled or not (one can be enabled without asking). Which layer
 /// wins depends on what is installed, so all of them count.
+///
+/// An app that isn't in `user`, bundled or a host's, trusts more: see
+/// [`writers_over`].
 pub fn writers(user: &Path) -> Vec<String> {
+    writers_over(user, &[])
+}
+
+/// [`writers`], and the mods trusted by the providers in `shipped`, the
+/// folders of the app that packages in `user` go over
+/// ([`shipped`](crate::paths::Folders::shipped)).
+pub fn writers_over(user: &Path, shipped: &[PathBuf]) -> Vec<String> {
     let mut manifests: Vec<(String, &[&str])> = GATED
         .iter()
         .map(|(_, text, keys)| ((*text).to_owned(), *keys))
         .collect();
     let mut folders = vec![user.to_owned()];
+    folders.extend_from_slice(shipped);
     if let Ok(list) = List::read(user) {
         folders.extend(
             list.package
