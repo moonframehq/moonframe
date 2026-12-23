@@ -11,7 +11,7 @@ each take is the same and needs no model; say so where the film is published.
 | `features/closing.txt` | What is said over the closing screen. |
 | `peer.py`, `windows/`, `site/` | The scripted agent, the windows it writes, the bakery's page. |
 | `prepare.sh` | Makes a virtual Mac ready. |
-| `make.sh` | Records, voices and adds the closing screen. |
+| `make.sh` | Records, voices and adds the opening and closing screens. |
 
 ## Make it
 
@@ -35,7 +35,7 @@ does; it says which one is too long.
 - Clicks are in the screenshot's pixels and drags in points (half of them).
   They hold for this display size, menu bar and Dock: after a change to
   Simple's layout, look at a screenshot of each scene before recording.
-- The closing screen's grid is made of scenes of the film (`GRID` in `close.py`).
+- The opening and closing grids are made of scenes of the film (`GRID` and `THEN` in `screens.py`).
   After adding or removing a scene, change its numbers.
 - A locked virtual Mac films its lock screen. Its display must stay awake:
   `prepare.sh` starts `caffeinate`, which ends when the Mac restarts.
