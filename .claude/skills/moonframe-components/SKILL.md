@@ -2314,7 +2314,7 @@ chat_message {
 | `shown` | sent to the module that draws it as it first shows; with an `id` made from the chat's, also as another chat takes its place |
 | `suggestions` | a chat view's `suggestions`: { entry, steps }; nil hides the chips |
 
-**Styles:** `.chat-next` `.chat-next-auto` `.chat-next-band` `.chat-next-chip` `.chat-next-chip:hover` `.chat-next-dot` `.chat-next-dot:stopped` `.chat-next-label` `.chat-next-main` `.chat-next-main:hover`
+**Styles:** `.chat-next` `.chat-next-auto` `.chat-next-band` `.chat-next-chip` `.chat-next-chip:hover` `.chat-next-dot` `.chat-next-dot:stopped` `.chat-next-label` `.chat-next-main` `.chat-next-main:hover` `.chat-next-main-dark` `.chat-next-main-dark:hover`
 
 ```lua
 local chat_next = use "chat-next"
