@@ -5,5 +5,11 @@
 # the app's bundle (`just bundle-app`), as macOS tells a bare executable
 # nothing. A native provider: Rust built into the app
 # (crates/moonframe-location, the `location` feature).
+# The map's "Go to My Location" button (components/trip-map) asks it too: only
+# the components `[settings] components` lists hear a position, each drawn by the
+# mod before the `/`. A `*` is a number: the chats' windows, `window-<number>`.
 interval = 60.0
 kind     = "native"
+
+[settings]
+components = ["window-*/trip-map"]

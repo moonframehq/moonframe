@@ -30,7 +30,7 @@ mod source;
 // keep-sorted end
 
 pub use {
-    cli::{approve, run, update as print_update},
+    cli::{all_mods, approve, run, update as print_update},
     contents::Contents,
     create::git_init,
     install::{install, installed, link, link_shipped},
@@ -328,16 +328,25 @@ const GATE_KEYS: &[&str] = &[
     "accounts",
     "allow",
     "askers",
+    "components",
     "editors",
     "files",
     "folders",
+    "openers",
+    "owners",
     "readers",
     "recorders",
+    "runners",
     "starters",
     "within",
     "writers",
     // keep-sorted end
 ];
+
+/// The key that names components and the mods that draw them, as
+/// `<mod>/<component>` (location's): listed as the mod, whose name may end
+/// in `*`, and as `components/<component>`.
+const COMPONENTS: &str = "components";
 
 const GATED: &[(&str, &str, &[&str])] = &[
     // keep-sorted start
@@ -377,6 +386,11 @@ const GATED: &[(&str, &str, &[&str])] = &[
         &["accounts"],
     ),
     (
+        "location",
+        include_str!("../../../examples/simple/providers/location/provider.toml"),
+        &["components"],
+    ),
+    (
         "speech",
         include_str!("../../../app/providers/speech/provider.toml"),
         &["recorders"],
@@ -399,12 +413,18 @@ const GATED: &[(&str, &str, &[&str])] = &[
 /// [`GATE_KEYS`] (and `[http] grants`) found in the user's or installed
 /// packages' `providers/*` manifests, enabled or not (one can be enabled without asking). Which layer
 /// wins depends on what is installed, so all of them count.
-pub fn writers(user: &Path) -> Vec<String> {
+///
+/// `shipped` are the folders of the app that packages in `user` go over, not
+/// in `user` themselves ([`shipped`](crate::paths::Folders::shipped)): their
+/// providers trust mods too, and leaving them out lets a package take one's
+/// place unasked.
+pub fn writers_over(user: &Path, shipped: &[PathBuf]) -> Vec<String> {
     let mut manifests: Vec<(String, &[&str])> = GATED
         .iter()
         .map(|(_, text, keys)| ((*text).to_owned(), *keys))
         .collect();
     let mut folders = vec![user.to_owned()];
+    folders.extend_from_slice(shipped);
     if let Ok(list) = List::read(user) {
         folders.extend(
             list.package
@@ -442,12 +462,17 @@ pub fn writers(user: &Path) -> Vec<String> {
             });
             Some(
                 keys.iter()
-                    .filter_map(move |key| settings.get(*key).cloned())
-                    .chain(grants),
+                    .filter_map(move |key| Some((*key, settings.get(*key).cloned()?)))
+                    .chain(grants.map(|grants| ("grants", grants))),
             )
         })
         .flatten()
-        .flat_map(|value| match value {
+        .flat_map(|(key, value)| match value {
+            toml::Value::Array(names) if key == COMPONENTS => names
+                .iter()
+                .filter_map(|name| name.as_str()?.split_once('/'))
+                .flat_map(|(owner, name)| [owner.to_owned(), format!("{COMPONENTS}/{name}")])
+                .collect(),
             // A list of mod names, or a table keyed by them (acp's `allow`).
             toml::Value::Array(names) => names
                 .iter()
@@ -462,6 +487,15 @@ pub fn writers(user: &Path) -> Vec<String> {
     writers
 }
 
+/// [`writers_over`] with the compiled-in providers alone.
+#[cfg(test)]
+fn writers(user: &Path) -> Vec<String> {
+    writers_over(user, &[])
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod gate_tests;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests;

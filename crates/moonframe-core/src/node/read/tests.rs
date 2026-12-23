@@ -28,7 +28,7 @@ fn sparse_nodes_match_explicit_defaults_and_keep_slots_and_lines() -> Result<(),
             &Stylesheet::default(),
             &BTreeMap::new(),
             false,
-            false,
+            Origin::App,
             None,
         )
     };
@@ -73,7 +73,7 @@ fn strict_notes_stay_after_broken_children_and_with_their_row() -> Result<(), Er
     "#,
         )
         .eval()?;
-    let view = read_view(&tree, &sheet, &BTreeMap::new(), true, false, None)?;
+    let view = read_view(&tree, &sheet, &BTreeMap::new(), true, Origin::App, None)?;
     let list = &view.lists["list"];
     assert_eq!(view.base_problems.len(), 1);
     assert_eq!(view.base_problems[0].detail().unwrap().at, "list.class");
@@ -133,7 +133,7 @@ fn retained_rows_read_current_styles_and_charge_each_child() -> Result<(), Error
         .eval()?;
     let sheet = Stylesheet::default();
     let windows = BTreeMap::from([("list".into(), ListWindow { start: 0, len: 1 })]);
-    let view = read_view(&tree, &sheet, &windows, false, false, None)?;
+    let view = read_view(&tree, &sheet, &windows, false, Origin::App, None)?;
     let list = &view.lists["list"];
     assert_eq!(list.row_nodes, [(0, 2)]);
     let refill = |used: &mut usize| {
@@ -144,7 +144,7 @@ fn retained_rows_read_current_styles_and_charge_each_child() -> Result<(), Error
             &sheet,
             &windows,
             false,
-            false,
+            Origin::App,
             used,
         )
     };
@@ -185,7 +185,7 @@ fn scrolling_stacks_check_measure_and_honor_explicit_shrink() -> Result<(), Erro
         &Stylesheet::default(),
         &BTreeMap::new(),
         false,
-        false,
+        Origin::App,
     )?;
     let Node::Stack(stack) = node else {
         panic!()
@@ -222,7 +222,7 @@ fn scroll_end_rechecks_frame_tables_changed_by_a_child_row() -> Result<(), Error
         &Stylesheet::default(),
         &BTreeMap::new(),
         false,
-        false,
+        Origin::App,
     )
     .unwrap_err();
     assert_eq!(error.detail().unwrap().at, "column.area.width");

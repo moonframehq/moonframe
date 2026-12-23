@@ -199,7 +199,7 @@ fn count(lines: usize) -> u64 {
 /// `Read 3 files, ran 2 commands`.
 pub(crate) fn group_title(tools: &[&Tool], limits: &Limits) -> String {
     if let [tool] = tools {
-        return title(tool, limits);
+        return text::called(&title(tool, limits)).into_owned();
     }
     let mut counts: Vec<(ToolKind, usize)> = Vec::new();
     for tool in tools {

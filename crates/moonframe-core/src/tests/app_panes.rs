@@ -88,7 +88,9 @@ fn starter_app_splits_rearranges_and_collapses_panes_with_selective_cmd_redraw()
 
     // Holding Cmd once panes can move redraws only views that read
     // `app.modifiers` (never the shell, tab strip, sidebars, or status widgets)
-    // and shows the bottom move hint.
+    // and shows the bottom move hint. The gallery's previews, which grow with
+    // each component that reads a key, are not the app's.
+    workspace.show_demos(false);
     let views_before = workspace.views_run();
     assert!(workspace.set_modifiers(crate::Held {
         cmd: true,
@@ -97,7 +99,7 @@ fn starter_app_splits_rearranges_and_collapses_panes_with_selective_cmd_redraw()
     }));
     let delta = workspace.views_run() - views_before;
     assert!(
-        delta <= 4,
+        delta <= 2,
         "only views reading app.modifiers should redraw on Cmd (got {delta})"
     );
     let editor_view = format!("{:?}", workspace.slot("editor").unwrap().view().unwrap());

@@ -3,6 +3,7 @@
 
 // keep-sorted start
 pub(crate) mod agents;
+mod confine;
 mod list_rows;
 mod reads;
 // keep-sorted end
@@ -19,6 +20,7 @@ use {
         node,
         peaks::Peaks,
         read::{Cx, Fields, NO_NAMES, Read},
+        received::{self, Origin},
         vm::{self, Meter},
     },
     mlua::{Function, Lua, Table, Value},
@@ -56,7 +58,9 @@ struct Lens {
 }
 
 impl Lens {
-    fn new(lua: &Lua, source: Option<&str>) -> mlua::Result<Self> {
+    fn new(lua: &Lua, source: Option<&str>, origin: Origin) -> mlua::Result<Self> {
+        // A hidden key is no read either: a change to it draws nothing.
+        let shown = move |key: &str| origin != Origin::Received || received::APP.contains(&key);
         let fields = Rc::new(reads::FieldsRead::new(source));
         let tracking = fields.clone();
         let app = Rc::new(RefCell::new(Rc::new(AppData::new())));
@@ -68,6 +72,9 @@ impl Lens {
                 return Ok(Value::Nil);
             };
             let name = name.to_string_lossy();
+            if !shown(&name) {
+                return Ok(Value::Nil);
+            }
             if let Reads::Keys(keys) = &mut *seen.borrow_mut() {
                 keys.insert(name.clone());
             }
@@ -83,9 +90,12 @@ impl Lens {
         })?;
         let (from, seen) = (app.clone(), reads.clone());
         let iter = lua.create_function(move |lua, table: Table| {
-            *seen.borrow_mut() = Reads::All;
+            *seen.borrow_mut() = match origin {
+                Origin::Received => Reads::Keys(received::APP.iter().map(|&k| k.into()).collect()),
+                _ => Reads::All,
+            };
             let current = from.borrow().clone();
-            for (name, data) in current.iter() {
+            for (name, data) in current.iter().filter(|(name, _)| shown(name)) {
                 if table.raw_get::<Value>(name.as_str())?.is_nil() {
                     table.raw_set(name.as_str(), crate::data::proxy::to_lua(data, lua)?)?;
                 }
@@ -184,6 +194,8 @@ pub struct Meta {
 struct Definition {
     init: Option<Function>,
     update: Option<Function>,
+    /// A component's last sends, as its instance is no longer drawn.
+    leave: Option<Function>,
     view: Function,
     /// A component's `build(props, state, app)`, called in place of a mod's
     /// `view(state, app, props)`.
@@ -209,7 +221,8 @@ struct Definition {
     /// Sent with the files or picture pasted while no text field or
     /// terminal has focus.
     paste: Option<Data>,
-    /// No other mod may message it.
+    /// No other mod may message it, or for a component, nothing but what
+    /// draws it and what it draws.
     guarded: bool,
     /// What agents may do with it.
     agents: Option<agents::Agents>,
@@ -228,6 +241,7 @@ impl Definition {
         Ok(Self {
             init: table.get("init")?,
             update,
+            leave: table.get("leave")?,
             view: table.get("build")?,
             component: true,
             subscribe: table
@@ -242,7 +256,7 @@ impl Definition {
             about: None,
             keys: Keys::default(),
             paste: None,
-            guarded: false,
+            guarded: table.get::<Option<bool>>("guarded")?.unwrap_or_default(),
             agents: None,
             meta: Meta::default(),
         })
@@ -288,6 +302,7 @@ impl Definition {
         Ok(Self {
             init: fields.get("init")?,
             update: fields.get("update")?,
+            leave: None,
             view: fields.need("view")?,
             component: false,
             subscribe: fields.get("subscribe")?.unwrap_or_default(),
@@ -377,8 +392,8 @@ pub(crate) struct Module {
     /// Retained `ui.list` row closures and bounded row cache from the last view.
     lists: list_rows::ListRows,
     checked: node::CheckedRows,
-    /// Whether this module is a scratch mod or an instance owned by one.
-    scratch: bool,
+    /// Whose code it runs, and so what its views may draw and see.
+    origin: Origin,
 }
 
 impl Module {
@@ -523,6 +538,7 @@ impl Module {
                 Meter::default(),
             ),
         };
+        let origin = Origin::of(name);
         let live = matches!(start, Start::Init { live: true, .. });
         let lua = vm::open_with_log(&chunk, &meter, library, memory, live.then_some(name))?;
         let (definition, capture_source) = match program {
@@ -544,6 +560,7 @@ impl Module {
                 (Definition::component(&lua, library, component)?, None)
             },
         };
+        let definition = definition.confined(origin);
         let peaks = live.then(|| Peaks::new(name, memory, meter.limit()));
         let read_peaks = || record_peaks(peaks.as_ref(), &lua, &meter);
         // Loading ran its top level, on a count `init` starts over.
@@ -576,7 +593,7 @@ impl Module {
             _ => (previous, Vec::new()),
         };
         let mut module = Self {
-            lens: Lens::new(&lua, capture_source.as_deref())?,
+            lens: Lens::new(&lua, capture_source.as_deref(), origin)?,
             capture_source,
             pending,
             lua,
@@ -589,7 +606,7 @@ impl Module {
             menus_changed: false,
             lists: list_rows::ListRows::default(),
             checked: node::CheckedRows::default(),
-            scratch: crate::entries::is_scratch(name),
+            origin,
         };
         module.mark_menus();
         module.menus_changed = false;
@@ -767,6 +784,22 @@ impl Module {
         Ok(sends.unwrap_or_default())
     }
 
+    /// Runs a component's `leave(state, props)`, as its instance is dropped:
+    /// what it returns is sent, and its state stays as it was saved.
+    pub(crate) fn leave(&self) -> Result<Vec<Send>, Error> {
+        let Some(leave) = &self.definition.leave else {
+            return Ok(Vec::new());
+        };
+        self.meter.reset();
+        let sends = leave
+            .call::<Value>((self.state.clone(), self.props.clone()))
+            .inspect(|_| self.read_peaks())
+            .map_err(|error| Error::from(error).context("leave"))?;
+        Option::<Vec<Send>>::read(&sends, &Cx::root(&NO_NAMES).key("sends"))
+            .map(Option::unwrap_or_default)
+            .map_err(|error| error.context("leave"))
+    }
+
     /// Runs `view(state, app)`, retains each `ui.list`'s row closure for
     /// scoped scroll refreshes, and returns the checked tree, non-fatal
     /// problems, and the keys of `app` read.
@@ -784,7 +817,7 @@ impl Module {
         let previous = previous.map(|view| (view, checked));
         let tree = self.run_view(app)?;
         // A list's rows are built as it is read, and may read `app` too.
-        let read = node::read_view(&tree, sheet, windows, strict, self.scratch, previous)
+        let read = node::read_view(&tree, sheet, windows, strict, self.origin, previous)
             .map_err(|error| error.context("view"))?;
         self.lens.fields.finish(read.lists.is_empty());
         self.checked = read.checked;
@@ -823,7 +856,7 @@ impl Module {
             list,
             sheet,
             strict,
-            self.scratch,
+            self.origin,
             || {
                 meter.reset();
                 lens.set_app(app);
@@ -854,7 +887,7 @@ impl Module {
     ) -> Result<(Node, Vec<Error>, Reads), Error> {
         let tree = self.run_view(app)?;
         // A list's rows are built as it is read, and may read `app` too.
-        let (node, problems) = node::read(&tree, sheet, windows, strict, self.scratch)
+        let (node, problems) = node::read(&tree, sheet, windows, strict, self.origin)
             .map_err(|error| error.context("view"))?;
         self.read_peaks();
         Ok((

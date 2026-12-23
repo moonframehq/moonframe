@@ -3561,6 +3561,10 @@ export type MapProps = {
 	-- Sent once a `via` route's way along streets is known, with `route`
 	-- (its index, from 1), `seconds` and `meters` added.
 	routed: any?,
+	-- Draws a "Go to My Location" button under the zoom buttons, sent with
+	-- the map's `zoom` added on a click. The mod finds the place (a provider
+	-- does) and answers with `center`.
+	locate: any?,
 	to: string?,
 	width: number?,
 	height: number?,
@@ -4661,11 +4665,13 @@ export type ZoomMsg = {
 -- What `{ to = "app:grow", msg = ... }` makes room for: the window becomes
 -- at least this wide and high, in points and within its screen, and never
 -- smaller than it is, easing there. On macOS it moves up and left as far
--- as it takes to stay on its screen.
+-- as it takes to stay on its screen. `"back"` gives the room back once
+-- what needed it is gone: the window eases to its size before the grows
+-- that made it larger, unless the user has resized it since.
 export type GrowMsg = {
 	width: number,
 	height: number,
-}
+} | "back"
 
 -- What `{ to = "app:web-window", msg = ... }` opens: an https address in a
 -- window of its own sharing the app's browsers' sign-ins (macOS; elsewhere
@@ -5441,7 +5447,13 @@ export type Component<Props> = {
 	init: ((previous: any?, props: Props, restored: boolean) -> any)?,
 	-- Sends `to = "parent"` reach the module that drew it.
 	update: ((state: any, msg: any, props: Props) -> ...any)?,
+	-- Its last sends, as the instance is no longer drawn and is dropped.
+	leave: ((state: any, props: Props) -> { Send }?)?,
 	subscribe: { string }?,
+	-- With `update`: only its own controls, the module that draws it, what
+	-- it draws, the app, providers and topics may message it. For one a
+	-- provider trusts, as what drives it would borrow its rights.
+	guarded: boolean?,
 	tab: TabEntry?,
 }
 
@@ -5531,6 +5543,7 @@ type UseAgentChatProps = {
 	read modes: { [string]: string }?,
 	read compact: boolean?,
 	read room: any?,
+	read warm: boolean?,
 	read placeholder: string?,
 	read suggestions: { any }?,
 	read title: string?,
@@ -5999,24 +6012,47 @@ type UseChatMessageProps = {
 	read text: string?,
 	read [number]: any,
 }
+type UseChatNextProps = {
+	read id: string?,
+	read suggestions: any,
+	read auto: any,
+	read shown: any?,
+}
+type UseChatNoticeProps = {
+	read key: string?,
+	read row: any,
+	read icon: any,
+	read open: boolean?,
+}
 type UseChatPromptProps = {
 	read key: string?,
 	read text: string,
 	read files: { string }?,
 	read guest: string?,
 	read context: boolean?,
+	read auto: boolean?,
+}
+type UseChatPullsProps = {
+	read pulls: { any }?,
 }
 type UseChatQuestionProps = {
 	read id: string?,
 	read permission: any,
 }
 type UseChatQuestionState = any
+type UseChatStatusProps = {
+	read chat: any,
+	read open: boolean?,
+	read toggle: any,
+}
 type UseChatWaitingProps = {
 	read view: any,
 	read chat: string?,
 	read plan_open: boolean?,
 	read plan_toggle: any,
+	read whole: { [string]: boolean }?,
 }
+type UseChatWarmProps = { read id: string, read agent: string?, read start: any, read to: string? }
 type UseChatWorkingProps = {
 	read working: boolean?,
 	read waiting: boolean?,
@@ -8950,9 +8986,14 @@ type UseProps = {
 	["chat-empty"]: UseChatEmptyProps,
 	["chat-markdown"]: UseChatMarkdownProps,
 	["chat-message"]: UseChatMessageProps,
+	["chat-next"]: UseChatNextProps,
+	["chat-notice"]: UseChatNoticeProps,
 	["chat-prompt"]: UseChatPromptProps,
+	["chat-pulls"]: UseChatPullsProps,
 	["chat-question"]: UseChatQuestionProps,
+	["chat-status"]: UseChatStatusProps,
 	["chat-waiting"]: UseChatWaitingProps,
+	["chat-warm"]: UseChatWarmProps,
 	["chat-working"]: UseChatWorkingProps,
 	["checkbox"]: UseCheckboxProps,
 	["checks"]: UseChecksProps,

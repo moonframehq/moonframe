@@ -96,6 +96,11 @@ local function output_view(tool: any, props: Props): any
 	}
 end
 
+-- A command's title without the backticks around it.
+local function plain(title: string?): string
+	return (string.gsub(string.gsub(title or "", "^`", "") :: any, "`$", ""))
+end
+
 local function call_line(tool: any, props: Props): any
 	local files: { any } = {}
 	for _, file in tool.files or {} do
@@ -115,7 +120,7 @@ local function call_line(tool: any, props: Props): any
 			gap = "small",
 			align = "center",
 			ui.icon { name = (KIND_ICONS[tool.kind] or "settings-2") :: any, size = "small", class = "tool-group-kind" },
-			ui.text { tool.title, size = "small", class = "tool-group-call-title", truncate = true },
+			ui.text { plain(tool.title), size = "small", class = "tool-group-call-title", truncate = true },
 			(tool.steps or 0) > 0 and ui.text {
 				`{tool.steps} {if tool.steps == 1 then "step" else "steps"}`,
 				size = "small",
@@ -279,9 +284,10 @@ return component {
 				ui.column {
 					grow = true,
 					gap = "none",
-					ui.text { group.title or "", class = "tool-group-title", truncate = true },
-					running and group.current and group.current ~= group.title
-						and ui.text { group.current, class = "tool-group-current", truncate = true },
+					ui.text { plain(group.title), class = "tool-group-title", truncate = true },
+					-- One call's own title is already the group's.
+					running and group.current and (group.count or 0) > 1
+						and ui.text { plain(group.current), class = "tool-group-current", truncate = true },
 				},
 				(group.failed or 0) > 0 and ui.text { `{group.failed} failed`, size = "small", tone = "danger" },
 				(added > 0 or removed > 0) and counts({ added = added, removed = removed }),
