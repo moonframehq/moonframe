@@ -292,10 +292,18 @@ return mod<<State>> {
 			return state, if root then ask(root) else {}
 		elseif msg.changed then
 			local kind = kind_of(msg.changed)
-			if state.root and kind and state.paths[kind.id] == msg.changed then
-				state.tasks[kind.id] = nil
-				state.paths[kind.id] = nil
-				return state, ask(state.root, kind.id)
+			if state.root and kind then
+				local held = state.paths[kind.id]
+				local same = held == msg.changed
+				local higher = not msg.missing
+					and (held == nil or (table.find(kind.files, msg.changed) or 0) < (table.find(kind.files, held) or 0))
+				if same or higher then
+					state.tasks[kind.id] = nil
+					if msg.missing or higher then
+						state.paths[kind.id] = nil
+					end
+					return state, ask(state.root, kind.id)
+				end
 			end
 		elseif msg.action == "read" then
 			-- Asked for the project before this one.
@@ -303,7 +311,14 @@ return mod<<State>> {
 				return
 			end
 			local kind = kind_of(msg.path or "")
-			if not (kind and msg.ok and type(msg.text) == "string") then
+			if not kind then
+				return
+			end
+			if not (msg.ok and type(msg.text) == "string") then
+				if state.paths[kind.id] == msg.path then
+					state.paths[kind.id] = nil
+					state.tasks[kind.id] = nil
+				end
 				return
 			end
 			-- Two names can be one file, where case does not count.
