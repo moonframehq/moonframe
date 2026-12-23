@@ -146,7 +146,7 @@ fn dropping_the_provider_ends_its_connections_not_its_chats() {
     assert!(closing(&shared, "kept"));
     // The connection is shut: the program's side reads its end.
     let mut byte = [0; 1];
-    assert_eq!(std::io::Read::read(&mut program, &mut byte).unwrap(), 0);
+    assert_eq!(io::Read::read(&mut program, &mut byte).unwrap(), 0);
 }
 
 #[test]
@@ -178,4 +178,30 @@ fn a_prompt_asks_for_suggestions_and_stays_one_the_protocol_reads() {
             ClientMessage::Command { command, .. } if command == expected
         ));
     }
+}
+
+#[test]
+fn permission_denied_on_connect_ends_chat_without_retrying() {
+    let shared = Arc::new(Mutex::new(State::default()));
+    lock(&shared).chats.push(chat("rebound", None));
+    let host = Handle::new("chat", Path::new("."), Data::Nil, Arc::new(|_| {}));
+    let mut attempts = 0;
+    run_with(
+        &shared,
+        &host,
+        "rebound",
+        Path::new("pipe"),
+        |_| {
+            attempts += 1;
+            Err(io::Error::from(io::ErrorKind::PermissionDenied))
+        },
+        // Even if another user's pipe still listens at that name, never probe again.
+        |_| true,
+    );
+    assert_eq!(attempts, 1);
+    let state = lock(&shared);
+    assert!(matches!(
+        state.chat("rebound").unwrap().phase,
+        Phase::Ended(_)
+    ));
 }

@@ -450,17 +450,22 @@ impl Drop for Chats {
     fn drop(&mut self) {
         let mut state = lock(&self.state);
         state.detached = true;
-        for chat in &mut state.chats {
-            if chat.agent == recording::AGENT {
-                end_chat(chat);
-                continue;
-            }
-            if let Some(writer) = chat.writer.take() {
-                writer.close();
-            }
-        }
+        let recordings: Vec<Chat> = state
+            .chats
+            .extract_if(.., |chat| chat.agent == recording::AGENT)
+            .collect();
+        let lines = state
+            .chats
+            .iter_mut()
+            .filter_map(|chat| chat.writer.take())
+            .collect();
         let warm = state.warm.take();
         drop(state);
+        for mut chat in recordings {
+            end_chat(&mut chat);
+        }
+        // A prompt sent just before still reaches its chat.
+        connection::finish(lines);
         if let Some(warm) = warm {
             warm.end();
         }
@@ -732,9 +737,10 @@ impl Chats {
             .ok_or_else(|| "no such chat".to_owned())?;
         let mut chat = state.chats.remove(at);
         chat.closing = true;
-        end_chat(&mut chat);
         state.settle(host, id, "the chat was closed");
         state.unsaved |= chat.agent != recording::AGENT;
+        drop(state);
+        end_chat(&mut chat);
         if self
             .output_cache
             .as_ref()
@@ -848,7 +854,8 @@ impl Chats {
     }
 }
 
-/// Ends a chat's program, when it is still the one the chat started.
+/// Ends a chat's program, when it is still the one the chat started. It waits
+/// on other programs: `chat` is out of the state, and that unlocked.
 fn end_chat(chat: &mut Chat) {
     if let Some(writer) = chat.writer.take() {
         writer.close();

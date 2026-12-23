@@ -15,7 +15,7 @@ use {
     moonframe_providers::Handle,
     serde_json::json,
     sheprd_client::private_endpoint::Reader,
-    std::{path::Path, thread, time::Duration},
+    std::{io, path::Path, thread, time::Duration},
 };
 
 /// How long a chat that dropped is tried again before it counts as ended.
@@ -36,22 +36,43 @@ fn run(shared: &Shared, host: &Handle, id: &str, endpoint: &EndpointId) {
     let Some(address) = program::endpoint::address(endpoint) else {
         return;
     };
+    run_with(
+        shared,
+        host,
+        id,
+        &address,
+        connection::connect,
+        connection::listens,
+    );
+}
+
+fn run_with(
+    shared: &Shared,
+    host: &Handle,
+    id: &str,
+    address: &Path,
+    mut connect: impl FnMut(&Path) -> io::Result<(Reader, Line)>,
+    mut listens: impl FnMut(&Path) -> bool,
+) {
     let mut failures = 0;
     loop {
         if closing(shared, id) {
             return;
         }
-        let ended = match connection::connect(&address) {
+        let ended = match connect(address) {
             Ok(stream) => {
                 failures = 0;
                 session(shared, host, id, stream)
             },
+            // Another user owns the endpoint (for example a rebound Windows
+            // named pipe): stop immediately rather than probing it again.
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => true,
             Err(_) => {
                 failures += 1;
                 false
             },
         };
-        let gone = ended || !connection::listens(&address) || failures > RETRIES;
+        let gone = ended || !listens(address) || failures > RETRIES;
         let mut state = lock(shared);
         if state.detached {
             return;
@@ -60,8 +81,12 @@ fn run(shared: &Shared, host: &Handle, id: &str, endpoint: &EndpointId) {
         let Some(chat) = state.chat_mut(id) else {
             return;
         };
-        chat.writer = None;
+        let writer = chat.writer.take();
         if chat.closing {
+            drop(state);
+            if let Some(writer) = writer {
+                writer.close();
+            }
             return;
         }
         if gone {
@@ -69,11 +94,18 @@ fn run(shared: &Shared, host: &Handle, id: &str, endpoint: &EndpointId) {
             chat.held.clear();
             state.unsaved |= chat.agent != crate::recording::AGENT;
             state.touch(id);
+            drop(state);
+            if let Some(writer) = writer {
+                writer.close();
+            }
             return;
         }
         chat.phase = Phase::Reconnecting;
         state.touch(id);
         drop(state);
+        if let Some(writer) = writer {
+            writer.close();
+        }
         thread::sleep(RETRY);
     }
 }
