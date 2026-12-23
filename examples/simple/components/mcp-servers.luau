@@ -33,6 +33,51 @@ local STATES: { [string]: { text: string, tone: Tone } } = {
 	unknown = { text = "Sign-in unknown", tone = "muted" },
 }
 
+-- A command line's words as a shell splits them: `"…"` and `'…'` keep
+-- spaces, and `\` keeps the next character. Nil while a quote is open.
+local function split(text: string): { string }?
+	local words: { string } = {}
+	local word: { string } = {}
+	local started = false
+	local quote: string? = nil
+	local escaped = false
+	for _, code in utf8.codes(text) do
+		local c = utf8.char(code)
+		if escaped then
+			table.insert(word, c)
+			escaped = false
+		elseif c == "\\" and quote ~= "'" then
+			escaped = true
+			started = true
+		elseif quote then
+			if c == quote then
+				quote = nil
+			else
+				table.insert(word, c)
+			end
+		elseif c == "'" or c == '"' then
+			quote = c
+			started = true
+		elseif string.match(c, "^%s$") then
+			if started then
+				table.insert(words, table.concat(word))
+				word = {}
+				started = false
+			end
+		else
+			table.insert(word, c)
+			started = true
+		end
+	end
+	if quote or escaped then
+		return nil
+	end
+	if started then
+		table.insert(words, table.concat(word))
+	end
+	return words
+end
+
 -- `{ add }` from what was typed: a URL, else a command and its words.
 local function added(target: string): any?
 	local text = string.match(target, "^%s*(.-)%s*$") or ""
@@ -42,9 +87,9 @@ local function added(target: string): any?
 	if string.match(text, "^https?://") then
 		return { url = text }
 	end
-	local words: { string } = {}
-	for word in string.gmatch(text, "%S+") do
-		table.insert(words, word)
+	local words = split(text)
+	if words == nil or #words == 0 then
+		return nil
 	end
 	local command = table.remove(words, 1)
 	return { command = command, args = words }
@@ -122,7 +167,7 @@ local function adding(mcp: any, state: State): Element
 		gap = "small",
 		ui.text { "Add a server", size = "small", weight = "medium", tone = "muted" },
 		#chips > 0 and ui.row { gap = "small", wrap = true, table.unpack(chips) },
-		#found > 0 and ui.column { gap = "none", table.unpack(found) },
+		#found > 0 and ui.column { gap = "none", scroll = true, max_height = 160, shrink = false, table.unpack(found) },
 		ui.row {
 			gap = "small",
 			align = "center",
@@ -210,6 +255,12 @@ return component {
 			end
 			state.removing = nil
 			return ask(state, { remove = msg.remove })
+		elseif msg.problem then
+			-- What the shell heard went wrong with a change the agent asked for.
+			state.open = true
+			state.busy = false
+			state.problem = msg.problem
+			return state, { { to = PROVIDER, msg = { look = true } }, { to = "app:grow", msg = ROOM } }
 		elseif msg.reply == "change" then
 			state.busy = false
 			if not msg.ok then
@@ -255,7 +306,8 @@ return component {
 					wrap = true,
 				},
 				not mcp.available and ui.text { mcp.error or "Sheprd's settings can't be read here.", size = "small", tone = "danger", wrap = true },
-				#rows > 0 and ui.column { gap = "none", table.unpack(rows) },
+				-- Scrolls past a few, so the field to add one stays in reach.
+				#rows > 0 and ui.column { gap = "none", scroll = true, max_height = 260, shrink = false, table.unpack(rows) },
 				mcp.available and adding(mcp, state),
 				not mcp.sheprd and ui.text { "Signing in to a server needs Sheprd, which keeps the sign-ins.", size = "small", tone = "muted", wrap = true },
 				state.problem and ui.text { state.problem, size = "small", tone = "danger", wrap = true },

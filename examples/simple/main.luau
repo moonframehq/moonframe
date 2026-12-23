@@ -523,7 +523,13 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg.msg == "add-mcp" then
 		local value = msg.value or ""
 		local add = if string.match(value, "^https://") then { url = value } else value
-		return state, { { to = "provider:mcp", msg = { add = add } } }
+		return state, { { to = "provider:mcp", msg = { add = add, id = "agent-add" } } }
+	elseif msg.reply == "agent-add" then
+		-- The agent heard `Done.` as it asked: a change that failed shows in
+		-- the panel, where the user can see why and try again.
+		if not msg.ok then
+			return state, { { to = "mcp-servers#tools", msg = { problem = msg.error or "The server could not be added." } } }
+		end
 	elseif type(msg.msg) == "string" and string.match(msg.msg, "^%l+%-%l+$") then
 		return run(state, msg.msg, msg.value or "")
 	elseif msg.ideas then

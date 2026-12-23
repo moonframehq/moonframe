@@ -330,4 +330,22 @@ fn only_a_runner_s_package_is_shown() {
         "npx"
     );
     assert_eq!(target(&command("/opt/tool", &["@acme/mcp@1.0.0"])), "tool");
+    // A variable set by `env`, and a short flag's value, as Greptile found.
+    assert_eq!(
+        target(&command("env", &[
+            "GITHUB_TOKEN=secret",
+            "npx",
+            "-y",
+            "@modelcontextprotocol/server-github"
+        ])),
+        "env"
+    );
+    assert_eq!(
+        target(&command("npx", &[
+            "-H",
+            "Authorization: Bearer x",
+            "@acme/mcp"
+        ])),
+        "npx"
+    );
 }
