@@ -63,6 +63,11 @@ fn scripted_chat_records_stops_and_replays(cx: &mut TestAppContext) {
     let until = |window: &mut Window<'_>, description: &str, matches: fn(&str) -> bool| {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(12);
         loop {
+            // Fires the timer a delivery past its budget resumes on.
+            window
+                .cx
+                .executor()
+                .advance_clock(std::time::Duration::from_millis(2));
             window.settle();
             let view = window.cx.read_entity(&window.app, |app, _| {
                 format!(
