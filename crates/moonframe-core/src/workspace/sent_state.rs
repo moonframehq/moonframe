@@ -65,24 +65,36 @@ impl SentState {
 }
 
 impl Workspace {
-    /// What `name` and what it draws keep, by part. Saved states for the mod
-    /// and any component it drew (including ones currently closed or unmounted)
-    /// are included, with live instances taking precedence. `None` when
-    /// nothing is kept.
-    pub fn window_state(&self, name: &str, id: Option<&str>) -> Option<Data> {
+    /// Prefix of saved state keys belonging to `name`, for reading them off
+    /// the main thread via [`Self::window_state_reader`].
+    pub fn window_state_prefix(name: &str) -> String {
+        state_key(name)
+    }
+
+    /// Background reader for saved states, so a window answering
+    /// `app:window-state` never touches SQLite or disk on the UI thread.
+    pub fn window_state_reader(&self) -> Option<crate::PrefixReader> {
+        self.persist.as_ref()?.prefix_reader()
+    }
+
+    /// Combines background-loaded `saved` states for `name` with its preloaded
+    /// sent state and live in-memory instances, without any disk or SQLite I/O.
+    /// `None` when nothing is kept.
+    pub fn window_state_with_saved(
+        &self,
+        name: &str,
+        saved: BTreeMap<String, Data>,
+    ) -> Option<Data> {
         let part = |key: &str| {
             let rest = key.strip_prefix(name)?;
             (rest.is_empty() || rest.starts_with(['#', '/'])).then(|| rest.to_owned())
         };
         let mut states = BTreeMap::new();
-        if let Some(persist) = &self.persist {
-            let prefix = state_key(name);
-            for (key, saved) in persist.states_with_prefix(&prefix) {
-                if let Some(module) = key.strip_prefix("mod:")
-                    && let Some(part) = part(module)
-                {
-                    states.insert(part, saved);
-                }
+        for (key, value) in saved {
+            if let Some(module) = key.strip_prefix("mod:")
+                && let Some(part) = part(module)
+            {
+                states.insert(part, value);
             }
         }
         if let Some(sent) = self.roots.sent_states().get(name) {
@@ -102,16 +114,33 @@ impl Workspace {
                 states.insert(part, state);
             }
         }
-        if let Some(id) = id {
-            let copy = format!("#{id}");
-            if !states.contains_key(&copy)
-                && let Some(saved) = self.restore(&format!("{name}{copy}"))
-            {
-                states.insert(copy, saved);
-            }
-        }
         states.retain(|_, state| *state != Data::Nil);
         (!states.is_empty()).then_some(Data::Map(states))
+    }
+
+    /// What `name` and what it draws keep, by part. Saved states for the mod
+    /// and any component it drew (including ones currently closed or unmounted)
+    /// are included, with live instances taking precedence. `None` when
+    /// nothing is kept. Live UI hosts should use [`Self::window_state_reader`]
+    /// on a background thread and [`Self::window_state_with_saved`].
+    pub fn window_state(&self, name: &str, id: Option<&str>) -> Option<Data> {
+        let mut saved = self
+            .persist
+            .as_ref()
+            .map(|persist| persist.states_with_prefix(&state_key(name)))
+            .unwrap_or_default();
+        if let Some(id) = id {
+            let key = state_key(&format!("{name}#{id}"));
+            if !saved.contains_key(&key)
+                && let Some(value) = self
+                    .persist
+                    .as_ref()
+                    .and_then(|persist| persist.state(&key))
+            {
+                saved.insert(key, value);
+            }
+        }
+        self.window_state_with_saved(name, saved)
     }
 
     /// The state the received `module` was sent with, from its preloaded entry.

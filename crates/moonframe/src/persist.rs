@@ -220,6 +220,27 @@ impl Persist for CorePersist {
         found
     }
 
+    fn prefix_reader(&self) -> Option<moonframe_core::PrefixReader> {
+        let document = Arc::clone(&self.document);
+        let sqlite = self
+            .sqlite
+            .as_ref()
+            .map(moonframe_store::Store::prefix_reader);
+        Some(Box::new(move |prefix| {
+            let mut found = sqlite.as_ref().map(|read| read(prefix)).unwrap_or_default();
+            if let Ok(document) = document.lock() {
+                for (key, value) in document
+                    .state
+                    .range(prefix.to_owned()..)
+                    .take_while(|(key, _)| key.starts_with(prefix))
+                {
+                    found.insert(key.clone(), value.clone());
+                }
+            }
+            found
+        }))
+    }
+
     fn save_state(&self, key: &str, value: &Data) {
         self.change(|document| {
             document.state.insert(key.to_owned(), value.clone());
@@ -315,5 +336,10 @@ mod tests {
             Some(&Data::Integer(9))
         );
         assert!(!prefixed.contains_key("mod:window-2#shown"));
+        let reader = core.prefix_reader().unwrap();
+        let bg = thread::spawn(move || reader("mod:window-1"))
+            .join()
+            .unwrap();
+        assert_eq!(bg, prefixed);
     }
 }
