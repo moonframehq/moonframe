@@ -95,6 +95,11 @@ impl MoonframeApp {
             self.workspace.finish_layout_pick(&asker, hit);
             return;
         }
+        // An element's name holds its text, which may be out of a chat.
+        let picked = picked.filter(|placed| {
+            let (owner, ..) = inspect::source_of(placed, &self.workspace);
+            self.workspace.may_read_text(&asker, &owner)
+        });
         let mut fields = std::collections::BTreeMap::from([
             ("asker".to_owned(), Data::String(asker.clone())),
             ("picking".to_owned(), Data::Bool(false)),

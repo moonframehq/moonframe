@@ -28,17 +28,17 @@ const DEPTH: usize = 48;
 pub struct Ink(pub Color);
 
 impl Ink {
-    const FOREGROUND: Self = Self::token(Token::Foreground);
-    const MUTED: Self = Self::token(Token::MutedForeground);
+    pub(crate) const FOREGROUND: Self = Self::token(Token::Foreground);
+    pub(crate) const MUTED: Self = Self::token(Token::MutedForeground);
 
-    const fn token(token: Token) -> Self {
+    pub(crate) const fn token(token: Token) -> Self {
         Self(Color {
             paint: Paint::Token(token),
             alpha: 1.0,
         })
     }
 
-    fn faded(self, by: f32) -> Self {
+    pub(crate) fn faded(self, by: f32) -> Self {
         Self(Color {
             alpha: self.0.alpha * by,
             ..self.0
@@ -46,7 +46,7 @@ impl Ink {
     }
 
     /// Whether it shows at all.
-    fn shows(self) -> bool {
+    pub(crate) fn shows(self) -> bool {
         self.0.alpha > 0.02
             && !matches!(self.0.paint, Paint::Fixed(shade) if shade.light & 0xff == 0)
     }
@@ -528,7 +528,7 @@ fn meter(stack: &Stack) -> Option<(f32, &Stack)> {
         .then_some((part / whole, fill))
 }
 
-fn toned(tone: Tone) -> Ink {
+pub(crate) fn toned(tone: Tone) -> Ink {
     Ink::token(match tone {
         Tone::Normal => Token::Foreground,
         Tone::Muted => Token::MutedForeground,

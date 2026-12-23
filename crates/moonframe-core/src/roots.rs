@@ -31,6 +31,7 @@ use {
 pub struct Roots {
     layers: Vec<Layer>,
     entries: BTreeMap<String, crate::entries::Entry>,
+    sent_states: BTreeMap<String, crate::workspace::SentState>,
     pub(crate) on_mount: BTreeSet<String>,
 }
 
@@ -38,8 +39,41 @@ pub struct Roots {
 struct Layer {
     path: PathBuf,
     role: Role,
+    /// What the user allows a package they installed; none for a layer of
+    /// the app's own, such as a package it requires.
+    plugin: Option<Grants>,
     /// For a package.
     replaces: Replaces,
+}
+
+/// What an installed package may do beyond drawing, by its mods and the
+/// components they draw. Nothing, unless the user said so.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Grants {
+    /// Reads the conversations in `app.chat`, not only the list of chats.
+    pub read_chats: bool,
+    /// Puts text in the message box, with `app:suggest`.
+    pub suggest: bool,
+}
+
+impl Grants {
+    /// Whether all that `other` allows is allowed here too.
+    fn covers(self, other: Self) -> bool {
+        let Self {
+            read_chats,
+            suggest,
+        } = other;
+        self.read_chats >= read_chats && self.suggest >= suggest
+    }
+}
+
+/// The installed package a module came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Plugin<'a> {
+    pub(crate) folder: &'a Path,
+    /// Its folder's name, as the Plugins window shows it.
+    pub(crate) name: &'a str,
+    pub(crate) grants: Grants,
 }
 
 /// Which of the app's components a package brings its own in place of. A
@@ -83,6 +117,7 @@ impl Layer {
     fn new(path: PathBuf, role: Role) -> Self {
         Self {
             path: std::path::absolute(&path).unwrap_or(path),
+            plugin: (role == Role::Package).then(Grants::default),
             role,
             replaces: Replaces::These(BTreeSet::new()),
         }
@@ -146,6 +181,7 @@ impl Roots {
         Self {
             layers,
             entries: BTreeMap::new(),
+            sent_states: BTreeMap::new(),
             on_mount: BTreeSet::new(),
         }
     }
@@ -157,6 +193,11 @@ impl Roots {
             .into_iter()
             .chain(packages.into_iter().map(Layer::shipped))
             .chain([Layer::new(app.path, Role::App)])
+            // All of it was sealed in with the app.
+            .map(|layer| Layer {
+                plugin: None,
+                ..layer
+            })
             .collect();
         Self::from_layers(layers)
     }
@@ -245,6 +286,30 @@ impl Roots {
         Self::from_layers(layers)
     }
 
+    /// These roots with what the user allows the package laid from `folder`;
+    /// one never named here may do nothing that is asked about.
+    #[must_use]
+    pub fn granting(self, folder: &Path, grants: Grants) -> Self {
+        self.with_plugin(folder, Some(grants))
+    }
+
+    /// These roots with the package laid from `folder` as a part of the app:
+    /// one it requires, or ships.
+    #[must_use]
+    pub fn trusting(self, folder: &Path) -> Self {
+        self.with_plugin(folder, None)
+    }
+
+    fn with_plugin(mut self, folder: &Path, plugin: Option<Grants>) -> Self {
+        let folder = std::path::absolute(folder).unwrap_or_else(|_| folder.to_owned());
+        for layer in &mut self.layers {
+            if layer.role == Role::Package && layer.path == folder {
+                layer.plugin = plugin;
+            }
+        }
+        self
+    }
+
     /// These roots with the package at `folder` bringing its own of the app's
     /// components `replaces` says. Without this it brings none: the app's
     /// are used.
@@ -296,11 +361,44 @@ impl Roots {
     /// deepest layer holding it decides, so a package installed inside the
     /// user's folder (`packages/<name>`) is still a package.
     pub fn in_app_layer(&self, source: &Path) -> bool {
+        self.layer_of(source)
+            .is_some_and(|layer| matches!(layer.role, Role::App | Role::Toolbox(_)))
+    }
+
+    /// The deepest layer holding `source`.
+    fn layer_of(&self, source: &Path) -> Option<&Layer> {
         self.layers
             .iter()
             .filter(|layer| source.starts_with(&layer.path))
             .max_by_key(|layer| layer.path.components().count())
-            .is_some_and(|layer| matches!(layer.role, Role::App | Role::Toolbox(_)))
+    }
+
+    /// Whether what is at `source` may read the conversations in
+    /// `app.chat`: the app's own may, a package only as the user allows,
+    /// and what no layer holds (a folder a host or a scratch window added)
+    /// never.
+    pub(crate) fn reads_chats(&self, source: &Path) -> bool {
+        self.layer_of(source)
+            .is_some_and(|layer| layer.plugin.is_none_or(|grants| grants.read_chats))
+    }
+
+    /// The installed package `source` is in, if it is in one.
+    pub(crate) fn plugin(&self, source: &Path) -> Option<Plugin<'_>> {
+        let layer = self.layer_of(source)?;
+        Some(Plugin {
+            folder: &layer.path,
+            name: layer.path.file_name()?.to_str()?,
+            grants: layer.plugin?,
+        })
+    }
+
+    /// Whether the app has the `chat` provider: then packages may do with
+    /// chats only what the user allows.
+    pub(crate) fn has_chats(&self) -> bool {
+        self.layers
+            .iter()
+            .filter(|layer| layer.plugin.is_none() && layer.brings("providers"))
+            .any(|layer| disk::is_file(&layer.path.join("providers/chat/provider.toml")))
     }
 
     /// Every folder, lowest first.
@@ -385,7 +483,7 @@ impl Roots {
                 }
             }
         }
-        let used = self.components("luau");
+        let used = self.components("components", "luau");
         brought
             .iter()
             .any(|(name, path)| seen.get(name) > Some(&1) && used.get(name) == Some(path))
@@ -449,8 +547,21 @@ impl Roots {
     }
 
     pub fn set_entries(&mut self, entries: BTreeMap<String, crate::entries::Entry>) {
+        self.sent_states
+            .retain(|name, _| entries.contains_key(name));
         self.entries = entries;
         self.on_mount.clear();
+    }
+
+    pub(crate) fn set_sent_states(
+        &mut self,
+        sent_states: BTreeMap<String, crate::workspace::SentState>,
+    ) {
+        self.sent_states = sent_states;
+    }
+
+    pub(crate) fn sent_states(&self) -> &BTreeMap<String, crate::workspace::SentState> {
+        &self.sent_states
     }
 
     pub fn external_entries(&self) -> &BTreeMap<String, crate::entries::Entry> {
@@ -462,44 +573,67 @@ impl Roots {
     }
 
     /// Each file `dir/<name>.<extension>`, by name; a higher layer's file
-    /// replaces a lower one's.
+    /// replaces a lower one's, but for components.
     pub fn entries(&self, dir: &str, extension: &str) -> BTreeMap<String, PathBuf> {
-        if dir == "components" {
-            return self.components(extension);
+        if dir.split('/').next() == Some("components") {
+            return self.components(dir, extension);
         }
         files_in(self.folder_layers(dir), dir, extension)
     }
 
-    /// The components, by name: a package's is used in place of the app's
-    /// only where [`Replaces`] says so.
-    fn components(&self, extension: &str) -> BTreeMap<String, PathBuf> {
-        let layers = self
+    /// The components in `dir`, by name: a package's is used in place of the
+    /// app's only where [`Replaces`] says so.
+    ///
+    /// In an app with chats an installed package's never is, whatever the
+    /// user agreed to: one in the place of, say, `agent-chat` would run as a
+    /// part of the app's shell, which reads the chats, sends to them and
+    /// answers what their agents ask. A component also runs with what the mod
+    /// that uses it was allowed, so where two packages bring one name, it is
+    /// the one's allowed all the others are; nobody's when neither is.
+    fn components(&self, dir: &str, extension: &str) -> BTreeMap<String, PathBuf> {
+        let layers: Vec<_> = self
             .layers
             .iter()
-            .filter(|layer| !layer.single_mod() && layer.brings("components"))
+            .filter(|layer| !layer.single_mod() && layer.brings(dir))
             .map(|layer| {
-                let files = files_in(
-                    std::iter::once(layer.path.as_path()),
-                    "components",
-                    extension,
-                );
+                let files = files_in(std::iter::once(layer.path.as_path()), dir, extension);
                 (layer, files)
-            });
-        let layers: Vec<_> = layers.collect();
+            })
+            .collect();
         let own: BTreeSet<String> = layers
             .iter()
             .filter(|(layer, _)| layer.role != Role::Package)
             .flat_map(|(_, files)| files.keys().cloned())
             .collect();
-        layers
-            .into_iter()
-            .flat_map(|(layer, files)| {
-                files
-                    .into_iter()
-                    .filter(|(name, _)| layer.brings_component(name, &own))
-                    .collect::<Vec<_>>()
-            })
-            .collect()
+        let has_chats = self.has_chats();
+        let mut found = BTreeMap::new();
+        let mut added: BTreeMap<String, Vec<(Grants, PathBuf)>> = BTreeMap::new();
+        for (layer, files) in layers {
+            let plugin = layer.plugin.filter(|_| has_chats);
+            for (name, path) in files {
+                if let Some(grants) = plugin {
+                    added.entry(name).or_default().push((grants, path));
+                } else if dir != "components" || layer.brings_component(&name, &own) {
+                    found.insert(name, path);
+                }
+            }
+        }
+        for (name, by) in added {
+            if found.contains_key(&name) {
+                tracing::warn!("a package's component {name} is left out: the app has one");
+                continue;
+            }
+            let allowed_all = |grants: &Grants| by.iter().all(|(other, _)| grants.covers(*other));
+            match by.iter().find(|(grants, _)| allowed_all(grants)) {
+                Some((_, path)) => {
+                    found.insert(name, path.clone());
+                },
+                None => tracing::warn!(
+                    "the component {name} is left out: packages allowed different things bring it"
+                ),
+            }
+        }
+        found
     }
 
     /// The same, in single-mod packages too: what such a package ships
@@ -582,9 +716,10 @@ fn files_in<'a>(
             if !disk::is_file(&path) || path.extension().is_none_or(|found| found != extension) {
                 continue;
             }
-            if let Some(name) = path.file_stem().and_then(|name| name.to_str()) {
-                found.insert(name.to_owned(), path.clone());
-            }
+            let Some(name) = path.file_stem().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            found.insert(name.to_owned(), path.clone());
         }
     }
     found

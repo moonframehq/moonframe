@@ -329,3 +329,24 @@ fn an_agent_opens_the_panel_and_a_deleted_chat_loses_its_accounts() {
     assert_eq!(sent(&mut ws), [Data::map([("revoke", "window-4".into())])]);
     healthy(&ws);
 }
+
+/// A chat may start on a saved UI, and what an earlier one of its number was
+/// allowed still goes. Its row in Earlier Chats then says whose to take back.
+#[test]
+fn a_chat_on_a_saved_ui_starts_with_no_accounts() {
+    let (_user, mut ws) = simple("signed_out", &[]);
+    let started = Data::map([
+        ("started", Data::Integer(1)),
+        ("chat", "c1".into()),
+        ("cwd", "/mods/window-4".into()),
+        ("prompt", "Plan it".into()),
+        ("state", Data::map([("ticked", true.into())])),
+    ]);
+    ws.send(SHELL, SHELL, started);
+    assert_eq!(sent(&mut ws), [Data::map([("revoke", "window-4".into())])]);
+    ws.send(SHELL, SHELL, "show-chats".into());
+    let view = format!("{:?}", ws.slot(SHELL).unwrap().view());
+    let forget = Data::map([("forget", "c1".into()), ("window", Data::Integer(4))]);
+    assert!(view.contains(&format!("{forget:?}")), "{view}");
+    healthy(&ws);
+}

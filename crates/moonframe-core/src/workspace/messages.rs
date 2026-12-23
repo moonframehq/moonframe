@@ -181,7 +181,20 @@ impl Workspace {
                 if from.starts_with(PROVIDER) || from.starts_with(TOPIC) {
                     continue;
                 }
-                match Request::parse(what, &msg) {
+                let request = Request::parse(what, &msg);
+                if let Ok(Request::Suggest(suggestion)) = request {
+                    match self.suggest(&from, suggestion) {
+                        Ok(sends) => {
+                            if let Some(c) = &mut causes {
+                                c.forward(queue.len(), sends.len());
+                            }
+                            queue.extend(sends);
+                        },
+                        Err(error) => self.refuse(&from, error),
+                    }
+                    continue;
+                }
+                match request {
                     Ok(mut request) => {
                         if let Request::Desktop(desktop) = &mut request {
                             if desktop.requires_gesture()
@@ -207,6 +220,27 @@ impl Workspace {
                                 c.forward(queue.len(), 1);
                             }
                             queue.push_back((from.clone(), name.clone(), send.clone()));
+                        }
+                        // The copy stays mounted from here on, so moving it
+                        // to its window drops nothing.
+                        if let Request::Window(WindowRequest::Pane(pane)) = &request {
+                            // A preview opens no window.
+                            if from.starts_with(DEMO) {
+                                continue;
+                            }
+                            if let Err(error) = self.keep_window_pane(&from, &pane.instance) {
+                                // Who asked to hear it close hears that it
+                                // never opened, to show the copy elsewhere.
+                                if let Some(msg) = pane.refused(&error) {
+                                    if let Some(c) = &mut causes {
+                                        c.forward(queue.len(), 1);
+                                    }
+                                    queue.push_back((from.clone(), from.clone(), msg));
+                                } else if let Some(slot) = self.slot_mut(&from) {
+                                    slot.update_error = Some(error);
+                                }
+                                continue;
+                            }
                         }
                         self.requests.push((from, request));
                     },
@@ -453,6 +487,7 @@ impl Workspace {
     /// Subscribers hear every event, but an equal snapshot can keep its
     /// shared backing and cached size estimate even when someone listens.
     pub(super) fn apply_publication(&mut self, key: &str, value: Data) {
+        self.note_limits(key, &value);
         let deliveries = self.deliveries(&format!("{PROVIDER_TOPIC}{key}"), &value);
         let changed = self.host_value(key) != Some(&value);
         if changed {
@@ -468,18 +503,11 @@ impl Workspace {
     /// A message for each module subscribed to the topic `name`, carrying
     /// `value`. Previews hear nothing: they keep to themselves.
     pub(super) fn deliveries(&self, name: &str, value: &Data) -> Vec<(String, String, Data)> {
+        let list = std::cell::OnceCell::new();
         self.listeners()
-            .filter(|(_, slot)| {
-                slot.module
-                    .as_ref()
-                    .is_some_and(|module| module.accepts_topic(name, value))
-            })
-            .map(|(key, _)| {
-                (
-                    format!("{TOPIC}{name}"),
-                    key.to_owned(),
-                    topic_message(name, value),
-                )
+            .filter_map(|(key, slot)| {
+                let module = slot.module.as_ref()?;
+                self.delivery(name, value, (key, module), &list)
             })
             .collect()
     }

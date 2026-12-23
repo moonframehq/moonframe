@@ -13,18 +13,32 @@
 -- as the starter app's, so one plugin fits both. The shell is `guarded`, so
 -- those mods can't message it; they ask on the topic `simple/open`, which can
 -- only show a chat or an empty new one, and hear what is shown on
--- `simple/chats`.
+-- `simple/chats`. One the user allowed may put words in the message box, with
+-- `app:suggest`, which the app tells the shell of; only the user sends them.
 
+local account_asks = use "account-asks"
 local chat_export = use "chat-export"
+local chat_share = use "chat-share"
+local chat_stage = use "chat-stage"
+local chat_star = use "chat-star"
+local favorite_pills = use "favorite-pills"
 local icon_button = use "icon-button"
 local make_room = use "make-room"
 local mcp_servers = use "mcp-servers"
+local open_copy = use "open-copy"
+local past_list = use "past-list"
+local received_chat = use "received-chat"
 local room_check = use "room-check"
+local saved_uis = use "saved-uis"
+local segmented = use "segmented"
 local side_panel = use "side-panel"
-local simple_accounts = use "simple-accounts"
 local simple_chat = use "simple-chat"
 local simple_ideas = use "simple-ideas"
-local window_frame = use "window-frame"
+local state_keeper = use "state-keeper"
+local status_line = use "status-line"
+local ui_bookmark = use "ui-bookmark"
+local went_back = use "went-back"
+local window_places = use "window-places"
 
 -- `n` is its place in this window's list, `window` the number of the window
 -- its agent writes: the chat provider gives those out, for every window of
@@ -35,6 +49,17 @@ type Chat = { n: number, window: number, chat: string, title: string?, room: num
 type State = {
 	-- The chat shown; nil for a new one.
 	current: number?,
+	-- The chat someone sent that shows instead (`app.chat.copies`).
+	copy: string?,
+	-- The saved UI a new chat starts from: opened beside it, or to copy.
+	opened: string?,
+	seed: string?,
+	-- What Simple opens with: `last`, `new` or the id of a saved UI.
+	start: string,
+	-- The version the window of the chat `n` went back to, and from which.
+	back: { title: string, version: string, replaced: string, n: number }?,
+	-- Earlier Chats shows the saved UIs.
+	shelf: boolean,
 	-- The last `n` given out.
 	last: number,
 	-- Started chats, newest first.
@@ -69,6 +94,11 @@ type State = {
 	-- What a new chat offers to start from, as the agent last suggested
 	-- (components/simple-ideas); kept for the next launch.
 	ideas: { any }?,
+	-- Where each chat's views show, by chat and view: components/window-places
+	-- says.
+	placed: { [string]: { views: { any }, panes: { any }, out: { [string]: boolean } } },
+	-- What a package last suggested sending, for the chat shown then.
+	suggested: { n: number, seat: number, text: string, by: string }?,
 }
 
 -- What the app's window grows to as a chat's window first shows.
@@ -87,16 +117,19 @@ local STATUS = 28
 local LAUNCHER = { width = 680, height = 184 }
 local CHAT = { width = 680, height = 480 }
 
--- Favorites a new chat offers over it; all of them are in Earlier Chats.
-local OFFERED = 4
+-- What says where a chat's views show.
+local PLACES = "window-places#places"
 
 local MENUS: { { title: string, items: { any } } } = {
 	{ title = "File", items = {
 		{ label = "New Chat", msg = "new", shortcut = "secondary-n" },
 		{ label = "New Window", command = "new-window", shortcut = "secondary-shift-n" },
+		{ label = "Open a Copy…", msg = "open-copy", shortcut = "secondary-o" },
+		{ label = "Send a Copy…", msg = "send-copy" },
 	} },
 	{ title = "View", items = {
 		{ label = "Earlier Chats", msg = "history", shortcut = "secondary-y" },
+		{ label = "Saved UIs", msg = "show-saved", shortcut = "secondary-shift-y" },
 		{ label = "Show Only the Chat", msg = "alone", shortcut = "secondary-\\", checked = { alone = true } },
 	} },
 	{ title = "Window", items = {
@@ -105,28 +138,36 @@ local MENUS: { { title: string, items: { any } } } = {
 	} },
 }
 
--- What the window `number` is, as its mod's `tab` says, if it is there.
-local function window_of(app: any, number: number): any
-	local kind = `mod:window-{number}`
+-- What a window is, as its mod's `tab` says, if it is there.
+local function kind_of(app: any, name: string): any
 	for _, found in app.kinds do
-		if found.kind == kind then
+		if found.kind == `mod:{name}` then
 			return found
 		end
 	end
 	return nil
 end
 
+local function window_of(app: any, number: number): any
+	return kind_of(app, `window-{number}`)
+end
+
 local function has_window(app: any, number: number): boolean
 	return table.find(app.mods, `window-{number}`) ~= nil
 end
 
-local function record(app: any, id: string): any
-	for _, chat in (app.chat and app.chat.chats) or {} do
-		if chat.id == id then
-			return chat
+-- What has this `id`, of the chats, copies or saved UIs in `app.chat`.
+local function entry(app: any, list: string, id: string?): any
+	for _, one in (app.chat and app.chat[list]) or {} do
+		if one.id == id then
+			return one
 		end
 	end
 	return nil
+end
+
+local function record(app: any, id: string): any
+	return entry(app, "chats", id)
 end
 
 -- The chat provider's records by `id`, for what goes through every chat.
@@ -199,14 +240,9 @@ local function by_favorite(chats: { any }, live: { [string]: any }): ({ any }, {
 	return kept, others
 end
 
-local function star(id: string, on: boolean): Element
-	return icon_button {
-		icon = "star",
-		size = "small",
-		tooltip = if on then "Remove from favorites" else "Add to favorites",
-		active = on,
-		msg = { favorite = id, on = not on },
-	}
+-- What the provider keeps of a chat's window.
+local function versions_of(app: any, chat: Chat): any
+	return app.chat and app.chat.versions and app.chat.versions[`window-{chat.window}`]
 end
 
 -- What the chat's agent can do for the user besides its own window (the
@@ -219,8 +255,15 @@ local COMMANDS: { AgentCommand } = {
 	{ name = "show_chats", about = "Show the list of earlier chats.", msg = "show-chats" },
 	{ name = "hide_window", about = "Show only the chat, without its window.", msg = "hide-window" },
 	{ name = "show_window", about = "Show the chat's window beside it again.", msg = "show-window" },
+	{ name = "open_in_window", about = "Move one of this chat's views out to a window of its own, as it is, or raise that window.", msg = "place-window", value = "a view's `id` in `views`" },
+	{ name = "put_beside", about = "Put a view that is in a window of its own, or hidden, back beside the chat.", msg = "place-beside", value = "a view's `id` in `views`" },
 	{ name = "make_room", about = "Make the app's window larger, if it is smaller than a chat's window needs.", msg = "make-room" },
 	{ name = "show_accounts", about = "Open the panel where the user signs in to services, such as their mail, and sees which chats may use them.", msg = "show-accounts" },
+	{ name = "show_saved_uis", about = "Show the UIs the user saved from their chats.", msg = "show-saved" },
+	{ name = "save_ui", about = "Save the window of the chat shown, as it is now, as a UI to start other chats from.", msg = "save-ui", value = "a short name for it" },
+	{ name = "use_version", about = "Put the window of the chat shown back to an earlier version. What it is now stays as a version.", msg = "use-version", value = "an `id` in `versions`", asks = true },
+	{ name = "open_saved_ui", about = "Show a new chat with a saved UI beside it.", msg = "open-saved", value = "an `id` in `saved_uis`" },
+	{ name = "send_copy", about = "Open the panel where the user makes a copy of the chat shown, a file someone else opens in their own Simple.", msg = "send-copy" },
 	{ name = "export_debug", about = "Open the panel where the user exports the chat shown for debugging: a zip with all in it, to find what went wrong. Simple cannot open it again.", msg = "export-debug" },
 	{ name = "delete_chat", about = "End a chat and take it off the list, for good.", msg = "delete-chat", value = "a chat's `id` in `chats`", asks = true },
 	{ name = "add_favorite", about = "Mark a chat as a favorite, offered with each new chat and never dropped for being old.", msg = "add-favorite", value = "a chat's `id` in `chats`" },
@@ -230,28 +273,6 @@ local COMMANDS: { AgentCommand } = {
 	{ name = "show_tools", about = "Open the panel of the user's MCP servers, to add one, sign in or turn one off.", msg = "show-tools" },
 	{ name = "add_mcp_server", about = "Add an MCP server that every chat gets from now on (chats started before may need starting again). Never one the user did not ask for.", msg = "add-mcp", value = "a preset's `id` in `mcp.presets`, or the server's https URL", asks = true },
 }
-
--- Each chat's title by its window's mod: who asks for an account. The shell
--- draws as a chat streams, so it is one pass, and none unless they show: in
--- a question, or in the open panel.
-local function parties(state: State, app: any): { [string]: string }
-	local titles: { [string]: string } = {}
-	local accounts = app.accounts
-	if #accounts.asks == 0 and not (state.accounts and #accounts.grants + #accounts.denied > 0) then
-		return titles
-	end
-	for _, chat in state.chats do
-		titles[`window-{chat.window}`] = chat.title or "New chat"
-	end
-	for _, chat in (app.chat and app.chat.chats) or {} do
-		local number = window_number(chat.cwd)
-		if number and chat.owner == "shell" then
-			local party = `window-{number}`
-			titles[party] = (chat.view and chat.view.title) or titles[party] or "New chat"
-		end
-	end
-	return titles
-end
 
 -- Takes back what the window of that number may use: its chat is gone, or
 -- a new one has its number.
@@ -275,7 +296,7 @@ local function tells(state: State, app: any): any
 			favorite = live ~= nil and live.favorite == true,
 		})
 	end
-	local told: { [string]: any } = { chats = chats, list_open = state.history, window_hidden = state.alone }
+	local told: { [string]: any } = { chats = chats, list_open = state.history, window_hidden = state.alone, saved_uis = app.chat and app.chat.saved }
 	if app.mcp and app.mcp.available then
 		local servers: { any } = {}
 		for _, server in app.mcp.servers or {} do
@@ -291,7 +312,11 @@ local function tells(state: State, app: any): any
 	end
 	for _, chat in state.chats do
 		if chat.n == state.current then
+			local placed = state.placed[chat.chat]
+			told.views = if placed then placed.views else {}
 			local live = record(app, chat.chat)
+			local versions = versions_of(app, chat)
+			told.versions = versions and versions.list
 			for _, name in { "model", "effort" } do
 				local control = live and live.view and live.view[name]
 				if control then
@@ -318,6 +343,17 @@ local function question(state: State, app: any, command: string, value: string?)
 		end
 		return `Add the MCP server {target} for every chat, here and in Sheprd?`
 	end
+	if command == "use_version" then
+		for _, chat in state.chats do
+			local versions = chat.n == state.current and versions_of(app, chat)
+			for _, version in (versions and versions.list) or {} do
+				if version.id == value then
+					return `Go back to “{version.title}”?`
+				end
+			end
+		end
+		return nil
+	end
 	local id, choice = string.match(value or "", "^(%S+)%s*(.*)$")
 	for _, chat in all_chats(state, app) do
 		if `{chat.window}:{chat.chat}` == id then
@@ -336,7 +372,6 @@ end
 
 local function past(state: State, app: any): Element
 	local rows: { any } = {}
-	local query = string.lower(state.query)
 	local by_id = records(app)
 	local windows = {}
 	for _, kind in app.kinds do
@@ -348,155 +383,24 @@ local function past(state: State, app: any): Element
 	table.move(others, 1, #others, marked + 1, listed)
 	for index, chat in listed do
 		local live = by_id[chat.chat]
-		local title = title_of(live, chat)
 		local shown = windows[`mod:window-{chat.window}`]
-		local kind = if shown then shown.title else "Chat"
 		-- The opening of the agent's last answer, kept by an ended chat too.
 		local reply = live and live.view and live.view.reply
-		if query == "" or string.find(string.lower(`{title} {kind} {reply or ""}`), query, 1, true) then
-			local working = live and live.status == "live" and live.view and live.view.status == "working"
-			table.insert(rows, ui.row {
-				key = `past-{chat.chat}`,
-				class = "past-row",
-				shrink = false,
-				align = "start",
-				selected = chat.n ~= nil and chat.n == state.current,
-				msg = { open = chat },
-				ui.row {
-					width = 22,
-					height = 24,
-					shrink = false,
-					justify = "center",
-					align = "center",
-					ui.icon { name = if shown and shown.icon then shown.icon else "message-square", tone = if shown then "accent" else "muted" },
-				},
-				ui.column {
-					grow = true,
-					gap = "none",
-					ui.row {
-						height = 24,
-						align = "center",
-						ui.text { title, truncate = true },
-						ui.spacer(),
-						working and ui.icon { name = "loader-circle", size = "small", spin = true },
-						ui.text { kind, size = "small", tone = "muted" },
-						star(chat.chat, index <= marked),
-						icon_button { icon = "trash-2", size = "small", tooltip = "Delete this chat", msg = { forget = chat.chat, window = chat.window } },
-					},
-					reply and ui.text { reply, class = "past-reply", size = "small", tone = "muted", lines = 2 },
-				},
-			})
-		end
+		table.insert(rows, { chat = chat, live = live, title = title_of(live, chat), kind = if shown then shown.title else "Chat", reply = reply, icon = shown and shown.icon, window = shown ~= nil, favorite = index <= marked, selected = chat.n ~= nil and chat.n == state.current })
 	end
-	return ui.column {
-		grow = true,
-		gap = "none",
-		ui.column {
-			grow = true,
-			scroll = true,
-			gap = "none",
-			style = { padding = { 6, 10 } },
-			#rows == 0 and ui.row {
-				justify = "center",
-				style = { padding = { 40, 0 } },
-				ui.text { if query == "" then "No chats yet" else "No chat matches", tone = "muted" },
-			},
-			table.unpack(rows),
-		},
-		ui.row {
-			shrink = false,
-			style = { padding = { 8, 16, 16, 16 } },
-			ui.input { id = "past", class = "past-search", grow = true, focus = true, value = state.query, placeholder = "Search chats", change = "query", keys = { escape = "history" } },
-		},
-	}
+	return past_list { chats = rows, copies = (app.chat and app.chat.copies) or {}, copy = state.copy, query = state.query }
 end
 
--- The favorites over a new chat, one click away.
+-- The favorites over a new chat (components/favorite-pills).
 local function offered(chats: { any }, app: any): Element?
 	local by_id = records(app)
 	local kept = by_favorite(chats, by_id)
-	if #kept == 0 then
-		return nil
-	end
 	local pills: { any } = {}
-	for index = 1, math.min(#kept, OFFERED) do
-		local chat = kept[index]
+	for _, chat in kept do
 		local shown = window_of(app, chat.window)
-		local title = title_of(by_id[chat.chat], chat)
-		table.insert(pills, ui.row {
-			key = `favorite-{chat.chat}`,
-			class = "favorite",
-			max_width = 130,
-			align = "center",
-			gap = "small",
-			tooltip = title,
-			msg = { open = chat },
-			ui.icon { name = if shown and shown.icon then shown.icon else "star", size = "small", tone = "accent" },
-			ui.text { title, size = "small", truncate = true },
-		})
+		table.insert(pills, { chat = chat, title = title_of(by_id[chat.chat], chat), icon = shown and shown.icon })
 	end
-	if #kept > OFFERED then
-		table.insert(pills, icon_button { icon = "ellipsis", size = "small", tooltip = "All favorites (⌘Y)", msg = "history" })
-	end
-	return ui.row { class = "favorites", align = "center", gap = "small", table.unpack(pills) }
-end
-
--- The chat `n`, and its window `number` where its `place` puts it. The chat is
--- always the same pane of the same splits, with room for the window on each
--- side of it, so the window slides in and the chat only moves over. What
--- packages show around them is `taken` from the app's window; `wanted` is the
--- width of it all, once there is room.
-local function beside_chat(app: any, n: number, room: number, number: number?, talk: any, there: boolean, shown: boolean, place: any, taken: { width: number, height: number, wanted: number }): any
-	local side = place.chat or "right"
-	local width = math.clamp(tonumber(place.width) or 360, 280, 640)
-	local height = math.clamp(tonumber(place.height) or 260, 160, 600)
-	-- Its own id, so each chat's window asks for room once, and again each time
-	-- its chat is opened without it.
-	local content = there and window_frame { id = `w{n}-{room}`, mod = `window-{number}`, width = ROOM.width + taken.wanted, height = ROOM.height + taken.height, small = place.small == true }
-	if side == "float" and shown then
-		return ui.column {
-			grow = true,
-			gap = "none",
-			content,
-			ui.column { class = "floating-chat", width = width, height = height + 140, float = { at = "bottom-right", inset = 16 }, talk },
-		}
-	end
-	-- How far it slides: what the chat leaves once the app's window has grown.
-	local wide = (app.window.width or ROOM.width + taken.width) - taken.width
-	local high = (app.window.height or ROOM.height + taken.height) - 40 - taken.height
-	if not place.small then
-		wide = math.max(wide, ROOM.width)
-		high = math.max(high, ROOM.height - 40)
-	end
-	local function window_pane(at: string, size: number): any
-		return ui.pane {
-			class = "window-pane",
-			size = math.max(size, 160),
-			min = 160,
-			gap = "none",
-			visible = shown and side == at,
-			lazy = true,
-			side == at and content,
-		}
-	end
-	local across = shown and side ~= "bottom"
-	return ui.vsplit {
-		id = `rows-{n}`,
-		window_pane("bottom", high - height),
-		ui.pane {
-			size = if shown and side == "bottom" then height else nil,
-			-- A launcher has less than a chat needs.
-			min = math.clamp((app.window.height or CHAT.height) - 40 - taken.height, 60, 140),
-			fixed = shown and side == "bottom",
-			gap = "none",
-			ui.hsplit {
-				id = `split-{n}`,
-				window_pane("right", wide - width),
-				ui.pane { size = if across then width else nil, reset = width, min = 280, fixed = across, talk },
-				window_pane("left", wide - width),
-			},
-		},
-	}
+	return if #pills > 0 then favorite_pills { pills = pills } else nil
 end
 
 -- The chat shown, if it has started.
@@ -527,6 +431,24 @@ local function close_history(state: State): { any }?
 	return give_back(state)
 end
 
+-- Leaves what shows for an empty new chat, which starts from nothing yet.
+local function fresh(state: State)
+	state.current = nil
+	state.copy = nil
+	state.opened = nil
+	state.seed = nil
+	state.back = nil
+end
+
+-- Shows a saved UI beside a new chat, which starts on it.
+local function open_saved(state: State, id: string): { any }
+	fresh(state)
+	state.opened = id
+	state.history = false
+	state.roomy = true
+	return { { to = "app:grow", msg = CHAT } }
+end
+
 -- Shows a chat, taking one that another window of the app started into this
 -- one's list, and asks for all of it: its view may be one already there, which
 -- another chat was in, and that asks only as it starts. `room_check` answers
@@ -542,6 +464,7 @@ local function open(state: State, chat: any): { any }
 		chat = { n = state.last, window = chat.window, chat = chat.chat }
 		table.insert(state.chats, chat)
 	end
+	fresh(state)
 	state.current = chat.n
 	state.history = false
 	-- It shows in the room Earlier Chats made, or makes some.
@@ -550,6 +473,18 @@ local function open(state: State, chat: any): { any }
 		{ to = "provider:chat", msg = { focus = chat.chat } },
 		{ to = "app:grow", msg = CHAT },
 		{ to = "room-check#room", msg = "open" },
+	}
+end
+
+-- Shows a chat someone sent.
+local function open_received(state: State, id: string): { any }
+	fresh(state)
+	state.copy = id
+	state.history = false
+	state.roomy = true
+	return {
+		{ to = "provider:chat", msg = { show_copy = id } },
+		{ to = "app:grow", msg = CHAT },
 	}
 end
 
@@ -564,7 +499,7 @@ local function forget(state: State, id: string, window: number?): (State, { any 
 			break
 		end
 	end
-	local sends: { any } = { { to = "provider:chat", msg = { close = id } } }
+	local sends: { any } = { { to = "provider:chat", msg = { close = id } }, { to = PLACES, msg = { forget = id } } }
 	if window then
 		table.insert(sends, revoke(window))
 	end
@@ -573,6 +508,13 @@ end
 
 -- One of `COMMANDS` with a value, as an agent ran it.
 local function run(state: State, command: string, value: string): (State, { any }?)
+	local shown = current(state)
+	if command == "open-saved" then
+		return state, open_saved(state, value)
+	elseif command == "save-ui" or command == "use-version" then
+		local ask = if command == "save-ui" then { save_as = value } else { use = value }
+		return state, if shown then { { to = `ui-bookmark#versions-{shown.n}`, msg = ask } } else nil
+	end
 	local number, id, choice = string.match(value, "^(%d+):(%S+)%s*(.*)$")
 	if not number or not id then
 		return state, nil
@@ -596,7 +538,7 @@ local function asked(state: State, ask: any): { any }?
 	end
 	state.heard = ask.n
 	if ask.new then
-		state.current = nil
+		fresh(state)
 		state.history = false
 	elseif type(ask.chat) == "string" and type(ask.window) == "number" then
 		return open(state, { window = ask.window, chat = ask.chat })
@@ -627,8 +569,14 @@ end
 local function step(state: State, msg: any): (State?, { any }?)
 	state.refused = nil
 	if msg == "new" then
-		state.current = nil
-		return state, close_history(state)
+		local had_copy = state.copy ~= nil
+		fresh(state)
+		local sends = close_history(state)
+		if had_copy then
+			sends = sends or {}
+			table.insert(sends, { to = "provider:chat", msg = { show_copy = "" } })
+		end
+		return state, sends
 	elseif msg == "history" then
 		state.query = ""
 		if state.history then
@@ -638,14 +586,16 @@ local function step(state: State, msg: any): (State?, { any }?)
 			return state, if chat then { waking(chat.chat) } else back
 		end
 		state.history = true
+		state.shelf = false
 		return state, { { to = "app:grow", msg = CHAT } }
 	elseif msg == "room" then
 		state.roomy = true
 		return state, { { to = "app:grow", msg = CHAT } }
 	elseif msg == "alone" then
 		state.alone = not state.alone
-	elseif msg == "show-chats" then
+	elseif msg == "show-chats" or msg == "show-saved" then
 		state.history = true
+		state.shelf = msg == "show-saved"
 		state.query = ""
 		return state, { { to = "app:grow", msg = CHAT } }
 	elseif msg == "hide-window" or msg == "show-window" then
@@ -668,11 +618,13 @@ local function step(state: State, msg: any): (State?, { any }?)
 		-- The view knows how much what packages show takes.
 		state.room = (state.room or 0) + 1
 		return state, nil
-	elseif msg == "export-debug" then
+	elseif msg == "open-copy" then
+		return state, { { to = "open-copy#open", msg = "pick" } }
+	elseif msg == "export-debug" or msg == "send-copy" then
 		local shown = current(state)
 		if shown then
 			state.history = false
-			return state, { { to = `chat-export#export-{shown.n}`, msg = "open" } }
+			return state, { { to = if msg == "send-copy" then `chat-share#share-{shown.n}` else `chat-export#export-{shown.n}`, msg = "open" } }
 		end
 	elseif type(msg) ~= "table" then
 		return nil, nil
@@ -686,8 +638,32 @@ local function step(state: State, msg: any): (State?, { any }?)
 		if not msg.ok then
 			return state, { { to = "mcp-servers#tools", msg = { problem = msg.error or "The server could not be added." } } }
 		end
+	elseif msg.placed then
+		state.placed = msg.placed
+	elseif msg.place then
+		return state, { { to = PLACES, msg = msg } }
+	elseif msg.msg == "place-window" or msg.msg == "place-beside" then
+		return state, { { to = PLACES, msg = { place = msg.value, at = string.sub(msg.msg, 7), quiet = true } } }
 	elseif type(msg.msg) == "string" and string.match(msg.msg, "^%l+%-%l+$") then
 		return run(state, msg.msg, msg.value or "")
+	elseif msg.past then
+		state.shelf = msg.past == "saved"
+	elseif msg.open_ui then
+		return state, open_saved(state, msg.open_ui)
+	elseif msg.start_with then
+		state.start = msg.start_with
+	elseif msg.seed ~= nil then
+		-- A chat already begun keeps its own window: this is for a new one.
+		fresh(state)
+		state.seed = msg.seed or nil
+		return state, close_history(state)
+	elseif msg.went_back ~= nil then
+		state.back = msg.went_back and state.current and { title = msg.went_back.title, version = msg.went_back.version, replaced = msg.went_back.replaced, n = state.current } or nil
+	elseif msg.undo then
+		return state, { { to = `ui-bookmark#versions-{state.current or 0}`, msg = { use = msg.undo, undo = true } } }
+	elseif msg.seeded then
+		-- What was ticked in the saved UI goes on in the chat's own window.
+		return state, { { to = "app:window-restore", msg = { mod = msg.seeded, id = "shown", state = msg.state } } }
 	elseif msg.ask then
 		-- A question about an account, from the `accounts` provider, with what
 		-- a change would send.
@@ -697,6 +673,10 @@ local function step(state: State, msg: any): (State?, { any }?)
 		state.ideas = msg.ideas
 	elseif msg.topic == "simple/open" then
 		return state, asked(state, msg.value)
+	elseif msg.topic == "app/suggested" then
+		local last = state.suggested
+		state.suggested = { n = (if last then last.n else 0) + 1, seat = state.current or state.last + 1, text = msg.value.text, by = msg.value.by }
+		return state, close_history(state)
 	elseif msg.sidebar ~= nil then
 		state.sidebar = msg.sidebar == true
 		if state.sidebar then
@@ -711,6 +691,13 @@ local function step(state: State, msg: any): (State?, { any }?)
 		end
 	elseif msg.msg == "query" then
 		state.query = msg.value or ""
+	elseif msg.opened or msg.copy then
+		return state, open_received(state, msg.opened or msg.copy)
+	elseif msg.delete_copy then
+		if state.copy == msg.delete_copy then
+			state.copy = nil
+		end
+		return state, { { to = "provider:chat", msg = { delete_copy = msg.delete_copy } } }
 	elseif msg.open then
 		-- A click wakes its agent; a package or an agent only shows the chat.
 		local sends = open(state, msg.open)
@@ -731,14 +718,22 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg.started then
 		-- The first prompt of the chat of that number started its session.
 		local number = window_number(msg.cwd)
+		local sends: { any } = { { to = "app:grow", msg = CHAT } }
 		state.roomy = true
 		if number then
+			local name = `window-{number}`
+			table.insert(sends, revoke(number))
+			if state.opened then
+				table.insert(sends, { to = "app:window-state", msg = { mod = state.opened, id = "shown", reply = { seeded = name } } })
+			elseif msg.state then
+				table.insert(sends, { to = "app:window-restore", msg = { mod = name, id = "shown", state = msg.state } })
+			end
+			fresh(state)
 			state.current = msg.started
 			state.last = math.max(state.last, msg.started)
 			table.insert(state.chats, 1, { n = msg.started, window = number, chat = msg.chat, title = first_line(msg.prompt or "") })
-			return state, { { to = "app:grow", msg = CHAT }, revoke(number) }
 		end
-		return state, { { to = "app:grow", msg = CHAT } }
+		return state, sends
 	elseif msg.msg == "link" then
 		if string.match(msg.url or "", "^https?://") then
 			return state, { { to = "app:open", msg = msg.url } }
@@ -779,6 +774,17 @@ return mod<<State>> {
 			state.roomy = false
 		end
 		state.reopens = true
+		state.placed = state.placed or {}
+		state.start = state.start or "last"
+		state.shelf = state.shelf == true
+		-- The files that come back start the shell over: not only a launch does.
+		state.back = if restored then nil else state.back
+		if restored and state.start ~= "last" then
+			fresh(state)
+			state.last += 1
+			state.history = false
+			state.opened = if state.start ~= "new" then state.start else nil
+		end
 		state.refused = nil
 		state.chats = state.chats or {}
 		for _, chat in state.chats do
@@ -798,10 +804,13 @@ return mod<<State>> {
 		if left and not state.history then
 			table.insert(sends, waking(left.chat))
 		end
+		if state.copy then
+			table.insert(sends, { to = "provider:chat", msg = { show_copy = state.copy } })
+		end
 		return state, sends
 	end,
 
-	subscribe = { "simple/open" },
+	subscribe = { "simple/open", "app/suggested" },
 
 	update = function(state, msg)
 		local _, sends = step(state, msg)
@@ -818,11 +827,33 @@ return mod<<State>> {
 				chat = kept
 			end
 		end
-		local shown = chat and window_of(app, chat.window)
-		local place = (shown and shown.props) or {}
-		-- An agent may show only tabs, and no window of the chat's own.
+		local copy = entry(app, "copies", state.copy)
 		local written = chat ~= nil and has_window(app, chat.window)
-		local there = written and place.window ~= false
+		local shown = chat and window_of(app, chat.window)
+		-- A saved UI beside a new chat, unless it was deleted since.
+		local opened: any = not chat and not copy and entry(app, "saved", state.opened)
+		if opened and not table.find(app.mods, opened.id) then
+			opened = nil
+		end
+		local window_mod = if copy and copy.window and table.find(app.mods, `received:{copy.id}`) ~= nil then `received:{copy.id}` elseif written and chat then `window-{chat.window}` elseif opened then opened.id else nil
+		local opened_kind = opened and kind_of(app, opened.id)
+		local raw_place = if copy and window_mod then app.received and app.received[window_mod] elseif opened then opened_kind and opened_kind.props else shown and shown.props
+		local place = if type(raw_place) == "table" then raw_place else {}
+		-- What of it is not in windows of its own (components/window-places).
+		local placed = written and chat and state.placed[chat.chat]
+		local out: { [string]: boolean } = if placed then placed.out else {}
+		local panes: { any } = if placed then placed.panes else {}
+		local main_view = if opened then true else window_mod ~= nil and place.window ~= false and not out.main
+		local tabs: { any } = {}
+		for _, tab in if window_mod ~= nil and type(place.tabs) == "table" then place.tabs else {} do
+			if type(tab) ~= "table" or not out[`tab-{tab.id}`] then
+				table.insert(tabs, tab)
+			end
+		end
+		-- An agent may show only tabs, and no window of the chat's own.
+		local there = main_view or #panes > 0
+		local seed: any = if opened then opened else not chat and not copy and entry(app, "saved", state.seed)
+		local versions = chat and written and versions_of(app, chat)
 		local beside = there and not state.alone and not state.history
 		-- Only packages add these; without one nothing of them shows.
 		local regions: any = app.regions or {}
@@ -830,14 +861,14 @@ return mod<<State>> {
 			return #(regions[region] or {}) > 0
 		end
 		local has_sidebar = filled "sidebar"
-		local agent_tabs = written and type(place.tabs) == "table" and #place.tabs > 0
+		local agent_tabs = #tabs > 0
 		local has_tabs = filled "right" or agent_tabs
 		-- A chat's agent can be asked for one.
 		local has_panel = has_tabs or chat ~= nil
 		local wanted = state.panel == true or (has_tabs and state.panel == nil)
 		local has_status = filled "status" or filled "status-right"
 		-- A launcher has no room for it; its button makes some.
-		local launcher = chat == nil and (app.window.height or CHAT.height) < 300
+		local launcher = chat == nil and not copy and not opened and (app.window.height or CHAT.height) < 300
 		local sidebar = has_sidebar and state.sidebar and not launcher
 		local status = has_status and not launcher
 		-- In a window too narrow for it too, its button makes room.
@@ -854,21 +885,21 @@ return mod<<State>> {
 			end
 		end
 		local mac = app.window.platform == "macos" and not app.window.fullscreen
-		local title = if state.history then "Earlier chats" elseif chat then title_of(live, chat) else nil
+		local title = if chat then title_of(live, chat) elseif copy then copy.title elseif opened then opened.name else nil
 
-		local talk = simple_chat { app = app, launcher = launcher, room = "room", seat = n, window = chat and chat.window, locates = app.location ~= nil and app.location.available == true, chat = chat and chat.chat, started = { started = n }, link = "link", ideas = state.ideas }
+		local talk = simple_chat { app = app, launcher = launcher, room = "room", seat = n, window = chat and chat.window, locates = app.location ~= nil and app.location.available == true, chat = chat and chat.chat, started = { started = n }, link = "link", ideas = state.ideas, suggested = if state.suggested and state.suggested.seat == n then state.suggested else nil, saved = app.chat and app.chat.saved, seed = seed and { id = seed.id, name = seed.name, linked = opened ~= nil } or nil }
+		local working = live and live.view and live.view.status == "working"
+		-- What shows around the chat leaves it this wide.
+		local middle = (app.window.width or ROOM.width) - (if sidebar then SIDEBAR else 0) - (if panel then PANEL else 0)
 		local body: any
+		local around_now = { width = (if sidebar then SIDEBAR else 0) + (if panel then PANEL else 0), height = if status then STATUS else 0, wanted = around }
 		if state.history then
-			body = past(state, app)
+			body = if state.shelf then saved_uis { id = "saved", start = state.start, kinds = app.kinds, width = middle } else past(state, app)
+		elseif copy then
+			body = chat_stage { app = app, n = `copy-{copy.id}`, mod = window_mod, talk = received_chat { copy = copy, link = "link" }, there = there, shown = beside, place = place, taken = around_now, roomy = ROOM, chat = CHAT }
 		else
-			body = beside_chat(app, n, (chat and chat.room) or 0, chat and chat.window, talk, there, beside, place, {
-				width = (if sidebar then SIDEBAR else 0) + (if panel then PANEL else 0),
-				height = if status then STATUS else 0,
-				wanted = around,
-			})
+			body = chat_stage { app = app, n = n, room = chat and chat.room, mod = if chat then `window-{chat.window}` elseif opened then opened.id else nil, talk = talk, there = there, main = not chat or main_view, panes = panes, shown = beside, place = place, roomy = ROOM, chat = CHAT, taken = around_now }
 		end
-		-- What shows around the chat leaves it no more than a chat's own width.
-		local tight = (app.window.width or ROOM.width) - (if sidebar then SIDEBAR else 0) - (if panel then PANEL else 0) <= CHAT.width
 		local lights = ui.row { width = if mac then 76 else 0, shrink = false }
 		local toggle = has_sidebar and icon_button { icon = "panel-left", size = "small", tooltip = if sidebar then "Hide the sidebar" else "Show the sidebar", msg = { sidebar = not sidebar } }
 		local with_panel = math.max(beside_panel, (if sidebar then SIDEBAR else 0) + CHAT.width) + PANEL
@@ -884,16 +915,20 @@ return mod<<State>> {
 				align = "center",
 				not sidebar and lights,
 				not sidebar and toggle,
-				not chat and not state.history and offered(all_chats(state, app), app),
+				not chat and not copy and not state.history and offered(all_chats(state, app), app),
 				ui.spacer(),
-				title and ui.text { title, size = "small", tone = "muted", truncate = true },
+				state.history and segmented { small = true, event = "past", selected = if state.shelf then "saved" else "chats", options = { { id = "chats", label = "Chats" }, { id = "saved", label = "Saved UIs", icon = "bookmark" } } },
+				title and not state.history and ui.text { title, size = "small", tone = "muted", truncate = true },
 				ui.spacer(),
-				there and state.alone and icon_button { icon = "app-window", size = "small", tooltip = "Show the window again (⌘\\)", msg = "alone" },
-				live and not state.history and star(live.id, live.favorite == true),
+				there and state.alone and icon_button { icon = "eye", size = "small", tooltip = "Show the window again (⌘\\)", msg = "alone" },
+				window_places { id = "places", chat = chat and chat.chat, mod = if shown and written and chat then `window-{chat.window}` else nil, title = shown and shown.title, place = place, taken = around, room = ROOM.width, width = app.window.width, hidden = state.history },
+				chat and versions and ui_bookmark { id = `versions-{chat.n}`, hidden = state.history, chat = chat.chat, title = title_of(live, chat), mod = `window-{chat.window}`, version = versions, busy = working, icon = shown and shown.icon },
+				live and not state.history and chat_star { chat = live.id, on = live.favorite },
 				simple_ideas { id = "ideas", app = app, found = "ideas", topics = state.chats },
-				-- Drawn in Earlier Chats too, to hear an agent open it from there.
+				-- Drawn in Earlier Chats too, to hear an agent open them from there.
+				chat and chat_share { id = `share-{chat.n}`, hidden = state.history, chat = chat.chat, title = title_of(live, chat), mod = if written then `window-{chat.window}` else nil, mac = app.window.platform == "macos" },
 				chat and chat_export { id = `export-{chat.n}`, hidden = state.history, chat = chat.chat, title = title_of(live, chat), mac = app.window.platform == "macos" },
-				app.accounts and simple_accounts { id = "accounts", accounts = app.accounts, chats = parties(state, app) },
+				app.accounts and account_asks { accounts = app.accounts, chats = state.chats, live = (app.chat and app.chat.chats) or {}, open = state.accounts },
 				mcp_servers { id = "tools", mcp = app.mcp },
 				icon_button { icon = "history", size = "small", tooltip = "Earlier chats (⌘Y)", active = state.history, msg = "history" },
 				icon_button { icon = "square-pen", size = "small", tooltip = "New chat (⌘N)", msg = "new" },
@@ -908,21 +943,15 @@ return mod<<State>> {
 			},
 			state.refused and ui.row { class = "simple-refused", shrink = false, justify = "center", ui.text { state.refused, size = "small", tone = "warning", wrap = true } },
 			body,
-			room_check { id = "room", tight = tight },
+			chat and versions and state_keeper { id = `keep-{chat.window}-{versions.current}-{if working then "on" else "off"}`, chat = chat.chat, mod = `window-{chat.window}`, version = versions.current },
+			-- Until the window is another again: there is nothing to undo then.
+			state.back and state.back.n == state.current and versions and versions.current == state.back.version and not state.history and went_back { title = state.back.title, replaced = state.back.replaced },
+			open_copy { id = "open" },
+			room_check { id = "room", tight = middle <= CHAT.width },
 			state.room and make_room { id = `asked-{state.room}`, width = ROOM.width + around, height = ROOM.height + (if has_status then STATUS else 0) },
 			-- As a chat's first tab shows; its window asks for more itself.
-			chat and agent_tabs and wanted and not there and make_room { id = `room-{n}-{chat.room or 0}`, width = with_panel, height = CHAT.height },
-			status and ui.row {
-				class = "simple-status",
-				-- Set, so the regions hide the mods that don't fit.
-				height = STATUS,
-				shrink = false,
-				align = "center",
-				justify = "between",
-				gap = "large",
-				ui.region { name = "status", direction = "row", gap = "large" },
-				ui.region { name = "status-right", direction = "row", gap = "large", justify = "end" },
-			},
+			window_mod and agent_tabs and wanted and not there and make_room { id = `room-{if copy then `copy-{copy.id}` else n}-{(chat and chat.room) or 0}`, width = with_panel, height = CHAT.height },
+			status and status_line { height = STATUS },
 		}
 		-- Always the same split, so the chat stays where it is as they come.
 		return ui.hsplit {
@@ -959,8 +988,8 @@ return mod<<State>> {
 					live = live ~= nil and live.status == "live",
 					prompts = prompts(live and live.view),
 					newest = live and live.view and live.view.newest,
-					mod = if written and chat then `window-{chat.window}` else nil,
-					listed = place.tabs,
+					mod = window_mod,
+					listed = tabs,
 					hide = { panel = false },
 				},
 			},

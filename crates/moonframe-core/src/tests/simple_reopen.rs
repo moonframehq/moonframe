@@ -110,6 +110,54 @@ fn rows(ws: &Workspace, class: &str) -> Vec<String> {
     out
 }
 
+/// The windows of views asked for since the last call.
+fn panes(ws: &mut Workspace) -> Vec<String> {
+    let asked = ws.take_requests().into_iter();
+    asked
+        .filter_map(|(from, request)| match request {
+            Request::Window(crate::WindowRequest::Pane(pane)) => Some(pane.instance.key(&from)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn each_chats_windows_open_again_as_it_shows() {
+    let user = tempfile::tempdir().unwrap();
+    for n in [1, 2] {
+        write(
+            user.path(),
+            &format!("mods/window-{n}/main.luau"),
+            "return mod { tab = { title = 'Code' }, view = function() return ui.text 'code' end }",
+        );
+    }
+    let memory = Memory::default();
+    let chats = [("a", 1, false), ("b", 2, false)];
+    let start = || {
+        let roots = roots(user.path());
+        let mut ws = Workspace::open_with(roots, false, Some(Box::new(memory.clone())));
+        publish(&mut ws, &chats);
+        ws
+    };
+    let mut ws = start();
+    for (id, window) in [("a", 1), ("b", 2)] {
+        ws.send(SHELL, SHELL, open(id, window));
+        let out = [("place", "main".into()), ("at", "window".into())];
+        ws.send(SHELL, SHELL, Data::map(out));
+    }
+    assert_eq!(panes(&mut ws), ["window-1#shown", "window-2#shown"]);
+    ws.flush();
+    drop(ws);
+    let mut ws = start();
+    assert_eq!(panes(&mut ws), ["window-2#shown"]);
+    ws.send(SHELL, SHELL, open("a", 1));
+    assert_eq!(panes(&mut ws), ["window-1#shown"]);
+    // Once each.
+    ws.send(SHELL, SHELL, open("b", 2));
+    assert!(panes(&mut ws).is_empty());
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
 #[test]
 fn the_next_launch_shows_the_chat_the_last_one_did() {
     let memory = Memory::default();

@@ -6,6 +6,7 @@
 use {
     crate::{
         geometry::{Point, Rect},
+        label,
         layout::Layout,
         model::{Diagram, DiagramKind, EdgeKind, Head, MessageKind, NodeKind, Tone},
     },
@@ -284,23 +285,13 @@ pub fn svg(
         shape(&mut out, node.kind, r, &fill, &stroke, width);
         // As the view draws it: the label in the middle (a diamond's in
         // its middle half; a note's from the top), the sublabel under it.
-        let room = match node.kind {
-            NodeKind::Diamond => r.w * 0.6,
-            NodeKind::Circle => r.w * 0.8,
-            // No outline to keep clear of: sized to its label alone.
-            NodeKind::Text => r.w,
-            _ => r.w - 12.0,
-        };
+        let (room, tall) = label::room(node.kind, &r, 1.0);
         let note = node.kind == NodeKind::Note;
         let pad = 10.0;
         let middle = if note {
             Point::new(r.center().x, r.y + pad)
         } else {
             r.center()
-        };
-        let tall = match node.kind {
-            NodeKind::Diamond => r.h * 0.55,
-            _ => r.h - pad * 2.0,
         };
         let ink = Ink::new(&ink, FONT).bold();
         match &node.sublabel {
@@ -551,9 +542,8 @@ fn shorten(measure: &mut dyn FnMut(&str, f32) -> f32, words: &str, size: f32, ro
     chars[..lo].iter().collect::<String>() + "…"
 }
 
-/// `words` wrapped at spaces to `room` pixels wide, as many lines as
-/// `height` holds (the last cut with an ellipsis), centred on `center`, or
-/// hanging from it with `top`.
+/// `words` in `room` by `height` pixels, as [`label::fit`] breaks them,
+/// centred on `center`, or hanging from it with `top`.
 #[allow(clippy::too_many_arguments)]
 fn paragraph(
     out: &mut String,
@@ -568,35 +558,9 @@ fn paragraph(
     if words.is_empty() {
         return;
     }
-    let line = ink.size * 1.3;
-    let most = ((height / line).floor() as usize).max(1);
-    let mut lines: Vec<String> = Vec::new();
-    if most == 1 || measure(words, ink.size) <= room {
-        lines.push(words.to_owned());
-    } else {
-        let mut current = String::new();
-        for word in words.split_whitespace() {
-            let tried = if current.is_empty() {
-                word.to_owned()
-            } else {
-                format!("{current} {word}")
-            };
-            if current.is_empty() || measure(&tried, ink.size) <= room {
-                current = tried;
-            } else {
-                lines.push(std::mem::replace(&mut current, word.to_owned()));
-            }
-        }
-        if !current.is_empty() {
-            lines.push(current);
-        }
-        if lines.len() > most {
-            lines.truncate(most);
-            if let Some(last) = lines.last_mut() {
-                last.push('…');
-            }
-        }
-    }
+    let label::Fitted { size, lines } = label::fit(words, ink.size, room, height, measure);
+    let ink = Ink { size, ..ink };
+    let line = size * label::LINE;
     let total = line * lines.len() as f32;
     let start = if top {
         center.y
@@ -932,15 +896,20 @@ mod tests {
         d.nodes[1].at = Some(Rect::new(200.0, 0.0, 120.0, 60.0));
         let out = layout(&d, &Approx, &Options::default(), None);
         let svg = svg(&d, &out, &Colors::light(), "Inter", &[], &mut approx);
-        let lines: Vec<&str> = svg
+        let lines: Vec<(&str, f32)> = svg
             .split("<text ")
             .skip(1)
-            .map(|t| t.split('>').nth(1).unwrap().trim_end_matches("</text"))
+            .map(|t| {
+                let size = t.split("font-size=\"").nth(1).unwrap();
+                let size = size.split('"').next().unwrap().parse().unwrap();
+                let words = t.split('>').nth(1).unwrap();
+                (words.trim_end_matches("</text"), size)
+            })
             .collect();
         assert!(lines.len() > 3, "wrapped onto lines: {lines:?}");
-        for line in &lines {
-            assert!(Approx.width(line, 14.0) <= 108.0 + 0.01, "{line:?} fits");
+        for (line, size) in &lines {
+            assert!(Approx.width(line, *size) <= 108.0 + 0.01, "{line:?} fits");
         }
-        assert!(lines.iter().any(|l| l.ends_with('…')), "{lines:?}");
+        assert!(lines.iter().any(|(l, _)| l.ends_with('…')), "{lines:?}");
     }
 }

@@ -30,6 +30,20 @@ not installed, with the first agent that is.
   shows (`~/.config/moonframe/profiles/simple/ideas`), using the date, your
   recent chats and what it already knows of you; it uses no tools, and the
   chat ends once it answered (`components/simple-ideas.luau`).
+- The bookmark over a chat's window saves that UI under a name, and goes back
+  to how the window was: each turn that changed it is kept as a version, named
+  by what you asked, with what was ticked in it then. Going back needs no
+  confirmation, as the window it replaces is a version too, and **Undo** brings
+  it back. The newest 30 are kept, and go with their chat.
+- A saved UI stays as you saved it. When the window changes after that, the
+  bookmark has a dot: update the saved UI, save another, or go back to it.
+- **Saved UIs**, beside Chats under Earlier Chats (Shift-Cmd-Y), shows them all.
+  A click opens one beside a new chat, where changes can be saved back to it;
+  **Use in a New Chat**, or its button over a new chat's box, starts from a copy.
+  Deleting a chat leaves the UIs saved from it. Each is a mod, `saved-<number>`,
+  in the profile's `mods`.
+- **When Simple opens**, there too, picks what it starts with: where you left
+  off, a new chat, or a saved UI.
 - Each chat has a number, and its window is the mod `window-<number>` its
   agent writes in `~/.config/moonframe/profiles/simple/mods`. It reloads as it
   is saved. The chat is the shell's own, so a window that breaks never takes
@@ -59,7 +73,12 @@ not installed, with the first agent that is.
   hide the window, start a chat, make one a favorite, click and fill the window it built. The app
   asks you before it ends a chat or changes the model. How much it may do without asking,
   and the answers to its questions, stay yours (`agents` in `main.luau`).
-- The debug button (a bug) beside a chat's name exports it as a zip for
+- The share button beside a chat's name makes a copy to send: a `.simple`
+  file with the conversation, the window and what is ticked in it. File ▸ Open
+  a Copy… opens one someone sent, after saying who it says it is from. It is
+  there to read and use under Earlier Chats; its window runs confined, with no
+  sight of your chats and files, and no agent runs in it.
+- Export for Debugging…, in the same panel, exports a chat as a zip for
   finding out what went wrong, not one Simple can open again: the
   conversation, each tool's input and output, the brief, the window's code, pictures, sent files and a
   note on what should have gone better. Give the zip to an agent working on
@@ -83,6 +102,10 @@ not installed, with the first agent that is.
   (your own day, week or month) and `project-window`
   (files, a code editor that saves as you leave a file, a shell). For anything
   else the agent uses the catalogue.
+- Diagrams are the app's `diagram-board`: ask for another and it opens as a tab
+  beside the first, each with layers to show and hide. What you move, rename,
+  draw or delete stays as the agent goes on; it sees the diagram as you left
+  it, and what you selected, so "make this one red" works.
 - The map's "Go to My Location" button, under its zoom buttons, asks macOS
   where you are on each click, and marks it on the map. The position is not
   saved, and only the map of a chat's window hears it (`providers/location`). The button shows
@@ -147,9 +170,28 @@ its own with `region`:
 - `Plugins…` in the app menu installs them. To try one you write:
   `moonframe --profile simple mod link <folder>`.
 
-A plugin reads what Simple's providers share, as any mod, and can hear which
-chat is shown on `simple/chats` (below). It can't message the shell or a chat.
-For the date and timers it has `app.clock`
+A plugin reads what Simple's providers share, as any mod, but of your chats it
+sees only the list, and can hear which one is shown on `simple/chats` (below).
+It can't message the shell or a chat.
+
+| Of `app.chat` | Without a permission | With `chats.read` |
+| --- | --- | --- |
+| Each chat's id, title, status, times, owner and agent | yes | yes |
+| `waiting`, true while its agent asks you something | yes | yes |
+| Links of its pull requests | yes | yes |
+| What is said, tool calls and their output, the queue, questions | no | yes |
+
+With `chats.suggest` it can put a message in your box, under its name. If you
+are writing, the message waits above the box until you add it. Only you send.
+[Plugins](../../docs/plugins.md#your-chats) has how a plugin asks for these. No
+plugin can send a message, answer an agent's question or change a chat's mode.
+
+The windows the chats' agents write (`window-*`) see the list too, and never
+what is said: an agent writes them without asking, and one can show a web page.
+`[settings] list_only` in `providers/chat/provider.toml` says so. A mod of your
+own reads everything.
+
+For the date and timers a plugin has `app.clock`
 ([docs/plugins.md](../../docs/plugins.md#the-time)). There are a few to try in
 [examples/plugins](../plugins).
 
@@ -167,6 +209,23 @@ show from the chat.
   yourself; then it gets a dot.
 - A closed one stays in the panel's menu, with the tabs that don't fit.
 
+### Panes and windows of their own
+
+A window can show more than one thing: a site's code, and the page it makes.
+
+- The agent lists what goes beside its window in `tab.props.panes`, each with
+  the narrowest it is of use (`min`), and draws each when its `view` is given
+  `props.pane`.
+- A pane goes beside the window while both fit. When they would be too narrow
+  it opens in a window of its own, next to the app's, and leaves the keyboard in
+  the chat.
+- The window button in the title bar moves any of a chat's views, its window,
+  a pane or a tab, to a window of its own and back, or hides a pane. Ask the
+  agent and it does the same (`open_in_window`, `put_beside`). What is typed,
+  loaded and running moves along.
+- Closing such a window puts its view back beside the chat, or hides a pane
+  there is no room for. Quitting leaves them open for the next launch.
+
 ### A sidebar
 
 Simple has none, and a package can add one without changing Simple. Try
@@ -177,7 +236,7 @@ moonframe --profile simple mod link examples/simple-threads
 ```
 
 To write another, declare a mod with `region = "sidebar"`. Read the chats from
-`app.chat.chats`, and hear `simple/chats` for `{ current?, titles, heard }`. To
+`app.chat.chats`, which needs no permission, and hear `simple/chats` for `{ current?, titles, heard }`. To
 show a chat, publish `{ n = heard + 1, chat = <id>, window = <number> }` on
 `simple/open`, or `{ n = heard + 1, new = true }` for a new one. That is all it
 can ask: only the shell starts, prompts or deletes chats.
@@ -188,5 +247,6 @@ can ask: only the shell starts, prompts or deletes chats.
 | --- | --- |
 | Cmd-N | New chat |
 | Cmd-Y | Earlier chats, each with the icon of its window |
+| Shift-Cmd-Y | Saved UIs |
 | Cmd-\ | Only the chat |
 | Shift-Cmd-N | New window |

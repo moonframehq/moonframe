@@ -55,18 +55,22 @@
 //!   `{ close = chat }` ends its program and forgets it.
 //! - `{ favorite = chat, on = bool }` marks it as one to keep (see `keep`).
 //! - `{ export = chat, note?, title?, to?, show? }` zips all of it (see `export`).
+//! - `send_copy`, `read_copy`, `open_copy`, `show_copy` and `delete_copy`:
+//!   chats to send to someone, and theirs (see `copies`).
 //! - `{ focus = chat, wake? }`: a chat a view shows. The last four shown, in any
 //!   window, are shared whole; the others share their last few entries. With
 //!   `[settings] wakes = true`, `wake = true` resumes one whose program ended
 //!   while the app was closed (see `wake`): only for what the user asked.
+//! - What `versions` lists: a window's versions, and the UIs saved from them.
 //! - Anything else looks for agents again and publishes.
 //!
 //! `app.chat` is `{ available, reason?, warning?, program, agents, default,
-//! cwd, chats, controls }`, where `controls[agent]` is `{ name, mode?, model?,
-//! effort?, settings }`, the pickers of a chat not started yet, in the shape
-//! of a chat's `view` (none before the agent first ran); a chat is `{ id, owner, agent, cwd, created, status,
-//! error?, session?, favorite, view? }` with `status` `"starting" "live"
-//! "reconnecting" "ended" "failed"` and `view` what a view draws (see
+//! cwd, chats, controls, list_only_mods? }`, where `controls[agent]` is `{ name,
+//! mode?, model?, effort?, settings }`, the pickers of a chat not started yet, in the shape
+//! of a chat's `view` (none before the agent first ran); a chat is `{ id,
+//! owner, agent, cwd, created, status, error?, session?, favorite, waiting,
+//! view? }`, with `status` `"starting" "live" "reconnecting" "ended"
+//! "failed"`, `waiting` while its agent asks something, and `view` what a view draws (see
 //! moonframe-chat-view's `ChatView`): whole for the chats shown, its last
 //! rows for the others. With `[settings] raw = true` a chat also carries
 //! herdr's own `transcript` (see `project`). `default` is the agent a new
@@ -75,6 +79,13 @@
 //! chats are remembered (24, at most 200) before the oldest ended ones go.
 //! When all of them are more than one publish holds, those not shown
 //! last share less, the oldest first: a `view` without `rows`, at worst none.
+//!
+//! That is what the app's own mods get. The app gives a mod of an installed
+//! package the list of chats alone, unless the user allowed it to read them,
+//! and so it does those `[settings] list_only` names, a name ending in `*`
+//! standing for all that start so (moonframe-core's `chats`): no row, question
+//! or queued prompt, and `list_only = true`. The names are shared as
+//! `list_only_mods`.
 //!
 //! A starter can read a page of its own chat’s tool result with
 //! `{ tool_output = output_key, chat, page = 0 }`. The reply carries
@@ -85,6 +96,7 @@ mod asks;
 mod auto;
 mod commands;
 mod connection;
+mod copies;
 pub mod copy;
 mod export;
 mod keep;
@@ -101,6 +113,7 @@ mod room;
 mod shown;
 mod start;
 mod store;
+mod versions;
 mod wake;
 mod warm;
 // keep-sorted end
@@ -227,6 +240,10 @@ pub(crate) struct State {
     pub(crate) builds: bool,
     /// Prompts ask for suggestions (`[settings] suggests`, on unless false).
     pub(crate) suggests: bool,
+    /// Chats someone sent.
+    pub(crate) copies: copies::Copies,
+    /// Versions of the chats' windows, and the UIs saved from them.
+    pub(crate) versions: versions::Versions,
     /// Auto, by chat.
     pub(crate) autos: auto::Autos,
 }
@@ -298,6 +315,17 @@ pub(crate) fn send(host: &Handle, to: &str, answer: &Value) {
     }
 }
 
+pub(crate) fn send_to(
+    host: &Handle,
+    origin: moonframe_providers::Origin,
+    to: &str,
+    answer: &Value,
+) {
+    if let Ok(data) = moonframe_providers::from_json(answer) {
+        host.send_to_origin(origin, to, data);
+    }
+}
+
 #[derive(Default)]
 pub struct Chats {
     state: Shared,
@@ -315,6 +343,9 @@ pub struct Chats {
     isolated: bool,
     /// Share herdr's own transcript beside the view.
     raw: bool,
+    /// Mods that get only the list of chats (`list_only`): the app keeps the
+    /// rest from them.
+    list_only: Vec<Value>,
     /// Chats start asking when no mode was picked (`asks`).
     asks: bool,
     /// A chat that ended while the app was closed resumes as it shows.
@@ -335,6 +366,9 @@ impl Native for Chats {
         let settings = to_json(host.settings());
         self.starters = Mods::from_settings(host.settings(), "starters");
         self.keep = keep::from_settings(&settings);
+        self.list_only = (settings.get("list_only").and_then(Value::as_array))
+            .cloned()
+            .unwrap_or_default();
         let home = moonframe_providers::program::home();
         self.path = if self.isolated {
             OsString::new()
@@ -397,6 +431,17 @@ impl Native for Chats {
             None => state.map(|state| state.join("moonframe/chat").join(format!("{profile}.json"))),
         };
         self.restore(host);
+        let kept = self
+            .store
+            .as_ref()
+            .map(|store| store.with_extension("copies"));
+        lock(&self.state).copies = copies::Copies::restore(kept, moonframe_providers::entries());
+        if on("versions") {
+            let kept = self.store.as_deref().map(versions::folder);
+            let mut state = lock(&self.state);
+            state.versions =
+                versions::Versions::restore(kept, moonframe_providers::editable(), &state.chats);
+        }
         self.look_for_agents();
         lock(&self.state).dirty = true;
         self.publish(host);
@@ -404,6 +449,8 @@ impl Native for Chats {
     }
 
     fn tick(&mut self, host: &Handle) {
+        // Before Auto starts the next turn.
+        versions::watch(&self.state, host);
         self.drive_autos();
         {
             let mut state = lock(&self.state);
@@ -418,6 +465,9 @@ impl Native for Chats {
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
         let message = to_json(&message);
         if self.heard_hold((host.origin(), from.to_owned()), &message) {
+            if message.get("closed").is_some() {
+                self.publish(host);
+            }
             return;
         }
         let reply = message.get("id").cloned();
@@ -483,6 +533,7 @@ impl Chats {
         let action = ["focus"]
             .iter()
             .chain(commands::ACTIONS)
+            .chain(versions::ACTIONS)
             .copied()
             .find(|key| message.get(*key).is_some());
         let Some(action) = action else {
@@ -498,7 +549,11 @@ impl Chats {
             return Some((action, Err(why)));
         }
         if let Some(chat) = text("focus") {
-            lock(&self.state).shown.show(chat);
+            {
+                let mut state = lock(&self.state);
+                state.shown.show(chat);
+                state.copies.unpin(host.origin().window());
+            }
             if message.get("wake") == Some(&Value::Bool(true)) {
                 self.wake(host, owner(from), chat);
             }
@@ -522,9 +577,7 @@ impl Chats {
                 )
                 .map(Some)
             },
-            "start" => self
-                .start_chat(host, owner, message)
-                .map(|(chat, cwd)| Some(json!({ "chat": chat, "cwd": cwd }))),
+            "start" => self.start_chat(host, owner, message).map(Some),
             "warm" => {
                 // Nothing waits on it: a chat it can't start ahead says why
                 // as it starts.
@@ -541,6 +594,12 @@ impl Chats {
                 text("export").unwrap_or_default(),
                 message,
             ),
+            "send_copy" | "read_copy" | "open_copy" | "show_copy" | "delete_copy" => {
+                copies::handle(&self.state, host, (from, owner), action, message)
+            },
+            action if versions::ACTIONS.contains(&action) => {
+                versions::handle(&self.state, host, (from, owner), action, message)
+            },
             "favorite" => keep::favorite(&self.state, owner, message),
             "close" => self.close(host, owner, text("close").unwrap_or_default()),
             "auto" => {
@@ -744,6 +803,7 @@ impl Chats {
             .ok_or_else(|| "no such chat".to_owned())?;
         let mut chat = state.chats.remove(at);
         chat.closing = true;
+        state.versions.closed(&chat);
         state.settle(host, id, "the chat was closed");
         state.unsaved |= chat.agent != recording::AGENT;
         drop(state);
@@ -823,6 +883,7 @@ impl Chats {
         state.ticking = state.chats.iter().any(project::ticking);
         state.published_ms = now;
         let program = self.program.as_ref().map(|path| path.display().to_string());
+        let (copies_data, copies_entries) = state.copies.shared_data();
         let mut published = json!({
             "available": program.is_some(),
             "program": program,
@@ -830,8 +891,13 @@ impl Chats {
             "default": missing::default(&self.default_agent, &state.agents),
             "cwd": self.cwd.display().to_string(),
             "chats": [],
+            "saved": state.versions.shared(),
+            "versions": versions::shared(&state),
             "auto": auto::shared(&state),
         });
+        if !self.list_only.is_empty() {
+            published["list_only_mods"] = json!(self.list_only);
+        }
         if self.program.is_none() {
             published["reason"] = json!(
                 "sheprd-acp was not found: install Sheprd, or set `program` in \
@@ -846,13 +912,21 @@ impl Chats {
                 missing.display()
             ));
         }
-        let chats = room::share(&state.chats, &state.shown, self.raw, now, &published);
+        let chats = room::share_with_reserved(
+            &state.chats,
+            &state.shown,
+            self.raw,
+            now,
+            &published,
+            copies_entries,
+        );
         published["chats"] = json!(chats);
         let controls = state.controls.clone();
         drop(state);
         match moonframe_providers::from_json(&published) {
             Ok(Data::Map(mut fields)) => {
                 fields.insert("controls".to_owned(), controls);
+                fields.insert("copies".to_owned(), copies_data);
                 host.publish(Data::Map(fields));
             },
             Ok(data) => host.publish(data),

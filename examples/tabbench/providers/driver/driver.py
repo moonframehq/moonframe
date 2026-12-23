@@ -140,7 +140,8 @@ def type_into(shell, line):
     if kind == "hc":
         run(["hc", "send", target, line])
     else:
-        run(["tmux", "-L", NAMESPACE, "send-keys", "-t", f"={target}", line, "Enter"])
+        # `:` as the target is a pane: tmux finds none by a bare `=session`.
+        run(["tmux", "-L", NAMESPACE, "send-keys", "-t", f"={target}:", line, "Enter"])
 
 
 def hold(phase, tab, seconds, note=""):

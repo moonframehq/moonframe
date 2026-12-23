@@ -67,7 +67,9 @@ impl<'w> Draw<'w> for Document {
         match browsers.open_document(place.owner, self, &html, dark) {
             Ok(page) => match page.failed() {
                 Some(error) => problem(format!("document `{}`: {error}", self.id), cx),
-                None => frame.child(page_element(page)).into_any_element(),
+                None => frame
+                    .child(page_element(page, painter.window))
+                    .into_any_element(),
             },
             Err(error) => problem(format!("document `{}`: {error}", self.id), cx),
         }

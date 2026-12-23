@@ -21,6 +21,9 @@ pub struct Contents {
     /// Each wasm provider's capabilities the user is asked about, with
     /// what each lets it do.
     pub(super) asks: Vec<(String, Vec<(String, String)>)>,
+    /// What it asks to do with the app's chats, with what each lets it do
+    /// (see [`super::permissions`]).
+    pub(super) permissions: Vec<(String, String)>,
     /// Which answers already given stand for it (see [`Asking`]).
     pub(super) asking: Asking,
     /// Where it is, or will be once installed: what its providers'
@@ -140,6 +143,7 @@ impl Contents {
         refuse_binaries(folder)?;
         let mut contents = Self {
             app: App::read(folder)?,
+            permissions: super::permissions::declared(folder)?,
             ..Self::default()
         };
         if contents.app.is_none() && folder.join("main.luau").is_file() {
@@ -204,7 +208,11 @@ impl Contents {
                 folder.display()
             ));
         }
-        if contents == Self::default() {
+        // One that only asks for something holds nothing.
+        let holds = !(contents.mods.is_empty()
+            && contents.providers.is_empty()
+            && contents.components.is_empty());
+        if !holds && !contents.style && contents.app.is_none() {
             return Err(format!(
                 "{} is not a Moonframe package: it has no main.luau, mods/, providers/, \
                  components/, or style.luau",
@@ -472,6 +480,9 @@ impl fmt::Display for Contents {
         }
         if let Some(app) = self.app.as_ref().filter(|app| !app.requires.is_empty()) {
             parts.push(format!("requires: {}", list(&app.requires)));
+        }
+        for (name, what) in &self.permissions {
+            parts.push(format!("asks for {name}: {what}"));
         }
         for (source, contents) in &self.beside {
             parts.push(format!("ships {}, with {contents}", printable(source)));

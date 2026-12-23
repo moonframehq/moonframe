@@ -27,6 +27,7 @@ mod chat_messages;
 mod chat_nav;
 mod chat_next;
 mod chat_people;
+mod chat_permissions;
 mod chat_primitives;
 mod chat_voice;
 mod check_data;
@@ -37,6 +38,7 @@ mod composer;
 mod composer_field;
 mod conformance;
 mod connect_card;
+mod diagram_board;
 mod diagram_editor;
 mod dictation;
 mod document;
@@ -96,15 +98,21 @@ mod scroll_to;
 mod scrollbar;
 mod scrolled_children;
 mod semantic;
+mod sent_window;
 mod shell;
 mod sign_in;
 mod simple;
 mod simple_accounts;
 mod simple_calendars;
+mod simple_copies;
+mod simple_panes;
+mod simple_past;
 mod simple_plugins;
 mod simple_reopen;
+mod simple_saved;
 mod simple_tabs;
 mod simple_threads;
+mod sketch;
 mod split_resize;
 mod stack_measure;
 mod state;
@@ -125,6 +133,7 @@ mod view_diagnostics;
 mod viewport;
 mod views;
 mod virtual_list;
+mod window_panes;
 mod window_size;
 mod windows;
 mod words;
@@ -263,6 +272,16 @@ struct Memory(std::rc::Rc<std::cell::RefCell<(std::collections::BTreeMap<String,
 impl crate::Persist for Memory {
     fn state(&self, key: &str) -> Option<Data> {
         self.0.borrow().0.get(key).cloned()
+    }
+
+    fn states_with_prefix(&self, prefix: &str) -> std::collections::BTreeMap<String, Data> {
+        self.0
+            .borrow()
+            .0
+            .iter()
+            .filter(|(key, _)| key.starts_with(prefix))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect()
     }
 
     fn save_state(&self, key: &str, value: &Data) {

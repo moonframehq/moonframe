@@ -21,6 +21,7 @@ mod explain;
 mod history;
 mod incremental;
 mod kept;
+mod limited;
 mod load;
 mod look;
 mod luau_mount;
@@ -29,12 +30,13 @@ pub mod personal;
 mod preview;
 mod render;
 mod scope;
+mod sent_state;
 mod slot;
+mod suggest;
 mod text;
 mod windows;
 // keep-sorted end
 
-pub(crate) use scope::read_style;
 pub use {
     agents::{AgentOffer, agent_mod},
     ahead::ReadAhead,
@@ -49,6 +51,7 @@ pub use {
     incremental::{PreparedCatalogue, PreparedShell, ShellLoader, ShellReload},
     preview::InertView,
 };
+pub(crate) use {scope::read_style, sent_state::SentState};
 
 use {
     crate::{
@@ -158,6 +161,9 @@ pub struct Workspace {
     zoom: f32,
     /// Open mod windows, whose views see their own state instead of the shell's.
     mod_windows: BTreeMap<String, WindowState>,
+    /// The mounted copies windows of their own show (`app:window` with an
+    /// `id`), by key, each with the module that asked.
+    window_panes: BTreeMap<String, (String, Instance)>,
     /// Compile-time host capabilities; separate from provider-published data.
     capabilities: BTreeMap<String, bool>,
     /// What the host shares with every view under `app`, such as
@@ -177,6 +183,8 @@ pub struct Workspace {
     requests: Vec<(String, Request)>,
     /// Where state outlives the app; nothing is saved without it.
     persist: Option<Box<dyn Persist>>,
+    /// What instances start from next (`app:window-restore`), by key.
+    returned: BTreeMap<String, Data>,
     /// The last value published on each topic (`to = "topic:<name>"`).
     topics: BTreeMap<String, Data>,
     /// What views last got as `app`.
@@ -184,6 +192,8 @@ pub struct Workspace {
     /// When each key of `app` last changed, for views to tell whether
     /// what they read is still current.
     versions: Versions,
+    /// The same, for modules that may not read the user's chats.
+    limited: limited::Limited,
     /// Counts stylesheet loads: every view draws again after one.
     style_generation: u64,
     /// Counts the views run, so a caller can tell whether any was.
@@ -335,6 +345,8 @@ pub struct Slot {
     module: Option<Module>,
     /// The file it was last loaded from.
     source: Option<PathBuf>,
+    /// Whether `source` may read the user's chats, once asked.
+    limited: std::cell::OnceCell<bool>,
     view: Option<Node>,
     /// The mod's own `styles`, which apply only to what it draws, over
     /// `scoped`.
@@ -476,6 +488,7 @@ impl Workspace {
             modifiers: Held::default(),
             zoom: 1.,
             mod_windows: BTreeMap::new(),
+            window_panes: BTreeMap::new(),
             capabilities,
             host: BTreeMap::new(),
             host_problems: BTreeMap::new(),
@@ -489,8 +502,10 @@ impl Workspace {
                 .map(|persist| persist.topics())
                 .unwrap_or_default(),
             persist,
+            returned: BTreeMap::new(),
             app: Rc::new(AppData::new()),
             versions: Versions::default(),
+            limited: limited::Limited::default(),
             style_generation: 0,
             views_run: 0,
             // Headless checks see every demo; a window has them off until
@@ -501,12 +516,16 @@ impl Workspace {
         }
     }
 
-    /// The state `module` saved in an earlier run.
+    /// The state `module` saved in an earlier run, or the one it was sent
+    /// with.
     fn restore(&self, module: &str) -> Option<Data> {
         if scratch(module) {
             return None;
         }
-        self.persist.as_ref()?.state(&state_key(module))
+        let saved = self.persist.as_ref();
+        saved
+            .and_then(|persist| persist.state(&state_key(module)))
+            .or_else(|| self.sent_state(module))
     }
 
     /// Saves every module's state that changed since it was last saved.

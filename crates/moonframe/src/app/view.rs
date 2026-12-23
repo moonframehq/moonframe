@@ -60,6 +60,7 @@ impl Render for MoonframeApp {
         self.cached
             .begin(window.viewport_size(), inspecting || layers.replayed());
         self.inputs.begin_frame(window.window_handle().window_id());
+        self.browsers.draw_in(window.window_handle().window_id());
         let docked = self.devtools_docked();
         let last_keyed = self.motion.begin_frame();
         #[cfg(feature = "terminal")]
@@ -168,6 +169,9 @@ impl Render for MoonframeApp {
         });
         let (pages, retry_browsers) = self.browsers.pages();
         self.browsers.schedule_retry(retry_browsers, window, cx);
+        if self.browsers.windows_closed(&open) {
+            window.request_animation_frame();
+        }
         let theme = cx.theme();
         // Its keys and actions are the window's view's (`MainWindow`), which
         // the host views drawn over it are inside too.

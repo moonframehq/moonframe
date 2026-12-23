@@ -1,0 +1,110 @@
+-- Opens a chat someone sent, a `.simple` file: the user picks it, reads who
+-- it says it is from and what is in it, and only then is it kept.
+
+local dialog = use "dialog"
+
+type State = {
+	-- The file picked, and what the `chat` provider says is in it.
+	path: string?,
+	about: any,
+	busy: boolean,
+	waiting_pick: boolean,
+	problem: string?,
+}
+
+local function plural(count: number, one: string): string
+	return if count == 1 then `1 {one}` else `{count} {one}s`
+end
+
+return component {
+	title = "Open Copy",
+	category = "Simple",
+	icon = "folder-open",
+	guarded = true,
+	description = "Opens a chat someone sent: picks the file, says who it says it is from and what is in it, and asks before it is kept.",
+	when = "Simple's shell only. Send it `pick`; the shell hears `{ opened = <id> }`.",
+	props = {},
+	example = {},
+
+	init = function(): State
+		return { busy = false, waiting_pick = false }
+	end,
+
+	update = function(state: State, msg: any): (State?, { any }?)
+		if msg == "pick" then
+			state.waiting_pick = true
+			return state, { { to = "app:pick", msg = { kind = "open", types = { "simple" }, prompt = "Open", reply = { picked = true } } } }
+		elseif msg == "cancel" then
+			return { busy = false, waiting_pick = false }, nil
+		elseif msg == "open" then
+			if state.busy or not state.about then
+				return nil, nil
+			end
+			state.busy = true
+			return state, { { to = "provider:chat", msg = { open_copy = state.path } } }
+		elseif type(msg) ~= "table" then
+			return nil, nil
+		elseif msg.picked then
+			if not state.waiting_pick then
+				return nil, nil
+			end
+			state.waiting_pick = false
+			if msg.paths then
+				local path: string = msg.paths[1]
+				state.path = path
+				state.about = nil
+				state.problem = nil
+				state.busy = true
+				return state, { { to = "provider:chat", msg = { read_copy = path, id = path } } }
+			end
+		elseif msg.action == "read_copy" then
+			-- One given up on, or another picked since.
+			if msg.reply ~= state.path then
+				return nil, nil
+			end
+			state.busy = false
+			state.problem = if msg.ok then nil else msg.error or "It could not be read."
+			state.about = if msg.ok then msg else nil
+			return state, nil
+		elseif msg.action == "open_copy" then
+			if not state.busy then
+				return nil, nil
+			end
+			if msg.ok then
+				return { busy = false, waiting_pick = false }, { { to = "parent", msg = { opened = msg.copy } } }
+			end
+			state.busy = false
+			state.problem = msg.error or "It could not be opened."
+			return state, nil
+		end
+		return nil, nil
+	end,
+
+	build = function(_: any, state: State)
+		local about = state.about
+		local title = if about then `Open “{if about.title == "" then "A chat" else about.title}”?` elseif state.problem then "This copy can't be opened" else "Reading the copy…"
+		return dialog {
+			open = state.path ~= nil,
+			dismiss = "cancel",
+			title = title,
+			size = "small",
+			width = 420,
+			hint = false,
+			plain = true,
+			close = false,
+			submit = if about then "open" else nil,
+			buttons = {
+				{ label = if state.problem and not about then "Close" else "Cancel", msg = "cancel", variant = "ghost" },
+				about and { label = "Open", msg = "open", variant = "primary", disabled = state.busy } or nil,
+			},
+			about and ui.text { if about.from then `It says it is from {about.from}. Anyone could have written that name.` else "It doesn't say who it is from.", wrap = true },
+			about and ui.text {
+				`{plural(about.messages, "message")}{if about.window then " and a window. The window can't see your chats or files, or open pages." else ", and no window."}`,
+				size = "small",
+				tone = "muted",
+				wrap = true,
+			},
+			state.problem and ui.text { state.problem, size = "small", tone = "danger", wrap = true },
+		}
+	end,
+}

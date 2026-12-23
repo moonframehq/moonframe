@@ -4,6 +4,7 @@
 use {
     crate::{
         geometry::{Point, Rect},
+        label,
         model::{Head, NodeKind},
     },
     gpui_kit::{component::ActiveTheme as _, *},
@@ -423,19 +424,7 @@ pub(super) fn text(
     };
     let mut line = shape(text, window);
     if f32::from(line.width) > room {
-        // Cut at characters, by halves, to the longest start that fits.
-        let chars: Vec<char> = text.chars().collect();
-        let (mut lo, mut hi) = (0, chars.len());
-        while lo < hi {
-            let mid = (lo + hi).div_ceil(2);
-            let cut: String = chars[..mid].iter().collect::<String>() + "…";
-            if f32::from(shape(&cut, window).width) <= room {
-                lo = mid;
-            } else {
-                hi = mid - 1;
-            }
-        }
-        let cut: String = chars[..lo].iter().collect::<String>() + "…";
+        let cut = label::cut(text, room, &mut |cut| f32::from(shape(cut, window).width));
         line = shape(&cut, window);
     }
     let height = size * 1.3;
@@ -451,11 +440,13 @@ pub(super) fn text(
     );
 }
 
-/// `text` wrapped at words to `room` pixels wide, as many lines as `height`
-/// holds (the last cut with an ellipsis), centred on `center`, or hanging
-/// from it with `top`.
+/// Node `id`'s `words` in `room` by `height` pixels, as [`label::fit`]
+/// breaks them (or as `kept` from an earlier frame), centred on `center`,
+/// or hanging from it with `top`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paragraph(
+    kept: &mut label::Kept,
+    id: &str,
     words: &str,
     center: Point,
     top: bool,
@@ -471,35 +462,21 @@ pub(super) fn paragraph(
     if words.is_empty() || size < 4.0 {
         return;
     }
-    let line = size * 1.3;
-    let most = ((height / line).floor() as usize).max(1);
-    let mut lines: Vec<String> = Vec::new();
-    if most == 1 || text_width(words, size, window, cx) <= room {
-        lines.push(words.to_owned());
-    } else {
-        let mut current = String::new();
-        for word in words.split_whitespace() {
-            let tried = if current.is_empty() {
-                word.to_owned()
-            } else {
-                format!("{current} {word}")
-            };
-            if current.is_empty() || text_width(&tried, size, window, cx) <= room {
-                current = tried;
-            } else {
-                lines.push(std::mem::replace(&mut current, word.to_owned()));
+    let fitted = kept.get(id, words, [size, room, height], || {
+        let mut fitted = label::fit(words, size, room, height, &mut |line, size| {
+            text_width(line, size, window, cx)
+        });
+        let size = fitted.size;
+        for line in &mut fitted.lines {
+            if text_width(line, size, window, cx) > room {
+                *line = label::cut(line, room, &mut |cut| text_width(cut, size, window, cx));
             }
         }
-        if !current.is_empty() {
-            lines.push(current);
-        }
-        if lines.len() > most {
-            lines.truncate(most);
-            if let Some(last) = lines.last_mut() {
-                last.push('…');
-            }
-        }
-    }
+        fitted
+    });
+    let label::Fitted { size, lines } = &*fitted;
+    let size = *size;
+    let line = size * label::LINE;
     let total = line * lines.len() as f32;
     let start = if top {
         center.y

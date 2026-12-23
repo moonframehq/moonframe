@@ -3,6 +3,7 @@
 use {
     crate::app::*,
     moonframe_core::{PreparedCatalogue, PreparedShell, ShellLoader, ShellReload},
+    moonframe_providers::CAPABILITIES_FILE,
     std::sync::Mutex,
 };
 
@@ -274,13 +275,16 @@ fn watch(
     let resolved = |folder: &Path| folder.canonicalize().unwrap_or_else(|_| folder.to_owned());
     let own = folders.own().map(|own| resolved(&own));
     let folders = folders.clone();
-    // The packages, and which of the app's components they may replace. An
-    // event names them as watched, which may be through a link.
+    // The packages, what the user allowed each, and which of the app's
+    // components they may replace. An event names them as watched, which may
+    // be through a link.
     let lists: Vec<PathBuf> = folders
         .own()
         .into_iter()
         .chain(own.clone())
-        .flat_map(|own| [packages::FILE, packages::REPLACES_FILE].map(|file| own.join(file)))
+        .flat_map(|own| {
+            [packages::FILE, packages::REPLACES_FILE, CAPABILITIES_FILE].map(|file| own.join(file))
+        })
         .collect();
     let others = folders
         .user
@@ -323,7 +327,12 @@ fn watch(
             if path.components().any(|part| part.as_os_str() == ".git") {
                 continue;
             }
-            if lists.contains(path) {
+            // A package's manifest says what it asks for.
+            if lists.contains(path)
+                || path
+                    .file_name()
+                    .is_some_and(|name| name == packages::MANIFEST)
+            {
                 found.packages = true;
             } else if providers
                 .iter()

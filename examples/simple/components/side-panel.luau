@@ -188,7 +188,7 @@ return component {
 	end,
 
 	update = function(state: State, msg: any, props: Props): (State?, { any }?)
-		local keep = kept(state, props.chat)
+		local keep = kept(state, props.chat or props.mod)
 		if msg == "hide" then
 			return state, { { to = "parent", msg = props.hide } }
 		elseif msg == "menu" then
@@ -225,7 +225,7 @@ return component {
 	end,
 
 	build = function(props: Props, state: State)
-		local keep: Kept = state.chats[props.chat or NEW] or { front = nil, seen = {}, closed = {}, asked = nil } :: Kept
+		local keep: Kept = state.chats[props.chat or props.mod or NEW] or { front = nil, seen = {}, closed = {}, asked = nil } :: Kept
 		local now = shown(props, keep)
 		local own = #listed(props)
 		local busy = building(props, keep, own)

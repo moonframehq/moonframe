@@ -514,3 +514,30 @@ fn with_held_a_link_says_the_keys_held_and_how_it_was_clicked() {
     assert_eq!(field(&pressed, "clicks"), Some(Data::Integer(0)));
     assert_eq!(field(&pressed, "alt"), None);
 }
+
+#[test]
+fn a_view_built_in_place_of_a_lost_one_shows_what_it_did() {
+    let mut state = State::default();
+    state.seal();
+    state.update(&element(true, None), "<p>a</p>", false);
+    state.work(None);
+    state.loaded();
+    // An edit the mod has not given back.
+    state.report(Reported::Change {
+        html: "<p>ab</p>".into(),
+        large: false,
+    });
+    state.lost();
+    state.update(&element(true, None), "<p>a</p>", false);
+    assert_eq!(state.work(None), Work::default());
+    state.seal();
+    let work = state.work(None);
+    assert_eq!(work.load, Some(sealed("<p>ab</p>")));
+    assert_eq!(work.dark, Some(false));
+    assert_eq!(state.work(Some(false)).load, None);
+    // Unless the mod gave other HTML meanwhile.
+    state.lost();
+    state.update(&element(true, None), "<p>new</p>", false);
+    state.seal();
+    assert_eq!(state.work(None).load, Some(sealed("<p>new</p>")));
+}
