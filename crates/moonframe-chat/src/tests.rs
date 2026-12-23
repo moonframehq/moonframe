@@ -73,13 +73,19 @@ fn only_starters_drive_chats() {
     assert_eq!(answer["ok"], false);
     assert_eq!(answer["reply"], "a");
     assert!(answer["error"].as_str().unwrap().contains("starters"));
+    // Nor may it move the focus: the chat in focus is shared whole.
+    chats.receive(&host, "other", message(r#"{ "focus": "7", "id": "f" }"#));
+    assert_eq!(replies(&seen)[1]["ok"], false);
+    assert_eq!(lock(&chats.state).focus, None);
+    chats.receive(&host, "chat", message(r#"{ "focus": "7" }"#));
+    assert_eq!(lock(&chats.state).focus.as_deref(), Some("7"));
     // A starter gets a chat, which fails without the program.
     chats.receive(
         &host,
         "chat/composer#main",
         message(r#"{ "start": "claude" }"#),
     );
-    let answer = &replies(&seen)[1];
+    let answer = &replies(&seen)[2];
     assert_eq!(answer["ok"], true, "{answer}");
     let shared = published(&seen);
     assert_eq!(shared["available"], false);

@@ -48,8 +48,8 @@
 //! - `{ resume = chat }` starts an ended chat again on its agent session;
 //!   `{ close = chat }` ends its program and forgets it.
 //! - `{ export = chat, note?, title?, to?, show? }` zips all of it (see `export`).
-//! - `{ focus = chat }` (anyone): the chat a view shows, whose transcript
-//!   is shared whole; the others share their last few entries.
+//! - `{ focus = chat }`: the chat a view shows, whose transcript is shared
+//!   whole; the others share their last few entries.
 //! - Anything else looks for agents again and publishes.
 //!
 //! `app.chat` is `{ available, reason?, warning?, program, agents, default,
@@ -410,23 +410,26 @@ type Handled = Option<(&'static str, Result<Option<Value>, String>)>;
 impl Chats {
     fn handle(&mut self, host: &Handle, from: &str, message: &Value) -> Handled {
         let text = |key: &str| message.get(key).and_then(Value::as_str);
-        if let Some(chat) = text("focus") {
-            lock(&self.state).focus = Some(chat.to_owned());
-            return None;
-        }
-        let action = commands::ACTIONS
+        let action = ["focus"]
             .iter()
+            .chain(commands::ACTIONS)
             .copied()
             .find(|key| message.get(*key).is_some());
         let Some(action) = action else {
             self.look_for_agents();
             return None;
         };
+        // Focus too: the chat in focus is shared whole, so a mod that could
+        // move it could read any chat.
         if !self.starters.allows(from) {
             let why = format!(
                 "`{from}` may not drive chats: only the mods in providers/chat's `starters` may"
             );
             return Some((action, Err(why)));
+        }
+        if let Some(chat) = text("focus") {
+            lock(&self.state).focus = Some(chat.to_owned());
+            return None;
         }
         let owner = owner(from);
         let refused = text("agent").filter(|_| action == "agent");
