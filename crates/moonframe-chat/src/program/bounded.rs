@@ -2,7 +2,10 @@
 //! waiting for it longer than allowed.
 
 use {
-    super::{kill_and_reap, spawn_retrying_busy},
+    super::{
+        process::{apart, kill_and_reap},
+        spawn_retrying_busy,
+    },
     std::{
         io::{self, Read},
         process::{Child, Command, ExitStatus, Stdio},
@@ -30,11 +33,7 @@ pub(super) fn output(command: &mut Command, bounds: &Bounds<'_>) -> io::Result<V
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
+    apart(command);
     let check = || {
         if (bounds.cancelled)() {
             Err(io::Error::other("nobody waits for it any more"))

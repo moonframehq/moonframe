@@ -56,7 +56,9 @@ url.workspace                 = true
 uuid.workspace                = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# Shapes text off the main thread in the headless menu benchmark.
 core-text.workspace = true
+gpui-apple-capture  = { features = ["font-kit"], optional = true, workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { features = ["process"], workspace = true }
@@ -69,7 +71,7 @@ winapi-util.workspace = true
 workspace = true
 
 [features]
-capture = ["moonframe/capture"]
+capture = ["dep:gpui-apple-capture", "moonframe/capture"]
 default = ["hook-runner-herdr", "hook-runner-tmux"]
 # Optional AI hook runners; no crate dependency on herdr or tmux—uses installed binaries if present.
 hook-runner-herdr = []

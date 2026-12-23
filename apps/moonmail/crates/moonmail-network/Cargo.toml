@@ -9,7 +9,6 @@ version                = "0.1.0"
 [dependencies]
 base64.workspace                   = true
 chrono                             = { features = ["std"], workspace = true }
-fs2.workspace                      = true
 imap.workspace                     = true
 imap-proto.workspace               = true
 mail-builder.workspace             = true

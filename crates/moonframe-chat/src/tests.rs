@@ -312,7 +312,6 @@ fn chats_shown_in_two_windows_both_keep_what_their_menus_offer() {
 /// Against the installed herdr-acp and Claude: starts a chat, attaches,
 /// toggles auto-accept (answered by herdr-acp itself, so no tokens are
 /// spent) and closes it. `cargo test -p moonframe-chat -- --ignored`.
-#[cfg(unix)]
 #[test]
 #[ignore = "needs herdr-acp and claude installed"]
 fn a_real_chat_starts_attaches_and_takes_commands() {
@@ -330,8 +329,8 @@ fn a_real_chat_starts_attaches_and_takes_commands() {
         &host,
         "chat",
         message(&format!(
-            r#"{{ "start": "claude", "cwd": "{}" }}"#,
-            cwd.path().display()
+            r#"{{ "start": "claude", "cwd": {} }}"#,
+            json!(cwd.path())
         )),
     );
     let id = replies(&seen)[0]["chat"].as_str().unwrap().to_owned();
@@ -578,7 +577,6 @@ fn chats_share_a_prepared_view_and_the_raw_transcript_only_on_request() {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn commands_wait_for_a_starting_chat_and_answer_their_sender() {
     let dir = tempfile::tempdir().unwrap();
@@ -643,7 +641,6 @@ fn commands_wait_for_a_starting_chat_and_answer_their_sender() {
     assert!(state.pending.values().all(|pending| pending.to == from));
 }
 
-#[cfg(unix)]
 #[test]
 fn the_start_context_goes_only_with_the_first_prompt_even_one_with_its_own() {
     let dir = tempfile::tempdir().unwrap();
@@ -793,7 +790,7 @@ fn tool_output_caches_pages_and_refreshes_on_replace() {
     assert!(chats.output_cache.is_none());
 }
 
-#[cfg(all(unix, feature = "chat-recording"))]
+#[cfg(feature = "chat-recording")]
 #[test]
 #[ignore = "needs sheprd-acp built with integration-test on PATH"]
 fn recording_honors_fixture_name_and_leaves_saved_chats_alone() {
@@ -920,7 +917,6 @@ esac
     assert_eq!(saved["chats"][0]["agent"], "codex");
 }
 
-#[cfg(unix)]
 #[test]
 fn only_a_live_chat_working_keeps_its_clock_ticking() {
     let chat = |phase| {

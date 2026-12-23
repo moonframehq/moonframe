@@ -746,6 +746,32 @@ mod tests {
         }
     }
 
+    #[test]
+    fn an_app_sharing_a_repository_reads_only_its_own_tags() {
+        let shared = Source {
+            tag_prefix: Some("moonmap-v".to_owned()),
+            version: "1.0.1".to_owned(),
+            ..source()
+        };
+        let releases = r#"[
+            {"tag_name": "v9.0.0", "html_url": "moonframe"},
+            {"tag_name": "moonmail-v8.0.0", "html_url": "another app"},
+            {"tag_name": "moonmap-v1.0.2", "html_url": "own"},
+            {"tag_name": "apps-v7.0.0", "html_url": "examples"}
+        ]"#;
+        let found = check_with(&shared, false, |_| {
+            Ok(Some(ureq::Body::builder().data(releases)))
+        })
+        .expect("scan");
+        let Found::Newer(release) = found else {
+            panic!("expected moonmap-v1.0.2");
+        };
+        assert_eq!(
+            (release.version.as_str(), release.page.as_str()),
+            ("1.0.2", "own")
+        );
+    }
+
     fn full_page(release: &str) -> String {
         format!("[{}]", vec![release; PER_PAGE].join(","))
     }

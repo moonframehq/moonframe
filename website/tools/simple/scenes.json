@@ -1,0 +1,29 @@
+[
+  {"id": "offers", "label": "Compare job offers", "steps": [
+    {"ask": "I have two job offers. Harbor pays $112k with two days at home. Fennel pays $98k, fully remote, with a 4-day week. Help me choose.",
+     "answer": "I put them side by side, scored on what usually decides it.\n\n**Fennel is ahead**, because you'd get a day a week back. Drag what matters to you and watch it change.\n\nThe scores for growth and the team are my guesses, so tell me where I'm wrong."},
+    {"ask": "A third one came in: Quill, $125k, in the office every day.",
+     "answer": "Quill is in. It pays the most, but it's last on free time and working from home.\n\nPut **Pay** all the way up and the other two down, and see if it ever wins for you."}]},
+  {"id": "run", "label": "Train for a 10k", "steps": [
+    {"ask": "Get me ready for a 10k in eight weeks. I can run 5k now.",
+     "answer": "Here's a plan with three runs a week. The long run grows from 5 km to 9 km before the race.\n\nTick each run as you do it, or click a week to see its days."},
+    {"ask": "Show it as a calendar, with the long runs on Saturday.",
+     "answer": "Now it's a calendar, with every long run on **Saturday**. The race stays on the last Sunday.\n\nAnything you ticked is still ticked."},
+    {"ask": "Put the chat underneath, and add a race-day list.",
+     "answer": "The chat is underneath now, so the calendar gets the width. Your race-day list is on the right."}]},
+  {"id": "move", "label": "Plan a move", "steps": [
+    {"ask": "Sofia and I move on March 13. Keep track of it with me.",
+     "answer": "I made you a board. **Book the van first:** March 13 is a Saturday, and those go early.\n\nI guessed who does what and what's already done, so drag a card where I'm wrong."},
+    {"ask": "Show it as a list by date instead.",
+     "answer": "Same tasks, soonest first. Anything you moved on the board stayed where you put it."}]},
+  {"id": "verbs", "label": "Practice Spanish", "steps": [
+    {"ask": "Quiz me on the Spanish past tense.",
+     "answer": "Five verbs that trip everyone up, one card at a time.\n\nPick an answer and I'll say why."},
+    {"ask": "Now show them all on one page, to revise from.",
+     "answer": "Here they are together. *Ir* and *ser* are the same in this tense, so **fuimos** is both \"we went\" and \"we were\"."}]},
+  {"id": "toast", "label": "Write a toast", "steps": [
+    {"ask": "Help me write a toast for my sister Maya's wedding to Tom. She once drove six hours to bring me soup.",
+     "answer": "The soup is the whole toast, so I built it around that.\n\nType straight into it. I made up Tom keeping dinner warm, so what did he really do?"},
+    {"ask": "Shorter, and a bit funnier.",
+     "answer": "Cut to four lines. It ends on the soup, so pause before the last one."}]}
+]

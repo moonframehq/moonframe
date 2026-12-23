@@ -3988,6 +3988,9 @@ export type ForgePr = {
 	updated: number?,
 	-- "approved", "changes_requested", "review_required" or "".
 	review_decision: string,
+	-- The logins asked for a review they have not given yet (on GitLab, every
+	-- reviewer); teams are left out.
+	reviewers: { string }?,
 	-- "mergeable", "conflicting", "unknown" or "".
 	mergeable: string,
 	-- The forge's own merge state, lowercase ("clean", "blocked", ...).
@@ -4510,6 +4513,7 @@ export type App = {
 	-- generated: provider fields (just provider-types) start
 	agents: ProviderAgentsPublished?,
 	audio: ProviderAudioPublished?,
+	clock: ProviderClockPublished?,
 	diagrams: ProviderDiagramsPublished?,
 	system: ProviderSystemPublished?,
 	t3: ProviderT3Published?,
@@ -5004,6 +5008,27 @@ type ProviderAudioMessage = "subscribe"
 		depth: ProviderAudioBitDepth?,
 		path: string?,
 	}
+type ProviderClockPublished = {
+	-- "2026-12-24".
+	today: string,
+	-- Days from 1970-01-01 to today, to count days with.
+	day: number,
+}
+type ProviderClockMessage = { start: string, seconds: number }
+	| { start: string, ends: number }
+	| { stop: string }
+type ProviderClockHeard = {
+	-- The timer's name.
+	clock: string,
+	-- Seconds left: whole minutes, then each second of the last one.
+	left: number?,
+	ends: number?,
+	stopped: boolean?,
+	done: boolean?,
+	-- Seconds since it ended, when the app was closed or the machine slept.
+	late: number?,
+	error: string?,
+}
 type ProviderDiagramsShown = {
 	-- Unique in the list: `agent/<file name>` or `project/<file name>`.
 	key: string,
@@ -5182,6 +5207,7 @@ type ProviderWordsMessage = {
 -- by the provider's `Message` where it declares one.
 declare send:
 	((to: "provider:audio") -> (msg: ProviderAudioMessage) -> Send)
+	& ((to: "provider:clock") -> (msg: ProviderClockMessage) -> Send)
 	& ((to: "provider:diagrams") -> (msg: ProviderDiagramsMessage) -> Send)
 	& ((to: "provider:system") -> (msg: ProviderSystemMessage) -> Send)
 	& ((to: "provider:t3") -> (msg: ProviderT3Message) -> Send)
@@ -5544,6 +5570,7 @@ type UseAgentChatProps = {
 	read modes: { [string]: string }?,
 	read compact: boolean?,
 	read room: any?,
+	read continued: boolean?,
 	read warm: boolean?,
 	read placeholder: string?,
 	read suggestions: { any }?,

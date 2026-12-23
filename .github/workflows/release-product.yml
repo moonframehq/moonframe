@@ -243,7 +243,7 @@ jobs:
             -AppId "dev.$env:APP.app" `
             -OutputDir signed `
             -OutputBaseFilename "$env:NAME-setup" `
-            -AppURL "https://github.com/moonframehq/$env:APP"
+            -AppURL "https://github.com/$env:GITHUB_REPOSITORY/tree/main/apps/$env:APP"
       - uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
         with:
           endpoint: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
@@ -376,7 +376,7 @@ jobs:
     timeout-minutes: 15
     environment: release
     permissions:
-      contents: read
+      contents: write # create the tag and the release
       attestations: read # verify the attestations before publishing
     env:
       VERSION: ${{ needs.validate.outputs.version }}
@@ -406,21 +406,20 @@ jobs:
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-product.yml" \
               --source-ref refs/heads/main --source-digest "$RELEASE_SHA"
           done < SHA256SUMS
-      # Published clients read the individual repository's latest release.
-      # Require the exact source commit on its mirror, never tag a different tree.
-      - name: Verify the mirror, upload, verify the draft and publish
+      # Clients read the releases whose tags start with `<app>-v`. Never mark
+      # one latest: Moonframe's own Check for Updates reads the latest.
+      - name: Upload, verify the draft and publish
         env:
           APP: ${{ inputs.app }}
-          GH_TOKEN: ${{ secrets.PRODUCT_RELEASE_TOKEN }}
         run: |
           set -euo pipefail
-          repo="moonframehq/$APP"
-          test "$(gh api "repos/$repo/commits/$RELEASE_SHA" --jq .sha)" = "$RELEASE_SHA"
-          tags=$(gh api "repos/$repo/git/matching-refs/tags/v$VERSION")
-          jq -e --arg tag "refs/tags/v$VERSION" 'all(.[]; .ref != $tag)' <<<"$tags"
-          gh release create "v$VERSION" --repo "$repo" --draft --target "$RELEASE_SHA" \
+          repo=$GITHUB_REPOSITORY
+          tag="$APP-v$VERSION"
+          tags=$(gh api "repos/$repo/git/matching-refs/tags/$tag")
+          jq -e --arg tag "refs/tags/$tag" 'all(.[]; .ref != $tag)' <<<"$tags"
+          gh release create "$tag" --repo "$repo" --draft --latest=false --target "$RELEASE_SHA" \
             --title "$APP $VERSION" --notes "Source: https://github.com/$GITHUB_REPOSITORY/commit/$RELEASE_SHA" dist/*
-          gh release download "v$VERSION" --repo "$repo" --dir uploaded
+          gh release download "$tag" --repo "$repo" --dir uploaded
           diff -qr dist uploaded
           (cd uploaded && sha256sum --check --strict SHA256SUMS)
-          gh release edit "v$VERSION" --repo "$repo" --draft=false
+          gh release edit "$tag" --repo "$repo" --draft=false --latest=false

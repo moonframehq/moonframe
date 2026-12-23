@@ -111,26 +111,25 @@ when changing shared crate versions or dependencies. Check the app with
 ## Releases
 
 The framework keeps its own release workflow. A product's version
-is the one all its crates under `apps/<name>` state. Published clients still look for releases in
-`moonframehq/<name>`. Keep those repositories available and writable.
+is the one all its crates under `apps/<name>` state. Its releases are in this
+repository, tagged `<name>-v<version>` and never marked latest: Moonframe's
+own Check for Updates reads the latest. Each product names its tags with
+`.update_tags("<name>-v")`, so its updates skip everything else released here.
 
-Before enabling product publication, configure the protected `release`
-environment in Moonframe with `PRODUCT_RELEASE_TOKEN` scoped to write
-contents in the destination repositories. Arrange to mirror the exact
-Moonframe release commit to a separate ref in the destination repository.
-The workflow checks this prerequisite and does not push a mirror, change
-the default branch or archive a repository. Retire any old tag-triggered release
-workflow before cutover to prevent duplicate publication. The hosted Moonmail
-package omits the optional Google desktop client. Confirm signing variables and
+The products were released from `moonframehq/<name>` before. Copies installed
+then (Moonmap up to 1.0.1, msgvault 0.1.0) still look there, so the first
+release from here is copied there once, and updating to it moves them over.
+
+Confirm signing variables and
 credentials in [release-product.yml](../.github/workflows/release-product.yml)
 before shipping. Without the corresponding signing variables the macOS
 and Windows packages lack platform signing. Moonmail uses an ad hoc Mac
-signature.
+signature, and its hosted package omits the optional Google desktop client.
 
 Releases are automatic: when CI passes on a main commit that changed
 files under `apps/<name>/`, [release-products.yml](../.github/workflows/release-products.yml)
-releases each such app whose version has no `v<version>` tag yet in
-`moonframehq/<name>`. Bump the version in the same pull request to ship a
+releases each such app whose version has no `<name>-v<version>` tag yet.
+Bump the version in the same pull request to ship a
 change; without a bump the run only leaves a notice. Each app goes through
 [release-product.yml](../.github/workflows/release-product.yml): a macOS
 `.dmg`, a Windows `.zip` and setup `.exe`, and Linux `.tar.gz` archives.

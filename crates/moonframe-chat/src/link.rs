@@ -3,14 +3,19 @@
 //! the cursor it reached, so only what it missed is sent again.
 
 use {
-    crate::{Chat, Phase, Shared, lock, own, program, send},
+    crate::{
+        Chat, Phase, Shared,
+        connection::{self, Line},
+        lock, own, program, send,
+    },
     herdr_chat_protocol::{
         ClientKind, ClientMessage, Command, CommandId, EndpointId, PermissionId, ServerMessage,
         VERSION, read_frame, write_frame,
     },
     moonframe_providers::Handle,
     serde_json::json,
-    std::{os::unix::net::UnixStream, path::Path, thread, time::Duration},
+    sheprd_client::private_endpoint::Reader,
+    std::{io, path::Path, thread, time::Duration},
 };
 
 /// How long a chat that dropped is tried again before it counts as ended.
@@ -31,22 +36,43 @@ fn run(shared: &Shared, host: &Handle, id: &str, endpoint: &EndpointId) {
     let Some(address) = program::endpoint::address(endpoint) else {
         return;
     };
+    run_with(
+        shared,
+        host,
+        id,
+        &address,
+        connection::connect,
+        connection::listens,
+    );
+}
+
+fn run_with(
+    shared: &Shared,
+    host: &Handle,
+    id: &str,
+    address: &Path,
+    mut connect: impl FnMut(&Path) -> io::Result<(Reader, Line)>,
+    mut listens: impl FnMut(&Path) -> bool,
+) {
     let mut failures = 0;
     loop {
         if closing(shared, id) {
             return;
         }
-        let ended = match UnixStream::connect(&address) {
+        let ended = match connect(address) {
             Ok(stream) => {
                 failures = 0;
                 session(shared, host, id, stream)
             },
+            // Another user owns the endpoint (for example a rebound Windows
+            // named pipe): stop immediately rather than probing it again.
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => true,
             Err(_) => {
                 failures += 1;
                 false
             },
         };
-        let gone = ended || !address.exists() || failures > RETRIES;
+        let gone = ended || !listens(address) || failures > RETRIES;
         let mut state = lock(shared);
         if state.detached {
             return;
@@ -55,8 +81,12 @@ fn run(shared: &Shared, host: &Handle, id: &str, endpoint: &EndpointId) {
         let Some(chat) = state.chat_mut(id) else {
             return;
         };
-        chat.writer = None;
+        let writer = chat.writer.take();
         if chat.closing {
+            drop(state);
+            if let Some(writer) = writer {
+                writer.close();
+            }
             return;
         }
         if gone {
@@ -64,11 +94,18 @@ fn run(shared: &Shared, host: &Handle, id: &str, endpoint: &EndpointId) {
             chat.held.clear();
             state.unsaved |= chat.agent != crate::recording::AGENT;
             state.touch(id);
+            drop(state);
+            if let Some(writer) = writer {
+                writer.close();
+            }
             return;
         }
         chat.phase = Phase::Reconnecting;
         state.touch(id);
         drop(state);
+        if let Some(writer) = writer {
+            writer.close();
+        }
         thread::sleep(RETRY);
     }
 }
@@ -84,7 +121,12 @@ fn closing(shared: &Shared, id: &str) -> bool {
 }
 
 /// One connection, until it drops; true when the program said it exits.
-fn session(shared: &Shared, host: &Handle, id: &str, mut stream: UnixStream) -> bool {
+fn session(
+    shared: &Shared,
+    host: &Handle,
+    id: &str,
+    (mut reader, mut writer): (Reader, Line),
+) -> bool {
     let (since, suggests) = {
         let state = lock(shared);
         (state.chat(id).and_then(|chat| chat.cursor), state.suggests)
@@ -100,34 +142,30 @@ fn session(shared: &Shared, host: &Handle, id: &str, mut stream: UnixStream) -> 
         lazy_media: false,
         viewed: false,
     };
-    if write_frame(&mut stream, &hello).is_err() {
+    if write_frame(&mut writer, &hello).is_err() {
         return false;
     }
-    match stream.try_clone() {
-        Ok(writer) => {
-            let mut state = lock(shared);
-            // Dropped before the writer was stored: nothing else would shut
-            // this connection.
-            if state.detached {
-                return false;
-            }
-            if let Some(chat) = state.chat_mut(id) {
-                // What was sent while it started goes first.
-                let mut writer = writer;
-                for (command_id, held) in std::mem::take(&mut chat.held) {
-                    if !command(&mut writer, command_id, held, suggests) {
-                        return false;
-                    }
+    {
+        let mut state = lock(shared);
+        // Dropped before the writer was stored: nothing else would shut
+        // this connection.
+        if state.detached {
+            return false;
+        }
+        if let Some(chat) = state.chat_mut(id) {
+            // What was sent while it started goes first.
+            for (command_id, held) in std::mem::take(&mut chat.held) {
+                if !command(&mut writer, command_id, held, suggests) {
+                    return false;
                 }
-                chat.writer = Some(writer);
             }
-        },
-        Err(_) => return false,
+            chat.writer = Some(writer);
+        }
     }
     // Requests answered here, while the program still shows them as open.
     let mut answered = Vec::new();
     loop {
-        let message = match read_frame::<_, ServerMessage>(&mut stream) {
+        let message = match read_frame::<_, ServerMessage>(&mut reader) {
             Ok(Some(message)) => message,
             Ok(None) | Err(_) => return false,
         };
@@ -264,7 +302,7 @@ fn answer_own(chat: &mut Chat, builds: bool, answered: &mut Vec<PermissionId>) -
 /// sending next (`Origin::suggests`), which the app shows as buttons; an
 /// older chat program ignores it.
 pub(crate) fn command(
-    writer: &mut UnixStream,
+    writer: &mut Line,
     id: CommandId,
     mut command: Command,
     suggests: bool,
