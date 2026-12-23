@@ -2,16 +2,27 @@
 //! chats marked as favorites at hand.
 use {
     super::*,
-    crate::{Request, Roots, SHELL, WindowState},
+    crate::{AppLayer, Request, Roots, SHELL, WindowState},
 };
 
-fn launch(memory: &Memory) -> Workspace {
+/// As it runs: without the starter's own mods.
+fn roots(user: &Path) -> Roots {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let roots = Roots::new([
+    let app = AppLayer {
+        path: root.join("examples/simple"),
+        keep: Vec::new(),
+    };
+    Roots::profile(
         root.join("app"),
-        root.join("examples/projects"),
-        root.join("examples/simple"),
-    ]);
+        [root.join("examples/projects")],
+        Some(app),
+        None,
+        user.to_owned(),
+    )
+}
+
+fn launch(memory: &Memory) -> Workspace {
+    let roots = roots(Path::new("/nowhere"));
     let mut ws = Workspace::open_with(roots, false, Some(Box::new(memory.clone())));
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
     ws.take_outbox();
@@ -77,6 +88,13 @@ fn rows(ws: &Workspace, class: &str) -> Vec<String> {
         }
     }
     fn walk(node: &Node, class: &str, out: &mut Vec<String>) {
+        if let Node::Split(split) = node {
+            split
+                .panes
+                .iter()
+                .flat_map(|pane| &pane.children)
+                .for_each(|child| walk(child, class, out));
+        }
         if let Node::Stack(stack) = node {
             if stack.look.class.iter().any(|name| name == class) {
                 out.extend(text(node));
@@ -147,12 +165,7 @@ fn only_the_user_wakes_a_chat() {
     assert_eq!(woken(&mut ws), [Data::from("a")]);
     ws.flush();
     drop(ws);
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let roots = Roots::new([
-        root.join("app"),
-        root.join("examples/projects"),
-        root.join("examples/simple"),
-    ]);
+    let roots = roots(Path::new("/nowhere"));
     let mut ws = Workspace::open_with(roots, false, Some(Box::new(memory)));
     assert_eq!(woken(&mut ws), [Data::from("a")]);
 }
@@ -221,13 +234,7 @@ fn a_chat_opened_from_the_launcher_gets_room_for_its_window_again() {
         "mods/window-1/main.luau",
         r#"return mod { tab = { title = "Map", icon = "map", props = {} }, view = function() return ui.text "map" end }"#,
     );
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let roots = Roots::new([
-        root.join("app"),
-        root.join("examples/projects"),
-        root.join("examples/simple"),
-        user.path().to_owned(),
-    ]);
+    let roots = roots(user.path());
     let mut ws = Workspace::open_with(roots, false, Some(Box::new(memory)));
     ws.set_window(WindowState {
         size: Some((680, 136)),

@@ -522,7 +522,12 @@ fn the_windows_the_brief_shows_draw_with_no_problem() {
         .collect();
     assert!(windows.len() > 1);
     for (at, window) in windows.iter().enumerate() {
-        let (_user, mut ws) = simple(&[("mods/window-7/main.luau", window)]);
+        // Some show only the fields a window adds.
+        let window = match window.contains("return mod") {
+            true => (*window).to_owned(),
+            false => format!("return mod {{\n{window}}}"),
+        };
+        let (_user, mut ws) = simple(&[("mods/window-7/main.luau", &window)]);
         ws.set_host("chat", service(&[("a", "/mods/window-7")]));
         let (to, msg) = ws
             .agent_command(SHELL, "show_chat", Some("7:a"), false)
