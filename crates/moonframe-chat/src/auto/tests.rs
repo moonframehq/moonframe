@@ -291,9 +291,11 @@ fn a_chat_that_failed_or_ended_stops_it() {
     for status in [
         Status::Failed {
             message: "lost".to_owned(),
+            restarts: false,
         },
         Status::Exited {
             message: "bye".to_owned(),
+            restarts: false,
         },
     ] {
         over.status = status;

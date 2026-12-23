@@ -59,6 +59,14 @@ such as Claude Code, signed in.
 - The windows are the agent's code, so they can't start agents or type in the
   chat: the shell is `guarded`, and so is the project editor, which saves
   files.
+- The plug button lists the MCP servers every chat gets: Linear, Notion,
+  Playwright, a URL or a command, or one found in Claude's or Codex's
+  settings. It is Sheprd's list (its gateway gives them to every chat of
+  `sheprd-acp`), so a server added here is in Sheprd too, and back.
+  Signing in is Sheprd's: it keeps the credentials, which an app here never
+  reads (`providers/mcp`). Ask the agent to "connect Linear" and the app
+  asks you first. A chat started before a server was added may need
+  starting again to see it.
 - A stop on the map can have a card: photos, a few words, facts, a warning.
   The photos and words come from Wikimedia Commons and Wikipedia, which are
   sent the place's name (or where it is, when they don't know the name), never

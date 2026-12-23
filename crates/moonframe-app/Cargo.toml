@@ -71,6 +71,7 @@ default = [
   "map",
   "markdown",
   "math",
+  "mcp-servers",
   "media",
   "messaging",
   "notes",
@@ -161,6 +162,7 @@ map-benchmark  = ["moonframe/map-benchmark"]
 map-vector     = ["moonframe/map-vector"]
 markdown       = ["moonframe/markdown"]
 math           = ["moonframe/math"]
+mcp-servers    = ["moonframe/mcp-servers"]
 media          = ["moonframe/media"]
 messaging      = ["moonframe/messaging"]
 moondata       = ["moonframe-rune?/moondata", "moonframe/moondata"]

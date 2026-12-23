@@ -1,0 +1,12 @@
+# The user's own MCP servers (Linear, Notion, Playwright, a URL, a command):
+# Sheprd's list, which its gateway gives every chat, Sheprd's and this app's.
+# `app.mcp` lists them; the tools button (components/mcp-servers) adds, turns
+# off and removes them. Signing in is Sheprd's, which keeps the credentials.
+# A native provider: Rust built into the app (crates/moonframe-mcp-servers,
+# the `mcp-servers` feature).
+interval = 60.0
+kind     = "native"
+
+[settings]
+# Only the shell changes the list: the windows agents write can't.
+managers = ["shell"]
