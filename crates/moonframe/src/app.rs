@@ -902,6 +902,7 @@ impl MoonframeApp {
                 if panel::is(window) {
                     panel::show();
                 } else {
+                    staying::keep(window);
                     window.activate_window();
                 }
             });

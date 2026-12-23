@@ -14,7 +14,8 @@ use {
 };
 
 thread_local! {
-    /// The main window hidden in place of closing.
+    /// The main window hidden in place of closing, or about to be once it
+    /// has left full screen: emptied before then, it stays on screen.
     static HIDDEN: Cell<Option<WindowId>> = const { Cell::new(None) };
 }
 
@@ -53,10 +54,19 @@ pub(crate) fn show(cx: &mut App) -> bool {
     })
 }
 
-/// `window` is active: once on screen again, however it came back (a
-/// notification, a link), it is no longer the hidden one.
+/// `window` is active: once on screen again, however it came back, it is no
+/// longer the hidden one. One still leaving full screen to hide is active
+/// too, and goes on.
 pub(super) fn active(window: &Window) {
-    if HIDDEN.get() == Some(window.window_handle().window_id()) && visible(window) {
+    if visible(window) && !leaving() {
+        keep(window);
+    }
+}
+
+/// `window` is asked for (a notification, a link): it is no longer hidden,
+/// nor to be.
+pub(super) fn keep(window: &Window) {
+    if HIDDEN.get() == Some(window.window_handle().window_id()) {
         HIDDEN.set(None);
     }
 }
@@ -88,10 +98,15 @@ pub(super) fn menu_actions(cx: &mut App) {
 }
 
 #[cfg(target_os = "macos")]
-use macos::{hide, visible};
+use macos::{hide, leaving, visible};
 
 #[cfg(not(target_os = "macos"))]
 fn hide(_: &mut Window) -> bool {
+    false
+}
+
+#[cfg(not(target_os = "macos"))]
+fn leaving() -> bool {
     false
 }
 
@@ -129,23 +144,29 @@ mod macos {
             return false;
         };
         let id = window.window_handle().window_id();
+        HIDDEN.set(Some(id));
+        // Closed again on its way out of full screen: it hides once out.
+        if leaving() {
+            return true;
+        }
         if !window.is_fullscreen() {
             native.orderOut(None);
+            // Again, as AppKit tells the window it went from inside the call.
             HIDDEN.set(Some(id));
             return true;
         }
         // Ordered out in full screen, it would leave its Space there, black.
-        if LEAVING.with_borrow(Option::is_some) {
-            return true;
-        }
-        let leaving = native.clone();
+        let out = native.clone();
         let left = RcBlock::new(move |_: NonNull<NSNotification>| {
             if let Some(watch) = LEAVING.take() {
                 // SAFETY: added to the default center below.
                 unsafe { NSNotificationCenter::defaultCenter().removeObserver(watch.as_ref()) };
             }
-            leaving.orderOut(None);
-            HIDDEN.set(Some(id));
+            // Unless it was asked for again meanwhile.
+            if HIDDEN.get() == Some(id) {
+                out.orderOut(None);
+                HIDDEN.set(Some(id));
+            }
         });
         // SAFETY: AppKit's own notification name; the block runs on the main
         // thread, where AppKit posts it, and keeps no borrow across a call.
@@ -160,6 +181,11 @@ mod macos {
         LEAVING.set(Some(watch));
         window.toggle_fullscreen();
         true
+    }
+
+    /// Whether the window is on its way out of full screen, to hide.
+    pub(super) fn leaving() -> bool {
+        LEAVING.with_borrow(Option::is_some)
     }
 
     pub(super) fn visible(window: &Window) -> bool {
