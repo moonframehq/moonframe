@@ -393,7 +393,7 @@ local function editor(state: State)
 			},
 		},
 		if note and note.text
-			then briefing_or_page(state, note, note_page { id = "workspace", note = note, width = 640 })
+			then briefing_or_page(state, note, note_page { id = "workspace", note = note, width = 640, live = true })
 			else ui.column { grow = true, align = "center", justify = "center", ui.text { if state.open then "Opening…" else "Open a note from the tree.", class = "muted" } },
 		state.open and ui.row {
 			padding = "small",
@@ -542,6 +542,13 @@ return mod {
 			return state, watches(state)
 		elseif msg.create then
 			return state, { { to = "provider:notes", msg = { create = { path = `wiki/{msg.create}.md`, text = "" }, id = "create-link" } } }
+		elseif type(msg.live_write) == "table" then
+			-- A live block's write (note-page keeps it to one of set_prop,
+			-- task, link, unlink): to the vault as this editor's, under the
+			-- same ownership and authorship rules as any other.
+			local write = table.clone(msg.live_write)
+			write.id = "live-write"
+			return state, { { to = "provider:notes", msg = write } }
 		elseif msg.edit and state.open then
 			if state.views.note then
 				state.views.note.text = msg.value

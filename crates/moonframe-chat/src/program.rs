@@ -58,6 +58,19 @@ pub(crate) fn bundled(home: Option<&Path>) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Where an app bundle ships the program, beside its own executable
+/// (`Contents/MacOS` on macOS, `bin` on Linux): a released app carries the
+/// one it was built against, so it chats on a machine without Sheprd.
+pub(crate) fn shipped(executable: Option<&Path>) -> Vec<PathBuf> {
+    let Some(folder) = executable.and_then(Path::parent) else {
+        return Vec::new();
+    };
+    PROGRAMS
+        .iter()
+        .map(|program| folder.join(format!("{program}{}", std::env::consts::EXE_SUFFIX)))
+        .collect()
+}
+
 /// Where the program was found, and a `program` setting that named no file
 /// and so was passed over for the search.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -66,24 +79,33 @@ pub(crate) struct Found {
     pub(crate) missing: Option<PathBuf>,
 }
 
-/// Where the program is: the setting when it names a file, else the search
-/// path, then inside an installed app (`bundled`).
-pub(crate) fn find(setting: Option<&Path>, path: &OsStr, bundled: &[PathBuf]) -> Found {
+/// Where the program is: the setting when it names a file, else the one
+/// this app ships (`shipped`), the search path, then inside an installed
+/// app (`bundled`).
+pub(crate) fn find(
+    setting: Option<&Path>,
+    shipped: &[PathBuf],
+    path: &OsStr,
+    bundled: &[PathBuf],
+) -> Found {
     if let Some(setting) = setting.filter(|setting| setting.is_file()) {
         return Found {
             program: Some(setting.to_path_buf()),
             missing: None,
         };
     }
-    let on_path = PROGRAMS
-        .iter()
-        .find_map(|program| moonframe_providers::program::find(program, path));
-    let program = on_path.or_else(|| {
-        bundled
+    let first = |candidates: &[PathBuf]| {
+        candidates
             .iter()
             .find(|candidate| candidate.is_file())
             .cloned()
-    });
+    };
+    let on_path = || {
+        PROGRAMS
+            .iter()
+            .find_map(|program| moonframe_providers::program::find(program, path))
+    };
+    let program = first(shipped).or_else(on_path).or_else(|| first(bundled));
     Found {
         program,
         missing: setting.map(Path::to_path_buf),

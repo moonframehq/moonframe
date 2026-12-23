@@ -254,6 +254,8 @@ impl VaultSession {
     ) -> Result<(Saved, Vec<String>), Error> {
         vault_file(&self.root, path)?;
         self.guard(path, text, base)?;
+        #[cfg(feature = "history")]
+        self.sweep(path)?;
         let saved = write::save(&self.root, &self.journal, path, text, base, stamp)?;
         let mut dirty = vec![path.to_string()];
         if let Saved::Conflict { copy, .. } = &saved {
@@ -296,6 +298,7 @@ impl VaultSession {
     ) -> Result<Saved, Error> {
         vault_file(&self.root, path)?;
         self.not_held(path)?;
+        self.sweep(path)?;
         let saved = write::save(&self.root, &self.journal, path, text, base, stamp)?;
         let mut dirty = vec![path.to_string()];
         if let Saved::Conflict { copy, .. } = &saved {
@@ -603,6 +606,23 @@ impl VaultSession {
             self.refresh_paths_high("external_refresh", &dirty)?;
         }
         Ok(Some((oid, changes)))
+    }
+
+    /// Commits what is on disk at `path` and not in history yet (an outside
+    /// edit the sweep has not taken in) as made elsewhere, before a save
+    /// merges it: what a change merges in is never credited to its actor.
+    #[cfg(feature = "history")]
+    fn sweep(&self, path: &str) -> Result<(), Error> {
+        let Some(history) = &self.history else {
+            return Ok(());
+        };
+        self.record_waiting(history)?;
+        // A wiki run's own writes under way are its to commit, as in the sweep.
+        let held = self.held.get() && crate::wiki::agent_writes(path);
+        if !held && self.root.join(path).is_file() {
+            history.commit_paths(&[path], crate::Actor::External, "Edited outside Moonbase")?;
+        }
+        Ok(())
     }
 
     /// Commits `paths` as `actor`'s; on failure (the write lock held by

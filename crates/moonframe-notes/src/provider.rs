@@ -38,6 +38,8 @@
 mod actions;
 mod background;
 mod enhance;
+mod folder;
+mod live;
 mod quota;
 mod save;
 mod search;
@@ -52,15 +54,15 @@ mod wiki;
 
 use {
     background::BackgroundEvent,
+    folder::{expand, remember, vault_folder},
     moonframe_core::Data,
-    moonframe_providers::{Handle, Native, Origin, profile, to_json},
+    moonframe_providers::{Handle, Native, Origin, to_json},
     save::Pending,
     serde_json::{Value, json},
     session::VaultSession,
     std::{
         collections::{BTreeMap, BTreeSet, HashMap},
-        env, fs,
-        path::{Path, PathBuf},
+        path::PathBuf,
         sync::{Arc, Mutex},
         time::{Duration, Instant},
     },
@@ -136,6 +138,7 @@ pub(crate) struct Provider {
     clock: Option<String>,
     import: Arc<Mutex<ImportState>>,
     enhance: Arc<Mutex<enhance::Enhancing>>,
+    live: live::Live,
     last_import: Option<String>,
     scanned: Option<Instant>,
     published: Option<String>,
@@ -191,6 +194,7 @@ impl Provider {
             .map(expand);
         let canonical = root.canonicalize().unwrap_or_else(|_| root.clone());
         let index_file = index.unwrap_or_else(|| crate::default_index(&canonical));
+        self.live.open(&index_file);
         let opened = VaultSession::open(&root, &index_file);
         match opened {
             #[cfg_attr(not(feature = "history"), allow(unused_mut))]
@@ -303,6 +307,7 @@ impl Provider {
             // Links a person took out are what they removed: an agent is not
             // told of them.
             let mut answer = answer;
+            live::annotate(&mut self.live, vault, kind, &mut answer);
             if !self.editors.contains(&view.owner) {
                 views::forget_refused(&mut answer);
             }
@@ -341,6 +346,7 @@ impl Provider {
             tracing::debug!(target: "commonplace", view = %view.id, owner = %view.owner, bytes = message.to_string().len(), "sent");
             send(host, &view.owner, message);
         }
+        self.live.send_changes(host, index, only.is_none());
     }
 
     fn changed(&mut self, host: &Handle) {
@@ -388,7 +394,7 @@ impl Native for Provider {
             .and_then(Value::as_str)
             .map(|kind| format!(" {kind}"))
             .unwrap_or_default();
-        self.receive_inner(host, from, message);
+        self.receive_live_first(host, from, message);
         slow("receive", &format!("{from}: {what}{kind}"), started);
     }
 }
@@ -880,65 +886,4 @@ pub(super) fn send_to_origin(host: &Handle, origin: Origin, to: &str, value: Val
 /// Today in the local time zone, `2026-11-10`.
 fn today() -> String {
     chrono::Local::now().format("%Y-%m-%d").to_string()
-}
-
-fn home() -> PathBuf {
-    PathBuf::from(
-        env::var_os("HOME")
-            .or_else(|| env::var_os("USERPROFILE"))
-            .unwrap_or_default(),
-    )
-}
-
-fn expand(path: &str) -> PathBuf {
-    match path.strip_prefix("~/") {
-        Some(rest) => home().join(rest),
-        None if path == "~" => home(),
-        None => PathBuf::from(path),
-    }
-}
-
-/// The file remembering the vault last opened, per profile.
-fn memory(host: &Handle) -> PathBuf {
-    let data = env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .unwrap_or_else(|| home().join(".local/share"));
-    let name: String = profile()
-        .unwrap_or(host.name())
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    data.join("moonframe").join(name).join("notes-vault")
-}
-
-fn remember(host: &Handle, root: &Path) {
-    let file = memory(host);
-    if let Some(folder) = file.parent() {
-        let _ = fs::create_dir_all(folder);
-    }
-    let _ = fs::write(file, root.display().to_string());
-}
-
-fn vault_folder(host: &Handle) -> PathBuf {
-    if let Some(path) = to_json(host.settings())
-        .get("vault")
-        .and_then(Value::as_str)
-        .filter(|path| !path.is_empty())
-    {
-        return expand(path);
-    }
-    if let Ok(remembered) = fs::read_to_string(memory(host)) {
-        let remembered = PathBuf::from(remembered.trim());
-        if remembered.is_dir() {
-            return remembered;
-        }
-    }
-    home().join("Commonplace")
 }
