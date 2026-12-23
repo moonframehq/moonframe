@@ -176,10 +176,19 @@ impl Snapshot {
         if self.profile.read()?.layer != self.layer {
             return Err(Conflict::Stale.into());
         }
-        let mut staged = tempfile::NamedTempFile::new_in(self.profile.folder())?;
+        let folder = self.profile.folder();
+        // The first save may have created personal-ui. Flush its entry in
+        // the trusted state root even if another writer created it for us.
+        #[cfg(unix)]
+        File::open(&self.profile.directory)?.sync_all()?;
+        let mut staged = tempfile::NamedTempFile::new_in(&folder)?;
         staged.write_all(&bytes)?;
         staged.as_file().sync_all()?;
         staged.persist(self.profile.path()).map_err(|e| e.error)?;
+        // Keep the app lock through the rename's durability barrier. A
+        // failure here means the new revision may already be visible.
+        #[cfg(unix)]
+        File::open(folder)?.sync_all()?;
         Ok(())
     }
 }

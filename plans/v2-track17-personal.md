@@ -41,7 +41,10 @@ node fields and revisions. No view evaluation, polling or file I/O runs
 during installation. The private, versioned JSON document under
 `personal-ui/` is capped at 64 KiB and 64 changes. A worker locks per app,
 compares the prior snapshot and atomically replaces the file. Unix uses
-0700/0600 permissions. Windows depends on the private state root's ACL.
+0700/0600 permissions and syncs the state root and the containing directory
+before acknowledging a save or reset. If the final sync fails, reload before
+retrying because the replacement may already be visible. Windows relies on
+the private state root's ACL and has no directory sync in this implementation.
 The root and its ancestors must be trusted. There is no cross-window watcher.
 
 Only plain base mods and semantic stacks qualify. Weight requires one

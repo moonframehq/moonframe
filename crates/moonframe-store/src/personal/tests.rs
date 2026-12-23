@@ -202,6 +202,39 @@ fn profile_app_and_out_of_order_completion_are_isolated() {
 }
 
 #[test]
+fn overlapping_saves_publish_one_complete_snapshot() {
+    let state = tempfile::tempdir().unwrap();
+    let p = profile(state.path());
+    let initial = wait(|done| p.load(done)).unwrap();
+    let candidates = [
+        vec![gap("joined", Space::Large), gap("across", Space::Small)],
+        vec![gap("joined", Space::Normal), gap("auto", Space::None)],
+    ]
+    .map(|changes| p.snapshot(initial.revision + 1, changes).unwrap());
+
+    // Start both workers at the compare-and-replace boundary. Neither
+    // writer can pick up the other's revision before trying to publish.
+    let ready = std::sync::Barrier::new(2);
+    let publish = |next: &Snapshot| {
+        ready.wait();
+        initial.publish(next)
+    };
+    let results = thread::scope(|scope| {
+        let workers = candidates
+            .each_ref()
+            .map(|next| scope.spawn(move || publish(next)));
+        workers.map(|worker| worker.join().unwrap())
+    });
+    let winner = match results {
+        [Ok(()), Err(Error::Conflict(Conflict::Stale))] => &candidates[0],
+        [Err(Error::Conflict(Conflict::Stale)), Ok(())] => &candidates[1],
+        other => panic!("expected one save and one stale snapshot, got {other:?}"),
+    };
+    let reopened = wait(|done| profile(state.path()).load(done)).unwrap();
+    assert_eq!(reopened.layer, winner.layer);
+}
+
+#[test]
 fn bad_inputs_never_publish_or_repair_private_data() {
     let project = project();
     let state = tempfile::tempdir().unwrap();
