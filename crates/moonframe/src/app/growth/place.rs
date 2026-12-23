@@ -6,6 +6,7 @@ use gpui_kit::{App, Window};
 
 /// How far to move (right, down) a span at `start` that is about to
 /// be `next` long, so it ends within `low..high`; never past `low`.
+#[cfg(any(target_os = "macos", test))]
 fn moved(start: f32, next: f32, (low, high): (f32, f32)) -> f32 {
     (high - (start + next)).min(0.0).max((low - start).min(0.0))
 }

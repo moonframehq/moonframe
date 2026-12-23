@@ -524,3 +524,117 @@ fn forwarded_topic_keeps_parent_but_other_instances_cannot_borrow_it() {
         })
     ));
 }
+
+#[test]
+fn construction_needs_a_retained_draw_in_this_session_and_current_revision() {
+    use super::causal::Renderer;
+    let (_dir, mut ws) = workspace(PAGE);
+    assert!(ws.causal_frame(Renderer::Gpui).is_none());
+    assert!(ws.trace_view(SHELL, true));
+    let before = ws.views_run();
+    let observe = |ws: &Workspace, renderer| {
+        let frame = ws.causal_frame(renderer).unwrap();
+        ws.slot(SHELL).unwrap().record_frame(&frame);
+    };
+    observe(&ws, Renderer::Rune);
+    assert_eq!(
+        ws.causal_construction(SHELL, READ, &revision(&ws)),
+        Ok(None)
+    );
+    assert_eq!(ws.views_run(), before);
+    for renderer in [Renderer::Gpui, Renderer::Rune] {
+        let old = revision(&ws);
+        click(&mut ws);
+        let current = revision(&ws);
+        assert_eq!(
+            ws.causal_construction(SHELL, READ, &old),
+            Err(ActionError::Stale)
+        );
+        assert_eq!(ws.causal_construction(SHELL, READ, &current), Ok(None));
+        let before = ws.views_run();
+        observe(&ws, renderer);
+        let denied = ActionScope {
+            namespace: Some("other"),
+            ..READ
+        };
+        assert_eq!(
+            ws.causal_construction(SHELL, denied, &current),
+            Err(ActionError::Unauthorized)
+        );
+        assert!(
+            matches!(ws.causal_construction(SHELL, READ, &current), Ok(Some((seen,_))) if seen == renderer)
+        );
+        assert_eq!(ws.views_run(), before);
+    }
+    let earlier = ws.causal_frame(Renderer::Gpui).unwrap();
+    observe(&ws, Renderer::Rune);
+    let latest = ws.causal_construction(SHELL, READ, &revision(&ws)).unwrap();
+    ws.slot(SHELL).unwrap().record_frame(&earlier);
+    assert_eq!(
+        ws.causal_construction(SHELL, READ, &revision(&ws)),
+        Ok(latest)
+    );
+    assert!(ws.trace_view(SHELL, false));
+    assert_eq!(
+        ws.causal_construction(SHELL, READ, &revision(&ws)),
+        Ok(None)
+    );
+}
+
+#[test]
+fn sparse_causal_drain_preserves_positions_and_does_not_keep_tracing_alive() {
+    let (_dir, mut ws) = workspace(PAGE);
+    click(&mut ws);
+    assert!(ws.trace_view(SHELL, true));
+    click(&mut ws);
+    let mut items = ws.take_causal_outbox();
+    assert!(ws.outbox_cause(1).is_none());
+    assert!(items.next().unwrap().3.is_none());
+    assert!(items.next().unwrap().3.is_some());
+    assert!(items.next().is_none());
+    assert!(ws.trace_view(SHELL, false));
+    assert!(ws.causal_frame(super::causal::Renderer::Rune).is_none());
+}
+
+#[test]
+#[ignore = "interleaved host drain and renderer construction overhead"]
+fn causal_route_cost() {
+    use {super::causal::Renderer, std::hint::black_box};
+    let (_dir, mut ws) = workspace(PAGE);
+    let action = Action::Send {
+        to: None,
+        msg: Data::from("private_click"),
+    };
+    for enabled in [false, true] {
+        ws.trace_view(SHELL, enabled);
+        let mut rounds = [Vec::new(), Vec::new()];
+        for round in 0..11 {
+            for index in [round % 2, 1 - round % 2] {
+                let start = Instant::now();
+                for _ in 0..200 {
+                    ws.dispatch(SHELL, &action);
+                    if index == 0 {
+                        for message in ws.take_outbox() {
+                            black_box(message);
+                        }
+                    } else {
+                        for message in ws.take_causal_outbox() {
+                            black_box(message);
+                        }
+                        if let Some(frame) = ws.causal_frame(Renderer::Gpui) {
+                            ws.slot(SHELL).unwrap().record_frame(&frame);
+                        }
+                    }
+                }
+                rounds[index].push(start.elapsed().as_secs_f64() * 1e6 / 200.);
+            }
+        }
+        for times in &mut rounds {
+            times.sort_by(f64::total_cmp);
+        }
+        println!(
+            "dispatch_drain_us traced={enabled} before={:.2} after={:.2}",
+            rounds[0][5], rounds[1][5]
+        );
+    }
+}

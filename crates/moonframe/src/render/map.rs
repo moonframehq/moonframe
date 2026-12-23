@@ -1,5 +1,5 @@
 //! `ui.map`: tiles from the map's provider, its routes painted over them,
-//! then its pins, the provider's credit and zoom buttons. Dragging pans
+//! then its pins, the provider's credit and its buttons. Dragging pans
 //! it; the wheel, a pinch, a two-finger double tap, a double click and the
 //! buttons zoom it; two fingers turn it. Its tiles are drawn as sprites
 //! with north up, and through [`rotated`] turned; everything over them is
@@ -36,7 +36,10 @@ use {
         color::ThemeColor,
         gestures::{Gestures, gestures},
     },
-    gpui_kit::{component::ActiveTheme, *},
+    gpui_kit::{
+        component::{ActiveTheme, Icon, tooltip::Tooltip},
+        *,
+    },
     layer::Grid,
     moonframe_core::{Data, Map, Part, with_fields},
     std::{
@@ -207,14 +210,7 @@ impl<'w> Draw<'w> for Map {
                 &sender,
             ))
             .child(credit(self, cx))
-            .child(zoom_buttons(
-                &key,
-                frame,
-                most,
-                self.moved.clone(),
-                &sender,
-                cx,
-            ))
+            .child(controls(&key, frame, most, self, &sender, cx))
             .child(follow(&key, frame.turned(), self.moved.clone(), &sender));
         // A vector map's gestures are gpui-maps' own.
         let own_gestures = !drawn_by_gpui_maps(self);
@@ -265,20 +261,13 @@ fn credit(map: &Map, cx: Cx) -> Div {
         .child(tiles::source(map.provider).attribution)
 }
 
-/// Zoom in and out, in the top corner.
-fn zoom_buttons(
-    key: &str,
-    frame: Frame,
-    most: f64,
-    moved: Option<Data>,
-    sender: &Sender,
-    cx: Cx,
-) -> Div {
+/// Zoom in, zoom out and, for a map with `locate`, go to where the user is:
+/// one box in the top corner.
+fn controls(key: &str, frame: Frame, most: f64, map: &Map, sender: &Sender, cx: Cx) -> Div {
     let theme = cx.theme();
-    let button = |label: &'static str, steps: f64| {
-        let (key, moved, sender) = (key.to_owned(), moved.clone(), sender.clone());
+    let button = |id: &'static str| {
         div()
-            .id(label)
+            .id(id)
             .size(px(28.))
             .flex()
             .items_center()
@@ -286,17 +275,37 @@ fn zoom_buttons(
             .cursor_pointer()
             .text_color(theme.foreground)
             .hover(|style| style.bg(theme.secondary_hover))
-            .child(label)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(move |_, window, cx| {
-                // Around the middle of the box.
-                let middle = view::middle(&key);
-                let zoomed = view::glide_zoom(&key, frame, steps, middle, most);
-                tell(&key, moved.as_ref(), zoomed, &sender, window, cx);
-                redraw(&key, window, cx);
-            })
     };
-    div()
+    let zoom = |label: &'static str, steps: f64| {
+        let (key, moved, sender) = (key.to_owned(), map.moved.clone(), sender.clone());
+        button(label).child(label).on_click(move |_, window, cx| {
+            // Around the middle of the box.
+            let middle = view::middle(&key);
+            let zoomed = view::glide_zoom(&key, frame, steps, middle, most);
+            tell(&key, moved.as_ref(), zoomed, &sender, window, cx);
+            redraw(&key, window, cx);
+        })
+    };
+    let mut buttons = vec![zoom("+", 1.0), zoom("−", -1.0)];
+    if let Some(msg) = &map.locate {
+        let (key, msg, sender) = (key.to_owned(), msg.clone(), sender.clone());
+        buttons.push(
+            button("locate")
+                .child(Icon::default().path("icons/locate.svg").size(px(14.)))
+                .tooltip(|window, cx| Tooltip::new("Go to My Location").build(window, cx))
+                .on_click(move |_, window, cx| {
+                    let (_, zoom) = view::current(&key, frame).told();
+                    let fields = BTreeMap::from([("zoom".to_owned(), Data::Number(zoom))]);
+                    sender.send(with_fields(&msg, fields), window, cx);
+                }),
+        );
+    }
+    // `overflow_hidden` clips to a rectangle, so the buttons at the ends
+    // round their own hover, to the inside of the box's border.
+    let corner = (theme.radius - px(1.)).max(px(0.));
+    let last = buttons.len() - 1;
+    let mut column = div()
         .absolute()
         .top_2()
         .right_2()
@@ -306,11 +315,19 @@ fn zoom_buttons(
         .border_1()
         .border_color(theme.border)
         .bg(theme.background)
-        .shadow_sm()
-        .overflow_hidden()
-        .child(button("+", 1.0))
-        .child(div().h(px(1.)).bg(theme.border))
-        .child(button("−", -1.0))
+        .shadow_sm();
+    for (index, mut button) in buttons.into_iter().enumerate() {
+        if index == 0 {
+            button = button.rounded_t(corner);
+        } else {
+            column = column.child(div().h(px(1.)).bg(theme.border));
+        }
+        if index == last {
+            button = button.rounded_b(corner);
+        }
+        column = column.child(button);
+    }
+    column
 }
 
 /// What only a trackpad does: two fingers turning the map, and a

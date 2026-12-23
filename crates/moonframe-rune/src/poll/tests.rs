@@ -254,3 +254,37 @@ fn replay() {
         );
     }
 }
+
+#[test]
+fn causal_pass_follows_provider_delivery_and_inspection_stays_idle() {
+    use moonframe_core::{ActionPermission, ActionScope, SHELL, causal::Renderer};
+    let dir = folder(VIEW);
+    let mut window = open(dir.path());
+    window.poll = Some(poll);
+    window.frame(FRAME);
+    assert!(window.state.shared.workspace_mut().trace_view(SHELL, true));
+    let (wake, wakes) = mpsc::channel();
+    let (notify, events) = provider_events(Arc::new(move || wake.send(()).unwrap()));
+    window.state.events = Some(events);
+    notify(publication(9));
+    wakes.recv_timeout(Duration::from_secs(2)).unwrap();
+    window.frame(FRAME);
+    assert!(shows(&window, "9"));
+    let read = ActionScope {
+        namespace: None,
+        permission: ActionPermission::Read,
+    };
+    let before = window.state.workspace().views_run();
+    {
+        let ws = window.state.workspace();
+        let rev = ws.view_actions(SHELL, read).unwrap().revision;
+        assert!(matches!(
+            ws.causal_construction(SHELL, read, &rev),
+            Ok(Some((Renderer::Rune, _)))
+        ));
+        assert!(ws.causal_history(SHELL, read, &rev).unwrap().is_some());
+    }
+    assert_eq!(window.state.workspace().views_run(), before);
+    assert_eq!(window.wake_deadline(), None);
+    assert!(wakes.try_recv().is_err());
+}

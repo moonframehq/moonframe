@@ -15,6 +15,8 @@ impl Definition {
             // What it draws with, and what it is called.
             init: self.init,
             update: self.update,
+            // Its sends are held to itself, as every other (`Workspace::recipient`).
+            leave: self.leave,
             view: self.view,
             component: self.component,
             styles: self.styles,

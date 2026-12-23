@@ -85,7 +85,7 @@ fn a_plugin_of_luau_alone_installs_without_asking() {
     let dir = tempfile::tempdir().unwrap();
     let own = dir.path().join("own");
     let repo = repo(dir.path(), "threads", &[("mods/threads/main.luau", MOD)]);
-    install_from(&own, repo.to_str().unwrap(), false, &|asks| {
+    install_from(&own, &[], repo.to_str().unwrap(), false, &|asks| {
         panic!("asked {asks:?}")
     })
     .unwrap();
@@ -127,7 +127,7 @@ fn a_plugin_that_reaches_further_installs_only_once_allowed() {
     ]);
     let source = repo.to_str().unwrap();
     let asked = RefCell::new(Vec::new());
-    let refused = install_from(&own, source, false, &|asks| {
+    let refused = install_from(&own, &[], source, false, &|asks| {
         *asked.borrow_mut() = asks;
         false
     });
@@ -140,9 +140,46 @@ fn a_plugin_that_reaches_further_installs_only_once_allowed() {
     assert_eq!(installed(&own).unwrap(), []);
     assert!(!own.join("capabilities.toml").exists());
 
-    install_from(&own, source, false, &|_| true).unwrap();
+    install_from(&own, &[], source, false, &|_| true).unwrap();
     assert_eq!(installed(&own).unwrap().len(), 1);
     assert!(own.join("capabilities.toml").exists());
+}
+
+/// The app a plugin goes over may not be in the user's folder: Simple.app
+/// brings its own providers, and the mods they trust.
+#[test]
+fn a_plugin_that_takes_a_bundled_app_s_trusted_mod_asks() {
+    let _turn = turn();
+    let dir = tempfile::tempdir().unwrap();
+    let (own, app) = (dir.path().join("own"), dir.path().join("app"));
+    write(
+        &app,
+        "providers/projects/provider.toml",
+        "kind = 'native'\n[settings]\nwriters = ['desk']\n",
+    );
+    write(
+        &app,
+        "providers/web/provider.toml",
+        "kind = 'wasm'\n[http]\ngrants = ['door']\n",
+    );
+    let repo = repo(dir.path(), "takes", &[
+        ("mods/desk/main.luau", MOD),
+        ("mods/door/main.luau", MOD),
+        ("mods/plain/main.luau", MOD),
+    ]);
+    let asked = RefCell::new(Vec::new());
+    let refused = install_from(&own, &[app], repo.to_str().unwrap(), false, &|asks| {
+        *asked.borrow_mut() = asks;
+        false
+    });
+    assert_eq!(refused, Err(DECLINED.to_owned()));
+    let asked = asked.take();
+    let names: Vec<&str> = (asked.iter())
+        .filter_map(|line| line.split_once(": takes the place"))
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(names, ["desk", "door"], "{asked:?}");
+    assert_eq!(installed(&own).unwrap(), []);
 }
 
 #[test]
@@ -165,7 +202,7 @@ fn a_reviewed_commit_is_never_a_branch_or_tag_of_that_name() {
     }
     let own = dir.path().join("own");
     let source = format!("{}@{reviewed}", repo.display());
-    install_from(&own, &source, false, &|_| true).unwrap();
+    install_from(&own, &[], &source, false, &|_| true).unwrap();
     let installed = own.join("packages/local/swap");
     assert_eq!(head(&installed), reviewed);
     let main = fs::read_to_string(installed.join("mods/swap/main.luau")).unwrap();
@@ -184,14 +221,14 @@ fn an_unreviewed_plugin_always_asks() {
     let repo = repo(dir.path(), "mine", &[("mods/mine/main.luau", MOD)]);
     let address = repo.to_str().unwrap();
     let asked = RefCell::new(None);
-    let refused = install_address(&own, address, &|asks| {
+    let refused = install_address(&own, &[], address, &|asks| {
         *asked.borrow_mut() = Some(asks);
         false
     });
     assert_eq!(refused, Err(DECLINED.to_owned()));
     assert_eq!(asked.take(), Some(Vec::new()));
     assert_eq!(installed(&own).unwrap(), []);
-    install_address(&own, address, &|_| true).unwrap();
+    install_address(&own, &[], address, &|_| true).unwrap();
     assert_eq!(installed(&own).unwrap()[0].name, "mine");
 }
 
@@ -204,7 +241,7 @@ fn a_whole_app_is_not_a_plugin() {
         ("moonframe.toml", "[app]\nname = 'whole'\n"),
         ("main.luau", MOD),
     ]);
-    assert!(install_from(&own, repo.to_str().unwrap(), false, &|_| true).is_err());
+    assert!(install_from(&own, &[], repo.to_str().unwrap(), false, &|_| true).is_err());
     assert_eq!(installed(&own).unwrap(), []);
 }
 

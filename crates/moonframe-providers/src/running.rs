@@ -14,6 +14,7 @@ use {
 };
 
 pub(super) struct Running {
+    pub(super) proof: Option<Arc<crate::correlation::Proof>>,
     pub(super) fallback: Arc<Mutex<Option<Box<Running>>>>,
     pub(super) entry: Option<Entry>,
     pub(super) messages: mpsc::Sender<Message>,
@@ -52,11 +53,28 @@ impl Running {
                 .is_some_and(|old| old.healthy())
     }
 
-    pub(super) fn send(&self, message: Message) -> Result<(), mpsc::SendError<Message>> {
-        let fallback = self.fallback.lock().unwrap_or_else(PoisonError::into_inner);
-        match fallback.as_ref() {
-            Some(old) => old.send(message),
-            None => self.messages.send(message),
+    pub(super) fn send(
+        &mut self,
+        mut message: Message,
+        cause: Option<moonframe_core::causal::RequestCause>,
+    ) -> Result<(), mpsc::SendError<Message>> {
+        let mut fallback = self.fallback.lock().unwrap_or_else(PoisonError::into_inner);
+        match fallback.as_mut() {
+            Some(old) => old.send(message, cause),
+            None => {
+                // A worker may hold a transient strong reference during claim.
+                if let Some(old) = self.proof.take() {
+                    old.retire();
+                }
+                if self.wake_native {
+                    self.proof =
+                        cause.map(|token| crate::correlation::Proof::new(token, &self.stop));
+                }
+                if let Some(dispatch) = &mut message.origin {
+                    dispatch.ticket = self.proof.as_ref().map(Arc::downgrade);
+                }
+                self.messages.send(message)
+            },
         }
     }
 

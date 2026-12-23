@@ -3,6 +3,7 @@
 -- from the notes provider: the mod asks for what it shows as live views
 -- (`watch`), which the provider answers again whenever the vault changes.
 
+local briefing_page = use "briefing-page"
 local note_page = use "note-page"
 local icon_button = use "icon-button"
 local segmented = use "segmented"
@@ -25,6 +26,10 @@ type State = {
 	-- scroll past a page still on its way moves the window once it lands.
 	seen: { first: number, last: number }?,
 	views: { [string]: any },
+	-- The open briefing's companion note shows instead of its HTML.
+	companion: boolean?,
+	-- The folder of the vault shown.
+	vault: string?,
 	-- What the shell puts beside this layout (the agent chat), in pixels.
 	beside: number?,
 }
@@ -59,6 +64,7 @@ local SECTIONS: { any } = {
 	{ id = "notes", label = "Notes", icon = "file-text", folder = "notes" },
 	{ id = "journal", label = "Journal", icon = "calendar", folder = "journal" },
 	{ id = "wiki", label = "Wiki", icon = "book-open", folder = "wiki" },
+	{ id = "briefings", label = "Briefings", icon = "newspaper", folder = "briefings" },
 	{ id = "raw", label = "Sources", icon = "archive", folder = "raw" },
 }
 
@@ -137,6 +143,7 @@ local function open(state: State, path: string)
 		return state, {} :: { any }
 	end
 	state.open = path
+	state.companion = nil
 	state.notice = nil
 	state.views.note = nil
 	state.views.context = nil
@@ -184,6 +191,21 @@ end
 
 -- What the last action said, in the page's header; a click opens the note
 -- it names.
+-- The open note's page; a briefing's companion shows its HTML, with a bar
+-- to read the companion itself.
+local function briefing_or_page(state: State, note: any, page: Element): Element
+	local paged = ui.column { grow = true, scroll = true, page }
+	if not note.briefing then
+		return paged
+	end
+	return ui.column {
+		grow = true,
+		gap = "none",
+		briefing_page { id = "library-briefing", note = note, companion = state.companion == true, toggle = { briefing_companion = true } },
+		state.companion and paged,
+	}
+end
+
 local function notice_row(notice: any): Element?
 	if not notice then
 		return nil
@@ -351,7 +373,7 @@ local function editor(state: State)
 			state.open and icon_button { icon = "trash-2", tooltip = "Move to the trash", size = "small", msg = "trash" },
 		},
 		if note and note.text
-			then ui.column { grow = true, scroll = true, note_page { id = "library", note = note } }
+			then briefing_or_page(state, note, note_page { id = "library", note = note, live = true })
 			else ui.column { grow = true, align = "center", justify = "center", ui.text { if state.open then "Opening…" else "Pick a note.", class = "muted" } },
 	}
 end
@@ -402,6 +424,8 @@ end
 return mod {
 	title = "Library",
 
+	subscribe = { "provider/notes" },
+
 	init = function(previous: State?): (State, { any })
 		local state: State = previous or { section = "notes", query = "", tab = "links", offset = 0, views = {} }
 		-- Views come again from the provider; keep none from before.
@@ -434,6 +458,21 @@ return mod {
 				return state, { { to = "app:pick", msg = { kind = "folder", prompt = "Choose the folder of Notes.app's Markdown export", reply = { picked_export = true } } } }
 			end
 			return
+		end
+		if msg.topic == "provider/notes" then
+			local path = msg.value and msg.value.vault and msg.value.vault.path
+			local before = state.vault
+			if not path or path == before then
+				return
+			end
+			state.vault = path
+			if before then
+				-- Another vault: what was open is not in it.
+				state.open, state.tag, state.notice, state.seen = nil, nil, nil, nil
+				state.query, state.offset, state.views = "", 0, {}
+				return state, watches(state, true)
+			end
+			return state
 		end
 		if msg.picked_export then
 			if msg.paths and msg.paths[1] then
@@ -540,6 +579,13 @@ return mod {
 			return open(state, msg.open)
 		elseif msg.tab then
 			state.tab = msg.tab
+		elseif type(msg.live_write) == "table" then
+			-- A live block's write (note-page keeps it to one of set_prop,
+			-- task, link, unlink): to the vault as this editor's, under the
+			-- same ownership and authorship rules as any other.
+			local write = table.clone(msg.live_write)
+			write.id = "live-write"
+			return state, { { to = "provider:notes", msg = write } }
 		elseif msg.beside then
 			state.beside = msg.beside
 		elseif msg.edit and state.open then
@@ -548,9 +594,16 @@ return mod {
 			end
 			-- `base`: the text the edit was made on, merged with changes since.
 			return state, { { to = "provider:notes", msg = { save = { path = state.open, text = msg.value, base = msg.base }, id = "save" } } }
+		elseif msg.briefing_companion then
+			state.companion = not state.companion or nil
+			return
 		elseif msg.msg == "link" and type(msg.url) == "string" then
 			local target = string.match(msg.url, "^note:(.*)$")
 			if target then
+				-- A briefing's links may be written %-encoded.
+				target = string.gsub(target, "%%(%x%x)", function(hex)
+					return string.char(tonumber(hex, 16) :: number)
+				end)
 				return state, { { to = "provider:notes", msg = { watch = { id = "resolve", kind = "resolve", target = target, from = state.open or "" } } } }
 			end
 			return state, { { to = "app:open", msg = msg.url } }

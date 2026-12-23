@@ -417,8 +417,10 @@ pub(crate) const COMPONENT_FIELDS: &[&str] = &[
     "build",
     "init",
     "update",
+    "leave",
     "tab",
     "subscribe",
+    "guarded",
 ];
 
 /// Loads the component `name` on its own and draws its example.

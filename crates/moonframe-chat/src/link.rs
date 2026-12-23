@@ -63,11 +63,11 @@ fn run(shared: &Shared, host: &Handle, id: &str, endpoint: &EndpointId) {
             chat.phase = Phase::Ended("the chat program ended".to_owned());
             chat.held.clear();
             state.unsaved |= chat.agent != crate::recording::AGENT;
-            state.dirty = true;
+            state.touch(id);
             return;
         }
         chat.phase = Phase::Reconnecting;
-        state.dirty = true;
+        state.touch(id);
         drop(state);
         thread::sleep(RETRY);
     }
@@ -80,7 +80,10 @@ fn closing(shared: &Shared, id: &str) -> bool {
 
 /// One connection, until it drops; true when the program said it exits.
 fn session(shared: &Shared, host: &Handle, id: &str, mut stream: UnixStream) -> bool {
-    let since = lock(shared).chat(id).and_then(|chat| chat.cursor);
+    let (since, suggests) = {
+        let state = lock(shared);
+        (state.chat(id).and_then(|chat| chat.cursor), state.suggests)
+    };
     let hello = ClientMessage::Hello {
         client: ClientKind::Gui,
         revision: REVISION,
@@ -102,7 +105,7 @@ fn session(shared: &Shared, host: &Handle, id: &str, mut stream: UnixStream) -> 
                 // What was sent while it started goes first.
                 let mut writer = writer;
                 for (command_id, held) in std::mem::take(&mut chat.held) {
-                    if !command(&mut writer, command_id, held) {
+                    if !command(&mut writer, command_id, held, suggests) {
                         return false;
                     }
                 }
@@ -171,9 +174,9 @@ fn session(shared: &Shared, host: &Handle, id: &str, mut stream: UnixStream) -> 
             },
             ServerMessage::Bye { .. } => return true,
         }
-        if state.builds
-            && let Some(chat) = state.chat_mut(id)
-            && !answer_own(chat, &mut answered)
+        let builds = state.builds;
+        if let Some(chat) = state.chat_mut(id)
+            && !answer_own(chat, builds, &mut answered)
         {
             return false;
         }
@@ -201,13 +204,14 @@ fn session(shared: &Shared, host: &Handle, id: &str, mut stream: UnixStream) -> 
             agent.clone_into(&mut chat.agent);
             state.unsaved = true;
         }
-        state.dirty = true;
+        state.touch(id);
     }
 }
 
-/// Answers what the chat's agent needs no user for (see `own`), once each;
-/// false when the connection dropped. `answered` holds those still open.
-fn answer_own(chat: &mut Chat, answered: &mut Vec<PermissionId>) -> bool {
+/// Answers what the chat's agent needs no user for (see `own`), once each:
+/// all it asks in a mode that never asks, else, where it `builds`, what
+/// changes its window; false when the connection dropped. `answered` holds those still open.
+fn answer_own(chat: &mut Chat, builds: bool, answered: &mut Vec<PermissionId>) -> bool {
     let (Some(transcript), Some(writer)) = (&chat.transcript, &mut chat.writer) else {
         return true;
     };
@@ -216,7 +220,15 @@ fn answer_own(chat: &mut Chat, answered: &mut Vec<PermissionId>) -> bool {
         return true;
     }
     let cwd = Path::new(&chat.cwd);
-    for answer in own::answers(transcript, cwd, moonframe_providers::editable()) {
+    let mut answers = own::freely(transcript);
+    if builds {
+        answers.extend(own::answers(
+            transcript,
+            cwd,
+            moonframe_providers::editable(),
+        ));
+    }
+    for answer in answers {
         let Command::Answer { permission, .. } = &answer else {
             continue;
         };
@@ -224,7 +236,7 @@ fn answer_own(chat: &mut Chat, answered: &mut Vec<PermissionId>) -> bool {
             continue;
         }
         answered.push(*permission);
-        if !command(writer, CommandId::random(), answer) {
+        if !command(writer, CommandId::random(), answer, false) {
             return false;
         }
     }
@@ -232,8 +244,33 @@ fn answer_own(chat: &mut Chat, answered: &mut Vec<PermissionId>) -> bool {
 }
 
 /// Sends `command` to the chat's program; false when it is not attached.
-pub(crate) fn command(writer: &mut UnixStream, id: CommandId, command: Command) -> bool {
-    write_frame(writer, &ClientMessage::Command { command, id }).is_ok()
+/// With `suggests`, a prompt asks the agent for the messages it suggests
+/// next (moonframe-chat-view's `Suggestions`).
+pub(crate) fn command(
+    writer: &mut UnixStream,
+    id: CommandId,
+    command: Command,
+    suggests: bool,
+) -> bool {
+    let asks = suggests && matches!(command, Command::Prompt { .. });
+    let message = ClientMessage::Command { command, id };
+    if !asks {
+        return write_frame(writer, &message).is_ok();
+    }
+    asking(&message).is_some_and(|message| write_frame(writer, &message).is_ok())
+}
+
+/// A prompt whose origin says suggestions show as buttons. The pinned
+/// protocol predates `Origin::suggests`, which Sheprd's chat program reads
+/// (an older one ignores it): once the pin has it, set it in `commands`.
+fn asking(message: &ClientMessage) -> Option<serde_json::Value> {
+    let mut message = serde_json::to_value(message).ok()?;
+    if let Some(origin) = message.pointer_mut("/command/origin")
+        && origin.is_object()
+    {
+        origin["suggests"] = json!(true);
+    }
+    Some(message)
 }
 
 #[cfg(test)]

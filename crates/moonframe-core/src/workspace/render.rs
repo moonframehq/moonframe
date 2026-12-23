@@ -461,7 +461,7 @@ impl Workspace {
         }
     }
 
-    /// What every module sent from `init` and is not yet delivered.
+    /// What every module sent from `init`, and as it left, not yet delivered.
     fn take_pending(&mut self) -> Vec<(String, String, Data)> {
         let slots = std::iter::once((SHELL, &mut self.shell))
             .chain(
@@ -479,7 +479,7 @@ impl Workspace {
                     .iter_mut()
                     .map(|(key, mounted)| (key.as_str(), &mut mounted.slot)),
             );
-        let mut sends = Vec::new();
+        let mut sends = std::mem::take(&mut self.left);
         for (key, slot) in slots {
             if let Some(module) = &mut slot.module {
                 let mut relaunching = false;
@@ -687,6 +687,7 @@ impl Workspace {
                 }
             }
         }
+        self.take_leave(|key| drawn.contains(key) || kept.contains(key));
         self.instances.retain(|key, mount| {
             let keep = drawn.contains(key) || kept.contains(key);
             if !keep {
@@ -694,5 +695,25 @@ impl Workspace {
             }
             keep
         });
+    }
+
+    /// Collects what the instances about to be dropped send as they leave,
+    /// addressed while the modules that drew them are still known.
+    fn take_leave(&mut self, stays: impl Fn(&str) -> bool) {
+        let mut left = Vec::new();
+        for (key, mounted) in &self.instances {
+            let Some(module) = mounted.slot.module.as_ref().filter(|_| !stays(key)) else {
+                continue;
+            };
+            match module.leave() {
+                Ok(sends) => left.extend(sends.into_iter().filter_map(|send| {
+                    let to = self.recipient(key, &send.to)?;
+                    Some((key.clone(), to, send.msg))
+                })),
+                // Its slot goes with it, so the log is all that can tell.
+                Err(error) => tracing::warn!(instance = %key, %error, "leave"),
+            }
+        }
+        self.left.append(&mut left);
     }
 }
