@@ -263,6 +263,26 @@ pub(crate) fn save(
     written
 }
 
+/// Like [`save`], but refuses to overwrite an existing file at `to`.
+pub(crate) fn save_new(
+    to: &Path,
+    write: impl FnOnce(fs::File) -> io::Result<fs::File>,
+) -> io::Result<()> {
+    if let Some(dir) = to.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let file = options.open(to)?;
+    let written = write(file).and_then(|file| file.sync_all());
+    if written.is_err() {
+        let _ = fs::remove_file(to);
+    }
+    written
+}
+
 impl Source {
     fn of(chat: &Chat, title: &str, note: &str) -> Self {
         Self {

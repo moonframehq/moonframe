@@ -63,6 +63,7 @@ mod theme;
 #[cfg_attr(not(unix), path = "video_left_out.rs")]
 mod video;
 mod watch;
+mod window_state;
 mod windows;
 // keep-sorted end
 
@@ -269,6 +270,7 @@ pub struct Ui {
     /// Open overlays and popovers, lowest first, as last drawn.
     pub(crate) layers: RefCell<Vec<keys::Layer>>,
     watching: Option<watch::Watching>,
+    window_states: window_state::WindowStates,
     /// How long a capture still waits for shells to answer.
     settle: Option<Duration>,
     /// A terminal cell's width in points, once the probe has been laid out.
@@ -350,6 +352,11 @@ impl Ui {
                 let text = request.of.as_ref().and_then(|of| workspace.drawn_text(of));
                 workspace.send(from, from, request.answer(text, None));
                 true
+            },
+            Request::WindowState(request) => {
+                let waker = self.waker.clone();
+                let mut workspace = self.workspace_mut();
+                self.window_states.ask(&mut workspace, from, request, waker)
             },
             Request::Appearance(appearance) => {
                 self.set_appearance(appearance);
@@ -713,6 +720,7 @@ impl Ui {
             about_replaced: false,
             layers: RefCell::default(),
             watching: None,
+            window_states: window_state::WindowStates::default(),
             settle: None,
             cell_width: Cell::new(None),
             waker: None,
@@ -884,6 +892,7 @@ fn polled(ui: &mut Ui, tx: &mut Tx) -> bool {
             ui.about_replaced = menus::drop_system_about();
         }
         changed |= ui.take_events();
+        changed |= ui.window_states.take_ready(&mut ui.workspace_mut());
         if ui.pending_event.is_some() {
             tx.wake_after(Duration::ZERO);
         }

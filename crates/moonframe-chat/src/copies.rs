@@ -304,6 +304,9 @@ struct Sent {
     from: Option<String>,
     state: Option<Value>,
     to: PathBuf,
+    /// True only when the user confirmed replacing this exact path (or when
+    /// writing into our own share cache).
+    replace: bool,
 }
 
 impl Sent {
@@ -315,26 +318,31 @@ impl Sent {
     ) -> Result<Self, String> {
         let text = |key: &str| message.get(key).and_then(Value::as_str);
         let title = text("title").unwrap_or_default().trim();
-        let to = match text("to").map(PathBuf::from) {
+        let (to, replace) = match text("to").map(PathBuf::from) {
             Some(to) if !to.is_absolute() => return Err("`to` is a whole path".to_owned()),
             Some(to) => {
                 if !moonframe_providers::take_save(from, &to) {
                     return Err("pick a place to save first".to_owned());
                 }
-                // Without it the file would not open in the app.
+                // Without it the file would not open in the app. When we append
+                // `.simple`, the Save dialog did not confirm replacing that
+                // different filename, so refuse to overwrite an existing file.
                 if to.extension().is_none_or(|found| found != EXTENSION) {
                     let mut name = to.into_os_string();
                     name.push(".");
                     name.push(EXTENSION);
-                    name.into()
+                    (PathBuf::from(name), false)
                 } else {
-                    to
+                    (to, true)
                 }
             },
-            None => moonframe_packages::paths::shared()
-                .join("chats")
-                .join(id)
-                .join(format!("{}.{EXTENSION}", export::plain_title(title))),
+            None => (
+                moonframe_packages::paths::shared()
+                    .join("chats")
+                    .join(id)
+                    .join(format!("{}.{EXTENSION}", export::plain_title(title))),
+                true,
+            ),
         };
         let state = lock(shared);
         let chat = state
@@ -354,6 +362,7 @@ impl Sent {
                 .filter(|state| state.is_object())
                 .cloned(),
             to,
+            replace,
         })
     }
 
@@ -361,7 +370,7 @@ impl Sent {
         let home = std::env::home_dir();
         // Another chat's folder may be a whole repository.
         let window = place::is_window(&self.cwd, moonframe_providers::editable());
-        let mut left_out = Source {
+        let source = Source {
             title: &self.title,
             from: self.from.as_deref(),
             created: now_ms(),
@@ -369,8 +378,12 @@ impl Sent {
             window: window.then_some(self.cwd.as_path()),
             state: self.state.as_ref().filter(|_| window),
             home: home.as_deref(),
-        }
-        .write(&self.to)?;
+        };
+        let mut left_out = if self.replace {
+            source.write(&self.to)?
+        } else {
+            source.write_new(&self.to)?
+        };
         left_out.truncate(MAX_LEFT_OUT);
         Ok(json!({ "path": self.to, "left_out": left_out }))
     }

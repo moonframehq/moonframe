@@ -254,3 +254,41 @@ fn concurrent_imports_cannot_exceed_max_kept() {
     assert_eq!(lock(&shared).copies.kept.len(), MAX_KEPT);
     assert_eq!(lock(&shared).copies.opening, 0);
 }
+
+#[test]
+fn appending_extension_never_replaces_an_unconfirmed_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = state(dir.path(), &Entries::default());
+    let (host, seen) = shared_tests::host("{}", dir.path());
+    let existing = dir.path().join("trip.simple");
+    fs::write(&existing, "keep me").unwrap();
+
+    // User confirmed `trip` (without `.simple`), NOT `trip.simple`.
+    let picked = dir.path().join("trip");
+    moonframe_providers::grant_save("shell/x#1", &picked);
+    handle(
+        &shared,
+        &host,
+        ("shell/x#1", "shell"),
+        "send_copy",
+        &json!({ "send_copy": "a", "title": "Trip", "to": picked }),
+    )
+    .unwrap();
+    let answer = answered(&seen, "send_copy");
+    assert_eq!(answer["ok"], false, "{answer}");
+    assert_eq!(fs::read_to_string(&existing).unwrap(), "keep me");
+
+    // Picking `trip.simple` directly confirms replacing it.
+    moonframe_providers::grant_save("shell/x#1", &existing);
+    handle(
+        &shared,
+        &host,
+        ("shell/x#1", "shell"),
+        "send_copy",
+        &json!({ "send_copy": "a", "title": "Trip", "to": existing }),
+    )
+    .unwrap();
+    let answer = answered(&seen, "send_copy");
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert!(Copy::read(&existing).is_ok());
+}
