@@ -587,6 +587,8 @@ fn chats_share_a_prepared_view_and_the_raw_transcript_only_on_request() {
             state.dirty = true;
         }
         chats.publish(&host);
+        // Without the setting, only an installed package gets a list.
+        assert_eq!(published(&seen).get("list_only_mods"), None);
         let chat = &published(&seen)["chats"][0];
         let rows = chat["view"]["rows"].as_array().unwrap();
         assert_eq!(rows[0]["type"], "user");

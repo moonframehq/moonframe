@@ -1,0 +1,141 @@
+//! What a plugin asks to do with the app's chats, beyond its own views:
+//! `permissions` in the `[plugin]` of its `moonframe.toml`.
+//!
+//! ```toml
+//! [plugin]
+//! permissions = ["chats.read", "chats.suggest"]
+//! ```
+//!
+//! The user is asked about each as about a provider's capabilities, and the
+//! answer kept beside theirs (`capabilities.toml`), under the package's own
+//! name and folder: see [`super::consent`]. The app then gives the package's
+//! mods what was allowed and nothing more ([`Grants`]). One it does not
+//! declare, or that was never answered, is off.
+
+use {
+    super::{Contents, List, manifest, plugins},
+    moonframe_core::{Grants, Roots},
+    moonframe_providers::{Choices, place},
+    std::path::{Path, PathBuf},
+};
+
+/// A permission: its name in `moonframe.toml`, what the user is told it
+/// allows, and the grant it is.
+struct Permission {
+    name: &'static str,
+    what: &'static str,
+    grant: fn(&mut Grants),
+}
+
+/// In the order the user reads them. Changing what one says asks everyone
+/// about it again.
+const PERMISSIONS: &[Permission] = &[
+    Permission {
+        name: "chats.read",
+        what: "Read your chats: what you and your agents write, and what their tools do. \
+               It could send them to a website.",
+        grant: |grants| grants.read_chats = true,
+    },
+    Permission {
+        name: "chats.suggest",
+        what: "Put messages in the chat's box for you to send. It cannot send them.",
+        grant: |grants| grants.suggest = true,
+    },
+];
+
+/// What the plugin in `folder` declares, with what each allows; none for an
+/// app or a package without a `moonframe.toml`. A name this app does not
+/// know is an error: it could not ask about it.
+pub(super) fn declared(folder: &Path) -> Result<Vec<(String, String)>, String> {
+    let names = manifest::permissions(folder)?;
+    if let Some(unknown) = (names.iter()).find(|name| known(name).is_none()) {
+        let known: Vec<&str> = PERMISSIONS.iter().map(|one| one.name).collect();
+        return Err(format!(
+            "{}: `{}` is not a permission this version knows; it knows {}",
+            folder.join(super::MANIFEST).display(),
+            super::printable(unknown),
+            known.join(", ")
+        ));
+    }
+    // In one order, each once, however they are written.
+    Ok(PERMISSIONS
+        .iter()
+        .filter(|one| names.iter().any(|name| name == one.name))
+        .map(|one| (one.name.to_owned(), one.what.to_owned()))
+        .collect())
+}
+
+fn known(name: &str) -> Option<&'static Permission> {
+    PERMISSIONS.iter().find(|one| one.name == name)
+}
+
+/// What a package at `at` goes by in the answers: its folder's name, as the
+/// app names it.
+pub(super) fn name(at: &Path) -> String {
+    at.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+impl Contents {
+    /// What the user is asked about, by who asks (a provider, or the package
+    /// itself) and the folder it is in, with what each lets it do.
+    pub(super) fn asking_parts(
+        &self,
+    ) -> impl Iterator<Item = (String, PathBuf, &[(String, String)])> {
+        let own = (!self.permissions.is_empty())
+            .then(|| (name(&self.at), self.at.clone(), &self.permissions[..]));
+        own.into_iter()
+            .chain(self.asks.iter().map(|(provider, asks)| {
+                let folder = self.at.join("providers").join(provider);
+                (provider.clone(), folder, &asks[..])
+            }))
+    }
+}
+
+/// `roots` with what each package installed in `own` may do with the chats:
+/// what it declares and the user allowed. One that `app`, the folder of the
+/// app that runs, requires is part of it, unless it declares what it needs;
+/// one that some other app there requires is not.
+pub(crate) fn granted(mut roots: Roots, own: &Path, app: Option<&Path>) -> Roots {
+    let Ok(list) = List::read(own) else {
+        return roots;
+    };
+    let choices = Choices::read(own).unwrap_or_else(|problem| {
+        tracing::warn!("no plugin may read chats: {problem}");
+        Choices::default()
+    });
+    let needed = app
+        .map(|app| plugins::required(&list, app))
+        .unwrap_or_default();
+    for (id, entry) in list.package.iter().filter(|(_, entry)| entry.enabled) {
+        let folder = entry.folder(own, id);
+        let asked = match declared(&folder) {
+            Ok(asked) => asked,
+            Err(problem) => {
+                tracing::warn!("{id} gets no permission: {problem}");
+                continue;
+            },
+        };
+        if asked.is_empty() {
+            if needed.contains(id) {
+                roots = roots.trusting(&folder);
+            }
+            continue;
+        }
+        let refused = choices.refused(&name(&folder), &place(own, &folder), &asked);
+        let mut grants = Grants::default();
+        for (asks, _) in &asked {
+            let allowed = (refused.as_ref()).is_some_and(|refused| !refused.contains(asks));
+            if let Some(permission) = known(asks).filter(|_| allowed) {
+                (permission.grant)(&mut grants);
+            }
+        }
+        roots = roots.granting(&folder, grants);
+    }
+    roots
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests;

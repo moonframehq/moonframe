@@ -101,7 +101,7 @@ impl Workspace {
             .and_then(|home| self.mod_windows.get(home))
             .copied();
         if slot
-            .check_inputs(self.style_generation, &self.versions, window, false)
+            .check_inputs(self.style_generation, self.seen_by(owner).1, window, false)
             .is_some()
         {
             return Err(CaptureError::Stale);
