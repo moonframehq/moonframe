@@ -63,8 +63,15 @@ impl Chats {
         if !cwd.is_absolute() || !cwd.is_dir() {
             return Err(format!("{} is not a folder", cwd.display()));
         }
-        self.serial += 1;
-        let id = format!("{}-{}", now_ms(), self.serial);
+        // The count starts again at each launch, so a saved chat may have the
+        // id already where the clock stood still or was set back.
+        let id = loop {
+            self.serial += 1;
+            let id = format!("{}-{}", now_ms(), self.serial);
+            if lock(&self.state).chat(&id).is_none() {
+                break id;
+            }
+        };
         Ok(Chat {
             session: ask.load.clone(),
             settings: ask.settings.clone(),

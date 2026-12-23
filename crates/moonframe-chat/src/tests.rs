@@ -154,6 +154,32 @@ fn a_favorite_is_kept_however_old_and_across_launches() {
     assert_eq!(kept(&seen), (2, false));
 }
 
+/// The count in an id starts again at each launch, and the clock may stand
+/// still between two, or be set back.
+#[test]
+fn a_new_chat_never_takes_the_id_of_a_saved_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let now = now_ms();
+    let saved: Vec<Value> = (now..now + 5_000)
+        .map(|ms| {
+            json!({ "id": format!("{ms}-1"), "owner": "chat", "agent": "claude",
+                "cwd": "/", "favorite": true })
+        })
+        .collect();
+    std::fs::write(
+        dir.path().join("chats.json"),
+        json!({ "chats": saved }).to_string(),
+    )
+    .unwrap();
+    let (mut chats, host, seen) = chats(
+        dir.path(),
+        r#"{ "starters": ["chat"], "store": "STORE", "program": "/nowhere/herdr-acp" }"#,
+    );
+    chats.receive(&host, "chat", message(r#"{ "start": "claude" }"#));
+    let id = replies(&seen)[0]["chat"].clone();
+    assert!(saved.iter().all(|chat| chat["id"] != id), "{id} is taken");
+}
+
 /// A chat ended while the app was closed resumes as its own mod shows it.
 #[test]
 fn a_chat_asleep_wakes_as_its_mod_shows_it() {
