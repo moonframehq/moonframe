@@ -2737,7 +2737,7 @@ A whole mod using it, with state: `app/components/demos/diagram.luau`.
 | Prop | Meaning |
 | --- | --- |
 | `id` | the instance's id; what the user does is kept under it |
-| `pages` | the tabs, a list of { id, title?, shapes?, links?, layers?, remove?, mermaid?, dot? }. `shapes` { id, kind (box pill diamond ellipse text sticky), x, y, w, h, label?, fill? (#rrggbb), layer? } and `links` { id, from, to, label?, dashed? } can be edited; `mermaid` or `dot` text is laid out and only shown. `layers` are { id, title?, hidden? }, bottom first; `remove` names shapes or links the user drew to take away. Ids are letters, digits, - and _: keep them, as the user's changes go by them. Some 1,000 shapes over all pages |
+| `pages` | the tabs, a list of { id, title?, shapes?, links?, layers?, remove?, mermaid?, dot? }. `shapes` { id, kind (box pill diamond ellipse text sticky), x, y, w, h, label?, fill? (#rrggbb), layer? } and `links` { id, from, to, label?, dashed? } can be edited; `mermaid` or `dot` text is laid out and only shown. `layers` are { id, title?, hidden? }, bottom first; `remove` names shapes or links the user drew to take away. Ids are letters, digits, - and _: keep them, as the user's changes go by them. Some 800 shapes over all pages |
 
 **Styles:** `.diagram-board` `.diagram-board-layer` `.diagram-board-layer:hover` `.diagram-board-layer:selected` `.diagram-board-layers` `.diagram-board-tabs` `.diagram-board-tools`
 

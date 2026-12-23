@@ -2,48 +2,84 @@
 //! shapes are no elements of the view. An agent reads here what the user
 //! moved, renamed or drew, and what they have selected.
 
-use crate::{Data, node::View};
+use {
+    crate::{Data, node::View},
+    std::collections::HashSet,
+};
 
 /// Most bytes an outline takes: some 200 shapes with their links.
 const MOST: usize = 16 * 1024;
+/// Bytes kept for the line that counts what was left out.
+const LEFT_OUT: usize = 32;
 
 /// One line for the diagram, then one per shape and link, bottom shape
-/// first; nil for another view, or one without a document of shapes.
+/// first. When they are too many, the selected ones go before the others and
+/// the last line counts those left out. Nil for another view, or one without a document of shapes.
 pub(super) fn outline(view: &View) -> Option<String> {
     if view.name != "diagram" {
         return None;
     }
-    let Some(Data::List(shapes)) = view.props.get("shapes") else {
-        return None;
+    let shapes = match view.props.get("shapes")? {
+        Data::List(shapes) => shapes.as_slice(),
+        // An empty table reads as a map: a page with nothing on it yet.
+        Data::Map(none) if none.is_empty() => &[],
+        _ => return None,
     };
     let links = match view.props.get("links") {
         Some(Data::List(links)) => links.as_slice(),
         _ => &[],
     };
-    let selected: Vec<&str> = match view.props.get("selected") {
+    let selected: HashSet<&str> = match view.props.get("selected") {
         Some(Data::List(ids)) => ids.iter().filter_map(Data::as_str).collect(),
-        _ => Vec::new(),
+        _ => HashSet::new(),
     };
-    let mut lines = vec![format!(
+    let mut out = format!(
         "{}: {} shapes, {} links",
         view.id,
         shapes.len(),
         links.len()
-    )];
-    let mut length = lines[0].len();
-    let all = shapes
+    );
+    let lines: Vec<(bool, String)> = shapes
         .iter()
-        .map(|item| shape(item, &selected))
-        .chain(links.iter().map(|item| link(item, &selected)));
-    for line in all {
-        length += line.len() + 1;
-        if length > MOST {
-            lines.push("…".to_owned());
-            break;
+        .map(|item| (item, shape(item)))
+        .chain(links.iter().map(|item| (item, link(item))))
+        .map(|(item, line)| {
+            let picked = words(item, "id").is_some_and(|id| selected.contains(id));
+            (
+                picked,
+                if picked {
+                    line + " selected"
+                } else {
+                    line
+                },
+            )
+        })
+        .collect();
+    let mut room = MOST.saturating_sub(out.len() + LEFT_OUT);
+    let mut kept = vec![false; lines.len()];
+    for pass in [true, false] {
+        for (kept, (picked, line)) in kept.iter_mut().zip(&lines) {
+            if *picked != pass {
+                continue;
+            }
+            let Some(left) = room.checked_sub(line.len() + 1) else {
+                // In order up to here, rather than whichever still fit.
+                room = 0;
+                break;
+            };
+            room = left;
+            *kept = true;
         }
-        lines.push(line);
     }
-    Some(lines.join("\n"))
+    for (_, (_, line)) in kept.iter().zip(&lines).filter(|(kept, _)| **kept) {
+        out.push('\n');
+        out.push_str(line);
+    }
+    let left = kept.iter().filter(|kept| !**kept).count();
+    if left > 0 {
+        out.push_str(&format!("\n… {left} more"));
+    }
+    Some(out)
 }
 
 fn words<'d>(item: &'d Data, key: &str) -> Option<&'d str> {
@@ -53,7 +89,7 @@ fn words<'d>(item: &'d Data, key: &str) -> Option<&'d str> {
 }
 
 /// `cart box "Cart" at 40,70 size 140x64 fill #e2e8f0 layer core selected`
-fn shape(item: &Data, selected: &[&str]) -> String {
+fn shape(item: &Data) -> String {
     let id = words(item, "id").unwrap_or("?");
     let number = |key| item.get(key).and_then(Data::as_f64).unwrap_or_default();
     let mut line = format!("{id} {}", words(item, "kind").unwrap_or("box"));
@@ -72,11 +108,11 @@ fn shape(item: &Data, selected: &[&str]) -> String {
             line.push_str(&format!(" {key} {value}"));
         }
     }
-    mark(line, id, selected)
+    line
 }
 
 /// `l1 cart -> auth "yes"`
-fn link(item: &Data, selected: &[&str]) -> String {
+fn link(item: &Data) -> String {
     let id = words(item, "id").unwrap_or("?");
     let mut line = format!(
         "{id} {} -> {}",
@@ -85,13 +121,6 @@ fn link(item: &Data, selected: &[&str]) -> String {
     );
     if let Some(label) = words(item, "label") {
         line.push_str(&format!(" {label:?}"));
-    }
-    mark(line, id, selected)
-}
-
-fn mark(mut line: String, id: &str, selected: &[&str]) -> String {
-    if selected.contains(&id) {
-        line.push_str(" selected");
     }
     line
 }

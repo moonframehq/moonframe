@@ -5,7 +5,7 @@
 -- Two hold the pen. The pages are the parent's, plain data it may rewrite at
 -- any time. What the user does is kept here, beside that data and never in a
 -- copy of it: a field they changed remembers the value it replaced, and
--- stands until the parent changes that same field. So an agent can add a box
+-- stands until the parent changes that same field, then is let go. So an agent can add a box
 -- without putting back the ones the user moved, and can still move one of
 -- those when asked to.
 --
@@ -34,9 +34,12 @@ type Change = { value: any, base: any }
 -- deleted it, or changed fields of the parent's.
 type Record = { made: Item?, link: boolean?, n: number?, gone: boolean?, set: { [string]: Change }? }
 type Records = { [string]: Record }
+type Given = { [string]: Item }
+-- A tab of the user's to put back as the `at`th, or to close again.
+type Tab = { page: Page, at: number, open: boolean }
 -- What a gesture replaced on `page`: records (false: there was none), and the
--- user's list of pages when it closed one.
-type Step = { page: string, was: { [string]: any }, pages: { Page }? }
+-- tab when it closed one.
+type Step = { page: string, was: { [string]: any }, tab: Tab? }
 type State = {
 	page: string?,
 	-- The parent's pages the user has had on screen or passed over: one that
@@ -50,7 +53,7 @@ type State = {
 	layers: { [string]: { Layer } },
 	-- By `page` or `page/layer`: names the user gave, layers they hid or showed.
 	names: { [string]: Change },
-	hidden: { [string]: boolean },
+	hidden: { [string]: Change },
 	-- The layer new shapes go to, by page.
 	active: { [string]: string },
 	undo: { Step },
@@ -66,9 +69,10 @@ type State = {
 	luau: boolean?,
 }
 
--- State is saved while it holds under 10,000 values: undo keeps this many
--- steps, and this many records over all of them.
-local STEPS, RECORDS = 50, 400
+-- State is saved only while it holds under 10,000 values, so undo and redo
+-- give way before all of it comes to SAVED. Each keeps STEPS steps at most,
+-- and stops at the one that takes it past HISTORY values.
+local SAVED, STEPS, HISTORY = 9500, 50, 3000
 
 local TOOLS = {
 	{ id = "select", icon = "mouse-pointer-2", tooltip = "Select" },
@@ -83,11 +87,32 @@ local TOOLS = {
 local LABELS: { [string]: string } = { box = "Box", pill = "Step", diamond = "Decision?", ellipse = "Ellipse", text = "Text", sticky = "Note" }
 local FILLS: { [string]: string } = { sticky = "#fde68a", diamond = "#ddd6fe", pill = "#ddd6fe", ellipse = "#bbf7d0", box = "#e2e8f0" }
 
+local function ids_of<T>(list: { T }?): { [string]: boolean }
+	local out: { [string]: boolean } = {}
+	for _, each: any in list or {} do
+		out[each.id] = true
+	end
+	return out
+end
+
 -- Pages ----------------------------------------------------------------
+
+-- The user's own pages. As with shapes, the parent takes one over by listing
+-- its id.
+local function own_pages(props: Props, state: State): { Page }
+	local theirs = ids_of(props.pages)
+	local out: { Page } = {}
+	for _, page in state.pages do
+		if not theirs[page.id] then
+			table.insert(out, page)
+		end
+	end
+	return out
+end
 
 local function pages_of(props: Props, state: State): { Page }
 	local out: { Page } = table.clone(props.pages or {})
-	for _, page in state.pages do
+	for _, page in own_pages(props, state) do
 		table.insert(out, page)
 	end
 	if #out == 0 then
@@ -136,15 +161,27 @@ local function layers_of(page: Page, state: State): { Layer }
 	if #out == 0 then
 		table.insert(out, { id = "base", title = "Layer 1" })
 	end
+	local theirs = ids_of(out)
 	for _, layer in state.layers[page.id] or {} do
-		table.insert(out, layer)
+		if not theirs[layer.id] then
+			table.insert(out, layer)
+		end
 	end
 	return out
 end
 
 local function is_hidden(page: Page, state: State, layer: Layer): boolean
+	local base = layer.hidden == true
 	local said = state.hidden[`{page.id}/{layer.id}`]
-	return if said ~= nil then said else layer.hidden == true
+	return if said and said.base == base then said.value else base
+end
+
+local function set_hidden(page: Page, state: State, id: string, hidden: boolean)
+	for _, layer in layers_of(page, state) do
+		if layer.id == id then
+			state.hidden[`{page.id}/{id}`] = { value = hidden, base = layer.hidden == true }
+		end
+	end
 end
 
 -- Where a new shape goes: the layer picked while it shows, else the top one
@@ -173,19 +210,16 @@ local function link_id(link: Item): string
 	return link.id or `{link.from}-{link.to}`
 end
 
--- The parent's shape or link `id` on this page.
-local function given(page: Page, id: string): Item?
-	for _, shape in page.shapes or {} do
-		if shape.id == id then
-			return shape
-		end
-	end
+-- The parent's shapes and links on this page, by id.
+local function given(page: Page): Given
+	local out: Given = {}
 	for _, link in page.links or {} do
-		if link_id(link) == id then
-			return link
-		end
+		out[link_id(link)] = link
 	end
-	return nil
+	for _, shape in page.shapes or {} do
+		out[shape.id] = shape
+	end
+	return out
 end
 
 -- The parent's `item` as the user left it.
@@ -276,24 +310,105 @@ local function shown(page: Page, state: State): ({ Item }, { Item })
 	return out, between
 end
 
+-- Letting go -----------------------------------------------------------
+
+-- `record` without the changes to fields the parent has changed since, or to
+-- an item it no longer lists; nil when that is all of it.
+local function still(record: Record, item: Item?): Record?
+	if record.made then
+		return record
+	elseif not item then
+		return nil
+	elseif not record.set then
+		return record
+	end
+	local set: { [string]: Change } = {}
+	local all = true
+	for field, change in record.set do
+		if item[field] == change.base then
+			set[field] = change
+		else
+			all = false
+		end
+	end
+	if all then
+		return record
+	end
+	return if next(set) == nil then nil else { set = set }
+end
+
+-- Lets go of what the parent has changed since the user did. Skipping it as
+-- it is drawn is not enough: it would come back with the value it replaced.
+-- So this runs each time the board is drawn, which new pages always bring.
+local function settle(props: Props, state: State)
+	for _, page in pages_of(props, state) do
+		local name = state.names[page.id]
+		if name and name.base ~= (page.title or page.id) then
+			state.names[page.id] = nil
+		end
+		for _, layer in layers_of(page, state) do
+			local key = `{page.id}/{layer.id}`
+			local said, called = state.hidden[key], state.names[key]
+			if said and said.base ~= (layer.hidden == true) then
+				state.hidden[key] = nil
+			end
+			if called and called.base ~= (layer.title or layer.id) then
+				state.names[key] = nil
+			end
+		end
+		local records = state.records[page.id]
+		if records and next(records) ~= nil then
+			local items = given(page)
+			local kept: Records = {}
+			for id, record in records do
+				kept[id] = still(record, items[id])
+			end
+			state.records[page.id] = kept
+		end
+	end
+end
+
+-- How many values `value` is saved as.
+local function size(value: any): number
+	local count = 1
+	if type(value) == "table" then
+		for _, each in value do
+			count += size(each)
+		end
+	end
+	return count
+end
+
+-- Drops the oldest of `steps` that don't fit in `room`; returns what is left.
+local function trim(steps: { Step }, room: number): number
+	local spent, first = 0, #steps + 1
+	for index = #steps, 1, -1 do
+		local cost = size(steps[index])
+		if spent + cost > room or spent > HISTORY or #steps - index >= STEPS then
+			break
+		end
+		spent += cost
+		first = index
+	end
+	for _ = 2, first do
+		table.remove(steps, 1)
+	end
+	return room - spent
+end
+
+-- Keeps the state small enough to be saved: what the user made counts before
+-- the way back from it.
+local function fit_saved(state: State)
+	local rest: any = table.clone(state)
+	rest.undo, rest.redo = nil, nil
+	trim(state.redo, trim(state.undo, SAVED - size(rest)))
+end
+
 -- Changes, and undoing them --------------------------------------------
 
 local function remember(state: State, step: Step)
 	table.insert(state.undo, step)
 	state.redo = {}
-	local records = 0
-	for index = #state.undo, 1, -1 do
-		for _ in state.undo[index].was do
-			records += 1
-		end
-		-- The newest always stays, however much it changed.
-		if index < #state.undo and (records > RECORDS or #state.undo - index >= STEPS) then
-			for _ = 1, index do
-				table.remove(state.undo, 1)
-			end
-			break
-		end
-	end
 end
 
 -- Puts back what `step` holds; returns the step that undoes that.
@@ -305,9 +420,19 @@ local function swap(state: State, step: Step): Step
 		back.was[id] = records[id] or false
 		records[id] = record or nil
 	end
-	if step.pages then
-		back.pages = state.pages
-		state.pages = step.pages
+	local tab = step.tab
+	if tab then
+		back.tab = { page = tab.page, at = tab.at, open = not tab.open }
+		local pages: { Page } = {}
+		for _, page in state.pages do
+			if page.id ~= tab.page.id then
+				table.insert(pages, page)
+			end
+		end
+		if tab.open then
+			table.insert(pages, math.min(tab.at, #pages + 1), tab.page)
+		end
+		state.pages = pages
 	end
 	state.page = step.page
 	state.selected = {}
@@ -331,10 +456,11 @@ local function write(state: State, page: Page, changed: { [string]: any })
 end
 
 -- The record of `id` once `fields` are the user's; nil when nothing changes.
-local function with(page: Page, state: State, id: string, fields: Item): Record?
+-- `items` are the parent's.
+local function with(page: Page, state: State, items: Given, id: string, fields: Item): Record?
 	local records: Records = state.records[page.id] or {}
 	local record: Record? = records[id]
-	local item = given(page, id)
+	local item = items[id]
 	if item then
 		local now = merged(item, record)
 		local set = table.clone((record and record.set) or {})
@@ -356,45 +482,54 @@ local function with(page: Page, state: State, id: string, fields: Item): Record?
 	return nil
 end
 
-local function fresh(state: State, prefix: string): string
-	state.last += 1
+-- An id the user's next thing can have: none of `taken`, nor one given before.
+local function fresh(state: State, prefix: string, taken: { [string]: any }): string
+	repeat
+		state.last += 1
+	until taken[`{prefix}{state.last}`] == nil
 	return `{prefix}{state.last}`
 end
 
-local function drew(state: State, item: Item, link: boolean?): Record
-	item.id = fresh(state, "u")
+local function drew(state: State, item: Item, taken: { [string]: any }, link: boolean?): Record
+	item.id = fresh(state, "u", taken)
 	return { made = item, link = link, n = state.last }
 end
 
 -- An edit as either canvas tells it.
 local function edit(state: State, page: Page, msg: any)
 	local changed: { [string]: any } = {}
+	local items = given(page)
+	-- One named in `remove` would not show.
+	local taken: { [string]: any } = table.clone(items)
+	for _, id in page.remove or {} do
+		taken[id] = true
+	end
 	if msg.moved then
 		for _, to in msg.moved do
-			changed[to.id] = with(page, state, to.id, { x = to.x, y = to.y })
+			changed[to.id] = with(page, state, items, to.id, { x = to.x, y = to.y })
 		end
 	elseif msg.resized then
 		local to = msg.resized
-		changed[to.id] = with(page, state, to.id, { x = to.x, y = to.y, w = to.w, h = to.h })
+		changed[to.id] = with(page, state, items, to.id, { x = to.x, y = to.y, w = to.w, h = to.h })
 	elseif msg.edited then
-		changed[msg.edited.id] = with(page, state, msg.edited.id, { label = msg.edited.label })
+		changed[msg.edited.id] = with(page, state, items, msg.edited.id, { label = msg.edited.label })
 	elseif msg.move_to then
 		local shapes = document(page, state)
 		for _, shape in shapes do
 			if table.find(state.selected, shape.id) then
-				changed[shape.id] = with(page, state, shape.id, { layer = msg.move_to })
+				changed[shape.id] = with(page, state, items, shape.id, { layer = msg.move_to })
 			end
 		end
-		state.hidden[`{page.id}/{msg.move_to}`] = false
+		set_hidden(page, state, msg.move_to, false)
 	elseif msg.created then
 		local shape = table.clone(msg.created)
 		local layer = active_layer(page, state)
 		-- What is drawn must show.
-		state.hidden[`{page.id}/{layer.id}`] = false
+		set_hidden(page, state, layer.id, false)
 		shape.layer = layer.id
 		shape.label = LABELS[shape.kind] or ""
 		shape.fill = FILLS[shape.kind]
-		local record = drew(state, shape)
+		local record = drew(state, shape, taken)
 		changed[shape.id] = record
 		state.selected = { shape.id }
 		state.tool = "select"
@@ -406,18 +541,18 @@ local function edit(state: State, page: Page, msg: any)
 			end
 		end
 		local link: Item = { from = msg.connected.from, to = msg.connected.to }
-		local record = drew(state, link, true)
+		local record = drew(state, link, taken, true)
 		changed[link.id] = record
 		state.tool = "select"
 	elseif msg.deleted then
 		for _, id in msg.deleted do
 			-- The user's own just goes; the parent's has to be known as gone.
-			changed[id] = if given(page, id) then { gone = true } else false
+			changed[id] = if items[id] then { gone = true } else false
 		end
 		-- Their own links to what went go too, or they would come back with it.
 		local _, links = document(page, state)
 		for _, link in links do
-			if not given(page, link.id) and (table.find(msg.deleted, link.from) or table.find(msg.deleted, link.to)) then
+			if not items[link.id] and (table.find(msg.deleted, link.from) or table.find(msg.deleted, link.to)) then
 				changed[link.id] = false
 			end
 		end
@@ -431,7 +566,7 @@ local function edit(state: State, page: Page, msg: any)
 				local twin = table.clone(shape)
 				twin.x += 24
 				twin.y += 24
-				local record = drew(state, twin)
+				local record = drew(state, twin, taken)
 				changed[twin.id] = record
 				twins[shape.id] = twin.id
 				table.insert(picked, twin.id)
@@ -441,7 +576,7 @@ local function edit(state: State, page: Page, msg: any)
 			if twins[link.from] and twins[link.to] then
 				local twin = table.clone(link)
 				twin.from, twin.to = twins[link.from], twins[link.to]
-				local record = drew(state, twin, true)
+				local record = drew(state, twin, taken, true)
 				changed[twin.id] = record
 			end
 		end
@@ -514,7 +649,7 @@ local function tab_strip(props: Props, page: Page, state: State): any
 	for _, each in props.pages or {} do
 		table.insert(strip, { id = each.id, label = page_title(state, each), closable = false })
 	end
-	for _, each in state.pages do
+	for _, each in own_pages(props, state) do
 		table.insert(strip, { id = each.id, label = page_title(state, each) })
 	end
 	if #strip == 0 then
@@ -558,7 +693,7 @@ return component {
 	when = "Any diagram a user may edit while an agent or a mod also changes it, and several diagrams side by side as tabs. For a canvas whose document the mod keeps itself use `ui.diagram`, or `diagram` in a build without it.",
 	props = {
 		["id"] = "the instance's id; what the user does is kept under it",
-		["pages"] = "the tabs, a list of { id, title?, shapes?, links?, layers?, remove?, mermaid?, dot? }. `shapes` { id, kind (box pill diamond ellipse text sticky), x, y, w, h, label?, fill? (#rrggbb), layer? } and `links` { id, from, to, label?, dashed? } can be edited; `mermaid` or `dot` text is laid out and only shown. `layers` are { id, title?, hidden? }, bottom first; `remove` names shapes or links the user drew to take away. Ids are letters, digits, - and _: keep them, as the user's changes go by them. Some 1,000 shapes over all pages",
+		["pages"] = "the tabs, a list of { id, title?, shapes?, links?, layers?, remove?, mermaid?, dot? }. `shapes` { id, kind (box pill diamond ellipse text sticky), x, y, w, h, label?, fill? (#rrggbb), layer? } and `links` { id, from, to, label?, dashed? } can be edited; `mermaid` or `dot` text is laid out and only shown. `layers` are { id, title?, hidden? }, bottom first; `remove` names shapes or links the user drew to take away. Ids are letters, digits, - and _: keep them, as the user's changes go by them. Some 800 shapes over all pages",
 	},
 	styles = {
 		[".diagram-board"] = { background = "background" },
@@ -594,6 +729,11 @@ return component {
 				state[field] = {}
 			end
 		end
+		for key, said in state.hidden do
+			if type(said) ~= "table" then
+				state.hidden[key] = nil
+			end
+		end
 		if type(state.seen) ~= "table" then
 			-- The first time, the first page shows, not the newest.
 			state.seen = {}
@@ -605,10 +745,13 @@ return component {
 		state.tool = "select"
 		state.panel = false
 		state.naming = nil
+		settle(props, state)
+		fit_saved(state)
 		return state
 	end,
 
 	update = function(state: State, msg: any, props: Props)
+		settle(props, state)
 		local page = current(props, state)
 		if state.page ~= page.id then
 			state.page = page.id
@@ -640,13 +783,13 @@ return component {
 		elseif msg == "add-layer" then
 			local title = `Layer {#layers_of(page, state) + 1}`
 			local added = state.layers[page.id] or {}
-			local id = fresh(state, "layer")
+			local id = fresh(state, "layer", ids_of(layers_of(page, state)))
 			table.insert(added, { id = id, title = title })
 			state.layers[page.id] = added
 			state.active[page.id] = id
 		elseif msg == "add-page" then
 			local title = `Page {#pages_of(props, state) + 1}`
-			local id = fresh(state, "page")
+			local id = fresh(state, "page", ids_of(pages_of(props, state)))
 			table.insert(state.pages, { id = id, title = title })
 			state.page = id
 			state.selected = {}
@@ -658,15 +801,14 @@ return component {
 			state.panel = false
 			state.naming = nil
 		elseif msg.close_page then
-			local pages: { Page } = {}
-			for _, each in state.pages do
-				if each.id ~= msg.close_page then
-					table.insert(pages, each)
+			for at, each in state.pages do
+				if each.id == msg.close_page then
+					-- Its shapes stay in `records`, so undo brings back all of it.
+					remember(state, { page = each.id, was = {}, tab = { page = each, at = at, open = true } })
+					table.remove(state.pages, at)
+					break
 				end
 			end
-			-- Its shapes stay in `records`, so undo brings back all of it.
-			remember(state, { page = msg.close_page, was = {}, pages = state.pages })
-			state.pages = pages
 		elseif msg.name then
 			state.naming = msg.name
 		elseif msg.rename then
@@ -684,7 +826,7 @@ return component {
 		elseif msg.layer then
 			state.active[page.id] = msg.layer
 		elseif msg.hide then
-			state.hidden[`{page.id}/{msg.hide}`] = msg.hidden
+			set_hidden(page, state, msg.hide, msg.hidden)
 			-- Delete must not reach what no longer shows.
 			state.selected = {}
 		elseif msg.drop_layer then
@@ -701,13 +843,16 @@ return component {
 			state.tool = msg.tool
 		elseif msg.zoom then
 			state.luau = msg.canvas == "luau" or nil
+			return state
 		else
 			edit(state, page, msg)
 		end
+		fit_saved(state)
 		return state
 	end,
 
 	build = function(props: Props, state: State, app: any)
+		settle(props, state)
 		local page = current(props, state)
 		local editable = page.mermaid == nil and page.dot == nil
 		local native = app and app.capabilities and app.capabilities.diagram

@@ -208,3 +208,102 @@ fn a_build_without_the_native_canvas_draws_the_luau_one() {
     let slot = board.ws.slot(key).expect("the Luau canvas is drawn");
     assert!(slot.error().is_none(), "{:?}", slot.error());
 }
+
+#[test]
+fn an_edit_the_agent_wrote_over_never_comes_back() {
+    let mut board = Board::open(PLAN, true);
+    board.tell(r#"{ moved = { { id = "a", x = 70, y = 90 } } }"#);
+    board.tell(r#"{ hide = "extra", hidden = true }"#);
+    board.rewrite(
+        &PLAN
+            .replace(
+                r#"{ id = "a", kind = "box", x = 0"#,
+                r#"{ id = "a", kind = "box", x = 100"#,
+            )
+            .replace(r#"title = "Extra""#, r#"title = "Extra", hidden = true"#),
+    );
+    assert!(board.look().contains(r#""Cart" at 100,90"#));
+    // The very values the user's edits replaced.
+    board.rewrite(PLAN);
+    let look = board.look();
+    assert!(look.contains(r#""Cart" at 0,90"#), "{look}");
+    assert!(look.contains("2 shapes"), "{look}");
+}
+
+#[test]
+fn what_the_user_adds_never_takes_an_id_in_use() {
+    let pages = r#"{ id = "page3", title = "Mine", layers = { { id = "layer4", title = "One" } },
+        remove = { "u2" }, shapes = {
+        { id = "u1", kind = "box", x = 0, y = 0, w = 100, h = 40, label = "Cart" } } }"#;
+    let mut board = Board::open(pages, true);
+    board.tell(r#"{ created = { kind = "box", x = 5, y = 6, w = 70, h = 30 } }"#);
+    let look = board.look();
+    assert!(look.contains("2 shapes"), "{look}");
+    assert!(look.contains(r#"u3 box "Box" at 5,6"#), "{look}");
+    board.tell(r#""add-layer""#);
+    board.tell(r#"{ created = { kind = "box", x = 5, y = 6, w = 70, h = 30 } }"#);
+    assert!(board.look().contains("layer layer5"));
+
+    let mut board = Board::open(&pages.replace("page3", "page1"), true);
+    board.tell(r#""add-page""#);
+    assert!(board.look().starts_with("b-page2: 0 shapes"));
+}
+
+#[test]
+fn undoing_a_closed_tab_leaves_the_ones_added_since() {
+    let mut board = Board::open(PLAN, true);
+    board.tell(r#""add-page""#);
+    board.tell(r#"{ close_page = "page1" }"#);
+    board.tell(r#""add-page""#);
+    board.tell(r#""undo""#);
+    assert!(board.look().starts_with("b-page1:"));
+    board.tell(r#"{ page = "page2" }"#);
+    assert!(board.look().starts_with("b-page2:"));
+    board.tell(r#""redo""#);
+    board.tell(r#"{ page = "page1" }"#);
+    assert!(board.look().starts_with("b-plan:"));
+}
+
+/// `count` boxes, as the agent lists them, and a message that moves them all.
+fn many(count: usize) -> (String, impl Fn(usize) -> String) {
+    let shapes: String = (0..count)
+        .map(|n| format!(r#"{{ id = "s{n}", kind = "box", x = {n}, y = 0, w = 90, h = 40 }},"#))
+        .collect();
+    let page = format!(
+        r#"{{ id = "big", shapes = {{ {shapes} }}, links = {{ {{ id = "last", from = "s0", to = "s1" }} }} }}"#
+    );
+    (page, move |by| {
+        let moved: String = (0..count)
+            .map(|n| format!(r#"{{ id = "s{n}", x = {}, y = {by} }},"#, n + by))
+            .collect();
+        format!("{{ moved = {{ {moved} }} }}")
+    })
+}
+
+#[test]
+fn undo_gives_way_before_a_large_diagram_can_no_longer_be_saved() {
+    let (page, moved) = many(650);
+    let mut board = Board::open(&page, true);
+    for by in 1..=3 {
+        board.tell(&moved(by * 10));
+        let state = board.ws.slot(BOARD).unwrap().state().unwrap();
+        assert!(state.is_ok(), "{by}: {:?}", state.err());
+    }
+    // Small steps after it can be undone again.
+    board.tell(r#"{ moved = { { id = "s0", x = 7, y = 8 } } }"#);
+    assert!(board.look().contains("s0 box at 7,8"));
+    board.tell(r#""undo""#);
+    assert!(board.look().contains("s0 box at 30,30"));
+}
+
+#[test]
+fn an_agent_is_told_of_the_selection_however_large_the_diagram() {
+    let (page, _) = many(650);
+    let mut board = Board::open(&page, true);
+    assert!(!board.look().contains("s649 "));
+    board.tell(r#"{ selected = { "s649", "last" } }"#);
+    let look = board.look();
+    assert!(look.contains("s649 box at 649,0 size 90x40 selected"));
+    assert!(look.contains("last s0 -> s1 selected"));
+    assert!(look.len() <= 16 * 1024 && look.contains("\n… "), "{look}");
+}
