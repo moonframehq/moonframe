@@ -99,6 +99,8 @@ mod window_agent;
 mod window_closed;
 mod window_size;
 mod windows;
+mod wrapped_rows;
+mod wrapped_rows_bench;
 mod zoom;
 // keep-sorted end
 
