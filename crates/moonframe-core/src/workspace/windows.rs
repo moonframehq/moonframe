@@ -1,6 +1,9 @@
 //! Window state for the main window and mods opened in their own windows.
 
-use super::*;
+use {super::*, crate::APP};
+
+/// Mounted copies that may be in windows of their own at once.
+const MAX_WINDOW_PANES: usize = 12;
 
 impl Workspace {
     /// Shares the main window's state with the views as `app.window`, and
@@ -21,6 +24,37 @@ impl Workspace {
         }
     }
 
+    /// Keeps the copy `instance` of a mod for a window of its own, which
+    /// `from` asked for, from this update on: one a view stops drawing in it
+    /// goes on in the window as it was. Err says why there is none.
+    pub(super) fn keep_window_pane(
+        &mut self,
+        from: &str,
+        instance: &Instance,
+    ) -> Result<(), Error> {
+        let InstanceOf::Mod(name) = &instance.of else {
+            return Ok(());
+        };
+        if self.roots.mod_candidates(name).is_empty() {
+            return Err(Error::new(format!("`{APP}window`: no mod named `{name}`")));
+        }
+        let key = instance.key(from);
+        if self.window_panes.len() >= MAX_WINDOW_PANES && !self.window_panes.contains_key(&key) {
+            return Err(Error::new(format!(
+                "`{APP}window`: {MAX_WINDOW_PANES} such windows are open already"
+            )));
+        }
+        self.window_panes
+            .insert(key, (from.to_owned(), instance.clone()));
+        Ok(())
+    }
+
+    /// The copies of mods in windows of their own (`app:window` with `id`),
+    /// by the names of those windows.
+    pub fn window_panes(&self) -> impl Iterator<Item = &str> {
+        self.window_panes.keys().map(String::as_str)
+    }
+
     /// Load a deferred mod before the host reads its title and window
     /// settings, even when the open request carries no message.
     pub fn prepare_mod_window(&mut self, name: &str) -> Option<&Slot> {
@@ -36,7 +70,9 @@ impl Workspace {
     /// are told (its instances as they are drawn again there). Like its
     /// state, a mod's view is shared wherever it is mounted.
     pub fn set_mod_window(&mut self, name: &str, window: Option<WindowState>) {
-        if name == SHELL || self.mod_windows.get(name).copied() == window {
+        // Its window is gone, or never opened: only a view keeps the copy.
+        let let_go = window.is_none() && self.window_panes.remove(name).is_some();
+        if name == SHELL || (self.mod_windows.get(name).copied() == window && !let_go) {
             return;
         }
         let value = match window {

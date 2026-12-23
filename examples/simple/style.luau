@@ -17,6 +17,7 @@ return style {
 		-- The bar over the window: `border` once there is something beside the chat.
 		[".simple-bar"] = { padding = { 0, 10, 0, 14 } },
 		[".simple-bar:joined"] = { border = "bottom", border_color = "border" },
+		[".pane-bar"] = { padding = { 0, 6, 0, 14 }, border = "bottom", border_color = "border" },
 		[".simple-refused"] = { padding = { 6, 16 } },
 		-- What packages add: a sidebar, a panel, a status line.
 		[".simple-sidebar"] = { background = "secondary/50" },

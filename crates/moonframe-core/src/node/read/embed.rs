@@ -26,9 +26,6 @@ impl Build for Terminal {
 /// A terminal's `id`: one shell per mod and id, so it is short and plain.
 struct TerminalId(String);
 
-/// Longest a terminal or browser `id` can be.
-const MAX_TERMINAL_ID: usize = 64;
-
 impl Read for TerminalId {
     fn read(value: &Value, cx: &Cx) -> Result<Self, Error> {
         plain_id(value, cx).map(Self)
@@ -38,12 +35,7 @@ impl Read for TerminalId {
 /// An id the host keeps something by: 1 to 64 of `a-z A-Z 0-9 - _`.
 pub(super) fn plain_id(value: &Value, cx: &Cx) -> Result<String, Error> {
     let id = String::read(value, cx)?;
-    let plain = !id.is_empty()
-        && id.len() <= MAX_TERMINAL_ID
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    if plain {
+    if is_plain_id(&id) {
         Ok(id)
     } else {
         Err(cx.fail(format!(

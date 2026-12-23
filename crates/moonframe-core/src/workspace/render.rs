@@ -559,6 +559,8 @@ impl Workspace {
             }
         }
         mounted_mods.clear();
+        // What windows of their own show, whoever draws it or no longer does.
+        queue.extend(self.window_panes.values().cloned());
         let mut drawn = BTreeSet::new();
         while let Some((owner, instance)) = queue.pop() {
             let key = instance.key(&owner);

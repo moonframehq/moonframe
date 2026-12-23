@@ -123,6 +123,23 @@ show from the chat.
   yourself; then it gets a dot.
 - A closed one stays in the panel's menu, with the tabs that don't fit.
 
+### Panes and windows of their own
+
+A window can show more than one thing: a site's code, and the page it makes.
+
+- The agent lists what goes beside its window in `tab.props.panes`, each with
+  the narrowest it is of use (`min`), and draws each when its `view` is given
+  `props.pane`.
+- A pane goes beside the window while both fit. When they would be too narrow
+  it opens in a window of its own, next to the app's, and leaves the keyboard in
+  the chat.
+- The window button in the title bar moves any of a chat's views, its window,
+  a pane or a tab, to a window of its own and back, or hides a pane. Ask the
+  agent and it does the same (`open_in_window`, `put_beside`). What is typed,
+  loaded and running moves along.
+- Closing such a window puts its view back beside the chat, or hides a pane
+  there is no room for. Quitting leaves them open for the next launch.
+
 ### A sidebar
 
 Simple has none, and a package can add one without changing Simple. Try

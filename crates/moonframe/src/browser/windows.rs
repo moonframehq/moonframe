@@ -1,0 +1,75 @@
+//! A page and the window it is in. A page belongs to its mod, not to a
+//! window: drawn in another one than it was, as a mounted copy moved to a
+//! window of its own is (`app:window` with an `id`), it goes there as it
+//! is, without loading again.
+
+use {super::Page, gpui_kit::*, std::rc::Rc};
+
+impl Page {
+    /// Whether its view is in `window`, or in none yet.
+    pub(crate) fn is_in(&self, window: Option<WindowId>) -> bool {
+        match (self.window.get(), window) {
+            (Some(of), Some(window)) => of.window_id() == window,
+            _ => true,
+        }
+    }
+
+    pub(super) fn building(&self) -> bool {
+        self.state.borrow().building
+    }
+
+    /// Whether its view is, or is being built, in another window.
+    pub(super) fn elsewhere(&self, window: AnyWindowHandle) -> bool {
+        !self.is_in(Some(window.window_id())) && (self.building() || self.native.borrow().is_some())
+    }
+
+    /// Brings its view to `window`, which draws it now, once this frame is
+    /// done.
+    pub(super) fn come_to(self: &Rc<Self>, window: &mut Window, cx: &mut App) {
+        let handle = window.window_handle();
+        if self.building() {
+            // Once built (see `arrived`).
+            self.wanted.set(Some(handle));
+            return;
+        }
+        self.window.set(Some(handle));
+        let page = self.clone();
+        window.defer(cx, move |window, cx| {
+            page.carry(window, cx);
+            window.refresh();
+        });
+    }
+
+    fn carry(&self, window: &mut Window, cx: &mut App) {
+        // Out while it moves: AppKit may ask after the page meanwhile.
+        let Some(mut view) = self.native.take() else {
+            return;
+        };
+        match view.carry(window, cx) {
+            Ok(()) => *self.native.borrow_mut() = Some(view),
+            Err(error) => {
+                // Built again there, where it was.
+                tracing::warn!("browser {}: {error}", self.outbox.key);
+                let address = view.url();
+                let mut state = self.state.borrow_mut();
+                state.pending = address.or_else(|| state.asked.clone());
+            },
+        }
+    }
+
+    /// Its view was built in `window`, or could not be: the windows that
+    /// wait for it draw again.
+    // Only the native web views build one; Linux has none yet.
+    #[cfg_attr(
+        not(all(feature = "browser", any(target_os = "macos", windows))),
+        allow(dead_code)
+    )]
+    pub(super) fn arrived(&self, window: &mut Window, cx: &mut App) {
+        window.refresh();
+        if let Some(wanted) = self.wanted.take() {
+            cx.defer(move |cx| {
+                let _ = wanted.update(cx, |_, window, _| window.refresh());
+            });
+        }
+    }
+}

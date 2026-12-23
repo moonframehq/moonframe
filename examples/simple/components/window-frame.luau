@@ -1,7 +1,11 @@
 -- Shows one chat's window, the mod its agent wrote, and asks once for the
 -- room it needs: a chat opens small, and a map or an editor needs more.
 
-type Props = { id: string?, mod: string, width: number, height: number, small: boolean? }
+-- `panes` are the other views its file draws that show here too, beside it
+-- (components/window-places); `main` is false while its own is elsewhere.
+type Props = { id: string?, mod: string, width: number, height: number, small: boolean?, main: boolean?, panes: { { key: string, title: string, min: number } }? }
+
+local icon_button = use "icon-button"
 
 return component {
 	title = "Window Frame",
@@ -14,6 +18,8 @@ return component {
 		["width"] = "how wide the app's window grows, at least",
 		["height"] = "how high it grows, at least",
 		["small"] = "leave the app's window the size it is",
+		["main"] = "false while the window's own view shows elsewhere",
+		["panes"] = "its panes that show here: { key, title, min }",
 	},
 	example = { id = "example", mod = "chat", width = 1180, height = 760, small = true },
 
@@ -36,6 +42,34 @@ return component {
 
 	build = function(props: Props)
 		-- An instance, so its `init` runs as it is shown, not at launch.
-		return ui.column { grow = true, gap = "none", ui.mount { props.mod, id = "shown", props = { shown = true } } }
+		local main = props.main ~= false and ui.mount { props.mod, id = "shown", props = { shown = true } }
+		local parts: { any } = {}
+		if main then
+			table.insert(parts, ui.pane { min = 200, gap = "none", main })
+		end
+		for _, pane in props.panes or {} do
+			local id = string.sub(pane.key, 6)
+			table.insert(parts, ui.pane {
+				size = pane.min,
+				min = 200,
+				gap = "none",
+				ui.row {
+					class = "pane-bar",
+					height = 34,
+					shrink = false,
+					align = "center",
+					ui.text { pane.title, size = "small", tone = "muted", truncate = true },
+					ui.spacer(),
+					icon_button { icon = "app-window", size = "small", tooltip = "Open in a window of its own", to = "parent", msg = { place = pane.key, at = "window" } },
+					icon_button { icon = "x", size = "small", tooltip = "Hide", to = "parent", msg = { place = pane.key, at = "hidden" } },
+				},
+				ui.mount { props.mod, id = pane.key, props = { pane = id } },
+			})
+		end
+		if main and #parts == 1 then
+			return ui.column { grow = true, gap = "none", main }
+		end
+		-- By what it holds, so each arrangement keeps the widths it was given.
+		return ui.hsplit { id = `panes-{#parts}`, table.unpack(parts) }
 	end,
 }

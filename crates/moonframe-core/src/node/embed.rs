@@ -48,6 +48,18 @@ pub struct Terminal {
     pub shell: Option<Data>,
 }
 
+/// Longest a terminal or browser `id` can be.
+pub(crate) const MAX_TERMINAL_ID: usize = 64;
+
+/// Whether `id` may name a terminal, a page or a mounted copy.
+pub(crate) fn is_plain_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= MAX_TERMINAL_ID
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
 /// A web page the host shows in a native web view (WebKit on macOS,
 /// WebView2 on Windows), kept by the mod and `id` like a terminal. The mod
 /// gives the address; it never runs scripts in the page.

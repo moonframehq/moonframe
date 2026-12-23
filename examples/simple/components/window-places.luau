@@ -1,0 +1,389 @@
+-- Where each view of a chat's window shows: beside the chat, or in a window
+-- of its own. The agent's one file can draw several (its window itself, the
+-- panes and the tabs it lists in `tab.props`), and each is the same mounted
+-- copy wherever it shows, so moving one keeps what is typed, open and
+-- running in it.
+--
+-- A pane goes beside the window while there is room for both as it first
+-- shows, else in a window of its own; from then on it is where the user or
+-- the agent puts it. The shell lays out what is beside the chat, from what
+-- this tells it (`placed`); this opens and closes the windows. Those of a
+-- chat stay open while another one shows.
+
+local icon_button = use "icon-button"
+local segmented = use "segmented"
+local simple_once = use "simple-once"
+
+type At = "beside" | "window" | "hidden"
+
+-- `where` is what the agent asked for as it was placed; `fits` whether there
+-- was room beside the window then.
+type Placed = { at: At, title: string, where: string?, fits: boolean }
+
+type State = {
+	-- By chat, then by view: `main`, `pane-<id>`, `tab-<id>`.
+	chats: { [string]: { [string]: Placed } },
+	-- The mod that draws each chat's.
+	mods: { [string]: string },
+	open: boolean,
+	-- Counts the times views were placed, so each time is asked once.
+	asked: number,
+}
+
+type Props = {
+	id: string?,
+	chat: string?,
+	mod: string?,
+	title: string?,
+	place: any,
+	-- What packages and the panel take from the app's window, and how wide it
+	-- grows for a chat's window besides.
+	taken: number,
+	room: number,
+	hidden: boolean?,
+}
+
+type View = { key: string, title: string, where: string?, min: number, width: number, height: number, props: any }
+
+-- Panes and tabs an agent may list.
+local MOST = 8
+-- What the window's own view keeps beside panes, and what a pane needs,
+-- unless the agent says.
+local MAIN_MIN, PANE_MIN = 460, 480
+local SIZE = { width = 1000, height = 720 }
+
+local function number(value: any, default: number, least: number, most: number): number
+	return math.clamp(tonumber(value) or default, least, most)
+end
+
+-- The copy of the mod a view is, from its key, as components/window-frame and
+-- components/side-panel mount it.
+local function copy_of(key: string): string
+	local tab = string.match(key, "^tab%-(.+)$")
+	return if key == "main" then "shown" elseif tab then `chat-{tab}` else key
+end
+
+-- The views the chat's file draws, only those that are well formed.
+local function views_of(props: Props): { View }
+	local out: { View } = {}
+	local place = props.place or {}
+	if not props.mod or not props.chat then
+		return out
+	end
+	if place.window ~= false then
+		table.insert(out, { key = "main", title = props.title or "Window", min = 0, width = SIZE.width, height = SIZE.height, props = { shown = true } })
+	end
+	for _, kind in { "pane", "tab" } do
+		local listed = place[kind .. "s"]
+		local known: { [string]: boolean } = {}
+		local count = 0
+		for _, one in if type(listed) == "table" then listed else {} do
+			local id = type(one) == "table" and one.id
+			if type(id) == "string" and string.match(id, "^[%w%-]+$") and #id <= 32 and not known[id] and count < MOST then
+				known[id] = true
+				count += 1
+				local pane = kind == "pane"
+				local min = number(one.min, PANE_MIN, 200, 1600)
+				table.insert(out, {
+					key = `{kind}-{id}`,
+					title = if type(one.title) == "string" and one.title ~= "" then string.sub(one.title, 1, 80) else id,
+					where = if pane and (one.where == "window" or one.where == "beside") then one.where else nil,
+					min = if pane then min else 0,
+					width = number(one.width, if pane then math.max(min, SIZE.width) else 420, 240, 2400),
+					height = number(one.height, SIZE.height, 200, 1600),
+					props = if pane then { pane = id } else { tab = id },
+				})
+			end
+		end
+	end
+	return out
+end
+
+local function open(state: State, chat: string, view: View, focus: boolean): any
+	return {
+		to = "app:window",
+		msg = {
+			open = state.mods[chat],
+			id = copy_of(view.key),
+			props = view.props,
+			title = view.title,
+			size = { width = view.width, height = view.height },
+			focus = focus,
+			closed = { closed = view.key, chat = chat },
+		},
+	}
+end
+
+local function close(state: State, chat: string, key: string): any
+	return { to = "app:window", msg = { close = state.mods[chat], id = copy_of(key) } }
+end
+
+-- What the shell lays out, and tells the agent.
+local function placed(state: State): any
+	local chats: { [string]: { [string]: any } } = {}
+	for chat, views in state.chats do
+		chats[chat] = {}
+		for key, view in views do
+			chats[chat][key] = { at = view.at, title = view.title }
+		end
+	end
+	return { to = "parent", msg = { placed = chats } }
+end
+
+local function find(props: Props, key: string): View?
+	for _, view in views_of(props) do
+		if view.key == key then
+			return view
+		end
+	end
+	return nil
+end
+
+-- Puts a view of the chat shown somewhere, `focus` when the user asked.
+local function put(state: State, props: Props, key: string, at: At, focus: boolean): { any }
+	local chat = props.chat
+	local views = chat and state.chats[chat]
+	local now = views and views[key]
+	local view = find(props, key)
+	if not chat or not now or not view or (at == "hidden" and string.sub(key, 1, 5) ~= "pane-") then
+		return {}
+	end
+	local before = now.at
+	now.at = at
+	local sends = { placed(state) }
+	if at == "window" then
+		-- Again raises it.
+		table.insert(sends, open(state, chat, view, focus))
+	elseif before == "window" then
+		table.insert(sends, close(state, chat, key))
+	end
+	return sends
+end
+
+-- How wide what is beside the chat is, once the app's window has grown for it.
+local function beside(state: State, props: Props, app: any): number
+	local place = props.place or {}
+	local window = (app and app.window) or {}
+	local width = window.width or props.room + props.taken
+	if not place.small and not (props.chat and state.chats[props.chat]) then
+		local grown = props.room + props.taken
+		for _, display in (app and app.displays) or {} do
+			if display.id == window.display then
+				grown = math.min(grown, display.width)
+			end
+		end
+		width = math.max(width, grown)
+	end
+	local side = place.chat or "right"
+	local chat = if side == "bottom" or side == "float" then 0 else number(place.width, 360, 280, 640)
+	return width - props.taken - chat
+end
+
+-- What has to be placed: views not placed yet, those the agent now wants
+-- elsewhere, and those it no longer lists.
+local function unplaced(state: State, props: Props, app: any): { any }?
+	local chat = props.chat
+	if not chat or not props.mod then
+		return nil
+	end
+	local now = state.chats[chat] or {}
+	local views = views_of(props)
+	local place = props.place or {}
+	local room = beside(state, props, app)
+	if place.window ~= false and not (now.main and now.main.at == "window") then
+		room -= number(place.min, MAIN_MIN, 200, 1600)
+	end
+	local listed: { [string]: boolean } = {}
+	for _, view in views do
+		listed[view.key] = true
+		local there = now[view.key]
+		if there and there.at == "beside" and there.where == view.where then
+			room -= view.min
+		end
+	end
+	local changes: { any } = {}
+	for _, view in views do
+		local there = now[view.key]
+		if not there or there.where ~= view.where then
+			local fits = room >= view.min
+			local at = view.where or (if fits then "beside" else "window")
+			if at == "beside" then
+				room -= view.min
+			end
+			table.insert(changes, { key = view.key, at = at, fits = fits })
+		end
+	end
+	for key in now do
+		if not listed[key] then
+			table.insert(changes, { key = key, gone = true })
+		end
+	end
+	return if #changes > 0 then changes else nil
+end
+
+return component {
+	title = "Window Places",
+	category = "Simple",
+	icon = "app-window",
+	description = "Which of a chat's views show beside it and which in windows of their own, with the button to move them.",
+	when = "Simple's shell only.",
+	props = {
+		["chat"] = "the chat shown, once started",
+		["mod"] = "its window, once written",
+		["title"] = "what the window is called",
+		["place"] = "the window's `tab.props`: `panes`, `tabs`, where the chat goes",
+		["taken"] = "how much of the app's window packages and the panel take",
+		["room"] = "how wide the app's window grows for a chat's window, without those",
+		["hidden"] = "draw no button",
+	},
+	styles = {
+		[".window-places"] = { padding = 6, gap = 2 },
+		[".window-place"] = { padding = { 4, 4, 4, 8 }, gap = 10 },
+	},
+	example = {
+		id = "example",
+		chat = "a",
+		mod = "window-1",
+		title = "Code",
+		place = { panes = { { id = "page", title = "Website" } } },
+		taken = 0,
+		room = 1180,
+	},
+
+	init = function(previous: any, props: Props, restored: boolean): (State, { any }?)
+		local state: State = previous or {}
+		state.chats = state.chats or {}
+		state.mods = state.mods or {}
+		state.asked = state.asked or 0
+		state.open = false
+		local sends: { any } = {}
+		if restored then
+			-- The windows went with the app. Those of the chat it reopens on
+			-- come back; another chat's are placed again once it shows.
+			for chat, views in state.chats do
+				for key, view in views do
+					if view.at == "window" then
+						local found = chat == props.chat and find(props, key)
+						if found then
+							table.insert(sends, open(state, chat, found, false))
+						else
+							views[key] = nil
+						end
+					end
+				end
+			end
+		end
+		table.insert(sends, placed(state))
+		return state, sends
+	end,
+
+	update = function(state: State, msg: any, props: Props): (State?, { any }?)
+		if msg == "toggle" or msg == "dismiss" then
+			state.open = msg == "toggle" and not state.open
+			return state, nil
+		elseif type(msg) ~= "table" then
+			return nil, nil
+		elseif msg.changes and msg.chat == props.chat and props.chat and props.mod then
+			state.asked += 1
+			state.mods[props.chat] = props.mod
+			local views = state.chats[props.chat] or {}
+			state.chats[props.chat] = views
+			local sends: { any } = {}
+			for _, change in msg.changes do
+				local now = views[change.key]
+				local view = find(props, change.key)
+				if view then
+					views[change.key] = { at = change.at, title = view.title, where = view.where, fits = change.fits }
+					if change.at == "window" then
+						-- It comes by itself: the user goes on typing.
+						table.insert(sends, open(state, props.chat, view, false))
+					end
+				else
+					views[change.key] = nil
+				end
+				if now and now.at == "window" and not (view and change.at == "window") then
+					table.insert(sends, close(state, props.chat, change.key))
+				end
+			end
+			table.insert(sends, placed(state))
+			return state, sends
+		elseif msg.place then
+			return state, put(state, props, msg.place, msg.at, msg.quiet ~= true)
+		elseif msg.closed then
+			local views = state.chats[msg.chat]
+			local view = views and views[msg.closed]
+			if not view or view.at ~= "window" then
+				-- Put elsewhere, which closed it.
+				return state, nil
+			end
+			-- Back beside the chat, but for a pane there is no room for.
+			view.at = if string.sub(msg.closed, 1, 5) == "pane-" and not view.fits then "hidden" else "beside"
+			return state, { placed(state) }
+		elseif msg.forget then
+			local sends: { any } = {}
+			for key, view in state.chats[msg.forget] or {} do
+				if view.at == "window" then
+					table.insert(sends, close(state, msg.forget, key))
+				end
+			end
+			state.chats[msg.forget] = nil
+			state.mods[msg.forget] = nil
+			table.insert(sends, placed(state))
+			return state, sends
+		end
+		return nil, nil
+	end,
+
+	build = function(props: Props, state: State, app: any)
+		local changes = unplaced(state, props, app)
+		-- A view can't send: this does, once for each time.
+		local asks = changes and simple_once { id = `place-{state.asked}`, msg = { changes = changes, chat = props.chat } }
+		local now = (props.chat and state.chats[props.chat]) or {}
+		local rows: { any } = {}
+		local hidden = false
+		for _, view in views_of(props) do
+			local there = now[view.key]
+			if there then
+				hidden = hidden or there.at == "hidden"
+				local options = {
+					{ id = "beside", icon = if string.sub(view.key, 1, 4) == "tab-" then "panel-right" else "columns-2", tooltip = "Beside the chat", msg = { place = view.key, at = "beside" } },
+					{ id = "window", icon = "app-window", tooltip = "In a window of its own", msg = { place = view.key, at = "window" } },
+				}
+				if string.sub(view.key, 1, 5) == "pane-" then
+					table.insert(options, { id = "hidden", icon = "eye-off", tooltip = "Hidden", msg = { place = view.key, at = "hidden" } } :: any)
+				end
+				table.insert(rows, ui.row {
+					key = view.key,
+					class = "window-place",
+					align = "center",
+					ui.text { view.title, truncate = true },
+					ui.spacer(),
+					segmented { options = options, selected = there.at, small = true },
+				})
+			end
+		end
+		return ui.row {
+			shrink = false,
+			gap = "none",
+			asks,
+			#rows > 0 and not props.hidden and ui.popover {
+				open = state.open,
+				dismiss = "dismiss",
+				side = "bottom",
+				align = "end",
+				gap = 6,
+				width = 300,
+				keys = { escape = "dismiss" },
+				content = ui.column { class = "window-places", table.unpack(rows) },
+				icon_button {
+					icon = "app-window",
+					size = "small",
+					tooltip = if state.open then nil elseif hidden then "Show what is hidden, or move it to a window" else "Move to a window of its own",
+					-- Lit while something is out of sight.
+					active = state.open or hidden,
+					msg = "toggle",
+				},
+			},
+		}
+	end,
+}

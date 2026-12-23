@@ -65,7 +65,7 @@ pub use {
     status_item::{MAX_DROPPED, StatusEntry, StatusIcon, StatusItem, StatusLook},
     text::{Selected, TextOf, TextRequest},
     variants::TryVariant,
-    window::{ScratchWindow, WindowRequest},
+    window::{PaneWindow, ScratchWindow, WindowRequest},
     zoom::{MAX_ZOOM, MIN_ZOOM},
 };
 

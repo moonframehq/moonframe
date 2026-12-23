@@ -208,6 +208,16 @@ impl Workspace {
                             }
                             queue.push_back((from.clone(), name.clone(), send.clone()));
                         }
+                        // The copy stays mounted from here on, so moving it
+                        // to its window drops nothing.
+                        if let Request::Window(WindowRequest::Pane(pane)) = &request
+                            && let Err(error) = self.keep_window_pane(&from, &pane.instance)
+                        {
+                            if let Some(slot) = self.slot_mut(&from) {
+                                slot.update_error = Some(error);
+                            }
+                            continue;
+                        }
                         self.requests.push((from, request));
                     },
                     Err(error) => {

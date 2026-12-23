@@ -39,7 +39,10 @@ impl MainWindow {
         // A pop-out may keep this workspace alive after the main window closes.
         crate::input::accessibility::install_focus_forwarder();
         cx.on_release(|main, cx| {
-            main.app.update(cx, |app, _| app.cancel_source_files());
+            main.app.update(cx, |app, cx| {
+                app.cancel_source_files();
+                app.close_panes(cx);
+            });
         })
         .detach();
         Self {

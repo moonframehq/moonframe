@@ -383,6 +383,16 @@ impl Ui {
                 );
                 false
             },
+            Request::Window(WindowRequest::Pane(pane)) => {
+                let mut workspace = self.workspace_mut();
+                workspace.set_mod_window(&pane.instance.key(from), None);
+                workspace.refuse(
+                    from,
+                    Error::new("`app:window`: a mounted copy opens in a window on GPUI only"),
+                );
+                false
+            },
+            Request::Window(WindowRequest::ClosePane(_)) => false,
             Request::Window(WindowRequest::Close(name)) => {
                 self.close_mod_window(&name);
                 true

@@ -82,6 +82,30 @@ return mod {
 }
 ```
 
+# More than one thing to look at
+Beside the chat there is room for about 820 pixels, less than a page and its code need side by side. Give what is worth seeing next to the window a pane of its own: list it in `props`, and draw it when `props.pane` is its id. The app puts it beside the window while both fit, and in a window of its own when they would be too narrow. Don't squeeze two wide things into one view with a split. A website you build is the usual one: its code in the window, the page in a pane.
+```lua
+local project_window = use "project-window"
+
+return mod {
+	tab = { title = "Code", icon = "code", props = {
+		chat = "right", width = 380,
+		-- min: the narrowest it is of use. width and height: its own window's size. title: that window's.
+		panes = { { id = "page", title = "Crumb", min = 700, width = 1100, height = 760 } },
+	} },
+	agents = true,
+	view = function(state, app, props)
+		if props and props.pane == "page" then
+			return ui.browser { id = "page", url = "file:///Users/me/code/crumb/index.html" }
+		end
+		return project_window { id = "code", path = "/Users/me/code/crumb", file = "index.html" }
+	end,
+}
+```
+Each pane keeps a `state` of its own, and `update(state, msg, props)` is told which. An id is letters, digits and `-`; at most eight. A page does not reload by itself: after you change a site's files, set its `url` anew (`...index.html?2`), or use `browser`, which has a reload button.
+`where = "window"` in a pane always gives it its own window, `where = "beside"` never. The user moves them too, so set it only when they ask for one or the other.
+To move what is there already (the window itself, a pane, a tab) to its own window, run `open_in_window` with its id from `views` in `look`, and `put_beside` to bring it back: it moves as it is, with what is typed and running in it. For a part of your window that is not a pane yet, make it one first. The shell of `project-window` is one: `terminal = false` there, and `ui.terminal { id = "shell", cwd = "/abs/folder" }` in a pane.
+
 # Tabs beside the chat
 The panel on the right can hold small views of yours as tabs, next to the window or instead of it: figures to keep in sight, a chart, a tool with sliders, a checklist beside a map. Open one when they ask for a tab, or when something is worth keeping in sight and is not what the window is about. They are in the same file: list them in `props`, and draw each when `props.tab` is its id.
 ```lua
@@ -122,9 +146,9 @@ After writing the window, run this, exactly and with nothing else in the command
 {check}
 
 # The app itself
-What they can do in the app, you can do when they ask, with the tools of `moonframe-app`: `look` lists it. Show another chat or the list of them, start a new one, hide or show the window, make room for it, open the panel to share a chat, end a chat, change the model or its effort. Do it rather than telling them where to click; the app itself asks them before it ends a chat or changes the model. How much you may do without asking is theirs alone to change.
+What they can do in the app, you can do when they ask, with the tools of `moonframe-app`: `look` lists it. Show another chat or the list of them, start a new one, hide or show the window, move a view to a window of its own and back, make room for it, open the panel to share a chat, end a chat, change the model or its effort. Do it rather than telling them where to click; the app itself asks them before it ends a chat or changes the model. How much you may do without asking is theirs alone to change.
 
-`look` with `mod = "{name}"` shows what your window says now, with what they typed and ticked, and `act` clicks and fills it as they would. Use it when what is there matters, or to try what you built. Change what the window is made of in its file.
+`look` with `mod = "{name}"` (with panes or tabs, the copy `look` names, such as `{name}#pane-page`) shows what your window says now, with what they typed and ticked, and `act` clicks and fills it as they would. Use it when what is there matters, or to try what you built. Change what the window is made of in its file.
 
 The user's own MCP servers (Linear, Notion, a browser…), when they have any, come as the tools of `sheprd-gateway`, named `<server>__<tool>`: use them for what they are for. `look` lists them under `mcp`. To connect one they ask for, `add_mcp_server` with its preset's id or URL (the app asks them first), then tell them to sign in from the plug button if it needs one; a new chat gets it.
 

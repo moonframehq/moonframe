@@ -24,6 +24,7 @@ local side_panel = use "side-panel"
 local simple_chat = use "simple-chat"
 local simple_ideas = use "simple-ideas"
 local window_frame = use "window-frame"
+local window_places = use "window-places"
 
 -- `n` is its place in this window's list, `window` the number of the window
 -- its agent writes: the chat provider gives those out, for every window of
@@ -66,6 +67,9 @@ type State = {
 	-- What a new chat offers to start from, as the agent last suggested
 	-- (components/simple-ideas); kept for the next launch.
 	ideas: { any }?,
+	-- Where each chat's views show, by chat and view: components/window-places
+	-- says.
+	placed: { [string]: { [string]: { at: string, title: string } } },
 }
 
 -- What the app's window grows to as a chat's window first shows.
@@ -83,6 +87,9 @@ local STATUS = 28
 -- to a chat once there is more to show. Over the field, a row of ideas.
 local LAUNCHER = { width = 680, height = 184 }
 local CHAT = { width = 680, height = 480 }
+
+-- What says where a chat's views show.
+local PLACES = "window-places#places"
 
 -- Favorites a new chat offers over it; all of them are in Earlier Chats.
 local OFFERED = 4
@@ -216,6 +223,8 @@ local COMMANDS: { AgentCommand } = {
 	{ name = "show_chats", about = "Show the list of earlier chats.", msg = "show-chats" },
 	{ name = "hide_window", about = "Show only the chat, without its window.", msg = "hide-window" },
 	{ name = "show_window", about = "Show the chat's window beside it again.", msg = "show-window" },
+	{ name = "open_in_window", about = "Move one of this chat's views out to a window of its own, as it is, or raise that window.", msg = "place-window", value = "a view's `id` in `views`" },
+	{ name = "put_beside", about = "Put a view that is in a window of its own, or hidden, back beside the chat.", msg = "place-beside", value = "a view's `id` in `views`" },
 	{ name = "make_room", about = "Make the app's window larger, if it is smaller than a chat's window needs.", msg = "make-room" },
 	{ name = "share_chat", about = "Open the panel where the user shares or saves the chat shown, with all in it.", msg = "share-chat" },
 	{ name = "delete_chat", about = "End a chat and take it off the list, for good.", msg = "delete-chat", value = "a chat's `id` in `chats`", asks = true },
@@ -259,6 +268,14 @@ local function tells(state: State, app: any): any
 	end
 	for _, chat in state.chats do
 		if chat.n == state.current then
+			local views: { any } = {}
+			for id, view in state.placed[chat.chat] or {} do
+				table.insert(views, { id = id, title = view.title, at = view.at })
+			end
+			table.sort(views, function(a, b)
+				return a.id < b.id
+			end)
+			told.views = views
 			local live = record(app, chat.chat)
 			for _, name in { "model", "effort" } do
 				local control = live and live.view and live.view[name]
@@ -413,14 +430,15 @@ end
 -- always the same pane of the same splits, with room for the window on each
 -- side of it, so the window slides in and the chat only moves over. What
 -- packages show around them is `taken` from the app's window; `wanted` is the
--- width of it all, once there is room.
-local function beside_chat(app: any, n: number, room: number, number: number?, talk: any, there: boolean, shown: boolean, place: any, taken: { width: number, height: number, wanted: number }): any
+-- width of it all, once there is room. `there` is what shows of the window: its
+-- own view (`main`) and its `panes`.
+local function beside_chat(app: any, n: number, room: number, number: number?, talk: any, there: any, shown: boolean, place: any, taken: { width: number, height: number, wanted: number }): any
 	local side = place.chat or "right"
 	local width = math.clamp(tonumber(place.width) or 360, 280, 640)
 	local height = math.clamp(tonumber(place.height) or 260, 160, 600)
 	-- Its own id, so each chat's window asks for room once, and again each time
 	-- its chat is opened without it.
-	local content = there and window_frame { id = `w{n}-{room}`, mod = `window-{number}`, width = ROOM.width + taken.wanted, height = ROOM.height + taken.height, small = place.small == true }
+	local content = there and window_frame { id = `w{n}-{room}`, mod = `window-{number}`, width = ROOM.width + taken.wanted, height = ROOM.height + taken.height, small = place.small == true, main = there.main, panes = there.panes }
 	if side == "float" and shown then
 		return ui.column {
 			grow = true,
@@ -532,7 +550,7 @@ local function forget(state: State, id: string): (State, { any })
 			break
 		end
 	end
-	return state, { { to = "provider:chat", msg = { close = id } } }
+	return state, { { to = "provider:chat", msg = { close = id } }, { to = PLACES, msg = { forget = id } } }
 end
 
 -- One of `COMMANDS` with a value, as an agent ran it.
@@ -646,6 +664,12 @@ local function step(state: State, msg: any): (State?, { any }?)
 		if not msg.ok then
 			return state, { { to = "mcp-servers#tools", msg = { problem = msg.error or "The server could not be added." } } }
 		end
+	elseif msg.placed then
+		state.placed = msg.placed
+	elseif msg.place then
+		return state, { { to = PLACES, msg = msg } }
+	elseif msg.msg == "place-window" or msg.msg == "place-beside" then
+		return state, { { to = PLACES, msg = { place = msg.value, at = string.sub(msg.msg, 7), quiet = true } } }
 	elseif type(msg.msg) == "string" and string.match(msg.msg, "^%l+%-%l+$") then
 		return run(state, msg.msg, msg.value or "")
 	elseif msg.ideas then
@@ -733,6 +757,7 @@ return mod<<State>> {
 			state.roomy = false
 		end
 		state.reopens = true
+		state.placed = state.placed or {}
 		state.refused = nil
 		state.chats = state.chats or {}
 		for _, chat in state.chats do
@@ -776,7 +801,26 @@ return mod<<State>> {
 		local place = (shown and shown.props) or {}
 		-- An agent may show only tabs, and no window of the chat's own.
 		local written = chat ~= nil and has_window(app, chat.window)
-		local there = written and place.window ~= false
+		-- What of it is not in windows of its own (components/window-places).
+		local placed = (chat and state.placed[chat.chat]) or {}
+		local function out(view: string): boolean
+			return placed[view] ~= nil and placed[view].at ~= "beside"
+		end
+		local main_view = written and place.window ~= false and not out "main"
+		local panes: { any } = {}
+		for _, pane in if written and type(place.panes) == "table" then place.panes else {} do
+			local view = type(pane) == "table" and placed[`pane-{pane.id}`]
+			if view and view.at == "beside" then
+				table.insert(panes, { key = `pane-{pane.id}`, title = view.title, min = math.clamp(tonumber(pane.min) or 480, 200, 1600) })
+			end
+		end
+		local tabs: { any } = {}
+		for _, tab in if written and type(place.tabs) == "table" then place.tabs else {} do
+			if type(tab) ~= "table" or not out(`tab-{tab.id}`) then
+				table.insert(tabs, tab)
+			end
+		end
+		local there = main_view or #panes > 0
 		local beside = there and not state.alone and not state.history
 		-- Only packages add these; without one nothing of them shows.
 		local regions: any = app.regions or {}
@@ -784,7 +828,7 @@ return mod<<State>> {
 			return #(regions[region] or {}) > 0
 		end
 		local has_sidebar = filled "sidebar"
-		local agent_tabs = written and type(place.tabs) == "table" and #place.tabs > 0
+		local agent_tabs = #tabs > 0
 		local has_tabs = filled "right" or agent_tabs
 		-- A chat's agent can be asked for one.
 		local has_panel = has_tabs or chat ~= nil
@@ -815,7 +859,7 @@ return mod<<State>> {
 		if state.history then
 			body = past(state, app)
 		else
-			body = beside_chat(app, n, (chat and chat.room) or 0, chat and chat.window, talk, there, beside, place, {
+			body = beside_chat(app, n, (chat and chat.room) or 0, chat and chat.window, talk, there and { main = main_view, panes = panes }, beside, place, {
 				width = (if sidebar then SIDEBAR else 0) + (if panel then PANEL else 0),
 				height = if status then STATUS else 0,
 				wanted = around,
@@ -843,6 +887,16 @@ return mod<<State>> {
 				title and ui.text { title, size = "small", tone = "muted", truncate = true },
 				ui.spacer(),
 				there and state.alone and icon_button { icon = "app-window", size = "small", tooltip = "Show the window again (⌘\\)", msg = "alone" },
+				window_places {
+					id = "places",
+					chat = chat and chat.chat,
+					mod = if shown and written and chat then `window-{chat.window}` else nil,
+					title = shown and shown.title,
+					place = place,
+					taken = around,
+					room = ROOM.width,
+					hidden = state.history,
+				},
 				live and not state.history and star(live.id, live.favorite == true),
 				simple_ideas { id = "ideas", app = app, found = "ideas", topics = state.chats },
 				-- Drawn in Earlier Chats too, to hear an agent open it from there.
@@ -913,7 +967,7 @@ return mod<<State>> {
 					prompts = prompts(live and live.view),
 					newest = live and live.view and live.view.newest,
 					mod = if written and chat then `window-{chat.window}` else nil,
-					listed = place.tabs,
+					listed = tabs,
 					hide = { panel = false },
 				},
 			},
