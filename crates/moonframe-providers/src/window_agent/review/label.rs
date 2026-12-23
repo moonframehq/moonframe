@@ -224,8 +224,10 @@ impl LabelSource {
 /// and picked SemanticAction. This value alone grants no authority.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InspectorEdit {
+    // keep-sorted start
     LabelWeight,
     Padding,
+    // keep-sorted end
 }
 
 impl InspectorEdit {
