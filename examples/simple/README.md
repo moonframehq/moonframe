@@ -27,6 +27,10 @@ Claude Code, signed in.
   files in that window's folder, and the command that checks them. The
   components that came with the app it reads without asking too. A window
   can show a web page, so this also lets it reach the web.
+- What you can do in the app, its agent can when you ask: show another chat,
+  hide the window, start a chat, click and fill the window it built. The app
+  asks you before it ends a chat or changes the model. How much it may do without asking,
+  and the answers to its questions, stay yours (`agents` in `main.luau`).
 - The share button beside a chat's name zips it: the conversation, each tool's
   input and output, the brief, the window's code, pictures, sent files and a
   note on what should have gone better. Give the zip to an agent working on

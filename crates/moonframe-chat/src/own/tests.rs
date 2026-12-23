@@ -223,6 +223,42 @@ fn an_edit_that_does_not_show_all_it_touches_asks() {
 }
 
 #[test]
+fn an_agent_manages_the_app_with_the_apps_own_tools_only() {
+    let rig = rig();
+    let tool = |title: &str, more: Value| {
+        let mut tool = json!({ "title": title, "kind": "other" });
+        tool.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        rig.answers_with(tool, json!({}))
+    };
+    for name in ["look", "act", "run"] {
+        assert!(
+            tool(&format!("mcp__moonframe-app__{name}"), json!({})),
+            "{name}"
+        );
+    }
+    for name in [
+        "mcp__moonframe-app__other",
+        "mcp__moonframe-app__look; rm -rf ~",
+        "mcp__moonframe-apps__look",
+        "`mcp__moonframe-app__look`",
+        "mcp__other__look",
+        "look",
+    ] {
+        assert!(!tool(name, json!({})), "{name}");
+    }
+    // A sub-agent's, or a command's, title is whatever the agent says.
+    for more in [
+        json!({ "kind": "think" }),
+        json!({ "kind": "execute" }),
+        json!({ "locations": ["/etc/hosts"] }),
+    ] {
+        assert!(!tool("mcp__moonframe-app__look", more.clone()), "{more}");
+    }
+}
+
+#[test]
 fn only_the_check_itself_runs_without_asking() {
     let rig = rig();
     let run = |title: String| json!({ "kind": "execute", "title": title });

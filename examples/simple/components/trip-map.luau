@@ -33,9 +33,14 @@ local function stop_key(stop: Stop): string
 	return `{stop.name}:{stop.lat},{stop.lon}`
 end
 
--- An id for a stop's card: letters and digits of the name, and the place.
+-- An id for a stop's card: its name's letters, and a number for the stop and what is looked up about
+-- it, which a card does once, so one with another `place` is a new card.
 local function card_id(stop: Stop): string
-	return (string.sub(string.gsub(stop_key(stop), "[^%w]+", "-") :: any, -56))
+	local hash = 5381
+	for _, byte in { string.byte(`{stop_key(stop)}:{stop.place or ""}`, 1, -1) } do
+		hash = (hash * 33 + byte) % 0x100000000
+	end
+	return `{string.sub(string.gsub(stop.name, "[^%w]+", "-") :: any, 1, 40)}-{hash}`
 end
 
 -- Whether there is more to a stop than its line in the list.

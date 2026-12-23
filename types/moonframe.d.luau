@@ -5291,6 +5291,31 @@ export type TabKind = {
 	report: string?,
 }
 
+-- One thing an agent working in the app may ask of a mod. `msg` arrives in
+-- `update`; with `value` (what to pass, in words) the agent's text comes with
+-- it as a field's `change` does: `{ msg = msg, value = text }`, or `value`
+-- set in a table `msg`. With `asks = true` the app asks the user each time, in
+-- a dialog of its own: for what deletes, sends, or spends.
+export type AgentCommand = {
+	-- a-z, 0-9 and _.
+	name: string,
+	about: string,
+	msg: Data,
+	value: string?,
+	asks: boolean?,
+}
+
+-- What agents may do with a mod, through the app's own tools (`look`, `act`,
+-- `run`). `view`: read and use what it draws, as a person would. `tells`
+-- returns what they should know, as data. `question` words what the user is
+-- asked before a command that asks ("Delete the chat …?"); nil says it plainly.
+export type AgentAccess<State> = {
+	view: boolean?,
+	commands: { AgentCommand }?,
+	tells: ((state: State, app: App) -> any)?,
+	question: ((state: State, app: App, command: string, value: string?) -> string?)?,
+}
+
 export type Mod<State> = {
 	-- `props` is what an instance was mounted with (`ui.mount { "name",
 	-- id = ..., props = ... }`), nil for a mod in its own place. `restored`
@@ -5308,6 +5333,11 @@ export type Mod<State> = {
 	-- For a mod trusted with more than the ones beside it, such as one a
 	-- provider's settings name: what drives it would borrow its rights.
 	guarded: boolean?,
+	-- What agents may do with it: `true` for its view, or commands and
+	-- what to tell them. Unset, nothing: leave it so for a mod with the
+	-- buttons that answer an agent's questions. A `guarded` one offers
+	-- commands only.
+	agents: (boolean | AgentAccess<State>)?,
 	-- Topics it hears in `update`: names, or prefixes ending in `*`.
 	-- `provider/<name>` carries a provider's data as it changes.
 	subscribe: { string }?,
@@ -5961,6 +5991,7 @@ type UseChatMarkdownProps = {
 	read to: string?,
 	read tooltips: { [string]: string }?,
 }
+type UseChatMarkdownSpan = any
 type UseChatMessageProps = {
 	read from: string?,
 	read author: string?,

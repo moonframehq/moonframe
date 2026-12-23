@@ -5,6 +5,9 @@
 //! - a read of the app's own components, which it builds the window from: the
 //!   `.luau` files in the `components` of the app, its packages and the
 //!   toolbox, not of the user's folder;
+//! - the app's own tools for its agents (`look`, `act`, `run`): they reach only
+//!   what its mods offer agents, and the app itself asks the user before a
+//!   command that a mod says asks;
 //! - the command that checks the app, as the app gives it, or with its output
 //!   cut by `tail` or `head`.
 //!
@@ -44,7 +47,10 @@ pub(crate) fn answers(
         .iter()
         .filter(|asked| {
             call(transcript, asked).is_some_and(|tool| {
-                edits(tool, &window) || reads(tool, editable) || checks(tool, &editable.check)
+                edits(tool, &window)
+                    || reads(tool, editable)
+                    || manages(tool)
+                    || checks(tool, &editable.check)
             })
         })
         .filter_map(|asked| {
@@ -144,6 +150,22 @@ fn holds(folder: &Path, path: &Path) -> bool {
         return false;
     };
     real.starts_with(folder) && real.extension().is_some_and(|kind| kind == "luau")
+}
+
+/// Whether `tool` is one the app gives its agents to manage it (`moonframe
+/// mcp app`). An agent names a server's tool so, and gives a command, a file
+/// or a sub-agent another kind.
+fn manages(tool: &Tool) -> bool {
+    tool.kind == ToolKind::Other
+        && tool.locations.is_empty()
+        && !tool
+            .content
+            .iter()
+            .any(|part| matches!(part, ToolContent::Diff { .. }))
+        && tool
+            .title
+            .strip_prefix("mcp__moonframe-app__")
+            .is_some_and(|name| matches!(name, "act" | "look" | "run"))
 }
 
 /// Whether `tool` runs `check` and nothing else but showing part of what it

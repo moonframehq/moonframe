@@ -3,17 +3,13 @@
 //! told the command. Handled before anything else starts, as stdout is the
 //! protocol's.
 //!
+//!   moonframe mcp app --socket PATH
 //!   moonframe mcp diagrams [--dir FOLDER] [--agent NAME] [--run ID]
 //!   moonframe mcp edit [--dir FOLDER] [--agent NAME]
 //!   moonframe mcp cabinet --dir FOLDER --token TOKEN
 //!   moonframe mcp location --socket PATH
 
-#[cfg(any(
-    feature = "diagram",
-    feature = "tracks",
-    feature = "fs",
-    feature = "location"
-))]
+#[cfg(any(feature = "diagram", feature = "tracks", feature = "fs"))]
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -33,6 +29,11 @@ pub(crate) fn run_if_asked() -> Option<ExitCode> {
 fn run(words: &[String]) -> ExitCode {
     let mut words = words.iter();
     match words.next().map(String::as_str) {
+        #[cfg(any(feature = "acp", feature = "chat"))]
+        Some("app") => at_socket("app", words, |socket| {
+            let (input, output) = (std::io::stdin(), std::io::stdout());
+            crate::agent_access::serve(socket, input.lock(), output.lock())
+        }),
         #[cfg(feature = "diagram")]
         Some("diagrams") => {
             let (mut dir, mut agent, mut run) = (None, None, None);
@@ -98,26 +99,13 @@ fn run(words: &[String]) -> ExitCode {
             }
         },
         #[cfg(feature = "location")]
-        Some("location") => {
-            let (Some("--socket"), Some(socket), None) = (
-                words.next().map(String::as_str),
-                words.next().map(PathBuf::from),
-                words.next(),
-            ) else {
-                eprintln!("moonframe mcp location: takes `--socket PATH`");
-                return ExitCode::from(2);
-            };
+        Some("location") => at_socket("location", words, |socket| {
             let (input, output) = (std::io::stdin(), std::io::stdout());
-            match moonframe_location::mcp::serve(&socket, input.lock(), output.lock()) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(e) => {
-                    eprintln!("moonframe mcp location: {e}");
-                    ExitCode::FAILURE
-                },
-            }
-        },
+            moonframe_location::mcp::serve(socket, input.lock(), output.lock())
+        }),
         other => {
             let has: Vec<&str> = [
+                (cfg!(any(feature = "acp", feature = "chat")), "app"),
                 (cfg!(feature = "diagram"), "diagrams"),
                 (cfg!(feature = "tracks"), "edit"),
                 (cfg!(feature = "fs"), "cabinet"),
@@ -140,28 +128,47 @@ fn run(words: &[String]) -> ExitCode {
     }
 }
 
+/// Runs the server `name`, which asks the app at the `--socket` it takes.
+#[cfg(any(feature = "acp", feature = "chat", feature = "location"))]
+fn at_socket(
+    name: &str,
+    mut words: std::slice::Iter<'_, String>,
+    serve: impl FnOnce(&std::path::Path) -> std::io::Result<()>,
+) -> ExitCode {
+    let (Some("--socket"), Some(socket), None) =
+        (words.next().map(String::as_str), words.next(), words.next())
+    else {
+        eprintln!("moonframe mcp {name}: takes `--socket PATH`");
+        return ExitCode::from(2);
+    };
+    match serve(socket.as_ref()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("moonframe mcp {name}: {e}");
+            ExitCode::FAILURE
+        },
+    }
+}
+
 /// The MCP servers to offer each agent session, `acp`'s runs and `chat`'s
 /// chats alike, as ACP's `mcpServers` lists a stdio server: this
-/// executable serving `diagrams` into the folder the `diagrams` provider
+/// executable serving `app`, what the running app's mods offer agents,
+/// `diagrams` into the folder the `diagrams` provider
 /// reads, `edit` through the folder the `edit` provider answers, and
 /// `location` where the app has that provider.
-#[cfg(all(
-    any(
-        feature = "diagram",
-        feature = "tracks",
-        feature = "fs",
-        feature = "location"
-    ),
-    any(feature = "acp", feature = "chat")
-))]
+#[cfg(any(feature = "acp", feature = "chat"))]
 pub(crate) fn offer() {
-    #[cfg(any(feature = "diagram", feature = "tracks", feature = "location"))]
     moonframe_providers::mcp::offer(|| {
         let Ok(exe) = std::env::current_exe() else {
             return Vec::new();
         };
         #[allow(unused_mut)]
-        let mut servers = Vec::new();
+        let mut servers = vec![serde_json::json!({
+            "name": crate::agent_access::SERVER,
+            "command": exe,
+            "args": ["mcp", "app", "--socket", crate::agent_access::address()],
+            "env": [],
+        })];
         #[cfg(feature = "diagram")]
         servers.push(serde_json::json!({
             "name": "moonframe-diagrams",

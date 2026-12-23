@@ -1097,7 +1097,7 @@ A whole mod using it, with state: `app/components/demos/call-stage.luau`.
 
 #### `chat-markdown`
 
-**Chat Markdown.** Markdown drawn as rich text: bold, italic, code and links in the line, headings, lists, tables, code blocks, quotes, and source chips.
+**Chat Markdown.** Markdown drawn as rich text: bold, italic, code and links in the line, headings, lists, tables, code blocks, quotes, source chips, and words set larger with `:big[…]` (or `small`, `huge`, `giant`).
 
 **When:** A chat answer in markdown, including one still streaming in (pass `cursor` while it grows) or citing its sources with `[label](cite:source)` chips. For a whole document, a note or a README use `markdown` (drawn by the host, with links the mod handles); for a file to edit use `markdown-editor`; for plain text use `ui.text`; for a file's source use `code-view`; for ordered steps alone use `numbered-list`.
 
@@ -1114,7 +1114,7 @@ A whole mod using it, with state: `app/components/demos/call-stage.luau`.
 ```lua
 local chat_markdown = use "chat-markdown"
 
-chat_markdown { text = "A reply with **bold**, _italic_ and `code` in the line, a [link](https://example.com) and a source chip [Loomwell +1](cite:loomwell).\n\n| Term | Emphasis |\n|---|---|\n| Clay Software | Software that keeps taking the shape of your needs |\n| Live Software | Changes land at once, with no redeploy |\n\n- **Clay Software** — the most memorable.\n- **Self-Rewriting Software** — the most literal.\n\n```lua\nlocal markdown = use \"chat-markdown\"\n```" }
+chat_markdown { text = "A reply with **bold**, _italic_ and `code` in the line, a :big[larger] word, a [link](https://example.com) and a source chip [Loomwell +1](cite:loomwell).\n\n| Term | Emphasis |\n|---|---|\n| Clay Software | Software that keeps taking the shape of your needs |\n| Live Software | Changes land at once, with no redeploy |\n\n- **Clay Software** — the most memorable.\n- **Self-Rewriting Software** — the most literal.\n\n```lua\nlocal markdown = use \"chat-markdown\"\n```" }
 ```
 
 A whole mod using it, with state: `app/components/demos/chat-markdown.luau`.
@@ -2761,7 +2761,7 @@ forecast_chart { bars = { { current = true, delta = "$46.8M", label = "Today", l
 | `selected` | id of the chosen task |
 | `to` | mod to send them to, if not the drawing one |
 
-**Styles:** `.gantt` `.gantt-bar` `.gantt-bar:selected` `.gantt-bar-after` `.gantt-bar-text` `.gantt-count` `.gantt-day` `.gantt-day-today` `.gantt-day-weekend` `.gantt-grip` `.gantt-group` `.gantt-head` `.gantt-heading` `.gantt-milestone` `.gantt-month` `.gantt-name` `.gantt-name:hover` `.gantt-name:selected` `.gantt-names` `.gantt-row` `.gantt-today` `.gantt-weekend`
+**Styles:** `.gantt` `.gantt-bar` `.gantt-bar:selected` `.gantt-bar-after` `.gantt-bar-text` `.gantt-count` `.gantt-day` `.gantt-day-today` `.gantt-day-today-label` `.gantt-day-weekend` `.gantt-grip` `.gantt-group` `.gantt-head` `.gantt-heading` `.gantt-milestone` `.gantt-month` `.gantt-name` `.gantt-name:hover` `.gantt-name:selected` `.gantt-names` `.gantt-row` `.gantt-today` `.gantt-weekend`
 
 ```lua
 local gantt = use "gantt"

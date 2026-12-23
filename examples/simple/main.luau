@@ -122,46 +122,71 @@ local function all_chats(state: State, app: any): { any }
 	return chats
 end
 
--- Shows a chat by its session, listing it here if another window began it.
-local function open_chat(state: State, id: string, window: number)
-	state.history = false
-	for _, chat in state.chats do
-		if chat.chat == id then
-			state.current = chat.n
-			return
-		end
-	end
-	state.last += 1
-	table.insert(state.chats, { n = state.last, window = window, chat = id })
-	state.current = state.last
-end
+-- What the chat's agent can do for the user besides its own window (the
+-- brief in components/simple-chat says how). How much an agent may do
+-- unasked, and the answers to its questions, are not here: those stay the
+-- user's.
+local COMMANDS: { AgentCommand } = {
+	{ name = "new_chat", about = "Show a new, empty chat. This one goes on in the list.", msg = "new" },
+	{ name = "show_chat", about = "Show another chat.", msg = "show-chat", value = "a chat's `id` in `chats`" },
+	{ name = "show_chats", about = "Show the list of earlier chats.", msg = "show-chats" },
+	{ name = "hide_window", about = "Show only the chat, without its window.", msg = "hide-window" },
+	{ name = "show_window", about = "Show the chat's window beside it again.", msg = "show-window" },
+	{ name = "make_room", about = "Make the app's window larger, if it is smaller than a chat's window needs.", msg = "make-room" },
+	{ name = "share_chat", about = "Open the panel where the user shares or saves the chat shown, with all in it.", msg = "share-chat" },
+	{ name = "delete_chat", about = "End a chat and take it off the list, for good.", msg = "delete-chat", value = "a chat's `id` in `chats`", asks = true },
+	{ name = "set_model", about = "Change the model a chat runs on.", msg = "set-model", value = "a chat's `id`, a space, and a choice's `id` in `model.choices`", asks = true },
+	{ name = "set_effort", about = "Change how hard a chat's model thinks.", msg = "set-effort", value = "a chat's `id`, a space, and a choice's `id` in `effort.choices`", asks = true },
+}
 
--- What a sidebar asks for: `{ n, new = true }` or `{ n, chat, window }`.
-local function asked(state: State, ask: any)
-	if type(ask) ~= "table" or type(ask.n) ~= "number" or ask.n == state.heard then
-		return
+-- What an agent is told of the app as it shows.
+local function tells(state: State, app: any): any
+	local chats: { any } = {}
+	for _, chat in all_chats(state, app) do
+		local shown = window_of(app, chat.window)
+		table.insert(chats, {
+			id = `{chat.window}:{chat.chat}`,
+			title = title_of(app, chat),
+			window = `window-{chat.window}`,
+			kind = shown and shown.title,
+			shown = chat.n ~= nil and chat.n == state.current,
+		})
 	end
-	state.heard = ask.n
-	if ask.new then
-		state.current = nil
-		state.history = false
-	elseif type(ask.chat) == "string" and type(ask.window) == "number" then
-		open_chat(state, ask.chat, ask.window)
-	end
-end
-
--- What a sidebar needs to know of the shell: the chat shown, how each of
--- this window's began, and the `n` to count its next ask from.
-local function shared(state: State): any
-	local titles = {}
-	local current = nil
+	local told: { [string]: any } = { chats = chats, list_open = state.history, window_hidden = state.alone }
 	for _, chat in state.chats do
-		titles[chat.chat] = chat.title
 		if chat.n == state.current then
-			current = chat.chat
+			local live = record(app, chat.chat)
+			for _, name in { "model", "effort" } do
+				local control = live and live.view and live.view[name]
+				if control then
+					local choices: { any } = {}
+					for _, choice in control.choices or {} do
+						table.insert(choices, { id = choice.id, name = choice.name })
+					end
+					told[name] = { current = control.current, choices = choices }
+				end
+			end
 		end
 	end
-	return { to = "topic:simple/chats", msg = { current = current, titles = titles, heard = state.heard } }
+	return told
+end
+
+-- What the user is asked before an agent does one of those that ask.
+local function question(state: State, app: any, command: string, value: string?): string?
+	local id, choice = string.match(value or "", "^(%S+)%s*(.*)$")
+	for _, chat in all_chats(state, app) do
+		if `{chat.window}:{chat.chat}` == id then
+			local title = title_of(app, chat)
+			if command == "delete_chat" then
+				return `Delete the chat “{title}”?`
+			elseif command == "set_model" then
+				return `Switch the chat “{title}” to the model “{choice}”?`
+			elseif command == "set_effort" then
+				return `Set how hard the model of “{title}” thinks to “{choice}”?`
+			end
+		end
+	end
+	return nil
 end
 
 local function past(state: State, app: any): Element
@@ -273,6 +298,91 @@ local function beside_chat(app: any, n: number, number: number?, talk: any, ther
 	}
 end
 
+-- The chat shown, if it has started.
+local function current(state: State): Chat?
+	for _, chat in state.chats do
+		if chat.n == state.current then
+			return chat
+		end
+	end
+	return nil
+end
+
+-- Shows a chat, taking one that another window of the app started into this
+-- one's list.
+local function open(state: State, chat: any)
+	for _, kept in state.chats do
+		if kept.chat == chat.chat then
+			chat = kept
+		end
+	end
+	if not chat.n then
+		state.last += 1
+		chat = { n = state.last, window = chat.window, chat = chat.chat }
+		table.insert(state.chats, chat)
+	end
+	state.current = chat.n
+	state.history = false
+end
+
+-- Takes a chat off the list, and ends it.
+local function forget(state: State, id: string): (State, { any })
+	for index, chat in state.chats do
+		if chat.chat == id then
+			table.remove(state.chats, index)
+			if state.current == chat.n then
+				state.current = nil
+			end
+			break
+		end
+	end
+	return state, { { to = "provider:chat", msg = { close = id } } }
+end
+
+-- One of `COMMANDS` with a value, as an agent ran it.
+local function run(state: State, command: string, value: string): (State, { any }?)
+	local number, id, choice = string.match(value, "^(%d+):(%S+)%s*(.*)$")
+	if not number or not id then
+		return state, nil
+	end
+	if command == "show-chat" then
+		open(state, { window = tonumber(number), chat = id })
+	elseif command == "delete-chat" then
+		return forget(state, id)
+	elseif command == "set-model" or command == "set-effort" then
+		return state, { { to = "provider:chat", msg = { chat = id, setting = string.sub(command, 5), value = choice } } }
+	end
+	return state, nil
+end
+
+-- What a sidebar asks for: `{ n, new = true }` or `{ n, chat, window }`.
+local function asked(state: State, ask: any)
+	if type(ask) ~= "table" or type(ask.n) ~= "number" or ask.n == state.heard then
+		return
+	end
+	state.heard = ask.n
+	if ask.new then
+		state.current = nil
+		state.history = false
+	elseif type(ask.chat) == "string" and type(ask.window) == "number" then
+		open(state, { window = ask.window, chat = ask.chat })
+	end
+end
+
+-- What a sidebar needs to know of the shell: the chat shown, how each of
+-- this window's began, and the `n` to count its next ask from.
+local function shared(state: State): any
+	local titles = {}
+	local showing = nil
+	for _, chat in state.chats do
+		titles[chat.chat] = chat.title
+		if chat.n == state.current then
+			showing = chat.chat
+		end
+	end
+	return { to = "topic:simple/chats", msg = { current = showing, titles = titles, heard = state.heard } }
+end
+
 local function step(state: State, msg: any): (State?, { any }?)
 	if msg == "new" then
 		state.current = nil
@@ -285,10 +395,25 @@ local function step(state: State, msg: any): (State?, { any }?)
 		return state, { { to = "app:grow", msg = CHAT } }
 	elseif msg == "alone" then
 		state.alone = not state.alone
+	elseif msg == "show-chats" then
+		state.history = true
+		state.query = ""
+		return state, { { to = "app:grow", msg = CHAT } }
+	elseif msg == "hide-window" or msg == "show-window" then
+		state.alone = msg == "hide-window"
+		state.history = false
+	elseif msg == "make-room" then
+		return state, { { to = "app:grow", msg = ROOM } }
+	elseif msg == "share-chat" then
+		local shown = current(state)
+		if shown then
+			state.history = false
+			return state, { { to = `chat-export#export-{shown.n}`, msg = "open" } }
+		end
 	elseif type(msg) ~= "table" then
 		return nil, nil
-	elseif msg.msg == "query" then
-		state.query = msg.value or ""
+	elseif type(msg.msg) == "string" and string.match(msg.msg, "^%l+%-%l+$") then
+		return run(state, msg.msg, msg.value or "")
 	elseif msg.topic == "simple/open" then
 		asked(state, msg.value)
 	elseif msg.sidebar ~= nil then
@@ -296,8 +421,10 @@ local function step(state: State, msg: any): (State?, { any }?)
 		if state.sidebar then
 			return state, { { to = "app:grow", msg = { width = CHAT.width + SIDEBAR, height = CHAT.height } } }
 		end
+	elseif msg.msg == "query" then
+		state.query = msg.value or ""
 	elseif msg.open then
-		open_chat(state, msg.open.chat, msg.open.window)
+		open(state, msg.open)
 	elseif msg.started then
 		-- The first prompt of the chat of that number started its session.
 		local number = window_number(msg.cwd)
@@ -312,16 +439,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 			return state, { { to = "app:open", msg = msg.url } }
 		end
 	elseif msg.forget then
-		for index, chat in state.chats do
-			if chat.chat == msg.forget then
-				table.remove(state.chats, index)
-				if state.current == chat.n then
-					state.current = nil
-				end
-				break
-			end
-		end
-		return state, { { to = "provider:chat", msg = { close = msg.forget } } }
+		return forget(state, msg.forget)
 	end
 	return nil, nil
 end
@@ -330,6 +448,8 @@ return mod<<State>> {
 	-- It may start agents (providers/chat), and the windows they write may
 	-- not: those can't message it or its chat.
 	guarded = true,
+
+	agents = { commands = COMMANDS, tells = tells, question = question },
 
 	window = { titlebar = "hidden", traffic_lights = { x = 14, y = 14 }, size = { width = LAUNCHER.width, height = LAUNCHER.height }, min_size = { width = 640, height = LAUNCHER.height }, remember = false },
 
@@ -418,7 +538,8 @@ return mod<<State>> {
 				title and ui.text { title, size = "small", tone = "muted", truncate = true },
 				ui.spacer(),
 				there and state.alone and icon_button { icon = "app-window", size = "small", tooltip = "Show the window again (⌘\\)", msg = "alone" },
-				chat and not state.history and chat_export { id = `export-{chat.n}`, chat = chat.chat, title = title_of(app, chat), mac = app.window.platform == "macos" },
+				-- Drawn in Earlier Chats too, to hear an agent open it from there.
+				chat and chat_export { id = `export-{chat.n}`, hidden = state.history, chat = chat.chat, title = title_of(app, chat), mac = app.window.platform == "macos" },
 				icon_button { icon = "history", size = "small", tooltip = "Earlier chats (⌘Y)", active = state.history, msg = "history" },
 				icon_button { icon = "square-pen", size = "small", tooltip = "New chat (⌘N)", msg = "new" },
 			},

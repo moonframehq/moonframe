@@ -28,6 +28,8 @@
 extern crate gpui_kit as gpui;
 
 mod actions;
+#[cfg(any(feature = "acp", feature = "chat"))]
+mod agent_access;
 mod agent_entries;
 mod agent_files;
 mod alerts;

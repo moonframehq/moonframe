@@ -208,7 +208,8 @@ local trip_map = use "trip-map"
 local HOME = { name = "Home", lat = 1, lon = 1, note = "You are here" }
 local PARK = { name = "Park", place = "A Park", lat = 2, lon = 2, facts = { { label = "Parking", value = "$10" } } }
 local BEACH = { name = "Beach", place = "A Beach", lat = 3, lon = 3 }
-local TRIPS = { { HOME, PARK }, { HOME, PARK, BEACH } }
+local OTHER = { name = "Beach", place = "Another Beach", lat = 3, lon = 3 }
+local TRIPS = { { HOME, PARK }, { HOME, PARK, BEACH }, { HOME, OTHER } }
 return mod {
     init = function() return { trip = 1 } end,
     update = function(state, msg) state.trip = msg return state end,
@@ -251,6 +252,11 @@ return mod {
     ws.send(map, map, Data::map([("stop", Data::Integer(2))]));
     assert!(cards(&ws).is_empty());
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    // One corrected in place is looked up again.
+    ws.send(map, map, Data::map([("stop", Data::Integer(3))]));
+    ws.take_outbox();
+    ws.send(SHELL, SHELL, Data::Integer(3));
+    assert_eq!(looked(&mut ws), [Data::from("Another Beach")]);
 }
 
 #[test]
@@ -273,4 +279,81 @@ end }"#,
     assert_eq!(ids.len(), 3);
     assert_eq!(ids[0], ids[2]);
     assert_ne!(ids[0], ids[1]);
+}
+
+#[test]
+fn an_agent_manages_the_chats_but_never_what_it_may_do() {
+    let (_user, mut ws) = simple(&[]);
+    ws.set_host(
+        "chat",
+        service(&[("a", "/mods/window-1"), ("b", "/mods/window-2")]),
+    );
+    let told = |ws: &Workspace| {
+        let shell = ws.agent_offers().remove(0);
+        assert_eq!((shell.name.as_str(), shell.view), (SHELL, false));
+        shell.tells.unwrap()
+    };
+    let listed = |ws: &Workspace| match told(ws).get("chats") {
+        Some(Data::List(chats)) => chats.to_vec(),
+        other => panic!("{other:?}"),
+    };
+    let shown = |ws: &Workspace| {
+        let chats = listed(ws);
+        let mut shown = chats
+            .iter()
+            .filter(|chat| chat.get("shown") == Some(&true.into()))
+            .map(|chat| chat.get("id").unwrap().clone());
+        shown.next()
+    };
+    let run = |ws: &mut Workspace, command: &str, value: Option<&str>, asked: bool| {
+        let (to, msg) = ws.agent_command(SHELL, command, value, asked)?;
+        ws.send(&to, &to, msg);
+        Ok::<_, String>(ws.take_outbox())
+    };
+    assert_eq!(shown(&ws), None);
+    run(&mut ws, "show_chat", Some("2:b"), false).unwrap();
+    assert_eq!(shown(&ws), Some("2:b".into()));
+    // Once more is the same chat, not another row for it.
+    run(&mut ws, "show_chat", Some("2:b"), false).unwrap();
+    assert_eq!(listed(&ws).len(), 2);
+    let sent = run(&mut ws, "set_model", Some("2:b opus"), true).unwrap();
+    assert_eq!(sent[0].2.get("value"), Some(&"opus".into()));
+    assert_eq!(sent[0].2.get("chat"), Some(&"b".into()));
+    assert_eq!(sent[0].2.get("setting"), Some(&"model".into()));
+    // What ends a chat, or spends more, waits for the user.
+    for command in ["delete_chat", "set_model", "set_effort"] {
+        assert!(
+            run(&mut ws, command, Some("2:b"), false).is_err(),
+            "{command}"
+        );
+    }
+    let sent = run(&mut ws, "delete_chat", Some("2:b"), true).unwrap();
+    assert_eq!(sent[0].2.get("close"), Some(&"b".into()));
+    assert_eq!(shown(&ws), None);
+    // Nothing answers its questions or changes how much it may do.
+    for command in ["answer", "mode", "set_mode", "auto_accept"] {
+        assert!(run(&mut ws, command, Some("x"), true).is_err(), "{command}");
+    }
+    assert!(ws.agent_view(SHELL).is_err());
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
+fn an_agent_opens_the_export_panel_even_from_earlier_chats() {
+    let (_user, mut ws) = simple(&[]);
+    ws.set_host("chat", service(&[("a", "/mods/window-1")]));
+    let run = |ws: &mut Workspace, command: &str, value: Option<&str>| {
+        let (to, msg) = ws.agent_command(SHELL, command, value, false).unwrap();
+        ws.send(&to, &to, msg);
+    };
+    let open = |ws: &Workspace| {
+        let panel = ws.slot("shell/chat-export#export-1").unwrap();
+        matches!(panel.view(), Some(Node::Popover(popover)) if popover.open)
+    };
+    run(&mut ws, "show_chat", Some("1:a"));
+    assert!(!open(&ws));
+    ws.send(SHELL, SHELL, "history".into());
+    run(&mut ws, "share_chat", None);
+    assert!(open(&ws));
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
