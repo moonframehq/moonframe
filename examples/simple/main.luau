@@ -703,7 +703,7 @@ return mod<<State>> {
 				simple_ideas { id = "ideas", app = app, found = "ideas", topics = state.chats },
 				-- Drawn in Earlier Chats too, to hear an agent open it from there.
 				chat and chat_export { id = `export-{chat.n}`, hidden = state.history, chat = chat.chat, title = title_of(app, chat), mac = app.window.platform == "macos" },
-				mcp_servers { id = "tools", mcp = app.mcp },
+				mcp_servers { id = "tools", mcp = app.mcp, launcher = chat == nil and not state.roomy },
 				icon_button { icon = "history", size = "small", tooltip = "Earlier chats (⌘Y)", active = state.history, msg = "history" },
 				icon_button { icon = "square-pen", size = "small", tooltip = "New chat (⌘N)", msg = "new" },
 				has_panel and not panel and icon_button {

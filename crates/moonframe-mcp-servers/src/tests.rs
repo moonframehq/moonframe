@@ -349,3 +349,31 @@ fn only_a_runner_s_package_is_shown() {
         "npx"
     );
 }
+
+/// What publishing `app.mcp` costs at Sheprd's most active servers (32), on
+/// the provider's own thread, never a frame's:
+/// `cargo test --release -p moonframe-mcp-servers publish_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement, not a check"]
+fn publish_cost() {
+    let mut harness = Harness::new();
+    for n in 0..32 {
+        harness.send(
+            "shell",
+            json!({ "add": { "name": format!("s{n}"), "command": "npx", "args": ["-y", format!("@acme/server-{n}@1.0.{n}")] } }),
+        );
+    }
+    let config = harness.provider.config.clone();
+    let runs = 200;
+    let started = std::time::Instant::now();
+    for _ in 0..runs {
+        std::hint::black_box(crate::view::view(config.as_ref(), true, None, None));
+    }
+    let view = started.elapsed() / runs;
+    let started = std::time::Instant::now();
+    for _ in 0..runs {
+        harness.send("shell", json!({}));
+    }
+    let publish = started.elapsed() / runs;
+    println!("app.mcp with 32 servers: view {view:?}, read + publish {publish:?}");
+}

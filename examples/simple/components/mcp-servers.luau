@@ -7,7 +7,9 @@
 local icon_button = use "icon-button"
 local switch = use "switch"
 
-type Props = { mcp: any? }
+-- `launcher`: the window is Simple's short launcher, which the panel grows
+-- and gives back as it closes.
+type Props = { mcp: any?, launcher: boolean? }
 
 type State = {
 	open: boolean,
@@ -17,6 +19,8 @@ type State = {
 	problem: string?,
 	-- The server whose Remove was pressed once.
 	removing: string?,
+	-- It grew the launcher to open, so closing gives the room back.
+	grew: boolean,
 }
 
 local PROVIDER = "provider:mcp"
@@ -218,23 +222,37 @@ return component {
 
 	init = function(previous: any): State
 		local state = previous or {}
-		return { open = false, target = state.target or "", busy = false, problem = nil, removing = nil }
+		return { open = false, target = state.target or "", busy = false, problem = nil, removing = nil, grew = false }
 	end,
 
-	update = function(state: State, msg: any): (State?, { any }?)
-		if msg == "toggle" or msg == "open" then
-			state.open = msg == "open" or not state.open
+	update = function(state: State, msg: any, props: Props): (State?, { any }?)
+		local closing = msg == "close" or (msg == "toggle" and state.open)
+		if closing then
+			state.open = false
+			state.removing = nil
+			-- The launcher it grew shrinks back, unless a chat started meanwhile
+			-- or the user resized it (`app:grow` keeps that).
+			local grew = state.grew
+			state.grew = false
+			if grew and props.launcher then
+				return state, { { to = "app:grow", msg = "back" } }
+			end
+		elseif msg == "toggle" or msg == "open" then
+			local opening = not state.open
+			state.open = true
 			state.problem = nil
 			state.removing = nil
-			if state.open then
+			if opening then
+				state.grew = props.launcher == true
 				-- What Sheprd says of each now, and what other agents have,
 				-- with room for the panel: Simple opens as a short launcher.
 				return state, { { to = PROVIDER, msg = { look = true } }, { to = "app:grow", msg = ROOM } }
 			end
-		elseif msg == "close" then
-			state.open = false
-			state.removing = nil
-		elseif msg == "add" then
+		elseif msg == "add" or (type(msg) == "table" and msg.msg == "add") then
+			-- The Add button, or Enter in the field.
+			if type(msg) == "table" and msg.value ~= nil then
+				state.target = msg.value
+			end
 			local add = added(state.target)
 			if add then
 				state.target = ""
@@ -257,6 +275,7 @@ return component {
 			return ask(state, { remove = msg.remove })
 		elseif msg.problem then
 			-- What the shell heard went wrong with a change the agent asked for.
+			state.grew = state.grew or (not state.open and props.launcher == true)
 			state.open = true
 			state.busy = false
 			state.problem = msg.problem
