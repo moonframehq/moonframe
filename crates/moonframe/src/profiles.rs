@@ -392,7 +392,8 @@ fn update(user: &Path, shipped: &[PathBuf], name: &str, yes: bool) -> Result<(),
     // mods it trusts is not known here, so every mod is asked about.
     let known = packages::enabled_layers(&profile, true).1.is_some();
     let updated = packages::print_update(&profile, None, &|contents| {
-        // The app may change its requirements; its kind may not change.
+        // The app may change its requirements; an update refuses a package
+        // that changes its kind.
         match contents.app {
             Some(_) => packages::approve(contents, &writers, yes, &profile),
             None if known => approve_mod(contents, &writers, yes, &profile),
@@ -407,6 +408,7 @@ fn update(user: &Path, shipped: &[PathBuf], name: &str, yes: bool) -> Result<(),
     for package in packages::installed(&profile)? {
         if let Ok(contents) = &package.contents
             && contents.app.is_some()
+            && known
         {
             missing += install_requires(&profile, shipped, folder.as_deref(), contents, yes);
         }
@@ -723,5 +725,16 @@ mod tests {
         // Asking fails here, where no one can answer.
         assert!(update(&user, &[], "simple", false).is_err());
         assert_eq!(update(&user, &[], "simple", true), Ok(()));
+
+        // Nor may it become an app, whatever it is allowed.
+        fs::write(
+            remote.join("moonframe.toml"),
+            "[app]\nname = 'kit'\nrequires = ['./more']\n",
+        )
+        .unwrap();
+        commit("main.luau");
+        commit("more/mods/desk/main.luau");
+        assert!(update(&user, &[], "simple", true).is_err());
+        assert!(packages::enabled_layers(&profile, true).1.is_none());
     }
 }
