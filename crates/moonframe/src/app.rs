@@ -48,6 +48,8 @@ use {crate::terminal::Terminals, listeners::wake_on_output};
 // keep-sorted start
 mod acting;
 mod activity;
+#[cfg(any(feature = "acp", feature = "chat"))]
+mod agents;
 mod appearance;
 mod block_picking;
 mod capturing;
@@ -56,6 +58,7 @@ mod devtools;
 mod dialogs;
 mod entries;
 mod fonts;
+mod growth;
 pub(crate) mod guard;
 mod history;
 mod hub;
@@ -94,10 +97,12 @@ mod window_closed;
 mod window_state;
 mod windows;
 mod zooming;
+#[cfg(any(feature = "acp", feature = "chat"))]
+pub(crate) use acting::Chosen;
 #[cfg(all(test, unix, feature = "markdown"))]
 pub(crate) use picking::selection_file;
 pub(crate) use {
-    acting::{Chosen, Windows},
+    acting::{Which, Windows},
     activity::shortcut_chord,
     fonts::list_ahead as list_fonts_ahead,
 };

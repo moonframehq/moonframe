@@ -39,6 +39,10 @@ tempfile.workspace   = true
 
 [[bench]]
 harness = false
+name    = "agent_chat_bench"
+
+[[bench]]
+harness = false
 name    = "cabinet_views_bench"
 
 [[bench]]

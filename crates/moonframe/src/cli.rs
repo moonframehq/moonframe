@@ -203,10 +203,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             return ExitCode::from(2);
         },
     };
-    #[cfg(all(
-        any(feature = "diagram", feature = "tracks", feature = "fs"),
-        any(feature = "acp", feature = "chat")
-    ))]
+    #[cfg(any(feature = "acp", feature = "chat"))]
     crate::mcp::offer();
     {
         use tracing_subscriber::{
@@ -603,8 +600,11 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             },
             cx,
         );
+        #[cfg(any(feature = "acp", feature = "chat"))]
+        crate::agent_access::listen(launch.windows.clone());
         // A panel hangs under its item: no place to remember.
         let placement = placement.filter(|_| chrome.remember && !panel);
+        let least = chrome.min_size.unwrap_or(moonframe_core::SMALLEST_WINDOW);
         // The shell's size if it asks, kept within the screen.
         let (width, height) = crate::variants::size_asked()
             .or(chrome.size)
@@ -626,7 +626,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             Some(cell) => (WindowBounds::Windowed(cell), None),
             None => placement
                 .as_ref()
-                .and_then(|(_, saved)| crate::placement::reopen(saved.as_ref()?, cx))
+                .and_then(|(_, saved)| crate::placement::reopen(saved.as_ref()?, least, cx))
                 .map_or_else(
                     || {
                         let size = size(px(width), px(height));
@@ -643,7 +643,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         let smallest = if cell.is_some() || crate::variants::hidden() {
             (160., 100.)
         } else {
-            crate::placement::SMALLEST
+            least
         };
         let options = WindowOptions {
             window_bounds: Some(window_bounds),

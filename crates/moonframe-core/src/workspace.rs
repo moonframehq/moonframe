@@ -10,6 +10,7 @@
 //! ```
 
 // keep-sorted start
+mod agents;
 mod ahead;
 mod capture;
 mod cause;
@@ -33,6 +34,7 @@ mod windows;
 
 pub(crate) use scope::read_style;
 pub use {
+    agents::{AgentOffer, agent_mod},
     ahead::ReadAhead,
     capture::{
         CaptureError, CaptureGrant, CapturePicker, ComponentCapture, ComponentReplay, EditPreview,

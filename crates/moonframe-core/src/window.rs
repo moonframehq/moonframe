@@ -87,6 +87,8 @@ pub struct Chrome {
     /// The size the window opens at, `(width, height)`, before the user
     /// resizes it; the host's default when unset.
     pub size: Option<(f32, f32)>,
+    /// The smallest the user can make it; the host's when unset.
+    pub min_size: Option<(f32, f32)>,
     /// Whether the window opens where and as large as it last was, rather
     /// than at `size` in the middle of the screen (`remember = false`).
     pub remember: bool,
@@ -98,14 +100,18 @@ impl Default for Chrome {
             titlebar: Titlebar::default(),
             traffic_lights: None,
             size: None,
+            min_size: None,
             remember: true,
         }
     }
 }
 
-/// The sizes a shell may ask the window to open at.
-const WINDOW_WIDTH: std::ops::RangeInclusive<f32> = 640.0..=4000.0;
-const WINDOW_HEIGHT: std::ops::RangeInclusive<f32> = 400.0..=3000.0;
+/// The smallest a main window is unless its shell's `min_size` says so.
+pub const SMALLEST_WINDOW: (f32, f32) = (640.0, 400.0);
+
+/// The sizes a shell may ask of the window.
+const WINDOW_WIDTH: std::ops::RangeInclusive<f32> = 320.0..=4000.0;
+const WINDOW_HEIGHT: std::ops::RangeInclusive<f32> = 100.0..=3000.0;
 
 /// How far traffic lights can move from the corner.
 const TRAFFIC_LIGHTS: std::ops::RangeInclusive<f32> = 0.0..=200.0;
@@ -116,23 +122,35 @@ impl Read for Chrome {
             "titlebar",
             "traffic_lights",
             "size",
+            "min_size",
             "remember",
         ]])?;
-        let size = match fields.raw("size") {
-            None => None,
-            Some(value) => {
-                let cx = cx.key("size");
-                let size = Fields::read(value, &cx, &[&["width", "height"]])?;
-                Some((
-                    size.number("width", WINDOW_WIDTH)?.unwrap_or(1280.0),
-                    size.number("height", WINDOW_HEIGHT)?.unwrap_or(820.0),
-                ))
-            },
+        let pair = |key: &str, or: (f32, f32)| -> Result<Option<(f32, f32)>, Error> {
+            let Some(value) = fields.raw(key) else {
+                return Ok(None);
+            };
+            let size = Fields::read(value, &cx.key(key), &[&["width", "height"]])?;
+            Ok(Some((
+                size.number("width", WINDOW_WIDTH)?.unwrap_or(or.0),
+                size.number("height", WINDOW_HEIGHT)?.unwrap_or(or.1),
+            )))
         };
+        let size = pair("size", (1280.0, 820.0))?;
+        let min_size = pair("min_size", SMALLEST_WINDOW)?;
+        let least = min_size.unwrap_or(SMALLEST_WINDOW);
+        if let Some(size) = size
+            && (size.0 < least.0 || size.1 < least.1)
+        {
+            return Err(cx.key("size").fail(format!(
+                "is smaller than the window may be, {} by {}; `min_size` sets that",
+                least.0, least.1
+            )));
+        }
         Ok(Self {
             titlebar: fields.get("titlebar")?.unwrap_or_default(),
             traffic_lights: traffic_lights(&fields, cx)?,
             size,
+            min_size,
             remember: fields.get("remember")?.unwrap_or(true),
         })
     }

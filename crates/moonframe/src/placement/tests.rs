@@ -1,4 +1,4 @@
-use super::*;
+use {super::*, moonframe_core::SMALLEST_WINDOW};
 
 fn frame(x: f32, y: f32, width: f32, height: f32) -> Frame {
     Frame {
@@ -19,21 +19,21 @@ const SCREEN: Frame = Frame {
 #[test]
 fn a_frame_on_the_screen_reopens_where_it_was() {
     let kept = frame(100., 80., 1200., 760.);
-    assert_eq!(fit(kept, SCREEN), Some(kept));
+    assert_eq!(fit(kept, SCREEN, SMALLEST_WINDOW), Some(kept));
     // Exactly the screen.
-    assert_eq!(fit(SCREEN, SCREEN), Some(SCREEN));
+    assert_eq!(fit(SCREEN, SCREEN, SMALLEST_WINDOW), Some(SCREEN));
 }
 
 #[test]
 fn a_frame_partly_off_the_screen_is_moved_onto_it() {
     // Hanging off the right and the bottom.
     assert_eq!(
-        fit(frame(1000., 600., 800., 500.), SCREEN),
+        fit(frame(1000., 600., 800., 500.), SCREEN, SMALLEST_WINDOW),
         Some(frame(640., 400., 800., 500.))
     );
     // Hanging off the left, its title bar under the menu bar.
     assert_eq!(
-        fit(frame(-300., 10., 800., 500.), SCREEN),
+        fit(frame(-300., 10., 800., 500.), SCREEN, SMALLEST_WINDOW),
         Some(frame(0., 25., 800., 500.))
     );
 }
@@ -41,44 +41,53 @@ fn a_frame_partly_off_the_screen_is_moved_onto_it() {
 #[test]
 fn a_frame_larger_than_the_screen_shrinks_to_it() {
     // Kept on a larger screen, reopened on a laptop's.
-    assert_eq!(fit(frame(200., 100., 2400., 1300.), SCREEN), Some(SCREEN));
+    assert_eq!(
+        fit(frame(200., 100., 2400., 1300.), SCREEN, SMALLEST_WINDOW),
+        Some(SCREEN)
+    );
 }
 
 #[test]
 fn a_frame_off_the_screen_comes_back_onto_it() {
     // Far to the right, past a screen that is gone.
     assert_eq!(
-        fit(frame(1600., 100., 1200., 800.), SCREEN),
+        fit(frame(1600., 100., 1200., 800.), SCREEN, SMALLEST_WINDOW),
         Some(frame(240., 100., 1200., 800.))
     );
     // Only a sliver left on the screen; below it.
     assert_eq!(
-        fit(frame(1400., 100., 1200., 800.), SCREEN),
+        fit(frame(1400., 100., 1200., 800.), SCREEN, SMALLEST_WINDOW),
         Some(frame(240., 100., 1200., 800.))
     );
     assert_eq!(
-        fit(frame(100., 890., 800., 500.), SCREEN),
+        fit(frame(100., 890., 800., 500.), SCREEN, SMALLEST_WINDOW),
         Some(frame(100., 400., 800., 500.))
     );
     // Never smaller than the window's smallest, where the screen has room.
     assert_eq!(
-        fit(frame(100., 100., 300., 200.), SCREEN),
-        Some(frame(100., 100., SMALLEST.0, SMALLEST.1))
+        fit(frame(100., 100., 300., 200.), SCREEN, SMALLEST_WINDOW),
+        Some(frame(100., 100., SMALLEST_WINDOW.0, SMALLEST_WINDOW.1))
     );
     // Not a frame.
-    assert_eq!(fit(frame(f32::NAN, 0., 800., 500.), SCREEN), None);
-    assert_eq!(fit(frame(0., 100., 0., 500.), SCREEN), None);
+    assert_eq!(
+        fit(frame(f32::NAN, 0., 800., 500.), SCREEN, SMALLEST_WINDOW),
+        None
+    );
+    assert_eq!(
+        fit(frame(0., 100., 0., 500.), SCREEN, SMALLEST_WINDOW),
+        None
+    );
 }
 
 #[test]
 fn a_screen_away_from_the_origin_keeps_its_frames() {
     let left = frame(-1920., 0., 1920., 1080.);
     assert_eq!(
-        fit(frame(-1800., 50., 1000., 700.), left),
+        fit(frame(-1800., 50., 1000., 700.), left, SMALLEST_WINDOW),
         Some(frame(-1800., 50., 1000., 700.))
     );
     assert_eq!(
-        fit(frame(100., 50., 1000., 700.), left),
+        fit(frame(100., 50., 1000., 700.), left, SMALLEST_WINDOW),
         Some(frame(-1000., 50., 1000., 700.))
     );
 }
