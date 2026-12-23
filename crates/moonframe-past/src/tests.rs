@@ -235,6 +235,49 @@ fn chats_that_are_not_the_users_to_carry_on_are_left_out() {
     assert_eq!(asked(home, json!({}))["rows"][0]["gone"], true);
 }
 
+/// A search says when it stopped before the oldest chats, and goes on.
+#[test]
+fn a_search_goes_further_back_when_asked() {
+    let home = home();
+    let mut ask = Ask::read(&json!({ "search": "talk" }));
+    ask.search_at_most(4);
+    let mut list = list(home.path());
+    let found = list.answer(&ask).unwrap();
+    assert_eq!(column(&found, "app"), [""; 0]);
+    assert_eq!(
+        (&found["older"], &found["more"]),
+        (&json!(true), &json!(false))
+    );
+    ask.search_at_most(6);
+    let found = list.answer(&ask).unwrap();
+    assert_eq!(column(&found, "app"), ["pi"]);
+    assert_eq!(found["older"], false);
+    let depth = |depth: u64| Ask::read(&json!({ "depth": depth })).searched();
+    assert_eq!(depth(2), 2 * depth(1));
+    assert_eq!(depth(0), depth(1));
+}
+
+#[test]
+fn an_older_gemini_chat_is_read_however_long() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    write(home, ".gemini/tmp/notes/.project_root", "/notes", 0);
+    let whole = json!({
+        "sessionId": "gemini-2",
+        "messages": [
+            { "type": "info", "content": "x".repeat(2 << 20) },
+            { "type": "user", "content": "Pick a paint" },
+            { "type": "gemini", "content": "Sage.", "toolCalls": ["y".repeat(2 << 20)] },
+        ],
+    });
+    let pretty = serde_json::to_string_pretty(&whole).unwrap();
+    write(home, ".gemini/tmp/notes/chats/session-2.json", &pretty, 1);
+    let found = asked(home, json!({}));
+    assert_eq!(column(&found, "session"), ["gemini-2"]);
+    assert_eq!(column(&found, "title"), ["Pick a paint"]);
+    assert_eq!(column(&found, "reply"), ["Sage."]);
+}
+
 #[test]
 fn a_chat_is_read_again_only_once_it_changed() {
     let home = home();
@@ -309,13 +352,30 @@ fn only_the_readers_are_answered_and_the_agents_are_told_to_all() {
         past.receive(&host, from, ask(id));
         assert_eq!(sent(id)["rows"].as_array().unwrap().len(), 6, "{from}");
     }
-    let published = seen.lock().unwrap().iter().find_map(|event| match event {
-        Event::Published { data, .. } => Some(to_json(data)),
-        _ => None,
-    });
-    let published = published.unwrap();
-    assert_eq!(published["apps"].as_array().unwrap().len(), 6);
-    assert!(!published.to_string().contains("Japan"));
+    let published = || -> Vec<Value> {
+        let seen = seen.lock().unwrap();
+        seen.iter()
+            .filter_map(|event| match event {
+                Event::Published { data, .. } => Some(to_json(data)),
+                _ => None,
+            })
+            .collect()
+    };
+    let told = published();
+    // Asking again told nothing new, so nothing redraws.
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0]["apps"].as_array().unwrap().len(), 6);
+    assert!(!told[0].to_string().contains("Japan"));
+
+    // An agent whose chats went, or came, is seen without a restart.
+    fs::remove_dir_all(home.path().join(".pi")).unwrap();
+    let look = moonframe_providers::from_json(&json!({ "look": true })).unwrap();
+    past.receive(&host, "shell/past-offer#offer", look);
+    let started = Instant::now();
+    while published().len() < 2 && started.elapsed() < Duration::from_secs(10) {
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(published()[1]["apps"].as_array().unwrap().len(), 5);
 }
 
 /// How long this computer's own chats take, told in numbers only:

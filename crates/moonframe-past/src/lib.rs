@@ -6,14 +6,17 @@
 //! Publishes `app.past = { apps = { { id, name } } }`: the agents that have
 //! chats here. Finding that out opens none of them, so an app can ask the
 //! user before any title is read. `id` is the agent's name for the `chat`
-//! provider.
+//! provider. It looks as it starts, at each `list`, and when sent `{ look =
+//! true }`, never on a timer.
 //!
-//! `{ list = true, app?, search?, limit?, id? }` answers `{ reply = id, action
-//! = "list", ok, rows, more }`, newest first. A row is `{ app, name, session,
+//! `{ list = true, app?, search?, limit?, depth?, id? }` answers `{ reply = id,
+//! action = "list", ok, rows, more, older }`, newest first. A row is `{ app, name, session,
 //! cwd, project, title, reply?, updated, age, gone? }`: `{ start = app, load =
 //! session, cwd = cwd }` to the `chat` provider carries it on, unless its
 //! folder is `gone`. `search` looks in titles and projects, `limit` is
-//! [`LIMIT`] unless asked, and `more` says older ones were left out.
+//! [`LIMIT`] unless asked, and `more` says the limit left some out. A search opens the
+//! newest chats only; `older` says it stopped before the oldest, and a `depth`
+//! of 2, 3 and so on goes further back.
 //!
 //! Only the mods in `[settings] readers` are answered: titles and folders say
 //! much about a user, and an app may run mods an agent wrote. Reading happens
@@ -101,11 +104,16 @@ impl Native for Past {
     fn tick(&mut self, _host: &Handle) {}
 
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
-        if message.get("list") != Some(&Data::Bool(true)) {
+        let asks = |key: &str| message.get(key) == Some(&Data::Bool(true));
+        let (list, look) = (asks("list"), asks("look"));
+        if !list && !look {
             return;
         }
         let message = to_json(&message);
         if !self.readers.allows(from) {
+            if !list {
+                return;
+            }
             let why = "providers/past's `readers` does not list this mod";
             host.send(from, answer(&message, Err(why.to_owned())));
             return;
@@ -127,15 +135,25 @@ impl Drop for Past {
 }
 
 fn serve(host: &Handle, questions: &Receiver<Question>, mut list: List) {
-    host.publish_json(&json!({ "apps": list.apps() }));
+    let mut apps = list.apps();
+    host.publish_json(&json!({ "apps": apps }));
     while let Ok(first) = questions.recv() {
         let waiting: Vec<_> = std::iter::once(first).chain(questions.try_iter()).collect();
+        // An agent may have kept its first chat since.
+        let now = list.apps();
+        if now != apps {
+            apps = now;
+            host.publish_json(&json!({ "apps": apps }));
+        }
         for (at, question) in waiting.iter().enumerate() {
+            if question.message["list"] != true {
+                continue;
+            }
             // Typing asks at each key: only the last one still matters.
             let asker = (question.origin, &question.from);
             if waiting[at + 1..]
                 .iter()
-                .any(|later| (later.origin, &later.from) == asker)
+                .any(|later| later.message["list"] == true && (later.origin, &later.from) == asker)
             {
                 continue;
             }

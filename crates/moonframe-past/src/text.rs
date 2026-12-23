@@ -26,11 +26,9 @@ pub(crate) fn begins(path: &Path) -> io::Result<impl Iterator<Item = Value> + us
         .filter_map(|line| serde_json::from_slice(&line).ok()))
 }
 
-/// The start of the file at `path`, up to [`HEAD`] of it.
-pub(crate) fn head(path: &Path) -> io::Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    open(path)?.take(HEAD).read_to_end(&mut bytes)?;
-    Ok(bytes)
+/// The file at `path` from its start, for one that is a single value.
+pub(crate) fn whole(path: &Path) -> io::Result<BufReader<File>> {
+    open(path).map(BufReader::new)
 }
 
 /// The end of the file at `path`, which may begin within a line.

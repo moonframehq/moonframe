@@ -17,26 +17,44 @@ use {
     },
 };
 
-/// The most chats a search opens: the newest ones.
+/// The chats a search opens, the newest ones, for each `depth` asked.
 const SEARCHED: usize = 1500;
 
 pub(crate) struct Ask {
     app: Option<String>,
     search: String,
     limit: usize,
+    /// The most chats a search opens.
+    searched: usize,
 }
 
 impl Ask {
     pub(crate) fn read(message: &Value) -> Self {
         let text = |key: &str| message.get(key).and_then(Value::as_str);
         let limit = message.get("limit").and_then(Value::as_u64);
+        let depth = message.get("depth").and_then(Value::as_u64);
+        let depth = depth.map_or(1, |depth| {
+            usize::try_from(depth).unwrap_or(usize::MAX).max(1)
+        });
         Self {
             app: text("app").map(str::to_owned),
             search: text("search").unwrap_or_default().trim().to_lowercase(),
             limit: limit.map_or(LIMIT, |limit| {
                 usize::try_from(limit).unwrap_or(MOST).clamp(1, MOST)
             }),
+            searched: depth.saturating_mul(SEARCHED),
         }
+    }
+}
+
+#[cfg(test)]
+impl Ask {
+    pub(crate) fn search_at_most(&mut self, chats: usize) {
+        self.searched = chats;
+    }
+
+    pub(crate) fn searched(&self) -> usize {
+        self.searched
     }
 }
 
@@ -65,7 +83,7 @@ impl List {
             .collect()
     }
 
-    /// `{ rows, more }`, or nothing once stopped.
+    /// `{ rows, more, older }`, or nothing once stopped.
     pub(crate) fn answer(&mut self, ask: &Ask) -> Option<Value> {
         let mut found: Vec<Found> = Vec::new();
         for root in &self.roots {
@@ -78,13 +96,13 @@ impl List {
         }
         found.sort_by_key(|one| std::cmp::Reverse(one.updated));
         let now = Utc::now().timestamp_millis();
-        let (mut rows, mut more) = (Vec::new(), false);
+        let (mut rows, mut more, mut older) = (Vec::new(), false, false);
         for (opened, one) in found.iter().enumerate() {
             if self.stopped.load(Ordering::Relaxed) {
                 return None;
             }
-            if !ask.search.is_empty() && opened >= SEARCHED {
-                more = true;
+            if !ask.search.is_empty() && opened >= ask.searched {
+                older = true;
                 break;
             }
             let Some(chat) = self.chat(one) else {
@@ -114,7 +132,7 @@ impl List {
             }
             rows.push(row);
         }
-        Some(json!({ "rows": rows, "more": more }))
+        Some(json!({ "rows": rows, "more": more, "older": older }))
     }
 
     fn chat(&mut self, one: &Found) -> Option<Chat> {

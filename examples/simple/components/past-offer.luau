@@ -4,7 +4,7 @@
 
 local icon_button = use "icon-button"
 
-type Props = { apps: { any } }
+type Props = { apps: { any }? }
 
 -- Names said in full; one more would not fit beside the button.
 local NAMED = 2
@@ -28,7 +28,7 @@ return component {
 	category = "Simple",
 	icon = "history",
 	description = "One line that offers to continue a chat from Claude Code, Codex, Copilot and other agents.",
-	when = "Over a new chat in Simple, while `app.past.apps` has any and the user neither used it nor sent it away. It tells its mod `past` when clicked, and `past-dismissed`.",
+	when = "Over a new chat in Simple, until the user used it or sent it away: it draws nothing while no agent has chats. As it is mounted it asks `provider:past` to look again, so give it a new `id` for each new chat. It tells its mod `past` when clicked, and `past-dismissed`.",
 	props = {
 		["apps"] = "`app.past.apps`: { id, name }, those that have chats here",
 	},
@@ -38,9 +38,23 @@ return component {
 	},
 	example = { apps = { { id = "claude", name = "Claude Code" }, { id = "codex", name = "Codex" }, { id = "copilot", name = "Copilot" } } },
 
+	-- An agent may have kept its first chat since the app started.
+	init = function(_: any, _: Props, _: boolean)
+		return {}, { { to = "provider:past", msg = { look = true } } }
+	end,
+
+	-- With a state of its own it hears its clicks, which are its parent's.
+	update = function(state: any, msg: any)
+		if msg == "past" or msg == "past-dismissed" then
+			return state, { { to = "parent", msg = msg } }
+		end
+		return state, nil
+	end,
+
 	build = function(props: Props)
-		if #props.apps == 0 then
-			return nil
+		local apps = props.apps or {}
+		if #apps == 0 then
+			return ui.row { width = 0, shrink = false }
 		end
 		return ui.row {
 			shrink = false,
@@ -50,7 +64,7 @@ return component {
 				align = "center",
 				msg = "past",
 				ui.icon { name = "history", size = "small", tone = "muted" },
-				ui.text { `Continue something from {names(props.apps)}`, size = "small", tone = "accent", truncate = true },
+				ui.text { `Continue something from {names(apps)}`, size = "small", tone = "accent", truncate = true },
 			},
 			ui.spacer(),
 			icon_button { icon = "x", size = "small", tooltip = "Don't show this again", msg = "past-dismissed" },

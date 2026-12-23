@@ -18,6 +18,8 @@ type State = {
 	-- Numbers the questions, so an answer to an older one is dropped.
 	seq: number,
 	limit: number,
+	-- How far back a search goes, in steps of the provider's.
+	depth: number,
 	problem: string?,
 }
 
@@ -33,7 +35,7 @@ local ICONS: { [string]: string } = {
 }
 
 -- What was answered last, and to which question.
-local found: { seq: number, rows: { Row }, more: boolean }? = nil
+local found: { seq: number, rows: { Row }, more: boolean, older: boolean }? = nil
 
 local function ask(state: State): { any }
 	state.seq += 1
@@ -44,6 +46,7 @@ local function ask(state: State): { any }
 	end
 	if state.query ~= "" then
 		msg.search = state.query
+		msg.depth = state.depth
 	end
 	return { { to = "provider:past", msg = msg } }
 end
@@ -151,6 +154,7 @@ return component<<Props>> {
 			query = "",
 			seq = kept.seq or 0,
 			limit = PAGE,
+			depth = 1,
 		}
 		if state.allowed then
 			return state, ask(state)
@@ -163,7 +167,7 @@ return component<<Props>> {
 		if type(msg) == "table" and msg.action == "list" then
 			if msg.reply == `past:{state.seq}` then
 				if msg.ok then
-					found = { seq = state.seq, rows = msg.rows or {}, more = msg.more == true }
+					found = { seq = state.seq, rows = msg.rows or {}, more = msg.more == true, older = msg.older == true }
 				else
 					state.problem = msg.error or "Your chats could not be read."
 				end
@@ -175,15 +179,22 @@ return component<<Props>> {
 			return state, nil
 		elseif type(msg) == "table" and msg.select then
 			state.app = msg.select
+			state.depth = 1
 			state.limit = PAGE
 			return state, ask(state)
 		elseif kind == "query" then
 			state.query = string.match(msg.value or "", "^%s*(.-)%s*$") or ""
+			state.depth = 1
 			state.limit = PAGE
 			return state, ask(state)
 		elseif kind == "more" then
 			if found and found.seq == state.seq and found.more and state.limit < MOST then
 				state.limit = math.min(state.limit + PAGE, MOST)
+				return state, ask(state)
+			end
+		elseif kind == "older" then
+			if found and found.seq == state.seq and found.older then
+				state.depth += 1
 				return state, ask(state)
 			end
 		elseif type(msg) == "table" and msg.open then
@@ -224,6 +235,14 @@ return component<<Props>> {
 			#props.apps > 1 and ui.row { shrink = false, style = { padding = { 6, 16 } }, segmented { small = true, selected = state.app, options = options } },
 			state.problem and ui.row { shrink = false, style = { padding = { 0, 20, 6, 20 } }, ui.text { state.problem, size = "small", tone = "warning", wrap = true } },
 			body,
+			not props.rows and found and found.older and state.query ~= "" and ui.row {
+				shrink = false,
+				align = "center",
+				gap = "small",
+				style = { padding = { 6, 20, 0, 20 } },
+				ui.text { "Older chats were not searched.", size = "small", tone = "muted" },
+				ui.button { "Search Older", small = true, variant = "outline", msg = "older" },
+			},
 			ui.row {
 				shrink = false,
 				style = { padding = { 8, 16, 16, 16 } },
