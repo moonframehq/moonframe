@@ -82,6 +82,7 @@
 mod asks;
 mod auto;
 mod commands;
+pub mod copy;
 mod export;
 mod keep;
 mod offers;
