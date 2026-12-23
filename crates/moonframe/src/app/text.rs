@@ -41,6 +41,8 @@ impl MoonframeApp {
     }
 
     /// Answers the shell's `app:window-state`, or a component's it drew.
+    /// Saved states are read on a background thread so the window thread never
+    /// waits on SQLite or disk.
     pub(super) fn window_state(
         &mut self,
         from: &str,
@@ -54,17 +56,34 @@ impl MoonframeApp {
             );
             return;
         }
-        let state = self
-            .workspace
-            .window_state(&request.of, request.id.as_deref());
-        let sketch = request
-            .sketch
-            .then(|| {
-                self.workspace
-                    .window_sketch(&request.of, request.id.as_deref())
-            })
-            .flatten();
-        self.deliver(from, request.answer(state, sketch), cx);
+        let sketch_for = |workspace: &Workspace, request: &WindowStateRequest| {
+            request
+                .sketch
+                .then(|| workspace.window_sketch(&request.of, request.id.as_deref()))
+                .flatten()
+        };
+        let Some(read_saved) = self.workspace.window_state_reader() else {
+            let state = self
+                .workspace
+                .window_state_with_saved(&request.of, Default::default());
+            let sketch = sketch_for(&self.workspace, &request);
+            self.deliver(from, request.answer(state, sketch), cx);
+            return;
+        };
+        let from = from.to_owned();
+        let prefix = Workspace::window_state_prefix(&request.of);
+        cx.spawn(async move |this, cx| {
+            let saved = cx
+                .background_executor()
+                .spawn(async move { read_saved(&prefix) })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                let state = app.workspace.window_state_with_saved(&request.of, saved);
+                let sketch = sketch_for(&app.workspace, &request);
+                app.deliver(&from, request.answer(state, sketch), cx);
+            });
+        })
+        .detach();
     }
 
     /// Does the shell's `app:window-restore`, or a component's it drew.

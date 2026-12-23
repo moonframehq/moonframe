@@ -123,14 +123,19 @@ fn an_account_is_switched_off_connected_and_disconnected(cx: &mut TestAppContext
     });
     assert_eq!(server.asked()[2], ("home".to_owned(), Act::Connect));
 
-    click(cx, "settings-Plugins");
-    until(cx, "the plugins", |cx| {
-        cx.debug_bounds("connection-1").is_none()
-    });
-    click(cx, "settings-Connections");
-    until(cx, "the connections", |cx| {
-        cx.debug_bounds("connection-1").is_some()
-    });
+    #[cfg(not(feature = "sealed"))]
+    {
+        click(cx, "settings-Plugins");
+        until(cx, "the plugins", |cx| {
+            cx.debug_bounds("connection-1").is_none()
+        });
+        click(cx, "settings-Connections");
+        until(cx, "the connections", |cx| {
+            cx.debug_bounds("connection-1").is_some()
+        });
+    }
+    #[cfg(feature = "sealed")]
+    assert!(cx.debug_bounds("settings-Plugins").is_none());
     cx.simulate_keystrokes("escape");
     until(cx, "closing", |cx| cx.windows().is_empty());
 }

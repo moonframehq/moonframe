@@ -21,7 +21,7 @@ mod session;
 // keep-sorted end
 
 use {
-    crate::{Chat, Shared, lock, send},
+    crate::{Chat, Shared, lock, send_to},
     base64::Engine as _,
     herdr_chat_protocol::{ATTACHED, EntryKind, Transcript},
     moonframe_providers::Handle,
@@ -46,6 +46,9 @@ const MAX_ALL: u64 = 100 << 20;
 const MAX_NOTE: usize = 16 << 10;
 /// The longest name of a file made for sharing, in characters.
 const MAX_NAME: usize = 60;
+
+/// Why nothing is written where a message says.
+pub(crate) const NOT_PICKED: &str = "pick a place to save first";
 
 /// What an export is made from, copied so the chats are not held up.
 struct Source {
@@ -84,6 +87,11 @@ pub(crate) fn start(
     };
     let to = match text("to").map(PathBuf::from) {
         Some(to) if !to.is_absolute() => return Err("`to` is a whole path".to_owned()),
+        // A path in a message proves nothing: any mod that may drive chats
+        // could send one.
+        Some(to) if !moonframe_providers::take_save(from, &to) => {
+            return Err(NOT_PICKED.to_owned());
+        },
         Some(to) => to,
         None => moonframe_packages::paths::shared()
             .join("chats")
@@ -95,6 +103,7 @@ pub(crate) fn start(
         .get("id")
         .cloned()
         .unwrap_or_else(|| json!("export"));
+    let origin = host.origin();
     let (host, from) = (host.clone(), from.to_owned());
     thread::Builder::new()
         .name("chat-export".to_owned())
@@ -111,7 +120,7 @@ pub(crate) fn start(
             let mut answer = answer;
             answer["action"] = json!("export");
             answer["reply"] = reply;
-            send(&host, &from, &answer);
+            send_to(&host, origin, &from, &answer);
         })
         .map_err(|error| error.to_string())?;
     Ok(None)
@@ -259,6 +268,26 @@ pub(crate) fn save(
     })();
     if written.is_err() {
         let _ = fs::remove_file(&partial);
+    }
+    written
+}
+
+/// Like [`save`], but refuses to overwrite an existing file at `to`.
+pub(crate) fn save_new(
+    to: &Path,
+    write: impl FnOnce(fs::File) -> io::Result<fs::File>,
+) -> io::Result<()> {
+    if let Some(dir) = to.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let file = options.open(to)?;
+    let written = write(file).and_then(|file| file.sync_all());
+    if written.is_err() {
+        let _ = fs::remove_file(to);
     }
     written
 }

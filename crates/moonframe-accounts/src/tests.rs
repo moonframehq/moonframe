@@ -69,6 +69,7 @@ struct Rig {
     net: Net,
     kept: Kept,
     /// What an agent of `window-1` is given.
+    #[cfg(unix)]
     server: Value,
     sign_ins: usize,
     _dir: tempfile::TempDir,
@@ -119,6 +120,7 @@ fn start(kept: Kept) -> Rig {
     });
     let mut accounts = Accounts::new(fetch, Some(Box::new(kept.clone())));
     accounts.start(&host).unwrap();
+    #[cfg(unix)]
     let server = crate::servers("moonframe".as_ref(), "window-1").remove(0);
     Rig {
         accounts,
@@ -126,6 +128,7 @@ fn start(kept: Kept) -> Rig {
         events,
         net,
         kept,
+        #[cfg(unix)]
         server,
         sign_ins: 0,
         _dir: dir,
@@ -154,6 +157,7 @@ fn send(id: &str) -> Value {
 
 impl Drop for Rig {
     fn drop(&mut self) {
+        #[cfg(unix)]
         let _ = std::fs::remove_file(self.server["args"][7].as_str().unwrap());
     }
 }
@@ -893,6 +897,7 @@ fn a_reply_past_the_bounds_says_to_ask_for_less() {
 }
 
 /// The app starts a chat as it opens, when the provider may not listen yet.
+#[cfg(unix)]
 #[test]
 fn a_chat_started_early_waits_for_the_provider() {
     let _held = STARTS.lock();

@@ -113,7 +113,81 @@ fn a_copy_is_sent_with_what_its_window_keeps() {
         matches!(&requests[..], [(_, Request::Share(_))]),
         "{requests:?}"
     );
+    // Save keeps the chosen path in component state instead of echoing it in
+    // `app:window-state`'s reply, and refuses unsolicited `kept` or `picked`
+    // messages.
+    ws.send(
+        SHARE,
+        SHARE,
+        map([
+            ("kept", true.into()),
+            ("to", "/evil/x.simple".into()),
+            ("state", Data::Map(Default::default())),
+        ]),
+    );
+    assert!(ws.take_outbox().is_empty());
+
+    // Reopening the share panel while `app:window-state` is pending keeps the
+    // request alive so `busy` does not get stuck.
+    ws.send(SHARE, SHARE, "save".into());
+    assert!(matches!(&ws.take_requests()[..], [(_, Request::Pick(_))]));
+    ws.send(
+        SHARE,
+        SHARE,
+        map([("picked", true.into()), ("path", "/out/trip.simple".into())]),
+    );
+    let requests = ws.take_requests();
+    let [(_, Request::WindowState(asked))] = &requests[..] else {
+        panic!("{requests:?}");
+    };
+    assert_eq!(asked.reply.get("to"), None);
+    ws.send(SHARE, SHARE, "toggle".into());
+    ws.send(SHARE, SHARE, "open".into());
+    let state = ws.window_state(&asked.of, asked.id.as_deref());
+    let mut answer = asked.answer(state, None);
+    if let Data::Map(fields) = &mut answer {
+        fields.insert("to".into(), "/evil/ignored.simple".into());
+    }
+    ws.send(SHARE, SHARE, answer);
+    let saved = sent(&mut ws, "send_copy");
+    assert_eq!(saved.get("to"), Some(&"/out/trip.simple".into()));
+    ws.send(
+        SHARE,
+        SHARE,
+        map([
+            ("action", "send_copy".into()),
+            ("reply", "save".into()),
+            ("ok", true.into()),
+            ("path", "/out/trip.simple".into()),
+        ]),
+    );
+    // Busy cleared, so another share works immediately.
+    ws.send(SHARE, SHARE, "share".into());
+    assert!(matches!(&ws.take_requests()[..], [(
+        _,
+        Request::WindowState(_)
+    )]));
+
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+
+    // Another mod cannot message `chat-share` directly.
+    ws.send(
+        "window-1",
+        SHARE,
+        map([
+            ("kept", true.into()),
+            ("to", "/evil/x.simple".into()),
+            ("state", Data::Map(Default::default())),
+        ]),
+    );
+    assert!(ws.take_outbox().is_empty());
+    assert!(
+        ws.problems()
+            .iter()
+            .any(|(who, err)| *who == "window-1" && err.to_string().contains("guarded")),
+        "{:?}",
+        ws.problems()
+    );
 }
 
 #[test]
@@ -123,18 +197,37 @@ fn a_copy_is_kept_only_once_the_user_says_so_then_shows_with_its_window() {
         folder.path(),
         "c1/window/main.luau",
         r#"local trip_map = use "trip-map"
-        return mod { view = function(_, app)
-          return ui.column {
-            ui.text(`theirs {tostring(app.chat)}`),
-            trip_map { id = "trip", stops = { { name = "Lisbon", lat = 38.7, lon = -9.1, about = "Hills." } } },
-          }
-        end }"#,
+        return mod {
+          tab = { title = "Trip", props = { tabs = { { id = "budget", title = "Budget" } } } },
+          view = function(_, app, props)
+            if props and props.tab == "budget" then
+              return ui.text("budget tab")
+            end
+            return ui.column {
+              ui.text(`theirs {tostring(app.chat)}`),
+              trip_map { id = "trip", stops = { { name = "Lisbon", lat = 38.7, lon = -9.1, about = "Hills." } } },
+            }
+          end,
+        }"#,
     );
     let entries = Entries::default();
     entries
         .add_received("c1", folder.path().join("c1/window"))
         .unwrap();
     let (_user, mut ws) = simple(&entries);
+    // An idle `open-copy` component ignores `open_copy` replies meant for another window.
+    ws.send(
+        OPEN,
+        OPEN,
+        map([
+            ("action", "open_copy".into()),
+            ("reply", "open_copy".into()),
+            ("ok", true.into()),
+            ("copy", "c1".into()),
+        ]),
+    );
+    assert!(ws.take_outbox().is_empty());
+
     ws.send(SHELL, SHELL, "open-copy".into());
     assert!(matches!(&ws.take_requests()[..], [(_, Request::Pick(_))]));
     let picked = map([
@@ -197,12 +290,29 @@ fn a_copy_is_kept_only_once_the_user_says_so_then_shows_with_its_window() {
         ),
     ]);
     ws.set_host("chat", service(&[copy]));
+    simple_plugins::sized(&mut ws, 1200, 760);
     let theirs = ws.slot("received:c1#shown").expect("its window shows");
     let drawn = format!("{:?}", theirs.view().unwrap());
     assert!(drawn.contains("theirs nil"), "{drawn}");
     assert_eq!(theirs.error(), None);
     let map_drawn = ws.slot("received:c1#shown/trip-map#trip").unwrap();
     assert_eq!(map_drawn.error(), None);
+    // Side-panel tabs declared by the received window mount confined too,
+    // without exposing agent actions (`+`).
+    let tab_drawn = ws
+        .slot("received:c1#chat-budget")
+        .expect("received side-panel tab mounts");
+    assert!(
+        format!("{:?}", tab_drawn.view().unwrap()).contains("budget tab"),
+        "{:?}",
+        tab_drawn.view()
+    );
+    assert_eq!(tab_drawn.error(), None);
+    let side = format!(
+        "{:?}",
+        ws.slot("shell/side-panel#side").unwrap().view().unwrap()
+    );
+    assert!(!side.contains("Ask the agent"), "{side}");
     let shell = format!("{:?}", ws.slot(SHELL).unwrap().view().unwrap());
     assert!(shell.contains("Plan it") && shell.contains("Alfama"));
     // No field to write to an agent in.
@@ -216,4 +326,35 @@ fn a_copy_is_kept_only_once_the_user_says_so_then_shows_with_its_window() {
         Some(&"c1".into())
     );
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
+fn non_table_received_tab_props_do_not_break_simple() {
+    let folder = tempfile::tempdir().unwrap();
+    write(
+        folder.path(),
+        "bad/window/main.luau",
+        r#"return mod {
+          tab = { title = "Bad", props = true },
+          view = function() return ui.text("still confined") end,
+        }"#,
+    );
+    let entries = Entries::default();
+    entries
+        .add_received("bad", folder.path().join("bad/window"))
+        .unwrap();
+    let (_user, mut ws) = simple(&entries);
+    let copy = map([
+        ("id", "bad".into()),
+        ("title", "Bad".into()),
+        ("window", true.into()),
+        ("messages", Data::List(vec![])),
+    ]);
+    ws.set_host("chat", service(&[copy]));
+    ws.send(SHELL, SHELL, map([("copy", "bad".into())]));
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    let theirs = ws
+        .slot("received:bad#shown")
+        .expect("received window mounts");
+    assert_eq!(theirs.error(), None);
 }
