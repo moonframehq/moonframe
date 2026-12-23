@@ -253,6 +253,33 @@ fn an_agent_sees_the_views_and_moves_them() {
 }
 
 #[test]
+fn a_pane_listed_otherwise_shows_so_where_it_is() {
+    let two = |first: &str, second: &str| format!("panes = {{ {first}, {second} }}");
+    let (one, other) = ("{ id = 'one', min = 300 }", "{ id = 'two', min = 300 }");
+    let (dir, mut ws) = on_chat(1900, &two(one, other));
+    place(&mut ws, "pane-two", "window");
+    windows(&mut ws);
+    let views = |ws: &Workspace| {
+        let tells = ws.agent_offers().remove(0).tells.unwrap();
+        format!("{:?}", tells.get("views"))
+    };
+    save(
+        &dir,
+        &mut ws,
+        &two(
+            "{ id = 'two', title = 'Second', min = 300 }",
+            "{ id = 'one', title = 'First', min = 400 }",
+        ),
+    );
+    assert_eq!(beside(&ws), ["shown", "pane-one"]);
+    assert_eq!(windows(&mut ws), (vec![], vec![]));
+    assert!(views(&ws).contains("First") && views(&ws).contains("Second"));
+    // In the order they are listed in now.
+    place(&mut ws, "pane-two", "beside");
+    assert_eq!(beside(&ws), ["shown", "pane-two", "pane-one"]);
+}
+
+#[test]
 fn only_panes_go_out_by_themselves() {
     // A small layout has no room to spare, and keeps its window and tabs.
     let props = "small = true, tabs = { { id = 'budget' } }";

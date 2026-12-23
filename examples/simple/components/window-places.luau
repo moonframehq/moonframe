@@ -233,6 +233,9 @@ local function unplaced(state: State, props: Props, app: any): { any }?
 			table.insert(changes, { key = view.key, at = at, fits = fits })
 		elseif there.away then
 			table.insert(changes, { key = view.key, at = "window", fits = there.fits })
+		elseif there.title ~= view.title or there.min ~= view.min or there.order ~= view.order then
+			-- Listed otherwise now; it stays where it is.
+			table.insert(changes, { key = view.key, listed = true })
 		end
 	end
 	for key in now do
@@ -302,7 +305,12 @@ return component {
 			for _, change in msg.changes do
 				local now = views[change.key]
 				local view = find(props, change.key)
-				if view then
+				if view and change.listed then
+					if now then
+						now.title, now.min, now.order = view.title, view.min, view.order
+					end
+					continue
+				elseif view then
 					views[change.key] = { at = change.at, title = view.title, where = view.where, fits = change.fits, min = view.min, order = view.order }
 					if change.at == "window" then
 						-- It comes by itself: the user goes on typing.
