@@ -305,7 +305,8 @@ jobs:
       - name: Test
         run: |
           python=$(command -v python3 || command -v python)
-          "$python" -B scripts/ci/framework.py test --all-features
+          # Every crate's failures in one run, not only the first's.
+          "$python" -B scripts/ci/framework.py test --all-features --no-fail-fast
       # Pilot's provider against a real pi and a mock model on a local port:
       # no key, no network past the download. Pinned by version and hash;
       # move both together (SHA256SUMS on pi's release has the hash).
