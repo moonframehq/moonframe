@@ -370,6 +370,14 @@ impl Folders {
         host.chain(bundled).collect()
     }
 
+    /// [`Folders::shipped`], or `None` for a profile whose app is not known:
+    /// it has none installed, and this binary brings none, as when the
+    /// starter's command is given the profile of an app bundled elsewhere.
+    pub fn known_shipped(&self) -> Option<Vec<PathBuf>> {
+        let unknown = self.profile.is_some() && self.app().is_none();
+        (!unknown).then(|| self.shipped())
+    }
+
     /// The app as installed, when it runs from its bundle's own files: an
     /// installed binary can be pointed at a folder of the user's instead.
     pub fn installed(&self) -> Option<Installed> {

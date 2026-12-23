@@ -1,0 +1,107 @@
+//! That [`GATE_KEYS`] holds every key a provider trusts mods by: one that is
+//! missing lets a package take a trusted mod's place unasked.
+
+use {super::*, std::collections::BTreeSet};
+
+fn repository() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn folders(path: &Path) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = fs::read_dir(path)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .collect();
+    found.sort();
+    found
+}
+
+/// Every key read with `Mods::from_settings`, how a native provider reads
+/// the mods it takes messages from.
+#[test]
+fn every_key_native_providers_trust_mods_by_is_a_gate() {
+    let mut keys = BTreeSet::new();
+    let mut left = folders(&repository().join("crates"));
+    while let Some(path) = left.pop() {
+        if path.is_dir() {
+            left.extend(folders(&path));
+        } else if path.extension().is_some_and(|kind| kind == "rs")
+            && !path.ends_with("gate_tests.rs")
+        {
+            let text = fs::read_to_string(&path).unwrap();
+            for call in text.split("from_settings(host.settings(),").skip(1) {
+                keys.extend(call.trim_start().strip_prefix('"').and_then(|rest| {
+                    let (key, _) = rest.split_once('"')?;
+                    Some(key.to_owned())
+                }));
+            }
+        }
+    }
+    assert!(keys.contains("starters"), "the search found {keys:?}");
+    keys.retain(|key| !GATE_KEYS.contains(&key.as_str()));
+    assert!(keys.is_empty(), "add {keys:?} to GATE_KEYS");
+}
+
+/// Every setting that names one of its app's mods, for the providers that
+/// read theirs another way.
+#[test]
+fn every_setting_that_names_a_mod_is_a_gate() {
+    let mut apps = folders(&repository().join("examples"));
+    apps.push(repository().join("app"));
+    let mut missing = BTreeSet::new();
+    for app in apps {
+        let mods: BTreeSet<String> = [app.join("mods"), repository().join("app/mods")]
+            .iter()
+            .flat_map(|mods| folders(mods))
+            .filter_map(|path| Some(path.file_name()?.to_str()?.to_owned()))
+            .collect();
+        for provider in folders(&app.join("providers")) {
+            let Ok(text) = fs::read_to_string(provider.join("provider.toml")) else {
+                continue;
+            };
+            let manifest: toml::Table = text.parse().unwrap();
+            let settings = manifest.get("settings").and_then(toml::Value::as_table);
+            for (key, value) in settings.into_iter().flatten() {
+                let names = |name: &str| mods.contains(name);
+                let gates = match value {
+                    toml::Value::Array(list) => {
+                        list.iter().filter_map(toml::Value::as_str).any(names)
+                    },
+                    toml::Value::Table(table) => table.keys().any(|name| names(name)),
+                    _ => false,
+                };
+                if gates && !GATE_KEYS.contains(&key.as_str()) {
+                    missing.insert(format!("{key} in {}", provider.display()));
+                }
+            }
+        }
+    }
+    assert!(missing.is_empty(), "add to GATE_KEYS: {missing:#?}");
+}
+
+/// The starter's command, given the profile of an app bundled elsewhere,
+/// can't read which mods that app trusts.
+#[test]
+fn a_profile_whose_app_is_elsewhere_is_not_known() {
+    let dir = tempfile::tempdir().unwrap();
+    let user = dir.path().join("user");
+    let folders = |profile: Option<&str>| crate::paths::Folders {
+        builtin: dir.path().join("app"),
+        host: None,
+        user: Some(user.clone()),
+        profile: profile.map(str::to_owned),
+        bundled: None,
+    };
+    assert_eq!(folders(None).known_shipped(), Some(Vec::new()));
+    assert_eq!(folders(Some("simple")).known_shipped(), None);
+    // One installed in the profile is read there.
+    let app = dir.path().join("simple");
+    fs::create_dir_all(&app).unwrap();
+    fs::write(app.join("moonframe.toml"), "[app]\nname = 'simple'\n").unwrap();
+    fs::write(app.join("main.luau"), "return mod {}").unwrap();
+    let own = crate::paths::profile(&user, "simple");
+    link(&own, app.to_str().unwrap(), &|_| Ok(())).unwrap();
+    assert_eq!(folders(Some("simple")).known_shipped(), Some(Vec::new()));
+}

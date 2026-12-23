@@ -331,8 +331,11 @@ const GATE_KEYS: &[&str] = &[
     "editors",
     "files",
     "folders",
+    "openers",
+    "owners",
     "readers",
     "recorders",
+    "runners",
     "starters",
     "within",
     "writers",
@@ -473,6 +476,9 @@ pub fn writers_over(user: &Path, shipped: &[PathBuf]) -> Vec<String> {
     writers
 }
 
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod gate_tests;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests;

@@ -51,28 +51,38 @@ To publish a package, push its repository anywhere git can clone from and
 share `moonframe mod install <where>`.";
 
 /// Runs `args`, the words after `mod`, on the user's folder `user`, over the
-/// app in the `shipped` folders (see [`super::writers_over`]).
-pub fn run(user: &Path, shipped: &[PathBuf], args: &[String]) -> ExitCode {
+/// app in the `shipped` folders (see [`super::writers_over`]); `None` when
+/// that app is not known, so any mod may take the place of one it trusts.
+pub fn run(user: &Path, shipped: Option<&[PathBuf]>, args: &[String]) -> ExitCode {
     let yes = args.iter().any(|arg| arg == "--yes" || arg == "-y");
     let words: Vec<&str> = args
         .iter()
         .map(String::as_str)
         .filter(|arg| !matches!(*arg, "--yes" | "-y"))
         .collect();
-    let writers = super::writers_over(user, shipped);
-    let approve_any = {
-        let writers = writers.clone();
-        move |contents: &Contents| approve(contents, &writers, yes, user)
+    let writers = super::writers_over(user, shipped.unwrap_or_default());
+    let approve_any = |contents: &Contents| {
+        if shipped.is_some() {
+            return approve(contents, &writers, yes, user);
+        }
+        let any = all_mods(contents);
+        if !any.is_empty() {
+            println!(
+                "The app of this profile is not here, so which mods it trusts is not known; \
+                 its own Plugins window knows."
+            );
+        }
+        approve(contents, &any, yes, user)
     };
     // An app runs in a profile of its own; over the user's app it would
     // only add mods its shell has no place for.
-    let approve_mod = move |contents: &Contents| match &contents.app {
+    let approve_mod = |contents: &Contents| match &contents.app {
         Some(app) => Err(format!(
             "this is the app {name}, not a mod: `moonframe app install` runs it as a \
              profile of its own",
             name = super::printable(&app.name)
         )),
-        None => approve(contents, &writers, yes, user),
+        None => approve_any(contents),
     };
     let done = match words.as_slice() {
         [] | ["help" | "-h" | "--help"] => {
@@ -125,6 +135,14 @@ pub fn run(user: &Path, shipped: &[PathBuf], args: &[String]) -> ExitCode {
             ExitCode::FAILURE
         },
     }
+}
+
+/// Every mod `contents` brings, in all its parts.
+fn all_mods(contents: &Contents) -> Vec<String> {
+    let parts = contents.parts();
+    parts
+        .flat_map(|(_, part)| part.mods.iter().cloned())
+        .collect()
 }
 
 fn list(user: &Path) -> Result<(), String> {
