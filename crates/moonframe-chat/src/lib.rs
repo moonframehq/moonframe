@@ -66,7 +66,9 @@
 //! "reconnecting" "ended" "failed"` and `view` what a view draws (see
 //! moonframe-chat-view's `ChatView`): whole for the chats shown, its last
 //! rows for the others. With `[settings] raw = true` a chat also carries
-//! herdr's own `transcript` (see `project`). `[settings] keep` is how many
+//! herdr's own `transcript` (see `project`). `default` is the agent a new
+//! chat starts with: `[settings] agent`, or while that is not installed here
+//! the first that is (see `missing`). `[settings] keep` is how many
 //! chats are remembered (24, at most 200) before the oldest ended ones go.
 //! When all of them are more than one publish holds, those not shown
 //! last share less, the oldest first: a `view` without `rows`, at worst none.
@@ -81,6 +83,7 @@ mod auto;
 mod commands;
 mod export;
 mod keep;
+mod missing;
 mod offers;
 mod output;
 #[cfg(unix)]
@@ -647,6 +650,13 @@ impl Chats {
                         state.chat(&id).is_none() || (scripted && state.detached)
                     },
                 );
+                // Asked before the lock is taken, as it runs the program.
+                let started = started.map_err(|error| {
+                    if scripted {
+                        return error;
+                    }
+                    missing::why(error, &agent, &program, &path, log.as_deref())
+                });
                 let mut state = lock(&shared);
                 // Closed meanwhile, or the provider is gone: nothing would
                 // know of the program, so it ends.
@@ -817,7 +827,7 @@ impl Chats {
             "available": program.is_some(),
             "program": program,
             "agents": state.agents,
-            "default": self.default_agent,
+            "default": missing::default(&self.default_agent, &state.agents),
             "cwd": self.cwd.display().to_string(),
             "chats": [],
             "auto": auto::shared(&state),

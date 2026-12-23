@@ -24,7 +24,7 @@ use {
 
 /// The program's file names, newest first: Sheprd still bundles it under
 /// its old name too, and older installs have only that.
-const PROGRAMS: &[&str] = &["sheprd-acp", "herdr-acp"];
+pub(crate) const PROGRAMS: &[&str] = &["sheprd-acp", "herdr-acp"];
 /// How long a new chat may take to start listening.
 const LISTEN_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long `--help` may take before giving up on app-provided MCP servers.
@@ -115,9 +115,13 @@ pub(crate) fn find(
 /// The agents installed here and what they offer, as the program's `agents
 /// --json` lists them, or their names alone from one that refuses `--json`.
 pub(crate) fn agents(program: &Path, path: &OsStr) -> Vec<Offer> {
+    installed(program, path).unwrap_or_default()
+}
+
+/// [`agents`], or none when the program could not list them.
+pub(crate) fn installed(program: &Path, path: &OsStr) -> Option<Vec<Offer>> {
     list_agents(program, path, &["agents", "--json"])
         .or_else(|| list_agents(program, path, &["agents"]))
-        .unwrap_or_default()
 }
 
 fn list_agents(program: &Path, path: &OsStr, args: &[&str]) -> Option<Vec<Offer>> {

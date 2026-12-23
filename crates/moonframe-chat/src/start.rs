@@ -2,7 +2,7 @@
 //! `warm`) that fits, else a new one.
 
 use {
-    crate::{Chat, Chats, State, commands, keep, lock, now_ms, offers, place, recording},
+    crate::{Chat, Chats, State, commands, keep, lock, missing, now_ms, offers, place, recording},
     moonframe_providers::Handle,
     serde_json::Value,
     std::{
@@ -26,10 +26,10 @@ impl Chats {
     /// Reads `message`, whose `action` names the agent.
     pub(crate) fn ask(&self, message: &Value, action: &str) -> Result<Ask, String> {
         let text = |key: &str| message.get(key).and_then(Value::as_str);
-        let agent = text(action)
-            .filter(|agent| !agent.is_empty())
-            .unwrap_or(&self.default_agent)
-            .to_owned();
+        let agent = match text(action).filter(|agent| !agent.is_empty()) {
+            Some(agent) => agent.to_owned(),
+            None => missing::default(&self.default_agent, &lock(&self.state).agents).to_owned(),
+        };
         if agent == recording::AGENT && self.fixture.is_none() {
             return Err(self
                 .fixture_error
