@@ -259,10 +259,11 @@ return component {
 			(asked or problem) and ui.row {
 				class = "trip-notice",
 				float = { top = 8, right = 46 },
-				max_width = 280,
+				-- A problem is a sentence or two, which wrap in a width.
+				width = if problem then 280 else nil,
 				gap = "small",
-				align = "center",
-				ui.text { problem or "Finding where you are…", size = "small", wrap = true },
+				align = if problem then "start" else "center",
+				if problem then ui.column { grow = true, ui.text { problem, size = "small", wrap = true } } else ui.text { "Finding where you are…", size = "small" },
 				problem and icon_button { icon = "close", size = "small", tooltip = "Close", msg = { dismiss = true } },
 			},
 			#rows > 0 and ui.column {
