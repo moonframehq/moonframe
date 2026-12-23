@@ -145,6 +145,44 @@ fn the_alarm_rings_at_its_time() {
     assert!(early < 0.1, "{early} s early");
 }
 
+/// Whether `shared` was rung within a time.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn rung(shared: &Shared) -> bool {
+    let (state, _) = shared
+        .changed
+        .wait_timeout_while(shared.lock(), Duration::from_secs(20), |state| {
+            !state.changed
+        })
+        .unwrap();
+    state.changed
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_new_time_zone_rings() {
+    // A name of its own: the real one would tell every app here.
+    let name = format!("so.moonframe.test.zone.{}", std::process::id());
+    let shared = Arc::new(Shared::default());
+    let notice = alarm::system::Notice::watch(&shared, &std::ffi::CString::new(&*name).unwrap());
+    assert!(notice.is_some());
+    let posted = std::process::Command::new("/usr/bin/notifyutil")
+        .args(["-p", &name])
+        .status();
+    assert!(posted.unwrap().success());
+    assert!(rung(&shared), "it never rang");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_new_time_zone_rings() {
+    let folder = tempfile::tempdir().unwrap();
+    let shared = Arc::new(Shared::default());
+    let watch = alarm::system::Watch::new(&shared, folder.path());
+    assert!(watch.is_some());
+    std::os::unix::fs::symlink("/usr/share/zoneinfo/UTC", folder.path().join("localtime")).unwrap();
+    assert!(rung(&shared), "it never rang");
+}
+
 #[test]
 fn it_publishes_the_date_and_rings() {
     let seen: Arc<Mutex<Vec<Event>>> = Arc::default();

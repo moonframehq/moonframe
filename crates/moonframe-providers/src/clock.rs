@@ -21,7 +21,8 @@
 //!
 //! One thread sleeps until the next of these. While a timer runs it sleeps a
 //! minute at most, as its sleep stands still while the machine's does; with
-//! none it sleeps until midnight, which the system's alarm tells ([`alarm`]).
+//! none it sleeps until midnight, which the system's alarm tells, as it does a
+//! new time zone ([`alarm`]).
 
 use {
     crate::{Handle, Native, from_json, native::Origin, to_json},
