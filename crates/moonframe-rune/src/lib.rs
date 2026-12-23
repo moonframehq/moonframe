@@ -523,11 +523,12 @@ impl Ui {
             return;
         };
         // A drain, which other windows need not draw.
-        let outbox = self.shared.workspace_mut().take_outbox();
+        let outbox = self.shared.workspace_mut().take_causal_outbox();
         let refused: Vec<_> = outbox
-            .into_iter()
-            .filter_map(|(provider, sender, message)| {
-                let problem = providers.send(&provider, &sender, message).err()?;
+            .filter_map(|(provider, sender, message, cause)| {
+                let problem = providers
+                    .send_causal(&provider, &sender, None, message, cause)
+                    .err()?;
                 Some((provider, problem))
             })
             .collect();

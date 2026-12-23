@@ -79,3 +79,23 @@ fn shortcut_closes_selected_once(cx: &mut TestAppContext) {
     window.keys(CLOSE);
     verify(&window, &["api", "forge", "notes"], "forge", 2);
 }
+
+#[gpui_kit::test]
+fn causal_pass_follows_native_click(cx: &mut TestAppContext) {
+    use moonframe_core::{ActionPermission, ActionScope, SHELL, causal::Renderer};
+    let mut window = demo(cx);
+    click_first(&mut window, r#"text.tabs-label "harbor-docs""#);
+    window.settle();
+    window.cx.read_entity(&window.app, |app, _| {
+        let ws = &app.workspace;
+        let read = ActionScope {
+            namespace: None,
+            permission: ActionPermission::Read,
+        };
+        let rev = ws.view_actions(SHELL, read).unwrap().revision;
+        assert!(matches!(
+            ws.causal_construction(SHELL, read, &rev),
+            Ok(Some((Renderer::Gpui, _)))
+        ));
+    });
+}

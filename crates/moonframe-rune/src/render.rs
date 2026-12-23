@@ -60,6 +60,7 @@ pub(crate) struct Painter<'w> {
     ui: &'w Ui,
     /// The workspace, borrowed for the frame: every window draws from it.
     ws: &'w Workspace,
+    causal: Option<moonframe_core::causal::Frame<'w>>,
     palette: Palette<'w>,
     /// Popovers and overlays, drawn last at the window's root: a Rune
     /// overlay has to come after its anchor to draw above it.
@@ -127,6 +128,7 @@ pub(crate) fn window(ui: &Ui) -> El {
     ui.inspecting.boxes.borrow_mut().clear();
     let workspace = ui.workspace();
     let painter = Painter {
+        causal: workspace.causal_frame(moonframe_core::causal::Renderer::Rune),
         ui,
         ws: &workspace,
         palette: Palette {
@@ -379,6 +381,9 @@ impl<'w> Painter<'w> {
             ..place.descend(|path| format!("{path}>{owner}"))
         };
         let drawn = self.node(view, &inner);
+        if let Some(frame) = &self.causal {
+            slot.record_frame(frame);
+        }
         let Some(error) = slot.error() else {
             return drawn;
         };

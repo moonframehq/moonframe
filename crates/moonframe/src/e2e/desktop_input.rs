@@ -219,6 +219,8 @@ fn blocked_provider_and_sibling_remount_preserve_composition(cx: &mut TestAppCon
     let deadline = Instant::now() + TIMEOUT;
     while !w.log().ends_with("|ready") {
         assert!(Instant::now() < deadline, "provider reply missing");
+        // Allow the hub to resume a yielded provider batch in simulated time.
+        w.cx.executor().advance_clock(Duration::from_millis(2));
         w.settle();
         std::thread::sleep(Duration::from_millis(5));
     }

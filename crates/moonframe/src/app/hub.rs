@@ -22,6 +22,7 @@
 // keep-sorted start
 mod budget;
 mod closing;
+mod dispatch;
 mod files;
 mod scheduler;
 // keep-sorted end
@@ -35,7 +36,7 @@ use {
         paths::{self, Folders},
     },
     gpui_kit::component::Root,
-    moonframe_providers::Event,
+    moonframe_providers::{Accepted, Event},
     std::collections::BTreeMap,
 };
 
@@ -119,7 +120,7 @@ pub(super) struct Joined {
 
 /// What a provider event does in one window.
 pub(super) enum Delivery {
-    Share(String, Data, Option<moonframe_core::perf::ProviderInput>),
+    Share(String, Data, Option<Accepted>),
     Failed(String, Error),
     Send { from: String, to: String, msg: Data },
 }
@@ -361,38 +362,6 @@ impl Hub {
         }
     }
 
-    /// Sends one host-originated message directly to `provider` (used by Tailor).
-    pub(super) fn send_provider(
-        &mut self,
-        provider: &str,
-        sender: &str,
-        message: Data,
-    ) -> Result<(), String> {
-        self.providers
-            .send_for(provider, sender, 0, message)
-            .map_err(|error| error.to_string())
-    }
-
-    /// Starts the providers `wanted` names, and hands each message the
-    /// window `origin` sent on to its provider.
-    pub(super) fn send(
-        &mut self,
-        origin: u64,
-        wanted: Option<std::collections::BTreeSet<String>>,
-        outbox: Vec<(String, String, Data)>,
-        from: &str,
-    ) {
-        self.providers.want(wanted);
-        for (provider, sender, message) in outbox {
-            if let Some(tailor) = &self.tailor {
-                tailor.observe_provider_send(&provider, &sender, &message);
-            }
-            if let Err(problem) = self.providers.send_for(&provider, &sender, origin, message) {
-                tracing::warn!("{from}: {problem}");
-            }
-        }
-    }
-
     /// Restarts the providers whose folders `change` finds changed; the
     /// names of those that are gone, and `app.providers`
     /// shared again without them.
@@ -479,7 +448,7 @@ impl Hub {
             },
             // The newest there is by now, not what was first sent.
             Event::Newest { provider, newest } => newest
-                .take_with_input()
+                .take_causal()
                 .map(|(data, input)| {
                     self.observe_tailor_published(&provider, &data);
                     self.share_input(provider, data, input)
@@ -581,9 +550,10 @@ impl Hub {
         &mut self,
         key: String,
         data: Data,
-        input: Option<moonframe_core::perf::ProviderInput>,
+        input: Option<Accepted>,
     ) -> Vec<(WeakEntity<MoonframeApp>, Delivery)> {
-        self.latest.insert(key.clone(), (data.clone(), input));
+        self.latest
+            .insert(key.clone(), (data.clone(), input.map(|s| s.input)));
         if key == "fs" && self.local_files(&data) {
             return self
                 .windows
