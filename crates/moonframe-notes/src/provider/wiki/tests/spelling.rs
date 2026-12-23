@@ -4,10 +4,12 @@
 
 use {
     super::{start, wiki, write},
-    serde_json::{Value, json},
-    std::fs,
+    serde_json::json,
 };
+#[cfg(unix)]
+use {serde_json::Value, std::fs};
 
+#[cfg(unix)]
 fn paths(record: &Value) -> Vec<String> {
     record["pages"]
         .as_array()

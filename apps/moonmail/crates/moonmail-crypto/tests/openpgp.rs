@@ -5,7 +5,10 @@ use {
         Gpg, Protection, Protocol, Verdict, analyze, protect,
         structure::{Envelope, envelope},
     },
-    std::{path::Path, process::Command},
+    std::{
+        path::{Path, PathBuf},
+        process::Command,
+    },
 };
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -14,7 +17,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 /// /tmp because gpg-agent socket paths must stay short.
 struct Home {
     directory: tempfile::TempDir,
-    program: std::path::PathBuf,
+    program: PathBuf,
 }
 
 impl Home {
@@ -34,10 +37,14 @@ impl Home {
         })
     }
 
+    fn path(&self) -> PathBuf {
+        Gpg::new(&self.program).home_argument(self.directory.path())
+    }
+
     fn gpg(&self, args: &[&str]) -> Result<Vec<u8>> {
         let output = Command::new(&self.program)
             .arg("--homedir")
-            .arg(self.directory.path())
+            .arg(self.path())
             .args(["--batch", "--pinentry-mode", "loopback", "--passphrase", ""])
             .args(args)
             .output()?;
@@ -56,7 +63,7 @@ impl Drop for Home {
     fn drop(&mut self) {
         let _ = Command::new("gpgconf")
             .arg("--homedir")
-            .arg(self.directory.path())
+            .arg(self.path())
             .args(["--kill", "gpg-agent"])
             .output();
     }

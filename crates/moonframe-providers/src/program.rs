@@ -47,10 +47,29 @@ pub fn search_path(path: Option<&OsStr>, home: Option<&Path>) -> OsString {
     std::env::join_paths(dirs).unwrap_or_default()
 }
 
+/// The user's folder: `HOME`, else on Windows, which sets none, the profile's.
+pub fn home() -> Option<PathBuf> {
+    home_of(|name| std::env::var_os(name))
+}
+
+fn home_of(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    let set = |name| var(name).filter(|value| !value.is_empty());
+    set("HOME")
+        .or_else(|| set("USERPROFILE").filter(|_| cfg!(windows)))
+        .map(PathBuf::from)
+}
+
 /// [`search_path`] from this process's `PATH` and `HOME`.
 pub fn default_search_path() -> OsString {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    search_path(std::env::var_os("PATH").as_deref(), home.as_deref())
+    search_path(std::env::var_os("PATH").as_deref(), home().as_deref())
+}
+
+/// `program` where Sheprd's Windows installer puts it, if it is there.
+pub fn sheprd(program: &str) -> Option<PathBuf> {
+    let local = std::env::var_os("LOCALAPPDATA").filter(|_| cfg!(windows))?;
+    // Its folder keeps the name Sheprd had.
+    let folder = Path::new(&local).join("Programs").join("Herdr UI");
+    executable(&folder, program)
 }
 
 /// The first executable named `program` in a `PATH`-style list.
@@ -72,4 +91,26 @@ fn executable(dir: &Path, program: &str) -> Option<PathBuf> {
         .iter()
         .map(|extension| dir.join(program).with_extension(extension))
         .find(|candidate| candidate.is_file())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_home_is_found_where_windows_keeps_it() {
+        let of = |set: &'static [(&str, &str)]| {
+            home_of(move |name| {
+                let found = set.iter().find(|(known, _)| *known == name);
+                found.map(|(_, value)| OsString::from(value))
+            })
+        };
+        let both = &[("HOME", "/h"), ("USERPROFILE", "/u")];
+        assert_eq!(of(both), Some(PathBuf::from("/h")));
+        let profile = cfg!(windows).then(|| PathBuf::from("/u"));
+        assert_eq!(of(&[("USERPROFILE", "/u")]), profile);
+        assert_eq!(of(&[("HOME", ""), ("USERPROFILE", "/u")]), profile);
+        assert_eq!(of(&[]), None);
+    }
 }

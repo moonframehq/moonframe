@@ -46,6 +46,7 @@
 // keep-sorted start
 #[cfg(feature = "tokio")]
 mod asynchronous;
+mod builds;
 mod builtin;
 #[cfg_attr(not(feature = "wasm"), allow(dead_code))]
 mod capability;
@@ -111,6 +112,7 @@ pub use {
     tokio,
 };
 pub use {
+    builds::agents_build,
     builtin::BUILTIN,
     capability::{
         Bounds, Caller, Capabilities, HostCallLimits, HostCapability, MOONFRAME_CAPABILITIES,
@@ -241,7 +243,7 @@ pub struct Newest {
 
 /// The providers of an app, each running on its own thread.
 pub use {
-    editable::{Editable, editable, entries, repository, set_editable, set_entries},
+    editable::{Editable, editable, entries, readable, repository, set_editable, set_entries},
     installed::{Installed, installed, set_installed},
 };
 

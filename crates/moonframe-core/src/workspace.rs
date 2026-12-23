@@ -20,6 +20,7 @@ mod diagnose;
 mod explain;
 mod history;
 mod incremental;
+mod kept;
 mod load;
 mod look;
 mod luau_mount;

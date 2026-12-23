@@ -8,10 +8,7 @@ use {
     },
     moonframe_providers::Handle,
     serde_json::{Value, json},
-    std::{
-        path::{Path, PathBuf},
-        sync::Arc,
-    },
+    std::{path::Path, sync::Arc},
 };
 
 /// What `{ start = .. }` and `{ warm = .. }` ask for.
@@ -61,7 +58,7 @@ impl Chats {
                 place::own(cwd, moonframe_providers::editable())?
             },
             Some(cwd) => {
-                let home = std::env::var_os("HOME").map(PathBuf::from);
+                let home = moonframe_providers::program::home();
                 place::expand(cwd, home.as_deref())
             },
             None => self.cwd.clone(),

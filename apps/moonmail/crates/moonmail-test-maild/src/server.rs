@@ -283,6 +283,11 @@ fn accept(listener: TcpListener, shared: Arc<Shared>, imap: bool, implicit: bool
             Err(_) => break,
         }
     }
+    // Shutting a socket down does not wake a read already waiting on it on
+    // Windows: a session there ends by itself, at its timeout at the latest.
+    if cfg!(windows) {
+        return;
+    }
     for worker in workers {
         let _ = worker.join();
     }

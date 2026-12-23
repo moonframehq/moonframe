@@ -46,6 +46,10 @@ not installed, with the first agent that is.
   agent writes in `~/.config/moonframe/profiles/simple/mods`. It reloads as it
   is saved. The chat is the shell's own, so a window that breaks never takes
   away the means to mend it.
+- What you tick and type in a window is saved as you do it, and is there
+  after the agent's edits and at the next launch. The brief says how, and the
+  check the agent runs after each edit fails on a window whose `init` ignores
+  what was saved.
 - The brief the agent gets with the first prompt is in
   `components/simple-chat.luau`.
 - A new chat starts in the agent's mode that asks before it acts; Claude's

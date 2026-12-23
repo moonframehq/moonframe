@@ -169,10 +169,17 @@ impl Writer {
 
     /// Waits, a second at most, for every job handed to be done.
     pub(super) fn flush(&self) {
+        self.wait(FLUSH);
+    }
+
+    /// Whether every job handed was done within `limit`.
+    fn wait(&self, limit: Duration) -> bool {
         let (count, settled) = &*self.pending;
-        if let Ok(count) = count.lock() {
-            let _ = settled.wait_timeout_while(count, FLUSH, |count| *count > 0);
-        }
+        count.lock().is_ok_and(|count| {
+            settled
+                .wait_timeout_while(count, limit, |count| *count > 0)
+                .is_ok_and(|(_, waited)| !waited.timed_out())
+        })
     }
 }
 
@@ -180,6 +187,12 @@ impl Writer {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// Waits for what `writer` was handed to be saved, which takes a busy
+    /// machine longer than quitting waits.
+    fn settle(writer: &Writer) {
+        assert!(writer.wait(Duration::from_secs(30)), "not saved in time");
+    }
 
     fn cookie(name: &str) -> Properties {
         [
@@ -200,10 +213,10 @@ mod tests {
         let writer = Writer::new(vault.clone());
         writer.restored(Saved::default());
         writer.seen(vec![cookie("sid"), cookie("pref")], now());
-        writer.flush();
+        settle(&writer);
         assert_eq!(vault.read().kept.len(), 2);
         writer.forget();
-        writer.flush();
+        settle(&writer);
         assert!(vault.read().kept.is_empty());
     }
 
@@ -223,9 +236,9 @@ mod tests {
             });
         }
         one.forget();
-        one.flush();
+        settle(&one);
         other.seen(vec![cookie("sid"), cookie("pref")], now());
-        other.flush();
+        settle(&other);
         let names: Vec<_> = vault
             .read()
             .kept
@@ -286,9 +299,9 @@ mod tests {
         one.restored(Saved::default());
         other.restored(Saved::default());
         one.seen(vec![cookie("mine")], now());
-        one.flush();
+        settle(&one);
         other.seen(vec![cookie("theirs")], now());
-        other.flush();
+        settle(&other);
         let names = |vault: &Vault| {
             let mut names: Vec<_> = vault
                 .read()
@@ -301,7 +314,7 @@ mod tests {
         };
         assert_eq!(names(&vault), ["mine", "theirs"]);
         one.seen(Vec::new(), now());
-        one.flush();
+        settle(&one);
         assert_eq!(names(&vault), ["theirs"]);
     }
 
@@ -319,11 +332,11 @@ mod tests {
             cookie
         };
         writer.seen((0..400).map(big).collect(), now());
-        writer.flush();
+        settle(&writer);
         let first = vault.read().kept.len();
         assert!(first < 400, "not all fit: {first}");
         writer.seen((350..400).map(big).collect(), now());
-        writer.flush();
+        settle(&writer);
         assert_eq!(vault.read().kept.len(), 50, "all that is left fits now");
     }
 
@@ -344,11 +357,11 @@ mod tests {
             });
         }
         one.seen(Vec::new(), now());
-        one.flush();
+        settle(&one);
         other.seen(vec![cookie("sid"), cookie("a")], now());
-        other.flush();
+        settle(&other);
         other.seen(vec![cookie("sid"), cookie("a"), cookie("b")], now());
-        other.flush();
+        settle(&other);
         let names: Vec<_> = vault
             .read()
             .kept

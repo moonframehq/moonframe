@@ -20,7 +20,6 @@ use {
     serde::Deserialize,
     std::{
         collections::{BTreeMap, BTreeSet},
-        env,
         path::{Component, Path, PathBuf},
         sync::{Arc, Mutex, PoisonError},
     },
@@ -148,9 +147,7 @@ pub(crate) fn expand_home(raw: &Path) -> Option<PathBuf> {
         if rest.starts_with(['/', '\\']) || Path::new(rest).is_absolute() {
             return None;
         }
-        let home = env::var_os("HOME")
-            .or_else(|| env::var_os("USERPROFILE"))
-            .map(PathBuf::from)?;
+        let home = crate::program::home()?;
         Some(home.join(rest))
     } else {
         Some(raw.to_owned())

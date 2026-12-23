@@ -4,6 +4,7 @@
 // keep-sorted start
 pub(crate) mod agents;
 mod confine;
+mod kept;
 mod list_rows;
 mod reads;
 // keep-sorted end
