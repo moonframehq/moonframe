@@ -60,7 +60,10 @@
 //! "reconnecting" "ended" "failed"` and `view` what a view draws (see
 //! moonframe-chat-view's `ChatView`): whole for the chat in focus, its last
 //! rows for the others. With `[settings] raw = true` a chat also carries
-//! herdr's own `transcript` (see `project`).
+//! herdr's own `transcript` (see `project`). `[settings] keep` is how many
+//! chats are remembered (24, at most 200) before the oldest ended ones go.
+//! When all of them are more than one publish holds, those not in focus
+//! share less, the oldest first: a `view` without `rows`, at worst none.
 //!
 //! A starter can read a page of its own chat’s tool result with
 //! `{ tool_output = output_key, chat, page = 0 }`. The reply carries
@@ -70,6 +73,7 @@
 mod asks;
 mod commands;
 mod export;
+mod keep;
 mod offers;
 mod output;
 #[cfg(unix)]
@@ -78,6 +82,7 @@ mod place;
 mod program;
 mod project;
 mod recording;
+mod room;
 // keep-sorted end
 
 #[cfg(unix)]
@@ -101,8 +106,6 @@ use {
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
 
-/// Chats kept, ended ones dropped oldest first.
-const MAX_CHATS: usize = 24;
 /// Commands a chat holds until it attaches. Commands go out on Unix alone.
 #[cfg(unix)]
 const MAX_HELD: usize = 8;
@@ -251,6 +254,8 @@ pub(crate) fn send(host: &Handle, to: &str, answer: &Value) {
 pub struct Chats {
     state: Shared,
     starters: Mods,
+    /// `[settings] keep`: chats kept, [`keep::DEFAULT`] when not set.
+    keep: Option<usize>,
     program: Option<PathBuf>,
     fixture: Option<PathBuf>,
     fixture_error: Option<String>,
@@ -279,6 +284,7 @@ impl Native for Chats {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
         let settings = to_json(host.settings());
         self.starters = Mods::from_settings(host.settings(), "starters");
+        self.keep = keep::from_settings(&settings);
         let home = std::env::var_os("HOME").map(PathBuf::from);
         self.path = if self.isolated {
             OsString::new()
@@ -557,7 +563,7 @@ impl Chats {
                 held: Vec::new(),
                 closing: false,
             });
-            trim(&mut state, agent == recording::AGENT);
+            keep::trim(&mut state, agent == recording::AGENT, self.keep);
             if self
                 .output_cache
                 .as_ref()
@@ -778,11 +784,6 @@ impl Chats {
         }
         let focus = state.focus.clone();
         let now = now_ms();
-        let chats: Vec<Value> = state
-            .chats
-            .iter()
-            .map(|chat| project::chat(chat, focus.as_deref() == Some(&chat.id), self.raw, now))
-            .collect();
         state.ticking = state.chats.iter().any(project::ticking);
         state.published_ms = now;
         let program = self.program.as_ref().map(|path| path.display().to_string());
@@ -792,7 +793,7 @@ impl Chats {
             "agents": state.agents,
             "default": self.default_agent,
             "cwd": self.cwd.display().to_string(),
-            "chats": chats,
+            "chats": [],
         });
         if self.program.is_none() {
             published["reason"] = json!(
@@ -808,6 +809,8 @@ impl Chats {
                 missing.display()
             ));
         }
+        let chats = room::share(&state.chats, focus.as_deref(), self.raw, now, &published);
+        published["chats"] = json!(chats);
         let controls = state.controls.clone();
         drop(state);
         match moonframe_providers::from_json(&published) {
@@ -939,19 +942,6 @@ fn end_chat(chat: &mut Chat) {
     let alive = chat.endpoint.as_ref().is_some_and(program::alive);
     if alive && let Some(pid) = chat.pid {
         program::end(pid);
-    }
-}
-
-/// Drops the oldest ended chats past [`MAX_CHATS`].
-fn trim(state: &mut State, scripted: bool) {
-    let same_kind = |chat: &Chat| (chat.agent == recording::AGENT) == scripted;
-    while state.chats.iter().filter(|chat| same_kind(chat)).count() > MAX_CHATS {
-        let Some(at) = state.chats.iter().rposition(|chat| {
-            same_kind(chat) && matches!(chat.phase, Phase::Ended(_) | Phase::Failed(_))
-        }) else {
-            break;
-        };
-        state.chats.remove(at);
     }
 }
 
