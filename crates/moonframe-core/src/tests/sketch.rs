@@ -87,3 +87,20 @@ fn a_map_is_named_and_what_is_below_the_window_is_left_out() {
 fn a_window_that_draws_nothing_has_no_picture() {
     assert!(draw("return ui.column {}").is_none());
 }
+
+#[test]
+fn rows_that_wrap_in_each_other_are_measured_once_each() {
+    let nested = r#"local view = ui.row { height = 20, width = 20, style = { background = "accent" } }
+      for _ = 1, 40 do
+        view = ui.row { wrap = true, gap = "none", view, ui.text "." }
+      end
+      return view"#;
+    let started = std::time::Instant::now();
+    // On the stack the app reads views with.
+    let drawn = std::thread::Builder::new()
+        .stack_size(8 << 20)
+        .spawn(|| boxes(nested, "accent").len());
+    assert_eq!(drawn.unwrap().join().unwrap(), 1);
+    // Twice at each level, it would not end.
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+}

@@ -349,3 +349,31 @@ fn the_oldest_versions_go_but_never_the_one_shown_or_saved() {
         assert!(Instant::now() < until, "a version left its folder");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn a_window_with_a_link_for_a_folder_is_not_written_through() {
+    let app = App::new();
+    app.file("window-1/main.luau", "a plan");
+    app.file("window-1/components/day.luau", "a day");
+    app.turn(&["Plan"], 1);
+    app.file("window-1/main.luau", "a calendar");
+    app.turn(&["Plan", "Calendar"], 2);
+    let outside = tempfile::tempdir().unwrap();
+    let components = app.mods().join("window-1/components");
+    fs::remove_dir_all(&components).unwrap();
+    std::os::unix::fs::symlink(outside.path(), &components).unwrap();
+    let plan = app.versions()[1]["id"].clone();
+    let back = app.ask(
+        "use_version",
+        json!({ "use_version": "a", "version": plan }),
+    );
+    assert_eq!(back["ok"], false, "{back}");
+    assert!(
+        back["error"].as_str().unwrap().contains("is a link"),
+        "{back}"
+    );
+    assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+    // And the window is as it was.
+    assert_eq!(app.text("window-1/main.luau"), "a calendar");
+}

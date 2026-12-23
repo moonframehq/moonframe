@@ -111,8 +111,7 @@ impl Layout {
         };
         if sketch.row && sketch.wrap {
             let mut y = inner.y;
-            for line in lines(sketch, inner.w) {
-                let h = tallest(line, inner.w);
+            for (line, h) in lines(sketch, inner.w) {
                 self.along(sketch, line, Rect { y, h, ..inner });
                 y += h + sketch.gap;
             }
@@ -264,26 +263,23 @@ impl Layout {
     }
 }
 
-/// The lines the children of a row that wraps make in `width`.
-fn lines(row: &Sketch, width: f32) -> Vec<&[Sketch]> {
+/// The lines the children of a row that wraps make in `width`, and how tall
+/// each is. Each child is measured once: a wrapping row in another, and so on,
+/// would double the work at every level.
+fn lines(row: &Sketch, width: f32) -> Vec<(&[Sketch], f32)> {
     let mut lines = Vec::new();
-    let (mut from, mut used) = (0, 0.0);
+    let (mut from, mut used, mut tall) = (0, 0.0, 0.0_f32);
     for (at, child) in row.children.iter().enumerate() {
-        let wide = measure(child, width).0;
+        let (wide, high) = measure(child, width);
         if at > from && used + wide > width {
-            lines.push(&row.children[from..at]);
-            (from, used) = (at, 0.0);
+            lines.push((&row.children[from..at], tall));
+            (from, used, tall) = (at, 0.0, 0.0);
         }
         used += wide + row.gap;
+        tall = tall.max(high);
     }
-    lines.push(&row.children[from..]);
+    lines.push((&row.children[from..], tall));
     lines
-}
-
-fn tallest(line: &[Sketch], width: f32) -> f32 {
-    line.iter()
-        .map(|child| measure(child, width).1)
-        .fold(0.0, f32::max)
 }
 
 /// The width and height `sketch` asks for, with `width` to have.
@@ -303,7 +299,7 @@ fn measure(sketch: &Sketch, width: f32) -> (f32, f32) {
     let (mut w, mut h) = (0.0_f32, 0.0_f32);
     if sketch.row && sketch.wrap {
         let lines = lines(sketch, within);
-        h = lines.iter().map(|line| tallest(line, within)).sum::<f32>() + gaps(lines.len());
+        h = lines.iter().map(|(_, tall)| tall).sum::<f32>() + gaps(lines.len());
         w = within;
     } else {
         for child in &sketch.children {

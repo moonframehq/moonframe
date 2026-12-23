@@ -68,10 +68,15 @@ fn gather(
 }
 
 /// Makes `folder` hold `files` and no other of a window's: `main.luau` last,
-/// so what it uses is there when the app reads it.
+/// so what it uses is there when the app reads it. A window's agent writes there
+/// too, so one with a link for a folder is refused: it may lead anywhere.
 pub(super) fn write(folder: &Path, files: &Files) -> Result<(), String> {
     let failed = |error: io::Error| format!("{}: {error}", folder.display());
     let before = read(folder)?.unwrap_or_default();
+    // The files to delete were found without following any link.
+    for name in files.keys() {
+        unlinked(folder, name).map_err(failed)?;
+    }
     let main_last = files
         .iter()
         .filter(|(name, _)| *name != MAIN)
@@ -85,6 +90,28 @@ pub(super) fn write(folder: &Path, files: &Files) -> Result<(), String> {
         fs::remove_file(folder.join(name)).map_err(failed)?;
     }
     Ok(())
+}
+
+/// Fails when `folder`, or one that `name` is in below it, is a link.
+fn unlinked(folder: &Path, name: &str) -> io::Result<()> {
+    let within = Path::new(name).parent().unwrap_or(Path::new(""));
+    let mut path = folder.to_owned();
+    let mut parts = within.components();
+    loop {
+        match fs::symlink_metadata(&path) {
+            Ok(kind) if kind.is_symlink() => {
+                return Err(io::Error::other("a folder of the window is a link"));
+            },
+            Ok(_) => {},
+            // Nor is there anything in it.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        }
+        match parts.next() {
+            Some(part) => path.push(part),
+            None => return Ok(()),
+        }
+    }
 }
 
 /// Writes the file `path` whole, with the folders it is in.
