@@ -18,6 +18,7 @@
 local chat_export = use "chat-export"
 local icon_button = use "icon-button"
 local make_room = use "make-room"
+local mcp_servers = use "mcp-servers"
 local room_check = use "room-check"
 local side_panel = use "side-panel"
 local simple_accounts = use "simple-accounts"
@@ -52,6 +53,9 @@ type State = {
 	-- The window has grown past the launcher, so closing Earlier Chats
 	-- leaves it as it is rather than giving the room back.
 	roomy: boolean,
+	-- The Tools panel is open, so closing Earlier Chats keeps the room it
+	-- needs (components/mcp-servers).
+	tools: boolean,
 	-- The `n` of the last `simple/open` acted on: a topic keeps its last
 	-- value, so a reload or the next launch hears it again.
 	heard: number,
@@ -221,6 +225,8 @@ local COMMANDS: { AgentCommand } = {
 	{ name = "remove_favorite", about = "Make a chat no longer a favorite.", msg = "remove-favorite", value = "a chat's `id` in `chats`" },
 	{ name = "set_model", about = "Change the model a chat runs on.", msg = "set-model", value = "a chat's `id`, a space, and a choice's `id` in `model.choices`", asks = true },
 	{ name = "set_effort", about = "Change how hard a chat's model thinks.", msg = "set-effort", value = "a chat's `id`, a space, and a choice's `id` in `effort.choices`", asks = true },
+	{ name = "show_tools", about = "Open the panel of the user's MCP servers, to add one, sign in or turn one off.", msg = "show-tools" },
+	{ name = "add_mcp_server", about = "Add an MCP server that every chat gets from now on (chats started before may need starting again). Never one the user did not ask for.", msg = "add-mcp", value = "a preset's `id` in `mcp.presets`, or the server's https URL", asks = true },
 }
 
 -- Each chat's title by its window's mod: who asks for an account. The shell
@@ -267,6 +273,19 @@ local function tells(state: State, app: any): any
 		})
 	end
 	local told: { [string]: any } = { chats = chats, list_open = state.history, window_hidden = state.alone }
+	if app.mcp and app.mcp.available then
+		local servers: { any } = {}
+		for _, server in app.mcp.servers or {} do
+			table.insert(servers, { name = server.name, state = server.state, tools = server.tools })
+		end
+		local presets: { any } = {}
+		for _, preset in app.mcp.presets or {} do
+			if not preset.added then
+				table.insert(presets, { id = preset.id, name = preset.name })
+			end
+		end
+		told.mcp = { servers = servers, presets = presets }
+	end
 	for _, chat in state.chats do
 		if chat.n == state.current then
 			local live = record(app, chat.chat)
@@ -287,6 +306,15 @@ end
 
 -- What the user is asked before an agent does one of those that ask.
 local function question(state: State, app: any, command: string, value: string?): string?
+	if command == "add_mcp_server" then
+		local target = value or ""
+		for _, preset in (app.mcp and app.mcp.presets) or {} do
+			if preset.id == target then
+				target = `{preset.name} ({preset.target})`
+			end
+		end
+		return `Add the MCP server {target} for every chat, here and in Sheprd?`
+	end
 	local id, choice = string.match(value or "", "^(%S+)%s*(.*)$")
 	for _, chat in all_chats(state, app) do
 		if `{chat.window}:{chat.chat}` == id then
@@ -478,17 +506,22 @@ local function current(state: State): Chat?
 	return nil
 end
 
--- Leaves Earlier Chats; a launcher that grew to show them gives the room
--- back, unless the user resized it since (`app:grow` keeps that).
+-- The launcher gives back the room Earlier Chats or Tools grew it by, once
+-- neither shows, unless the user resized it since (`app:grow` keeps that).
+local function give_back(state: State): { any }?
+	if state.history or state.tools or state.roomy or state.current ~= nil then
+		return nil
+	end
+	return { { to = "app:grow", msg = "back" } }
+end
+
+-- Leaves Earlier Chats.
 local function close_history(state: State): { any }?
 	if not state.history then
 		return nil
 	end
 	state.history = false
-	if state.roomy or state.current ~= nil then
-		return nil
-	end
-	return { { to = "app:grow", msg = "back" } }
+	return give_back(state)
 end
 
 -- Shows a chat, taking one that another window of the app started into this
@@ -617,6 +650,14 @@ local function step(state: State, msg: any): (State?, { any }?)
 		state.history = false
 	elseif msg == "show-accounts" then
 		return state, { { to = "simple-accounts#accounts", msg = "open" } }
+	elseif msg == "tools-open" then
+		state.tools = true
+	elseif msg == "tools-closed" then
+		state.tools = false
+		return state, give_back(state)
+	elseif msg == "show-tools" then
+		state.history = false
+		return state, { { to = "mcp-servers#tools", msg = "open" } }
 	elseif msg == "make-room" then
 		state.roomy = true
 		-- The view knows how much what packages show takes.
@@ -630,6 +671,16 @@ local function step(state: State, msg: any): (State?, { any }?)
 		end
 	elseif type(msg) ~= "table" then
 		return nil, nil
+	elseif msg.msg == "add-mcp" then
+		local value = msg.value or ""
+		local add = if string.match(value, "^https://") then { url = value } else value
+		return state, { { to = "provider:mcp", msg = { add = add, id = "agent-add" } } }
+	elseif msg.reply == "agent-add" then
+		-- The agent heard `Done.` as it asked: a change that failed shows in
+		-- the panel, where the user can see why and try again.
+		if not msg.ok then
+			return state, { { to = "mcp-servers#tools", msg = { problem = msg.error or "The server could not be added." } } }
+		end
 	elseif type(msg.msg) == "string" and string.match(msg.msg, "^%l+%-%l+$") then
 		return run(state, msg.msg, msg.value or "")
 	elseif msg.ask then
@@ -734,6 +785,8 @@ return mod<<State>> {
 		state.sidebar = state.sidebar ~= false
 		state.heard = state.heard or 0
 		state.roomy = state.roomy == true
+		-- The panel opens closed.
+		state.tools = false
 		local sends: { any } = { shared(state) }
 		local left = restored and current(state)
 		-- One behind Earlier Chats isn't seen, so its agent waits.
@@ -836,6 +889,7 @@ return mod<<State>> {
 				-- Drawn in Earlier Chats too, to hear an agent open it from there.
 				chat and chat_export { id = `export-{chat.n}`, hidden = state.history, chat = chat.chat, title = title_of(live, chat), mac = app.window.platform == "macos" },
 				app.accounts and simple_accounts { id = "accounts", accounts = app.accounts, chats = parties(state, app) },
+				mcp_servers { id = "tools", mcp = app.mcp },
 				icon_button { icon = "history", size = "small", tooltip = "Earlier chats (⌘Y)", active = state.history, msg = "history" },
 				icon_button { icon = "square-pen", size = "small", tooltip = "New chat (⌘N)", msg = "new" },
 				has_panel and not panel and icon_button {

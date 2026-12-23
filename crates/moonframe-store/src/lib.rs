@@ -11,6 +11,7 @@
 
 // keep-sorted start
 mod json;
+pub mod personal;
 mod reader;
 mod writer;
 // keep-sorted end

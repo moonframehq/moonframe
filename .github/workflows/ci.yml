@@ -11,12 +11,15 @@ on:
 # Deny by default; every job below declares the scopes it needs.
 permissions: {}
 
-# A newer push cancels a pull request's run, but every commit on main gets
-# a run of its own that finishes: a release requires a complete CI run for
-# its exact commit, and in one shared group a newer push would replace a
-# run still queued.
+# A newer push cancels a pull request's run. On main a started run always
+# finishes, but a newer push replaces the one still waiting, so a burst of
+# merges queues one run, for the newest commit, rather than one each: the
+# hosted runners take 20 jobs at a time (5 on macOS) and a full run is about
+# 66. Releases ship main's HEAD, whose run is never the one replaced, and
+# Changes diffs from the last commit that passed, so a skipped commit's files
+# are still checked.
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:

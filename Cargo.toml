@@ -39,6 +39,7 @@ members = [
   "crates/moonframe-html-view",
   "crates/moonframe-libtorrent",
   "crates/moonframe-location",
+  "crates/moonframe-mcp-servers",
   "crates/moonframe-media",
   "crates/moonframe-mux",
   "crates/moonframe-notes",
@@ -125,13 +126,14 @@ disktree-scanner = { git = "https://github.com/tobi/disktree", rev = "8bc10da969
 # Session IDs for the Web API Riptide serves (moonframe-torrent).
 getrandom           = "0.4"
 hdrhistogram        = { default-features = false, version = "7" }
-herdr-chat-protocol = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-chat-protocol", rev = "d68e0cc74f2d54a6e6db43b9f1f5640718e70942" }
-herdr-core-client   = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-core-client", rev = "d68e0cc74f2d54a6e6db43b9f1f5640718e70942" }
-herdr-credentials   = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-credentials", rev = "d68e0cc74f2d54a6e6db43b9f1f5640718e70942" }
-herdr-github        = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-github", rev = "d68e0cc74f2d54a6e6db43b9f1f5640718e70942" }
-herdr-i18n          = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-i18n", rev = "d68e0cc74f2d54a6e6db43b9f1f5640718e70942" }
-herdr-usage         = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-usage", rev = "d68e0cc74f2d54a6e6db43b9f1f5640718e70942" }
-herdr-vcs           = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-vcs", rev = "d68e0cc74f2d54a6e6db43b9f1f5640718e70942" }
+herdr-chat-protocol = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-chat-protocol", rev = "17e5b902c879c74c09d571cd6be62edd51525bc5" }
+herdr-core-client   = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-core-client", rev = "17e5b902c879c74c09d571cd6be62edd51525bc5" }
+herdr-credentials   = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-credentials", rev = "17e5b902c879c74c09d571cd6be62edd51525bc5" }
+herdr-github        = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-github", rev = "17e5b902c879c74c09d571cd6be62edd51525bc5" }
+herdr-i18n          = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-i18n", rev = "17e5b902c879c74c09d571cd6be62edd51525bc5" }
+herdr-mcp           = { default-features = false, features = ["gateway"], git = "https://github.com/penso/herdr-gpui", package = "sheprd-mcp", rev = "17e5b902c879c74c09d571cd6be62edd51525bc5" }
+herdr-usage         = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-usage", rev = "17e5b902c879c74c09d571cd6be62edd51525bc5" }
+herdr-vcs           = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-vcs", rev = "17e5b902c879c74c09d571cd6be62edd51525bc5" }
 # An app's translations (`locales/<language>/*.ftl`) and how `ui.t`,
 # `ui.number` and `ui.date` write numbers and dates in its language
 # (moonframe-core). fluent-langneg 0.13 is the one fluent-bundle matches with.
@@ -154,41 +156,42 @@ libc      = "0.2"
 keepawake     = { default-features = false, version = "0.6.1" }
 libghostty-vt = { git = "https://github.com/uzaaft/libghostty-rs", rev = "575ed6b8ceb79ffaf247ecf7e34333876b0d5be4" }
 # Riptide's Web API finds multipart boundaries in linear time.
-memchr              = "2"
-meridian-layout     = { path = "crates/meridian-layout" }
-metal               = "0.33"
-mlua                = { features = ["luau"], version = "0.12.2" }
-moonframe           = { path = "crates/moonframe" }
-moonframe-accounts  = { path = "crates/moonframe-accounts" }
-moonframe-acp       = { path = "crates/moonframe-acp" }
-moonframe-activity  = { path = "crates/moonframe-activity" }
-moonframe-audio     = { path = "crates/moonframe-audio" }
-moonframe-chat      = { path = "crates/moonframe-chat" }
-moonframe-chat-view = { path = "crates/moonframe-chat-view" }
-moonframe-core      = { path = "crates/moonframe-core" }
-moonframe-desktop   = { path = "crates/moonframe-desktop" }
-moonframe-diagram   = { default-features = false, path = "crates/moonframe-diagram" }
-moonframe-diagrams  = { path = "crates/moonframe-diagrams" }
-moonframe-diskmap   = { path = "crates/moonframe-diskmap" }
-moonframe-docs      = { path = "crates/moonframe-docs" }
-moonframe-documents = { path = "crates/moonframe-documents" }
-moonframe-edit      = { default-features = false, path = "crates/moonframe-edit" }
-moonframe-edits     = { path = "crates/moonframe-edits" }
-moonframe-forge     = { path = "crates/moonframe-forge" }
-moonframe-frames    = { path = "crates/moonframe-frames" }
-moonframe-fs        = { path = "crates/moonframe-fs" }
-moonframe-git       = { path = "crates/moonframe-git" }
-moonframe-history   = { path = "crates/moonframe-history" }
-moonframe-html      = { path = "crates/moonframe-html" }
-moonframe-html-view = { path = "crates/moonframe-html-view" }
-moonframe-location  = { path = "crates/moonframe-location" }
-moonframe-media     = { path = "crates/moonframe-media" }
-moonframe-mux       = { default-features = false, path = "crates/moonframe-mux" }
-moonframe-notes     = { path = "crates/moonframe-notes" }
-moonframe-packages  = { path = "crates/moonframe-packages" }
-moonframe-pi        = { path = "crates/moonframe-pi" }
-moonframe-planner   = { path = "crates/moonframe-planner" }
-moonframe-procs     = { path = "crates/moonframe-procs" }
+memchr                = "2"
+meridian-layout       = { path = "crates/meridian-layout" }
+metal                 = "0.33"
+mlua                  = { features = ["luau"], version = "0.12.2" }
+moonframe             = { path = "crates/moonframe" }
+moonframe-accounts    = { path = "crates/moonframe-accounts" }
+moonframe-acp         = { path = "crates/moonframe-acp" }
+moonframe-activity    = { path = "crates/moonframe-activity" }
+moonframe-audio       = { path = "crates/moonframe-audio" }
+moonframe-chat        = { path = "crates/moonframe-chat" }
+moonframe-chat-view   = { path = "crates/moonframe-chat-view" }
+moonframe-core        = { path = "crates/moonframe-core" }
+moonframe-desktop     = { path = "crates/moonframe-desktop" }
+moonframe-diagram     = { default-features = false, path = "crates/moonframe-diagram" }
+moonframe-diagrams    = { path = "crates/moonframe-diagrams" }
+moonframe-diskmap     = { path = "crates/moonframe-diskmap" }
+moonframe-docs        = { path = "crates/moonframe-docs" }
+moonframe-documents   = { path = "crates/moonframe-documents" }
+moonframe-edit        = { default-features = false, path = "crates/moonframe-edit" }
+moonframe-edits       = { path = "crates/moonframe-edits" }
+moonframe-forge       = { path = "crates/moonframe-forge" }
+moonframe-frames      = { path = "crates/moonframe-frames" }
+moonframe-fs          = { path = "crates/moonframe-fs" }
+moonframe-git         = { path = "crates/moonframe-git" }
+moonframe-history     = { path = "crates/moonframe-history" }
+moonframe-html        = { path = "crates/moonframe-html" }
+moonframe-html-view   = { path = "crates/moonframe-html-view" }
+moonframe-location    = { path = "crates/moonframe-location" }
+moonframe-mcp-servers = { path = "crates/moonframe-mcp-servers" }
+moonframe-media       = { path = "crates/moonframe-media" }
+moonframe-mux         = { default-features = false, path = "crates/moonframe-mux" }
+moonframe-notes       = { path = "crates/moonframe-notes" }
+moonframe-packages    = { path = "crates/moonframe-packages" }
+moonframe-pi          = { path = "crates/moonframe-pi" }
+moonframe-planner     = { path = "crates/moonframe-planner" }
+moonframe-procs       = { path = "crates/moonframe-procs" }
 # The guest SDK, outside the workspace: provider crates build it alone.
 moonframe-libtorrent  = { path = "crates/moonframe-libtorrent" }
 moonframe-projects    = { path = "crates/moonframe-projects" }

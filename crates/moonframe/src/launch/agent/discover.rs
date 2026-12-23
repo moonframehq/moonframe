@@ -98,6 +98,7 @@ pub(super) struct HostState {
     pub(super) archived: Vec<ArchivedReceipt>,
     pub(super) layout_inverse: Option<(LayoutGrant, PathBuf, String)>,
     pub(super) threshold_inverse: Option<(ThresholdMode, PathBuf, String)>,
+    pub(super) properties: Option<super::review::inspector::properties::History>,
     pub(super) weight: Option<super::review::inspector::Offer>,
     pub(super) last_weight: Option<Value>,
     #[cfg(unix)]
@@ -115,6 +116,7 @@ impl HostState {
             archived: Vec::new(),
             layout_inverse: None,
             threshold_inverse: None,
+            properties: None,
             weight: None,
             last_weight: None,
             #[cfg(unix)]
@@ -139,7 +141,9 @@ impl HostState {
         let (proposal_id, revision) = match active {
             ActiveReview::Weight(mut r) => {
                 r.archive(state);
-                self.last_weight = Some(r.receipt());
+                if !r.is_visual() {
+                    self.last_weight = Some(r.receipt());
+                }
                 return;
             },
             ActiveReview::Layout(mut r) => {

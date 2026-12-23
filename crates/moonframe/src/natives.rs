@@ -36,6 +36,7 @@ pub(crate) fn natives() -> Natives {
         ("history", history),
         ("library", library),
         ("location", location),
+        ("mcp", mcp),
         ("media", media),
         ("notes", notes),
         ("pi", pi),
@@ -92,6 +93,16 @@ fn location() -> Box<dyn Native> {
 
 #[cfg(not(feature = "location"))]
 fn location() -> Box<dyn Native> {
+    Box::new(LeftOut)
+}
+
+#[cfg(feature = "mcp-servers")]
+fn mcp() -> Box<dyn Native> {
+    moonframe_mcp_servers::native()
+}
+
+#[cfg(not(feature = "mcp-servers"))]
+fn mcp() -> Box<dyn Native> {
     Box::new(LeftOut)
 }
 

@@ -97,6 +97,7 @@ fn action_name(action: PullRequestAction) -> &'static str {
         PullRequestAction::Merged => "merged",
         PullRequestAction::Closed => "closed",
         PullRequestAction::Reopened => "reopened",
+        PullRequestAction::Viewed => "viewed",
         PullRequestAction::Other => "other",
     }
 }
@@ -112,6 +113,7 @@ fn action_label(action: PullRequestAction) -> &'static str {
         PullRequestAction::Merged => "Merged",
         PullRequestAction::Closed => "Closed",
         PullRequestAction::Reopened => "Reopened",
+        PullRequestAction::Viewed => "Viewed",
         PullRequestAction::Other => "Updated",
     }
 }
