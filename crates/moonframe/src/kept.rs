@@ -4,6 +4,7 @@
 use {
     moonframe_core::{Roots, Workspace},
     moonframe_providers::Capabilities,
+    std::path::Path,
 };
 
 const PROBLEM: &str = "`init` ignores `previous`, so what the user ticks or types here is lost at \
@@ -11,19 +12,19 @@ const PROBLEM: &str = "`init` ignores `previous`, so what the user ticks or type
                        previous or {}`, then fill in each missing field (`state.done = state.done \
                        or {}`)";
 
-/// The mods in the user's own folder that forget, where agents write them.
-/// Elsewhere a mod may well mean to start over.
+/// The mods in `own`, the user's folder, that forget: where agents write
+/// them. Those the app ships may well mean to start over.
 pub(crate) fn forgetful(
     workspace: &Workspace,
     roots: &Roots,
+    own: &Path,
     capabilities: &Capabilities,
 ) -> Vec<(String, String)> {
     if !moonframe_providers::agents_build(roots, capabilities) {
         return Vec::new();
     }
-    let Some(own) = roots.app_layers().last() else {
-        return Vec::new();
-    };
+    // As the layers' paths are, which `--user` may give relative.
+    let own = std::path::absolute(own).unwrap_or_else(|_| own.to_owned());
     workspace
         .forgetful(&own.join("mods"))
         .into_iter()
@@ -34,11 +35,7 @@ pub(crate) fn forgetful(
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use {
-        super::*,
-        moonframe_core::AppLayer,
-        std::{fs, path::Path},
-    };
+    use {super::*, moonframe_core::AppLayer, std::fs};
 
     const FORGETS: &str = "return mod { init = function() return { done = {} } end, \
                            update = function() end, view = function() return ui.text('') end }";
@@ -68,7 +65,7 @@ mod tests {
             user.path().to_owned(),
         );
         let workspace = Workspace::open(roots.clone(), false);
-        forgetful(&workspace, &roots, &Capabilities::default())
+        forgetful(&workspace, &roots, user.path(), &Capabilities::default())
             .into_iter()
             .map(|(name, _)| name)
             .collect()
@@ -82,5 +79,29 @@ mod tests {
     #[test]
     fn an_app_whose_agents_write_no_windows_is_left_alone() {
         assert!(checked("projects").is_empty());
+    }
+
+    #[test]
+    fn a_mod_the_app_ships_may_start_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let shipped = dir.path().join("app");
+        for (path, text) in [
+            ("mods/fresh/main.luau", FORGETS),
+            (
+                "providers/chat/provider.toml",
+                "kind = 'native'\n[settings]\nbuilds = true\n",
+            ),
+        ] {
+            let file = shipped.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, text).unwrap();
+        }
+        let roots = Roots::from(shipped.as_path());
+        let workspace = Workspace::open(roots.clone(), false);
+        let none = Capabilities::default();
+        let own = dir.path().join("user");
+        assert!(forgetful(&workspace, &roots, &own, &none).is_empty());
+        // It is the folder that spares it.
+        assert_eq!(forgetful(&workspace, &roots, &shipped, &none).len(), 1);
     }
 }
