@@ -2,6 +2,7 @@
 //! state between calls.
 
 // keep-sorted start
+pub(crate) mod agents;
 mod list_rows;
 mod reads;
 // keep-sorted end
@@ -139,6 +140,7 @@ pub(crate) struct Interface {
     about: Option<About>,
     keys: Keys,
     paste: Option<Data>,
+    agents: Option<agents::Contract>,
     meta: Meta,
 }
 
@@ -207,6 +209,10 @@ struct Definition {
     /// Sent with the files or picture pasted while no text field or
     /// terminal has focus.
     paste: Option<Data>,
+    /// No other mod may message it.
+    guarded: bool,
+    /// What agents may do with it.
+    agents: Option<agents::Agents>,
     meta: Meta,
 }
 
@@ -236,6 +242,8 @@ impl Definition {
             about: None,
             keys: Keys::default(),
             paste: None,
+            guarded: false,
+            agents: None,
             meta: Meta::default(),
         })
     }
@@ -264,11 +272,18 @@ impl Definition {
             "keys",
             "once",
             "paste",
+            "guarded",
+            "agents",
         ]])?;
         // Never turn a filtered subscription into an unrestricted one.
         #[cfg(not(feature = "moondata"))]
         if fields.raw("subscribe_where").is_some() {
             return Err(cx.fail("subscribe_where requires the moondata Cargo feature"));
+        }
+        let guarded = fields.get("guarded")?.unwrap_or(false);
+        let agents: Option<agents::Agents> = fields.get("agents")?;
+        if guarded && agents.as_ref().is_some_and(|agents| agents.view) {
+            return Err(cx.fail("agents: a guarded mod offers commands, not its view"));
         }
         Ok(Self {
             init: fields.get("init")?,
@@ -289,6 +304,8 @@ impl Definition {
             about: fields.get("about")?,
             keys: Keys::from_fields(&fields, false)?,
             paste: fields.get("paste")?,
+            guarded,
+            agents,
             meta: Meta {
                 region: fields.get("region")?,
                 order: fields.get("order")?.unwrap_or(0),
@@ -467,6 +484,7 @@ impl Module {
             about: d.about.clone(),
             keys: d.keys.clone(),
             paste: d.paste.clone(),
+            agents: d.agents.as_ref().map(agents::Agents::contract),
             meta: d.meta.clone(),
         }
     }
@@ -706,6 +724,11 @@ impl Module {
     /// The keys it takes anywhere in the window.
     pub(crate) fn keys(&self) -> &Keys {
         &self.definition.keys
+    }
+
+    /// Whether no other mod may message it.
+    pub(crate) fn guarded(&self) -> bool {
+        self.definition.guarded
     }
 
     /// What it hears a paste of files or a picture as.

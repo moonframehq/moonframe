@@ -8,6 +8,7 @@
 pub(crate) mod actions;
 mod projection;
 pub(crate) mod query;
+mod shown;
 // keep-sorted end
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
@@ -125,6 +126,25 @@ pub enum ViewAct {
     Press(String),
     /// Choose the option of this name inside it: a menu's or a list's.
     Select(String),
+}
+
+impl ViewAct {
+    /// The act a caller names: `click`, or `fill`, `press` and `select`
+    /// with their `value`.
+    pub fn named(action: &str, value: Option<String>) -> Result<Self, String> {
+        let value = || value.ok_or_else(|| format!("`{action}` needs a `value`"));
+        Ok(match action {
+            "click" => Self::Click,
+            "fill" => Self::Fill(value()?),
+            "press" => Self::Press(value()?),
+            "select" => Self::Select(value()?),
+            other => {
+                return Err(format!(
+                    "`{other}` is no action; use click, fill, press or select"
+                ));
+            },
+        })
+    }
 }
 
 /// What the host does to carry out a [`ViewAct`].
@@ -287,8 +307,7 @@ impl Workspace {
                         role: listed,
                         name,
                         value,
-                        selected: matches!(at.node, Node::Item(item) if item.selected)
-                            || matches!(at.node, Node::Stack(stack) if stack.selected),
+                        selected: self.selected(at, 0),
                         disabled: disabled_control(at.node)
                             || matches!(at.node, Node::Input(input) if input.disabled),
                         depth: around

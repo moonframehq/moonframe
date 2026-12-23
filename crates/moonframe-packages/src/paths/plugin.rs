@@ -1,0 +1,39 @@
+//! The app a plugin's icon is drawn in: the one picked, as anyone would
+//! have it.
+
+use {
+    super::{Folders, profile},
+    crate::packages,
+    moonframe_core::Roots,
+    std::path::Path,
+};
+
+impl Folders {
+    /// The app and what it requires, with the packages installed in `own`
+    /// over them, and nothing else of the user's.
+    pub fn roots_with(&self, own: &Path) -> Roots {
+        let (Some(user), Some(name)) = (&self.user, &self.profile) else {
+            return Self {
+                user: Some(own.to_owned()),
+                profile: None,
+                ..self.clone()
+            }
+            .roots();
+        };
+        let theirs = profile(user, name);
+        let mut layers = packages::plugins::needed_folders(&theirs);
+        let mut app = packages::enabled_layers(&theirs, true).1;
+        if let Some(bundled) = &self.bundled {
+            layers.splice(0..0, bundled.packages.iter().cloned());
+            app = Some(bundled.app.clone());
+        }
+        layers.extend(packages::enabled_layers(own, false).0);
+        Roots::profile(
+            self.builtin.clone(),
+            layers,
+            app.or_else(|| self.host.clone()),
+            None,
+            own.to_owned(),
+        )
+    }
+}

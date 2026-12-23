@@ -34,6 +34,7 @@ pub(crate) fn natives() -> Natives {
         ("gitlab", gitlab),
         ("history", history),
         ("library", library),
+        ("location", location),
         ("media", media),
         ("notes", notes),
         ("pi", pi),
@@ -71,6 +72,16 @@ fn audio() -> Box<dyn Native> {
 #[cfg(feature = "chat")]
 fn chat() -> Box<dyn Native> {
     moonframe_chat::native()
+}
+
+#[cfg(feature = "location")]
+fn location() -> Box<dyn Native> {
+    moonframe_location::native()
+}
+
+#[cfg(not(feature = "location"))]
+fn location() -> Box<dyn Native> {
+    Box::new(LeftOut)
 }
 
 #[cfg(feature = "diskmap")]
@@ -364,6 +375,7 @@ fn words() -> Box<dyn Native> {
         feature = "documents",
         feature = "forge",
         feature = "git",
+        feature = "location",
         feature = "media",
         feature = "notes",
         feature = "pi",
@@ -440,6 +452,7 @@ mod tests {
             "github",
             "gitlab",
             "library",
+            "location",
             "media",
             "notes",
             "pi",

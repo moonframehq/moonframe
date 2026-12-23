@@ -1,0 +1,18 @@
+# Photos and a few words about a place, for the card over a trip's map:
+# `app.places.found[key]`, looked up when a card asks (components/place-card).
+# Free pictures from Wikimedia Commons, each with who took it and its licence,
+# and the first lines of its Wikipedia article; neither needs a key. What it
+# sends them is the place's name, or where it is when they don't know the
+# name: never where the user is.
+#
+# A Rust crate built to a WebAssembly component and run sandboxed: it reaches
+# those two sites and writes only the folder its pictures are kept in.
+capabilities = ["files", "http"]
+interval     = 3600.0
+kind         = "wasm"
+
+[files]
+write = ["~/.cache/moonframe/images/places"]
+
+[http]
+hosts = ["*.wikimedia.org", "en.wikipedia.org"]

@@ -29,6 +29,18 @@ pub(crate) struct Windows(Arc<Mutex<Option<futures::channel::mpsc::UnboundedSend
 /// The window that took an act, for the read after it.
 pub(crate) type Chosen = WindowId;
 
+/// Which main window work is for.
+#[derive(Clone, Debug, Default)]
+pub(crate) enum Which {
+    At(Chosen),
+    #[default]
+    Front,
+    /// The front one if it shows the mod of this name to agents, else
+    /// another that does.
+    #[cfg_attr(not(any(feature = "acp", feature = "chat")), allow(dead_code))]
+    Showing(String),
+}
+
 impl Windows {
     /// Runs the jobs providers send, from now on.
     pub(super) fn serve(&self, cx: &mut App) {
@@ -42,13 +54,13 @@ impl Windows {
         .detach();
     }
 
-    /// Runs `work` on the app of the main window `chosen`, else the front
-    /// one, on the main thread, and waits up to `timeout` for its answer
+    /// Runs `work` on the app of the main window `which` says, on the main
+    /// thread, and waits up to `timeout` for its answer
     /// and the window it ran in: from a provider's thread, never the main
     /// one. Given up, it does not run later.
     pub(crate) fn on<R: Send + 'static>(
         &self,
-        chosen: Option<Chosen>,
+        which: Which,
         timeout: Duration,
         work: impl FnOnce(
             &mut MoonframeApp,
@@ -72,7 +84,7 @@ impl Windows {
             {
                 return;
             }
-            let result = match main_window(chosen, cx) {
+            let result = match main_window(&which, cx) {
                 Some((app, window)) => window
                     .update(cx, |_, window, cx| {
                         app.update(cx, |app, cx| work(app, window, cx))
@@ -109,16 +121,23 @@ impl Windows {
     }
 }
 
-/// The main window `chosen`, else the front one, and its app.
-fn main_window(
-    chosen: Option<Chosen>,
-    cx: &App,
-) -> Option<(Entity<MoonframeApp>, AnyWindowHandle)> {
-    let app = match chosen {
-        Some(id) => hub::every(cx)
+/// The main window `which` says, and its app.
+fn main_window(which: &Which, cx: &App) -> Option<(Entity<MoonframeApp>, AnyWindowHandle)> {
+    let app = match which {
+        Which::At(id) => hub::every(cx)
             .into_iter()
-            .find(|app| app.read(cx).main_window == id)?,
-        None => hub::front(cx)?,
+            .find(|app| app.read(cx).main_window == *id)?,
+        Which::Front => hub::front(cx)?,
+        Which::Showing(name) => {
+            let shows =
+                |app: &Entity<MoonframeApp>| app.read(cx).workspace.agent_view(name).is_ok();
+            let front = hub::front(cx)?;
+            if shows(&front) {
+                front
+            } else {
+                hub::every(cx).into_iter().find(shows).unwrap_or(front)
+            }
+        },
     };
     let id = app.read(cx).main_window;
     let window = cx

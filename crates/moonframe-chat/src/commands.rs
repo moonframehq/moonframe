@@ -29,6 +29,7 @@ pub(crate) const ACTIONS: &[&str] = &[
     "auto_accept",
     "resume",
     "close",
+    "export",
 ];
 
 /// The chat a command message is for: `cancel` and `answer` name it in
