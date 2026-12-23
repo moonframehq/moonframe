@@ -6,16 +6,29 @@
   <title>10,000 files: Cabinet and macOS Finder · Moonframe</title>
   <meta name="description" content="A click-to-highlight comparison of Cabinet and macOS Finder, plus the Rust and Luau implementation behind a 100,000-file directory browser. Includes samples and a reproducible timing probe.">
   <link rel="icon" href="../../img/icon.png">
+  <link rel="stylesheet" href="/header.css">
   <link rel="stylesheet" href="../../home.css">
   <link rel="stylesheet" href="finder.css">
 </head>
 <body>
-<div class="wrap">
-  <header class="mast">
-    <span>Engineering notes</span>
-    <a class="name" href="../../"><img src="../../img/icon.png" alt="">Moonframe</a>
-    <nav><a href="../../apps/">Apps</a><a href="../../docs/">Docs</a><a href="https://github.com/moonframehq/moonframe/pull/442">PR #442</a></nav>
+<div class="site-head">
+  <header class="site-mast">
+    <span>Open source · MIT</span>
+    <a class="site-brand" href="/"><img src="/img/icon.png" alt="" width="28" height="28">Moonframe</a>
+    <a class="site-repo" aria-label="GitHub" href="https://github.com/moonframehq/moonframe"><span class="mark" aria-hidden="true"></span><span class="repo-name">GitHub</span></a>
   </header>
+  <nav class="site-nav" aria-label="Primary">
+    <a href="/vision/">Vision</a>
+    <a href="/#tour">Tour</a>
+    <a class="site-wide" href="/#components">Components</a>
+    <a href="/docs/">Docs</a>
+    <span class="div" aria-hidden="true"></span>
+    <a href="/apps/">Apps</a>
+    <a href="/moonmail/">Moonmail</a>
+    <a href="/moondata/">Moondata</a>
+  </nav>
+</div>
+<div class="wrap">
   <main>
     <div class="intro">
       <p class="kicker">File browser · Rust + Luau · GPUI</p>
