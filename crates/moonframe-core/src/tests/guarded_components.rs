@@ -62,8 +62,12 @@ fn only_what_draws_a_guarded_component_reaches_it() {
         assert_eq!(out.len(), 1, "{from}");
         assert_eq!(out[0].1, finder, "{from}");
     }
-    // What it draws tells it too, as `parent`.
+    // What it draws tells it too, as `parent`, so no other reaches that.
     let part = "window/finder#one/part#p";
+    for from in ["notes", "shell", "window/part#p"] {
+        ws.send(from, part, Data::from("typed"));
+        assert!(ws.take_outbox().is_empty(), "{from}");
+    }
     ws.send(part, part, Data::from("typed"));
     assert_eq!(ws.take_outbox().len(), 1);
 }

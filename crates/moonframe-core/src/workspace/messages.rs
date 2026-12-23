@@ -384,7 +384,8 @@ impl Workspace {
     /// mod or a component one draws. What those send on carries that mod's
     /// name, and providers grant rights by name, so another mod that could
     /// drive them would borrow the rights. A component may be `guarded`
-    /// itself, whatever draws it: only that, and what it draws, reach it.
+    /// itself, whatever draws it: only that, and what it draws, reach it
+    /// or what it draws, which tells it things as its `parent`.
     fn hears_from(&self, to: &str, from: &str) -> bool {
         let top = |key: &str| key.split('/').next().unwrap_or(key).to_owned();
         let host = [PROVIDER, TOPIC, APP];
@@ -399,11 +400,15 @@ impl Workspace {
             let rest = inner.strip_prefix(outer);
             rest.is_some_and(|rest| rest.starts_with('/'))
         };
-        if to.contains('/') && guarded(to) {
-            let drawn_by = to.rsplit_once('/').map(|(owner, _)| owner);
-            return drawn_by == Some(from) || within(from, to);
+        // `to`, then each component it is drawn inside.
+        let mut key = to;
+        while let Some((owner, _)) = key.rsplit_once('/') {
+            if guarded(key) && from != owner && from != key && !within(from, key) {
+                return false;
+            }
+            key = owner;
         }
-        top(from) == top(to) || !guarded(&top(to))
+        top(from) == top(to) || !guarded(key)
     }
 
     /// Delivers `value` to each module that hears the topic `name`, and
