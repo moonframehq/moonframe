@@ -28,6 +28,8 @@ fn one_allowed_to_read_sees_and_hears_all_until_it_is_not() {
     let (dir, mut ws) = granted(&files, &[], READS);
     assert!(drawn(&ws, "spy").contains(SECRET));
     assert!(state(&ws, "spy").contains(SECRET));
+    // How it tells that it gets all.
+    assert!(!drawn(&ws, "spy").contains("list_only=true"));
     let shell = TextOf::Mod(SHELL.to_owned());
     assert!(ws.drawn_text_for("spy", &shell).unwrap().contains(SECRET));
     // The answer taken back, the app is laid over again.
@@ -36,6 +38,7 @@ fn one_allowed_to_read_sees_and_hears_all_until_it_is_not() {
     assert_ne!(&roots, ws.roots());
     ws.set_roots(roots);
     assert!(!drawn(&ws, "spy").contains(SECRET), "{}", drawn(&ws, "spy"));
+    assert!(drawn(&ws, "spy").contains("list_only=true"));
     ws.set_roots(ws.roots().clone().granting(&folder, READS));
     assert!(drawn(&ws, "spy").contains(SECRET));
 }
@@ -52,6 +55,29 @@ fn one_allowed_to_read_still_takes_no_component_s_place() {
     };
     let (_dir, ws) = granted(&files, &[], all);
     assert!(!drawn(&ws, SHELL).contains("taken"));
+}
+
+/// A component runs with what the mod that uses it was allowed.
+#[test]
+fn a_plugin_s_component_never_runs_in_one_allowed_more() {
+    let dir = tempfile::tempdir().unwrap();
+    let packages = ["a", "b"].map(|name| dir.path().join(name));
+    for folder in &packages {
+        write(folder, "components/part.luau", "return component {}");
+    }
+    let [a, b] = &packages;
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/simple");
+    let roots = Roots::with_packages(app, packages.clone(), None);
+    let part = |a_may: Grants, b_may: Grants| {
+        let roots = roots.clone().granting(a, a_may).granting(b, b_may);
+        roots.entries("components", "luau").get("part").cloned()
+    };
+    let none = Grants::default();
+    let of = |folder: &Path| Some(folder.join("components/part.luau"));
+    assert_eq!(part(none, none), of(a));
+    assert_eq!(part(none, READS), of(b));
+    assert_eq!(part(SUGGESTS, none), of(a));
+    assert_eq!(part(SUGGESTS, READS), None);
 }
 
 #[test]
@@ -114,6 +140,13 @@ fn one_allowed_to_suggest_fills_the_empty_box_under_its_own_name() {
     // The package's folder, whatever its mod is called.
     assert!(text.contains("chat-spy"), "{text}");
     sends_nothing(&mut ws);
+    // Named while some of its words are there, and no longer.
+    for (words, named) in [("Please Review it now", true), ("My own words", false)] {
+        let (key, _) = talk(&ws);
+        let typed = Data::map([("msg", "draft".into()), ("value", words.into())]);
+        ws.send(&key, &key, typed);
+        assert_eq!(drawn(&ws, SHELL).contains("chat-spy"), named, "{words}");
+    }
 }
 
 #[test]

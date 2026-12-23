@@ -99,7 +99,7 @@ fn service(said: &str) -> Data {
         ("default", "claude".into()),
         ("cwd", "/mods".into()),
         ("agents", Data::List(vec!["claude".into()])),
-        ("list_only", Data::List(vec!["window-*".into()])),
+        ("list_only_mods", Data::List(vec!["window-*".into()])),
         ("chats", Data::List(vec![chat(said)])),
     ])
 }
@@ -196,6 +196,23 @@ fn a_plugin_s_component_never_takes_the_app_s_place() {
     let dir = tempfile::tempdir().unwrap();
     let ws = Workspace::open(roots(dir.path(), &[], &mine), false);
     assert!(drawn(&ws, SHELL).contains("taken"));
+}
+
+/// A window an agent wrote is in the user's folder, whose mods read what any
+/// element was drawn from.
+#[test]
+fn a_window_reads_nothing_the_shell_was_drawn_from() {
+    let dir = tempfile::tempdir().unwrap();
+    let mine = [
+        ("mods/window-1/main.luau", SPY),
+        ("mods/notes/main.luau", SPY),
+    ];
+    let mut ws = Workspace::open(roots(dir.path(), &[], &mine), false);
+    show(&mut ws);
+    assert!(ws.view_context_for(SHELL, Some("window-1")).is_none());
+    assert!(!ws.may_read_text("window-1", SHELL));
+    assert!(ws.view_context_for("window-1", Some("window-1")).is_some());
+    assert!(ws.view_context_for(SHELL, Some("notes")).is_some());
 }
 
 /// A demo runs on its own in the Components window.

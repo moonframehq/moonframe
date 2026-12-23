@@ -12,8 +12,27 @@ type Props = {
 	id: string?,
 	suggestion: any,
 	from: string?,
+	said: { string }?,
+	draft: string?,
 	offer: any,
 }
+
+-- Whether words suggested are still in the draft, by how each began or ended:
+-- once the user wrote others over them, the message is theirs.
+local function there(props: Props): boolean
+	if props.said == nil or props.draft == nil then
+		return true
+	end
+	for _, text in props.said do
+		for _, pattern in { "^%S+%s*%S*%s*%S*", "%S*%s*%S*%s*%S+$" } do
+			local part = string.match(text, pattern) or text
+			if string.find(props.draft, part, 1, true) then
+				return true
+			end
+		end
+	end
+	return false
+end
 
 local function line(words: string): any
 	return ui.row {
@@ -34,6 +53,8 @@ return component {
 		["id"] = "the instance's id, one for each suggestion, so each is told once",
 		["suggestion"] = "one to tell the module that draws it of, { n, text, by }",
 		["from"] = "whose words are in the box",
+		["said"] = "those words, as each was suggested; `from` shows while the draft has some of them",
+		["draft"] = "what the box holds now",
 		["offer"] = "one that waits, { n, text, by }, as the box held something else",
 	},
 	styles = {
@@ -72,7 +93,7 @@ return component {
 				},
 				ui.text { offer.text, wrap = true },
 			},
-			props.from and ui.row { class = "chat-suggested-from", line(`Suggested by {props.from}. Only you can send it.`) },
+			props.from and there(props) and ui.row { class = "chat-suggested-from", line(`Suggested by {props.from}. Only you can send it.`) },
 		}
 	end,
 }

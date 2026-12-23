@@ -23,7 +23,7 @@ fn grants(own: &Path, folder: &Path) -> Grants {
         packages::enabled_layers(own, false).0,
         Some(own.to_owned()),
     );
-    let got = granted(roots.clone(), own);
+    let got = granted(roots.clone(), own, None);
     let all = [(false, false), (true, false), (false, true), (true, true)];
     (all.map(|(read_chats, suggest)| Grants {
         read_chats,
@@ -220,7 +220,11 @@ fn a_package_the_app_requires_is_trusted() {
         let (packages, app) = packages::enabled_layers(&own, true);
         Roots::profile("/app".into(), packages, app, None, own.clone())
     };
-    assert_eq!(granted(roots(), &own), roots().trusting(&shared));
+    let app = app.canonicalize().unwrap();
+    let granted = |app| granted(roots(), &own, app);
+    assert_eq!(granted(Some(&*app)), roots().trusting(&shared));
+    // Not by an app that is there and does not run.
+    assert_eq!(granted(None), roots());
     write(&shared, "moonframe.toml", READS);
-    assert_eq!(granted(roots(), &own), roots());
+    assert_eq!(granted(Some(&*app)), roots());
 }

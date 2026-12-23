@@ -41,6 +41,6 @@ fn a_chat_says_that_it_waits_and_the_app_which_mods_only_list_chats() {
         chats.publish(&host);
         let shared = published(&seen);
         assert_eq!(shared["chats"][0]["waiting"], waiting);
-        assert_eq!(shared["list_only"], json!(["window-*"]));
+        assert_eq!(shared["list_only_mods"], json!(["window-*"]));
     }
 }

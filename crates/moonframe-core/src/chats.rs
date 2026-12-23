@@ -16,8 +16,10 @@ use {crate::Data, std::collections::BTreeMap};
 pub(crate) const PROVIDER: &str = "chat";
 
 /// The mods, by name, that get the list though they are the user's own:
-/// `[settings] list_only` of the provider, which shares it in `app.chat`. A
+/// `[settings] list_only` of the provider, which shares it so in `app.chat`. A
 /// name may end in `*`.
+const NAMED: &str = "list_only_mods";
+/// Set for who gets the list, and never for who gets all.
 const LIST_ONLY: &str = "list_only";
 
 /// What passes of `app.chat` itself.
@@ -73,9 +75,9 @@ fn only(fields: &BTreeMap<String, Data>, keys: &[&str]) -> BTreeMap<String, Data
         .collect()
 }
 
-/// The names under `list_only` in `service`, the provider's whole data.
+/// The names under [`NAMED`] in `service`, the provider's whole data.
 pub(crate) fn listed(service: &Data) -> Vec<String> {
-    match service.get(LIST_ONLY) {
+    match service.get(NAMED) {
         Some(Data::List(names)) => names
             .iter()
             .filter_map(|name| match name {

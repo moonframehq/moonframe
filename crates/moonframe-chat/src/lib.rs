@@ -62,7 +62,7 @@
 //! - Anything else looks for agents again and publishes.
 //!
 //! `app.chat` is `{ available, reason?, warning?, program, agents, default,
-//! cwd, chats, controls, list_only? }`, where `controls[agent]` is `{ name,
+//! cwd, chats, controls, list_only_mods? }`, where `controls[agent]` is `{ name,
 //! mode?, model?, effort?, settings }`, the pickers of a chat not started yet, in the shape
 //! of a chat's `view` (none before the agent first ran); a chat is `{ id,
 //! owner, agent, cwd, created, status, error?, session?, favorite, waiting,
@@ -81,7 +81,8 @@
 //! package the list of chats alone, unless the user allowed it to read them,
 //! and so it does those `[settings] list_only` names, a name ending in `*`
 //! standing for all that start so (moonframe-core's `chats`): no row, question
-//! or queued prompt, and `list_only = true`.
+//! or queued prompt, and `list_only = true`. The names are shared as
+//! `list_only_mods`.
 //!
 //! A starter can read a page of its own chat’s tool result with
 //! `{ tool_output = output_key, chat, page = 0 }`. The reply carries
@@ -861,7 +862,7 @@ impl Chats {
             "auto": auto::shared(&state),
         });
         if !self.list_only.is_empty() {
-            published["list_only"] = json!(self.list_only);
+            published["list_only_mods"] = json!(self.list_only);
         }
         if self.program.is_none() {
             published["reason"] = json!(

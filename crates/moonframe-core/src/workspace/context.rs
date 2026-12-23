@@ -90,8 +90,12 @@ impl Workspace {
     /// `owner` drew from, as [`Workspace::view_context_for`] decides: also
     /// what its elements send, which can carry its state. A module also
     /// reads what it mounted, and a mod its own instances (see [`holds`]).
+    /// One that may not read the user's chats never reads what may show one,
+    /// the app's own or not (a window an agent wrote is).
     pub fn may_read_context(&self, owner: &str, asker: Option<&str>) -> bool {
-        asker.is_none_or(|asker| holds(asker, owner) || self.own_module(asker))
+        asker.is_none_or(|asker| {
+            (holds(asker, owner) || self.own_module(asker)) && self.may_read_text(asker, owner)
+        })
     }
 
     /// Whether the module `name` comes from one of the app's own folders

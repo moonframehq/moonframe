@@ -53,6 +53,17 @@ pub struct Grants {
     pub suggest: bool,
 }
 
+impl Grants {
+    /// Whether all that `other` allows is allowed here too.
+    fn covers(self, other: Self) -> bool {
+        let Self {
+            read_chats,
+            suggest,
+        } = other;
+        self.read_chats >= read_chats && self.suggest >= suggest
+    }
+}
+
 /// The installed package a module came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Plugin<'a> {
@@ -477,17 +488,52 @@ impl Roots {
     /// Except an installed package's component in an app with chats: it adds
     /// only names nothing below has. One that took the place of, say,
     /// `agent-chat` would run as a part of the app's shell, which reads the
-    /// chats, sends to them and answers what their agents ask.
+    /// chats, sends to them and answers what their agents ask. A component
+    /// also runs with what the mod that uses it was allowed, so where two
+    /// packages bring one name, it is the one's allowed all the others are;
+    /// nobody's when neither is.
     pub fn entries(&self, dir: &str, extension: &str) -> BTreeMap<String, PathBuf> {
         let adds_only = dir.split('/').next() == Some("components")
             && self.layers.iter().any(|layer| layer.plugin.is_some())
             && self.has_chats();
-        let layers = self
-            .layers
-            .iter()
-            .filter(|layer| !layer.single_mod() && layer.brings(dir))
-            .map(|layer| (layer.path.as_path(), !adds_only || layer.plugin.is_none()));
-        files_in(layers, dir, extension)
+        let layers = || {
+            self.layers
+                .iter()
+                .filter(|layer| !layer.single_mod() && layer.brings(dir))
+        };
+        if !adds_only {
+            return files_in(layers().map(|layer| layer.path.as_path()), dir, extension);
+        }
+        let own = layers().filter(|layer| layer.plugin.is_none());
+        let mut found = files_in(own.map(|layer| layer.path.as_path()), dir, extension);
+        let mut added: BTreeMap<String, Vec<(Grants, PathBuf)>> = BTreeMap::new();
+        for layer in layers() {
+            let Some(grants) = layer.plugin else {
+                continue;
+            };
+            for (name, path) in files_in([layer.path.as_path()].into_iter(), dir, extension) {
+                if found.contains_key(&name) {
+                    tracing::warn!(
+                        "{} is left out: the app has one of that name",
+                        path.display()
+                    );
+                } else {
+                    added.entry(name).or_default().push((grants, path));
+                }
+            }
+        }
+        for (name, by) in added {
+            let allowed_all = |grants: &Grants| by.iter().all(|(other, _)| grants.covers(*other));
+            match by.iter().find(|(grants, _)| allowed_all(grants)) {
+                Some((_, path)) => {
+                    found.insert(name, path.clone());
+                },
+                None => tracing::warn!(
+                    "the component {name} is left out: packages allowed different things bring it"
+                ),
+            }
+        }
+        found
     }
 
     /// The same, in single-mod packages too: what such a package ships
@@ -497,7 +543,7 @@ impl Roots {
             .layers
             .iter()
             .filter(move |layer| layer.brings(dir))
-            .map(|layer| (layer.path.as_path(), true));
+            .map(|layer| layer.path.as_path());
         files_in(layers, dir, extension)
     }
 
@@ -555,15 +601,14 @@ impl fmt::Display for Roots {
 }
 
 /// Each file `dir/<name>.<extension>` in `layers`, lowest first, by name: a
-/// higher layer's replaces a lower one's, unless the layer comes with false:
-/// it adds only names not found yet.
+/// higher layer's replaces a lower one's.
 fn files_in<'a>(
-    layers: impl Iterator<Item = (&'a Path, bool)>,
+    layers: impl Iterator<Item = &'a Path>,
     dir: &str,
     extension: &str,
 ) -> BTreeMap<String, PathBuf> {
     let mut found = BTreeMap::new();
-    for (layer, replaces) in layers {
+    for layer in layers {
         let Ok(entries) = disk::list(&layer.join(dir)) else {
             continue;
         };
@@ -574,13 +619,6 @@ fn files_in<'a>(
             let Some(name) = path.file_stem().and_then(|name| name.to_str()) else {
                 continue;
             };
-            if !replaces && found.contains_key(name) {
-                tracing::warn!(
-                    "{} is left out: the app has one of that name",
-                    path.display()
-                );
-                continue;
-            }
             found.insert(name.to_owned(), path.clone());
         }
     }

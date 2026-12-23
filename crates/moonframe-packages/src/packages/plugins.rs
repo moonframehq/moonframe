@@ -214,18 +214,23 @@ fn needed(own: &Path) -> Result<BTreeSet<String>, String> {
     let list = List::read(own)?;
     let mut needed = BTreeSet::new();
     for (id, entry) in &list.package {
-        let folder = entry.folder(own, id);
-        let Ok(Some(app)) = App::read(&folder) else {
-            continue;
-        };
-        for source in &app.requires {
-            needed.extend(match beside(Some(&folder), source) {
-                Ok(Some(path)) => list.linked(&path),
-                _ => super::source_id(source).ok(),
-            });
-        }
+        needed.extend(required(&list, &entry.folder(own, id)));
     }
     Ok(needed)
+}
+
+/// The ids in `list` of the packages the app in `folder` requires; none if
+/// it holds no app.
+pub(super) fn required(list: &List, folder: &Path) -> BTreeSet<String> {
+    let Ok(Some(app)) = App::read(folder) else {
+        return BTreeSet::new();
+    };
+    (app.requires.iter())
+        .filter_map(|source| match beside(Some(folder), source) {
+            Ok(Some(path)) => list.linked(&path),
+            _ => super::source_id(source).ok(),
+        })
+        .collect()
 }
 
 /// The folders of the packages the app in `own` requires.

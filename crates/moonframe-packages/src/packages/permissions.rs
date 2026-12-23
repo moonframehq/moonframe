@@ -94,9 +94,10 @@ impl Contents {
 }
 
 /// `roots` with what each package installed in `own` may do with the chats:
-/// what it declares and the user allowed. One the app itself requires is
-/// part of it, unless it declares what it needs.
-pub(crate) fn granted(mut roots: Roots, own: &Path) -> Roots {
+/// what it declares and the user allowed. One that `app`, the folder of the
+/// app that runs, requires is part of it, unless it declares what it needs;
+/// one that some other app there requires is not.
+pub(crate) fn granted(mut roots: Roots, own: &Path, app: Option<&Path>) -> Roots {
     let Ok(list) = List::read(own) else {
         return roots;
     };
@@ -104,7 +105,9 @@ pub(crate) fn granted(mut roots: Roots, own: &Path) -> Roots {
         tracing::warn!("no plugin may read chats: {problem}");
         Choices::default()
     });
-    let needed = plugins::needed_folders(own);
+    let needed = app
+        .map(|app| plugins::required(&list, app))
+        .unwrap_or_default();
     for (id, entry) in list.package.iter().filter(|(_, entry)| entry.enabled) {
         let folder = entry.folder(own, id);
         let asked = match declared(&folder) {
@@ -115,7 +118,7 @@ pub(crate) fn granted(mut roots: Roots, own: &Path) -> Roots {
             },
         };
         if asked.is_empty() {
-            if needed.contains(&folder) {
+            if needed.contains(id) {
                 roots = roots.trusting(&folder);
             }
             continue;

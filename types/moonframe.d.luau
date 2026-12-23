@@ -6064,6 +6064,8 @@ type UseChatSuggestedProps = {
 	read id: string?,
 	read suggestion: any,
 	read from: string?,
+	read said: { string }?,
+	read draft: string?,
 	read offer: any,
 }
 type UseChatWaitingProps = {

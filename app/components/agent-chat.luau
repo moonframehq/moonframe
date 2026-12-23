@@ -63,6 +63,7 @@ type State = {
 	-- and one that waits as the draft holds something else.
 	heard: number?,
 	from: string?,
+	said: { string }?,
 	offer: any,
 }
 
@@ -228,6 +229,8 @@ end
 -- them, or not.
 local function add_suggested(state: State, suggested: any)
 	state.draft = if state.draft == "" then suggested.text else `{state.draft}\n{suggested.text}`
+	state.said = if state.from then state.said or {} else {}
+	table.insert(state.said :: { string }, suggested.text)
 	state.from = if state.from and state.from ~= suggested.by then `{state.from} and {suggested.by}` else suggested.by
 	-- One that starts with `/` is no command to complete.
 	state.open = "no-complete"
@@ -886,7 +889,8 @@ end
 		local body: any
 		local bottom: { any } = {}
 		if chat == nil and state.waiting == nil then
-			body = empty_state(props, service)
+			-- A suggestion may need all the room there is to show whole.
+			body = if state.from or state.offer then ui.column { grow = true } else empty_state(props, service)
 		else
 			local children: { any } = {}
 			local rows = (view and view.rows) or {}
@@ -970,7 +974,7 @@ end
 		end
 		local new = props.suggested and props.suggested.n ~= state.heard and props.suggested or nil
 		if new or state.offer or state.from then
-			table.insert(bottom, chat_suggested { id = `suggested-{(new and new.n) or state.heard}`, suggestion = new, offer = state.offer, from = state.from })
+			table.insert(bottom, chat_suggested { id = `suggested-{(new and new.n) or state.heard}`, suggestion = new, offer = state.offer, from = state.from, said = state.said, draft = state.draft })
 		end
 		if state.error then
 			table.insert(bottom, ui.text { state.error, size = "small", class = "agent-chat-error", wrap = true })

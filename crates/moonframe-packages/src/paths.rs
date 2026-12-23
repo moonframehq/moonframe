@@ -444,6 +444,7 @@ impl Folders {
                 }
                 // A profile with no app of its own runs the host's.
                 let app = app.or_else(|| self.host.clone());
+                let running = app.as_ref().map(|app| app.path.clone());
                 let roots = Roots::profile(
                     self.builtin.clone(),
                     packages,
@@ -453,7 +454,7 @@ impl Folders {
                 );
                 // What a bundle brings is part of its app.
                 let roots = (shipped.iter()).fold(roots, |roots, folder| roots.trusting(folder));
-                packages::permissions::granted(roots, &own)
+                packages::permissions::granted(roots, &own, running.as_deref())
             },
             (user, _) => {
                 let packages = user
@@ -467,7 +468,7 @@ impl Folders {
                     None => Roots::with_packages(self.builtin.clone(), packages, user.clone()),
                 };
                 match user {
-                    Some(user) => packages::permissions::granted(roots, user),
+                    Some(user) => packages::permissions::granted(roots, user, None),
                     None => roots,
                 }
             },

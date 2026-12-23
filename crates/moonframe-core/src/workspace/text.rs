@@ -49,8 +49,8 @@ impl Workspace {
         Some(reader.lines.finish())
     }
 
-    /// Whether the module `asker` may have text the user selected in what
-    /// `owner` draws, as [`Self::drawn_text_for`] decides.
+    /// Whether the module `asker` may have text the user selected or picked
+    /// in what `owner` draws, as [`Self::drawn_text_for`] decides.
     pub fn may_read_text(&self, asker: &str, owner: &str) -> bool {
         !self.list_only(asker) || self.list_only(owner)
     }
