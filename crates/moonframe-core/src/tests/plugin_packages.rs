@@ -1,0 +1,455 @@
+//! The plugins of `examples/plugins`, each in the apps it is for: the starter
+//! app, Simple, or both.
+use {
+    super::*,
+    crate::{AppLayer, Request, Roots, SHELL},
+    serde_json::{Value, json},
+};
+
+/// A user folder that lasts as long as the workspace, and the workspace.
+type Opened = (tempfile::TempDir, Workspace);
+
+fn open(app: Option<&str>, plugin: &str) -> Opened {
+    let user = tempfile::tempdir().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut packages = vec![root.join("examples/plugins").join(plugin)];
+    let layer = app.map(|app| {
+        packages.insert(0, root.join("examples/projects"));
+        AppLayer {
+            path: root.join("examples").join(app),
+            keep: Vec::new(),
+        }
+    });
+    let roots = Roots::profile(
+        root.join("app"),
+        packages,
+        layer,
+        None,
+        user.path().join("user"),
+    );
+    let mut ws = Workspace::open(roots, false);
+    ws.take_outbox();
+    fine(&ws);
+    assert!(ws.slot(plugin).is_some(), "{plugin} is not there");
+    (user, ws)
+}
+
+fn simple(plugin: &str) -> Opened {
+    open(Some("simple"), plugin)
+}
+
+fn starter(plugin: &str) -> Opened {
+    open(None, plugin)
+}
+
+fn fine(ws: &Workspace) {
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+fn data(value: Value) -> Data {
+    match value {
+        Value::Null => Data::Nil,
+        Value::Bool(value) => value.into(),
+        Value::Number(value) => value
+            .as_i64()
+            .map_or_else(|| Data::Number(value.as_f64().unwrap()), Data::Integer),
+        Value::String(value) => value.as_str().into(),
+        Value::Array(values) => Data::List(values.into_iter().map(data).collect()),
+        Value::Object(fields) => Data::map(
+            fields
+                .iter()
+                .map(|(key, value)| (key.as_str(), data(value.clone()))),
+        ),
+    }
+}
+
+/// What the mod itself does with a click or an answer of `from`.
+fn tell(ws: &mut Workspace, from: &str, plugin: &str, msg: Value) {
+    ws.send(from, plugin, data(msg));
+    fine(ws);
+}
+
+fn host(ws: &mut Workspace, key: &str, value: Value) {
+    ws.set_host(key, data(value));
+    fine(ws);
+}
+
+fn words(ws: &Workspace, plugin: &str) -> String {
+    fn walk(node: &Node, out: &mut Vec<String>) {
+        match node {
+            Node::Text(text) => out.push(text.text.to_string()),
+            Node::Button(button) => out.push(button.label.clone()),
+            Node::Stack(stack) => stack.children.iter().for_each(|child| walk(child, out)),
+            Node::Panel(panel) => panel.children.iter().for_each(|child| walk(child, out)),
+            Node::Popover(popover) => {
+                popover.anchor.iter().for_each(|child| walk(child, out));
+                if popover.open {
+                    walk(&popover.content, out);
+                }
+            },
+            _ => {},
+        }
+    }
+    let mut out = Vec::new();
+    walk(ws.slot(plugin).unwrap().view().unwrap(), &mut out);
+    out.join(" | ")
+}
+
+fn state(ws: &Workspace, plugin: &str, key: &str) -> Option<Data> {
+    let state = ws.slot(plugin).unwrap().state().unwrap().unwrap();
+    state.get(key).cloned()
+}
+
+/// The messages sent to the provider `to` since the last look.
+fn sent(ws: &mut Workspace, to: &str) -> Vec<Data> {
+    (ws.take_outbox().into_iter())
+        .filter(|(provider, ..)| provider == to)
+        .map(|(_, _, msg)| msg)
+        .collect()
+}
+
+/// Simple says it shows `chat`.
+fn show(ws: &mut Workspace, chat: Option<&str>) {
+    let value = json!({ "current": chat, "titles": {}, "heard": 0 });
+    ws.send(SHELL, "topic:simple/chats", data(value));
+    fine(ws);
+}
+
+#[test]
+fn notes_are_kept_by_chat_and_by_project() {
+    let (_user, mut ws) = simple("notes");
+    show(&mut ws, Some("a"));
+    tell(
+        &mut ws,
+        "notes",
+        "notes",
+        json!({ "write": "chat:a", "value": "milk" }),
+    );
+    show(&mut ws, Some("b"));
+    assert!(words(&ws, "notes").contains("This chat"));
+    let notes = state(&ws, "notes", "notes").unwrap();
+    assert_eq!(notes.get("chat:a"), Some(&"milk".into()));
+
+    let (_user, mut ws) = starter("notes");
+    host(
+        &mut ws,
+        "docs",
+        json!({ "available": true, "root": "/code/one" }),
+    );
+    assert!(words(&ws, "notes").contains("This project"));
+}
+
+#[test]
+fn a_checklist_belongs_to_its_chat() {
+    let (_user, mut ws) = simple("checklist");
+    assert!(words(&ws, "checklist").contains("No chat yet"));
+    show(&mut ws, Some("a"));
+    for text in ["book the train", "  ", "pack"] {
+        tell(
+            &mut ws,
+            "checklist",
+            "checklist",
+            json!({ "add": true, "value": text }),
+        );
+    }
+    tell(&mut ws, "checklist", "checklist", json!({ "toggle": 1 }));
+    // What is left comes first.
+    let drawn = words(&ws, "checklist");
+    assert!(
+        drawn.contains("pack | book the train | 1 of 2 done"),
+        "{drawn}"
+    );
+    show(&mut ws, Some("b"));
+    assert!(words(&ws, "checklist").contains("Nothing to do"));
+    show(&mut ws, Some("a"));
+    tell(&mut ws, "checklist", "checklist", json!({ "clear": true }));
+    assert!(words(&ws, "checklist").contains("0 of 1 done"));
+}
+
+#[test]
+fn a_focus_timer_works_then_rests() {
+    for (_user, mut ws) in [simple("focus-timer"), starter("focus-timer")] {
+        host(
+            &mut ws,
+            "clock",
+            json!({ "today": "2026-12-22", "day": 20809 }),
+        );
+        tell(&mut ws, "focus-timer", "focus-timer", json!("start"));
+        let asked = sent(&mut ws, "clock");
+        assert_eq!(asked, [data(json!({ "start": "focus", "seconds": 1500 }))]);
+        let clock = "provider:clock";
+        let left = json!({ "clock": "focus", "left": 1440, "ends": 1_800_000_000 });
+        tell(&mut ws, clock, "focus-timer", left);
+        assert!(words(&ws, "focus-timer").contains("24 min"));
+
+        // A pause is to the second, and starts from there.
+        tell(&mut ws, "focus-timer", "focus-timer", json!("pause"));
+        tell(
+            &mut ws,
+            clock,
+            "focus-timer",
+            json!({ "clock": "focus", "stopped": true, "left": 1401 }),
+        );
+        ws.take_outbox();
+        tell(&mut ws, "focus-timer", "focus-timer", json!("start"));
+        let asked = sent(&mut ws, "clock");
+        assert_eq!(asked, [data(json!({ "start": "focus", "seconds": 1401 }))]);
+
+        ws.take_requests();
+        tell(
+            &mut ws,
+            clock,
+            "focus-timer",
+            json!({ "clock": "focus", "done": true }),
+        );
+        let told = ws.take_requests();
+        assert!(
+            told.iter()
+                .any(|(_, request)| matches!(request, Request::Notify(_))),
+            "{told:?}"
+        );
+        assert!(words(&ws, "focus-timer").contains("Break"));
+        assert_eq!(
+            state(&ws, "focus-timer", "finished"),
+            Some(Data::Integer(1))
+        );
+        host(
+            &mut ws,
+            "clock",
+            json!({ "today": "2026-12-23", "day": 20810 }),
+        );
+        assert_eq!(
+            state(&ws, "focus-timer", "finished"),
+            Some(Data::Integer(0))
+        );
+    }
+}
+
+#[test]
+fn a_countdown_shows_the_nearest_day_to_come() {
+    let (_user, mut ws) = simple("countdown");
+    // An app without a clock shows nothing.
+    assert_eq!(words(&ws, "countdown"), "");
+    host(
+        &mut ws,
+        "clock",
+        json!({ "today": "2026-12-22", "day": 20809 }),
+    );
+    for (title, day) in [("Lisbon", "20823"), ("Demo", "20810"), ("Party", "20800")] {
+        tell(
+            &mut ws,
+            "countdown",
+            "countdown",
+            json!({ "titled": true, "value": title }),
+        );
+        tell(&mut ws, "countdown", "countdown", json!({ "select": day }));
+        tell(&mut ws, "countdown", "countdown", json!("add"));
+    }
+    assert_eq!(words(&ws, "countdown"), "Demo tomorrow");
+    tell(&mut ws, "countdown", "countdown", json!("toggle"));
+    let drawn = words(&ws, "countdown");
+    assert!(
+        drawn.contains("Lisbon | Jan 5, 2027 | in 14 days"),
+        "{drawn}"
+    );
+    assert!(
+        drawn.contains("Party | Dec 13, 2026 | 9 days ago"),
+        "{drawn}"
+    );
+    // Midnight, twice.
+    host(
+        &mut ws,
+        "clock",
+        json!({ "today": "2026-12-24", "day": 20811 }),
+    );
+    assert!(words(&ws, "countdown").starts_with("Lisbon in 12 days"));
+    // Its calendar: December, then January of the next year.
+    tell(&mut ws, "countdown", "countdown", json!("pick"));
+    assert!(words(&ws, "countdown").contains("December 2026"));
+    tell(&mut ws, "countdown", "countdown", json!("next"));
+    assert!(words(&ws, "countdown").contains("January 2027"));
+}
+
+fn pull(number: u32, author: &str, reviewers: &[&str]) -> Value {
+    json!({
+        "number": number, "title": format!("Change {number}"), "state": "open", "draft": false,
+        "url": format!("https://github.com/o/r/pull/{number}"), "branch": "b", "base": "main",
+        "author": { "login": author }, "review_decision": "review_required",
+        "reviewers": reviewers, "mergeable": "mergeable", "merge_state": "blocked", "tone": "waiting",
+        "checks": { "total": 2, "passed": 1, "failed": 1, "pending": 0, "skipped": 0 },
+    })
+}
+
+#[test]
+fn a_review_queue_lists_what_was_asked_of_you_then_yours() {
+    let (_user, mut ws) = starter("review-queue");
+    let auth = |status: &str| json!({ "status": status });
+    host(
+        &mut ws,
+        "github",
+        json!({ "available": false, "auth": auth("signed_out") }),
+    );
+    assert!(words(&ws, "review-queue").contains("Sign in"));
+    let github = |prs: Vec<Value>| json!({ "available": true, "auth": auth("signed_in"), "viewer": { "login": "me" }, "prs": prs });
+    let prs = vec![
+        pull(1, "sam", &["ada"]),
+        pull(2, "sam", &["me"]),
+        pull(3, "me", &["sam"]),
+    ];
+    host(&mut ws, "github", github(prs));
+    let drawn = words(&ws, "review-queue");
+    assert!(!drawn.contains("Change 1"), "{drawn}");
+    let place = |text: &str| {
+        drawn
+            .find(text)
+            .unwrap_or_else(|| panic!("{text}: {drawn}"))
+    };
+    assert!(place("Change 2") < place("Yours") && place("Yours") < place("Change 3"));
+    host(&mut ws, "github", github(vec![]));
+    assert!(words(&ws, "review-queue").contains("Nothing waits for you"));
+}
+
+fn file(ws: &mut Workspace, path: &str, text: &str) {
+    let answer = json!({ "reply": path, "action": "read", "ok": true, "path": path, "text": text });
+    tell(ws, "provider:docs", "tasks", answer);
+}
+
+const JUSTFILE: &str = "#!/usr/bin/env just
+set shell := [\"bash\", \"-c\"]
+version := \"1\"
+
+# Run every check
+ci: lint test
+    cargo test
+
+lint dir=\"a b\" *args:
+    x: y
+needs name:
+[private]
+hidden:
+_quiet:
+";
+
+#[test]
+fn tasks_reads_a_projects_commands_and_runs_only_those() {
+    let (_user, mut ws) = starter("tasks");
+    host(
+        &mut ws,
+        "docs",
+        json!({ "available": true, "root": "/code/one" }),
+    );
+    let asked = sent(&mut ws, "docs");
+    assert!(
+        asked
+            .iter()
+            .any(|msg| msg.get("read") == Some(&"justfile".into())),
+        "{asked:?}"
+    );
+    file(&mut ws, "justfile", JUSTFILE);
+    file(
+        &mut ws,
+        "package.json",
+        r#"{ "name": "x", "packageManager": "pnpm@9.1.0", "config": { "scripts": "no" },
+            "scripts": { "dev": "vite --define '{\"a\": 1}'", "build:web": "vite build", "bad; rm": "x" },
+            "dependencies": { "react": "19" } }"#,
+    );
+    file(
+        &mut ws,
+        "Makefile",
+        "CC := gcc\n.PHONY: all\nall: a.o ## Build it\n\tcc\na.o: a.c\n%.o: %.c\n",
+    );
+    let drawn = words(&ws, "tasks");
+    for there in [
+        "ci | Run every check",
+        "lint",
+        "pnpm",
+        "build:web | vite build",
+        "all | Build it",
+    ] {
+        assert!(drawn.contains(there), "{there}: {drawn}");
+    }
+    for not in [
+        "needs", "hidden", "_quiet", "version", "shell", "bad", "react", "CC", "PHONY", "%",
+    ] {
+        assert!(!drawn.contains(not), "{not}: {drawn}");
+    }
+
+    ws.take_outbox();
+    tell(
+        &mut ws,
+        "tasks",
+        "tasks",
+        json!({ "run": "build:web", "kind": "package" }),
+    );
+    let line = "pnpm run build:web";
+    let asked = sent(&mut ws, "shell");
+    assert_eq!(asked, [data(
+        json!({ "run": line, "cwd": "/code/one", "id": line })
+    )]);
+    // Only what it read, whoever asks.
+    tell(
+        &mut ws,
+        "tasks",
+        "tasks",
+        json!({ "run": "rm -rf /", "kind": "just" }),
+    );
+    assert_eq!(sent(&mut ws, "shell"), []);
+
+    let run = json!({ "id": "1", "owner": "tasks", "command": line, "cwd": "/code/one", "status": "failed", "text": "no vite" });
+    host(
+        &mut ws,
+        "shell",
+        json!({ "available": true, "runs": [run] }),
+    );
+    assert!(words(&ws, "tasks").contains("no vite"));
+
+    // Another project starts over.
+    host(
+        &mut ws,
+        "docs",
+        json!({ "available": true, "root": "/code/two" }),
+    );
+    assert!(words(&ws, "tasks").contains("No tasks"));
+}
+
+#[test]
+fn no_other_mod_presses_a_tasks_button() {
+    let (_user, mut ws) = starter("tasks");
+    host(
+        &mut ws,
+        "docs",
+        json!({ "available": true, "root": "/code/one" }),
+    );
+    file(&mut ws, "justfile", "ci:\n");
+    ws.take_outbox();
+    ws.send(
+        "explorer",
+        "tasks",
+        data(json!({ "run": "ci", "kind": "just" })),
+    );
+    assert_eq!(sent(&mut ws, "shell"), []);
+}
+
+#[test]
+fn weather_shows_a_place_and_its_week() {
+    let (_user, mut ws) = simple("weather");
+    host(
+        &mut ws,
+        "weather",
+        json!({ "places": [], "searching": false }),
+    );
+    assert!(words(&ws, "weather").contains("Pick a place"));
+    let sample =
+        include_str!("../../../../examples/plugins/weather/providers/weather/published.json");
+    host(&mut ws, "weather", serde_json::from_str(sample).unwrap());
+    let drawn = words(&ws, "weather");
+    assert!(
+        drawn.contains("Lisbon | Partly cloudy · 10° to 17°"),
+        "{drawn}"
+    );
+    tell(&mut ws, "weather", "weather", json!({ "open": 2_267_057 }));
+    tell(&mut ws, "weather", "weather", json!({ "unit": "f" }));
+    let drawn = words(&ws, "weather");
+    // 2026-12-23 is a Wednesday.
+    assert!(drawn.contains("Wed | 80% | 52° | 60°"), "{drawn}");
+}
