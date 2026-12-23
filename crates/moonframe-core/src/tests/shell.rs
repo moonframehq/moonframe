@@ -31,7 +31,7 @@ fn the_shell_asks_for_its_window_and_views_see_it() {
         traffic_lights: Some((12.0, 16.0)),
         size: None,
         min_size: None,
-        remember: true,
+        remember: crate::Remember::Every,
     });
     let row = |workspace: &Workspace| {
         let Some(Node::Stack(row)) = workspace.shell().view() else {
@@ -908,7 +908,8 @@ fn every_way_of_showing_a_tab_answers_its_dot() {
 fn the_shell_can_ask_the_window_to_forget_its_place() {
     let dir = app(&[]);
     // Remembered unless the shell says otherwise.
-    assert!(Workspace::open(dir.path(), false).chrome().remember);
+    let remember = |dir: &Path| Workspace::open(dir, false).chrome().remember;
+    assert_eq!(remember(dir.path()), crate::Remember::Every);
     let shell = r#"return mod {
       window = { remember = false, size = { width = 900, height = 600 } },
       view = function() return ui.text "x" end,
@@ -920,8 +921,18 @@ fn the_shell_can_ask_the_window_to_forget_its_place() {
         "{:?}",
         workspace.problems()
     );
-    assert!(!workspace.chrome().remember);
+    assert_eq!(workspace.chrome().remember, crate::Remember::Never);
     assert_eq!(workspace.chrome().size, Some((900.0, 600.0)));
+    write(
+        dir.path(),
+        "main.luau",
+        &shell.replace("false", "\"first\""),
+    );
+    assert_eq!(remember(dir.path()), crate::Remember::First);
+    let chrome = Workspace::open(dir.path(), false).chrome();
+    assert_eq!(chrome.new_window_size(), Some((900.0, 600.0)));
+    write(dir.path(), "main.luau", &shell.replace("false", "\"last\""));
+    assert!(!Workspace::open(dir.path(), false).problems().is_empty());
 }
 
 #[test]

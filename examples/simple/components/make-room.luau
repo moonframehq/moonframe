@@ -15,9 +15,10 @@ return component {
 	},
 	example = { id = "example", width = 1000, height = 480 },
 
-	init = function(previous: any, props: Props, restored: boolean)
-		-- Once a launch, as the app opens small again.
-		if previous and not restored then
+	init = function(previous: any, props: Props)
+		-- Once: the app's window reopens as large as it was. The shell gives
+		-- another `id` to ask again.
+		if previous then
 			return previous
 		end
 		return { asked = true }, { { to = "app:grow", msg = { width = props.width, height = props.height } } }

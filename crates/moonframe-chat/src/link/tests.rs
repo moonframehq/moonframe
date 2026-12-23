@@ -28,6 +28,7 @@ fn cursor_reconnect_becomes_live_without_a_snapshot() {
         writer: None,
         held: Vec::new(),
         closing: false,
+        favorite: false,
     });
     let host = Handle::new("chat", Path::new("."), Data::Nil, Arc::new(|_| {}));
     let (reader, mut server) = UnixStream::pair().unwrap();
@@ -85,6 +86,7 @@ fn chat(id: &str, writer: Option<UnixStream>) -> Chat {
         writer,
         held: Vec::new(),
         closing: false,
+        favorite: false,
     }
 }
 

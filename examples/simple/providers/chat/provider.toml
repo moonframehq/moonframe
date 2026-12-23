@@ -23,7 +23,13 @@ builds = true
 starters = ["shell"]
 # Chats remembered before the oldest ended ones are dropped: more than the
 # default 24, for a sidebar that files them away (examples/simple-threads).
+# Favorites, up to 200, are never dropped and don't count.
 keep = 100
+# A chat whose agent ended while the app was closed (the computer restarted)
+# starts it again as the user opens it, or the app reopens on it, so its
+# conversation is there. No prompt is sent. Shown by a package or an agent, it
+# waits for Resume.
+wakes = true
 # The agent may suggest up to three next messages, shown over the box with
 # Auto to follow them. It is on in every app; false stops asking for them.
 suggests = true

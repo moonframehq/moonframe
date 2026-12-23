@@ -15,7 +15,7 @@ fn simple(files: &[(&str, &str)]) -> (tempfile::TempDir, Workspace) {
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let app = AppLayer {
-        path: root.join("examples/simple"),
+        path: std::env::var_os("SIMPLE").map_or(root.join("examples/simple"), Into::into),
         keep: Vec::new(),
     };
     // As it runs: without the starter's own mods.
@@ -389,14 +389,16 @@ fn earlier_chats_give_the_launcher_its_room_back_as_they_close() {
 }
 
 /// What Earlier Chats costs to draw as the chats' views change, `count` of
-/// them, each with a title and the opening of its last answer:
+/// them, each with a title and the opening of its last answer, every other one
+/// a favorite; `SIMPLE=<folder>` times another version's `examples/simple`:
 /// `cargo test --release -p moonframe-core earlier_chats_cost -- --ignored --nocapture`
 #[test]
 #[ignore = "a timing, run by hand"]
 fn earlier_chats_cost() {
     const ROUNDS: usize = 300;
     let reply = "Here is the plan for the day: start early on the bluffs, ".repeat(6);
-    for count in [10, 100] {
+    // The most there may be: 200, and as many favorites.
+    for count in [10, 100, 400] {
         let (_user, mut ws) = simple(&[]);
         ws.send(SHELL, SHELL, "history".into());
         let mut took = Vec::new();
@@ -418,6 +420,7 @@ fn earlier_chats_cost() {
                     ("owner", SHELL.into()),
                     ("cwd", format!("/mods/window-{}", n + 1).as_str().into()),
                     ("status", "live".into()),
+                    ("favorite", (n % 2 == 1).into()),
                     ("view", view),
                 ])
             });
@@ -524,7 +527,12 @@ fn the_windows_the_brief_shows_draw_with_no_problem() {
         .collect();
     assert!(windows.len() > 1);
     for (at, window) in windows.iter().enumerate() {
-        let (_user, mut ws) = simple(&[("mods/window-7/main.luau", window)]);
+        // Some show only the fields a window adds.
+        let window = match window.contains("return mod") {
+            true => (*window).to_owned(),
+            false => format!("return mod {{\n{window}}}"),
+        };
+        let (_user, mut ws) = simple(&[("mods/window-7/main.luau", &window)]);
         ws.set_host("chat", service(&[("a", "/mods/window-7")]));
         let (to, msg) = ws
             .agent_command(SHELL, "show_chat", Some("7:a"), false)
