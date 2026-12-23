@@ -453,7 +453,9 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`chat-message`](#chat-message) | Data | Each turn of a conversation with an agent or a person, stacked in a scrolling column over a `composer`. For a comment on a pull request use `comment-card`; for a notification use `toast`. |
 | [`chat-prompt`](#chat-prompt) | Data | A user's row in an agent conversation of your own; `agent-chat` draws it already. For messages between people use `message-row`. |
 | [`chat-question`](#chat-question) | Data | A permission in `app.chat`'s view that carries a `question`; `agent-chat` draws it already. For a yes/no permission use the permission's options as buttons; for a form of your own use `form-grid`. |
+| [`chat-status`](#chat-status) | Data | Under a conversation of your own drawn from `app.chat`; `agent-chat` draws it already. |
 | [`chat-waiting`](#chat-waiting) | Data | Between an agent conversation from `app.chat`'s view and its composer; `agent-chat` draws it already. For one run's question use `agent-run`; for a plain confirmation use `confirm`. |
+| [`chat-warm`](#chat-warm) | Data | `agent-chat` draws it with `warm = true`; use it beside a composer of your own that starts chats on the `chat` provider. |
 | [`chat-working`](#chat-working) | Data | Under an agent conversation drawn from `app.chat`'s view; `agent-chat` draws it already. For one run's status use `agent-run`; for a plain spinner use `loading`. |
 | [`code-view`](#code-view) | Data | Show code or a log read-only: a file at a line, a snippet in a comment, a test's output. For changes use `diff-view`; for a live shell use `terminal`. |
 | [`comment-card`](#comment-card) | Data | Comments in a pull request conversation, review threads, notes left by agents or people. Stack them in a column. For a numbered review note with a remove button use `note-card`; for events in order use `timeline`. |
@@ -1897,8 +1899,9 @@ A whole mod using it, with state: `app/components/demos/transport-bar.luau`.
 | `title` | the empty chat's heading (default "Ask the agent") |
 | `to` | where its commands go (default "provider:chat"; "parent" sends them to the mod, as a demo does) |
 | `view` | stands in for the `app.chat` chat { id, status, error?, session?, view }, for a preview or demo |
+| `warm` | starts the agent while the chat is still empty, so the first prompt does not wait for it; one not used within ten minutes is ended, and started again as the user types |
 
-**Styles:** `.agent-chat` `.agent-chat-bottom` `.agent-chat-composer` `.agent-chat-ended` `.agent-chat-error` `.agent-chat-field` `.agent-chat-file` `.agent-chat-handoff` `.agent-chat-handoff-line` `.agent-chat-notice` `.agent-chat-notice:error` `.agent-chat-notice:warning` `.agent-chat-notice-details` `.agent-chat-transcript` `.agent-chat-turn` `.agent-chat-turn:cancelled` `.agent-chat-turn:failed` `.agent-chat-working`
+**Styles:** `.agent-chat` `.agent-chat-bottom` `.agent-chat-composer` `.agent-chat-error` `.agent-chat-field` `.agent-chat-file` `.agent-chat-handoff` `.agent-chat-handoff-line` `.agent-chat-notice` `.agent-chat-notice:error` `.agent-chat-notice:warning` `.agent-chat-notice-details` `.agent-chat-transcript` `.agent-chat-turn` `.agent-chat-turn:cancelled` `.agent-chat-turn:failed`
 
 ```lua
 local agent_chat = use "agent-chat"
@@ -2225,6 +2228,26 @@ local chat_question = use "chat-question"
 chat_question { id = "example", permission = { id = 1, question = { header = "Tab detail", multiple = false, options = { { description = "Shortest; best for many tabs", label = "Title only" }, { description = "Shows which agent runs there", label = "Title and agent" } }, text = "How much should each tab show?" }, title = "How should tabs show?" } }
 ```
 
+#### `chat-status`
+
+**Chat Status.** How an agent chat stands, in a line: starting, reconnecting, what the agent is doing (`chat-working`), or why it stopped with a Resume button; nothing while it is idle.
+
+**When:** Under a conversation of your own drawn from `app.chat`; `agent-chat` draws it already.
+
+| Prop | Meaning |
+| --- | --- |
+| `chat` | the `app.chat` chat |
+| `open` | sub-agents and shells are listed rather than counted |
+| `toggle` | message sent when their count is clicked; Resume sends `"resume"` |
+
+**Styles:** `.agent-chat-ended` `.agent-chat-working`
+
+```lua
+local chat_status = use "chat-status"
+
+chat_status { chat = { error = "The chat program ended", session = "s1", status = "ended" } }
+```
+
 #### `chat-waiting`
 
 **Chat Waiting.** What waits on the user above an agent's composer: its plan, permission questions with the agent's options, questions with choices, guests' prompts to allow, and queued prompts to take back, steer into the turn or send now.
@@ -2245,6 +2268,25 @@ chat_question { id = "example", permission = { id = 1, question = { header = "Ta
 local chat_waiting = use "chat-waiting"
 
 chat_waiting { chat = "example", plan_open = false, view = { can_steer = true, permissions = { { id = 7, options = { { allows = true, id = "yes", kind = "allow_once", name = "Allow" }, { allows = false, id = "no", kind = "reject_once", name = "Reject" } }, title = "Run a command?", tool = "rm -rf build" } }, plan = { current = "Write the tests", done = 1, items = {  }, total = 3 }, queue = { { held = false, id = "q1", steered = false, text = "Also update the README" }, { held = false, id = "q2", steered = true, text = "Use tabs, not spaces" } }, status = "working" } }
+```
+
+#### `chat-warm`
+
+**Chat Warm.** Starts a coding agent ahead of a chat's first prompt, as it is first drawn, so that prompt does not wait for it; draws nothing.
+
+**When:** `agent-chat` draws it with `warm = true`; use it beside a composer of your own that starts chats on the `chat` provider.
+
+| Prop | Meaning |
+| --- | --- |
+| `agent` | the agent (default the provider's) |
+| `id` | names what is started: with another agent or setting, another id |
+| `start` | what the `start` will ask for: `cwd`, `mode`, `settings`, `auto_accept`; only one that asks for the same takes it |
+| `to` | where it is sent (default "provider:chat") |
+
+```lua
+local chat_warm = use "chat-warm"
+
+chat_warm { agent = "claude", id = "example", to = "parent" }
 ```
 
 #### `chat-working`

@@ -381,3 +381,43 @@ fn a_chat_opened_asks_for_all_of_it_even_in_a_view_already_there() {
     }
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
+
+#[test]
+fn an_empty_chat_has_started_ahead_just_what_its_first_prompt_asks_for() {
+    let (_user, mut ws) = simple(&[]);
+    let warmed = |ws: &mut Workspace| -> Vec<Data> {
+        ws.take_outbox()
+            .into_iter()
+            .filter(|(to, _, msg)| to == "chat" && msg.get("warm").is_some())
+            .map(|(_, from, msg)| {
+                assert!(from.starts_with("shell/"), "{from} is the shell's");
+                msg
+            })
+            .collect()
+    };
+    // Not before the agents are known: what they offer is part of a start.
+    assert!(warmed(&mut ws).is_empty());
+    let Data::Map(mut known) = service(&[]) else {
+        panic!("a map");
+    };
+    known.insert("agents".into(), Data::List(vec!["claude".into()]));
+    ws.set_host("chat", Data::Map(known));
+    let asked = warmed(&mut ws);
+    assert_eq!(asked.len(), 1, "{asked:?}");
+
+    // As the user begins to write, once: it may have been ended since.
+    let draft = |text: &str| Data::map([("msg", "draft".into()), ("value", text.into())]);
+    ws.send(TALK, TALK, draft("a"));
+    assert_eq!(warmed(&mut ws), asked);
+    ws.send(TALK, TALK, draft("an"));
+    assert!(warmed(&mut ws).is_empty());
+
+    let msg = start(&mut ws);
+    assert_eq!(asked[0].get("warm"), msg.get("start"));
+    for part in ["cwd", "mode", "settings", "auto_accept"] {
+        assert_eq!(asked[0].get(part), msg.get(part), "{part}");
+    }
+    assert_eq!(asked[0].get("context"), None);
+    started(&mut ws, "c1", "/mods/window-7");
+    assert!(warmed(&mut ws).is_empty(), "a started chat needs none");
+}

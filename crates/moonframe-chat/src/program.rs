@@ -328,7 +328,7 @@ pub(crate) fn spawn(
         if cancelled() {
             end(pid);
             let _ = child.wait();
-            return Err("the recording ended".into());
+            return Err("it was closed as it started".into());
         }
         if let Some(endpoint) = endpoint::listening(pid, &folders) {
             // Reap it whenever it ends; it is not waited on otherwise.
