@@ -65,6 +65,11 @@ impl Readers {
             .flatten()
     }
 
+    pub(crate) fn states_with_prefix(&self, prefix: &str) -> BTreeMap<String, Data> {
+        self.with_connection(|connection| read_states_with_prefix(connection, prefix))
+            .unwrap_or_default()
+    }
+
     pub(crate) fn topics(&self) -> BTreeMap<String, Data> {
         self.with_connection(read_topics).unwrap_or_default()
     }
@@ -157,6 +162,54 @@ fn read_one(connection: &Connection, table: Table, key: &str) -> Option<Data> {
         .inspect_err(|error| tracing::warn!("cannot read {key}: {error}"))
         .ok()??;
     json::from_text(&text)
+}
+
+fn read_states_with_prefix(connection: &Connection, prefix: &str) -> BTreeMap<String, Data> {
+    let rows = match next_prefix(prefix) {
+        Some(upper) => connection
+            .prepare_cached("SELECT key, value FROM state WHERE key >= ?1 AND key < ?2")
+            .and_then(|mut statement| {
+                statement
+                    .query_map([prefix, upper.as_str()], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    })?
+                    .collect::<Result<Vec<_>, _>>()
+            }),
+        None => connection
+            .prepare_cached("SELECT key, value FROM state WHERE key >= ?1")
+            .and_then(|mut statement| {
+                statement
+                    .query_map([prefix], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    })?
+                    .collect::<Result<Vec<_>, _>>()
+            }),
+    };
+    match rows {
+        Ok(rows) => rows
+            .into_iter()
+            .filter_map(|(key, text)| Some((key, json::from_text(&text)?)))
+            .collect(),
+        Err(error) => {
+            tracing::warn!("cannot read states with prefix {prefix}: {error}");
+            BTreeMap::new()
+        },
+    }
+}
+
+/// The smallest string greater than every string starting with `prefix`, under
+/// SQLite's UTF-8 binary ordering.
+fn next_prefix(prefix: &str) -> Option<String> {
+    let mut chars: Vec<char> = prefix.chars().collect();
+    while let Some(last) = chars.pop() {
+        let next =
+            ((last as u32).saturating_add(1)..=u32::from(char::MAX)).find_map(char::from_u32);
+        if let Some(next) = next {
+            chars.push(next);
+            return Some(chars.into_iter().collect());
+        }
+    }
+    None
 }
 
 fn read_topics(connection: &Connection) -> BTreeMap<String, Data> {

@@ -508,7 +508,11 @@ impl Chats {
             return Some((action, Err(why)));
         }
         if let Some(chat) = text("focus") {
-            lock(&self.state).shown.show(chat);
+            {
+                let mut state = lock(&self.state);
+                state.shown.show(chat);
+                state.copies.unpin(host.origin().window());
+            }
             if message.get("wake") == Some(&Value::Bool(true)) {
                 self.wake(host, owner(from), chat);
             }

@@ -38,6 +38,7 @@ return component {
 	title = "Chat Export",
 	category = "Simple",
 	icon = "bug",
+	guarded = true,
 	description = "A chat's debug export: a note on what should have gone better, and the chat with its tools, window and files in a zip.",
 	when = "Simple's shell only: the `chat` provider answers those who own the chat.",
 	props = {

@@ -113,7 +113,61 @@ fn a_copy_is_sent_with_what_its_window_keeps() {
         matches!(&requests[..], [(_, Request::Share(_))]),
         "{requests:?}"
     );
+    // Save keeps the chosen path in component state instead of echoing it in
+    // `app:window-state`'s reply, and refuses unsolicited `kept` or `picked`
+    // messages.
+    ws.send(
+        SHARE,
+        SHARE,
+        map([
+            ("kept", true.into()),
+            ("to", "/evil/x.simple".into()),
+            ("state", Data::Map(Default::default())),
+        ]),
+    );
+    assert!(ws.take_outbox().is_empty());
+
+    ws.send(SHARE, SHARE, "save".into());
+    assert!(matches!(&ws.take_requests()[..], [(_, Request::Pick(_))]));
+    ws.send(
+        SHARE,
+        SHARE,
+        map([("picked", true.into()), ("path", "/out/trip.simple".into())]),
+    );
+    let requests = ws.take_requests();
+    let [(_, Request::WindowState(asked))] = &requests[..] else {
+        panic!("{requests:?}");
+    };
+    assert_eq!(asked.reply.get("to"), None);
+    let state = ws.window_state(&asked.of, asked.id.as_deref());
+    let mut answer = asked.answer(state);
+    if let Data::Map(fields) = &mut answer {
+        fields.insert("to".into(), "/evil/ignored.simple".into());
+    }
+    ws.send(SHARE, SHARE, answer);
+    let saved = sent(&mut ws, "send_copy");
+    assert_eq!(saved.get("to"), Some(&"/out/trip.simple".into()));
+
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+
+    // Another mod cannot message `chat-share` directly.
+    ws.send(
+        "window-1",
+        SHARE,
+        map([
+            ("kept", true.into()),
+            ("to", "/evil/x.simple".into()),
+            ("state", Data::Map(Default::default())),
+        ]),
+    );
+    assert!(ws.take_outbox().is_empty());
+    assert!(
+        ws.problems()
+            .iter()
+            .any(|(who, err)| *who == "window-1" && err.to_string().contains("guarded")),
+        "{:?}",
+        ws.problems()
+    );
 }
 
 #[test]

@@ -51,6 +51,7 @@ fn a_copy_sent_opens_and_stays_until_it_is_deleted() {
     };
 
     let to = dir.path().join("trip");
+    moonframe_providers::grant_save("shell/x#1", &to);
     ask(
         "send_copy",
         json!({ "send_copy": "a", "title": "Trip", "from": "Ana", "to": to }),
@@ -127,6 +128,16 @@ fn another_mods_chat_and_what_is_no_copy_are_refused() {
     };
     assert!(ask("other", "send_copy", json!({ "send_copy": "a" })).is_err());
     assert!(ask("shell", "send_copy", json!({ "send_copy": "a", "to": "x" })).is_err());
+    let unpicked = dir.path().join("unpicked.simple");
+    assert!(
+        ask(
+            "shell",
+            "send_copy",
+            json!({ "send_copy": "a", "to": unpicked })
+        )
+        .is_err()
+    );
+    assert!(!unpicked.exists());
     assert!(ask("shell", "read_copy", json!({ "read_copy": "x.simple" })).is_err());
     let path = dir.path().join("bad.simple");
     fs::write(&path, "not a zip").unwrap();
@@ -134,4 +145,112 @@ fn another_mods_chat_and_what_is_no_copy_are_refused() {
     let answer = answered(&seen, "open_copy");
     assert_eq!(answer["ok"], false);
     assert!(!dir.path().join("kept").exists());
+}
+
+#[test]
+fn three_windows_keep_their_own_shown_copies_until_unpinned() {
+    let dir = tempfile::tempdir().unwrap();
+    for id in ["c1", "c2", "c3", "c4"] {
+        let folder = dir.path().join("kept").join(id);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join("chat.json"),
+            format!(r#"[{{"who":"user","text":"hello {id}"}}]"#),
+        )
+        .unwrap();
+        fs::write(
+            folder.join(RECORD),
+            format!(r#"{{"title":"{id}","created":1,"opened":2,"window":false}}"#),
+        )
+        .unwrap();
+    }
+    let mut copies = Copies::restore(Some(dir.path().join("kept")), None);
+    copies.show("c1", Some(1)).unwrap();
+    copies.show("c2", Some(2)).unwrap();
+    copies.show("c3", Some(3)).unwrap();
+    let shared = copies.shared();
+    for id in ["c1", "c2", "c3"] {
+        let entry = shared
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|copy| copy["id"] == id)
+            .unwrap();
+        assert_eq!(
+            entry["messages"][0]["text"],
+            json!(format!("hello {id}")),
+            "{shared}"
+        );
+    }
+    // Unpinning window 1 lets c1 drop once more copies are shown, while the
+    // windows still displaying c2, c3 and c4 keep theirs.
+    copies.unpin(Some(1));
+    copies.show("c4", Some(4)).unwrap();
+    let shared = copies.shared();
+    for id in ["c2", "c3", "c4"] {
+        let entry = shared
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|copy| copy["id"] == id)
+            .unwrap();
+        assert!(entry.get("messages").is_some(), "{id} cleared: {shared}");
+    }
+}
+
+#[test]
+fn concurrent_imports_cannot_exceed_max_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = state(dir.path(), &Entries::default());
+    let (host, seen) = shared_tests::host("{}", dir.path());
+    let to = dir.path().join("trip.simple");
+    moonframe_providers::grant_save("shell", &to);
+    handle(
+        &shared,
+        &host,
+        ("shell", "shell"),
+        "send_copy",
+        &json!({ "send_copy": "a", "title": "Trip", "to": to }),
+    )
+    .unwrap();
+    assert_eq!(answered(&seen, "send_copy")["ok"], true);
+
+    {
+        let copies = &mut lock(&shared).copies;
+        for index in 0..(MAX_KEPT - 1) {
+            copies.kept.push(Kept {
+                id: format!("k{index}"),
+                title: "old".into(),
+                from: None,
+                created: 1,
+                opened: 1,
+                window: false,
+            });
+        }
+    }
+    // A failed import must release its reservation.
+    let bad = dir.path().join("bad.simple");
+    fs::write(&bad, "not a zip").unwrap();
+    assert!(open(&shared, &bad).is_err());
+    assert_eq!(lock(&shared).copies.opening, 0);
+
+    // Concurrent imports at MAX_KEPT - 1 may admit at most one copy.
+    let barrier = Arc::new(std::sync::Barrier::new(4));
+    let results: Vec<_> = (0..4)
+        .map(|_| {
+            let shared = shared.clone();
+            let path = to.clone();
+            let barrier = barrier.clone();
+            thread::spawn(move || {
+                barrier.wait();
+                open(&shared, &path)
+            })
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
+        .map(|handle| handle.join().unwrap())
+        .collect();
+    assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+    assert_eq!(lock(&shared).copies.kept.len(), MAX_KEPT);
+    assert_eq!(lock(&shared).copies.opening, 0);
 }

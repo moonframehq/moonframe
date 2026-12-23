@@ -40,10 +40,15 @@ const EXTENSION: &str = "simple";
 const RECORD: &str = "opened.json";
 /// The most copies kept: one more is refused, as none goes by itself.
 const MAX_KEPT: usize = 200;
-/// The copies whose words are shared, those shown last; of each, the last
-/// messages, and the bytes of all their text.
+/// The most unpinned copies whose words stay cached; copies currently shown in
+/// any window are kept in addition so another window never clears them.
 const MAX_SHOWN: usize = 2;
+/// The most windows whose displayed copies are pinned at once.
+const MAX_WINDOWS: usize = 16;
 const MAX_MESSAGES: usize = 200;
+/// Total messages shared across all shown copies at once, keeping `app.chat`
+/// well inside `MAX_ENTRIES`.
+const MAX_SHOWN_MESSAGES: usize = 800;
 const MAX_TEXT: usize = 128 << 10;
 /// The names of what stayed behind that an answer lists.
 const MAX_LEFT_OUT: usize = 20;
@@ -54,8 +59,12 @@ pub(crate) struct Copies {
     entries: Option<Entries>,
     /// Newest first.
     kept: Vec<Kept>,
+    /// Imports currently unpacking, reserved against [`MAX_KEPT`].
+    opening: usize,
     /// The last shown first.
     shown: Vec<Shown>,
+    /// Copy currently shown in each window (`origin`), most recent first.
+    windows: Vec<(u64, String)>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -72,7 +81,7 @@ struct Kept {
 
 struct Shown {
     id: String,
-    messages: Value,
+    messages: Vec<Value>,
     earlier: usize,
 }
 
@@ -96,7 +105,9 @@ impl Copies {
             folder,
             entries,
             kept,
+            opening: 0,
             shown: Vec::new(),
+            windows: Vec::new(),
         };
         for kept in &copies.kept {
             copies.host(kept);
@@ -118,6 +129,11 @@ impl Copies {
 
     /// `app.chat.copies`.
     pub(crate) fn shared(&self) -> Value {
+        let limit = if self.shown.is_empty() {
+            MAX_MESSAGES
+        } else {
+            (MAX_SHOWN_MESSAGES / self.shown.len()).clamp(1, MAX_MESSAGES)
+        };
         self.kept
             .iter()
             .map(|kept| {
@@ -126,18 +142,42 @@ impl Copies {
                     "created": kept.created, "opened": kept.opened, "window": kept.window,
                 });
                 if let Some(shown) = self.shown.iter().find(|shown| shown.id == kept.id) {
-                    copy["messages"] = shown.messages.clone();
-                    copy["earlier"] = json!(shown.earlier);
+                    let drop = shown.messages.len().saturating_sub(limit);
+                    copy["messages"] = Value::Array(shown.messages[drop..].to_vec());
+                    copy["earlier"] = json!(shown.earlier + drop);
                 }
                 copy
             })
             .collect()
     }
 
-    fn show(&mut self, id: &str) -> Result<Option<Value>, String> {
+    /// Stops pinning whatever copy `origin` was showing, e.g. when that window
+    /// switches back to a live chat or a new chat.
+    pub(crate) fn unpin(&mut self, origin: Option<u64>) {
+        let Some(window) = origin else {
+            return;
+        };
+        let before = self.windows.len();
+        self.windows.retain(|(seen, _)| *seen != window);
+        if self.windows.len() != before {
+            self.prune_shown();
+        }
+    }
+
+    fn show(&mut self, id: &str, origin: Option<u64>) -> Result<Option<Value>, String> {
+        if id.is_empty() {
+            self.unpin(origin);
+            return Ok(None);
+        }
+        if let Some(window) = origin {
+            self.windows.retain(|(seen, _)| *seen != window);
+            self.windows.insert(0, (window, id.to_owned()));
+            self.windows.truncate(MAX_WINDOWS);
+        }
         if let Some(at) = self.shown.iter().position(|shown| shown.id == id) {
             let shown = self.shown.remove(at);
             self.shown.insert(0, shown);
+            self.prune_shown();
             return Ok(None);
         }
         let folder = self.folder_of(id)?;
@@ -161,10 +201,24 @@ impl Copies {
         self.shown.insert(0, Shown {
             id: id.to_owned(),
             earlier: said.len() - last.len(),
-            messages: Value::Array(last),
+            messages: last,
         });
-        self.shown.truncate(MAX_SHOWN);
+        self.prune_shown();
         Ok(None)
+    }
+
+    /// Keeps every copy currently pinned by any window, plus up to
+    /// [`MAX_SHOWN`] most recently shown unpinned copies.
+    fn prune_shown(&mut self) {
+        let mut unpinned = 0usize;
+        let windows = &self.windows;
+        self.shown.retain(|shown| {
+            if windows.iter().any(|(_, id)| id == &shown.id) {
+                return true;
+            }
+            unpinned += 1;
+            unpinned <= MAX_SHOWN
+        });
     }
 
     fn delete(&mut self, id: &str) -> Result<Option<Value>, String> {
@@ -174,6 +228,7 @@ impl Copies {
         }
         fs::remove_dir_all(&folder).map_err(|error| format!("{}: {error}", folder.display()))?;
         self.kept.retain(|kept| kept.id != id);
+        self.windows.retain(|(_, shown)| shown != id);
         self.shown.retain(|shown| shown.id != id);
         Ok(None)
     }
@@ -201,10 +256,10 @@ pub(crate) fn handle(
     let named = message.get(action).and_then(Value::as_str);
     let named = named.ok_or_else(|| format!("`{action}` is a string"))?;
     let work: Box<dyn FnOnce(&Shared) -> Result<Value, String> + Send> = match action {
-        "show_copy" => return lock(shared).copies.show(named),
+        "show_copy" => return lock(shared).copies.show(named, host.origin().window()),
         "delete_copy" => return lock(shared).copies.delete(named),
         "send_copy" => {
-            let sent = Sent::of(shared, owner, named, message)?;
+            let sent = Sent::of(shared, (from, owner), named, message)?;
             Box::new(move |_| sent.write())
         },
         _ => {
@@ -252,19 +307,30 @@ struct Sent {
 }
 
 impl Sent {
-    fn of(shared: &Shared, owner: &str, id: &str, message: &Value) -> Result<Self, String> {
+    fn of(
+        shared: &Shared,
+        (from, owner): (&str, &str),
+        id: &str,
+        message: &Value,
+    ) -> Result<Self, String> {
         let text = |key: &str| message.get(key).and_then(Value::as_str);
         let title = text("title").unwrap_or_default().trim();
         let to = match text("to").map(PathBuf::from) {
             Some(to) if !to.is_absolute() => return Err("`to` is a whole path".to_owned()),
-            // Without it the file would not open in the app.
-            Some(to) if to.extension().is_none_or(|found| found != EXTENSION) => {
-                let mut name = to.into_os_string();
-                name.push(".");
-                name.push(EXTENSION);
-                name.into()
+            Some(to) => {
+                if !moonframe_providers::take_save(from, &to) {
+                    return Err("pick a place to save first".to_owned());
+                }
+                // Without it the file would not open in the app.
+                if to.extension().is_none_or(|found| found != EXTENSION) {
+                    let mut name = to.into_os_string();
+                    name.push(".");
+                    name.push(EXTENSION);
+                    name.into()
+                } else {
+                    to
+                }
             },
-            Some(to) => to,
             None => moonframe_packages::paths::shared()
                 .join("chats")
                 .join(id)
@@ -318,20 +384,42 @@ fn about(copy: &Copy) -> Value {
     })
 }
 
+/// Holds one reserved import slot in [`Copies::opening`] until committed or
+/// dropped on error.
+struct Reservation {
+    shared: Shared,
+    active: bool,
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        if self.active {
+            let copies = &mut lock(&self.shared).copies;
+            copies.opening = copies.opening.saturating_sub(1);
+        }
+    }
+}
+
 /// Keeps the copy at `path`, read again whole as it may have changed since
 /// the user was told of it.
 fn open(shared: &Shared, path: &Path) -> Result<Value, String> {
     static OPENED: AtomicU64 = AtomicU64::new(0);
-    let copy = Copy::read(path)?;
-    let folder = {
-        let copies = &lock(shared).copies;
-        if copies.kept.len() >= MAX_KEPT {
+    let (folder, entries) = {
+        let copies = &mut lock(shared).copies;
+        if copies.kept.len() + copies.opening >= MAX_KEPT {
             return Err(format!(
                 "{MAX_KEPT} copies are kept already: delete one first"
             ));
         }
-        copies.folder.clone().ok_or("this app keeps no copies")?
+        let folder = copies.folder.clone().ok_or("this app keeps no copies")?;
+        copies.opening += 1;
+        (folder, copies.entries.clone())
     };
+    let mut reservation = Reservation {
+        shared: shared.clone(),
+        active: true,
+    };
+    let copy = Copy::read(path)?;
     let opened = now_ms();
     let kept = Kept {
         id: format!("{opened:x}-{:x}", OPENED.fetch_add(1, Ordering::Relaxed)),
@@ -351,11 +439,18 @@ fn open(shared: &Shared, path: &Path) -> Result<Value, String> {
         let _ = fs::remove_dir_all(&own);
         return Err(failed(error));
     }
+    if kept.window
+        && let Some(entries) = &entries
+        && let Err(error) = entries.add_received(&kept.id, own.join("window"))
+    {
+        tracing::warn!("chat: the window of a copy is not shown: {error}");
+    }
     let mut answer = about(&copy);
     answer["copy"] = json!(kept.id);
     let mut state = lock(shared);
-    state.copies.host(&kept);
     state.copies.kept.insert(0, kept);
+    state.copies.opening = state.copies.opening.saturating_sub(1);
+    reservation.active = false;
     state.dirty = true;
     Ok(answer)
 }

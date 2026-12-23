@@ -162,6 +162,11 @@ impl Store {
         self.readers.read(Table::State, key)
     }
 
+    /// Every saved state whose key starts with `prefix`, such as `mod:window-1`.
+    pub fn states_with_prefix(&self, prefix: &str) -> BTreeMap<String, Data> {
+        self.readers.states_with_prefix(prefix)
+    }
+
     /// Saves `value` at `key`, after anything saved before it.
     pub fn save_state(&self, key: &str, value: &Data) {
         self.send(Write::Set(
@@ -353,6 +358,10 @@ mod tests;
 impl moonframe_core::Persist for Store {
     fn state(&self, key: &str) -> Option<Data> {
         Store::state(self, key)
+    }
+
+    fn states_with_prefix(&self, prefix: &str) -> BTreeMap<String, Data> {
+        Store::states_with_prefix(self, prefix)
     }
 
     fn save_state(&self, key: &str, value: &Data) {

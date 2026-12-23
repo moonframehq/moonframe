@@ -410,6 +410,13 @@ impl Ui {
         let kind = pick.kind;
         let answer = move |ui: &mut Ui, picked: rune::FileDialogResult, _: &mut Tx| {
             let picked = picked.ok().flatten().map(|path| vec![path]);
+            if kind == PickKind::Save
+                && let Some(paths) = &picked
+            {
+                for path in paths {
+                    moonframe_providers::grant_save(&owner, path);
+                }
+            }
             let answer = pick.answer(picked);
             ui.send(&owner, &owner, answer);
         };

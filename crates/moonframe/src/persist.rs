@@ -202,6 +202,24 @@ impl Persist for CorePersist {
         kept.or_else(|| self.sqlite.as_ref()?.state(key))
     }
 
+    fn states_with_prefix(&self, prefix: &str) -> BTreeMap<String, Data> {
+        let mut found = self
+            .sqlite
+            .as_ref()
+            .map(|sqlite| sqlite.states_with_prefix(prefix))
+            .unwrap_or_default();
+        if let Ok(document) = self.document.lock() {
+            for (key, value) in document
+                .state
+                .range(prefix.to_owned()..)
+                .take_while(|(key, _)| key.starts_with(prefix))
+            {
+                found.insert(key.clone(), value.clone());
+            }
+        }
+        found
+    }
+
     fn save_state(&self, key: &str, value: &Data) {
         self.change(|document| {
             document.state.insert(key.to_owned(), value.clone());
@@ -280,10 +298,22 @@ mod tests {
     fn a_first_run_starts_from_what_sqlite_kept() {
         let sqlite = moonframe_store::Store::in_memory().unwrap();
         sqlite.save_state("mod:shell", &Data::Bool(true));
+        sqlite.save_state("mod:window-1#shown", &Data::Integer(1));
+        sqlite.save_state("mod:window-1#shown/tally#t", &Data::Integer(2));
+        sqlite.save_state("mod:window-2#shown", &Data::Integer(3));
         sqlite.save_topic("tabs/main", &Data::Number(1.0));
         sqlite.flush();
         let core = CorePersist::open(Arc::new(Memory::default()), Some(sqlite)).unwrap();
         assert_eq!(core.state("mod:shell"), Some(Data::Bool(true)));
         assert_eq!(core.topics()["tabs/main"], Data::Number(1.0));
+        // Overriding one child in memory merges with SQLite's saved prefix.
+        core.save_state("mod:window-1#shown/tally#t", &Data::Integer(9));
+        let prefixed = core.states_with_prefix("mod:window-1");
+        assert_eq!(prefixed.get("mod:window-1#shown"), Some(&Data::Integer(1)));
+        assert_eq!(
+            prefixed.get("mod:window-1#shown/tally#t"),
+            Some(&Data::Integer(9))
+        );
+        assert!(!prefixed.contains_key("mod:window-2#shown"));
     }
 }

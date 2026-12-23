@@ -629,9 +629,15 @@ end
 local function step(state: State, msg: any): (State?, { any }?)
 	state.refused = nil
 	if msg == "new" then
+		local had_copy = state.copy ~= nil
 		state.current = nil
 		state.copy = nil
-		return state, close_history(state)
+		local sends = close_history(state)
+		if had_copy then
+			sends = sends or {}
+			table.insert(sends, { to = "provider:chat", msg = { show_copy = "" } })
+		end
+		return state, sends
 	elseif msg == "history" then
 		state.query = ""
 		if state.history then
