@@ -23,7 +23,12 @@ impl Chats {
                     "created": chat.created, "pid": chat.pid,
                     "endpoint": chat.endpoint.as_ref().map(EndpointId::as_str),
                     "session": chat.session, "favorite": chat.favorite,
-                    "ended": matches!(chat.phase, Phase::Ended(_) | Phase::Failed(_)),
+                    "ended": match &chat.phase {
+                        // Still to wake, if the user never opened it.
+                        Phase::Ended(why) => why != wake::ASLEEP,
+                        Phase::Failed(_) => true,
+                        _ => false,
+                    },
                 })
             })
             .collect();
@@ -72,8 +77,9 @@ impl Chats {
             };
             let endpoint =
                 text("endpoint").and_then(|endpoint| endpoint.parse::<EndpointId>().ok());
-            let running = endpoint.as_ref().is_some_and(program::alive)
-                && record.get("ended") != Some(&Value::Bool(true));
+            // While the app ran, so it waits for the user to resume it.
+            let ended = record.get("ended") == Some(&Value::Bool(true));
+            let running = !ended && endpoint.as_ref().is_some_and(program::alive);
             if running && let Some(endpoint) = &endpoint {
                 attach_to.push((id.clone(), endpoint.clone()));
             }
@@ -90,6 +96,8 @@ impl Chats {
                 session: text("session"),
                 phase: if running {
                     Phase::Reconnecting
+                } else if ended {
+                    Phase::Ended("the chat had ended".to_owned())
                 } else {
                     Phase::Ended(wake::ASLEEP.to_owned())
                 },

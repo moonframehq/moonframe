@@ -166,7 +166,16 @@ fn only_the_user_wakes_a_chat() {
     ws.flush();
     drop(ws);
     let roots = roots(Path::new("/nowhere"));
+    let mut ws = Workspace::open_with(roots, false, Some(Box::new(memory.clone())));
+    assert_eq!(woken(&mut ws), [Data::from("a")]);
+    // Behind Earlier Chats it waits until the user goes back to it.
+    ws.send(SHELL, SHELL, "history".into());
+    ws.flush();
+    drop(ws);
+    let roots = self::roots(Path::new("/nowhere"));
     let mut ws = Workspace::open_with(roots, false, Some(Box::new(memory)));
+    assert!(woken(&mut ws).is_empty());
+    ws.send(SHELL, SHELL, "history".into());
     assert_eq!(woken(&mut ws), [Data::from("a")]);
 }
 

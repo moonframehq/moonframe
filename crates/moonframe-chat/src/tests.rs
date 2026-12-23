@@ -157,13 +157,28 @@ fn a_favorite_is_kept_however_old_and_across_launches() {
 /// A chat ended while the app was closed resumes as its own mod shows it.
 #[test]
 fn a_chat_asleep_wakes_as_its_mod_shows_it() {
-    for (wakes, from, session, asked, status) in [
-        (true, "chat", true, true, "failed"),
-        (true, "chat", true, false, "ended"),
-        (true, "other", true, true, "ended"),
-        (true, "chat", false, true, "ended"),
-        (false, "chat", true, true, "ended"),
+    let asleep = || Phase::Ended(wake::ASLEEP.to_owned());
+    let stopped = || Phase::Ended("stopped".to_owned());
+    for (left, wakes, from, session, asked, status) in [
+        (Phase::Live, true, "chat", true, true, "failed"),
+        // Not opened at the launch that found it so, it is at a later one.
+        (asleep(), true, "chat", true, true, "failed"),
+        // Ended while the app ran, it waits for Resume.
+        (stopped(), true, "chat", true, true, "ended"),
+        (
+            Phase::Failed(String::new()),
+            true,
+            "chat",
+            true,
+            true,
+            "ended",
+        ),
+        (Phase::Live, true, "chat", true, false, "ended"),
+        (Phase::Live, true, "other", true, true, "ended"),
+        (Phase::Live, true, "chat", false, true, "ended"),
+        (Phase::Live, false, "chat", true, true, "ended"),
     ] {
+        let case = format!("{left:?} {wakes} {from} {session} {asked}");
         let dir = tempfile::tempdir().unwrap();
         let settings = format!(
             r#"{{ "wakes": {wakes}, "starters": ["chat"], "store": "STORE", "program": "/nowhere/herdr-acp" }}"#
@@ -174,6 +189,7 @@ fn a_chat_asleep_wakes_as_its_mod_shows_it() {
         {
             let mut state = lock(&first.state);
             state.chats[0].session = session.then(|| "session-1".to_owned());
+            state.chats[0].phase = left;
             state.unsaved = true;
         }
         first.publish(&host);
@@ -190,7 +206,7 @@ fn a_chat_asleep_wakes_as_its_mod_shows_it() {
             second.tick(&host);
             let shown = published(&seen)["chats"][0]["status"].clone();
             if shown != "starting" || std::time::Instant::now() > deadline {
-                assert_eq!(shown, status, "{wakes} {from} {session} {asked}");
+                assert_eq!(shown, status, "{case}");
                 break;
             }
             thread::sleep(std::time::Duration::from_millis(20));

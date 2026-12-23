@@ -3,13 +3,13 @@
 //! loaded again, so it is resumed as the user
 //! opens it (`wake = true` beside `focus`: showing it alone starts nothing, as
 //! others than the user may ask a mod to show a chat). One that ended while
-//! the app ran stays ended, for the user to resume.
+//! the app ran stays ended, at later launches too, for the user to resume.
 use {
     super::{Chats, Phase, lock},
     moonframe_providers::Handle,
 };
 
-/// Why a chat found ended at launch did.
+/// Why a chat did that ran as the app closed, and no longer does at launch.
 pub(super) const ASLEEP: &str = "the chat ended while the app was closed";
 
 impl Chats {

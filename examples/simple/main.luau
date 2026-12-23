@@ -549,6 +549,12 @@ local function shared(state: State): any
 	return { to = "topic:simple/chats", msg = { current = showing, titles = titles, heard = state.heard } }
 end
 
+-- Asks for all of a chat the user opened, and for its agent to start again if
+-- that ended while the app was closed.
+local function waking(id: string): any
+	return { to = "provider:chat", msg = { focus = id, wake = true } }
+end
+
 local function step(state: State, msg: any): (State?, { any }?)
 	state.refused = nil
 	if msg == "new" then
@@ -557,7 +563,10 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg == "history" then
 		state.query = ""
 		if state.history then
-			return state, close_history(state)
+			local back = close_history(state)
+			local chat = current(state)
+			-- Its agent was left asleep, if the app reopened on the list.
+			return state, if chat then { waking(chat.chat) } else back
 		end
 		state.history = true
 		return state, { { to = "app:grow", msg = CHAT } }
@@ -607,10 +616,9 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg.msg == "query" then
 		state.query = msg.value or ""
 	elseif msg.open then
-		-- The user's click also starts its agent again, if that ended while the
-		-- app was closed. A package or an agent only gets the chat shown.
+		-- A click wakes its agent; a package or an agent only shows the chat.
 		local sends = open(state, msg.open)
-		table.insert(sends, { to = "provider:chat", msg = { focus = msg.open.chat, wake = true } })
+		table.insert(sends, waking(msg.open.chat))
 		return state, sends
 	elseif msg.tight then
 		-- Its window asks for room again.
@@ -687,8 +695,9 @@ return mod<<State>> {
 		state.roomy = state.roomy == true
 		local sends: { any } = { shared(state) }
 		local left = restored and current(state)
-		if left then
-			table.insert(sends, { to = "provider:chat", msg = { focus = left.chat, wake = true } })
+		-- One behind Earlier Chats isn't seen, so its agent waits.
+		if left and not state.history then
+			table.insert(sends, waking(left.chat))
 		end
 		return state, sends
 	end,
