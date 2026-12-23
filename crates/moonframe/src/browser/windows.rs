@@ -3,7 +3,32 @@
 //! window of its own is (`app:window` with an `id`), it goes there as it
 //! is, without loading again.
 
-use {super::Page, gpui_kit::*, std::rc::Rc};
+use {
+    super::{Browsers, Page},
+    gpui_kit::*,
+    std::rc::Rc,
+};
+
+impl Browsers {
+    /// `window` is closing: takes its pages out of it, to be put in the
+    /// window that draws them next. Called in the update that closes it, as
+    /// GPUI takes a view out of its native window, which AppKit frees soon
+    /// after.
+    pub(crate) fn window_closing(&self, window: WindowId) {
+        for page in self.pages.values() {
+            let there = (page.window.get()).is_some_and(|of| of.window_id() == window);
+            if !there {
+                continue;
+            }
+            // Out while it leaves, as in `carry`.
+            let view = page.native.take();
+            if let Some(mut view) = view {
+                view.leave();
+                *page.native.borrow_mut() = Some(view);
+            }
+        }
+    }
+}
 
 impl Page {
     /// Whether its view is in `window`, or in none yet.

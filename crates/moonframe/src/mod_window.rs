@@ -181,6 +181,7 @@ impl ModWindow {
                         }),
                         cx.on_release(move |this, cx| {
                             this.app.update(cx, |app, cx| {
+                                app.browsers.window_closing(id);
                                 app.sync_mod_window(&this.name, None, cx);
                                 app.mod_window_gone(id, pane.is_some(), cx);
                             });

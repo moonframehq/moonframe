@@ -41,7 +41,7 @@ mod platform {
     pub(crate) struct Native {
         /// Dropped before `view` so GPUI detaches its container and returns
         /// first responder before wry tears the WKWebView down.
-        /// `None` only as it goes from one window to another.
+        /// `None` only between two windows (see `leave`).
         #[cfg(target_os = "macos")]
         native_view: Option<NativeView>,
         view: wry::WebView,
@@ -441,6 +441,16 @@ mod platform {
             None
         }
 
+        /// Takes the page out of the window it is in, which is closing. Does
+        /// nothing on Windows, where the page closes with it: it is built
+        /// again where it is drawn next.
+        pub(crate) fn leave(&mut self) {
+            #[cfg(target_os = "macos")]
+            {
+                self.native_view = None;
+            }
+        }
+
         /// Takes the page, as it is, from the window it is in to `window`.
         /// On an error it is in neither, and has to be built again.
         pub(crate) fn carry(&mut self, window: &mut Window, cx: &mut App) -> Result<(), String> {
@@ -448,7 +458,7 @@ mod platform {
             {
                 // Its place in the window it leaves goes first: GPUI takes a
                 // view that is in no other hierarchy.
-                self.native_view = None;
+                self.leave();
                 self.native_view = Some(macos::attach(&self.view, window, cx)?);
             }
             #[cfg(windows)]
@@ -905,6 +915,8 @@ mod unsupported {
         pub(crate) fn native_view(&self) -> Option<gpui_kit::NativeView> {
             None
         }
+
+        pub(crate) fn leave(&mut self) {}
 
         pub(crate) fn carry(&mut self, _: &mut Window, _: &mut App) -> Result<(), String> {
             Ok(())

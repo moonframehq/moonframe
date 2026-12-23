@@ -1461,7 +1461,7 @@ end,
   (from the asking module). So any pane made of a mounted mod can move out
   of the main window: stop mounting it and ask for its window in the same
   update, and it goes on as it was, with its state, its terminals and its
-  pages (a web page moves without loading again on macOS and Windows). To
+  pages (a web page moves without loading again on macOS). To
   bring it back, mount it again and send `{ close = "<mod>", id = "<id>" }`
   in one update. The window opens beside the main one where there is room,
   at `size` (kept within the screen); `focus = false` leaves the keyboard

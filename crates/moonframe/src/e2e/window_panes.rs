@@ -114,7 +114,7 @@ fn it_closes_with_the_main_window_unheard(cx: &mut TestAppContext) {
     let app = window.app.clone();
     window.cx.update(|window, _| window.remove_window());
     window.cx.run_until_parked();
-    let mut cx = window.cx.cx.clone();
+    let cx = window.cx.cx.clone();
     assert!(cx.update(|cx| cx.windows().is_empty()));
     let kept = app.read_with(&cx, |app, _| {
         format!("{:?}", app.workspace.slot("shell").unwrap().view())

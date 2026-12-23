@@ -41,7 +41,10 @@ pub(super) fn place(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use {
+        super::place,
+        gpui_kit::{Bounds, Pixels, point, px, size},
+    };
 
     fn at(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
         Bounds {
