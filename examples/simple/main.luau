@@ -14,6 +14,7 @@
 local chat_export = use "chat-export"
 local icon_button = use "icon-button"
 local simple_chat = use "simple-chat"
+local simple_ideas = use "simple-ideas"
 local window_frame = use "window-frame"
 
 -- `n` is its place in this window's list, `window` the number of the window
@@ -37,6 +38,9 @@ type State = {
 	-- The `n` of the last `simple/open` acted on: a topic keeps its last
 	-- value, so a reload or the next launch hears it again.
 	heard: number,
+	-- What a new chat offers to start from, as the agent last suggested
+	-- (components/simple-ideas); kept for the next launch.
+	ideas: { any }?,
 }
 
 -- What the app's window grows to as a chat's window first shows.
@@ -45,8 +49,8 @@ local ROOM = { width = 1180, height = 760 }
 local SIDEBAR = 240
 
 -- It opens as a launcher, only as high as the field to write in, and grows
--- to a chat once there is more to show.
-local LAUNCHER = { width = 680, height = 136 }
+-- to a chat once there is more to show. Over the field, a row of ideas.
+local LAUNCHER = { width = 680, height = 184 }
 local CHAT = { width = 680, height = 480 }
 
 local MENUS: { { title: string, items: { any } } } = {
@@ -417,6 +421,8 @@ local function step(state: State, msg: any): (State?, { any }?)
 		return nil, nil
 	elseif type(msg.msg) == "string" and string.match(msg.msg, "^%l+%-%l+$") then
 		return run(state, msg.msg, msg.value or "")
+	elseif msg.ideas then
+		state.ideas = msg.ideas
 	elseif msg.topic == "simple/open" then
 		return state, asked(state, msg.value)
 	elseif msg.sidebar ~= nil then
@@ -516,7 +522,7 @@ return mod<<State>> {
 		local mac = app.window.platform == "macos" and not app.window.fullscreen
 		local title = if state.history then "Earlier chats" elseif chat then title_of(app, chat) else nil
 
-		local talk = simple_chat { app = app, launcher = launcher, room = "room", seat = n, window = chat and chat.window, locates = app.location ~= nil and app.location.available == true, chat = chat and chat.chat, started = { started = n }, link = "link" }
+		local talk = simple_chat { app = app, launcher = launcher, room = "room", seat = n, window = chat and chat.window, locates = app.location ~= nil and app.location.available == true, chat = chat and chat.chat, started = { started = n }, link = "link", ideas = state.ideas }
 		local body: any
 		if state.history then
 			body = past(state, app)
@@ -541,6 +547,7 @@ return mod<<State>> {
 				title and ui.text { title, size = "small", tone = "muted", truncate = true },
 				ui.spacer(),
 				there and state.alone and icon_button { icon = "app-window", size = "small", tooltip = "Show the window again (⌘\\)", msg = "alone" },
+				simple_ideas { id = "ideas", app = app, found = "ideas", topics = state.chats },
 				-- Drawn in Earlier Chats too, to hear an agent open it from there.
 				chat and chat_export { id = `export-{chat.n}`, hidden = state.history, chat = chat.chat, title = title_of(app, chat), mac = app.window.platform == "macos" },
 				icon_button { icon = "history", size = "small", tooltip = "Earlier chats (⌘Y)", active = state.history, msg = "history" },
