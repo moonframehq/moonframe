@@ -4,9 +4,12 @@
 use {
     super::{App, Chat, Found, files},
     crate::text,
-    serde::Deserialize,
+    serde::{
+        Deserialize, Deserializer,
+        de::{SeqAccess, Visitor},
+    },
     serde_json::Value,
-    std::{fs, path::Path},
+    std::{fmt, fs, path::Path},
 };
 
 pub(super) fn find(dir: &Path) -> Vec<Found> {
@@ -41,15 +44,51 @@ pub(super) fn read(one: &Found) -> Option<Chat> {
     })
 }
 
-/// The older file: one value, however long, of which only what was said is
-/// kept as it is read.
+/// The older file: one value, however long.
 #[derive(Deserialize)]
 struct Whole {
     #[serde(rename = "sessionId")]
     session: String,
     kind: Option<String>,
     #[serde(default)]
-    messages: Vec<Message>,
+    messages: Excerpts,
+}
+
+/// Two short texts out of the messages, each let go of once it is read: a
+/// chat can be long, and only these are shown.
+#[derive(Default)]
+struct Excerpts {
+    title: Option<String>,
+    reply: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for Excerpts {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        struct Each;
+
+        impl<'de> Visitor<'de> for Each {
+            type Value = Excerpts;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a list of messages")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut all: A) -> Result<Excerpts, A::Error> {
+                let mut found = Excerpts::default();
+                while let Some(message) = all.next_element::<Message>()? {
+                    let said = || text::content(&message.content);
+                    if message.kind == "user" && found.title.is_none() {
+                        found.title = text::typed(&said());
+                    } else if message.kind == "gemini" {
+                        found.reply = text::shown(&said()).or(found.reply);
+                    }
+                }
+                Ok(found)
+            }
+        }
+
+        from.deserialize_seq(Each)
+    }
 }
 
 #[derive(Deserialize)]
@@ -67,15 +106,7 @@ fn whole(path: &Path) -> Option<Read> {
     if whole.kind.as_deref() == Some("subagent") {
         return None;
     }
-    let said = |kind: &'static str| {
-        let messages = whole.messages.iter();
-        messages
-            .filter(move |message| message.kind == kind)
-            .map(|message| text::content(&message.content))
-    };
-    let title = said("user").find_map(|said| text::typed(&said))?;
-    let reply = said("gemini").rev().find_map(|said| text::shown(&said));
-    Some((whole.session, title, reply))
+    Some((whole.session, whole.messages.title?, whole.messages.reply))
 }
 
 fn lines(path: &Path) -> Option<Read> {
