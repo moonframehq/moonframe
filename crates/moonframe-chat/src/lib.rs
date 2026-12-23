@@ -35,7 +35,8 @@
 //!   `{ mode = "<id>", chat }`, `{ setting = "<id>", value, chat }` (a
 //!   choice's id, or a boolean), `{ unqueue = "<queued id>", chat }`,
 //!   `{ auto_accept = bool, chat }`: the protocol's commands of the same
-//!   names.
+//!   names. In a mode that never asks, such as Claude's
+//!   `bypassPermissions`, what waits is allowed once (see `own`).
 //! - `{ answer = chat, permission, answers = { "<label or words>", .. } }`
 //!   answers a permission request that carries a question.
 //! - `{ send_now = "<queued id>", chat }` sends a queued prompt ahead of

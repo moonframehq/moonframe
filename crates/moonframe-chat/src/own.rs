@@ -26,6 +26,40 @@ use {
     std::path::{Component, Path},
 };
 
+/// The modes an agent is never to ask in: Claude's, Codex's and Gemini's.
+const FREE: &[&str] = &["bypassPermissions", "full-access", "yolo"];
+
+/// The answers to what `transcript` still asks in a mode the user picked for
+/// not being asked: what waited when they picked it, which the agent goes on
+/// waiting for, and anything it asks all the same.
+pub(crate) fn freely(transcript: &Transcript) -> Vec<Command> {
+    let free = transcript
+        .modes
+        .as_ref()
+        .is_some_and(|modes| FREE.contains(&modes.current.as_str()));
+    if !free {
+        return Vec::new();
+    }
+    transcript
+        .permissions
+        .iter()
+        .filter(|asked| asked.guest.is_none() && asked.question.is_none())
+        .filter_map(once)
+        .collect()
+}
+
+/// "Allow once" to `asked`, where it can be.
+fn once(asked: &Permission) -> Option<Command> {
+    let once = asked
+        .options
+        .iter()
+        .find(|option| option.kind == PermissionKind::AllowOnce)?;
+    Some(Command::Answer {
+        option: once.id.clone(),
+        permission: asked.id,
+    })
+}
+
 /// The answers to what `transcript` asks that its agent, working in `cwd`,
 /// needs no user for.
 pub(crate) fn answers(
@@ -53,16 +87,7 @@ pub(crate) fn answers(
                     || checks(tool, &editable.check)
             })
         })
-        .filter_map(|asked| {
-            let once = asked
-                .options
-                .iter()
-                .find(|option| option.kind == PermissionKind::AllowOnce)?;
-            Some(Command::Answer {
-                option: once.id.clone(),
-                permission: asked.id,
-            })
-        })
+        .filter_map(once)
         .collect()
 }
 

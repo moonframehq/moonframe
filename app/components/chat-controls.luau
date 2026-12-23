@@ -26,6 +26,10 @@ local ICONS: { [string]: string } = {
 	effort = "brain",
 }
 
+-- Modes in which the agent is not to ask: the `chat` provider allows what it
+-- asks all the same (`own.rs`).
+local FREE: { [string]: boolean } = { bypassPermissions = true, ["full-access"] = true, yolo = true }
+
 local function options_of(control: any): { any }
 	local options: { any } = {}
 	local group: string? = nil
@@ -142,7 +146,12 @@ return component {
 		if props.picks and props.picks.auto_accept ~= nil then
 			auto_accept = props.picks.auto_accept
 		end
-		-- Always there: a mode's name does not say what happens to a request.
+		-- A mode that never asks says so by its name; any other's does not say
+		-- what happens to a request.
+		local mode = controls.mode and current(controls.mode, props.picks)
+		if mode and FREE[mode] and not auto_accept then
+			return ui.row { gap = if props.compact then "none" else "small", align = "center", wrap = true, table.unpack(children) }
+		end
 		table.insert(children, ui.button {
 			(if auto_accept then "Auto-accepting" elseif props.compact then nil else "Asks first") :: any,
 			icon = if auto_accept then "zap" else "shield",

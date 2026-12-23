@@ -8,13 +8,15 @@
 -- It draws parts of `app.chat`'s view, and its buttons send their messages
 -- to the module that draws it: `{ answer = permission, option }`,
 -- `{ answer_question = permission, answers }` (from `chat-question`),
--- `{ unqueue = id }`, `{ send_now = id }` and `plan_toggle`.
+-- `{ unqueue = id }`, `{ send_now = id }`, `{ fold = "request-<permission>" }`
+-- (show what it asks whole, or short again) and `plan_toggle`.
 
 type Props = {
 	view: any,
 	chat: string?,
 	plan_open: boolean?,
 	plan_toggle: any,
+	whole: { [string]: boolean }?,
 }
 
 local chat_question = use "chat-question"
@@ -22,6 +24,48 @@ local chat_question = use "chat-question"
 -- An answer longer than this wraps in a line of its own: a button keeps to
 -- one line, which a narrow chat cuts, and it says what is being allowed.
 local LONG_ANSWER = 40
+
+-- What a request is about is shown in full up to this many bytes, else its
+-- beginning and its end: what a long command does last matters as much.
+local SHORT = 200
+local HEAD, TAIL = 120, 60
+
+local function shorten(text: string): string
+	-- Between words, where there is a space near enough.
+	local head = string.find(string.sub(text, HEAD, HEAD + 20), "%s")
+	local tail = string.find(string.sub(text, #text - TAIL, #text - TAIL + 20), "%s")
+	if head and tail then
+		return `{string.sub(text, 1, HEAD + head - 2)} … {string.sub(text, #text - TAIL + tail)}`
+	end
+	-- Else anywhere but within a character: the bytes after its first are
+	-- 0x80 to 0xBF.
+	local first, last = HEAD, #text - TAIL + 1
+	while first > 1 and string.find(string.sub(text, first + 1, first + 1), "[\128-\191]") do
+		first -= 1
+	end
+	while last < #text and string.find(string.sub(text, last, last), "[\128-\191]") do
+		last += 1
+	end
+	return `{string.sub(text, 1, first)} … {string.sub(text, last)}`
+end
+
+-- What a request asks: a heading, and the command or the call under it when
+-- it says more. Agents title a command by itself, in backticks.
+local function asked(permission: any): (string, string?)
+	local title = permission.title or ""
+	local command, rest = string.match(title, "^`(.+)`(.*)$")
+	if command then
+		return "Run this command?", command .. (rest or "")
+	end
+	local tool = permission.tool
+	if tool == nil or tool == title or string.sub(title, 1, #tool - 3) == string.gsub(tool, "…$", "") then
+		if #title > SHORT then
+			return "Allow this?", title
+		end
+		return title, nil
+	end
+	return title, (string.gsub(tool, "^`(.+)`", "%1"))
+end
 
 -- An icon on the first line of text that wraps in the width left: straight
 -- in a row, text takes its whole length on one line and leaves the card.
@@ -97,6 +141,10 @@ local function permission_card(permission: any, more: number, props: Props): any
 		end
 	end
 	local guest = permission.guest
+	local heading, detail = asked(permission)
+	local key = `request-{permission.id}`
+	local whole = props.whole ~= nil and props.whole[key] == true
+	local cut = detail ~= nil and #detail > SHORT
 	return ui.column {
 		class = "chat-waiting-permission",
 		gap = "small",
@@ -104,14 +152,28 @@ local function permission_card(permission: any, more: number, props: Props): any
 		marked(
 			ui.icon { name = if guest then "user" else "shield", size = "small", class = "chat-waiting-permission-icon" },
 			ui.text {
-				if guest then `{guest}, a guest, asks to send` else permission.title,
+				if guest then `{guest}, a guest, asks to send` else heading,
 				weight = "medium",
 				wrap = true,
 			}
 		),
 		guest and permission.guest_text and ui.text { permission.guest_text, size = "small", wrap = true, class = "chat-waiting-guest" },
-		not guest and permission.tool and permission.tool ~= permission.title
-			and ui.text { permission.tool, size = "small", class = "chat-waiting-permission-tool", wrap = true },
+		not guest and detail and ui.text {
+			if cut and not whole then shorten(detail) else detail,
+			size = "small",
+			class = "chat-waiting-permission-tool",
+			wrap = true,
+		},
+		not guest and cut and ui.row {
+			class = "chat-waiting-more",
+			hug = true,
+			gap = "small",
+			align = "center",
+			shrink = false,
+			msg = { fold = key },
+			ui.icon { name = if whole then "chevron-down" else "chevron-right", size = "small" },
+			ui.text { if whole then "Show less" else "Show all of it", size = "small" },
+		},
 		if long
 			then ui.column { gap = "small", align = "start", shrink = false, table.unpack(buttons) }
 			else ui.row { gap = "small", wrap = true, shrink = false, table.unpack(buttons) },
@@ -163,12 +225,15 @@ return component {
 		["chat"] = "the chat's id, which keeps each question's instance its own",
 		["plan_open"] = "the plan is listed item by item rather than folded",
 		["plan_toggle"] = "message sent when the plan's line is clicked",
+		["whole"] = "which long requests show whole, by `request-<permission id>`: the others show their beginning and end, and a click sends `{ fold = \"request-<permission id>\" }`",
 	},
 	styles = {
 		[".chat-waiting"] = { gap = 8 },
 		[".chat-waiting-permission"] = { border = true, border_color = "warning/50", background = "warning/8", radius = 12, padding = { 10, 12 } },
 		[".chat-waiting-permission-icon"] = { color = "warning" },
 		[".chat-waiting-permission-tool"] = { font = "mono", color = "muted-foreground" },
+		[".chat-waiting-more"] = { color = "muted-foreground" },
+		[".chat-waiting-more:hover"] = { color = "foreground" },
 		[".chat-waiting-mark"] = { padding = { 5, 0, 0, 0 } },
 		[".chat-waiting-answer"] = { background = "background", border = true, border_color = "border", radius = 8, padding = { 4, 10 } },
 		[".chat-waiting-answer:hover"] = { background = "muted" },

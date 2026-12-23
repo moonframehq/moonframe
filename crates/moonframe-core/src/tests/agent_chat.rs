@@ -268,3 +268,81 @@ return { available = true, agents = { "claude", "codex" }, default = "claude", c
     let settings = start.get("settings").unwrap();
     assert_eq!(settings.get("model"), Some(&"small".into()));
 }
+
+fn texts(node: &Node, out: &mut Vec<String>) {
+    match node {
+        Node::Text(text) => out.push(text.text.clone()),
+        Node::Stack(stack) => stack.children.iter().for_each(|child| texts(child, out)),
+        _ => {},
+    }
+}
+
+/// What the chat's request for `title` shows, before and after a click on
+/// its "Show all of it".
+fn request(title: &str) -> (Vec<String>, Vec<String>) {
+    let main = format!(
+        r#"local chat = use "agent-chat"
+return mod {{ view = function()
+    return chat {{ id = "test", compact = true, view = {{ id = "c", status = "live", view = {{
+        status = "working", accepts = true,
+        rows = {{ {{ type = "tools", key = "e2", live = true, title = "`ls`", status = "running", items = {{
+            {{ type = "tool", id = "a", kind = "execute", title = "`inner call`", status = "running" }} }} }} }},
+        permissions = {{ {{ id = 7, title = {title}, tool = {title}, options = {{
+            {{ id = "y", name = "Yes", kind = "allow_once", allows = true }} }} }} }},
+    }} }} }}
+end }}"#,
+        title = serde_json::to_string(title).unwrap(),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "main.luau", &main);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
+    let roots = crate::Roots::bundled(root, vec![], crate::AppLayer {
+        path: dir.path().into(),
+        keep: vec![],
+    });
+    let mut workspace = Workspace::open(roots, false);
+    let chat = "shell/agent-chat#test";
+    let shown = |workspace: &Workspace| {
+        let mut out = Vec::new();
+        texts(workspace.slot(chat).unwrap().view().unwrap(), &mut out);
+        out
+    };
+    let short = shown(&workspace);
+    workspace.send(chat, chat, Data::map([("fold", "request-7".into())]));
+    assert!(
+        workspace.problems().is_empty(),
+        "{:?}",
+        workspace.problems()
+    );
+    (short, shown(&workspace))
+}
+
+#[test]
+fn a_long_request_shows_its_beginning_and_end_until_opened() {
+    let command = format!("start {} && rm -rf ~/last", "echo word; ".repeat(60));
+    let (short, whole) = request(&format!("`{command}`"));
+    let shown = short.iter().find(|text| text.starts_with("start")).unwrap();
+    assert!(
+        shown.len() < 220 && shown.ends_with("rm -rf ~/last"),
+        "{shown}"
+    );
+    assert!(shown.contains(" … "), "{shown}");
+    // Once: not as a heading too. And the calls stay folded.
+    assert_eq!(
+        short.iter().filter(|text| text.contains("rm -rf")).count(),
+        1
+    );
+    assert!(short.iter().any(|text| text == "Run this command?"));
+    assert!(
+        !short.iter().any(|text| text.contains("inner call")),
+        "{short:?}"
+    );
+    assert!(whole.contains(&command), "{whole:?}");
+    // With no spaces, and characters of many bytes, it is still text.
+    let (short, _) = request(&format!("`{}`", "é".repeat(300)));
+    assert!(short.iter().any(|text| text.contains("é … é")), "{short:?}");
+    // A short one is whole, with nothing to open.
+    let (short, _) = request("`cargo test`");
+    assert!(short.iter().any(|text| text == "cargo test"));
+    assert!(!short.iter().any(|text| text.starts_with("Show all")));
+}

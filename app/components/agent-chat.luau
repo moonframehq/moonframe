@@ -344,7 +344,8 @@ local function row_element(row: any, state: State, props: Props, diagrams: { any
 	elseif kind == "tools" then
 		local open = state.folds[row.key]
 		if open == nil then
-			open = row.live
+			-- A small chat keeps what the agent does to its one line.
+			open = row.live and props.compact ~= true
 		end
 		return ui.column {
 			key = row.key,
@@ -977,6 +978,7 @@ end
 					chat = chat_id(props, state),
 					plan_open = state.folds["plan"] == true,
 					plan_toggle = { fold = "plan" },
+					whole = state.folds,
 				}
 				if waiting then
 					table.insert(bottom, waiting)
