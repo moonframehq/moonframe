@@ -299,6 +299,10 @@ def plan(files=None, *, nightly=False):
         elif path == "clippy.toml":
             flags.update(["build", "lint"])
             select(PRODUCTS, "test")
+        elif path == ".gitattributes":
+            # Line endings reach what is built into the framework and the apps.
+            flags.update(["build", "lint"])
+            select(PRODUCTS, "ui")
         elif path in {"scripts/embed-dylibs.sh", "scripts/sign-app.sh", "scripts/draw-dmg-background.swift"}:
             packages.add("macos")
         elif top == "homebrew" or path.startswith("assets/macos/"):
