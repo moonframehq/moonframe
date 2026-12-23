@@ -13,7 +13,8 @@
 -- as the starter app's, so one plugin fits both. The shell is `guarded`, so
 -- those mods can't message it; they ask on the topic `simple/open`, which can
 -- only show a chat or an empty new one, and hear what is shown on
--- `simple/chats`.
+-- `simple/chats`. One the user allowed may put words in the message box, with
+-- `app:suggest`, which the app tells the shell of; only the user sends them.
 
 local account_asks = use "account-asks"
 local chat_export = use "chat-export"
@@ -93,6 +94,8 @@ type State = {
 	-- What a new chat offers to start from, as the agent last suggested
 	-- (components/simple-ideas); kept for the next launch.
 	ideas: { any }?,
+	-- What a package last suggested sending, for the chat shown then.
+	suggested: { n: number, seat: number, text: string, by: string }?,
 }
 
 -- What the app's window grows to as a chat's window first shows.
@@ -678,6 +681,10 @@ local function step(state: State, msg: any): (State?, { any }?)
 		state.ideas = msg.ideas
 	elseif msg.topic == "simple/open" then
 		return state, asked(state, msg.value)
+	elseif msg.topic == "app/suggested" then
+		local last = state.suggested
+		state.suggested = { n = (if last then last.n else 0) + 1, seat = state.current or state.last + 1, text = msg.value.text, by = msg.value.by }
+		return state, close_history(state)
 	elseif msg.sidebar ~= nil then
 		state.sidebar = msg.sidebar == true
 		if state.sidebar then
@@ -810,7 +817,7 @@ return mod<<State>> {
 		return state, sends
 	end,
 
-	subscribe = { "simple/open" },
+	subscribe = { "simple/open", "app/suggested" },
 
 	update = function(state, msg)
 		local _, sends = step(state, msg)
@@ -879,7 +886,7 @@ return mod<<State>> {
 		local mac = app.window.platform == "macos" and not app.window.fullscreen
 		local title = if chat then title_of(live, chat) elseif copy then copy.title elseif opened then opened.name else nil
 
-		local talk = simple_chat { app = app, launcher = launcher, room = "room", seat = n, window = chat and chat.window, locates = app.location ~= nil and app.location.available == true, chat = chat and chat.chat, started = { started = n }, link = "link", ideas = state.ideas, saved = app.chat and app.chat.saved, seed = seed and { id = seed.id, name = seed.name, linked = opened ~= nil } or nil }
+		local talk = simple_chat { app = app, launcher = launcher, room = "room", seat = n, window = chat and chat.window, locates = app.location ~= nil and app.location.available == true, chat = chat and chat.chat, started = { started = n }, link = "link", ideas = state.ideas, suggested = if state.suggested and state.suggested.seat == n then state.suggested else nil, saved = app.chat and app.chat.saved, seed = seed and { id = seed.id, name = seed.name, linked = opened ~= nil } or nil }
 		local working = live and live.view and live.view.status == "working"
 		-- What shows around the chat leaves it this wide.
 		local middle = (app.window.width or ROOM.width) - (if sidebar then SIDEBAR else 0) - (if panel then PANEL else 0)

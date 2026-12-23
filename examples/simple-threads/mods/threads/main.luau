@@ -3,8 +3,9 @@
 -- are done with. A settled chat comes back by itself when its agent works
 -- or asks again.
 --
--- It only reads the chats. Simple's shell shows one when asked on the topic
--- `simple/open`; it starts, prompts and deletes them itself.
+-- It only reads the list of chats, which needs no permission. Simple's shell
+-- shows one when asked on the topic `simple/open`; it starts, prompts and
+-- deletes them itself.
 
 local empty_state = use "empty-state"
 local group_header = use "group-header"
@@ -32,7 +33,6 @@ type Thread = {
 	group: string,
 	status: string,
 	word: string?,
-	last: string?,
 	newest: string?,
 	pulls: { any },
 }
@@ -63,7 +63,7 @@ local function standing(chat: any): (string, string?)
 	local view = chat.view
 	-- An ended chat keeps its last view, which may say a turn runs.
 	if chat.status == "live" and view then
-		if #(view.permissions or {}) > 0 then
+		if chat.waiting then
 			return "blocked", "Asks you"
 		elseif view.status == "working" then
 			return "working", nil
@@ -95,7 +95,6 @@ local function threads(state: State, service: any): { Thread }
 				group = if filed then "settled" elseif status == "working" then "working" else "inbox",
 				status = status,
 				word = word,
-				last = view.last,
 				newest = view.newest,
 				pulls = view.pull_requests or {},
 			})
@@ -116,7 +115,7 @@ local function pull(request: any): Element
 end
 
 local function height_of(thread: Thread): number
-	return NAME + (if thread.word or thread.last then UNDER else 0) + (if #thread.pulls > 0 then REQUESTS else 0)
+	return NAME + (if thread.word then UNDER else 0) + (if #thread.pulls > 0 then REQUESTS else 0)
 end
 
 local function row(state: State, thread: Thread): Element
@@ -125,7 +124,6 @@ local function row(state: State, thread: Thread): Element
 		table.insert(pulls, pull(thread.pulls[index]))
 	end
 	local settled = thread.group == "settled"
-	local under = thread.word or thread.last
 	return ui.row {
 		class = "thread",
 		align = "center",
@@ -137,7 +135,7 @@ local function row(state: State, thread: Thread): Element
 			grow = true,
 			gap = "none",
 			ui.text { thread.title, truncate = true },
-			under and ui.text { under, class = if thread.word then "thread-word" else "thread-last", truncate = true },
+			thread.word and ui.text { thread.word, class = "thread-word", truncate = true },
 			#pulls > 0 and ui.row { class = "thread-pulls", gap = "small", table.unpack(pulls) },
 		},
 		-- One at work, or asking, would come straight back.
@@ -163,7 +161,6 @@ return mod<<State>> {
 		[".thread"] = { padding = { 6, 6, 6, 8 }, gap = 8, radius = 8 },
 		[".thread:hover"] = { background = "list-hover" },
 		[".thread:selected"] = { background = "accent/14" },
-		[".thread-last"] = { size = "small", color = "muted-foreground" },
 		[".thread-word"] = { size = "small", color = "danger" },
 		[".thread-pulls"] = { padding = { 4, 0, 0, 0 } },
 		[".thread-file"] = { opacity = 0 },

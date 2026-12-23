@@ -166,9 +166,28 @@ its own with `region`:
 - `Plugins…` in the app menu installs them. To try one you write:
   `moonframe --profile simple mod link <folder>`.
 
-A plugin reads what Simple's providers share, as any mod, and can hear which
-chat is shown on `simple/chats` (below). It can't message the shell or a chat.
-For the date and timers it has `app.clock`
+A plugin reads what Simple's providers share, as any mod, but of your chats it
+sees only the list, and can hear which one is shown on `simple/chats` (below).
+It can't message the shell or a chat.
+
+| Of `app.chat` | Without a permission | With `chats.read` |
+| --- | --- | --- |
+| Each chat's id, title, status, times, owner and agent | yes | yes |
+| `waiting`, true while its agent asks you something | yes | yes |
+| Links of its pull requests | yes | yes |
+| What is said, tool calls and their output, the queue, questions | no | yes |
+
+With `chats.suggest` it can put a message in your box, under its name. If you
+are writing, the message waits above the box until you add it. Only you send.
+[Plugins](../../docs/plugins.md#your-chats) has how a plugin asks for these. No
+plugin can send a message, answer an agent's question or change a chat's mode.
+
+The windows the chats' agents write (`window-*`) see the list too, and never
+what is said: an agent writes them without asking, and one can show a web page.
+`[settings] list_only` in `providers/chat/provider.toml` says so. A mod of your
+own reads everything.
+
+For the date and timers a plugin has `app.clock`
 ([docs/plugins.md](../../docs/plugins.md#the-time)). There are a few to try in
 [examples/plugins](../plugins).
 
@@ -196,7 +215,7 @@ moonframe --profile simple mod link examples/simple-threads
 ```
 
 To write another, declare a mod with `region = "sidebar"`. Read the chats from
-`app.chat.chats`, and hear `simple/chats` for `{ current?, titles, heard }`. To
+`app.chat.chats`, which needs no permission, and hear `simple/chats` for `{ current?, titles, heard }`. To
 show a chat, publish `{ n = heard + 1, chat = <id>, window = <number> }` on
 `simple/open`, or `{ n = heard + 1, new = true }` for a new one. That is all it
 can ask: only the shell starts, prompts or deletes chats.

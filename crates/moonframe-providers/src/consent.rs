@@ -36,15 +36,17 @@ use {
 pub const FILE: &str = "capabilities.toml";
 
 const HEADER: &str = "\
-# What each installed package's providers may do, as answered when it was
-# installed. Set `on` to true to turn one on, or false to turn it off: it
-# counts from the provider's next start. `what` is what you were asked to
+# What each installed package and its providers may do, as answered when it
+# was installed. Set `on` to true to turn one on, or false to turn it off: it
+# counts at once for a package's chats, and from its next start for a
+# provider. `what` is what you were asked to
 # allow; a provider whose reach no longer matches it may not use it until
 # `moonframe mod update` asks again.
 ";
 
 /// Answers, one entry per provider of an installed package: its name, its
-/// folder ([`place`]), and its capabilities' answers.
+/// folder ([`place`]), and its capabilities' answers. A package that asks for
+/// something itself (to read chats) has one too, under its folder's name.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Choices {

@@ -416,3 +416,49 @@ fn pictures_cost() {
         );
     }
 }
+
+/// An agent wrote it, as it does a chat's window: it gets the list of chats,
+/// and nothing said in them.
+#[test]
+fn a_saved_ui_reads_nothing_said_in_the_chats() {
+    let settings = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/simple/providers/chat/provider.toml");
+    let settings = fs::read_to_string(settings).unwrap();
+    let named = settings
+        .lines()
+        .find_map(|line| line.strip_prefix("list_only = "))
+        .unwrap();
+    let named = named.split('"').skip(1).step_by(2).map(Data::from);
+    let user = folder();
+    write(
+        user.path(),
+        "mods/saved-1/main.luau",
+        r#"return mod { view = function(_, app)
+          local chat = app.chat.chats[1]
+          return ui.text(`{chat.view.title} rows {chat.view.rows ~= nil} saved {app.chat.saved ~= nil}`)
+        end }"#,
+    );
+    let mut ws = launch(user.path(), &Memory::default());
+    let view = map([
+        ("title", "Runs".into()),
+        ("rows", Data::List(vec!["said".into()])),
+    ]);
+    let chat = map([
+        ("id", "a".into()),
+        ("owner", SHELL.into()),
+        ("cwd", "/mods/window-1".into()),
+        ("view", view),
+    ]);
+    let saved = map([("id", "saved-1".into()), ("name", "Runs".into())]);
+    ws.set_host(
+        "chat",
+        map([
+            ("chats", Data::List(vec![chat])),
+            ("list_only_mods", Data::List(named.collect())),
+            ("saved", Data::List(vec![saved])),
+        ]),
+    );
+    ws.send(SHELL, SHELL, map([("open_ui", "saved-1".into())]));
+    let view = format!("{:?}", ws.slot("saved-1#shown").unwrap().view());
+    assert!(view.contains("Runs rows false saved false"), "{view}");
+}

@@ -458,6 +458,8 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`chat-box`](#chat-box) | Data | `agent-chat { compact = true }` draws it; use it for a chat of your own in a small window. For a box with the agent's name and larger controls use `composer`. |
 | [`chat-controls`](#chat-controls) | Data | Under the composer of an agent conversation from `app.chat`, or where a mod starts one with a model the user picks; `agent-chat` draws it already. For one choice of your own use `dropdown`; for a page of settings use `settings-row`. |
 | [`chat-empty`](#chat-empty) | Data | `agent-chat` draws it; use it over a composer of your own. |
+| [`chat-files`](#chat-files) | Data | Over a chat's box; `agent-chat` draws it already. Its messages go to the module that draws it. |
+| [`chat-mark`](#chat-mark) | Data | A chat of your own on the `chat` provider; `agent-chat` draws it already. For a notice with words that fold use `chat-notice`. |
 | [`chat-message`](#chat-message) | Data | Each turn of a conversation with an agent or a person, stacked in a scrolling column over a `composer`. For a comment on a pull request use `comment-card`; for a notification use `toast`. |
 | [`chat-next`](#chat-next) | Data | A chat of your own on the `chat` provider; `agent-chat` draws it already. For the ideas an empty chat starts with use `chat-empty`. |
 | [`chat-notice`](#chat-notice) | Data | A `notice` or `handoff` row in an agent conversation of your own; `agent-chat` draws it already. For a message of the app itself use `banner`. |
@@ -465,6 +467,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`chat-pulls`](#chat-pulls) | Data | A chat of your own on the `chat` provider; `agent-chat` draws it already. |
 | [`chat-question`](#chat-question) | Data | A permission in `app.chat`'s view that carries a `question`; `agent-chat` draws it already. For a yes/no permission use the permission's options as buttons; for a form of your own use `form-grid`. |
 | [`chat-status`](#chat-status) | Data | Under a conversation of your own drawn from `app.chat`; `agent-chat` draws it already. |
+| [`chat-suggested`](#chat-suggested) | Data | A chat of your own whose shell hears `app/suggested`; `agent-chat` draws it already. For what the chat's agent suggests use `chat-next`. |
 | [`chat-waiting`](#chat-waiting) | Data | Between an agent conversation from `app.chat`'s view and its composer; `agent-chat` draws it already. For one run's question use `agent-run`; for a plain confirmation use `confirm`. |
 | [`chat-warm`](#chat-warm) | Data | `agent-chat` draws it with `warm = true`; use it beside a composer of your own that starts chats on the `chat` provider. |
 | [`chat-working`](#chat-working) | Data | Under an agent conversation drawn from `app.chat`'s view; `agent-chat` draws it already. For one run's status use `agent-run`; for a plain spinner use `loading`. |
@@ -2011,13 +2014,14 @@ A whole mod using it, with state: `app/components/demos/transport-bar.luau`.
 | `room` | sent when more shows than the empty field on its line (a menu, files, a longer prompt, the chat starting), for a window that opens only as high as that |
 | `start` | more for the `start` a first prompt sends (such as `seed`), but not for `warm` |
 | `started` | sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, `prompt` to its first words and `state` to what a `seed` keeps |
+| `suggested` | what the app's shell heard on `app/suggested`, { n, text, by }: an installed package's words for the box, which the user sends |
 | `suggestions` | chips on the empty chat: strings, or { label, prompt }; { label, icon?, msg, to = "parent" } sends the mod `msg` instead |
 | `title` | the empty chat's heading (default "Ask the agent") |
 | `to` | where its commands go (default "provider:chat"; "parent" sends them to the mod, as a demo does) |
 | `view` | stands in for the `app.chat` chat { id, status, error?, session?, view }, for a preview or demo |
 | `warm` | starts the agent while the chat is still empty, so the first prompt does not wait for it; one not used within ten minutes is ended, and started again as the user types |
 
-**Styles:** `.agent-chat` `.agent-chat-bottom` `.agent-chat-composer` `.agent-chat-error` `.agent-chat-field` `.agent-chat-file` `.agent-chat-transcript` `.agent-chat-turn` `.agent-chat-turn:cancelled` `.agent-chat-turn:failed`
+**Styles:** `.agent-chat` `.agent-chat-bottom` `.agent-chat-composer` `.agent-chat-error` `.agent-chat-field` `.agent-chat-file` `.agent-chat-transcript`
 
 ```lua
 local agent_chat = use "agent-chat"
@@ -2276,6 +2280,41 @@ local chat_empty = use "chat-empty"
 chat_empty { icon = "message-square", suggestions = { "What does this app do?", "Find the slowest test" } }
 ```
 
+#### `chat-files`
+
+**Chat Files.** The files attached to a message being written, as chips with an × each, after the one a new chat starts from.
+
+**When:** Over a chat's box; `agent-chat` draws it already. Its messages go to the module that draws it.
+
+| Prop | Meaning |
+| --- | --- |
+| `files` | their paths; the × of the one at `index` sends `{ unfile = index }` |
+| `start` | one more chip before them, { icon?, label, msg }; its × sends `msg` to the parent of the module that draws it |
+
+```lua
+local chat_files = use "chat-files"
+
+chat_files { files = { "/tmp/route.gpx", "/tmp/photo.png" } }
+```
+
+#### `chat-mark`
+
+**Chat Mark.** One quiet line between a chat's messages: how a turn ended (done, stopped or failed), or that a picture was sent.
+
+**When:** A chat of your own on the `chat` provider; `agent-chat` draws it already. For a notice with words that fold use `chat-notice`.
+
+| Prop | Meaning |
+| --- | --- |
+| `row` | a chat view's row of type `turn` { key, text, end } or `image` { key, author } |
+
+**Styles:** `.chat-mark` `.chat-mark:cancelled` `.chat-mark:failed` `.chat-mark-picture`
+
+```lua
+local chat_mark = use "chat-mark"
+
+chat_mark { row = { author = "assistant", key = "picture", type = "image" } }
+```
+
 #### `chat-message`
 
 **Chat Message.** A chat message: the user's as a bubble on the right, the assistant's as text under an icon and a name, with anything else inside.
@@ -2421,6 +2460,29 @@ chat_question { id = "example", permission = { id = 1, question = { header = "Ta
 local chat_status = use "chat-status"
 
 chat_status { chat = { error = "The chat program ended", session = "s1", status = "ended" } }
+```
+
+#### `chat-suggested`
+
+**Chat Suggested.** A message an installed package suggests, over a chat's box: who suggested the words in it, or the words whole with Add while the box holds the user's own.
+
+**When:** A chat of your own whose shell hears `app/suggested`; `agent-chat` draws it already. For what the chat's agent suggests use `chat-next`.
+
+| Prop | Meaning |
+| --- | --- |
+| `draft` | what the box holds now |
+| `from` | whose words are in the box |
+| `id` | the instance's id, one for each suggestion, so each is told once |
+| `offer` | one that waits, { n, text, by }, as the box held something else |
+| `said` | those words, as each was suggested; `from` shows while the draft has some of them |
+| `suggestion` | one to tell the module that draws it of, { n, text, by } |
+
+**Styles:** `.chat-suggested` `.chat-suggested-from`
+
+```lua
+local chat_suggested = use "chat-suggested"
+
+chat_suggested { id = "example", offer = { by = "review-queue", n = 1, text = "Review pull request 12, and say what you would change." } }
 ```
 
 #### `chat-waiting`

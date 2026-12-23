@@ -1,7 +1,7 @@
 //! Drawing: what views get as `app`, running the views that need to run,
 //! and keeping the instances they draw.
 
-use super::{messages::topic_message, *};
+use super::*;
 
 /// The keys of `app` it sets itself, over any the host shares by that name.
 pub(super) const BUILT: &[&str] = &[
@@ -54,16 +54,10 @@ impl Workspace {
             .host
             .iter()
             .map(|(name, value)| (format!("{PROVIDER_TOPIC}{name}"), value.as_ref()));
+        let list = std::cell::OnceCell::new();
         topics
             .chain(providers)
-            .filter(|(name, value)| module.accepts_topic(name, value))
-            .map(|(name, value)| {
-                (
-                    format!("{TOPIC}{name}"),
-                    key.to_owned(),
-                    topic_message(&name, value),
-                )
-            })
+            .filter_map(|(name, value)| self.delivery(&name, value, (key, module), &list))
             .collect()
     }
 
@@ -103,7 +97,7 @@ impl Workspace {
     #[cfg(test)]
     pub(crate) fn raw_view(&self, name: &str) -> Option<Result<mlua::Value, Error>> {
         let module = self.slot(name)?.module.as_ref()?;
-        Some(module.raw_view(&self.app))
+        Some(module.raw_view(&self.seen_by(name).0))
     }
 
     /// Draws the view of the module `name` again, as `render` would, and
@@ -115,11 +109,11 @@ impl Workspace {
         let module = slot.module.as_ref()?;
         let app = match self.mod_windows.get(name) {
             Some(window) => {
-                let mut data = (*self.app).clone();
+                let mut data = (*self.seen_by(name).0).clone();
                 data.insert("window".to_owned(), SharedData::new(window.data()));
                 Rc::new(data)
             },
-            None => self.app.clone(),
+            None => self.seen_by(name).0,
         };
         Some(
             module
@@ -295,6 +289,10 @@ impl Workspace {
         let app = Rc::new(self.app());
         self.versions.compare(&self.app, &app);
         self.app = app.clone();
+        let limited = self.limited_mods();
+        if !limited.is_empty() {
+            self.limited.follow(&app, &self.versions);
+        }
         let style = self.style_generation;
         self.shell.strict = self.strict;
         let mut ran =
@@ -333,9 +331,11 @@ impl Workspace {
                 }
                 if let Some(slot) = self.mods.get_mut(&name) {
                     slot.strict = self.strict;
+                    let whole = (&app, &self.versions);
+                    let (app, versions) = self.limited.seen(limited.contains(&name), whole);
                     ran += usize::from(slot.render(
-                        &app,
-                        &self.versions,
+                        app,
+                        versions,
                         &self.stylesheet,
                         style,
                         self.mod_windows.get(&name).copied(),
@@ -352,9 +352,11 @@ impl Workspace {
             if self.demos_shown {
                 for (name, slot) in &mut self.demos {
                     slot.strict = self.strict;
+                    let whole = (&app, &self.versions);
+                    let (app, versions) = self.limited.seen(limited.contains(name), whole);
                     ran += usize::from(slot.render(
-                        &app,
-                        &self.versions,
+                        app,
+                        versions,
                         &self.stylesheet,
                         style,
                         self.mod_windows.get(name).copied(),
@@ -366,9 +368,11 @@ impl Workspace {
             let demos = self.demos.iter_mut().filter(|_| self.demos_shown);
             for (name, slot) in self.mods.iter_mut().chain(demos) {
                 slot.strict = self.strict;
+                let whole = (&app, &self.versions);
+                let (app, versions) = self.limited.seen(limited.contains(name), whole);
                 ran += usize::from(slot.render(
-                    &app,
-                    &self.versions,
+                    app,
+                    versions,
                     &self.stylesheet,
                     style,
                     self.mod_windows.get(name).copied(),
@@ -377,7 +381,7 @@ impl Workspace {
             None
         };
         self.views_run += ran;
-        self.render_instances(&app, needed, active_mods);
+        self.render_instances(&app, needed, active_mods, limited);
     }
 
     /// Has the list `id` drawn by `owner` build the rows in `window`, as the
@@ -387,7 +391,12 @@ impl Workspace {
     /// falls back to a full view render. Returns whether anything changed.
     pub fn set_list_window(&mut self, owner: &str, id: &str, window: ListWindow) -> bool {
         let mod_window = self.slot_window(owner);
-        let app = self.app.clone();
+        let list_only = self.list_only(owner);
+        if list_only {
+            self.limited.follow(&self.app, &self.versions);
+        }
+        let whole = (&self.app, &self.versions);
+        let (app, versions) = self.limited.seen(list_only, whole);
         let style = self.style_generation;
         let strict = self.strict;
         let slot = if owner == SHELL {
@@ -409,8 +418,8 @@ impl Workspace {
         match slot.update_list_window(
             id,
             window,
-            &app,
-            &self.versions,
+            app,
+            versions,
             &self.stylesheet,
             style,
             mod_window,
@@ -516,6 +525,8 @@ impl Workspace {
         app: &Rc<AppData>,
         needed: &mut BTreeSet<String>,
         mut active_mods: Option<BTreeSet<String>>,
+        // The modules that get only the list of the user's chats.
+        mut limited: BTreeSet<String>,
     ) {
         let mut windows = self.mod_windows.clone();
         // Which mod's own window each draws in, as `windows` holds its state.
@@ -605,6 +616,10 @@ impl Workspace {
                 });
                 self.load_instance(&key);
             }
+            let list_only = self.limit_instance(&key, &owner, &mut limited);
+            if list_only {
+                self.limited.follow(app, &self.versions);
+            }
             let Some(mounted) = self.instances.get_mut(&key) else {
                 continue;
             };
@@ -614,9 +629,10 @@ impl Workspace {
             }
             mounted.slot.set_props(&instance.props);
             mounted.slot.strict = self.strict;
+            let (seen, versions) = self.limited.seen(list_only, (app, &self.versions));
             if mounted.slot.render(
-                app,
-                &self.versions,
+                seen,
+                versions,
                 &self.stylesheet,
                 self.style_generation,
                 window,
@@ -631,9 +647,12 @@ impl Workspace {
                     }
                     if let Some(slot) = self.mods.get_mut(&mod_name) {
                         slot.strict = self.strict;
+                        let whole = (app, &self.versions);
+                        let (seen, versions) =
+                            self.limited.seen(limited.contains(&mod_name), whole);
                         if slot.render(
-                            app,
-                            &self.versions,
+                            seen,
+                            versions,
                             &self.stylesheet,
                             self.style_generation,
                             self.mod_windows.get(&mod_name).copied(),

@@ -37,6 +37,10 @@ impl Folders {
             None,
             own.to_owned(),
         );
+        // What the app brings is part of it; the plugin gets no permission.
+        let roots = needed
+            .iter()
+            .fold(roots, |roots, folder| roots.trusting(folder));
         let roots = packages::allow_replacing(roots, &theirs, &needed);
         self.with_shipped(packages::allow_replacing(roots, own, &picked))
     }

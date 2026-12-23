@@ -382,7 +382,8 @@ Lowest first:
    the app's mods and components by name, but never its shell. A component
    runs as the mod that draws it, so one that replaces the app's is asked
    about as it is installed, as is a mod the app's providers trust. Without
-   a yes (`replaces.toml` in the user's folder) the app's own is used.
+   a yes (`replaces.toml` in the user's folder) the app's own is used, and in
+   an app with the `chat` provider it always is.
 4. **The user's folder**, `~/.config/<name>`, on top.
 
 Terminals are the app's own: a tmux server named after it (`tmux -L

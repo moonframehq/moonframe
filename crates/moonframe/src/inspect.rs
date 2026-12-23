@@ -359,11 +359,30 @@ pub(crate) fn report(placed: &Placed, workspace: &Workspace) -> String {
     report_for(placed, workspace, None)
 }
 
-/// The same, for `asker` (see [`pick`]).
+/// The labels along `trail`, outermost first, that `asker` may read: a label
+/// can carry an element's text, so a mod without a say over chats gets none
+/// from the views it may not read. The user's own pick (none) gets them all.
+fn labels_for<'a>(
+    trail: &'a [Rc<Crumb>],
+    workspace: &Workspace,
+    asker: Option<&str>,
+) -> Vec<&'a str> {
+    let mut owner = moonframe_core::SHELL;
+    let mut labels = Vec::with_capacity(trail.len());
+    for crumb in trail {
+        owner = crumb.owner.as_deref().unwrap_or(owner);
+        if asker.is_none_or(|asker| workspace.may_read_text(asker, owner)) {
+            labels.push(crumb.label.as_str());
+        }
+    }
+    labels
+}
+
+/// [`report`], for `asker` (see [`pick`]).
 fn report_for(placed: &Placed, workspace: &Workspace, asker: Option<&str>) -> String {
     let trail = placed.crumb.trail();
     let (owner, at) = origin(placed, workspace);
-    let inside: Vec<&str> = trail.iter().map(|crumb| crumb.label.as_str()).collect();
+    let inside = labels_for(&trail, workspace, asker);
     let (corner, size) = (placed.bounds.origin, placed.bounds.size);
     let (v_corner, v_size) = (placed.visible.origin, placed.visible.size);
     let bounds = [

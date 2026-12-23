@@ -29,13 +29,8 @@ fn chat(id: &str, window: u32, doing: &str, asks: bool) -> Data {
     saying("e1", id, window, doing, asks)
 }
 
-/// The same, with the newest entry of its transcript; each ends in `Done.`.
+/// The same, with the newest entry of its transcript.
 fn saying(newest: &str, id: &str, window: u32, doing: &str, asks: bool) -> Data {
-    let asks = if asks {
-        vec![Data::map([("id", "p".into())])]
-    } else {
-        vec![]
-    };
     let pull = Data::map([
         ("url", "https://github.com/o/r/pull/7".into()),
         ("repo", "o/r".into()),
@@ -45,9 +40,7 @@ fn saying(newest: &str, id: &str, window: u32, doing: &str, asks: bool) -> Data 
     let view = Data::map([
         ("status", doing.into()),
         ("title", format!("Title of {id}").as_str().into()),
-        ("last", "Done.".into()),
         ("newest", newest.into()),
-        ("permissions", Data::List(asks)),
         ("pull_requests", Data::List(vec![pull])),
     ]);
     Data::map([
@@ -55,6 +48,7 @@ fn saying(newest: &str, id: &str, window: u32, doing: &str, asks: bool) -> Data 
         ("owner", SHELL.into()),
         ("cwd", format!("/mods/window-{window}").as_str().into()),
         ("status", "live".into()),
+        ("waiting", asks.into()),
         ("view", view),
     ])
 }
