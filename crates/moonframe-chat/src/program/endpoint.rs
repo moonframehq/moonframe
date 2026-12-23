@@ -4,14 +4,46 @@
 use {
     herdr_chat_protocol::EndpointId,
     std::{
-        path::Path,
+        path::{Path, PathBuf},
         process::{Command, Stdio},
     },
 };
 
-pub(super) fn listening(pid: u32, folder: &Path) -> Option<EndpointId> {
+/// The folders chat programs make their sockets in: today's Sheprd's, then
+/// the one the protocol crate names, which Sheprd used before.
+pub(super) fn folders() -> Vec<PathBuf> {
+    herdr_chat_protocol::endpoint_dir()
+        .map(|before| {
+            let state = before.parent().and_then(Path::parent);
+            state
+                .map(|state| state.join("sheprd").join("chats"))
+                .into_iter()
+                .chain([before.clone()])
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Where the chat at `endpoint` listens, in whichever folder has it.
+pub(crate) fn address(endpoint: &EndpointId) -> Option<PathBuf> {
+    #[cfg(unix)]
+    if let Some(found) = in_folders(endpoint, &folders()) {
+        return Some(found);
+    }
+    herdr_chat_protocol::endpoint_address(endpoint)
+}
+
+#[cfg(unix)]
+fn in_folders(endpoint: &EndpointId, folders: &[PathBuf]) -> Option<PathBuf> {
+    folders
+        .iter()
+        .map(|folder| folder.join(format!("{endpoint}.sock")))
+        .find(|address| address.exists())
+}
+
+pub(super) fn listening(pid: u32, folders: &[PathBuf]) -> Option<EndpointId> {
     #[cfg(target_os = "linux")]
-    if let Some(endpoint) = proc_endpoint(pid, folder) {
+    if let Some(endpoint) = proc_endpoint(pid, folders) {
         return Some(endpoint);
     }
     let output = Command::new("lsof")
@@ -26,18 +58,18 @@ pub(super) fn listening(pid: u32, folder: &Path) -> Option<EndpointId> {
     String::from_utf8_lossy(&output.stdout)
         .lines()
         .filter_map(|line| line.strip_prefix('n'))
-        .find_map(|path| endpoint_of(Path::new(path), folder))
+        .find_map(|path| endpoint_of(Path::new(path), folders))
 }
 
-fn endpoint_of(path: &Path, folder: &Path) -> Option<EndpointId> {
-    if path.parent() != Some(folder) || path.extension()? != "sock" {
+fn endpoint_of(path: &Path, folders: &[PathBuf]) -> Option<EndpointId> {
+    if !folders.iter().any(|folder| path.parent() == Some(folder)) || path.extension()? != "sock" {
         return None;
     }
     path.file_stem()?.to_str()?.parse().ok()
 }
 
 #[cfg(target_os = "linux")]
-fn proc_endpoint(pid: u32, folder: &Path) -> Option<EndpointId> {
+fn proc_endpoint(pid: u32, folders: &[PathBuf]) -> Option<EndpointId> {
     let inodes: std::collections::HashSet<String> = std::fs::read_dir(format!("/proc/{pid}/fd"))
         .ok()?
         .flatten()
@@ -63,7 +95,7 @@ fn proc_endpoint(pid: u32, folder: &Path) -> Option<EndpointId> {
         }
         inodes
             .contains(inode)
-            .then(|| endpoint_of(Path::new(rest.trim_start()), folder))
+            .then(|| endpoint_of(Path::new(rest.trim_start()), folders))
             .flatten()
     })
 }
@@ -78,16 +110,19 @@ mod tests {
         use std::os::unix::net::UnixListener;
         let dir = tempfile::tempdir().unwrap();
         let endpoint = EndpointId::random();
+        // The second of two folders, as an older Sheprd's is.
+        let folders = [dir.path().join("none"), dir.path().to_owned()];
         let address = dir.path().join(format!("{endpoint}.sock"));
         let _listener = UnixListener::bind(&address).unwrap();
         let mut other = Command::new("/bin/sleep").arg("10").spawn().unwrap();
         #[cfg(target_os = "linux")]
         wait_for_exec(other.id());
-        let found = listening(other.id(), dir.path());
+        let found = listening(other.id(), &folders);
         other.kill().unwrap();
         other.wait().unwrap();
         assert!(found.is_none(), "claimed another process's socket");
-        assert_eq!(listening(std::process::id(), dir.path()), Some(endpoint));
+        assert_eq!(in_folders(&endpoint, &folders), Some(address));
+        assert_eq!(listening(std::process::id(), &folders), Some(endpoint));
     }
 
     /// Waits for `pid` to exec: until then, a forked child still holds

@@ -30,10 +30,6 @@ mod tests;
 
 /// How long a burst of moves and resizes settles before it is saved.
 const SETTLE: Duration = Duration::from_millis(500);
-/// The smallest a main window is, and so the least a saved frame is given
-/// back where the screen has room.
-pub(crate) const SMALLEST: (f32, f32) = (640., 400.);
-
 /// The main window as it last was.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub(crate) struct Saved {
@@ -141,9 +137,9 @@ fn serialize(saved: &Saved) -> serde_json::Result<String> {
 }
 
 /// `frame` kept within `screen`, both in the same coordinates: sized
-/// between [`SMALLEST`] and the screen, then moved fully onto it, however
+/// between `smallest` and the screen, then moved fully onto it, however
 /// far off it was. `None` only when it is no frame at all.
-pub(crate) fn fit(frame: Frame, screen: Frame) -> Option<Frame> {
+pub(crate) fn fit(frame: Frame, screen: Frame, smallest: (f32, f32)) -> Option<Frame> {
     if !frame.finite()
         || !screen.finite()
         || frame.width <= 0.
@@ -153,8 +149,8 @@ pub(crate) fn fit(frame: Frame, screen: Frame) -> Option<Frame> {
     {
         return None;
     }
-    let width = frame.width.max(SMALLEST.0).min(screen.width);
-    let height = frame.height.max(SMALLEST.1).min(screen.height);
+    let width = frame.width.max(smallest.0).min(screen.width);
+    let height = frame.height.max(smallest.1).min(screen.height);
     Some(Frame {
         x: frame.x.clamp(screen.x, screen.x + screen.width - width),
         y: frame.y.clamp(screen.y, screen.y + screen.height - height),
@@ -166,7 +162,11 @@ pub(crate) fn fit(frame: Frame, screen: Frame) -> Option<Frame> {
 /// The bounds and screen to reopen `saved` at: its own screen if it is
 /// still there, else the one it overlaps most, else the primary one, the
 /// frame kept on it.
-pub(crate) fn reopen(saved: &Saved, cx: &App) -> Option<(WindowBounds, DisplayId)> {
+pub(crate) fn reopen(
+    saved: &Saved,
+    smallest: (f32, f32),
+    cx: &App,
+) -> Option<(WindowBounds, DisplayId)> {
     let displays = cx.displays();
     let own = saved.display.as_deref().and_then(|id| {
         displays
@@ -193,7 +193,7 @@ pub(crate) fn reopen(saved: &Saved, cx: &App) -> Option<(WindowBounds, DisplayId
             (display, frame)
         },
     };
-    let frame = fit(frame, screen_frame(display.visible_bounds()))?;
+    let frame = fit(frame, screen_frame(display.visible_bounds()), smallest)?;
     let bounds = frame.bounds();
     let bounds = match saved.state {
         State::Windowed => WindowBounds::Windowed(bounds),

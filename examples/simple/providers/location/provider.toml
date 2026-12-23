@@ -1,0 +1,9 @@
+# Where this Mac is, for the agents of an app that has this provider: they get
+# a `user_location` tool, and the app asks macOS for one position each time it
+# is called. Nothing is followed or kept, and macOS asks the user the first
+# time. `app.location = { available, error? }` says whether it can: only from
+# the app's bundle (`just bundle-app`), as macOS tells a bare executable
+# nothing. A native provider: Rust built into the app
+# (crates/moonframe-location, the `location` feature).
+interval = 60.0
+kind     = "native"

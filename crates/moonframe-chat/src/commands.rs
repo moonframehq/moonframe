@@ -17,6 +17,7 @@ pub(crate) const MAX_CONTEXT: usize = 64 * 1024;
 pub(crate) const ACTIONS: &[&str] = &[
     "tool_output",
     "start",
+    "warm",
     "prompt",
     "cancel",
     "answer",
@@ -29,6 +30,7 @@ pub(crate) const ACTIONS: &[&str] = &[
     "auto_accept",
     "resume",
     "close",
+    "export",
 ];
 
 /// The chat a command message is for: `cancel` and `answer` name it in

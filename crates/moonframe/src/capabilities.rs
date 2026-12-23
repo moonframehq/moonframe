@@ -48,6 +48,7 @@ fn compiled() -> std::collections::BTreeMap<String, bool> {
         "hotkey",
         "html",
         "http",
+        "location",
         "map",
         "map-benchmark",
         "map-vector",

@@ -356,7 +356,7 @@ jobs:
       - if: needs.changes.outputs.lint != 'true'
         run: taplo fmt --check
       - if: needs.changes.outputs.site == 'true'
-        run: python3 website/tools/apps.py --check
+        run: python3 website/tools/apps.py --check && python3 website/tools/plugins.py
       - if: needs.changes.outputs.planner == 'true'
         run: just test-ci-plan test-ci-runners
 

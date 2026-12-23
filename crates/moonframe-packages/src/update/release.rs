@@ -98,6 +98,15 @@ pub(super) fn agent(body: Duration) -> ureq::Agent {
 /// How long GitHub's answer, or `SHA256SUMS`, may take to arrive.
 pub(super) const ANSWER: Duration = Duration::from_secs(60);
 
+/// The text at `url`, at most `most` bytes. Blocks on the network.
+pub(crate) fn text(url: &str, most: u64) -> Result<String, String> {
+    agent(ANSWER)
+        .get(url)
+        .call()
+        .and_then(|mut answer| answer.body_mut().with_config().limit(most).read_to_string())
+        .map_err(|error| error.to_string())
+}
+
 /// How long a download may take: a disk image over a slow line, but not a
 /// connection that stalled for good.
 pub(super) const DOWNLOAD: Duration = Duration::from_secs(30 * 60);

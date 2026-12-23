@@ -39,6 +39,25 @@ struct Catalogue {
     entries: Vec<Component>,
 }
 
+/// Runs `work` where nested Luau cannot exhaust the stack: macOS dispatch
+/// workers have a small one, too small for debug builds. None if it cannot
+/// start, which leaves the work to the normal full reload.
+pub(super) fn with_deep_stack<T: Send>(work: impl FnOnce() -> T + Send) -> Option<T> {
+    #[cfg(all(target_os = "macos", debug_assertions))]
+    {
+        std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(8 * 1024 * 1024)
+                .spawn_scoped(scope, work)
+                .ok()?
+                .join()
+                .ok()
+        })
+    }
+    #[cfg(not(all(target_os = "macos", debug_assertions)))]
+    Some(work())
+}
+
 impl PreparedCatalogue {
     pub(super) fn take_if_current(self, workspace: &Workspace) -> Option<Vec<Component>> {
         let candidate = self.0;
@@ -93,23 +112,7 @@ impl ShellLoader {
     /// Small apps and broken styles stay on the ordinary reload path.
     pub fn prepare_catalogue(&self) -> Option<PreparedCatalogue> {
         self.previews.as_ref()?;
-        // macOS dispatch workers have a small stack. Debug builds can exhaust
-        // it walking nested Luau preview nodes during a live profile reload.
-        // Keep the recursive walk off that stack. A failed spawn falls back
-        // to the normal full reload, just like an unavailable catalogue.
-        #[cfg(all(target_os = "macos", debug_assertions))]
-        {
-            std::thread::scope(|scope| {
-                std::thread::Builder::new()
-                    .stack_size(8 * 1024 * 1024)
-                    .spawn_scoped(scope, || self.build_catalogue())
-                    .ok()?
-                    .join()
-                    .ok()?
-            })
-        }
-        #[cfg(not(all(target_os = "macos", debug_assertions)))]
-        self.build_catalogue()
+        with_deep_stack(|| self.build_catalogue()).flatten()
     }
 
     fn build_catalogue(&self) -> Option<PreparedCatalogue> {

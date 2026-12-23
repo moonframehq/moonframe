@@ -91,6 +91,17 @@ the release workflow.
 - Preview from the root of `site/` over HTTP. The pages share
   `apps/collection.css`, `apps/seal.svg` and `apps/gallery.js`.
 
+## The plugin list
+
+`site/plugins.json` is what **Plugins…** in every Moonframe app reads, from
+<https://moonframe.dev/plugins.json>. [docs/plugins.md](../docs/plugins.md)
+has the fields and what a review looks at. Check it with
+
+```sh
+python3 website/tools/plugins.py            # the fields, as CI does
+python3 website/tools/plugins.py --fetch    # and that each commit is a plugin
+```
+
 ## Linking to an app
 
 Each plate has an anchor, `#app-<id>`, with the id from `APPS` in

@@ -54,6 +54,7 @@ mod consent;
 mod correlation;
 #[cfg(feature = "desktop")]
 pub mod desktop;
+mod discovery;
 mod editable;
 #[cfg(feature = "exec")]
 mod exec;
@@ -130,9 +131,13 @@ pub use {
 
 #[cfg(feature = "tokio")]
 pub use capability::AsyncHostCapability;
-pub use run_state::{RunState, State as RunStage, Why as RunEnd};
+pub use {
+    discovery::Discovery,
+    run_state::{RunState, State as RunStage, Why as RunEnd},
+};
 
 use {
+    discovery::discover_with,
     fingerprint::Fingerprint,
     kept::Kept,
     moonframe_core::{Data, Error, Roots},
@@ -346,7 +351,9 @@ pub struct Providers {
     /// The native providers built into the app, by name.
     natives: Natives,
     /// Every provider in the roots, as last found.
-    found: BTreeMap<String, (PathBuf, Result<Manifest, Error>)>,
+    found: discovery::Found,
+    /// How often they were looked over: see [`Providers::is_current`].
+    synced: u64,
     /// Which of them run, besides those that always do.
     wanted: Wanted,
     /// State wasm providers hand to their next build.
@@ -513,6 +520,7 @@ impl Providers {
             running: BTreeMap::new(),
             natives,
             found: BTreeMap::new(),
+            synced: 0,
             wanted: wanted.map_or(Wanted::All, Wanted::Names),
             kept: Kept::default(),
             options,
@@ -533,7 +541,7 @@ impl Providers {
             (Wanted::Names(names), Some(more)) => names.extend(more),
         }
         if self.wanted != before {
-            self.sync();
+            self.sync(Default::default());
         }
     }
 
@@ -553,12 +561,13 @@ impl Providers {
     pub fn reload(&mut self) {
         self.found = discover_with(&self.roots, &self.options.capabilities);
         self.write_roots.refresh(&self.found);
-        self.sync();
+        self.sync(Default::default());
     }
 
     /// Runs the providers found that are wanted, or always run, each from
-    /// its folder as it is now.
-    fn sync(&mut self) {
+    /// its folder as it is now, or as `ahead` says it is.
+    fn sync(&mut self, mut ahead: discovery::Fingerprints) {
+        self.synced += 1;
         let found = &self.found;
         self.running.retain(|name, _| found.contains_key(name));
         let found: Vec<(String, PathBuf, Result<Manifest, Error>)> = self
@@ -584,7 +593,7 @@ impl Providers {
             }) {
                 self.running.remove(&name);
             }
-            let fingerprint = Fingerprint::of(&dir);
+            let fingerprint = ahead.remove(&name).unwrap_or_else(|| Fingerprint::of(&dir));
             if self.running.get(&name).is_some_and(|running| {
                 running.fingerprint == Some(fingerprint) && running.entry == entry
             }) {
@@ -838,7 +847,7 @@ impl Providers {
             running.fingerprint = None;
         }
         self.want(Some(BTreeSet::from([name.to_owned()])));
-        self.sync();
+        self.sync(Default::default());
         Ok(())
     }
 
@@ -950,25 +959,6 @@ pub fn names(roots: &Roots) -> Vec<String> {
 /// name; a higher layer's folder replaces a lower one's.
 fn discover(roots: &Roots) -> BTreeMap<String, (PathBuf, Result<Manifest, Error>)> {
     discover_with(roots, &Capabilities::default())
-}
-
-fn discover_with(
-    roots: &Roots,
-    capabilities: &Capabilities,
-) -> BTreeMap<String, (PathBuf, Result<Manifest, Error>)> {
-    roots
-        .folders("providers", "provider.toml")
-        .into_iter()
-        .map(|(name, dir)| {
-            let manifest = Manifest::load_with(&name, &dir, capabilities).and_then(|manifest| {
-                if let Some(entry) = roots.external_entries().get(&name) {
-                    options::check_policy(&manifest, &dir, &entry.policy)?;
-                }
-                Ok(manifest)
-            });
-            (name, (dir, manifest))
-        })
-        .collect()
 }
 
 #[cfg(test)]

@@ -21,6 +21,7 @@
 
 // keep-sorted start
 mod budget;
+mod dispatch;
 mod files;
 mod scheduler;
 // keep-sorted end
@@ -62,7 +63,7 @@ type Publication = (Data, Option<moonframe_core::perf::ProviderInput>);
 
 pub(crate) struct Hub {
     /// The app's providers, which publish data as `app.<name>`.
-    providers: Providers,
+    pub(super) providers: Providers,
     /// How each process or socket provider's link stands: `app.links`.
     links: BTreeMap<String, Data>,
     /// How each provider's run stands: `app.providers`.
@@ -82,6 +83,9 @@ pub(crate) struct Hub {
     /// Open scratch windows across all main windows: canonical folder to
     /// `(entry name, owning window)`.
     scratch: HashMap<PathBuf, (String, WeakEntity<MoonframeApp>)>,
+    /// The Plugins window while it is open: one for the app, so no two show
+    /// what is installed differently.
+    pub(super) plugins: Option<WindowHandle<Root>>,
     visible_mods_only: bool,
 }
 
@@ -129,6 +133,11 @@ impl Hub {
 
     pub(super) fn entries(&self) -> &moonframe_core::entries::Entries {
         &self.launch.entries
+    }
+
+    #[cfg(test)]
+    pub(crate) fn runs_provider(&self, name: &str) -> bool {
+        self.providers.running(name)
     }
 
     pub(super) fn entry_roots(&self, roots: Roots) -> Roots {
@@ -272,6 +281,7 @@ impl Hub {
                 tailor: None,
                 zoom: zooming::Zoom::default(),
                 scratch: HashMap::new(),
+                plugins: None,
                 visible_mods_only: workspace.visible_mods_only(),
             }
         });
@@ -368,53 +378,15 @@ impl Hub {
         }
     }
 
-    /// Sends one host-originated message directly to `provider` (used by Tailor).
-    pub(super) fn send_provider(
-        &mut self,
-        provider: &str,
-        sender: &str,
-        message: Data,
-    ) -> Result<(), String> {
-        self.providers
-            .send_for(provider, sender, 0, message)
-            .map_err(|error| error.to_string())
-    }
-
-    /// Starts the providers `wanted` names, and hands each message the
-    /// window `origin` sent on to its provider.
-    pub(super) fn send(
-        &mut self,
-        origin: u64,
-        wanted: Option<std::collections::BTreeSet<String>>,
-        outbox: impl Iterator<Item = moonframe_core::causal::Outgoing>,
-        from: &str,
-    ) {
-        self.providers.want(wanted);
-        for (provider, sender, message, cause) in outbox {
-            if let Some(tailor) = &self.tailor {
-                tailor.observe_provider_send(&provider, &sender, &message);
-            }
-            if let Err(problem) =
-                self.providers
-                    .send_causal(&provider, &sender, Some(origin), message, cause)
-            {
-                tracing::warn!("{from}: {problem}");
-            }
-        }
-    }
-
-    /// Restarts the providers whose folders changed (from `roots`, if
-    /// given); the names of those that are gone, and `app.providers`
+    /// Restarts the providers whose folders `change` finds changed; the
+    /// names of those that are gone, and `app.providers`
     /// shared again without them.
     pub(super) fn reload_providers(
         &mut self,
-        roots: Option<Roots>,
+        change: impl FnOnce(&mut Providers),
     ) -> (Vec<String>, Vec<(WeakEntity<MoonframeApp>, Delivery)>) {
         let before: Vec<String> = self.providers.names().map(str::to_owned).collect();
-        match roots {
-            Some(roots) => self.providers.set_roots(roots),
-            None => self.providers.reload(),
-        }
+        change(&mut self.providers);
         let gone: Vec<String> = before
             .into_iter()
             .filter(|name| !self.providers.names().any(|now| now == name.as_str()))
@@ -736,9 +708,13 @@ fn open_settled(cx: &mut App) {
     }
     workspace.share_views(launch.entries.clone());
     let bounds = cascaded(launch.chrome, cx);
+    let least = launch
+        .chrome
+        .min_size
+        .unwrap_or(moonframe_core::SMALLEST_WINDOW);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        window_min_size: Some(size(px(640.), px(400.))),
+        window_min_size: Some(size(px(least.0), px(least.1))),
         app_id: Some(crate::app_id()),
         ..crate::cli::framed(launch.chrome)
     };
@@ -771,7 +747,8 @@ fn open_settled(cx: &mut App) {
 
 /// Where another window opens: below and right of the front main window,
 /// back at its screen's corner when that would leave the screen; at the
-/// shell's size, centered, when there is none.
+/// shell's size, centered, when there is none. As large as that window, or
+/// at the shell's size when windows are to open at it (`remember = false`).
 fn cascaded(chrome: Chrome, cx: &mut App) -> Bounds<Pixels> {
     let front = front(cx).map(|app| app.read(cx).main_window);
     let placed = front
@@ -794,14 +771,17 @@ fn cascaded(chrome: Chrome, cx: &mut App) -> Bounds<Pixels> {
         let (width, height) = chrome.size.unwrap_or((1280., 820.));
         return Bounds::centered(None, size(px(width), px(height)), cx);
     };
+    let opens = match chrome.size.filter(|_| !chrome.remember) {
+        Some((width, height)) => size(px(width), px(height)),
+        None => bounds.size,
+    };
     let mut origin = bounds.origin + point(CASCADE, CASCADE);
     if let Some(screen) = screen
-        && (origin.x + bounds.size.width > screen.right()
-            || origin.y + bounds.size.height > screen.bottom())
+        && (origin.x + opens.width > screen.right() || origin.y + opens.height > screen.bottom())
     {
         origin = screen.origin + point(CASCADE, CASCADE);
     }
-    Bounds::new(origin, bounds.size)
+    Bounds::new(origin, opens)
 }
 
 /// Takes a snapshot of each folder kept, saying `reason`, off the UI
@@ -845,6 +825,7 @@ fn menu_actions(cx: &mut App) {
         on_front(cx, |app, cx| app.show_component(&action.name, cx));
     });
     cx.on_action(|_: &ShowThemes, cx| on_front(cx, MoonframeApp::show_themes));
+    cx.on_action(|_: &ShowPlugins, cx| on_front(cx, MoonframeApp::show_plugins));
     cx.on_action(|action: &SetAppearance, cx| {
         on_front(cx, |app, cx| app.set_appearance(action.appearance, cx));
     });

@@ -48,6 +48,8 @@ use {crate::terminal::Terminals, listeners::wake_on_output};
 // keep-sorted start
 mod acting;
 mod activity;
+#[cfg(any(feature = "acp", feature = "chat"))]
+mod agents;
 mod appearance;
 mod block_picking;
 mod capturing;
@@ -56,6 +58,7 @@ mod devtools;
 mod dialogs;
 mod entries;
 mod fonts;
+mod growth;
 pub(crate) mod guard;
 mod history;
 mod hub;
@@ -75,6 +78,7 @@ mod omarchy;
 mod panes;
 mod pdfs;
 mod picking;
+pub(crate) mod plugins;
 mod problems;
 #[cfg(all(feature = "fs", target_os = "macos"))]
 mod promises;
@@ -93,19 +97,19 @@ mod window_closed;
 mod window_state;
 mod windows;
 mod zooming;
+#[cfg(any(feature = "acp", feature = "chat"))]
+pub(crate) use acting::Chosen;
 #[cfg(all(test, unix, feature = "markdown"))]
 pub(crate) use picking::selection_file;
 pub(crate) use {
-    acting::{Chosen, Windows},
+    acting::{Which, Windows},
     activity::shortcut_chord,
     fonts::list_ahead as list_fonts_ahead,
 };
 
-#[cfg(all(test, unix, feature = "markdown"))]
-pub(crate) use hub::every as main_windows;
 pub use hub::open_main_window;
 pub(crate) use {
-    hub::{Hub, Launch},
+    hub::{Hub, Launch, every as main_windows},
     listeners::display_number,
     main_window::MainWindow,
     window_state::window_state,
@@ -927,14 +931,31 @@ impl MoonframeApp {
     /// watched. False if the layers are the same.
     fn reload_packages(&mut self, cx: &mut Context<Self>) -> bool {
         let base = self.layers.clone().unwrap_or_else(|| self.folders.roots());
+        self.lay_over(base, cx)
+    }
+
+    /// [`Self::reload_packages`] over `base`, read from the folders already.
+    fn lay_over(&mut self, base: Roots, cx: &mut Context<Self>) -> bool {
         let roots = self.hub.read(cx).entry_roots(base);
         if &roots == self.workspace.roots() {
             return false;
         }
+        self.lay(&roots, Workspace::set_roots, cx);
+        self.reload_providers(|providers| providers.set_roots(roots), cx);
+        true
+    }
+
+    /// Shows the app over `roots`, which `load` gives its workspace.
+    fn lay(
+        &mut self,
+        roots: &Roots,
+        load: impl FnOnce(&mut Workspace, Roots),
+        cx: &mut Context<Self>,
+    ) {
         tracing::info!("packages changed: {roots}");
         crate::render::images::forget();
         self.cancel_source_files();
-        self.workspace.set_roots(roots.clone());
+        load(&mut self.workspace, roots.clone());
         crate::assets::reload_app_folders(roots.clone(), cx);
         self.forward_requests("packages", Some(watch::ReloadScope::All), cx);
         self.rewatch(cx);
@@ -943,15 +964,13 @@ impl MoonframeApp {
         self.apply_theme(cx);
         report(&self.workspace);
         self.live.reloaded(self._watcher.is_some());
-        self.reload_providers(Some(roots), cx);
-        true
     }
 
     /// Restarts the providers whose folders changed, rebuilding wasm ones,
     /// and stops sharing the data of providers that are gone, in every
-    /// window; from `roots` instead, if given.
-    fn reload_providers(&mut self, roots: Option<Roots>, cx: &mut Context<Self>) {
-        let (gone, shared) = self.hub.update(cx, |hub, _| hub.reload_providers(roots));
+    /// window; `change` says from where.
+    fn reload_providers(&mut self, change: impl FnOnce(&mut Providers), cx: &mut Context<Self>) {
+        let (gone, shared) = self.hub.update(cx, |hub, _| hub.reload_providers(change));
         for name in &gone {
             self.workspace.clear_host(name, None);
         }

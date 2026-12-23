@@ -29,12 +29,7 @@ fn cursor_reconnect_becomes_live_without_a_snapshot() {
         held: Vec::new(),
         closing: false,
     });
-    let host = Handle::new(
-        "chat",
-        std::path::Path::new("."),
-        Data::Nil,
-        Arc::new(|_| {}),
-    );
+    let host = Handle::new("chat", Path::new("."), Data::Nil, Arc::new(|_| {}));
     let (reader, mut server) = UnixStream::pair().unwrap();
     let client_state = Arc::clone(&shared);
     let client = thread::spawn(move || session(&client_state, &host, "test", reader));
@@ -100,7 +95,7 @@ fn commands_a_chat_never_answered_are_answered_when_it_goes() {
         let seen = Arc::clone(&seen);
         Arc::new(move |event| seen.lock().unwrap().push(event))
     };
-    let host = Handle::new("chat", std::path::Path::new("."), Data::Nil, events);
+    let host = Handle::new("chat", Path::new("."), Data::Nil, events);
     let mut state = State::default();
     for (chat, reply) in [("a", "first"), ("b", "other")] {
         state.pending.insert(CommandId::random(), crate::Pending {

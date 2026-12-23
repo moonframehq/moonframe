@@ -38,7 +38,7 @@ fn worker_prelude() -> Option<CachedChunk<'static>> {
 /// Evaluates `title`, `tab`, and `styles` for every component in `library`,
 /// parallelizing across worker threads when the library is large enough to
 /// amortize thread setup.
-pub(super) fn catalogue_without_previews(
+pub(in crate::workspace) fn catalogue_without_previews(
     library: &Library,
     sheet: &Stylesheet,
     names: &[String],

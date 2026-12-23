@@ -1,0 +1,26 @@
+[package]
+description            = "Where the computer is, asked once at a time: the `location` native provider, and `moonframe mcp location`, the tool agents ask it with"
+edition.workspace      = true
+license.workspace      = true
+name                   = "moonframe-location"
+publish.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[dependencies]
+moonframe-core.workspace      = true
+moonframe-providers.workspace = true
+serde_json.workspace          = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+dispatch2.workspace           = true
+objc2.workspace               = true
+objc2-core-location.workspace = true
+objc2-foundation.workspace    = true
+
+[dev-dependencies]
+tempfile.workspace = true

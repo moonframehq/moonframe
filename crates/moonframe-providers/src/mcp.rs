@@ -3,6 +3,11 @@
 //! its agents, such as `moonframe mcp diagrams`. One list, set once at
 //! launch, read as each session starts.
 
+// keep-sorted start
+pub mod socket;
+pub mod stdio;
+// keep-sorted end
+
 use {serde_json::Value, std::sync::Mutex};
 
 /// What lists the servers, as ACP's `session/new` lists them
@@ -47,6 +52,34 @@ pub fn servers(run: &str, agent: &str) -> Vec<Value> {
     servers
 }
 
+/// Where `schema` has a list with no `items`: some models' services (Gemini's)
+/// refuse every request that offers a tool with one. For tests of servers.
+pub fn bare_lists(schema: &Value) -> Vec<String> {
+    fn walk(at: &str, value: &Value, found: &mut Vec<String>) {
+        match value {
+            Value::Object(fields) => {
+                if fields.get("type").is_some_and(|kind| kind == "array")
+                    && !fields.get("items").is_some_and(Value::is_object)
+                {
+                    found.push(at.to_owned());
+                }
+                for (key, value) in fields {
+                    walk(&format!("{at}/{key}"), value, found);
+                }
+            },
+            Value::Array(values) => {
+                for (index, value) in values.iter().enumerate() {
+                    walk(&format!("{at}/{index}"), value, found);
+                }
+            },
+            _ => {},
+        }
+    }
+    let mut found = Vec::new();
+    walk("", schema, &mut found);
+    found
+}
+
 fn fill(servers: &mut [Value], run: &str, agent: &str) {
     for server in servers {
         if let Some(Value::Array(args)) = server.get_mut("args") {
@@ -62,6 +95,12 @@ fn fill(servers: &mut [Value], run: &str, agent: &str) {
 #[cfg(test)]
 mod tests {
     use {super::*, serde_json::json};
+
+    #[test]
+    fn a_list_that_does_not_say_what_it_holds_is_found() {
+        let schema = json!({ "a": { "type": "array" }, "b": [{ "type": "array", "items": { "type": "string" } }] });
+        assert_eq!(bare_lists(&schema), ["/a"]);
+    }
 
     #[test]
     fn run_and_agent_are_filled_in_each_server_s_arguments() {
