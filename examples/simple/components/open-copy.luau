@@ -8,6 +8,7 @@ type State = {
 	path: string?,
 	about: any,
 	busy: boolean,
+	waiting_pick: boolean,
 	problem: string?,
 }
 
@@ -19,20 +20,22 @@ return component {
 	title = "Open Copy",
 	category = "Simple",
 	icon = "folder-open",
+	guarded = true,
 	description = "Opens a chat someone sent: picks the file, says who it says it is from and what is in it, and asks before it is kept.",
 	when = "Simple's shell only. Send it `pick`; the shell hears `{ opened = <id> }`.",
 	props = {},
 	example = {},
 
 	init = function(): State
-		return { busy = false }
+		return { busy = false, waiting_pick = false }
 	end,
 
 	update = function(state: State, msg: any): (State?, { any }?)
 		if msg == "pick" then
+			state.waiting_pick = true
 			return state, { { to = "app:pick", msg = { kind = "open", types = { "simple" }, prompt = "Open", reply = { picked = true } } } }
 		elseif msg == "cancel" then
-			return { busy = false }, nil
+			return { busy = false, waiting_pick = false }, nil
 		elseif msg == "open" then
 			if state.busy or not state.about then
 				return nil, nil
@@ -42,6 +45,10 @@ return component {
 		elseif type(msg) ~= "table" then
 			return nil, nil
 		elseif msg.picked then
+			if not state.waiting_pick then
+				return nil, nil
+			end
+			state.waiting_pick = false
 			if msg.paths then
 				local path: string = msg.paths[1]
 				state.path = path
@@ -60,8 +67,11 @@ return component {
 			state.about = if msg.ok then msg else nil
 			return state, nil
 		elseif msg.action == "open_copy" then
+			if not state.busy then
+				return nil, nil
+			end
 			if msg.ok then
-				return { busy = false }, { { to = "parent", msg = { opened = msg.copy } } }
+				return { busy = false, waiting_pick = false }, { { to = "parent", msg = { opened = msg.copy } } }
 			end
 			state.busy = false
 			state.problem = msg.error or "It could not be opened."
