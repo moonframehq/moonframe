@@ -949,7 +949,9 @@ return component {
 - `to = "parent"` reaches the module that drew it; that module reaches it
   as `to = "<component>#<id>"` (`"tabbed#main"`).
 - An instance not drawn (a hidden tab) is dropped from memory; its saved
-  state brings it back where it was when it is drawn again.
+  state brings it back where it was when it is drawn again. `leave =
+  function(state, props) return { { to = ..., msg = ... } } end` sends what
+  others must hear as it goes, such as taking back what it asked a provider.
 - Ids are plain (`a-z A-Z 0-9 - _`); at most 256 instances are drawn at
   once, so never make an id per row of data.
 

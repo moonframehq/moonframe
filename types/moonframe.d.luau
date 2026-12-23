@@ -5441,6 +5441,8 @@ export type Component<Props> = {
 	init: ((previous: any?, props: Props, restored: boolean) -> any)?,
 	-- Sends `to = "parent"` reach the module that drew it.
 	update: ((state: any, msg: any, props: Props) -> ...any)?,
+	-- Its last sends, as the instance is no longer drawn and is dropped.
+	leave: ((state: any, props: Props) -> { Send }?)?,
 	subscribe: { string }?,
 	tab: TabEntry?,
 }

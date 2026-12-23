@@ -178,6 +178,38 @@ return mod {
 }
 
 #[test]
+fn a_view_that_goes_away_with_its_draft_holds_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = app(dir.path());
+    write(
+        dir.path(),
+        "main.luau",
+        r#"
+local chat = use "agent-chat"
+return mod {
+	init = function() return { seat = 1 } end,
+	update = function(state, msg) return { seat = msg } end,
+	view = function(state) return chat { id = `seat-{state.seat}`, chat = "c" } end,
+}
+"#,
+    );
+    ws.reload();
+    let seat = "shell/agent-chat#seat-1";
+    let msg = Data::map([("msg", "draft".into()), ("value", "H".into())]);
+    ws.send(seat, seat, msg);
+    assert_eq!(sent(&mut ws, "auto_hold"), [Data::from(true)]);
+    ws.send("shell", "shell", 2.into());
+    let left: Vec<_> = ws
+        .take_outbox()
+        .into_iter()
+        .filter(|(_, _, msg)| msg.get("auto_hold").is_some())
+        .collect();
+    let gone = Data::map([("auto_hold", false.into()), ("chat", "c".into())]);
+    assert_eq!(left, [("chat".to_owned(), seat.to_owned(), gone)]);
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
 fn auto_is_turned_on_and_says_where_it_stands() {
     let dir = tempfile::tempdir().unwrap();
     let mut ws = app(dir.path());

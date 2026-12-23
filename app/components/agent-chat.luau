@@ -671,6 +671,11 @@ end
 		return state
 	end,
 
+	-- A draft no longer shown holds nothing: drawn again with it, `init` does.
+	leave = function(state: State, props: any): { any }
+		return if state.held then { tell(props, { auto_hold = false, chat = state.held }) } else {}
+	end,
+
 	update = function(state: State, msg: any, props: any)
 		local id = chat_id(props, state)
 		local fitted = not needs_room(state)

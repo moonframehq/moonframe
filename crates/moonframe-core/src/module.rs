@@ -184,6 +184,8 @@ pub struct Meta {
 struct Definition {
     init: Option<Function>,
     update: Option<Function>,
+    /// A component's last sends, as its instance is no longer drawn.
+    leave: Option<Function>,
     view: Function,
     /// A component's `build(props, state, app)`, called in place of a mod's
     /// `view(state, app, props)`.
@@ -228,6 +230,7 @@ impl Definition {
         Ok(Self {
             init: table.get("init")?,
             update,
+            leave: table.get("leave")?,
             view: table.get("build")?,
             component: true,
             subscribe: table
@@ -288,6 +291,7 @@ impl Definition {
         Ok(Self {
             init: fields.get("init")?,
             update: fields.get("update")?,
+            leave: None,
             view: fields.need("view")?,
             component: false,
             subscribe: fields.get("subscribe")?.unwrap_or_default(),
@@ -765,6 +769,22 @@ impl Module {
         let sends = Option::<Vec<Send>>::read(&sends, &Cx::root(&NO_NAMES).key("sends"))
             .map_err(|error| error.context("update"))?;
         Ok(sends.unwrap_or_default())
+    }
+
+    /// Runs a component's `leave(state, props)`, as its instance is dropped:
+    /// what it returns is sent, and its state stays as it was saved.
+    pub(crate) fn leave(&self) -> Result<Vec<Send>, Error> {
+        let Some(leave) = &self.definition.leave else {
+            return Ok(Vec::new());
+        };
+        self.meter.reset();
+        let sends = leave
+            .call::<Value>((self.state.clone(), self.props.clone()))
+            .inspect(|_| self.read_peaks())
+            .map_err(|error| Error::from(error).context("leave"))?;
+        Option::<Vec<Send>>::read(&sends, &Cx::root(&NO_NAMES).key("sends"))
+            .map(Option::unwrap_or_default)
+            .map_err(|error| error.context("leave"))
     }
 
     /// Runs `view(state, app)`, retains each `ui.list`'s row closure for

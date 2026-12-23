@@ -416,6 +416,7 @@ pub(crate) const COMPONENT_FIELDS: &[&str] = &[
     "build",
     "init",
     "update",
+    "leave",
     "tab",
     "subscribe",
 ];

@@ -9,7 +9,8 @@
 //! - `{ auto_hold = bool, chat }`: the user has something typed in the view
 //!   that says so, or no longer. Nothing is sent while any view of the chat
 //!   holds it, so each says so whether Auto is on or not: another may turn it
-//!   on. A window that closes takes its holds along. It is not answered.
+//!   on. A view no longer drawn lets go, and
+//!   a window that closes takes its holds along. It is not answered.
 //!
 //! `app.chat.auto[chat]`, for a chat it is on in, is `{ state, step?, count,
 //! limit, why? }`: `"watching"` (a turn runs or a question waits),
