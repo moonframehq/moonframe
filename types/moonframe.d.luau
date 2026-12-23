@@ -6003,6 +6003,7 @@ type UseChatNextProps = {
 	read id: string?,
 	read suggestions: any,
 	read auto: any,
+	read shown: any?,
 }
 type UseChatNoticeProps = {
 	read key: string?,

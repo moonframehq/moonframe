@@ -12,6 +12,7 @@ type Props = {
 	id: string?,
 	suggestions: any,
 	auto: any,
+	shown: any?,
 }
 
 local switch = use "switch"
@@ -60,6 +61,7 @@ return component {
 		["id"] = "the instance's id",
 		["suggestions"] = "a chat view's `suggestions`: { entry, steps }; nil hides the chips",
 		["auto"] = "the chat's `app.chat.auto[id]`: { state, step?, count, limit, why? }; nil while Auto is off",
+		["shown"] = "sent to the module that draws it as it first shows; with an `id` made from the chat's, also as another chat takes its place",
 	},
 	styles = {
 		[".chat-next"] = { padding = { 0, 4 } },
@@ -79,8 +81,12 @@ return component {
 
 	-- With a state of its own it is given `app`, so holding Option draws
 	-- this row again and not the conversation above it.
-	init = function(previous: any): any
-		return previous or {}
+	init = function(previous: any, props: Props): any
+		local state: any = previous or {}
+		if props.shown ~= nil then
+			return state, { { to = "parent", msg = props.shown } }
+		end
+		return state
 	end,
 
 	update = function(state: any)

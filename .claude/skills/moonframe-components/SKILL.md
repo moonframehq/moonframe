@@ -2197,6 +2197,7 @@ chat_message {
 | --- | --- |
 | `auto` | the chat's `app.chat.auto[id]`: { state, step?, count, limit, why? }; nil while Auto is off |
 | `id` | the instance's id |
+| `shown` | sent to the module that draws it as it first shows; with an `id` made from the chat's, also as another chat takes its place |
 | `suggestions` | a chat view's `suggestions`: { entry, steps }; nil hides the chips |
 
 **Styles:** `.chat-next` `.chat-next-auto` `.chat-next-band` `.chat-next-chip` `.chat-next-chip:hover` `.chat-next-chip:main` `.chat-next-dot` `.chat-next-dot:stopped` `.chat-next-label`

@@ -2,7 +2,7 @@
 use super::*;
 
 const CHAT: &str = "shell/agent-chat#test";
-const NEXT: &str = "shell/agent-chat#test/chat-next#next";
+const NEXT: &str = "shell/agent-chat#test/chat-next#next-c";
 
 /// An app that draws the chat `c` of `app.chat`.
 fn app(dir: &Path) -> Workspace {
@@ -46,6 +46,25 @@ fn service(auto: Data) -> Data {
         ("chats", Data::List(vec![chat])),
         ("auto", Data::map([("c", auto)])),
     ])
+}
+
+/// `service` with a second chat, `d`, which suggests nothing and has no Auto.
+fn two(auto: Data) -> Data {
+    let Data::Map(mut fields) = service(auto) else {
+        panic!("a map")
+    };
+    let Some(Data::List(chats)) = fields.get_mut("chats") else {
+        panic!("chats")
+    };
+    let mut other = chats[0].clone();
+    if let Data::Map(other) = &mut other {
+        other.insert("id".to_owned(), "d".into());
+        if let Some(Data::Map(view)) = other.get_mut("view") {
+            view.remove("suggestions");
+        }
+    }
+    chats.push(other);
+    Data::Map(fields)
 }
 
 /// What the chips and the band say.
@@ -117,6 +136,44 @@ fn a_draft_holds_auto_whether_or_not_it_was_turned_on_here() {
     let on = ws.take_outbox();
     let (_, _, on) = on.first().unwrap();
     assert_eq!(on.get("held"), Some(&Data::from(true)));
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
+fn a_draft_holds_the_chat_that_takes_the_place_of_another() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = app(dir.path());
+    write(
+        dir.path(),
+        "main.luau",
+        r#"
+local chat = use "agent-chat"
+return mod {
+	init = function() return { chat = "c" } end,
+	update = function(state, msg) return { chat = msg } end,
+	view = function(state) return chat { id = "test", chat = state.chat } end,
+}
+"#,
+    );
+    ws.reload();
+    ws.set_host("chat", two(Data::map([("state", "watching".into())])));
+    typed(&mut ws, "H");
+    ws.take_outbox();
+    // Nothing is sent to the composer, which keeps the draft.
+    for (old, new) in [("c", "d"), ("d", "c")] {
+        ws.send("shell", "shell", new.into());
+        let holds: Vec<(Data, Data)> = ws
+            .take_outbox()
+            .into_iter()
+            .filter_map(|(_, _, msg)| {
+                Some((msg.get("chat")?.clone(), msg.get("auto_hold")?.clone()))
+            })
+            .collect();
+        assert_eq!(holds, [
+            (old.into(), false.into()),
+            (new.into(), true.into())
+        ]);
+    }
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
 

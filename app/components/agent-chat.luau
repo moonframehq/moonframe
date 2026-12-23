@@ -12,8 +12,8 @@
 --
 -- It draws one chat of `app.chat` from the view the provider prepares
 -- (moonframe-chat-view), so it parses nothing itself. Without `chat` it
--- starts one on the first prompt and tells the mod through `started`.
--- The drawing mod must be in providers/chat's `starters`.
+-- starts one on the first prompt and tells the mod through `started`. The
+-- drawing mod must be in providers/chat's `starters`.
 
 type Props = {
 	id: string?,
@@ -694,8 +694,7 @@ end
 		local id = props.chat or state.chat
 		if id and not props.view then
 			local sends = { tell(props, { focus = id }) }
-			-- The provider may be a new one, which was not told.
-			state.held = nil
+			state.held = nil -- A new provider was not told.
 			hold(props, state, sends)
 			return state, sends
 		end
@@ -729,6 +728,7 @@ end
 			end
 		elseif kind == "send" then
 			sends = send_prompt(props, state, msg.value or state.draft)
+		elseif kind == "next-shown" then -- Only for `hold`, below.
 		elseif kind == "send-draft" then
 			sends = send_prompt(props, state, state.draft)
 		elseif kind == "paste" then
@@ -980,8 +980,10 @@ end
 		if offer and offer.entry == state.put_away then
 			offer = nil
 		end
-		if auto or offer then
-			table.insert(bottom, chat_next { id = "next", suggestions = offer, auto = auto })
+		-- By chat, so it says when another takes this one's place, for `hold`.
+		local id = chat_id(props, state)
+		if auto or offer or (state.held and state.held ~= id) then
+			table.insert(bottom, chat_next { id = `next-{id or ""}`, suggestions = offer, auto = auto, shown = "next-shown" })
 		end
 		if state.error then
 			table.insert(bottom, ui.text { state.error, size = "small", class = "agent-chat-error", wrap = true })
