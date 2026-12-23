@@ -4,7 +4,7 @@ Use the [product release guide](../../../docs/monorepo.md#releases) and run
 `just release-product msgvault` from the repository root. The product version
 lives in [Cargo.toml](../crates/msgvault-moonframe/Cargo.toml)
 and in the app's other crates, which must agree. Existing clients continue to read the
-[product releases](https://github.com/moonframehq/msgvault/releases).
+[product releases](https://github.com/moonframehq/moonframe/releases?q=msgvault-v).
 
 ## Verifying a download
 

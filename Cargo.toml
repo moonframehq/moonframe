@@ -70,7 +70,7 @@ license      = "MIT"
 publish      = false
 repository   = "https://github.com/moonframehq/moonframe"
 rust-version = "1.100"
-version      = "1.10.0"
+version      = "1.11.0"
 
 [workspace.lints.rust]
 unsafe_code           = "deny"

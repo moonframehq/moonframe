@@ -3,8 +3,8 @@ run-name: Release products @ ${{ github.sha }}
 
 # Releases every app under apps/ that changed, once CI has passed on main.
 # An app is released when a file matching apps/<app>/** changed in the
-# commit and the version its crates state has no tag yet in
-# moonframehq/<app>: bump the version in the same pull request to ship it.
+# commit and the version its crates state has no `<app>-v<version>` tag
+# yet: bump the version in the same pull request to ship it.
 # Each app goes through release-product.yml, the same workflow as
 # `just release-product <app>`: a macOS .dmg, a Windows .zip and setup .exe,
 # and Linux .tar.gz archives, signed, attested and published.
@@ -87,11 +87,11 @@ jobs:
             [[ $all == true ]] || grep -q "^apps/$app/" <<<"$changed" || continue
             version=$(cd "$dir" && ../../scripts/release/version.sh)
             # A failed lookup stops the plan instead of reading as "not released".
-            refs=$(gh api "repos/moonframehq/$app/git/matching-refs/tags/v$version")
-            released=$(jq --arg tag "refs/tags/v$version" 'any(.[]; .ref == $tag)' <<<"$refs")
+            refs=$(gh api "repos/$repo/git/matching-refs/tags/$app-v$version")
+            released=$(jq --arg tag "refs/tags/$app-v$version" 'any(.[]; .ref == $tag)' <<<"$refs")
             case $released in
               true)
-                echo "::notice::$app changed but v$version is already released; bump its version to ship it"
+                echo "::notice::$app changed but $app-v$version is already released; bump its version to ship it"
                 continue ;;
               false) ;;
               *) echo "::error::unexpected tag lookup for $app: $released"; exit 1 ;;
@@ -110,7 +110,7 @@ jobs:
       matrix:
         app: ${{ fromJSON(needs.plan.outputs.apps) }}
     permissions:
-      contents: read
+      contents: write # publish the release
       actions: read
       id-token: write
       attestations: write
