@@ -5202,17 +5202,33 @@ type ProviderWordsMessage = {
 	},
 } | { cancel: any } | { forget: string }
 
+-- What each provider that declares a `Message` takes.
+type SendMessages = {
+	["provider:audio"]: ProviderAudioMessage,
+	["provider:clock"]: ProviderClockMessage,
+	["provider:diagrams"]: ProviderDiagramsMessage,
+	["provider:system"]: ProviderSystemMessage,
+	["provider:t3"]: ProviderT3Message,
+	["provider:words"]: ProviderWordsMessage,
+}
+
+-- What the one named `to` takes: anything, for a mod, a provider that
+-- declares no `Message`, or a name only known at run time.
+type function SendOf(to)
+	if to:is("singleton") then
+		local message = SendMessages:readproperty(to)
+		if message then
+			return message
+		end
+	end
+	return Data
+end
+
 -- A message for `update` to return: `send "provider:desk" { watch = id }`
 -- is `{ to = "provider:desk", msg = { watch = id } }`, its `msg` typed
--- by the provider's `Message` where it declares one.
-declare send:
-	((to: "provider:audio") -> (msg: ProviderAudioMessage) -> Send)
-	& ((to: "provider:clock") -> (msg: ProviderClockMessage) -> Send)
-	& ((to: "provider:diagrams") -> (msg: ProviderDiagramsMessage) -> Send)
-	& ((to: "provider:system") -> (msg: ProviderSystemMessage) -> Send)
-	& ((to: "provider:t3") -> (msg: ProviderT3Message) -> Send)
-	& ((to: "provider:words") -> (msg: ProviderWordsMessage) -> Send)
-	& ((to: string) -> (msg: Data) -> Send)
+-- by the provider's `Message` where it declares one. The `""` keeps the
+-- name's literal type, as for `use`.
+declare function send<K>(to: K & ("" | string)): (msg: SendOf<K>) -> Send
 -- generated: provider types end
 
 -- `titlebar = "hidden"` puts the layout under the title bar (macOS keeps its
