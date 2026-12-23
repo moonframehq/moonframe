@@ -135,7 +135,6 @@ return component {
 	styles = {
 		[".trip-card"] = { background = "card", border = "all", border_color = "border", radius = 12, padding = 8, shadow = "0 4px 16px #0000001f" },
 		[".trip-notice"] = { background = "card", border = "all", border_color = "border", radius = 8, padding = { 6, 10 }, shadow = "0 4px 16px #0000001f" },
-		[".trip-place"] = { radius = 12, shadow = "0 4px 16px #0000001f" },
 		[".trip-stop"] = { padding = { 5, 8 }, radius = 7 },
 		[".trip-stop:hover"] = { background = "list-hover" },
 		[".trip-stop:selected"] = { background = "secondary" },
@@ -280,8 +279,9 @@ return component {
 					ui.column { gap = "none", scroll = #rows > most, height = if #rows > most then most * 42 else nil, table.unpack(rows) },
 					known and #rows > 2 and ui.row { style = { padding = { 6, 8, 2, 8 } }, ui.text { "On the way", size = "small", tone = "muted" }, ui.spacer(), ui.text { spell(total), size = "small", weight = "medium" } },
 				},
-				-- Its own height, or what the window leaves it, and then it scrolls.
-				card and ui.column { class = "trip-place", gap = "none", scroll = true, place_card {
+				-- Its own height, or what the window leaves it, and then its words
+				-- scroll.
+				card and ui.column { gap = "none", place_card {
 					-- Each place has its own, so a new one is looked up.
 					id = `place-{card_id(card)}`,
 					name = card.name,

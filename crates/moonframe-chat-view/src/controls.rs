@@ -119,6 +119,9 @@ pub struct Picker {
     pub description: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<ChoiceView>,
+    /// It is a mode in which the agent never asks (see [`never_asks`]).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub free: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -130,6 +133,9 @@ pub struct ChoiceView {
     /// The heading it is listed under.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
+    /// The agent never asks in this mode.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub free: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -186,14 +192,14 @@ pub(crate) fn permissions(transcript: &Transcript, limits: &Limits) -> Vec<Permi
                     .rev()
                     .find_map(|entry| match &entry.kind {
                         EntryKind::Tool(tool) if tool.call_id == call => {
-                            text::first_line(&tool.title, 500)
+                            text::first_line(&text::called(&tool.title), 500)
                         },
                         _ => None,
                     })
             });
             PermissionView {
                 id: permission.id.0,
-                title: text::head(&permission.title, limits.text),
+                title: text::head(&text::called(&permission.title), limits.text),
                 call_id: permission
                     .call_id
                     .as_deref()
@@ -205,7 +211,7 @@ pub(crate) fn permissions(transcript: &Transcript, limits: &Limits) -> Vec<Permi
                     .take(16)
                     .map(|option| PermissionChoice {
                         id: text::head(&option.id, 256),
-                        name: text::head(&option.name, 200),
+                        name: text::head(&text::called(&option.name), 200),
                         kind: match option.kind {
                             PermissionKind::AllowOnce => "allow_once",
                             PermissionKind::AllowAlways => "allow_always",
@@ -353,6 +359,27 @@ pub fn controls(modes: Option<Modes>, options: Vec<ConfigOption>) -> Controls {
     }
 }
 
+/// The modes in which an agent is never to ask: Claude's, Codex's and
+/// Gemini's.
+const FREE: &[&str] = &["bypassPermissions", "full-access", "yolo"];
+
+fn free(mode: &str) -> bool {
+    FREE.contains(&mode)
+}
+
+/// Whether the user picked a mode in which the agent never asks.
+pub fn never_asks(transcript: &Transcript) -> bool {
+    match &transcript.modes {
+        Some(modes) => free(&modes.current),
+        None => transcript
+            .option(OptionCategory::Mode)
+            .is_some_and(|option| match &option.kind {
+                OptionKind::Select { current, .. } => free(current),
+                OptionKind::Toggle { .. } => false,
+            }),
+    }
+}
+
 /// The agent's modes, else a setting of the mode category.
 pub(crate) fn mode(transcript: &Transcript, limits: &Limits) -> Option<Picker> {
     let Some(modes) = &transcript.modes else {
@@ -383,8 +410,10 @@ pub(crate) fn mode(transcript: &Transcript, limits: &Limits) -> Option<Picker> {
                     .as_deref()
                     .map(|description| text::head(description, 500)),
                 group: None,
+                free: free(&mode.id),
             })
             .collect(),
+        free: free(&modes.current),
     })
 }
 
@@ -423,6 +452,7 @@ pub(crate) fn settings(transcript: &Transcript, limits: &Limits) -> Vec<Picker> 
 }
 
 fn picker(option: &ConfigOption, limits: &Limits) -> Picker {
+    let is_mode = option.category == OptionCategory::Mode;
     let (kind, current, choices) = match &option.kind {
         OptionKind::Select { choices, current } => (
             "select",
@@ -438,6 +468,7 @@ fn picker(option: &ConfigOption, limits: &Limits) -> Picker {
                         .as_deref()
                         .map(|description| text::head(description, 500)),
                     group: choice.group.as_deref().map(|group| text::head(group, 200)),
+                    free: is_mode && free(&choice.id),
                 })
                 .collect(),
         ),
@@ -448,6 +479,7 @@ fn picker(option: &ConfigOption, limits: &Limits) -> Picker {
         name: text::head(&option.name, 200),
         send: "setting",
         kind,
+        free: is_mode && free(&current),
         current,
         current_name: text::head(&option.current_name(), 200),
         description: option

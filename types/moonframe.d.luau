@@ -6020,6 +6020,7 @@ type UseChatWaitingProps = {
 	read chat: string?,
 	read plan_open: boolean?,
 	read plan_toggle: any,
+	read whole: { [string]: boolean }?,
 }
 type UseChatWorkingProps = {
 	read working: boolean?,
