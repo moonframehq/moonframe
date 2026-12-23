@@ -598,3 +598,29 @@ fn output_key_is_exposed_only_after_a_tool_finishes() {
 }
 
 mod session;
+
+#[test]
+fn a_chat_list_reads_the_opening_of_the_last_answer() {
+    let view = prepare(&transcript(vec![user("plan a trip")]), &Limits::FULL);
+    assert_eq!(view.reply, None);
+    let answer = "## The plan\n\nStart at **Wilder Ranch**, then:\n\n```sh\nls\n```\n- walk the bluffs\n- have `lunch`";
+    let view = prepare(
+        &transcript(vec![
+            user("plan a trip"),
+            agent("First thoughts."),
+            agent(answer),
+            user("and then?"),
+        ]),
+        &Limits::FULL,
+    );
+    assert_eq!(
+        view.reply.as_deref(),
+        Some("The plan Start at Wilder Ranch, then: walk the bluffs have lunch")
+    );
+    let long = prepare(
+        &transcript(vec![agent(&"word ".repeat(200))]),
+        &Limits::FULL,
+    );
+    let reply = long.reply.unwrap();
+    assert!(reply.ends_with('…') && reply.len() <= 300 + '…'.len_utf8());
+}

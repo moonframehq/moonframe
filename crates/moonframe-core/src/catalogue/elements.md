@@ -281,7 +281,8 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   mods about sizes stays in their own pixels.
 - **Room:** `{ to = "app:grow", msg = { width = 1180, height = 760 } }`
   makes the window at least that large, within its screen, and never
-  smaller: for content that shows up in a small window.
+  smaller: for content that shows up in a small window. With
+  `shrink = true` it becomes that size, smaller too, to give the room back.
 - **Variants:** `{ to = "app:variants", msg = { try = "/abs/x.variants",
   variant = "b" } }` opens one version of the app from a folder
   `moonframe variants` drew live, in a window of its own that keeps

@@ -357,3 +357,35 @@ fn an_agent_opens_the_export_panel_even_from_earlier_chats() {
     assert!(open(&ws));
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
+
+#[test]
+fn earlier_chats_give_the_launcher_its_room_back_as_they_close() {
+    let (_user, mut ws) = simple(&[]);
+    let grown = |ws: &mut Workspace| -> Vec<crate::Room> {
+        ws.take_requests()
+            .into_iter()
+            .filter_map(|(_, asked)| match asked {
+                crate::Request::Grow(room) => Some(room),
+                _ => None,
+            })
+            .collect()
+    };
+    ws.take_requests();
+    ws.send(SHELL, SHELL, "history".into());
+    assert!(grown(&mut ws).iter().all(|room| !room.shrink));
+    ws.send(SHELL, SHELL, "history".into());
+    let back = grown(&mut ws);
+    assert!(
+        matches!(back[..], [crate::Room {
+            height: 136.0,
+            shrink: true,
+            ..
+        }]),
+        "{back:?}"
+    );
+    // Once a chat has made the window larger, closing them leaves it so.
+    ws.send(SHELL, SHELL, "room".into());
+    ws.send(SHELL, SHELL, "history".into());
+    ws.send(SHELL, SHELL, "history".into());
+    assert!(grown(&mut ws).iter().all(|room| !room.shrink));
+}

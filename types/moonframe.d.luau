@@ -4665,6 +4665,9 @@ export type ZoomMsg = {
 export type GrowMsg = {
 	width: number,
 	height: number,
+	-- Become this size even when smaller, easing down: for giving back the
+	-- room once what needed it is gone.
+	shrink: boolean?,
 }
 
 -- What `{ to = "app:web-window", msg = ... }` opens: an https address in a

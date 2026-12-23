@@ -48,6 +48,33 @@ pub(crate) fn first_line(text: &str, max: usize) -> Option<String> {
         .map(|line| head(line, max))
 }
 
+/// `text`, Markdown, as one plain paragraph of at most `max` bytes: its
+/// lines joined, without code, headings' and lists' marks or emphasis;
+/// `None` when nothing is left.
+pub(crate) fn plain(text: &str, max: usize) -> Option<String> {
+    let mut words = String::new();
+    let mut code = false;
+    for line in text.lines() {
+        if words.len() > max {
+            break;
+        }
+        let line = line.trim();
+        if line.starts_with("```") || line.starts_with("~~~") {
+            code = !code;
+            continue;
+        }
+        let line = line.trim_start_matches(['#', '>', '-', '*', '+', ' ']);
+        if code || line.is_empty() {
+            continue;
+        }
+        if !words.is_empty() {
+            words.push(' ');
+        }
+        words.push_str(&line.replace("**", "").replace("__", "").replace('`', ""));
+    }
+    (!words.is_empty()).then(|| head(&words, max))
+}
+
 /// A duration as a person reads it: `850ms`, `12s`, `3m 05s`, `1h 02m`.
 pub fn duration(ms: u64) -> String {
     let seconds = ms / 1000;

@@ -560,3 +560,16 @@ pub(crate) fn last_line(rows: &[Row]) -> Option<String> {
         _ => None,
     })
 }
+
+/// The opening of the agent's last answer, as plain text for a list of
+/// chats; `None` before it has answered.
+pub(crate) fn reply(transcript: &Transcript) -> Option<String> {
+    transcript
+        .entries
+        .iter()
+        .rev()
+        .find_map(|entry| match &entry.kind {
+            EntryKind::Agent { text } => text::plain(text, 300),
+            _ => None,
+        })
+}
