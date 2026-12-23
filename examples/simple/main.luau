@@ -297,8 +297,9 @@ local function current(state: State): Chat?
 end
 
 -- Shows a chat, taking one that another window of the app started into this
--- one's list.
-local function open(state: State, chat: any)
+-- one's list, and asks for all of it: its view may be one already there, which
+-- another chat was in, and that asks only as it starts.
+local function open(state: State, chat: any): { any }
 	for _, kept in state.chats do
 		if kept.chat == chat.chat then
 			chat = kept
@@ -311,6 +312,7 @@ local function open(state: State, chat: any)
 	end
 	state.current = chat.n
 	state.history = false
+	return { { to = "provider:chat", msg = { focus = chat.chat } } }
 end
 
 -- Takes a chat off the list, and ends it.
@@ -334,7 +336,7 @@ local function run(state: State, command: string, value: string): (State, { any 
 		return state, nil
 	end
 	if command == "show-chat" then
-		open(state, { window = tonumber(number), chat = id })
+		return state, open(state, { window = tonumber(number), chat = id })
 	elseif command == "delete-chat" then
 		return forget(state, id)
 	elseif command == "set-model" or command == "set-effort" then
@@ -414,7 +416,7 @@ return mod<<State>> {
 		elseif msg.msg == "query" then
 			state.query = msg.value or ""
 		elseif msg.open then
-			open(state, msg.open)
+			return state, open(state, msg.open)
 		elseif msg.started then
 			-- The first prompt of the chat of that number started its session.
 			local number = window_number(msg.cwd)

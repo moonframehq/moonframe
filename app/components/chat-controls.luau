@@ -26,10 +26,6 @@ local ICONS: { [string]: string } = {
 	effort = "brain",
 }
 
--- Modes in which the agent is not to ask: the `chat` provider allows what it
--- asks all the same (`own.rs`).
-local FREE: { [string]: boolean } = { bypassPermissions = true, ["full-access"] = true, yolo = true }
-
 local function options_of(control: any): { any }
 	local options: { any } = {}
 	local group: string? = nil
@@ -43,26 +39,28 @@ local function options_of(control: any): { any }
 	return options
 end
 
--- The value a control shows, and its name: what was picked, else its own.
-local function current(control: any, picks: any): (string, string)
+-- The value a control shows, its name, and whether it is a mode that never
+-- asks: what was picked, else its own.
+local function current(control: any, picks: any): (string, string, boolean)
 	local picked = nil
 	if picks and control.send == "mode" then
 		picked = picks.mode
 	elseif picks and picks.settings then
 		picked = picks.settings[control.id]
 	end
+	local free = control.free == true
 	if picked == nil then
-		return control.current, control.current_name
+		return control.current, control.current_name, free
 	end
 	for _, choice in control.choices or {} do
 		if choice.id == picked then
-			return choice.id, choice.name
+			return choice.id, choice.name, choice.free == true
 		end
 	end
 	if control.kind == "toggle" then
-		return tostring(picked), control.current_name
+		return tostring(picked), control.current_name, false
 	end
-	return control.current, control.current_name
+	return control.current, control.current_name, free
 end
 
 local function control_element(name: string, control: any, props: Props): any
@@ -148,8 +146,8 @@ return component {
 		end
 		-- A mode that never asks says so by its name; any other's does not say
 		-- what happens to a request.
-		local mode = controls.mode and current(controls.mode, props.picks)
-		if mode and FREE[mode] and not auto_accept then
+		local free = controls.mode and select(3, current(controls.mode, props.picks))
+		if free and not auto_accept then
 			return ui.row { gap = if props.compact then "none" else "small", align = "center", wrap = true, table.unpack(children) }
 		end
 		table.insert(children, ui.button {

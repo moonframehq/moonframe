@@ -49,8 +49,8 @@
 //! - `{ resume = chat }` starts an ended chat again on its agent session;
 //!   `{ close = chat }` ends its program and forgets it.
 //! - `{ export = chat, note?, title?, to?, show? }` zips all of it (see `export`).
-//! - `{ focus = chat }` (anyone): the chat a view shows, whose transcript
-//!   is shared whole; the others share their last few entries.
+//! - `{ focus = chat }` (anyone): a chat a view shows. The last four shown,
+//!   in any window, are shared whole; the others share their last few entries.
 //! - Anything else looks for agents again and publishes.
 //!
 //! `app.chat` is `{ available, reason?, warning?, program, agents, default,
@@ -59,7 +59,7 @@
 //! of a chat's `view` (none before the agent first ran); a chat is `{ id, owner, agent, cwd, created, status,
 //! error?, session?, view? }` with `status` `"starting" "live"
 //! "reconnecting" "ended" "failed"` and `view` what a view draws (see
-//! moonframe-chat-view's `ChatView`): whole for the chat in focus, its last
+//! moonframe-chat-view's `ChatView`): whole for the chats shown, its last
 //! rows for the others. With `[settings] raw = true` a chat also carries
 //! herdr's own `transcript` (see `project`).
 //!
@@ -79,6 +79,7 @@ mod place;
 mod program;
 mod project;
 mod recording;
+mod shown;
 // keep-sorted end
 
 #[cfg(unix)]
@@ -170,7 +171,7 @@ pub(crate) struct State {
     /// converted once as it changes rather than at every publish.
     pub(crate) offers: Vec<offers::Offer>,
     pub(crate) controls: Data,
-    pub(crate) focus: Option<String>,
+    pub(crate) shown: shown::Shown,
     /// Something changed since the last publish.
     pub(crate) dirty: bool,
     /// A chat shows a clock that moves, so it is shared again each second,
@@ -406,7 +407,7 @@ impl Chats {
     fn handle(&mut self, host: &Handle, from: &str, message: &Value) -> Handled {
         let text = |key: &str| message.get(key).and_then(Value::as_str);
         if let Some(chat) = text("focus") {
-            lock(&self.state).focus = Some(chat.to_owned());
+            lock(&self.state).shown.show(chat);
             return None;
         }
         let action = commands::ACTIONS
@@ -566,7 +567,7 @@ impl Chats {
             {
                 self.output_cache = None;
             }
-            state.focus = Some(id.clone());
+            state.shown.show(&id);
             state.unsaved |= agent != recording::AGENT;
         }
         self.launch(host, &id, &agent, &cwd, load);
@@ -777,12 +778,11 @@ impl Chats {
         if !std::mem::take(&mut state.dirty) {
             return;
         }
-        let focus = state.focus.clone();
         let now = now_ms();
         let chats: Vec<Value> = state
             .chats
             .iter()
-            .map(|chat| project::chat(chat, focus.as_deref() == Some(&chat.id), self.raw, now))
+            .map(|chat| project::chat(chat, state.shown.has(&chat.id), self.raw, now))
             .collect();
         state.ticking = state.chats.iter().any(project::ticking);
         state.published_ms = now;

@@ -1,6 +1,6 @@
 //! A chat as `app.chat` shares it: its record, and what a view draws of its
-//! transcript (moonframe-chat-view's `ChatView`), whole for the chat in
-//! focus and its last rows for the others.
+//! transcript (moonframe-chat-view's `ChatView`), whole for the chats
+//! shown and its last rows for the others.
 //!
 //! With `raw`, herdr's own transcript (see herdr-chat-protocol's
 //! `Transcript`) comes too, trimmed to what a view can hold.
@@ -15,9 +15,9 @@ use {
     serde_json::{Map, Value, json},
 };
 
-/// `chat` as `app.chat` shares it at `now_ms`; `focus` says whether a view
+/// `chat` as `app.chat` shares it at `now_ms`; `shown` says whether a view
 /// shows it.
-pub(crate) fn chat(chat: &Chat, focus: bool, raw: bool, now_ms: u64) -> Value {
+pub(crate) fn chat(chat: &Chat, shown: bool, raw: bool, now_ms: u64) -> Value {
     let (status, error) = match &chat.phase {
         Phase::Starting => ("starting", None),
         Phase::Live => ("live", None),
@@ -25,7 +25,7 @@ pub(crate) fn chat(chat: &Chat, focus: bool, raw: bool, now_ms: u64) -> Value {
         Phase::Ended(why) => ("ended", Some(why.clone())),
         Phase::Failed(why) => ("failed", Some(why.clone())),
     };
-    let limits = if focus {
+    let limits = if shown {
         Limits::FULL
     } else {
         Limits::SHORT
@@ -46,7 +46,7 @@ pub(crate) fn chat(chat: &Chat, focus: bool, raw: bool, now_ms: u64) -> Value {
         }),
     });
     if raw && let Some(whole) = &chat.transcript {
-        let entries = if focus {
+        let entries = if shown {
             FULL_ENTRIES
         } else {
             SHORT_ENTRIES

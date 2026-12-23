@@ -26,7 +26,8 @@ local chat_question = use "chat-question"
 local LONG_ANSWER = 40
 
 -- What a request is about is shown in full up to this many bytes, else its
--- beginning and its end: what a long command does last matters as much.
+-- beginning and its end, and it can be allowed only once shown whole: what
+-- the middle does matters as much.
 local SHORT = 200
 local HEAD, TAIL = 120, 60
 
@@ -53,12 +54,15 @@ end
 -- it says more. Agents title a command by itself, in backticks.
 local function asked(permission: any): (string, string?)
 	local title = permission.title or ""
+	local tool = permission.tool
+	-- The call's own title, cut where it is long, may only say it again.
+	local same = tool == nil or tool == title or string.sub(title, 1, #tool - 3) == string.gsub(tool, "…$", "")
 	local command, rest = string.match(title, "^`(.+)`(.*)$")
 	if command then
-		return "Run this command?", command .. (rest or "")
+		local whole = command .. (rest or "")
+		return "Run this command?", if same or tool == command then whole else `{whole}\n{tool}`
 	end
-	local tool = permission.tool
-	if tool == nil or tool == title or string.sub(title, 1, #tool - 3) == string.gsub(tool, "…$", "") then
+	if same then
 		if #title > SHORT then
 			return "Allow this?", title
 		end
@@ -118,9 +122,21 @@ local function permission_card(permission: any, more: number, props: Props): any
 	if permission.question then
 		return chat_question { id = `q-{props.chat or "chat"}-{permission.id}`, permission = permission }
 	end
+	local guest = permission.guest
+	local heading, detail = asked(permission)
+	local key = `request-{permission.id}`
+	local whole = props.whole ~= nil and props.whole[key] == true
+	local cut = not guest and detail ~= nil and #detail > SHORT
+	local unseen = cut and not whole
 	local buttons: { any } = {}
 	local long = false
+	if unseen then
+		table.insert(buttons, ui.button { "Show all of it", small = true, variant = "primary", msg = { fold = key }, tooltip = "It can be allowed once all of it shows" })
+	end
 	for _, option in permission.options or {} do
+		if unseen and not string.find(option.kind or "", "^reject") then
+			continue
+		end
 		local msg = { answer = permission.id, option = option.id }
 		if #option.name > LONG_ANSWER then
 			long = true
@@ -140,11 +156,6 @@ local function permission_card(permission: any, more: number, props: Props): any
 			})
 		end
 	end
-	local guest = permission.guest
-	local heading, detail = asked(permission)
-	local key = `request-{permission.id}`
-	local whole = props.whole ~= nil and props.whole[key] == true
-	local cut = detail ~= nil and #detail > SHORT
 	return ui.column {
 		class = "chat-waiting-permission",
 		gap = "small",
@@ -159,20 +170,20 @@ local function permission_card(permission: any, more: number, props: Props): any
 		),
 		guest and permission.guest_text and ui.text { permission.guest_text, size = "small", wrap = true, class = "chat-waiting-guest" },
 		not guest and detail and ui.text {
-			if cut and not whole then shorten(detail) else detail,
+			if unseen then shorten(detail) else detail,
 			size = "small",
 			class = "chat-waiting-permission-tool",
 			wrap = true,
 		},
-		not guest and cut and ui.row {
+		cut and whole and ui.row {
 			class = "chat-waiting-more",
 			hug = true,
 			gap = "small",
 			align = "center",
 			shrink = false,
 			msg = { fold = key },
-			ui.icon { name = if whole then "chevron-down" else "chevron-right", size = "small" },
-			ui.text { if whole then "Show less" else "Show all of it", size = "small" },
+			ui.icon { name = "chevron-up", size = "small" },
+			ui.text { "Show less", size = "small" },
 		},
 		if long
 			then ui.column { gap = "small", align = "start", shrink = false, table.unpack(buttons) }
@@ -225,7 +236,7 @@ return component {
 		["chat"] = "the chat's id, which keeps each question's instance its own",
 		["plan_open"] = "the plan is listed item by item rather than folded",
 		["plan_toggle"] = "message sent when the plan's line is clicked",
-		["whole"] = "which long requests show whole, by `request-<permission id>`: the others show their beginning and end, and a click sends `{ fold = \"request-<permission id>\" }`",
+		["whole"] = "which long requests show whole, by `request-<permission id>`: the others show their beginning and end, with no button that allows them, and a click sends `{ fold = \"request-<permission id>\" }`",
 	},
 	styles = {
 		[".chat-waiting"] = { gap = 8 },

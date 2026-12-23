@@ -285,7 +285,8 @@ return component {
 					grow = true,
 					gap = "none",
 					ui.text { plain(group.title), class = "tool-group-title", truncate = true },
-					running and group.current and group.current ~= group.title
+					-- One call's own title is already the group's.
+					running and group.current and (group.count or 0) > 1
 						and ui.text { plain(group.current), class = "tool-group-current", truncate = true },
 				},
 				(group.failed or 0) > 0 and ui.text { `{group.failed} failed`, size = "small", tone = "danger" },

@@ -272,26 +272,29 @@ return { available = true, agents = { "claude", "codex" }, default = "claude", c
 fn texts(node: &Node, out: &mut Vec<String>) {
     match node {
         Node::Text(text) => out.push(text.text.clone()),
+        Node::Button(button) => out.push(button.label.clone()),
         Node::Stack(stack) => stack.children.iter().for_each(|child| texts(child, out)),
         _ => {},
     }
 }
 
 /// What the chat's request for `title` shows, before and after a click on
-/// its "Show all of it".
-fn request(title: &str) -> (Vec<String>, Vec<String>) {
+/// its "Show all of it", where the call it is about is titled `tool`.
+fn request(title: &str, tool: &str) -> (Vec<String>, Vec<String>) {
     let main = format!(
         r#"local chat = use "agent-chat"
 return mod {{ view = function()
     return chat {{ id = "test", compact = true, view = {{ id = "c", status = "live", view = {{
         status = "working", accepts = true,
-        rows = {{ {{ type = "tools", key = "e2", live = true, title = "`ls`", status = "running", items = {{
+        rows = {{ {{ type = "tools", key = "e2", live = true, title = "`ls`", current = "`ls`", count = 1, status = "running", items = {{
             {{ type = "tool", id = "a", kind = "execute", title = "`inner call`", status = "running" }} }} }} }},
-        permissions = {{ {{ id = 7, title = {title}, tool = {title}, options = {{
-            {{ id = "y", name = "Yes", kind = "allow_once", allows = true }} }} }} }},
+        permissions = {{ {{ id = 7, title = {title}, tool = {tool}, options = {{
+            {{ id = "y", name = "Yes", kind = "allow_once", allows = true }},
+            {{ id = "n", name = "No", kind = "reject_once", allows = false }} }} }} }},
     }} }} }}
 end }}"#,
         title = serde_json::to_string(title).unwrap(),
+        tool = serde_json::to_string(tool).unwrap(),
     );
     let dir = tempfile::tempdir().unwrap();
     write(dir.path(), "main.luau", &main);
@@ -320,7 +323,7 @@ end }}"#,
 #[test]
 fn a_long_request_shows_its_beginning_and_end_until_opened() {
     let command = format!("start {} && rm -rf ~/last", "echo word; ".repeat(60));
-    let (short, whole) = request(&format!("`{command}`"));
+    let (short, whole) = request(&format!("`{command}`"), &format!("`{command}`"));
     let shown = short.iter().find(|text| text.starts_with("start")).unwrap();
     assert!(
         shown.len() < 220 && shown.ends_with("rm -rf ~/last"),
@@ -337,12 +340,57 @@ fn a_long_request_shows_its_beginning_and_end_until_opened() {
         !short.iter().any(|text| text.contains("inner call")),
         "{short:?}"
     );
-    assert!(whole.contains(&command), "{whole:?}");
+    assert_eq!(short.iter().filter(|text| *text == "ls").count(), 1);
+    // What the middle does shows before anything allows it.
+    let has = |texts: &[String], label: &str| texts.iter().any(|text| text == label);
+    assert!(!has(&short, "Yes") && has(&short, "No"), "{short:?}");
+    assert!(whole.contains(&command) && has(&whole, "Yes"), "{whole:?}");
     // With no spaces, and characters of many bytes, it is still text.
-    let (short, _) = request(&format!("`{}`", "é".repeat(300)));
+    let bytes = format!("`{}`", "é".repeat(300));
+    let (short, _) = request(&bytes, &bytes);
     assert!(short.iter().any(|text| text.contains("é … é")), "{short:?}");
     // A short one is whole, with nothing to open.
-    let (short, _) = request("`cargo test`");
+    let (short, _) = request("`cargo test`", "`cargo test`");
     assert!(short.iter().any(|text| text == "cargo test"));
-    assert!(!short.iter().any(|text| text.starts_with("Show all")));
+    assert!(has(&short, "Yes") && !has(&short, "Show all of it"));
+    // A call that says something else than the command shows too.
+    let (short, _) = request("`cargo test`", "Run in the release folder");
+    assert!(
+        has(&short, "cargo test\nRun in the release folder"),
+        "{short:?}"
+    );
+}
+
+/// The agents a chat may be handed to show while it works too, saying when
+/// one can be picked: a menu that doesn't open says nothing.
+#[test]
+fn the_agent_menu_opens_while_a_turn_runs_and_says_when_it_can_change() {
+    for (status, picks) in [("working", false), ("idle", true)] {
+        let main = format!(
+            r#"local chat = use "agent-chat"
+return mod {{ view = function()
+    return chat {{ id = "test", compact = true, view = {{ id = "c", status = "live", view = {{
+        status = "{status}", accepts = true, rows = {{}}, agents = {{
+            {{ id = "claude", name = "Claude", current = true }}, {{ id = "codex", name = "Codex" }} }},
+    }} }} }}
+end }}"#
+        );
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "main.luau", &main);
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
+        let roots = crate::Roots::bundled(root, vec![], crate::AppLayer {
+            path: dir.path().into(),
+            keep: vec![],
+        });
+        let mut workspace = Workspace::open(roots, false);
+        let chat = "shell/agent-chat#test";
+        workspace.send(chat, chat, Data::map([("open", "agent".into())]));
+        let problems = workspace.problems();
+        assert!(problems.is_empty(), "{problems:?}");
+        let view = workspace.slot(chat).unwrap().view().unwrap();
+        let drawn = format!("{view:?}");
+        assert!(drawn.contains("Codex"), "{status}");
+        assert_eq!(drawn.contains("Once this turn ends"), !picks, "{status}");
+        assert_eq!(drawn.contains("switch_agent"), picks, "{status}");
+    }
 }

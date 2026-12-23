@@ -1,5 +1,6 @@
 //! Times the agent chat drawing again as an answer streams in, at the
-//! length a long conversation has, plain and `compact`:
+//! length a long conversation has, plain and `compact`, and with a request
+//! waiting on the user:
 //!
 //!   cargo bench --locked -p moonframe-core --bench agent_chat_bench
 //!
@@ -29,8 +30,37 @@ fn row(kind: &str, key: String, text: String) -> Data {
     ])
 }
 
-/// The chat as `app.chat` has it, its last answer grown to `length` words.
-fn service(length: usize) -> Data {
+fn request() -> Data {
+    let command = format!(
+        "`{} && cargo test`",
+        "cd some/folder && make a-target; ".repeat(12)
+    );
+    let option = |id: &str, name: &str, kind: &str, allows: bool| {
+        Data::map([
+            ("id", id.into()),
+            ("name", name.into()),
+            ("kind", kind.into()),
+            ("allows", allows.into()),
+        ])
+    };
+    Data::map([
+        ("id", 7.into()),
+        ("title", command.as_str().into()),
+        ("tool", command.as_str().into()),
+        (
+            "options",
+            Data::List(vec![
+                option("once", "Yes", "allow_once", true),
+                option("always", "Yes, and don't ask again", "allow_always", true),
+                option("no", "No", "reject_once", false),
+            ]),
+        ),
+    ])
+}
+
+/// The chat as `app.chat` has it, its last answer grown to `length` words;
+/// with `asks`, a long command waits on the user under it.
+fn service(length: usize, asks: bool) -> Data {
     let mut rows = Vec::new();
     for turn in 0..TURNS {
         rows.push(row(
@@ -53,6 +83,10 @@ fn service(length: usize) -> Data {
         ("status", "working".into()),
         ("accepts", true.into()),
         ("rows", Data::List(rows)),
+        (
+            "permissions",
+            Data::List(asks.then(request).into_iter().collect()),
+        ),
     ]);
     let chat = Data::map([
         ("id", "c".into()),
@@ -67,7 +101,7 @@ fn service(length: usize) -> Data {
     ])
 }
 
-fn bench(label: &str, compact: bool) -> BenchResult {
+fn bench(label: &str, compact: bool, asks: bool) -> BenchResult {
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let app = std::env::var_os("MOONFRAME_CHAT_APP").map_or(repo.join("app"), PathBuf::from);
     let shell = tempfile::tempdir()?;
@@ -87,7 +121,7 @@ return mod {{ view = function() return chat {{ id = "bench", chat = "c", {} }} e
     let mut samples: Vec<Duration> = Vec::with_capacity(ITERATIONS);
     let mut views = 0;
     for step in 0..WARMUP + ITERATIONS {
-        let value = service(step % 200);
+        let value = service(step % 200, asks);
         let started = Instant::now();
         let drawn = workspace.set_host("chat", value);
         if step >= WARMUP {
@@ -115,10 +149,11 @@ return mod {{ view = function() return chat {{ id = "bench", chat = "c", {} }} e
 
 fn main() -> BenchResult {
     println!("=== Agent chat, {TURNS} turns, a word more each time ===");
-    bench("plain", false)?;
+    bench("plain", false, false)?;
     // A copy from before `compact` has only the plain one.
     if std::env::var_os("MOONFRAME_CHAT_PLAIN").is_none() {
-        bench("compact", true)?;
+        bench("compact", true, false)?;
+        bench("compact, a long request waiting", true, true)?;
     }
     Ok(())
 }

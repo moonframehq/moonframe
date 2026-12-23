@@ -26,18 +26,11 @@ use {
     std::path::{Component, Path},
 };
 
-/// The modes an agent is never to ask in: Claude's, Codex's and Gemini's.
-const FREE: &[&str] = &["bypassPermissions", "full-access", "yolo"];
-
 /// The answers to what `transcript` still asks in a mode the user picked for
 /// not being asked: what waited when they picked it, which the agent goes on
 /// waiting for, and anything it asks all the same.
 pub(crate) fn freely(transcript: &Transcript) -> Vec<Command> {
-    let free = transcript
-        .modes
-        .as_ref()
-        .is_some_and(|modes| FREE.contains(&modes.current.as_str()));
-    if !free {
+    if !moonframe_chat_view::never_asks(transcript) {
         return Vec::new();
     }
     transcript
