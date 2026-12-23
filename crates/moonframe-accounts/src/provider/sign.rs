@@ -114,14 +114,24 @@ impl Accounts {
                 login: login.clone(),
             };
             let before = self.record.accounts.insert(service.id.to_owned(), account);
-            // Another person's account: who might use theirs may not use this.
-            let same = before.as_ref().is_none_or(|before| before.login == login);
+            // What was allowed was of one person's account. A service that
+            // does not say whose a token is may have another's.
+            let logins = self.record.logins.clone();
+            let same = login.is_some() && logins.get(service.id) == login.as_ref();
+            match &login {
+                Some(login) => {
+                    let id = service.id.to_owned();
+                    self.record.logins.insert(id, login.clone())
+                },
+                None => self.record.logins.remove(service.id),
+            };
             let grants = self.record.grants.clone();
             if !same {
                 self.record.grants.retain(|(_, id)| id != service.id);
             }
             self.save().map(|()| login).map_err(|error| {
                 self.record.grants = grants;
+                self.record.logins = logins;
                 match before {
                     Some(before) => self.record.accounts.insert(service.id.to_owned(), before),
                     None => self.record.accounts.remove(service.id),

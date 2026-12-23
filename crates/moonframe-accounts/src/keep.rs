@@ -23,6 +23,9 @@ pub(crate) struct Record {
     /// `(party, service)` the user allowed.
     pub(crate) grants: BTreeSet<(String, String)>,
     pub(crate) secret: String,
+    /// Whose account each grant is for, by service: it outlives a token that
+    /// ran out, so another person signing in is told from the same one.
+    pub(crate) logins: BTreeMap<String, String>,
 }
 
 /// Where the record is.
@@ -75,6 +78,11 @@ impl Record {
                 record.grants.insert((party.to_owned(), service.to_owned()));
             }
         }
+        for (id, login) in kept["logins"].as_object().into_iter().flatten() {
+            if let Some(login) = login.as_str() {
+                record.logins.insert(id.clone(), login.to_owned());
+            }
+        }
         record.secret = kept["secret"].as_str().unwrap_or_default().to_owned();
         Ok(record)
     }
@@ -89,7 +97,7 @@ impl Record {
                 (id.clone(), kept)
             })
             .collect();
-        let record = json!({ "accounts": accounts, "grants": self.grants, "secret": self.secret });
+        let record = json!({ "accounts": accounts, "grants": self.grants, "logins": self.logins, "secret": self.secret });
         keep.save(&SecretString::from(record.to_string()))
     }
 }

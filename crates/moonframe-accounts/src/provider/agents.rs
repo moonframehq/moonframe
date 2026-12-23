@@ -10,8 +10,8 @@ use {
         io::Write as _,
         path::{Path, PathBuf},
         sync::{
-            Mutex,
-            atomic::{AtomicU64, Ordering},
+            Condvar, Mutex,
+            atomic::{AtomicBool, AtomicU64, Ordering},
             mpsc::channel,
         },
         time::Duration,
@@ -24,6 +24,20 @@ const REQUEST: Duration = Duration::from_secs(150);
 /// Where agents ask, and the secret their passes are made with, while the
 /// provider listens.
 static LISTENS: Mutex<Option<Listens>> = Mutex::new(None);
+/// Told as [`LISTENS`] or [`STARTING`] changes.
+static CHANGED: Condvar = Condvar::new();
+/// The app has the provider, which reads the keychain before it listens.
+static STARTING: AtomicBool = AtomicBool::new(false);
+/// How long a chat waits for that: the app starts one as it opens.
+const STARTS: Duration = Duration::from_secs(5);
+
+/// The provider is on its way, or no longer.
+pub(super) fn starting(yes: bool) {
+    // Under the lock, so a wait sees it or is told.
+    let _held = LISTENS.lock();
+    STARTING.store(yes, Ordering::Release);
+    CHANGED.notify_all();
+}
 
 struct Listens {
     path: PathBuf,
@@ -36,8 +50,16 @@ struct Listens {
 ///
 /// It names the file its pass is in, never the pass: the chat program takes
 /// this entry as an argument, `env` and all, which any process can list.
+///
+/// Waits, for a moment, on a provider that is starting: not for the main
+/// thread.
 pub fn servers(exe: &Path, window: &str) -> Vec<Value> {
     let Ok(listens) = LISTENS.lock() else {
+        return Vec::new();
+    };
+    let coming =
+        |listens: &mut Option<Listens>| listens.is_none() && STARTING.load(Ordering::Acquire);
+    let Ok((listens, _)) = CHANGED.wait_timeout_while(listens, STARTS, coming) else {
         return Vec::new();
     };
     let Some(listens) = listens.as_ref() else {

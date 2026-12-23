@@ -74,6 +74,12 @@ struct Rig {
 static STARTS: Mutex<()> = Mutex::new(());
 
 fn rig_with(kept: Kept) -> Rig {
+    let _held = STARTS.lock();
+    start(kept)
+}
+
+/// With [`STARTS`] held.
+fn start(kept: Kept) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let events: Arc<Mutex<Vec<Event>>> = Arc::default();
     let sink = events.clone();
@@ -100,15 +106,15 @@ fn rig_with(kept: Kept) -> Rig {
         };
         Ok(Answer {
             status,
-            body: json!({ "username": "alex@example.com", "got": call.body }),
+            body: json!({
+                "username": if token.expose_secret().contains("sam") { "sam" } else { "alex@example.com" },
+                "got": call.body,
+            }),
         })
     });
     let mut accounts = Accounts::new(fetch, Some(Box::new(kept.clone())));
-    let server = {
-        let _held = STARTS.lock();
-        accounts.start(&host).unwrap();
-        crate::servers("moonframe".as_ref(), "window-1").remove(0)
-    };
+    accounts.start(&host).unwrap();
+    let server = crate::servers("moonframe".as_ref(), "window-1").remove(0);
     Rig {
         accounts,
         host,
@@ -432,6 +438,26 @@ fn a_token_the_service_drops_is_forgotten() {
 }
 
 #[test]
+fn who_might_use_one_persons_account_may_not_use_anothers() {
+    for (token, kept) in [(TOKEN, 1), ("fmu1-token-of-sam", 0)] {
+        let mut rig = signed_in();
+        rig.say(
+            "shell",
+            json!({ "allow": "window-1", "account": "fastmail" }),
+        );
+        // It runs out, and the app opens again, before the next sign-in.
+        *rig.net.status.lock().unwrap() = 401;
+        rig.say("window-1", read("a"));
+        rig.reply("window-1", "a");
+        let mut next = rig_with(rig.kept.clone());
+        next.sign_in(token);
+        assert_eq!(next.status(), "signed_in");
+        let grants = next.published()["grants"].as_array().unwrap().len();
+        assert_eq!(grants, kept, "{token}");
+    }
+}
+
+#[test]
 fn sign_ins_and_grants_outlive_a_launch() {
     let mut first = signed_in();
     first.say(
@@ -645,4 +671,18 @@ fn a_reply_past_the_bounds_says_to_ask_for_less() {
     let reply = rig.reply("window-1", "a");
     assert_eq!(reply["ok"], false);
     assert!(reply["error"].as_str().unwrap().contains("ask for less"));
+}
+
+/// The app starts a chat as it opens, when the provider may not listen yet.
+#[test]
+fn a_chat_started_early_waits_for_the_provider() {
+    let _held = STARTS.lock();
+    let _provider = crate::native();
+    let chat = std::thread::spawn(|| crate::servers("moonframe".as_ref(), "window-9"));
+    std::thread::sleep(Duration::from_millis(50));
+    let rig = start(Kept::default());
+    let server = chat.join().unwrap().remove(0);
+    assert_eq!(server["args"][5], "window-9");
+    let _ = std::fs::remove_file(server["args"][7].as_str().unwrap());
+    drop(rig);
 }

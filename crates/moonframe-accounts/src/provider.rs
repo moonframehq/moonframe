@@ -38,6 +38,7 @@ pub(crate) const MAX_AT_ONCE: usize = 16;
 pub(crate) const MAX_SHOWN: usize = 20_000;
 
 pub fn native() -> Box<dyn Native> {
+    agents::starting(true);
     Box::new(Accounts::new(network(), None))
 }
 
@@ -608,6 +609,7 @@ impl Native for Accounts {
         if let Err(error) = self.listen(host) {
             tracing::info!("accounts: agents have no tools for them: {error}");
         }
+        agents::starting(false);
         self.publish(host);
         Ok(())
     }
