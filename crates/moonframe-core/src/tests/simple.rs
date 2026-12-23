@@ -359,6 +359,85 @@ fn an_agent_opens_the_export_panel_even_from_earlier_chats() {
 }
 
 #[test]
+fn earlier_chats_give_the_launcher_its_room_back_as_they_close() {
+    let (_user, mut ws) = simple(&[]);
+    let grown = |ws: &mut Workspace| -> Vec<crate::Room> {
+        ws.take_requests()
+            .into_iter()
+            .filter_map(|(_, asked)| match asked {
+                crate::Request::Grow(room) => Some(room),
+                _ => None,
+            })
+            .collect()
+    };
+    ws.take_requests();
+    ws.send(SHELL, SHELL, "history".into());
+    assert!(matches!(grown(&mut ws)[..], [crate::Room::AtLeast { .. }]));
+    ws.send(SHELL, SHELL, "history".into());
+    assert_eq!(grown(&mut ws), [crate::Room::Back]);
+    // Once a chat has made the window larger, closing them leaves it so.
+    ws.send(SHELL, SHELL, "room".into());
+    ws.send(SHELL, SHELL, "history".into());
+    ws.send(SHELL, SHELL, "history".into());
+    assert!(!grown(&mut ws).contains(&crate::Room::Back));
+}
+
+/// What Earlier Chats costs to draw as the chats' views change, `count` of
+/// them, each with a title and the opening of its last answer:
+/// `cargo test --release -p moonframe-core earlier_chats_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "a timing, run by hand"]
+fn earlier_chats_cost() {
+    const ROUNDS: usize = 300;
+    let reply = "Here is the plan for the day: start early on the bluffs, ".repeat(6);
+    for count in [10, 100] {
+        let (_user, mut ws) = simple(&[]);
+        ws.send(SHELL, SHELL, "history".into());
+        let mut took = Vec::new();
+        for round in 0..ROUNDS + 50 {
+            let chats = (0..count).map(|n| {
+                let doing = if n == 0 && round % 2 == 0 {
+                    "working"
+                } else {
+                    "idle"
+                };
+                let view = Data::map([
+                    ("status", doing.into()),
+                    ("title", format!("Chat number {n}").as_str().into()),
+                    ("last", "Done.".into()),
+                    ("reply", reply[..300].into()),
+                ]);
+                Data::map([
+                    ("id", format!("c{n}").as_str().into()),
+                    ("owner", SHELL.into()),
+                    ("cwd", format!("/mods/window-{}", n + 1).as_str().into()),
+                    ("status", "live".into()),
+                    ("view", view),
+                ])
+            });
+            let service = Data::map([
+                ("available", true.into()),
+                ("default", "claude".into()),
+                ("cwd", "/mods".into()),
+                ("chats", Data::List(chats.collect())),
+            ]);
+            let started = std::time::Instant::now();
+            ws.set_host("chat", service);
+            ws.take_outbox();
+            if round >= 50 {
+                took.push(started.elapsed());
+            }
+        }
+        took.sort();
+        println!(
+            "Earlier Chats, {count} chats: p50 {:?}, p95 {:?}",
+            took[ROUNDS / 2],
+            took[ROUNDS * 95 / 100]
+        );
+    }
+}
+
+#[test]
 fn a_chat_opened_asks_for_all_of_it_even_in_a_view_already_there() {
     let (_user, mut ws) = simple(&[]);
     ws.set_host(

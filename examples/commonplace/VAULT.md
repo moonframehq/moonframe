@@ -52,6 +52,11 @@ wiki/          pages the LLM writes
   other folders works: each folder is treated as `notes/` unless settings
   map it.
 - `.obsidian/` is left alone.
+- The vault may be anywhere: File > Choose Vault Folder… picks it, for every
+  app that shows these notes, from its next launch in one already open. An
+  empty folder gets the layout above; one with files is opened as it is. A
+  chosen folder that is not there is waited for: the app never opens or makes
+  another vault in its place.
 
 ## 3. Ownership
 
