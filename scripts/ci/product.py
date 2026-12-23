@@ -58,7 +58,8 @@ def execute():
             # Moonmail times calendar renders and archive writes. Run one test
             # at a time on shared runners, keeping each test's own workers.
             test_args = ["--", "--test-threads=1"] if app == "moonmail" else []
-            run("cargo", "test", "--locked", "-p", f"{app}*", *test_args)
+            # Every failure in one run: a runner can take an hour to get.
+            run("cargo", "test", "--locked", "--no-fail-fast", "-p", f"{app}*", *test_args)
             if app == "moonmux" and sys.platform in ("darwin", "linux"):
                 run("just", "features")
             if app == "moonbase":

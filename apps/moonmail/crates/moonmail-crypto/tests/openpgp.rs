@@ -5,7 +5,10 @@ use {
         Gpg, Protection, Protocol, Verdict, analyze, protect,
         structure::{Envelope, envelope},
     },
-    std::{path::Path, process::Command},
+    std::{
+        path::{Path, PathBuf},
+        process::Command,
+    },
 };
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -14,7 +17,18 @@ type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 /// /tmp because gpg-agent socket paths must stay short.
 struct Home {
     directory: tempfile::TempDir,
-    program: std::path::PathBuf,
+    program: PathBuf,
+}
+
+/// `folder` as `program` takes a GnuPG home. The gpg in Git for Windows is a
+/// Unix build on MSYS, which reads `C:\...` as relative to where it runs.
+fn home_argument(program: &Path, folder: &Path) -> PathBuf {
+    let msys = cfg!(windows) && program.with_file_name("msys-2.0.dll").is_file();
+    let text = folder.to_string_lossy().replace('\\', "/");
+    match text.split_once(':') {
+        Some((drive, rest)) if msys => format!("/{}{rest}", drive.to_ascii_lowercase()).into(),
+        _ => folder.to_owned(),
+    }
 }
 
 impl Home {
@@ -34,10 +48,14 @@ impl Home {
         })
     }
 
+    fn path(&self) -> PathBuf {
+        home_argument(&self.program, self.directory.path())
+    }
+
     fn gpg(&self, args: &[&str]) -> Result<Vec<u8>> {
         let output = Command::new(&self.program)
             .arg("--homedir")
-            .arg(self.directory.path())
+            .arg(self.path())
             .args(["--batch", "--pinentry-mode", "loopback", "--passphrase", ""])
             .args(args)
             .output()?;
@@ -48,7 +66,7 @@ impl Home {
     }
 
     fn engine(&self) -> Gpg {
-        Gpg::new(&self.program).with_home(self.directory.path())
+        Gpg::new(&self.program).with_home(self.path())
     }
 }
 
@@ -56,7 +74,7 @@ impl Drop for Home {
     fn drop(&mut self) {
         let _ = Command::new("gpgconf")
             .arg("--homedir")
-            .arg(self.directory.path())
+            .arg(self.path())
             .args(["--kill", "gpg-agent"])
             .output();
     }
