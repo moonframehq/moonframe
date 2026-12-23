@@ -3,7 +3,7 @@
 Use the [product release guide](../../../docs/monorepo.md#releases) and run
 `just release-product moonmux` from the repository root. The product version
 lives in [Cargo.toml](../Cargo.toml). Existing clients continue to read the
-[product releases](https://github.com/moonframehq/moonmux/releases).
+[product releases](https://github.com/moonframehq/moonframe/releases?q=moonmux-v).
 
 ## Verifying a download
 

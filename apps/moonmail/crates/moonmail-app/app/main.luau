@@ -476,8 +476,8 @@ end
 
 -- Menu commands that start a draft (or a redirect) from the selected message.
 local COMPOSE_FROM_MESSAGE = { reply = true, reply_all = true, reply_list = true, forward = true, forward_text = true, forward_attachment = true, redirect = true }
-local GUIDE = "https://github.com/moonframehq/moonmail/blob/main/docs/guide.md"
-local HELP_LINKS = { ["help-guide"] = GUIDE, ["help-shortcuts-guide"] = GUIDE .. "#keyboard-shortcuts", ["help-issue"] = "https://github.com/moonframehq/moonmail/issues" }
+local GUIDE = "https://github.com/moonframehq/moonframe/blob/main/apps/moonmail/docs/guide.md"
+local HELP_LINKS = { ["help-guide"] = GUIDE, ["help-shortcuts-guide"] = GUIDE .. "#keyboard-shortcuts", ["help-issue"] = "https://github.com/moonframehq/moonframe/issues" }
 
 -- Moonframe binds shell shortcuts separately from click actions. Give the
 -- Linux bar their labels from the same declarations, without binding again.

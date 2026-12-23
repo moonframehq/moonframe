@@ -9423,7 +9423,7 @@ dependencies = [
 
 [[package]]
 name = "moonmap-app"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "dispatch2",
@@ -9443,7 +9443,7 @@ dependencies = [
 
 [[package]]
 name = "moonmap-core"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -9472,7 +9472,7 @@ dependencies = [
 
 [[package]]
 name = "msgvault-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "flate2",
@@ -9492,7 +9492,7 @@ dependencies = [
 
 [[package]]
 name = "msgvault-moonframe"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ammonia",
  "chrono",

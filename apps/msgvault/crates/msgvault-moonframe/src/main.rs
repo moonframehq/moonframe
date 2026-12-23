@@ -54,8 +54,9 @@ fn main() -> ExitCode {
         .app_id("dev.penso.msgvault-moonframe")
         .version(env!("CARGO_PKG_VERSION"))
         // Check for Updates…, and a daily check in an installed copy: the
-        // newest release here, its disk image verified against SHA256SUMS.
-        .updates("moonframehq/msgvault")
+        // newest `msgvault-v` release, its disk image verified against SHA256SUMS.
+        .updates("moonframehq/moonframe")
+        .update_tags("msgvault-v")
         .icon(include_bytes!("../app/icon.png"));
     let app = if from_checkout() {
         app.app_dir(SOURCE)

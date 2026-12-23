@@ -35,6 +35,9 @@ pub struct Identity {
     /// The GitHub repository (`owner/repo`) whose releases update it:
     /// Check for Updates in the app menu.
     pub updates: Option<String>,
+    /// What its release tags start with (`notes-v`), when that repository
+    /// releases other apps too; `None` reads its latest release.
+    pub update_tags: Option<String>,
     /// The URL schemes it opens, as an app's manifest's `schemes`.
     pub schemes: Vec<String>,
     /// Built on the library by another app rather than the starter: the
@@ -51,6 +54,7 @@ impl Identity {
             icon: None,
             version: env!("CARGO_PKG_VERSION").to_owned(),
             updates: Some("moonframehq/moonframe".to_owned()),
+            update_tags: None,
             schemes: Vec::new(),
             hosted: false,
         }

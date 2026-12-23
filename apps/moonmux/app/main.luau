@@ -77,7 +77,7 @@ return mod {
 	about = {
 		version = "0.1",
 		description = "Terminals and coding agents in spaces, kept running by herdr-core or tmux.",
-		website = "https://github.com/moonframehq/moonmux",
+		website = "https://github.com/moonframehq/moonframe/tree/main/apps/moonmux",
 		copyright = "MIT licensed",
 	},
 
