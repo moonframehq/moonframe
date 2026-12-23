@@ -31,7 +31,10 @@ fn measure_catalogue_recheck() {
             .join()
             .unwrap();
         let apply = Instant::now();
-        let reused = ws.reload_using(Some(ready), |stage| marks.push((stage, Instant::now())));
+        let reused = ws.reload_using(
+            |ws| ready.take_if_current(ws),
+            |stage| marks.push((stage, Instant::now())),
+        );
         let end = Instant::now();
         assert!(reused);
         assert_eq!(ws.components(), original);

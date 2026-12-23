@@ -29,6 +29,11 @@
 # MOONFRAME_BINARY bundles a prebuilt executable (the release's universal
 # one) instead of building for this Mac.
 #
+# SHEPRD_ACP names the sheprd-acp (scripts/release/sheprd-acp.sh) an app
+# with a `chat` provider ships beside its executable, where the provider
+# looks first, so its chats run without Sheprd installed. Without it such an
+# app finds Sheprd's own, as a linked app does.
+#
 # DIST=DIR also writes what a GitHub release of the app carries to DIR: the
 # bundle as TITLE-VERSION-TARGET.zip (macOS, TARGET universal-apple-darwin
 # for a universal binary; Windows) or .tar.gz (Linux), and its line in
@@ -109,6 +114,16 @@ if [ -n "$profile" ]; then
         esac
     fi
 fi
+
+# Copies SHEPRD_ACP into the folder $1, beside the executable, when the
+# app staged under $2 has a `chat` provider.
+chat_program() {
+    [ -n "${SHEPRD_ACP:-}" ] || return 0
+    [ -n "$(find "$2" -path '*/providers/chat/provider.toml' -print -quit)" ] || return 0
+    [ -x "$SHEPRD_ACP" ] || { echo "SHEPRD_ACP: no program $SHEPRD_ACP" >&2; exit 1; }
+    cp "$SHEPRD_ACP" "$1/sheprd-acp"
+    chmod 755 "$1/sheprd-acp"
+}
 
 # Archives the bundle $1 into $DIST for a release, with its checksum.
 dist() {
@@ -231,6 +246,7 @@ if [ "$(uname)" != Darwin ]; then
         "$bundle/share/icons/hicolor/512x512/apps"
     cp "$binary" "$bundle/bin/$bin"
     stage "$bundle/share/$bin"
+    chat_program "$bundle/bin" "$bundle/share/$bin"
     cp "$icon" "$bundle/share/icons/hicolor/512x512/apps/$id.png"
     if [ -n "${MOONFRAME_STAGED_RESOURCES:-}" ]; then
         "$bundle/bin/$bin" --no-user --check
@@ -254,6 +270,7 @@ rm -rf "$bundle"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 cp "$binary" "$bundle/Contents/MacOS/$exe"
 stage "$bundle/Contents/Resources"
+chat_program "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 
 # The icon, at every size Finder and the Dock ask for.
 iconset=$(mktemp -d)/AppIcon.iconset
@@ -299,6 +316,14 @@ if [ "$id" = dev.moonframe.app.moonwave ]; then
     mv "$manifest.tmp" "$manifest"
 fi
 
+# An app that ships the `location` provider: what macOS says as it asks.
+location_usage=
+if [ -n "$(find "$bundle/Contents/Resources" -path '*/providers/location/provider.toml' -print -quit)" ]; then
+    location_usage="
+    <key>NSLocationUsageDescription</key><string>$title uses where you are when its agent needs it, such as to start a trip from here.</string>
+    <key>NSLocationWhenInUseUsageDescription</key><string>$title uses where you are when its agent needs it, such as to start a trip from here.</string>"
+fi
+
 cat > "$bundle/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -315,7 +340,7 @@ cat > "$bundle/Contents/Info.plist" <<PLIST
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSMicrophoneUsageDescription</key><string>$title listens only while you dictate.</string>
-    <key>NSSpeechRecognitionUsageDescription</key><string>$title turns what you dictate into text on this Mac.</string>$urls$audio_usage
+    <key>NSSpeechRecognitionUsageDescription</key><string>$title turns what you dictate into text on this Mac.</string>$urls$audio_usage$location_usage
 </dict>
 </plist>
 PLIST

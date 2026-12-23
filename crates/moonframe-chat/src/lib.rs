@@ -13,11 +13,19 @@
 //! it). Each may carry an `id`, which its answer `{ reply = id, action, ok,
 //! error? }` carries back to the sender:
 //! - `{ start = "<agent>", cwd?, load?, context? }` starts a chat in `cwd`
-//!   (else the app's repository), continuing the agent's session `load` if
-//!   given; answered with `chat`. `context` goes before its first prompt.
+//!   (`user:<path>`: in the user's own folder over the app, made if missing;
+//!   `user:<path>-*`: a new one with the next free number, which replaces
+//!   the `*` where `context` names that folder too; else the app's
+//!   repository), continuing the agent's session `load` if given; answered
+//!   with `chat` and its `cwd`. `context` goes before its first prompt.
 //!   `mode = "<id>"`, `settings = { [id] = value }` (the model, the effort)
 //!   and `auto_accept = true` pick what it starts with, from the agent's
-//!   `controls`; what is left out stays as the user last picked it.
+//!   `controls`; what is left out stays as the user last picked it. With
+//!   `[settings] asks = true` Claude asks unless a mode is picked, resumed
+//!   chats too, whatever its own settings say, and takes over no chat
+//!   another agent started. With `builds = true` an agent changes the
+//!   window whose folder it works in, and reads the app's components, without
+//!   asking (see `own`).
 //! - `{ prompt = "<text>", chat, files?, context? }` sends a prompt, or
 //!   queues it behind the running turn; `files` are absolute paths sent
 //!   with it. `context`, a frame the app puts before the prompt (what the
@@ -27,7 +35,8 @@
 //!   `{ mode = "<id>", chat }`, `{ setting = "<id>", value, chat }` (a
 //!   choice's id, or a boolean), `{ unqueue = "<queued id>", chat }`,
 //!   `{ auto_accept = bool, chat }`: the protocol's commands of the same
-//!   names.
+//!   names. In a mode that never asks, such as Claude's
+//!   `bypassPermissions`, what waits is allowed once (see `own`).
 //! - `{ answer = chat, permission, answers = { "<label or words>", .. } }`
 //!   answers a permission request that carries a question.
 //! - `{ send_now = "<queued id>", chat }` sends a queued prompt ahead of
@@ -39,8 +48,9 @@
 //!   installed agent while the chat is idle (a new chat offers them all).
 //! - `{ resume = chat }` starts an ended chat again on its agent session;
 //!   `{ close = chat }` ends its program and forgets it.
-//! - `{ focus = chat }` (anyone): the chat a view shows, whose transcript
-//!   is shared whole; the others share their last few entries.
+//! - `{ export = chat, note?, title?, to?, show? }` zips all of it (see `export`).
+//! - `{ focus = chat }`: a chat a view shows. The last four shown, in any
+//!   window, are shared whole; the others share their last few entries.
 //! - Anything else looks for agents again and publishes.
 //!
 //! `app.chat` is `{ available, reason?, warning?, program, agents, default,
@@ -49,21 +59,32 @@
 //! of a chat's `view` (none before the agent first ran); a chat is `{ id, owner, agent, cwd, created, status,
 //! error?, session?, view? }` with `status` `"starting" "live"
 //! "reconnecting" "ended" "failed"` and `view` what a view draws (see
-//! moonframe-chat-view's `ChatView`): whole for the chat in focus, its last
+//! moonframe-chat-view's `ChatView`): whole for the chats shown, its last
 //! rows for the others. With `[settings] raw = true` a chat also carries
-//! herdr's own `transcript` (see `project`).
+//! herdr's own `transcript` (see `project`). `[settings] keep` is how many
+//! chats are remembered (24, at most 200) before the oldest ended ones go.
+//! When all of them are more than one publish holds, those not shown
+//! last share less, the oldest first: a `view` without `rows`, at worst none.
 //!
 //! A starter can read a page of its own chat’s tool result with
 //! `{ tool_output = output_key, chat, page = 0 }`. The reply carries
 //! `text` and `more`. Each page holds up to 4096 Unicode characters.
 
 // keep-sorted start
+mod asks;
 mod commands;
+mod export;
+mod keep;
 mod offers;
 mod output;
+#[cfg(unix)]
+mod own;
+mod place;
 mod program;
 mod project;
 mod recording;
+mod room;
+mod shown;
 // keep-sorted end
 
 #[cfg(unix)]
@@ -87,8 +108,6 @@ use {
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
 
-/// Chats kept, ended ones dropped oldest first.
-const MAX_CHATS: usize = 24;
 /// Commands a chat holds until it attaches. Commands go out on Unix alone.
 #[cfg(unix)]
 const MAX_HELD: usize = 8;
@@ -155,7 +174,7 @@ pub(crate) struct State {
     /// converted once as it changes rather than at every publish.
     pub(crate) offers: Vec<offers::Offer>,
     pub(crate) controls: Data,
-    pub(crate) focus: Option<String>,
+    pub(crate) shown: shown::Shown,
     /// Something changed since the last publish.
     pub(crate) dirty: bool,
     /// A chat shows a clock that moves, so it is shared again each second,
@@ -167,6 +186,9 @@ pub(crate) struct State {
     /// The provider was dropped (a reload, the app quitting): connections
     /// end, the chats' programs keep running for the next attach.
     pub(crate) detached: bool,
+    /// Agents change their own windows without asking (`builds`).
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) builds: bool,
 }
 
 impl State {
@@ -234,6 +256,8 @@ pub(crate) fn send(host: &Handle, to: &str, answer: &Value) {
 pub struct Chats {
     state: Shared,
     starters: Mods,
+    /// `[settings] keep`: chats kept, [`keep::DEFAULT`] when not set.
+    keep: Option<usize>,
     program: Option<PathBuf>,
     fixture: Option<PathBuf>,
     fixture_error: Option<String>,
@@ -245,6 +269,8 @@ pub struct Chats {
     isolated: bool,
     /// Share herdr's own transcript beside the view.
     raw: bool,
+    /// Chats start asking when no mode was picked (`asks`).
+    asks: bool,
     /// The folders agents are looked for in.
     path: OsString,
     /// Where a chat without `cwd` starts.
@@ -260,6 +286,7 @@ impl Native for Chats {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
         let settings = to_json(host.settings());
         self.starters = Mods::from_settings(host.settings(), "starters");
+        self.keep = keep::from_settings(&settings);
         let home = std::env::var_os("HOME").map(PathBuf::from);
         self.path = if self.isolated {
             OsString::new()
@@ -274,12 +301,16 @@ impl Native for Chats {
             .and_then(Value::as_str)
             .filter(|path| !path.is_empty())
             .map(|path| expand(path, home.as_deref()));
-        let bundled = if self.isolated {
-            Vec::new()
+        let (shipped, bundled) = if self.isolated {
+            (Vec::new(), Vec::new())
         } else {
-            program::bundled(home.as_deref())
+            let executable = std::env::current_exe().ok();
+            (
+                program::shipped(executable.as_deref()),
+                program::bundled(home.as_deref()),
+            )
         };
-        let found = program::find(setting.as_deref(), &self.path, &bundled);
+        let found = program::find(setting.as_deref(), &shipped, &self.path, &bundled);
         if let Some(missing) = &found.missing {
             tracing::warn!(
                 "chat: `program` {} is not a file; looking for sheprd-acp instead",
@@ -287,11 +318,13 @@ impl Native for Chats {
             );
         }
         (self.program, self.missing) = (found.program, found.missing);
-        self.raw = settings
-            .get("raw")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+        let on = |name: &str| settings.get(name).and_then(Value::as_bool) == Some(true);
+        (self.raw, self.asks) = (on("raw"), on("asks"));
+        lock(&self.state).builds = on("builds");
         self.cwd = match settings.get("cwd").and_then(Value::as_str) {
+            Some(cwd) if cwd.starts_with(place::USER) => {
+                place::own(cwd, moonframe_providers::editable())?
+            },
             Some(cwd) => expand(cwd, home.as_deref()),
             None => repository(host.dir()).unwrap_or_else(|| home.clone().unwrap_or_default()),
         };
@@ -383,25 +416,32 @@ type Handled = Option<(&'static str, Result<Option<Value>, String>)>;
 impl Chats {
     fn handle(&mut self, host: &Handle, from: &str, message: &Value) -> Handled {
         let text = |key: &str| message.get(key).and_then(Value::as_str);
-        if let Some(chat) = text("focus") {
-            lock(&self.state).focus = Some(chat.to_owned());
-            return None;
-        }
-        let action = commands::ACTIONS
+        let action = ["focus"]
             .iter()
+            .chain(commands::ACTIONS)
             .copied()
             .find(|key| message.get(*key).is_some());
         let Some(action) = action else {
             self.look_for_agents();
             return None;
         };
+        // Focus too: the chats shown are shared whole, so a mod that could
+        // show one could read any chat.
         if !self.starters.allows(from) {
             let why = format!(
                 "`{from}` may not drive chats: only the mods in providers/chat's `starters` may"
             );
             return Some((action, Err(why)));
         }
+        if let Some(chat) = text("focus") {
+            lock(&self.state).shown.show(chat);
+            return None;
+        }
         let owner = owner(from);
+        let refused = text("agent").filter(|_| action == "agent");
+        if let Some(why) = refused.and_then(|agent| asks::refused(agent, self.asks)) {
+            return Some((action, Err(why)));
+        }
         let result = match action {
             "tool_output" => {
                 let page = message.get("page").and_then(Value::as_u64).unwrap_or(0);
@@ -417,8 +457,15 @@ impl Chats {
             },
             "start" => self
                 .start_chat(host, owner, message)
-                .map(|chat| Some(json!({ "chat": chat }))),
+                .map(|(chat, cwd)| Some(json!({ "chat": chat, "cwd": cwd }))),
             "resume" => self.resume(host, owner, text("resume").unwrap_or_default()),
+            "export" => export::start(
+                &self.state,
+                host,
+                (from, owner),
+                text("export").unwrap_or_default(),
+                message,
+            ),
             "close" => self.close(host, owner, text("close").unwrap_or_default()),
             _ => {
                 let id = commands::chat_of(action, message).unwrap_or_default();
@@ -463,7 +510,7 @@ impl Chats {
         host: &Handle,
         owner: &str,
         message: &Value,
-    ) -> Result<String, String> {
+    ) -> Result<(String, String), String> {
         let agent = message
             .get("start")
             .and_then(Value::as_str)
@@ -483,10 +530,17 @@ impl Chats {
             return Err(format!("`{agent}` is not an agent's name"));
         }
         let home = std::env::var_os("HOME").map(PathBuf::from);
-        let cwd = match message.get("cwd").and_then(Value::as_str) {
+        let context = commands::context_of(message)?;
+        let settings = offers::settings(message, &agent, &lock(&self.state).offers)?;
+        let asked = message.get("cwd").and_then(Value::as_str);
+        let cwd = match asked {
+            Some(cwd) if cwd.starts_with(place::USER) => {
+                place::own(cwd, moonframe_providers::editable())?
+            },
             Some(cwd) => expand(cwd, home.as_deref()),
             None => self.cwd.clone(),
         };
+        let context = context.map(|context| place::named(context, asked.unwrap_or(""), &cwd));
         if !cwd.is_absolute() || !cwd.is_dir() {
             return Err(format!("{} is not a folder", cwd.display()));
         }
@@ -494,12 +548,10 @@ impl Chats {
             .get("load")
             .and_then(Value::as_str)
             .map(str::to_owned);
-        let context = commands::context_of(message)?;
         self.serial += 1;
         let id = format!("{}-{}", now_ms(), self.serial);
         {
             let mut state = lock(&self.state);
-            let settings = offers::settings(message, &agent, &state.offers)?;
             state.chats.insert(0, Chat {
                 id: id.clone(),
                 owner: owner.to_owned(),
@@ -520,7 +572,7 @@ impl Chats {
                 held: Vec::new(),
                 closing: false,
             });
-            trim(&mut state, agent == recording::AGENT);
+            keep::trim(&mut state, agent == recording::AGENT, self.keep);
             if self
                 .output_cache
                 .as_ref()
@@ -528,11 +580,11 @@ impl Chats {
             {
                 self.output_cache = None;
             }
-            state.focus = Some(id.clone());
+            state.shown.show(&id);
             state.unsaved |= agent != recording::AGENT;
         }
         self.launch(host, &id, &agent, &cwd, load);
-        Ok(id)
+        Ok((id, cwd.display().to_string()))
     }
 
     /// Starts the chat's program on a thread, then attaches to it.
@@ -559,6 +611,7 @@ impl Chats {
             Some(dir.join(format!("{id}.log")))
         });
         let fixture = self.fixture.clone().filter(|_| scripted);
+        let asks = self.asks;
         // A session that continues keeps its own.
         let settings = match load {
             Some(_) => None,
@@ -577,6 +630,7 @@ impl Chats {
                         cwd: &cwd,
                         load: load.as_deref(),
                         settings: settings.as_deref(),
+                        asks,
                         path: &path,
                         log: log.as_deref(),
                         // No run of the app's: the server stamps its own.
@@ -737,13 +791,7 @@ impl Chats {
         if !std::mem::take(&mut state.dirty) {
             return;
         }
-        let focus = state.focus.clone();
         let now = now_ms();
-        let chats: Vec<Value> = state
-            .chats
-            .iter()
-            .map(|chat| project::chat(chat, focus.as_deref() == Some(&chat.id), self.raw, now))
-            .collect();
         state.ticking = state.chats.iter().any(project::ticking);
         state.published_ms = now;
         let program = self.program.as_ref().map(|path| path.display().to_string());
@@ -753,7 +801,7 @@ impl Chats {
             "agents": state.agents,
             "default": self.default_agent,
             "cwd": self.cwd.display().to_string(),
-            "chats": chats,
+            "chats": [],
         });
         if self.program.is_none() {
             published["reason"] = json!(
@@ -769,6 +817,8 @@ impl Chats {
                 missing.display()
             ));
         }
+        let chats = room::share(&state.chats, &state.shown, self.raw, now, &published);
+        published["chats"] = json!(chats);
         let controls = state.controls.clone();
         drop(state);
         match moonframe_providers::from_json(&published) {
@@ -900,19 +950,6 @@ fn end_chat(chat: &mut Chat) {
     let alive = chat.endpoint.as_ref().is_some_and(program::alive);
     if alive && let Some(pid) = chat.pid {
         program::end(pid);
-    }
-}
-
-/// Drops the oldest ended chats past [`MAX_CHATS`].
-fn trim(state: &mut State, scripted: bool) {
-    let same_kind = |chat: &Chat| (chat.agent == recording::AGENT) == scripted;
-    while state.chats.iter().filter(|chat| same_kind(chat)).count() > MAX_CHATS {
-        let Some(at) = state.chats.iter().rposition(|chat| {
-            same_kind(chat) && matches!(chat.phase, Phase::Ended(_) | Phase::Failed(_))
-        }) else {
-            break;
-        };
-        state.chats.remove(at);
     }
 }
 

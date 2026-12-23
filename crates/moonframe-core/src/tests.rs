@@ -12,6 +12,7 @@ use {
 // keep-sorted start
 mod accessible_names;
 mod agent_chat;
+mod agents;
 mod app_icons;
 mod app_panes;
 mod bar_chart;
@@ -69,6 +70,7 @@ mod matinee;
 mod menu_avatar_cost;
 mod menu_checks;
 mod messaging;
+mod miniature;
 mod mods;
 mod motion;
 mod orbit;
@@ -90,6 +92,8 @@ mod scrollbar;
 mod scrolled_children;
 mod semantic;
 mod shell;
+mod simple;
+mod simple_threads;
 mod split_resize;
 mod stack_measure;
 mod state;

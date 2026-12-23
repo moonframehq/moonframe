@@ -43,7 +43,7 @@ return component {
 				msg = props.msg,
 				to = props.to,
 				ui.icon { name = if props.open then "chevron-down" else "chevron-right", size = "small" },
-				ui.text { label, size = "small" },
+				ui.text { label, size = "small", truncate = true },
 			},
 			props.open and props.text and ui.text { props.text, class = "thinking-text", wrap = true },
 		}

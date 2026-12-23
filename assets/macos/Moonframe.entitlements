@@ -13,5 +13,10 @@
          delivers only silence. -->
     <key>com.apple.security.device.audio-input</key>
     <true/>
+    <!-- The `location` provider: under the hardened runtime CoreLocation
+         answers only an app that claims location. Only a bundle that ships
+         the provider says why it asks, so no other app can. -->
+    <key>com.apple.security.personal-information.location</key>
+    <true/>
 </dict>
 </plist>

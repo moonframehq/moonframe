@@ -1,0 +1,352 @@
+//! What the Plugins window shows and does: the reviewed list of plugins on
+//! moonframe.dev, and installing, removing and turning on or off the ones
+//! made for an app. A plugin is a package; the list only says which commit
+//! of its repository was looked at, and what it is for.
+//!
+//! Everything here blocks, on the network, git or the disk: call it off the
+//! main thread.
+
+use {
+    super::{App, Contents, List, beside, contents::Asking, printable, source::package_name},
+    moonframe_core::Miniature,
+    serde::{Deserialize, Deserializer},
+    std::{
+        collections::BTreeSet,
+        env, fs,
+        path::{Path, PathBuf},
+        sync::{Mutex, TryLockError},
+    },
+};
+
+mod icon;
+
+pub use icon::OwnIcon;
+
+/// Where the reviewed list is published: `website/site/plugins.json`.
+const LIST: &str = "https://moonframe.dev/plugins.json";
+/// A list file to read instead, for an author trying an entry before
+/// sending it.
+const LIST_FILE: &str = "MOONFRAME_PLUGINS";
+/// The most the list may hold, in bytes, icons and all.
+#[cfg(feature = "updates")]
+const LARGEST: u64 = 4 * 1024 * 1024;
+
+/// The most plugins shown from the list: each is a row to lay out.
+const MOST: usize = 500;
+
+/// A plugin on the reviewed list.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Listing {
+    /// Its GitHub repository, `owner/repo`.
+    repository: String,
+    /// The commit that was reviewed, in full: what installs.
+    commit: String,
+    /// The apps it is for, by the `name` in their `moonframe.toml`
+    /// (`moonframe`, the starter).
+    apps: Vec<String>,
+    pub title: String,
+    pub description: String,
+    /// What it reaches beyond the app's window, in a few words; none if it
+    /// only draws and talks to what the app has. The user is asked about
+    /// what the package really holds, whatever this says.
+    #[serde(default)]
+    pub access: Option<String>,
+    /// The icon it brings, and its view in miniature for one that brings
+    /// none, both made at the review. What this app cannot read is as good
+    /// as none: a later Moonframe may have written it.
+    #[serde(default, deserialize_with = "own_icon")]
+    pub icon: Option<OwnIcon>,
+    #[serde(default, deserialize_with = "miniature")]
+    pub miniature: Option<Miniature>,
+}
+
+fn own_icon<'de, D: Deserializer<'de>>(from: D) -> Result<Option<OwnIcon>, D::Error> {
+    let value = serde_json::Value::deserialize(from)?;
+    Ok(value.as_str().and_then(|text| OwnIcon::parse(text).ok()))
+}
+
+fn miniature<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Miniature>, D::Error> {
+    let value = serde_json::Value::deserialize(from)?;
+    Ok(serde_json::from_value(value).ok().filter(Miniature::sound))
+}
+
+impl Listing {
+    /// The id it installs as.
+    pub fn id(&self) -> String {
+        format!("github.com/{}", self.repository.trim_end_matches(".git"))
+    }
+
+    /// Its repository, for people.
+    pub fn repository(&self) -> &str {
+        &self.repository
+    }
+
+    /// Why it cannot be offered, if it cannot.
+    fn check(&self) -> Result<(), &'static str> {
+        let fits = |text: &str, most: usize| {
+            !text.trim().is_empty() && text.chars().count() <= most && printable(text) == text
+        };
+        if !crate::update::valid_repo(&self.repository) {
+            Err("`repository` is not a GitHub owner/repo")
+        } else if self.commit.len() != 40
+            || !self
+                .commit
+                .bytes()
+                .all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+        {
+            Err("`commit` is not a full commit hash")
+        } else if self.apps.is_empty() {
+            Err("`apps` names no app")
+        } else if !fits(&self.title, 40) {
+            Err("`title` must be 1 to 40 plain characters")
+        } else if !fits(&self.description, 160) {
+            Err("`description` must be 1 to 160 plain characters")
+        } else if self.access.as_deref().is_some_and(|text| !fits(text, 160)) {
+            Err("`access` must be 1 to 160 plain characters")
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// The plugins in `text`, a list, made for `app`, by title. One entry that
+/// cannot be read is left out, not the whole list: a later Moonframe may
+/// write what this one does not know.
+fn parse(text: &str, app: &str) -> Result<Vec<Listing>, String> {
+    #[derive(Deserialize)]
+    struct File {
+        plugins: Vec<serde_json::Value>,
+    }
+    let file: File =
+        serde_json::from_str(text).map_err(|error| format!("cannot read the list: {error}"))?;
+    let mut seen = BTreeSet::new();
+    let mut found: Vec<Listing> = file
+        .plugins
+        .into_iter()
+        .filter_map(|entry| {
+            let listing = serde_json::from_value::<Listing>(entry)
+                .map_err(|error| error.to_string())
+                .and_then(|listing| listing.check().map(|()| listing).map_err(str::to_owned))
+                .inspect_err(|problem| tracing::warn!("a listed plugin is left out: {problem}"))
+                .ok()?;
+            let ours = listing.apps.iter().any(|name| name == app);
+            (ours && seen.insert(listing.id().to_lowercase())).then_some(listing)
+        })
+        .take(MOST)
+        .collect();
+    found.sort_by_key(|listing| listing.title.to_lowercase());
+    Ok(found)
+}
+
+/// The list the user names instead of the published one, if they do.
+pub fn list_file() -> Option<PathBuf> {
+    env::var_os(LIST_FILE).map(PathBuf::from)
+}
+
+/// The reviewed plugins made for `app`, from `file` or the published list.
+pub fn listed(app: &str, file: Option<&Path>) -> Result<Vec<Listing>, String> {
+    let text = match file {
+        Some(file) => {
+            fs::read_to_string(file).map_err(|error| format!("{}: {error}", file.display()))?
+        },
+        None => download()?,
+    };
+    parse(&text, app)
+}
+
+#[cfg(feature = "updates")]
+fn download() -> Result<String, String> {
+    crate::update::text(LIST, LARGEST)
+        .map_err(|error| format!("cannot reach moonframe.dev: {error}"))
+}
+
+#[cfg(not(feature = "updates"))]
+fn download() -> Result<String, String> {
+    Err(format!("this build cannot download {LIST}"))
+}
+
+/// A package installed in an app, apart from the app itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Plugin {
+    pub id: String,
+    /// The last part of its id.
+    pub name: String,
+    pub enabled: bool,
+    /// A folder of the user's, used in place.
+    pub link: bool,
+    /// The app requires it, so it is not the user's to take away here.
+    pub needed: bool,
+    /// Why it does not load, if it does not.
+    pub problem: Option<String>,
+    /// The mods it brings, by the names they run under.
+    pub mods: Vec<String>,
+    /// The icon it brings, if it does and it can be drawn.
+    pub icon: Option<OwnIcon>,
+}
+
+/// What is installed in `own`, the app's own folder, by name.
+pub fn installed(own: &Path) -> Result<Vec<Plugin>, String> {
+    let needed = needed(own)?;
+    let mut plugins: Vec<Plugin> = super::installed(own)?
+        .into_iter()
+        .filter(|package| !matches!(&package.contents, Ok(contents) if contents.app.is_some()))
+        .map(|package| Plugin {
+            name: package_name(&package.id).to_owned(),
+            enabled: package.enabled,
+            link: package.link,
+            needed: needed.contains(&package.id),
+            icon: OwnIcon::read(&package.folder)
+                .inspect_err(|problem| tracing::warn!("{}: {problem}", package.id))
+                .unwrap_or_default(),
+            mods: (package.contents.as_ref())
+                .map(|contents| contents.mods.clone())
+                .unwrap_or_default(),
+            problem: package.contents.err(),
+            id: package.id,
+        })
+        .collect();
+    plugins.sort_by_key(|plugin| plugin.name.to_lowercase());
+    Ok(plugins)
+}
+
+/// The ids of the packages an app in `own` requires.
+fn needed(own: &Path) -> Result<BTreeSet<String>, String> {
+    let list = List::read(own)?;
+    let mut needed = BTreeSet::new();
+    for (id, entry) in &list.package {
+        let folder = entry.folder(own, id);
+        let Ok(Some(app)) = App::read(&folder) else {
+            continue;
+        };
+        for source in &app.requires {
+            needed.extend(match beside(Some(&folder), source) {
+                Ok(Some(path)) => list.linked(&path),
+                _ => super::source_id(source).ok(),
+            });
+        }
+    }
+    Ok(needed)
+}
+
+/// The folders of the packages the app in `own` requires.
+pub(crate) fn needed_folders(own: &Path) -> Vec<PathBuf> {
+    let (Ok(needed), Ok(list)) = (needed(own), List::read(own)) else {
+        return Vec::new();
+    };
+    (list.package.iter())
+        .filter(|(id, entry)| entry.enabled && needed.contains(*id))
+        .map(|(id, entry)| entry.folder(own, id))
+        .filter(|folder| folder.is_dir())
+        .collect()
+}
+
+/// Held while a package is being changed: two installs in one process would
+/// clone into the same place, and each would write the list it read.
+static CHANGING: Mutex<()> = Mutex::new(());
+
+fn alone<T>(change: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    let _held = match CHANGING.try_lock() {
+        Ok(held) => held,
+        Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+        Err(TryLockError::WouldBlock) => {
+            return Err("another plugin is being changed; try again when it is done".to_owned());
+        },
+    };
+    change()
+}
+
+/// Installs the reviewed commit of `listing` in `own`. `ask` is given a
+/// line for each thing the package asks to do beyond Luau in the app's
+/// window, as [`super::approve`] prints them, and answers whether it may;
+/// nothing is asked of a package that needs none.
+pub fn install(
+    own: &Path,
+    listing: &Listing,
+    ask: &dyn Fn(Vec<String>) -> bool,
+) -> Result<(), String> {
+    listing.check()?;
+    let source = format!("{}@{}", listing.id(), listing.commit);
+    install_from(own, &source, false, ask)
+}
+
+/// Installs the plugin at `address`, any repository `moonframe mod install`
+/// takes. Nobody reviewed it, so `ask` is always asked, with no lines when
+/// the package needs nothing beyond the app's window.
+pub fn install_address(
+    own: &Path,
+    address: &str,
+    ask: &dyn Fn(Vec<String>) -> bool,
+) -> Result<(), String> {
+    install_from(own, address, true, ask)
+}
+
+fn install_from(
+    own: &Path,
+    source: &str,
+    always: bool,
+    ask: &dyn Fn(Vec<String>) -> bool,
+) -> Result<(), String> {
+    alone(|| {
+        let writers = super::writers(own);
+        super::install(own, source, &|contents| {
+            debug_assert_eq!(contents.asking, Asking::Fresh);
+            if contents.app.is_some() {
+                return Err("it is a whole app, not a plugin".to_owned());
+            }
+            let asks = asks(contents, &writers);
+            if (always || !asks.is_empty()) && !ask(asks) {
+                return Err(DECLINED.to_owned());
+            }
+            // Every capability was on the list the user just allowed.
+            super::consent::choose(contents, own, true, &mut |_, _, _| Ok(true))
+        })
+        .map(drop)
+    })
+}
+
+/// The problem [`install`] gives when `ask` answered no.
+pub const DECLINED: &str = "declined";
+
+/// What `contents` asks to do, a line each, safe to show.
+fn asks(contents: &Contents, writers: &[String]) -> Vec<String> {
+    let (runs, replaces) = contents.privileged(writers);
+    let capabilities = contents.parts().flat_map(|(_, part)| {
+        part.asks.iter().flat_map(|(provider, asks)| {
+            asks.iter()
+                .map(move |(_, what)| format!("{}: {}", printable(provider), printable(what)))
+        })
+    });
+    runs.into_iter()
+        .chain(replaces.into_iter().map(|name| {
+            format!(
+                "{name}: takes the place of a mod the app trusts to start agents, save files, \
+                 commit and push, or read sign-ins"
+            )
+        }))
+        .chain(capabilities)
+        .collect()
+}
+
+/// Uninstalls the package `id` from `own`; a linked folder stays as it is.
+pub fn remove(own: &Path, id: &str) -> Result<(), String> {
+    alone(|| {
+        if needed(own)?.contains(id) {
+            return Err("the app needs it".to_owned());
+        }
+        super::remove(own, id).map(drop)
+    })
+}
+
+/// Turns the package `id` in `own` on or off.
+pub fn set_enabled(own: &Path, id: &str, enabled: bool) -> Result<(), String> {
+    alone(|| {
+        if !enabled && needed(own)?.contains(id) {
+            return Err("the app needs it".to_owned());
+        }
+        super::set_enabled(own, id, enabled).map(drop)
+    })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests;
