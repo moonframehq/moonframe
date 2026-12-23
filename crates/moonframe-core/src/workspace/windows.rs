@@ -1,6 +1,9 @@
 //! Window state for the main window and mods opened in their own windows.
 
-use {super::*, crate::APP};
+use {
+    super::*,
+    crate::{APP, PaneWindow},
+};
 
 /// Mounted copies that may be in windows of their own at once.
 const MAX_WINDOW_PANES: usize = 12;
@@ -53,6 +56,18 @@ impl Workspace {
     /// by the names of those windows.
     pub fn window_panes(&self) -> impl Iterator<Item = &str> {
         self.window_panes.keys().map(String::as_str)
+    }
+
+    /// A host opens no window for `pane`, which `from` asked for: it hears so
+    /// as from the workspace itself, or has `why` as its problem when it did
+    /// not ask to hear it close. It hears before the copy is let go, so a
+    /// view that draws it again goes on with it.
+    pub fn refuse_window_pane(&mut self, from: &str, pane: &PaneWindow, why: Error) {
+        match pane.refused(&why) {
+            Some(msg) => self.send(from, from, msg),
+            None => self.refuse(from, why),
+        }
+        self.set_mod_window(&pane.instance.key(from), None);
     }
 
     /// Load a deferred mod before the host reads its title and window

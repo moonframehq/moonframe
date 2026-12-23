@@ -23,6 +23,15 @@ pub struct PaneWindow {
     pub focus: bool,
 }
 
+impl PaneWindow {
+    /// What the asking mod hears when the window does not open: `closed`,
+    /// with why in `refused`.
+    pub(crate) fn refused(&self, why: &Error) -> Option<Data> {
+        let why = [("refused".to_owned(), why.to_string().into())];
+        (self.closed.as_ref()).map(|closed| crate::with_fields(closed, why.into()))
+    }
+}
+
 const USAGE: &str = "with an `id` takes { open = \"<mod>\", id, props, title, size, focus, closed } or { close = \"<mod>\", id }";
 
 /// Reads a request that has an `id`.

@@ -231,9 +231,7 @@ impl Workspace {
                             if let Err(error) = self.keep_window_pane(&from, &pane.instance) {
                                 // Who asked to hear it close hears that it
                                 // never opened, to show the copy elsewhere.
-                                if let Some(closed) = &pane.closed {
-                                    let why = [("refused".to_owned(), error.to_string().into())];
-                                    let msg = crate::with_fields(closed, why.into());
+                                if let Some(msg) = pane.refused(&error) {
                                     if let Some(c) = &mut causes {
                                         c.forward(queue.len(), 1);
                                     }
