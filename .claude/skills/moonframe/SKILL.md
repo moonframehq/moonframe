@@ -3299,7 +3299,10 @@ then drops the oldest ended ones; with too much to share at once, those not
 in focus come without `rows`, or without `view`. Only `[settings] starters` drive chats, each obeying the
 mod that started it: `{ start = "<agent>", cwd?, load?, context?, mode?,
 settings? = { [id] = value }, auto_accept? }` (the model, effort and mode
-it opens with, ids from `controls`; the rest stays as last picked), `{
+it opens with, ids from `controls`; the rest stays as last picked), `{ warm
+= "<agent>", .. }` (the same but `load` and `context`: starts the agent
+ahead, unseen, and the next `start` that asks for just that takes it with no
+wait; ended after ten minutes unused; `agent-chat`'s `warm = true` sends it), `{
 prompt, chat, files?, context? }`, `{ cancel = chat }`, `{ answer = chat,
 permission, option }` (or `answers = { ... }`, option labels or the user's
 own words, for a permission carrying a `question`), `{ mode, chat }`, `{

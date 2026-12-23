@@ -357,7 +357,7 @@ pub(super) fn starter(root: &Path) -> Result<(), Error> {
     for folder in ["journal", "notes", "raw/assets", "wiki"] {
         fs::create_dir_all(root.join(folder))?;
     }
-    for (path, text) in files {
+    for (path, text) in files.iter().chain(super::live::STARTER) {
         let file = root.join(path);
         if !file.exists() {
             atomic_write(&file, text.as_bytes())?;
@@ -504,9 +504,7 @@ pub(super) fn act(vault: &mut impl VaultOps, message: &Value, today: &str) -> Re
             json!({ "action": "journal_sync", "ok": true, "date": date, "updated": updated }),
         );
     }
-    Err(Error::Invalid(format!(
-        "not something the notes provider does: {message}"
-    )))
+    super::live::act(vault, message, &stamp())
 }
 
 /// The largest file `ingest` or `attach` reads: each is held whole in memory,

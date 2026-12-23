@@ -17,6 +17,7 @@ pub(crate) const MAX_CONTEXT: usize = 64 * 1024;
 pub(crate) const ACTIONS: &[&str] = &[
     "tool_output",
     "start",
+    "warm",
     "prompt",
     "cancel",
     "answer",

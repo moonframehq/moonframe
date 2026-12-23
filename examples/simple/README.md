@@ -8,8 +8,9 @@ moonframe app link examples/simple
 moonframe --profile simple
 ```
 
-It needs Sheprd (its `sheprd-acp` runs the chats) and an agent, such as
-Claude Code, signed in.
+Its chats run in Sheprd's `sheprd-acp`, which a released Simple carries
+inside it; a linked one uses the one Sheprd installed. It needs an agent,
+such as Claude Code, signed in.
 
 - The first time it opens as a launcher, on a new chat, and grows as you send,
   open a menu or write more than a line. Earlier chats are under Cmd-Y.
@@ -19,6 +20,8 @@ Claude Code, signed in.
   `providers/chat`); it is sent nothing. A new window opens as the launcher.
 - The star over a chat makes it a favorite: a click away over each new chat,
   first in Earlier Chats, and never dropped for being old.
+- An empty chat has its agent started ahead, so the first prompt does not wait
+  for it. One not used within ten minutes is ended, and typing starts another.
 - Each chat has a number, and its window is the mod `window-<number>` its
   agent writes in `~/.config/moonframe/profiles/simple/mods`. It reloads as it
   is saved. The chat is the shell's own, so a window that breaks never takes

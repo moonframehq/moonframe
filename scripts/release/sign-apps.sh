@@ -62,6 +62,10 @@ apps=()
 for app in "$tmp"/bundle/*.app; do
     [[ $(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist") == "$version" ]] \
         || { echo "$app: version does not match Cargo.toml" >&2; exit 1; }
+    # The chats' program (package-apps.sh), inside out: before the app.
+    if [[ -e $app/Contents/MacOS/sheprd-acp ]]; then
+        sign --options runtime "$app/Contents/MacOS/sheprd-acp"
+    fi
     sign --options runtime --entitlements "$entitlements" "$app/Contents/MacOS/moonframe"
     sign --options runtime --entitlements "$entitlements" "$app"
     codesign --verify --deep --strict --verbose=2 "$app"

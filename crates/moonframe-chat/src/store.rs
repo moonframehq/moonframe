@@ -1,0 +1,105 @@
+//! The chats' records, saved so the next launch finds them again.
+
+use {
+    crate::{Chat, Chats, Phase, State, attach, lock, program, recording, wake, warm},
+    herdr_chat_protocol::EndpointId,
+    moonframe_providers::Handle,
+    serde_json::{Value, json},
+    std::sync::Arc,
+};
+
+impl Chats {
+    pub(crate) fn save(&self, state: &State) {
+        let Some(store) = &self.store else {
+            return;
+        };
+        let records: Vec<Value> = state
+            .chats
+            .iter()
+            .filter(|chat| chat.agent != recording::AGENT)
+            .map(|chat| {
+                json!({
+                    "id": chat.id, "owner": chat.owner, "agent": chat.agent, "cwd": chat.cwd,
+                    "created": chat.created, "pid": chat.pid,
+                    "endpoint": chat.endpoint.as_ref().map(EndpointId::as_str),
+                    "session": chat.session, "favorite": chat.favorite,
+                    "ended": matches!(chat.phase, Phase::Ended(_) | Phase::Failed(_)),
+                })
+            })
+            .collect();
+        let warm = state.warm.as_ref().map(warm::Warm::record);
+        if let Some(dir) = store.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let partial = store.with_extension("json.partial");
+        if std::fs::write(
+            &partial,
+            json!({ "chats": records, "warm": warm }).to_string(),
+        )
+        .is_ok()
+        {
+            let _ = std::fs::rename(&partial, store);
+        }
+    }
+
+    /// The chats saved at the last launch: attached again where their
+    /// program still runs, ended (and resumable) where it does not.
+    pub(crate) fn restore(&mut self, host: &Handle) {
+        let Some(saved) = self
+            .store
+            .as_ref()
+            .and_then(|store| std::fs::read_to_string(store).ok())
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        else {
+            return;
+        };
+        if let Some(left) = saved.get("warm") {
+            warm::end_left(left);
+        }
+        let records = saved
+            .get("chats")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let mut attach_to = Vec::new();
+        let mut state = lock(&self.state);
+        for record in records {
+            let text = |key: &str| record.get(key).and_then(Value::as_str).map(str::to_owned);
+            let (Some(id), Some(owner), Some(agent), Some(cwd)) =
+                (text("id"), text("owner"), text("agent"), text("cwd"))
+            else {
+                continue;
+            };
+            let endpoint =
+                text("endpoint").and_then(|endpoint| endpoint.parse::<EndpointId>().ok());
+            let running = endpoint.as_ref().is_some_and(program::alive)
+                && record.get("ended") != Some(&Value::Bool(true));
+            if running && let Some(endpoint) = &endpoint {
+                attach_to.push((id.clone(), endpoint.clone()));
+            }
+            state.chats.push(Chat {
+                created: record
+                    .get("created")
+                    .and_then(Value::as_u64)
+                    .unwrap_or_default(),
+                pid: record
+                    .get("pid")
+                    .and_then(Value::as_u64)
+                    .and_then(|pid| u32::try_from(pid).ok()),
+                endpoint,
+                session: text("session"),
+                phase: if running {
+                    Phase::Reconnecting
+                } else {
+                    Phase::Ended(wake::ASLEEP.to_owned())
+                },
+                favorite: record.get("favorite") == Some(&Value::Bool(true)),
+                ..Chat::starting(id, owner, agent, cwd)
+            });
+        }
+        drop(state);
+        for (id, endpoint) in attach_to {
+            attach(Arc::clone(&self.state), host.clone(), id, endpoint);
+        }
+    }
+}
