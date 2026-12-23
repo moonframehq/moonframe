@@ -540,7 +540,7 @@ fn the_windows_the_brief_shows_draw_with_no_problem() {
             true => (*window).to_owned(),
             false => format!("return mod {{\n{window}}}"),
         };
-        let (_user, mut ws) = simple(&[("mods/window-7/main.luau", &window)]);
+        let (user, mut ws) = simple(&[("mods/window-7/main.luau", &window)]);
         ws.set_host("chat", service(&[("a", "/mods/window-7")]));
         let (to, msg) = ws
             .agent_command(SHELL, "show_chat", Some("7:a"), false)
@@ -549,5 +549,6 @@ fn the_windows_the_brief_shows_draw_with_no_problem() {
         assert!(ws.problems().is_empty(), "{at}: {:?}", ws.problems());
         let drawn = ws.slot("window-7").and_then(|slot| slot.view());
         assert!(drawn.is_some(), "{at} did not draw");
+        assert!(ws.forgetful(user.path()).is_empty(), "{at} loses its state");
     }
 }

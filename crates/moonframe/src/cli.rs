@@ -76,12 +76,26 @@ fn problems_with(
     problems
 }
 
-/// Loads every module headlessly: what an agent runs after an edit.
-fn check(roots: Roots, capabilities: Capabilities, host: crate::app_icons::Host) -> ExitCode {
+/// Loads every module headlessly: what an agent runs after an edit. `own` is
+/// the user's folder, none with `--no-user`.
+fn check(
+    roots: Roots,
+    own: Option<PathBuf>,
+    capabilities: Capabilities,
+    host: crate::app_icons::Host,
+) -> ExitCode {
     let workspace =
         crate::app_icons::noting(|| crate::capabilities::open(roots.clone(), false, None));
     let mut problems = problems_with(&workspace, &roots, &capabilities);
     problems.extend(crate::app_icons::missing(&roots, host.as_ref()));
+    if let Some(own) = own {
+        problems.extend(crate::kept::forgetful(
+            &workspace,
+            &roots,
+            &own,
+            &capabilities,
+        ));
+    }
     // What the open window hit drawing with its real state and data, which
     // this headless load cannot see.
     let seen = crate::live::seen(&roots);
@@ -406,7 +420,10 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
     }
     if args.check {
         let roots = launch.entries.apply(folders.roots());
-        return on_a_view_stack(move || check(roots, launch.providers.capabilities, launch.assets));
+        let own = folders.own();
+        return on_a_view_stack(move || {
+            check(roots, own, launch.providers.capabilities, launch.assets)
+        });
     }
     if cfg!(feature = "studio") && args.catalogue {
         let roots = folders.roots();

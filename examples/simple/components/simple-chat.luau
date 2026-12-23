@@ -52,7 +52,11 @@ A window with things to click keeps `state`:
 ```lua
 local checkbox = use "checkbox"
 
-local STEPS = { "Write ten titles", "Show them to five friends" }
+-- What they tick is saved under `id`: keep it when you change the words.
+local STEPS = {
+	{ id = "titles", label = "Write ten titles" },
+	{ id = "friends", label = "Show them to five friends" },
+}
 
 return mod {
 	tab = { title = "Checklist", icon = "list-checks", props = { chat = "right", small = true } },
@@ -70,7 +74,7 @@ return mod {
 	view = function(state, app)
 		local rows = {}
 		for _, step in STEPS do
-			table.insert(rows, checkbox { label = step, checked = state.done[step] == true, msg = { tick = step } })
+			table.insert(rows, checkbox { label = step.label, checked = state.done[step.id] == true, msg = { tick = step.id } })
 		end
 		return ui.column { grow = true, scroll = true, padding = "large",
 			ui.column { max_width = 640, gap = "normal",
@@ -81,6 +85,11 @@ return mod {
 	end,
 }
 ```
+
+What they tick, pick and type is saved as they do it, and `init` gets it back as `previous`, at the next launch and after each of your edits. Losing it is the worst an edit can do:
+- Save under an `id` of its own (`week3-long`), never under what you may change later: a label, a date, an amount, a place in the list.
+- Keep every `id` and field name when you change the window. When one has to change, move what was saved over in `init`.
+- In `init`, fill in only what is missing (`state.done = state.done or {}`). Don't set a field that is there.
 
 # Tabs beside the chat
 The panel on the right can hold small views of yours as tabs, next to the window or instead of it: figures to keep in sight, a chart, a tool with sliders, a checklist beside a map. Open one when they ask for a tab, or when something is worth keeping in sight and is not what the window is about. They are in the same file: list them in `props`, and draw each when `props.tab` is its id.

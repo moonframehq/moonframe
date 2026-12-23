@@ -78,6 +78,7 @@ mod init;
 mod input;
 mod inspect;
 mod instance;
+mod kept;
 mod key_repeat;
 mod keys;
 mod launch;

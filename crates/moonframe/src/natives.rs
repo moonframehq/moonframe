@@ -21,6 +21,7 @@ pub(crate) fn natives() -> Natives {
         ("audio", audio),
         ("calendars", calendars),
         ("chat", chat),
+        ("clock", moonframe_providers::clock::native),
         ("connections", connections),
         // The demo gallery's (examples/demo): it opens apps on this binary.
         #[cfg(feature = "studio")]
@@ -483,6 +484,7 @@ mod tests {
             "audio",
             "calendars",
             "chat",
+            "clock",
             "connections",
             "diagrams",
             "diskmap",
