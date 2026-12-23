@@ -107,6 +107,20 @@ pub(crate) fn set_icon(icon: Option<&std::path::Path>) -> Result<(), String> {
     }
 }
 
+/// The longest side of the app's icon, in points: as large as the Dock, at
+/// its most magnified, and the app switcher draw it.
+#[cfg(target_os = "macos")]
+const ICON_POINTS: f64 = 128.0;
+
+/// `size` made to fit `ICON_POINTS`, its shape kept. AppKit keeps a bitmap
+/// of the icon at its size in points: a 1024-pixel PNG says 1024 points,
+/// which on a Retina display is 32 MB held for as long as the app runs.
+#[cfg(target_os = "macos")]
+fn icon_size(size: objc2_foundation::NSSize) -> objc2_foundation::NSSize {
+    let scale = (ICON_POINTS / size.width.max(size.height)).min(1.0);
+    objc2_foundation::NSSize::new(size.width * scale, size.height * scale)
+}
+
 /// Shows the image in `bytes` as the app's icon. Must run on the main
 /// thread once the application exists: at launch, and whenever a mod asks
 /// (`app:icon`).
@@ -125,6 +139,8 @@ pub(crate) fn show_icon(bytes: &[u8]) -> Result<(), String> {
     let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) else {
         return Err("not an image AppKit reads".to_owned());
     };
+    // Its pixels stay; only the size it is drawn at changes.
+    image.setSize(icon_size(image.size()));
     let app = NSApplication::sharedApplication(main);
     // SAFETY: on the main thread, as the marker proves, with a valid image
     // that AppKit retains.
@@ -289,4 +305,23 @@ pub(crate) fn set_icon(_: Option<&std::path::Path>) -> Result<(), String> {
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn show_icon(_: &[u8]) -> Result<(), String> {
     Ok(())
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use {super::icon_size, objc2_foundation::NSSize};
+
+    #[test]
+    fn an_icon_is_no_larger_than_the_dock_draws_it() {
+        for (given, shown) in [
+            ((1024.0, 1024.0), (128.0, 128.0)),
+            ((1024.0, 512.0), (128.0, 64.0)),
+            ((64.0, 64.0), (64.0, 64.0)),
+        ] {
+            assert_eq!(
+                icon_size(NSSize::new(given.0, given.1)),
+                NSSize::new(shown.0, shown.1)
+            );
+        }
+    }
 }
