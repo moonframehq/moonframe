@@ -13,43 +13,52 @@ const MAX_OWNERS: usize = 64;
 
 impl Workspace {
     /// The messages that carry out `asked`, of the module `from`: its text to
-    /// the shell, and the answer back. An error when it may not suggest, or
-    /// nobody is there to take it, unless it asked for the answer.
+    /// the shell, and the answer back. An error when it may not suggest, its
+    /// text can't be shown, or nobody is there to take it, unless it asked
+    /// for the answer.
     pub(super) fn suggest(
         &self,
         from: &str,
         asked: Suggestion,
     ) -> Result<Vec<(String, String, Data)>, Error> {
-        let by = self.suggester(from).and_then(|by| {
-            let hears = |shell: &Module| shell.subscribes(SUGGESTED);
-            if self.shell.module.as_ref().is_some_and(hears) {
-                Ok(by)
-            } else {
-                Err("this app has no message box to put it in")
-            }
-        });
+        let hears = |shell: &Module| shell.subscribes(SUGGESTED);
+        let taken = self
+            .suggester(from)
+            .and_then(|by| {
+                if self.shell.module.as_ref().is_some_and(hears) {
+                    Ok(by)
+                } else {
+                    Err("this app has no message box to put it in")
+                }
+            })
+            .map_err(str::to_owned)
+            .and_then(|by| Ok((by, asked.text?)));
         let mut sends = Vec::new();
-        if let Ok(by) = by {
-            let value = Data::map([("text", asked.text.into()), ("by", by.into())]);
-            sends.push((
-                format!("{TOPIC}{SUGGESTED}"),
-                SHELL.to_owned(),
-                messages::topic_message(SUGGESTED, &value),
-            ));
-        }
-        match (asked.reply, by) {
-            (Some(reply), by) => {
-                let mut fields = BTreeMap::from([("ok".to_owned(), Data::Bool(by.is_ok()))]);
-                if let Err(problem) = by {
+        let problem = match taken {
+            Ok((by, text)) => {
+                let value = Data::map([("text", text.into()), ("by", by.into())]);
+                sends.push((
+                    format!("{TOPIC}{SUGGESTED}"),
+                    SHELL.to_owned(),
+                    messages::topic_message(SUGGESTED, &value),
+                ));
+                None
+            },
+            Err(problem) => Some(problem),
+        };
+        match (asked.reply, problem) {
+            (Some(reply), problem) => {
+                let mut fields = BTreeMap::from([("ok".to_owned(), Data::Bool(problem.is_none()))]);
+                if let Some(problem) = problem {
                     fields.insert("error".to_owned(), problem.into());
                 }
                 let answer = with_fields(&reply, fields);
                 sends.push(("app:suggest".to_owned(), from.to_owned(), answer));
             },
-            (None, Err(problem)) => {
+            (None, Some(problem)) => {
                 return Err(Error::new(format!("`app:suggest`: {problem}")));
             },
-            (None, Ok(_)) => {},
+            (None, None) => {},
         }
         Ok(sends)
     }

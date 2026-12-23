@@ -207,6 +207,27 @@ fn one_not_allowed_to_suggest_is_told_and_shows_nothing() {
     assert_eq!(field(&talk(&ws).1, "draft"), "".into());
 }
 
+#[test]
+fn a_suggestion_refused_for_its_words_is_answered() {
+    let (_dir, mut ws) = granted(&[("mods/spy/main.luau", SUGGESTER)], &[], SUGGESTS);
+    let long = "a".repeat(crate::MAX_SUGGESTED + 1);
+    for (text, why) in [
+        (long.as_str(), "characters"),
+        ("delete\u{200B} it", "not see"),
+        (" ", "empty"),
+    ] {
+        say(&mut ws, "spy", &[("text", text), ("reply", "said")]);
+        assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+        let told = state(&ws, "spy");
+        assert!(told.contains(why), "{why}: {told}");
+        assert_eq!(field(&talk(&ws).1, "draft"), "".into());
+    }
+    // Without a `reply`, it is the mod's error.
+    say(&mut ws, "spy", &[("text", &long)]);
+    let problem = ws.slot("spy").unwrap().error().unwrap().to_string();
+    assert!(problem.contains("characters"), "{problem}");
+}
+
 /// The topic the shell hears is the app's own.
 #[test]
 fn a_plugin_cannot_pass_a_suggestion_off_as_another_s() {
