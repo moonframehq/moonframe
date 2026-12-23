@@ -299,12 +299,16 @@ impl Native for Chats {
             .and_then(Value::as_str)
             .filter(|path| !path.is_empty())
             .map(|path| expand(path, home.as_deref()));
-        let bundled = if self.isolated {
-            Vec::new()
+        let (shipped, bundled) = if self.isolated {
+            (Vec::new(), Vec::new())
         } else {
-            program::bundled(home.as_deref())
+            let executable = std::env::current_exe().ok();
+            (
+                program::shipped(executable.as_deref()),
+                program::bundled(home.as_deref()),
+            )
         };
-        let found = program::find(setting.as_deref(), &self.path, &bundled);
+        let found = program::find(setting.as_deref(), &shipped, &self.path, &bundled);
         if let Some(missing) = &found.missing {
             tracing::warn!(
                 "chat: `program` {} is not a file; looking for sheprd-acp instead",
