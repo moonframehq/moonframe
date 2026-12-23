@@ -226,6 +226,25 @@ fn favorites_are_a_click_away_and_first_among_earlier_chats() {
 }
 
 #[test]
+fn a_favorite_refused_says_why_until_the_next_click() {
+    let mut ws = launch(&Memory::default());
+    publish(&mut ws, &[("a", 1, false)]);
+    let answer = |ok: bool| {
+        Data::map([
+            ("action", "favorite".into()),
+            ("ok", ok.into()),
+            ("error", "too many".into()),
+        ])
+    };
+    ws.send("provider:chat", SHELL, answer(false));
+    assert_eq!(rows(&ws, "simple-refused"), ["too many"]);
+    ws.send(SHELL, SHELL, "history".into());
+    assert!(rows(&ws, "simple-refused").is_empty());
+    ws.send("provider:chat", SHELL, answer(true));
+    assert!(rows(&ws, "simple-refused").is_empty());
+}
+
+#[test]
 fn a_chat_opened_from_the_launcher_gets_room_for_its_window_again() {
     let memory = Memory::default();
     let user = tempfile::tempdir().unwrap();
@@ -251,19 +270,38 @@ fn a_chat_opened_from_the_launcher_gets_room_for_its_window_again() {
             .fold(0.0, f32::max)
     };
     grown(&mut ws);
-    let mut cramped = open("a", 1);
-    if let Data::Map(fields) = &mut cramped {
-        fields.insert("cramped".into(), true.into());
-    }
-    for (msg, width) in [
-        (cramped.clone(), 1180.0),
+    // By a click, by a package's sidebar, and by an agent.
+    let topic = |n: i64| {
+        let ask = Data::map([
+            ("n", Data::Integer(n)),
+            ("chat", "a".into()),
+            ("window", Data::Integer(1)),
+        ]);
+        Data::map([("topic", "simple/open".into()), ("value", ask)])
+    };
+    let (_, shown) = ws
+        .agent_command(SHELL, "show_chat", Some("1:a"), false)
+        .unwrap();
+    let size = |ws: &mut Workspace, width: u32| {
+        ws.set_window(WindowState {
+            size: Some((width, 480)),
+            ..WindowState::default()
+        });
+    };
+    for (width, msg, asked) in [
+        (680, open("a", 1), 1180.0),
         // Shown again in a window large enough, it leaves the size alone.
-        (open("a", 1), 680.0),
-        (cramped, 1180.0),
+        (900, open("a", 1), 680.0),
+        (680, topic(1), 1180.0),
+        (900, topic(2), 680.0),
+        (680, shown.clone(), 1180.0),
+        (900, shown, 680.0),
+        (680, open("a", 1), 1180.0),
     ] {
         ws.send(SHELL, SHELL, "new".into());
+        size(&mut ws, width);
         ws.send(SHELL, SHELL, msg);
-        assert_eq!(grown(&mut ws), width);
+        assert_eq!(grown(&mut ws), asked, "{width}");
     }
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }

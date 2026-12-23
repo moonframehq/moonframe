@@ -143,9 +143,10 @@ fn a_favorite_is_kept_however_old_and_across_launches() {
         let chats = published(seen)["chats"].as_array().unwrap().clone();
         (chats.len(), chats.iter().any(|chat| chat["id"] == id))
     };
-    assert_eq!(kept(&seen), (2, true));
+    // Beside the two others there is room for.
+    assert_eq!(kept(&seen), (3, true));
     let (mut second, host, seen) = chats(dir.path(), settings);
-    assert_eq!(kept(&seen), (2, true));
+    assert_eq!(kept(&seen), (3, true));
     second.receive(&host, "chat", favorite(r#", "on": false"#));
     for _ in 0..2 {
         second.receive(&host, "chat", message(r#"{ "start": "claude" }"#));

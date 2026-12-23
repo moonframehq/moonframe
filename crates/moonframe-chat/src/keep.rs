@@ -7,7 +7,8 @@ use {
 
 /// Chats kept when `keep` is not set.
 pub(super) const DEFAULT: usize = 24;
-/// The most `keep` may ask for: every chat is shared at each publish.
+/// The most `keep` may ask for, and the most favorites beside those: every
+/// chat is shared at each publish, which holds only so many values.
 pub(super) const MOST: usize = 200;
 
 /// What `settings` ask for, if anything.
@@ -16,15 +17,14 @@ pub(super) fn from_settings(settings: &Value) -> Option<usize> {
     Some(usize::try_from(keep).map_or(MOST, |keep| keep.clamp(1, MOST)))
 }
 
-/// Drops the oldest ended chats past `keep`, but no favorite.
+/// Drops the oldest ended chats past `keep`. Favorites neither go nor count,
+/// so many of them leave the others their room.
 pub(super) fn trim(state: &mut State, scripted: bool, keep: Option<usize>) {
     let keep = keep.unwrap_or(DEFAULT);
-    let same_kind = |chat: &Chat| (chat.agent == recording::AGENT) == scripted;
-    while state.chats.iter().filter(|chat| same_kind(chat)).count() > keep {
+    let counts = |chat: &Chat| !chat.favorite && (chat.agent == recording::AGENT) == scripted;
+    while state.chats.iter().filter(|chat| counts(chat)).count() > keep {
         let Some(at) = state.chats.iter().rposition(|chat| {
-            same_kind(chat)
-                && !chat.favorite
-                && matches!(chat.phase, Phase::Ended(_) | Phase::Failed(_))
+            counts(chat) && matches!(chat.phase, Phase::Ended(_) | Phase::Failed(_))
         }) else {
             break;
         };
@@ -32,7 +32,8 @@ pub(super) fn trim(state: &mut State, scripted: bool, keep: Option<usize>) {
     }
 }
 
-/// `{ favorite = chat, on = bool }` from the chat's `owner`.
+/// `{ favorite = chat, on = bool }` from the chat's `owner`; one more than
+/// [`MOST`] is refused.
 pub(super) fn favorite(
     shared: &Shared,
     owner: &str,
@@ -44,11 +45,21 @@ pub(super) fn favorite(
         .and_then(Value::as_bool)
         .ok_or_else(|| "`on` is true or false".to_owned())?;
     let mut state = lock(shared);
+    let marked = state.chats.iter().filter(|chat| chat.favorite).count();
     let chat = id
         .and_then(|id| state.chat_mut(id))
         .filter(|chat| chat.owner == owner)
         .ok_or_else(|| "no such chat".to_owned())?;
+    if on && !chat.favorite && marked >= MOST {
+        return Err(format!(
+            "There are already {MOST} favorites. Remove one to add another."
+        ));
+    }
     chat.favorite = on;
     state.unsaved = true;
     Ok(Some(json!({ "chat": id })))
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;
