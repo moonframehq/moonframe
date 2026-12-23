@@ -131,3 +131,39 @@ fn an_app_opened_from_a_folder_names_its_trusted_mods() {
     let trusted = writers_over(&user, &folders.shipped());
     assert!(trusted.contains(&"desk".to_owned()), "{trusted:?}");
 }
+
+/// The shell runs what a component it draws says as its own: a package that
+/// brings one of the app's asks first, and one of its own name does not.
+#[test]
+fn a_component_that_replaces_one_the_app_draws_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |path: &str, text: &str| {
+        let path = dir.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    let component = "return component {}";
+    write("app/main.luau", "return mod {}");
+    write("app/components/dialog.luau", component);
+    write("app/components/notes.txt", "");
+    write("looks/components/dialog.luau", component);
+    write("looks/components/own-card.luau", component);
+    let app = dir.path().join("app");
+    let looks = Contents::read(&dir.path().join("looks"), "looks").unwrap();
+    let user = dir.path().join("user");
+    let over = writers_over(&user, std::slice::from_ref(&app));
+    assert_eq!(looks.writers(&over).collect::<Vec<_>>(), ["drawn/dialog"]);
+    let asked = plugins::asks(&looks, &over);
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert!(asked[0].starts_with("components/dialog: takes the place"));
+    // With the app not known, any of them may be one it draws.
+    assert_eq!(all_mods(&looks), ["drawn/dialog", "drawn/own-card"]);
+    // An app's own component over the toolbox's is the app itself.
+    write("app/moonframe.toml", "[app]\nname = 'looks'\n");
+    let own = Contents::read(&app, "app").unwrap();
+    assert_eq!(own.writers(&over).count(), 0);
+    // One installed in a profile is that profile's app: what it draws counts.
+    fs::create_dir_all(&user).unwrap();
+    link(&user, app.to_str().unwrap(), &|_| Ok(())).unwrap();
+    assert!(writers_over(&user, &[]).contains(&"drawn/dialog".to_owned()));
+}

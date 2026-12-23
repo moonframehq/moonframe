@@ -525,9 +525,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         gpui_kit::application().with_assets(crate::assets::Assets::new(launch.assets));
     crate::app::links::listen(&application, folders.schemes());
     crate::app::links::opened(links);
-    if panel.is_some() {
-        crate::panel::listen(&application);
-    }
+    crate::panel::listen(&application);
     application.run(move |cx| {
         crate::app::list_fonts_ahead(cx);
         gpui_kit::init(cx);
@@ -601,6 +599,12 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
                 Some(paths::state(folders.profile.as_deref()).with_file_name("provider-data"));
         }
         let chrome = workspace.chrome();
+        // Before the providers start: a window asks for its days at once.
+        #[cfg(feature = "connections")]
+        {
+            crate::connection_access::tell_parts_apart(&folders, &launch.entries);
+            crate::connection_access::serve(launch.windows.clone(), cx);
+        }
         // What every main window shares: the providers first.
         crate::app::Hub::install(
             &workspace,

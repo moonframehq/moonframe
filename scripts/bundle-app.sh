@@ -324,6 +324,14 @@ if [ -n "$(find "$bundle/Contents/Resources" -path '*/providers/location/provide
     <key>NSLocationWhenInUseUsageDescription</key><string>$title uses where you are when its agent needs it, such as to start a trip from here.</string>"
 fi
 
+# The same for one that ships `calendars`; macOS 13 reads the older key.
+calendars_usage=
+if [ -n "$(find "$bundle/Contents/Resources" -path '*/providers/calendars/provider.toml' -print -quit)" ]; then
+    calendars_usage="
+    <key>NSCalendarsFullAccessUsageDescription</key><string>$title shows your events in the windows you allow, and tells them to its agent when you allow that.</string>
+    <key>NSCalendarsUsageDescription</key><string>$title shows your events in the windows you allow, and tells them to its agent when you allow that.</string>"
+fi
+
 cat > "$bundle/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -340,7 +348,7 @@ cat > "$bundle/Contents/Info.plist" <<PLIST
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSMicrophoneUsageDescription</key><string>$title listens only while you dictate.</string>
-    <key>NSSpeechRecognitionUsageDescription</key><string>$title turns what you dictate into text on this Mac.</string>$urls$audio_usage$location_usage
+    <key>NSSpeechRecognitionUsageDescription</key><string>$title turns what you dictate into text on this Mac.</string>$urls$audio_usage$location_usage$calendars_usage
 </dict>
 </plist>
 PLIST

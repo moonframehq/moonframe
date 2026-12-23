@@ -17,6 +17,7 @@
 
 type Props = {
 	id: string?,
+	asks: boolean?,
 	chat: string?,
 	agent: string?,
 	cwd: string?,
@@ -88,6 +89,7 @@ local chat_status = use "chat-status"
 local chat_suggested = use "chat-suggested"
 local chat_waiting = use "chat-waiting"
 local chat_warm = use "chat-warm"
+local connect_card = use "connect-card"
 local dropdown = use "dropdown"
 local menu = use "menu"
 local thinking = use "thinking"
@@ -608,6 +610,7 @@ return component {
 		["modes"] = "by agent, the mode a new chat starts in unless the user picks another (ids from `app.chat.controls`)",
 		["continued"] = "show a resumed session's conversation from before right away, not behind a button",
 		["room"] = "sent when more shows than the empty field on its line (a menu, files, a longer prompt, the chat starting), for a window that opens only as high as that",
+		["asks"] = "false where there is no room for a `connect-card`, what the app asks before its agents read an account (default true)",
 		["warm"] = "starts the agent while the chat is still empty, so the first prompt does not wait for it; one not used within ten minutes is ended, and started again as the user types",
 		["compact"] = "a small window's look: the field on one line with its buttons, and under it one quiet line with the model, the effort and what the chat used",
 		["placeholder"] = "the composer's grey text",
@@ -979,6 +982,7 @@ end
 		if state.error then
 			table.insert(bottom, ui.text { state.error, size = "small", class = "agent-chat-error", wrap = true })
 		end
+		table.insert(bottom, connect_card { asks = props.asks ~= false and app and app.connections and app.connections.asks })
 		table.insert(bottom, composer(props, state, view, chat, service))
 		-- Once the agents are known, as what they offer is part of a start.
 		local ahead = props.warm and chat_id(props, state) == nil and state.waiting == nil and service and #(service.agents or {}) > 0

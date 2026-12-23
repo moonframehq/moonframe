@@ -147,6 +147,10 @@ impl ViewAct {
     }
 }
 
+/// What a secret field reads as, empty or not: a reader of the view (an
+/// agent) learns neither what a password is nor how long.
+const SECRET: &str = "(hidden)";
+
 /// What the host does to carry out a [`ViewAct`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum Acting {
@@ -240,7 +244,8 @@ impl Visited<'_> {
 impl Workspace {
     /// The mod `name`'s view as it shows, as roles and names: only what
     /// mods `reaches` allows draw is read, and `live` gives the text a
-    /// field with an `id` shows (by its mod and id), over its `value`.
+    /// field with an `id` shows (by its mod and id), over its `value`. A
+    /// secret field's text is never read.
     pub fn view_tree(
         &self,
         name: &str,
@@ -266,6 +271,7 @@ impl Workspace {
                 }
                 if let Some(listed) = role(at.node, around) {
                     let value = match at.node {
+                        Node::Input(input) if input.secret => Some(SECRET.to_owned()),
                         Node::Input(input) => Some(cut(
                             &input
                                 .id

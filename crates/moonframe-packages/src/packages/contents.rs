@@ -2,7 +2,7 @@
 //! source only.
 
 use {
-    super::{App, git::git, printable, source::beside},
+    super::{App, DRAWN, git::git, printable, source::beside},
     moonframe_core::mod_name,
     moonframe_providers::{Kind, Manifest},
     std::{
@@ -227,17 +227,27 @@ impl Contents {
     /// saves, usage's Keychain and SSH): a package's mod of that name takes the place of
     /// the user's, and with it that right. So does a component, listed as
     /// `components/<name>` (location's), and a mod whose name one like
-    /// `window-*` covers.
+    /// `window-*` covers. A component the app draws, listed as
+    /// `drawn/<name>`, runs as the mod that draws it; an app may bring its own.
     pub(crate) fn writers<'a>(&'a self, writers: &'a [String]) -> impl Iterator<Item = &'a str> {
         self.mods
             .iter()
             .filter(|name| writers.iter().any(|trusted| covers(trusted, name)))
             .map(String::as_str)
             .chain(writers.iter().map(String::as_str).filter(|trusted| {
-                trusted
-                    .strip_prefix("components/")
-                    .is_some_and(|name| self.components.iter().any(|own| own == name))
+                let brings = |name: &str| self.components.iter().any(|own| own == name);
+                match trusted.strip_prefix(DRAWN) {
+                    Some(name) => {
+                        let told = |one: &String| one.strip_prefix("components/") == Some(name);
+                        self.app.is_none() && brings(name) && !writers.iter().any(told)
+                    },
+                    None => trusted.strip_prefix("components/").is_some_and(brings),
+                }
             }))
+    }
+
+    pub(super) fn components(&self) -> impl Iterator<Item = &str> {
+        self.components.iter().map(String::as_str)
     }
 
     /// The providers that would run code with the user's access.

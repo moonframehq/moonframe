@@ -274,10 +274,17 @@ fn watch(
         .collect();
     let resolved = |folder: &Path| folder.canonicalize().unwrap_or_else(|_| folder.to_owned());
     let own = folders.own().map(|own| resolved(&own));
-    // Which packages there are, and what the user allowed each.
-    let lists: Vec<PathBuf> = own
-        .iter()
-        .flat_map(|own| [packages::FILE, CAPABILITIES_FILE].map(|file| own.join(file)))
+    let folders = folders.clone();
+    // The packages, what the user allowed each, and which of the app's
+    // components they may replace. An event names them as watched, which may
+    // be through a link.
+    let lists: Vec<PathBuf> = folders
+        .own()
+        .into_iter()
+        .chain(own.clone())
+        .flat_map(|own| {
+            [packages::FILE, packages::REPLACES_FILE, CAPABILITIES_FILE].map(|file| own.join(file))
+        })
         .collect();
     let others = folders
         .user
@@ -399,12 +406,26 @@ fn watch(
                     (burst, catalogue)
                 })
                 .await;
-            let reloaded = this.update(cx, |this, cx| {
+            if burst.packages {
                 // Kept before it shows, so it can be undone.
-                this.snapshot("changed", cx);
-                // Lays the app over again, reloading everything in it.
-                if burst.packages && this.reload_packages(cx) {
-                    return;
+                let before = this.update(cx, |this, cx| {
+                    this.snapshot("changed", cx);
+                    this.workspace.roots().clone()
+                });
+                let Ok(before) = before else {
+                    break;
+                };
+                plugins::packages_changed(folders.clone(), cx).await;
+                // Laid over again, everything in it was loaded.
+                match this.read_with(cx, |this, _| this.workspace.roots() != &before) {
+                    Ok(true) => continue,
+                    Ok(false) => {},
+                    Err(_) => break,
+                }
+            }
+            let reloaded = this.update(cx, |this, cx| {
+                if !burst.packages {
+                    this.snapshot("changed", cx);
                 }
                 if !matches!(burst.modules, Modules::Unchanged) {
                     #[cfg(test)]

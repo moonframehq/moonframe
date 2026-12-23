@@ -71,7 +71,7 @@ pub fn run(user: &Path, shipped: Option<&[PathBuf]>, args: &[String]) -> ExitCod
         let any = all_mods(contents);
         if !any.is_empty() {
             println!(
-                "The app of this profile is not here, so which mods it trusts is not known; \
+                "The app of this profile is not here, so which mods and components it trusts is not known; \
                  its own Plugins window knows."
             );
         }
@@ -144,7 +144,13 @@ pub fn run(user: &Path, shipped: Option<&[PathBuf]>, args: &[String]) -> ExitCod
 pub fn all_mods(contents: &Contents) -> Vec<String> {
     let parts = contents.parts();
     parts
-        .flat_map(|(_, part)| part.mods.iter().cloned())
+        .flat_map(|(_, part)| {
+            let mods = part.mods.iter().cloned();
+            mods.chain(
+                part.components()
+                    .map(|name| format!("{}{name}", super::DRAWN)),
+            )
+        })
         .collect()
 }
 
@@ -213,8 +219,39 @@ pub fn approve(
 ) -> Result<(), String> {
     if contents.asking != super::contents::Asking::Recheck {
         trust(contents, writers, yes)?;
+        super::replaced::keep(contents, user, writers)?;
+    } else if agree(&super::replaced::unasked(contents, user, writers)?, yes)? {
+        super::replaced::keep(contents, user, writers)?;
     }
     super::consent::choose(contents, user, yes, &mut super::consent::ask_in_terminal())
+}
+
+/// Whether an installed package may use its own of the app's components
+/// `names`, which nobody was asked about: a no leaves the app's in use.
+fn agree(names: &[String], yes: bool) -> Result<bool, String> {
+    if names.is_empty() || yes {
+        return Ok(true);
+    }
+    println!("This package has its own of components the app draws, not used so far:");
+    for name in names {
+        println!("  components/{}", super::printable(name));
+    }
+    println!("In place of the app's, they can do all the app itself can.");
+    if !io::stdin().is_terminal() {
+        println!("The app's own stay; pass --yes to use the package's.");
+        return Ok(false);
+    }
+    print!("Use them? [y/N] ");
+    let _ = io::stdout().flush();
+    let mut answer = String::new();
+    io::stdin()
+        .lock()
+        .read_line(&mut answer)
+        .map_err(|error| error.to_string())?;
+    Ok(matches!(
+        answer.trim().to_ascii_lowercase().as_str(),
+        "y" | "yes"
+    ))
 }
 
 fn trust(contents: &Contents, writers: &[String], yes: bool) -> Result<(), String> {
@@ -233,7 +270,12 @@ fn trust(contents: &Contents, writers: &[String], yes: bool) -> Result<(), Strin
             "This package replaces mods or components that providers trust (to start coding agents, commit and push, save files, read Keychain sign-ins, connect over SSH, grant web hosts, or know where you are):"
         );
         for name in &writing {
-            println!("  {name}");
+            match name.strip_prefix(super::DRAWN) {
+                Some(name) => println!(
+                    "  components/{name}, which the app draws: it can do all the app itself can"
+                ),
+                None => println!("  {name}"),
+            }
         }
     }
     if !io::stdin().is_terminal() {

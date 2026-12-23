@@ -64,7 +64,8 @@ its `on` to `false` in `capabilities.toml`, in the app's folder in
 
 No plugin can send a message, answer an agent's question, change a chat's mode
 or hide text in a message. Its components can't take the place of the app's
-either: one with the name of a component the app has is left out. Where two
+either: one with the name of a component the app has is left out, even if you
+agreed to it as you installed the plugin. Where two
 plugins bring one of the same name, it is the one's you allowed all the other
 is, so none runs with more than you gave it.
 

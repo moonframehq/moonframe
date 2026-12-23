@@ -625,6 +625,10 @@ impl Chats {
         });
         let fixture = self.fixture.clone().filter(|_| scripted);
         let asks = self.asks;
+        // The mod its agent writes, for the tools that speak for it.
+        let window = moonframe_providers::editable()
+            .and_then(|editable| place::window(&cwd, editable))
+            .and_then(|window| Some(window.file_name()?.to_str()?.to_owned()));
         // A session that continues keeps its own.
         let settings = match load {
             Some(_) => None,
@@ -651,7 +655,10 @@ impl Chats {
                         path: &path,
                         log: log.as_deref(),
                         // No run of the app's: the server stamps its own.
-                        mcp_servers: &moonframe_providers::mcp::servers("", &agent),
+                        mcp_servers: &moonframe_providers::mcp::for_window(
+                            window.as_deref(),
+                            &agent,
+                        ),
                     },
                     |pid| {
                         if !lock(&shared).is_warm(&id) {

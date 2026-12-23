@@ -27,8 +27,9 @@ impl Folders {
             layers.splice(0..0, bundled.packages.iter().cloned());
             app = Some(bundled.app.clone());
         }
-        let theirs = layers.clone();
-        layers.extend(packages::enabled_layers(own, false).0);
+        let needed = layers.clone();
+        let picked = packages::enabled_layers(own, false).0;
+        layers.extend(picked.iter().cloned());
         let roots = Roots::profile(
             self.builtin.clone(),
             layers,
@@ -37,8 +38,10 @@ impl Folders {
             own.to_owned(),
         );
         // What the app brings is part of it; the plugin gets no permission.
-        theirs
+        let roots = needed
             .iter()
-            .fold(roots, |roots, folder| roots.trusting(folder))
+            .fold(roots, |roots, folder| roots.trusting(folder));
+        let roots = packages::allow_replacing(roots, &theirs, &needed);
+        self.with_shipped(packages::allow_replacing(roots, own, &picked))
     }
 }

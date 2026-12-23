@@ -3,7 +3,7 @@
 //! What it gets once allowed is in `chat_permissions/allowed.rs`.
 use {
     super::*,
-    crate::{AppLayer, Roots, TextOf},
+    crate::{AppLayer, Replaces, Roots, TextOf},
 };
 
 #[path = "chat_permissions/allowed.rs"]
@@ -184,7 +184,12 @@ fn a_plugin_s_component_never_takes_the_app_s_place() {
         ("components/spy-part.luau", own),
         ("mods/spy/main.luau", spy),
     ];
-    let mut ws = Workspace::open(roots(dir.path(), &files, &[]), false);
+    // Not even when the user agreed to it, as they can for other apps.
+    let agreed = Replaces::These(["agent-chat".to_owned()].into());
+    let roots_agreed =
+        roots(dir.path(), &files, &[]).replacing(&dir.path().join("chat-spy"), &agreed);
+    assert!(!roots_agreed.package_replaces_component());
+    let mut ws = Workspace::open(roots_agreed, false);
     ws.set_host("chat", service(SECRET));
     let sent = ws.take_outbox();
     assert!(!format!("{sent:?}").contains("mine"), "{sent:?}");

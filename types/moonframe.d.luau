@@ -5213,17 +5213,33 @@ type ProviderWordsMessage = {
 	},
 } | { cancel: any } | { forget: string }
 
+-- What each provider that declares a `Message` takes.
+type SendMessages = {
+	["provider:audio"]: ProviderAudioMessage,
+	["provider:clock"]: ProviderClockMessage,
+	["provider:diagrams"]: ProviderDiagramsMessage,
+	["provider:system"]: ProviderSystemMessage,
+	["provider:t3"]: ProviderT3Message,
+	["provider:words"]: ProviderWordsMessage,
+}
+
+-- What the one named `to` takes: anything, for a mod, a provider that
+-- declares no `Message`, or a name only known at run time.
+type function SendOf(to)
+	if to:is("singleton") then
+		local message = SendMessages:readproperty(to)
+		if message then
+			return message
+		end
+	end
+	return Data
+end
+
 -- A message for `update` to return: `send "provider:desk" { watch = id }`
 -- is `{ to = "provider:desk", msg = { watch = id } }`, its `msg` typed
--- by the provider's `Message` where it declares one.
-declare send:
-	((to: "provider:audio") -> (msg: ProviderAudioMessage) -> Send)
-	& ((to: "provider:clock") -> (msg: ProviderClockMessage) -> Send)
-	& ((to: "provider:diagrams") -> (msg: ProviderDiagramsMessage) -> Send)
-	& ((to: "provider:system") -> (msg: ProviderSystemMessage) -> Send)
-	& ((to: "provider:t3") -> (msg: ProviderT3Message) -> Send)
-	& ((to: "provider:words") -> (msg: ProviderWordsMessage) -> Send)
-	& ((to: string) -> (msg: Data) -> Send)
+-- by the provider's `Message` where it declares one. The `""` keeps the
+-- name's literal type, as for `use`.
+declare function send<K>(to: K & ("" | string)): (msg: SendOf<K>) -> Send
 -- generated: provider types end
 
 -- `titlebar = "hidden"` puts the layout under the title bar (macOS keeps its
@@ -5242,6 +5258,10 @@ export type Window = {
 	-- and each new window at `size` too. "first" reopens the app's first
 	-- window as it was, and opens each new one at `size`.
 	remember: (boolean | "first")?,
+	-- On macOS, closing the last window hides it and the app stays open:
+	-- its Dock icon, New Window or a menu item brings the window back as it
+	-- was. Elsewhere, and when unset, the app quits with its last window.
+	stay_open: boolean?,
 }
 
 -- A mod's own window (`window` on a mod other than main.luau), when a
@@ -5273,6 +5293,7 @@ export type WindowFrame = {
 	traffic_lights: { x: number?, y: number? }?,
 	size: { width: number?, height: number? }?,
 	remember: (boolean | "first")?,
+	stay_open: boolean?,
 	min_size: { width: number, height: number }?,
 	display: ("primary" | "external" | number)?,
 	fullscreen: boolean?,
@@ -5522,6 +5543,16 @@ type UseAccordionProps = {
 	read event: string?,
 	read to: string?,
 }
+type UseAccountRowProps = {
+	read name: string,
+	read icon: string?,
+	read about: string?,
+	read auth: any,
+	read open: boolean?,
+	read msg: any,
+	read to: string?,
+	read [number]: any,
+}
 type UseActionTilesTile = any
 type UseActionTilesRow = any
 type UseActionTilesProps = {
@@ -5573,6 +5604,7 @@ type UseActivityFeedProps = {
 type UseActivityFeedKindLook = any
 type UseAgentChatProps = {
 	read id: string?,
+	read asks: boolean?,
 	read chat: string?,
 	read agent: string?,
 	read cwd: string?,
@@ -6252,6 +6284,8 @@ type UseConfirmProps = {
 	read icon: string?,
 	read to: string?,
 }
+type UseConnectCardAsk = any
+type UseConnectCardProps = { read asks: ({ UseConnectCardAsk } | false)?, read to: string? }
 type UseContactHeaderProps = {
 	read name: string,
 	read detail: string?,
@@ -6808,6 +6842,7 @@ type UseForgePrProps = {
 type UseForgeSignInProps = {
 	read forge: any,
 	read provider: string?,
+	read done: any,
 }
 type UseFormGridRow = any
 type UseFormGridProps = {
@@ -8267,6 +8302,21 @@ type UseSidebarProps = {
 	read fill: boolean?,
 	read [number]: any,
 }
+type UseSignInField = any
+type UseSignInMethod = any
+type UseSignInProps = {
+	read id: string?,
+	read name: string,
+	read icon: string?,
+	read about: string?,
+	read auth: any,
+	read methods: { UseSignInMethod }?,
+	read to: string?,
+	read account: string?,
+	read done: any,
+	read dismiss: any,
+}
+type UseSignInState = any
 type UseSliderProps = {
 	read value: number,
 	read min: number?,
@@ -9004,6 +9054,7 @@ type UseWritingStatsProps = {
 type UseProps = {
 	["about"]: UseAboutProps,
 	["accordion"]: UseAccordionProps,
+	["account-row"]: UseAccountRowProps,
 	["action-tiles"]: UseActionTilesProps,
 	["activity-bar"]: UseActivityBarProps,
 	["activity-feed"]: UseActivityFeedProps,
@@ -9057,6 +9108,7 @@ type UseProps = {
 	["commit-graph"]: UseCommitGraphProps,
 	["composer"]: UseComposerProps,
 	["confirm"]: UseConfirmProps,
+	["connect-card"]: UseConnectCardProps,
 	["contact-header"]: UseContactHeaderProps,
 	["contact-inspector"]: UseContactInspectorProps,
 	["context-menu"]: UseContextMenuProps,
@@ -9203,6 +9255,7 @@ type UseProps = {
 	["side-panels"]: UseSidePanelsProps,
 	["sidebar-section"]: UseSidebarSectionProps,
 	["sidebar"]: UseSidebarProps,
+	["sign-in"]: UseSignInProps,
 	["slider"]: UseSliderProps,
 	["sparkline"]: UseSparklineProps,
 	["split-tree"]: UseSplitTreeProps,

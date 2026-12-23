@@ -2,6 +2,7 @@
 import importlib.util
 import pathlib
 import sys
+import tempfile
 import unittest
 
 sys.dont_write_bytecode = True
@@ -43,21 +44,19 @@ class ProviderTypesTests(unittest.TestCase):
         self.assertEqual(provider.rename_references("{ value: Published, msg: Message }", {"Published", "Message"}, "ProviderFoo", "<Published>"),
                          "{ value: Published, msg: ProviderFooMessage }")
 
-    def test_send_keeps_to_the_signatures_luau_lsp_can_check(self):
-        built_in = [(name, name.upper(), pathlib.Path("app/providers") / name) for name in "abcdefgh"]
-        own = [(name, name.upper(), pathlib.Path("examples/x/providers") / name) for name in "yz"]
-        exact = provider.send_overloads(built_in[:7])
-        self.assertEqual(len(exact), provider.MAX_OVERLOADS)
-        self.assertFalse(any("|" in signature for signature in exact))
-
-        signatures = provider.send_overloads(built_in + own)
-        self.assertEqual(len(signatures), provider.MAX_OVERLOADS)
-        # The app's own stay exact, and every provider is still typed.
-        for name, kind, _ in own:
-            self.assertIn(f'((to: "provider:{name}") -> (msg: {kind}) -> Send)', signatures)
-        for name, _, _ in built_in:
-            self.assertEqual(sum(f'"provider:{name}"' in signature for signature in signatures), 1)
-        self.assertIn("(to: string)", signatures[-1])
+    def test_send_grows_no_overloads(self):
+        with tempfile.TemporaryDirectory() as root:
+            found = {}
+            for name in ("silent", "talks"):
+                found[name] = pathlib.Path(root) / name
+                found[name].mkdir()
+                (found[name] / "types.luau").write_text("export type Published = {}\n")
+            with (found["talks"] / "types.luau").open("a") as types:
+                types.write("export type Message = { say: string }\n")
+            text, _ = provider.generate(found)
+        self.assertIn('\t["provider:talks"]: ProviderTalksMessage,\n', text)
+        self.assertNotIn("provider:silent", text)
+        self.assertEqual(text.count("declare "), 1)
 
 
 if __name__ == "__main__":

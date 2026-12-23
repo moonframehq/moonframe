@@ -6,8 +6,11 @@ A provider declares its types in `types.luau` beside its `provider.toml`:
 `export type Message` (what `send "provider:<name>"` takes). Writes, between
 the markers in types/moonframe.d.luau, every alias of each app/providers/
 <name>/types.luau, renamed `Provider<Name><Alias>`, an `app.<name>` field
-for each `Published`, and a `send` overloaded on `"provider:<name>"` for each
-`Message`. A provider without types keeps `app.<name>` as `any`.
+for each `Published`, and a `SendMessages` entry for each `Message`, where `send`
+looks its message's type up. A provider without types keeps `app.<name>` as `any`.
+
+One generic `send` rather than an overload per provider: past eight overloads
+Luau's new solver gives up on the whole file as too complex.
 
 Where a provider keeps `published.json`, an example of what it publishes,
 `--check` also holds that file's top level to `Published`: every key
@@ -31,6 +34,27 @@ ALIASES_START = "-- generated: provider types (just provider-types) start\n"
 ALIASES_END = "-- generated: provider types end\n"
 FIELDS_START = "\t-- generated: provider fields (just provider-types) start\n"
 FIELDS_END = "\t-- generated: provider fields end\n"
+
+# `send`, over the `SendMessages` generated above it.
+SEND = """
+-- What the one named `to` takes: anything, for a mod, a provider that
+-- declares no `Message`, or a name only known at run time.
+type function SendOf(to)
+	if to:is("singleton") then
+		local message = SendMessages:readproperty(to)
+		if message then
+			return message
+		end
+	end
+	return Data
+end
+
+-- A message for `update` to return: `send "provider:desk" { watch = id }`
+-- is `{ to = "provider:desk", msg = { watch = id } }`, its `msg` typed
+-- by the provider's `Message` where it declares one. The `""` keeps the
+-- name's literal type, as for `use`.
+declare function send<K>(to: K & ("" | string)): (msg: SendOf<K>) -> Send
+"""
 
 # The sibling script is loaded by path; leave no __pycache__ beside it.
 sys.dont_write_bytecode = True
@@ -86,34 +110,6 @@ def rename_references(body: str, aliases, prefix: str, generics: str) -> str:
     return "".join(tokens)
 
 
-# luau-lsp gives up on a function of more signatures ("Code is too complex
-# to typecheck"), and with it on the whole definitions file.
-MAX_OVERLOADS = 8
-BUILT_IN = pathlib.Path("app")
-
-
-def send_overloads(messages):
-    """`send`'s signatures for `messages`, each (provider, type, folder). One
-    each, and when there are too many, the last built-in providers share one:
-    their messages are still checked, though against each other's types too,
-    and an app's own providers stay exact."""
-    own = [entry for entry in messages if BUILT_IN not in entry[2].parents]
-    built_in = [entry for entry in messages if BUILT_IN in entry[2].parents]
-    # The last signature is the one for any other name.
-    room = MAX_OVERLOADS - 1
-    ranked = own + built_in
-    shared = ranked[room - 1 :] if len(ranked) > room else []
-    groups = [[entry] for entry in messages if entry not in shared]
-    if shared:
-        groups.append(sorted(shared))
-    signatures = []
-    for group in groups:
-        to = " | ".join(f'"provider:{name}"' for name, _, _ in group)
-        msg = " | ".join(kind for _, kind, _ in group)
-        signatures.append(f"((to: {to}) -> (msg: {msg}) -> Send)")
-    return [*signatures, "((to: string) -> (msg: Data) -> Send)"]
-
-
 def generate(found):
     """The aliases section and the fields section."""
     types, fields, messages = [], [], []
@@ -130,16 +126,14 @@ def generate(found):
         key = name if re.fullmatch(r"[A-Za-z_]\w*", name) else f'["{name}"]'
         fields.append(f"\t{key}: {prefix}Published?,\n")
         if "Message" in aliases:
-            messages.append((name, prefix + "Message", folder))
-    overloads = send_overloads(messages)
+            messages.append(f'\t["provider:{name}"]: {prefix}Message,\n')
     aliases_text = (
         "".join(types)
-        + "\n-- A message for `update` to return: `send \"provider:desk\" { watch = id }`\n"
-        + "-- is `{ to = \"provider:desk\", msg = { watch = id } }`, its `msg` typed\n"
-        + "-- by the provider's `Message` where it declares one.\n"
-        + "declare send:\n\t"
-        + "\n\t& ".join(overloads)
-        + "\n"
+        + "\n-- What each provider that declares a `Message` takes.\n"
+        + "type SendMessages = {\n"
+        + "".join(messages)
+        + "}\n"
+        + SEND
     )
     return aliases_text, "".join(fields)
 

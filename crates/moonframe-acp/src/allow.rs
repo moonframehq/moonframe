@@ -217,7 +217,14 @@ impl Scope {
 }
 
 /// The app's own files that say what runs or what is allowed.
-const GUARDED: &[&str] = &["capabilities.toml", "moonframe.toml", "packages.toml"];
+const GUARDED: &[&str] = &[
+    // What the user let packages use.
+    "capabilities.toml",
+    "moonframe.toml",
+    "packages.toml",
+    // Which of the app's components packages may replace.
+    "replaces.toml",
+];
 
 /// Whether `rest`, a path in a writable folder, configures what runs or
 /// what is allowed: a provider (whose `provider.toml` holds this very
@@ -552,6 +559,7 @@ mod tests {
             "app/moonframe.toml",
             "app/capabilities.toml",
             "app/packages.toml",
+            "app/replaces.toml",
             "app",
         ] {
             let paths = [PathBuf::from(guarded)];

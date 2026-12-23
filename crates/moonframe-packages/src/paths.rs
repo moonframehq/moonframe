@@ -14,7 +14,7 @@ pub use variant::{Variant, set_variant, variant};
 
 use {
     crate::packages,
-    moonframe_core::{AppLayer, Roots},
+    moonframe_core::{AppLayer, Replaces, Roots},
     moonframe_providers::Installed,
     std::{
         env,
@@ -447,32 +447,44 @@ impl Folders {
                 let running = app.as_ref().map(|app| app.path.clone());
                 let roots = Roots::profile(
                     self.builtin.clone(),
-                    packages,
+                    packages.clone(),
                     app,
                     Some(user.clone()),
                     own.clone(),
                 );
                 // What a bundle brings is part of its app.
                 let roots = (shipped.iter()).fold(roots, |roots, folder| roots.trusting(folder));
-                packages::permissions::granted(roots, &own, running.as_deref())
+                let roots = packages::permissions::granted(roots, &own, running.as_deref());
+                self.with_shipped(packages::allow_replacing(roots, &own, &packages))
             },
             (user, _) => {
                 let packages = user
                     .as_deref()
                     .map(|user| packages::enabled_layers(user, false).0)
                     .unwrap_or_default();
+                let (builtin, over) = (self.builtin.clone(), packages.clone());
                 let roots = match &self.host {
-                    Some(host) => {
-                        Roots::hosted(self.builtin.clone(), host.clone(), packages, user.clone())
-                    },
-                    None => Roots::with_packages(self.builtin.clone(), packages, user.clone()),
+                    Some(host) => Roots::hosted(builtin, host.clone(), over, user.clone()),
+                    None => Roots::with_packages(builtin, over, user.clone()),
                 };
                 match user {
-                    Some(user) => packages::permissions::granted(roots, user, None),
+                    Some(user) => {
+                        let roots = packages::permissions::granted(roots, user, None);
+                        packages::allow_replacing(roots, user, &packages)
+                    },
                     None => roots,
                 }
             },
         }
+    }
+
+    /// `roots` with the bundle's own packages replacing what they like of the
+    /// app's components: they ship as part of it.
+    fn with_shipped(&self, roots: Roots) -> Roots {
+        let packages = self.bundled.iter().flat_map(|bundled| &bundled.packages);
+        packages.fold(roots, |roots, folder| {
+            roots.replacing(folder, &Replaces::Any)
+        })
     }
 
     /// The `settings.toml` files, highest first: the profile's, then the

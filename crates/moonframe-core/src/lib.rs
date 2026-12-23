@@ -87,7 +87,7 @@ pub use {
         SelectionRequest, Share, Sound, Splice, StatusEntry, StatusIcon, StatusItem, StatusLook,
         Suggestion, TextOf, TextRequest, TryVariant, WindowRequest, public_address,
     },
-    roots::{AppLayer, Grants, Roots, mod_name},
+    roots::{AppLayer, Grants, Replaces, Roots, mod_name},
     schema::{
         ElementSchema, KeySchema, KeyType, SCHEMA_VERSION, Schema, StyleSchema, TokenSet, schema,
     },
