@@ -416,7 +416,7 @@ impl Native for Chats {
             None => state.map(|state| state.join("moonframe/chat").join(format!("{profile}.json"))),
         };
         if on("history") {
-            self.open_history(host);
+            self.open_history(host, &settings);
         }
         self.restore(host);
         self.launched();

@@ -33,6 +33,7 @@ return component {
 		["expanded"] = "the item of it whose submenu is open",
 	},
 	styles = {
+		[".history-menu"] = { padding = 4, radius = 10 },
 		[".history-row"] = { padding = { 8, 10 }, radius = 8, gap = 8 },
 		[".history-row:hover"] = { background = "list-hover" },
 		[".history-row:selected"] = { background = "secondary" },
@@ -42,7 +43,7 @@ return component {
 		[".history-more"] = { opacity = 0 },
 		[".history-row:hover .history-more"] = { opacity = 1 },
 		[".history-row:hover .history-time"] = { opacity = 0 },
-		["text-mark"] = { background = "warning/30", weight = "semibold" },
+		["text-mark"] = { background = "warning/30", color = "foreground", weight = "semibold" },
 	},
 	example = {
 		chat = { chat = "a", title = "Three days in Lisbon", reply = "Your hotel is in Alfama, so day one stays on foot.", favorite = true, unread = true, working = false, time = "09:12" },
@@ -111,6 +112,7 @@ return component {
 									align = "end",
 									gap = 4,
 									width = 200,
+									class = "history-menu",
 									content = menu { items = props.menu, expanded = props.expanded, submenu_width = 180 },
 									more,
 								}

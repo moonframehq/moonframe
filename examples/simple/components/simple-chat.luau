@@ -183,6 +183,19 @@ local STARTERS = {
 	{ label = "Compare two options", prompt = "Help me compare two options side by side. Ask me what they are." },
 }
 
+-- Whether there is one: not the chat that finds ideas (components/simple-ideas),
+-- which works in no window's folder and is no one's.
+local function has_own(service: any): boolean
+	local others = 0
+	for _, chat in service.chats or {} do
+		if string.match(chat.cwd or "", "window%-%d+$") then
+			return true
+		end
+		others += 1
+	end
+	return ((service.history and service.history.total) or 0) > others
+end
+
 -- What a new chat offers: the examples first, until the user has opened one or
 -- has a chat of their own, then prompts.
 local function offered(ideas: { any }?, service: any): { any }
@@ -190,8 +203,7 @@ local function offered(ideas: { any }?, service: any): { any }
 	local examples = service and service.examples
 	if examples and not examples.hidden then
 		local count = #examples.list
-		local own = #(service.chats or {}) > 0 or (service.history ~= nil and (service.history.total or 0) > 0)
-		if count > 0 and examples.unread == count and not own then
+		if count > 0 and examples.unread == count and not has_own(service) then
 			table.insert(out, { label = `See {count} examples`, icon = "sparkles", msg = "examples", to = "parent" })
 		end
 	end

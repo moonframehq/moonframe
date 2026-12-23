@@ -1,6 +1,6 @@
 # Simple: long history, folders, search and examples
 
-Status (2026-12-23): being built, by three agents in one checkout. The look was
+Status (2026-12-23): built; not yet tried with a live agent. The look was
 picked on mockups: `design/simple-examples/mockups.luau` (I to M, with F, the
 launcher, and G, an opened example). This file is the contract between the
 parts: change it here first, and tell the orchestrator, before changing what
@@ -50,6 +50,27 @@ gives `day`, the heading ("Today", "Yesterday", "November", "2025"), and `time`
 | `{ keep_chats = { days, favorites, filed }, confirm? }` | without `confirm`, `would_delete`, a count, and nothing is changed; with it, set and done |
 
 `close` deletes a chat's words too, and `favorite` works on any chat.
+
+What the messages leave open, as the provider does it:
+
+- Folder ids and `after` are strings, to pass back as given. `limit` is 50
+  unless given, at most 500. `days` is 0, 30, 90 or 365.
+- Confirmed, `keep_chats` answers `deleted`, a count. No running chat goes, nor
+  one a window shows; nor any while the clock is over 32 days past all it knows,
+  until the next look, a day later.
+- A chat that loses what kept it (its folder is deleted, it is moved out, it is
+  no favorite any more) counts as old from that moment, so it has the whole time
+  again. Its `updated` and place in the list stay. `keep_chats` that no longer
+  keeps favorites or filed chats doesn't: its count, once confirmed, has them.
+- A chat the app runs for itself is in no list, count or search: one in the
+  user's folder over the app but outside `[settings] cwd`, such as `user:ideas`.
+- A window that closes shows no chat any more; the shell need not say so.
+- A hit whose title alone matched has no `before`, `found` and `after`. A search
+  replaced by a newer one of the same sender is not answered.
+- `open_past` takes `wake`, as `focus` does. A chat that can't go on answers
+  `resume` with why, and is `failed` with its words still in `view`.
+- With no database, `app.chat.history` has `error`, and its messages fail.
+- With a history, favorites are not all loaded, and any number may be marked.
 
 `app.chat.examples`: `{ hidden, unread, list = { { id, title, kind, icon, reply,
 unread, following, picture, next = { label, prompt, placeholder }, messages? }

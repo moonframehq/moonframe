@@ -2156,7 +2156,7 @@ chat_controls { controls = { effort = { choices = { { id = "auto", name = "Auto"
 | `compact` | at the bottom left, for a small window |
 | `icon` | over the heading, unless `compact` |
 | `reason` | why no chat can start |
-| `suggestions` | prompts as buttons, each sending { suggest = prompt }: a string or { label, prompt? } |
+| `suggestions` | prompts as buttons, each sending { suggest = prompt }: a string or { label, prompt?, icon? }; one with a `msg` (and `to`) sends that instead |
 | `title` | the heading (default "Ask the agent"); "" for none |
 
 **Styles:** `.chat-empty-compact` `.chat-empty-icon`

@@ -15,20 +15,20 @@ workspace = true
 chat-recording = []
 
 [dependencies]
-base64.workspace              = true
-chrono.workspace              = true
-herdr-chat-protocol.workspace = true
-moonframe-chat-view.workspace = true
-moonframe-core.workspace      = true
-moonframe-packages.workspace  = true
-moonframe-providers.workspace = true
-rusqlite.workspace            = true
-serde.workspace               = true
-serde_json.workspace          = true
-sheprd-client.workspace       = true
-tracing.workspace             = true
+base64.workspace                = true
+chrono.workspace                = true
+herdr-chat-protocol.workspace   = true
+moonframe-chat-view.workspace   = true
+moonframe-core.workspace        = true
+moonframe-packages.workspace    = true
+moonframe-providers.workspace   = true
+rusqlite.workspace              = true
+serde.workspace                 = true
+serde_json.workspace            = true
+sheprd-client.workspace         = true
+tracing.workspace               = true
 unicode-normalization.workspace = true
-zip.workspace                 = true
+zip.workspace                   = true
 
 # Ending a chat: its program and the agent under it, as one process group.
 [target.'cfg(unix)'.dependencies]

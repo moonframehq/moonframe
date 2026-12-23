@@ -12,6 +12,9 @@
 //!
 //! `app.chat.history` counts them, and its `revision` changes when a page may
 //! be out of date. What was said is kept as a turn ends, never as it streams.
+//! A chat the app runs for itself, among the user's files over it but outside
+//! `[settings] cwd`, is no part of it.
+//!
 //! One thread has the database, so nothing here waits on a disk but that.
 
 // keep-sorted start
@@ -31,7 +34,7 @@ mod worker;
 pub(crate) use past::Past;
 
 use {
-    crate::{Chats, State, lock, now_ms, recording},
+    crate::{Chats, State, lock, now_ms, place, recording},
     chrono::Local,
     db::{Db, Record},
     herdr_chat_protocol::{Change, EntryKind, ServerMessage, Transcript},
@@ -40,6 +43,7 @@ use {
     save::{When, Words},
     serde_json::{Value, json},
     std::{
+        path::{Path, PathBuf},
         sync::{
             Arc,
             atomic::{AtomicBool, Ordering},
@@ -132,6 +136,9 @@ pub(crate) struct History {
     wakes: Vec<Wake>,
     /// `[settings] keep`.
     keep: Option<usize>,
+    /// The user's folder over the app, and in it the one its chats work in,
+    /// where `[settings] cwd` names one.
+    places: Option<(PathBuf, PathBuf)>,
     /// The database takes nothing at the moment.
     failing: bool,
     stop: Arc<AtomicBool>,
@@ -154,9 +161,31 @@ impl History {
         }
     }
 
+    /// The mod of a window shows `chat` now, or none.
+    fn view(&mut self, window: (Origin, String), chat: Option<&str>) {
+        self.viewing.retain(|(at, _)| *at != window);
+        if let Some(id) = chat {
+            self.viewing.push((window, id.to_owned()));
+            self.send(Job::Seen(id.to_owned()));
+        }
+    }
+
+    /// A window closed, so it shows nothing, whichever mod said it did.
+    pub(crate) fn closed(&mut self, window: Origin) {
+        self.viewing.retain(|((at, _), _)| *at != window);
+    }
+
     /// Whether a window shows the chat `id`.
     pub(crate) fn sees(&self, id: &str) -> bool {
         self.viewing.iter().any(|(_, chat)| chat == id)
+    }
+
+    /// Whether a chat in `cwd` is the app's own errand and not the user's: it
+    /// works among the user's files over the app, but not where chats do.
+    fn is_errand(&self, cwd: &str) -> bool {
+        let cwd = Path::new(cwd);
+        let places = self.places.as_ref();
+        places.is_some_and(|(user, chats)| cwd.starts_with(user) && !cwd.starts_with(chats))
     }
 
     /// The chat `id`, closed, goes for good.
@@ -201,6 +230,9 @@ pub(crate) fn heard(state: &mut State, id: &str, told: Told) {
     let Some(chat) = state.chats.iter_mut().find(|chat| chat.id == id) else {
         return;
     };
+    if state.history.is_errand(&chat.cwd) {
+        return;
+    }
     chat.draw();
     let Some(transcript) = chat.transcript.as_ref() else {
         return;
@@ -276,7 +308,7 @@ fn title(transcript: &Transcript) -> Option<String> {
 impl Chats {
     /// Opens the history, before the chats of the last launch are attached
     /// to. Without it, chats work as in an app that keeps none.
-    pub(crate) fn open_history(&mut self, host: &Handle) {
+    pub(crate) fn open_history(&mut self, host: &Handle, settings: &Value) {
         let Some(store) = &self.store else {
             return;
         };
@@ -310,6 +342,11 @@ impl Chats {
         state.history.shared["revision"] = json!(worker.revision);
         state.history.day = day::of(now_ms(), &Local);
         state.history.keep = self.keep;
+        state.history.places = settings
+            .get("cwd")
+            .and_then(Value::as_str)
+            .and_then(|cwd| place::user(cwd, &self.cwd))
+            .map(|user| (user, self.cwd.clone()));
         let thread = thread::Builder::new()
             .name("chat-history".to_owned())
             .spawn(move || worker.run(&asked));
@@ -326,6 +363,11 @@ impl Chats {
     pub(crate) fn launched(&self) {
         let state = lock(&self.state);
         state.keep_records();
+        for chat in &state.chats {
+            if state.history.is_errand(&chat.cwd) {
+                state.history.forget(&chat.id);
+            }
+        }
         state.history.send(Job::Launch);
     }
 
@@ -379,11 +421,7 @@ impl Chats {
         }
         if action == "viewing" {
             let window = (host.origin(), from.to_owned());
-            state.history.viewing.retain(|(at, _)| *at != window);
-            if let Some(id) = named {
-                state.history.viewing.push((window, id.to_owned()));
-                state.history.send(Job::Seen(id.to_owned()));
-            }
+            state.history.view(window, named);
             return Ok(Some(json!({})));
         }
         if action == "open_past"
@@ -425,7 +463,8 @@ impl State {
             return;
         }
         let kept = self.chats.iter();
-        let kept = kept.filter(|chat| chat.agent != recording::AGENT);
+        let kept = kept
+            .filter(|chat| chat.agent != recording::AGENT && !self.history.is_errand(&chat.cwd));
         self.history
             .send(Job::Records(kept.map(Record::of).collect()));
     }

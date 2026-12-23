@@ -16,14 +16,19 @@ type Props = { picture: Picture }
 
 -- How wide a stop is drawn.
 local DOT = 11
+-- The corners of the card it tops (components/example-gallery), inside its line.
+local CARD = 9
 
 local function boxes(picture: Picture): { any }
 	local out: { any } = {}
 	for left, top, wide, high, color in string.gmatch(picture.marks, "(%d+),(%d+),(%d+),(%d+),([^;]+)") do
 		local x, y = tonumber(left) or 0, tonumber(top) or 0
 		local width, height = tonumber(wide) or 0, tonumber(high) or 0
-		-- What fills the picture has no corners of its own.
-		local corner = if height >= picture.height then 0 else math.min(height / 2, 4)
+		-- What fills the picture has the card's own corners, at the top.
+		local corner: any = math.min(height / 2, 4)
+		if height >= picture.height then
+			corner = { if x == 0 then CARD else 0, if x + width >= picture.width then CARD else 0, 0, 0 }
+		end
 		table.insert(out, ui.row {
 			width = width,
 			height = height,

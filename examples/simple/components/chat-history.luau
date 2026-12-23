@@ -3,7 +3,8 @@
 --
 -- There may be thousands of chats, so the provider gives them in pages, and
 -- `ui.list` builds the rows in sight. The rows are kept beside the state, in
--- this file's own Luau: what is saved is only which place shows. The pages
+-- this file's own Luau, so none are saved, and each as one string: a component
+-- has 8 MB, and as tables a few thousand would fill it. The pages
 -- are read again when the provider's `revision` changes, as far down as the
 -- user had come, and take the old ones' place all at once, so the list never
 -- jumps or flickers.
@@ -20,8 +21,11 @@ local history_watch = use "history-watch"
 local icon_button = use "icon-button"
 
 type Row = { [string]: any }
-type Item = { day: string?, row: Row?, copy: any }
-type Pages = { place: any, rows: { Row }, items: { Item }, next: any, want: number }
+-- A line of the list: a chat as `pack` made it, or a table with a day's
+-- heading, a chat a search found, or a copy.
+type Item = any
+-- `at` is where each chat is in `items`, and `count` how many there are.
+type Pages = { place: any, items: { Item }, at: { [string]: number }, count: number, day: string?, next: any, want: number }
 
 type State = {
 	-- The place shown; until the user picks one, what `start` says.
@@ -61,9 +65,10 @@ type Props = {
 	mac: boolean?,
 }
 
--- Rows asked for at a time: as the user scrolls, and at most, when what they
--- scrolled past is read again.
-local PAGE, MOST = 100, 500
+-- Rows asked for at a time: more in one answer would hold up a frame.
+local PAGE = 100
+-- As far down as the list goes; a search finds what is older.
+local DEPTH = 5000
 local HITS = 50
 local ROW, DAY = 60, 30
 local RAIL = 176
@@ -103,35 +108,59 @@ local function paged(place: any): boolean
 	return place ~= "examples" and place ~= "received"
 end
 
+-- What of a chat its row shows, between marks no text has.
+local MARK = "\31"
+
+local function pack(row: Row): string
+	local function said(text: any, most: number): string
+		local line = string.gsub(tostring(text or ""), "[%c]", " ")
+		local cut = utf8.offset(line, most + 1)
+		return if cut and cut <= #line then string.sub(line, 1, cut - 1) .. "…" else line
+	end
+	local flags = `{if row.favorite then 1 else 0}{if row.unread then 1 else 0}{if row.working then 1 else 0}`
+	return table.concat({ row.chat, row.cwd or "", said(row.title, 160), said(row.reply, 200), tostring(row.folder or ""), flags, row.time or "" }, MARK)
+end
+
+local function unpack_row(packed: string): Row
+	local parts = string.split(packed, MARK)
+	local flags = parts[6]
+	return {
+		chat = parts[1],
+		cwd = parts[2],
+		title = parts[3],
+		reply = if parts[4] ~= "" then parts[4] else nil,
+		folder = if parts[5] ~= "" then parts[5] else nil,
+		favorite = string.sub(flags, 1, 1) == "1",
+		unread = string.sub(flags, 2, 2) == "1",
+		working = string.sub(flags, 3, 3) == "1",
+		time = parts[7],
+	}
+end
+
 local function fresh(place: any, want: number): Pages
-	return { place = place, rows = {}, items = {}, next = nil, want = want }
+	return { place = place, items = {}, at = {}, count = 0, day = nil, next = nil, want = want }
 end
 
 local function add(to: Pages, rows: { Row }, next: any)
-	local last = to.rows[#to.rows]
-	local day = last and last.day
-	local there = {}
-	for _, row in to.rows do
-		there[row.chat] = true
-	end
 	for _, row in rows do
 		-- One that moved up while the pages were read is in both.
-		if not there[row.chat] then
-			if row.day ~= day then
-				day = row.day
-				table.insert(to.items, { day = day })
+		if not to.at[row.chat] then
+			if row.day ~= to.day then
+				to.day = row.day
+				table.insert(to.items, { day = row.day })
 			end
-			table.insert(to.rows, row)
-			table.insert(to.items, { row = row })
+			table.insert(to.items, pack(row))
+			to.at[row.chat] = #to.items
+			to.count += 1
 		end
 	end
-	to.next = next
+	to.next = if to.count < DEPTH then next else nil
 end
 
-local function request(place: any, after: any, limit: number, more: boolean): any
+local function request(place: any, after: any, more: boolean): any
 	asked += 1
 	waiting = { id = `history:page:{asked}`, more = more }
-	return ask({ history = place, after = after, limit = limit }, `history:page:{asked}`)
+	return ask({ history = place, after = after, limit = PAGE }, `history:page:{asked}`)
 end
 
 -- Reads the place shown again, as far as it was read before.
@@ -142,9 +171,9 @@ local function refresh(state: State, props: Props): { any }
 		waiting, coming = nil, nil
 		return {}
 	end
-	local want = if pages and pages.place == place then #pages.rows else 0
+	local want = if pages and pages.place == place then pages.count else 0
 	coming = fresh(place, want)
-	return { request(place, nil, math.clamp(want, PAGE, MOST), false) }
+	return { request(place, nil, false) }
 end
 
 local function search(state: State): { any }
@@ -165,8 +194,8 @@ local function paged_in(state: State, msg: any, props: Props): { any }
 		return {}
 	end
 	add(to, msg.rows or {}, msg.next)
-	if not more and to.next ~= nil and #to.rows < to.want then
-		return { request(to.place, to.next, math.clamp(to.want - #to.rows, PAGE, MOST), false) }
+	if not more and to.next ~= nil and to.count < to.want then
+		return { request(to.place, to.next, false) }
 	end
 	pages, coming = to, nil
 	return if again then refresh(state, props) else {}
@@ -217,43 +246,59 @@ local function items_of(state: State, props: Props): ({ Item }?, boolean)
 end
 
 local function id_of(item: Item): string?
+	if type(item) == "string" then
+		return string.sub(item, 1, (string.find(item, MARK, 1, true) or 1) - 1)
+	end
 	return if item.row then item.row.chat elseif item.copy then item.copy.id else nil
 end
 
--- Every row there is now: a chat found is often on the pages too.
-local function all_rows(): { { Row } }
-	local all: { { Row } } = {}
-	local found, read = hits, pages
-	if found then
-		table.insert(all, found.rows)
+-- Where `id` is in `items`, those the list shows.
+local function index_of(items: { Item }, id: string?): number?
+	if id == nil then
+		return nil
 	end
-	if read then
-		table.insert(all, read.rows)
+	local read = pages
+	local at = read and read.at[id]
+	if at and type(items[at]) == "string" then
+		return at
 	end
-	return all
-end
-
-local function row_of(id: string?): Row?
-	for _, rows in all_rows() do
-		for _, row in rows do
-			if row.chat == id then
-				return row
-			end
+	for index, item in items do
+		if type(item) == "table" and id_of(item) == id then
+			return index
 		end
 	end
 	return nil
 end
 
+local function row_of(id: string?): Row?
+	local found, read = hits, pages
+	for _, row in if found then found.rows else {} do
+		if row.chat == id then
+			return row
+		end
+	end
+	local at = read and id and read.at[id]
+	return if read and at then unpack_row(read.items[at]) else nil
+end
+
 -- Shows a change at once; the provider's next answer has it too.
 local function change(id: string, fields: Row)
-	for _, rows in all_rows() do
-		for _, row in rows do
-			if row.chat == id then
-				for key, value in fields do
-					row[key] = value
-				end
-			end
+	local function set(row: Row)
+		for key, value in fields do
+			row[key] = value
 		end
+	end
+	local found, read = hits, pages
+	for _, row in if found then found.rows else {} do
+		if row.chat == id then
+			set(row)
+		end
+	end
+	local at = read and read.at[id]
+	if read and at then
+		local row = unpack_row(read.items[at])
+		set(row)
+		read.items[at] = pack(row)
 	end
 end
 
@@ -269,12 +314,7 @@ end
 
 local function move(state: State, props: Props, by: number)
 	local items = items_of(state, props) or {}
-	local at: number? = nil
-	for index, item in items do
-		if state.at ~= nil and id_of(item) == state.at then
-			at = index
-		end
-	end
+	local at = index_of(items, state.at)
 	local index = if at then at + by else (if by > 0 then 1 else #items)
 	while items[index] and not id_of(items[index]) do
 		index += by
@@ -328,8 +368,9 @@ local function pick(state: State, id: string, props: Props): { any }
 	if not chat or not row then
 		return {}
 	elseif id == "read" then
-		change(chat, { unread = not row.unread })
-		return { act { read = chat, on = not row.unread } }
+		local read = row.unread == true
+		change(chat, { unread = not read })
+		return { act { read = chat, on = read } }
 	elseif id == "favorite" then
 		local on = not row.favorite
 		change(chat, { favorite = on })
@@ -391,11 +432,7 @@ local function answered(state: State, msg: any, props: Props): { any }
 		end
 		hits = { seq = state.seq, rows = msg.hits or {}, more = msg.more == true }
 		local items = items_of(state, props) or {}
-		local kept = false
-		for _, item in items do
-			kept = kept or (state.at ~= nil and id_of(item) == state.at)
-		end
-		if not kept then
+		if not index_of(items, state.at) then
 			state.at = nil
 			move(state, props, 1)
 		end
@@ -436,7 +473,7 @@ local function step(state: State, msg: any, props: Props): { any }
 	local kind = if type(msg) == "table" then msg.msg else msg
 	if kind == "more" then
 		if pages and pages.next ~= nil and not waiting and pages.place == place_of(state, props) then
-			return { request(pages.place, pages.next, PAGE, true) }
+			return { request(pages.place, pages.next, true) }
 		end
 	elseif kind == "query" then
 		state.query = msg.value or ""
@@ -642,10 +679,10 @@ return component<<Props>> {
 		}
 
 		local function draw(item: Item): any
-			local row = item.row
-			if item.day then
+			local row: any = if type(item) == "string" then unpack_row(item) else item.row
+			if type(item) == "table" and item.day then
 				return ui.row { key = `day-{(string.gsub(item.day, "[^%w]", "-"))}`, class = "history-day", ui.text { item.day, size = "small", tone = "muted" } }
-			elseif item.copy then
+			elseif type(item) == "table" and item.copy then
 				return copy_row { copy = item.copy, selected = item.copy.id == (state.at or props.shown) }
 			elseif not row then
 				return nil
@@ -674,12 +711,7 @@ return component<<Props>> {
 		elseif items and #items == 0 then
 			body = ui.row { grow = true, justify = "center", style = { padding = { 40, 0 } }, ui.text { empty(state, place, found), tone = "muted" } }
 		elseif items then
-			local at: number? = nil
-			for index, item in items do
-				if state.at ~= nil and id_of(item) == state.at then
-					at = index
-				end
-			end
+			local at = index_of(items, state.at)
 			local shows = if found then "found" elseif place == "received" or not pages then "received" else tostring(pages.place)
 			body = ui.list {
 				-- Another place starts from its top.
@@ -688,7 +720,8 @@ return component<<Props>> {
 				grow = true,
 				count = #items,
 				row_height = function(index)
-					return if items[index].day then DAY else ROW
+					local item = items[index]
+					return if type(item) == "table" and item.day then DAY else ROW
 				end,
 				scroll_to = if at then { row = at, seq = state.reveal } else nil,
 				reach_end = if found then nil else "more",
@@ -737,7 +770,8 @@ return component<<Props>> {
 						},
 						ui.text { if state.query ~= "" then "esc" elseif props.mac then "⌘F" else "Ctrl F", size = "small", tone = "muted" },
 					},
-					icon_button { icon = "check-check", tooltip = "Mark all as read", disabled = (history.unread or 0) == 0 and ((props.examples and props.examples.unread) or 0) == 0, msg = "read-all" },
+					-- The examples have one of their own, for them alone.
+					(found or place ~= "examples") and icon_button { icon = "check-check", tooltip = "Mark all as read", disabled = (history.unread or 0) == 0 and ((props.examples and props.examples.unread) or 0) == 0, msg = "read-all" },
 				},
 				problem and ui.row { class = "history-problem", shrink = false, ui.text { problem, size = "small", tone = "warning", wrap = true } },
 				found and hits and ui.row {

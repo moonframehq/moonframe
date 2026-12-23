@@ -63,8 +63,14 @@ impl Chats {
         if !cwd.is_absolute() || !cwd.is_dir() {
             return Err(format!("{} is not a folder", cwd.display()));
         }
-        self.serial += 1;
-        let id = format!("{}-{}", now_ms(), self.serial);
+        let id = loop {
+            self.serial += 1;
+            let id = format!("{}-{}", now_ms(), self.serial);
+            // A launch counts anew, and may follow another at once.
+            if lock(&self.state).chat(&id).is_none() {
+                break id;
+            }
+        };
         Ok(Chat {
             session: ask.load.clone(),
             settings: ask.settings.clone(),

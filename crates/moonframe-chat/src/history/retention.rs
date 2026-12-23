@@ -1,6 +1,7 @@
 //! How long chats stay: for good, unless the user picked a number of days and
 //! confirmed how many chats that deletes. From then on the old ones go once
-//! at each launch and once a day.
+//! at each launch and once a day. A chat that loses what kept it, its folder or
+//! being a favorite, gets the whole time again.
 
 use {
     super::db::{Db, Fault, Result, sql, time},
@@ -91,6 +92,48 @@ impl Db {
         )?;
         old.retain(|(_, id)| !busy.contains(id));
         Ok(old)
+    }
+
+    /// Does `work`, which may take from the chat `id` what kept it: a folder,
+    /// or being a favorite. It counts as old from `now` then, not from when it
+    /// last went on: nobody confirmed that it goes.
+    pub(super) fn releasing<T>(
+        &self,
+        id: &str,
+        now: u64,
+        work: impl FnOnce(&Self) -> Result<T>,
+    ) -> Result<T> {
+        let before = self.stays(id)?;
+        let done = work(self)?;
+        if before && !self.stays(id)? {
+            self.run(
+                "UPDATE chats SET aged = max(?1, (SELECT max(aged) FROM chats)) WHERE id = ?2",
+                params![sql(now), id],
+            )?;
+        }
+        Ok(done)
+    }
+
+    /// The same for every chat of the folder `id`, which is about to go.
+    pub(super) fn release_folder(&self, id: i64, now: u64) -> Result<()> {
+        let keep = self.keep()?;
+        self.run(
+            "UPDATE chats SET aged = max(?1, (SELECT max(aged) FROM chats))
+             WHERE folder = ?2 AND ?3 AND NOT (?4 AND favorite = 1)",
+            params![sql(now), id, keep.filed, keep.favorites],
+        )?;
+        Ok(())
+    }
+
+    /// Whether the chat `id` stays however old.
+    fn stays(&self, id: &str) -> Result<bool> {
+        let keep = self.keep()?;
+        let stays = self.one(
+            "SELECT (?2 AND favorite = 1) OR (?3 AND folder IS NOT NULL) FROM chats WHERE id = ?1",
+            params![id, keep.favorites, keep.filed],
+            |row| row.get(0),
+        )?;
+        Ok(stays.unwrap_or(false))
     }
 
     /// Whether the clock can be believed at `now`, as old chats are looked

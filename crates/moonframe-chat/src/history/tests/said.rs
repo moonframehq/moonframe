@@ -26,14 +26,26 @@ fn words_are_kept_once_and_never_lost() {
         let (kept, new) = (told(kept), told(new));
         let Merge { keep, add } = merge(&kept, &new);
         let all = kept[..keep].iter().chain(&add);
-        all.map(|said| format!("{}{}", if said.user { ">" } else { "" }, said.text))
-            .collect()
+        all.map(|said| {
+            format!(
+                "{}{}",
+                if said.user {
+                    ">"
+                } else {
+                    ""
+                },
+                said.text
+            )
+        })
+        .collect()
     };
     for (kept, new, whole) in [
         (&[][..], &[">a", "1"][..], &[">a", "1"][..]),
         (&[">a", "1"], &[], &[">a", "1"]),
         (&[">a", "1"], &[">a", "1"], &[">a", "1"]),
-        (&[">a", "1"], &[">a", "1", ">b", "2"], &[">a", "1", ">b", "2"]),
+        (&[">a", "1"], &[">a", "1", ">b", "2"], &[
+            ">a", "1", ">b", "2",
+        ]),
         // The turn went on since.
         (&[">a", "1"], &[">a", "1", "2"], &[">a", "1", "2"]),
         (&[">a", "hal"], &[">a", "half"], &[">a", "half"]),
@@ -54,7 +66,9 @@ fn words_are_kept_once_and_never_lost() {
             ">a", "one", "two", ">b", "3",
         ]),
         // It tells less than was heard.
-        (&[">a", "1", ">b", "2"], &[">a", "1"], &[">a", "1", ">b", "2"]),
+        (&[">a", "1", ">b", "2"], &[">a", "1"], &[
+            ">a", "1", ">b", "2",
+        ]),
         // It began anew: with another prompt, and with the same.
         (&[">a", "1"], &[">b", "2"], &[">a", "1", ">b", "2"]),
         (&[">a", "1"], &[">a", "other"], &[">a", "1", ">a", "other"]),
@@ -71,7 +85,10 @@ fn words_are_compared_without_accents_or_case() {
         words::plain(text, &mut out);
         out
     };
-    assert_eq!(cut("Un CAFÉ, l'été—Zu\u{308}rich 42!"), "un cafe l ete zurich 42 ");
+    assert_eq!(
+        cut("Un CAFÉ, l'été—Zu\u{308}rich 42!"),
+        "un cafe l ete zurich 42 "
+    );
     assert_eq!(cut("東京へ go"), "東 京 へ go ");
     assert_eq!(cut("  …!? "), "");
     let mut places = Vec::new();
@@ -80,14 +97,18 @@ fn words_are_compared_without_accents_or_case() {
         true
     });
     assert_eq!(places[1], (2, 9, "ete".to_owned()));
-    assert_eq!(pages::terms("\"a\" OR b* NEAR(c)"), ["a", "or", "b", "near", "c"]);
+    assert_eq!(pages::terms("\"a\" OR b* NEAR(c)"), [
+        "a", "or", "b", "near", "c"
+    ]);
 }
 
 #[test]
 fn a_time_reads_as_a_list_says_it() {
     let zone = FixedOffset::east_opt(2 * 3600).unwrap();
     let at = |year, month, day, hour| {
-        let at = zone.with_ymd_and_hms(year, month, day, hour, 20, 0).unwrap();
+        let at = zone
+            .with_ymd_and_hms(year, month, day, hour, 20, 0)
+            .unwrap();
         u64::try_from(at.timestamp_millis()).unwrap()
     };
     let now = at(2026, 12, 1, 1);

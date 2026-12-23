@@ -34,17 +34,18 @@ return component {
 		["naming"] = "the folder being named, { id?, value }: a new one without its id",
 	},
 	styles = {
-		[".rail"] = { padding = { 6, 8, 12, 8 }, gap = 2 },
-		[".rail-place"] = { padding = { 0, 8 }, radius = 7, gap = 8 },
-		[".rail-place:hover"] = { background = "list-hover" },
-		[".rail-place:selected"] = { background = "secondary" },
-		[".rail-place:over"] = { background = "accent/20" },
-		[".rail-heading"] = { padding = { 0, 4, 0, 8 } },
-		[".rail-dot"] = { background = "accent", radius = 4 },
-		[".rail-name"] = { background = "card", border = "all", border_color = "accent", radius = 7, padding = { 4, 8 } },
-		[".rail-more"] = { opacity = 0 },
-		[".rail-place:hover .rail-more"] = { opacity = 1 },
-		[".rail-place:hover .rail-count"] = { opacity = 0 },
+		[".history-menu"] = { padding = 4, radius = 10 },
+		[".places"] = { padding = { 6, 8, 12, 8 }, gap = 2 },
+		[".place-row"] = { padding = { 0, 8 }, radius = 7, gap = 8 },
+		[".place-row:hover"] = { background = "list-hover" },
+		[".place-row:selected"] = { background = "secondary" },
+		[".place-row:over"] = { background = "accent/20" },
+		[".place-heading"] = { padding = { 0, 4, 0, 8 } },
+		[".place-dot"] = { background = "accent", radius = 4 },
+		[".place-name"] = { background = "card", border = "all", border_color = "accent", radius = 7, padding = { 4, 8 } },
+		[".place-more"] = { opacity = 0 },
+		[".place-row:hover .place-more"] = { opacity = 1 },
+		[".place-row:hover .place-count"] = { opacity = 0 },
 	},
 	example = { place = "recent", unread = 2, folders = { { id = "home", name = "Home", unread = 0 }, { id = "work", name = "Work", unread = 1 } }, examples = { hidden = false, unread = 6 } },
 
@@ -55,7 +56,7 @@ return component {
 			local more = folder and icon_button { icon = "ellipsis", size = "small", tooltip = "More", active = open, msg = if open then "close-menu" else { folder_menu = id } }
 			return ui.row {
 				key = `place-{(string.gsub(tostring(id), "[^%w_-]", "-"))}`,
-				class = "rail-place",
+				class = "place-row",
 				state = if over then "over" else nil,
 				height = 30,
 				shrink = false,
@@ -68,11 +69,11 @@ return component {
 				ui.text { name, truncate = true },
 				ui.spacer(),
 				if type(mark) == "number" and mark > 0
-					then ui.row { class = if folder then "rail-count" else nil, hug = true, ui.text { tostring(mark), size = "small", tone = if here then "accent" else "muted" } }
-					elseif mark == true then ui.row { class = "rail-dot", width = 8, height = 8, shrink = false }
+					then ui.row { class = if folder then "place-count" else nil, hug = true, ui.text { tostring(mark), size = "small", tone = if here then "accent" else "muted" } }
+					elseif mark == true then ui.row { class = "place-dot", width = 8, height = 8, shrink = false }
 					else nil,
 				folder and ui.row {
-					class = if open then nil else "rail-more",
+					class = if open then nil else "place-more",
 					float = { top = 2, right = 2 },
 					if open
 						then ui.popover {
@@ -82,6 +83,7 @@ return component {
 							align = "start",
 							gap = 4,
 							width = 170,
+							class = "history-menu",
 							content = menu { items = {
 								{ id = "rename-folder", label = "Rename…", icon = "pencil" },
 								"separator" :: any,
@@ -97,7 +99,7 @@ return component {
 		local function field(value: string): Element
 			return ui.input {
 				id = "folder-name",
-				class = "rail-name",
+				class = "place-name",
 				value = value,
 				placeholder = "Folder name",
 				focus = true,
@@ -116,7 +118,7 @@ return component {
 		end
 		local examples = props.examples
 		return ui.column {
-			class = "rail",
+			class = "places",
 			grow = true,
 			ui.column {
 				grow = true,
@@ -126,7 +128,7 @@ return component {
 				place("favorites", "star", "Favorites"),
 				props.received and place("received", "inbox", "Received"),
 				#folders > 0 and ui.row {
-					class = "rail-heading",
+					class = "place-heading",
 					height = 32,
 					shrink = false,
 					align = "center",

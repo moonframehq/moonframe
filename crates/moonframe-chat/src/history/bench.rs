@@ -3,10 +3,14 @@
 
 use {
     super::{
-        db::Db,
+        Told,
+        db::{Db, Record},
+        heard,
         pages::{Now, Place},
-        said::Said,
+        said::{self, Said},
+        save::{When, Words},
     },
+    crate::{Phase, State, room},
     std::{
         collections::HashSet,
         time::{Duration, Instant},
@@ -90,8 +94,14 @@ fn history_cost() {
     let db = Db::open(&dir.path().join("chats.sqlite")).unwrap();
     let started = Instant::now();
     let words = fill(&db);
-    println!("{CHATS} chats, {} messages in {:?}", CHATS * EACH, started.elapsed());
-    let size = std::fs::metadata(dir.path().join("chats.sqlite")).unwrap().len();
+    println!(
+        "{CHATS} chats, {} messages in {:?}",
+        CHATS * EACH,
+        started.elapsed()
+    );
+    let size = std::fs::metadata(dir.path().join("chats.sqlite"))
+        .unwrap()
+        .len();
     println!("{} MiB on disk", size >> 20);
 
     let working = HashSet::new();
@@ -139,7 +149,12 @@ fn history_cost() {
         }
         took.sort_unstable();
         let at = |part: usize| took[(took.len() - 1) * part / 100];
-        println!("{name}: p50 {:?}, p95 {:?}, max {:?}, up to {hits} hits", at(50), at(95), at(100));
+        println!(
+            "{name}: p50 {:?}, p95 {:?}, max {:?}, up to {hits} hits",
+            at(50),
+            at(95),
+            at(100)
+        );
         if at(95) > FRAME {
             late.push(name);
         }
@@ -157,7 +172,69 @@ fn history_cost() {
     });
     timed("a chat's index again", &|| {
         let said = db.messages(1).unwrap();
-        db.index(1, "A title", &said.iter().collect::<Vec<_>>()).unwrap();
+        db.index(1, "A title", &said.iter().collect::<Vec<_>>())
+            .unwrap();
     });
     assert!(late.is_empty(), "over a frame at p95: {late:?}");
+}
+
+/// What the end of a turn costs: on the thread that reads the chat program,
+/// with the chats locked, and then on the history's own.
+#[test]
+#[ignore = "a timing, run by hand: cargo test --release -p moonframe-chat turn_cost -- --ignored --nocapture"]
+fn turn_cost() {
+    let half = |mut took: Vec<Duration>| {
+        took.sort_unstable();
+        (took[took.len() / 2], took[took.len() * 95 / 100])
+    };
+    for turns in [5, 50, 500] {
+        let answer = "An answer of a few lines, with `code` in it. ".repeat(20);
+        let mut chat = room::tests::busy(0, turns, Phase::Live);
+        let transcript = chat.transcript.as_mut().unwrap();
+        for entry in &mut transcript.entries {
+            if let herdr_chat_protocol::EntryKind::Agent { text } = &mut entry.kind {
+                *text = format!("{} {answer}", entry.id.0);
+            }
+        }
+        let transcript = transcript.clone();
+        let words = Words {
+            record: Record::of(&chat),
+            said: said::of(&transcript),
+            title: None,
+            when: When::Finished,
+            seen: false,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(&dir.path().join("chats.sqlite")).unwrap();
+        // As after the turn before: all but the last is kept already.
+        let mut before = words.clone();
+        before.said.truncate(before.said.len() - 2);
+        let mut state = State::default();
+        let (jobs, taken) = std::sync::mpsc::channel();
+        state.history.jobs = Some(jobs);
+        state.chats.push(chat);
+        let (mut reads, mut streams, mut saves) = (Vec::new(), Vec::new(), Vec::new());
+        for _ in 0..60 {
+            let started = Instant::now();
+            heard(&mut state, "c0", Told::TurnEnded);
+            reads.push(started.elapsed());
+            drop(taken.try_iter().collect::<Vec<_>>());
+            let started = Instant::now();
+            (0..100).for_each(|_| heard(&mut state, "c0", Told::Other));
+            streams.push(started.elapsed() / 100);
+            db.run("DELETE FROM chats", []).unwrap();
+            db.save(&before, 1).unwrap();
+            let started = Instant::now();
+            db.save(&words, 2).unwrap();
+            saves.push(started.elapsed());
+        }
+        let bytes: usize = words.said.iter().map(|said| said.text.len()).sum();
+        println!("{turns} turns, {} KiB said (p50, p95):", bytes >> 10);
+        println!(
+            "  chat's thread, a turn's end {:?}, each other message {:?}",
+            half(reads),
+            half(streams)
+        );
+        println!("  chat-history thread, the save {:?}", half(saves));
+    }
 }

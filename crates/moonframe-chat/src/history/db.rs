@@ -203,6 +203,11 @@ impl Db {
     /// Keeps `record`, at `now` when it says nothing better; whether it
     /// changed anything.
     pub(super) fn record(&self, record: &Record, now: u64) -> Result<bool> {
+        // A loaded favorite is unmarked in memory first, and so here.
+        self.releasing(&record.id, now, |db| db.put(record, now))
+    }
+
+    fn put(&self, record: &Record, now: u64) -> Result<bool> {
         let created = match record.created {
             0 => now,
             created => created,

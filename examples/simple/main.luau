@@ -15,24 +15,20 @@
 -- only show a chat or an empty new one, and hear what is shown on
 -- `simple/chats`.
 
-local chat_export = use "chat-export"
 local chat_history = use "chat-history"
 local chat_settings = use "chat-settings"
-local chat_share = use "chat-share"
 local chat_stage = use "chat-stage"
 local example_chat = use "example-chat"
 local favorite_pills = use "favorite-pills"
-local history_button = use "history-button"
 local history_watch = use "history-watch"
 local icon_button = use "icon-button"
 local make_room = use "make-room"
-local mcp_servers = use "mcp-servers"
 local open_copy = use "open-copy"
 local received_chat = use "received-chat"
 local room_check = use "room-check"
 local side_panel = use "side-panel"
+local simple_bar = use "simple-bar"
 local simple_chat = use "simple-chat"
-local simple_ideas = use "simple-ideas"
 local status_line = use "status-line"
 
 -- `n` is its place in this window's list, `window` the number of the window
@@ -241,16 +237,6 @@ local function example_of(state: State, app: any): any
 		end
 	end
 	return nil
-end
-
-local function star(id: string, on: boolean): Element
-	return icon_button {
-		icon = "star",
-		size = "small",
-		tooltip = if on then "Remove from favorites" else "Add to favorites",
-		active = on,
-		msg = { favorite = id, on = not on },
-	}
 end
 
 -- What the chat's agent can do for the user besides its own window (the
@@ -897,43 +883,29 @@ return mod<<State>> {
 		local main = ui.column {
 			grow = true,
 			gap = "none",
-			ui.row {
-				class = "simple-bar",
-				state = if beside then "joined" else nil,
-				drag = true,
-				height = 40,
-				shrink = false,
-				align = "center",
-				not sidebar and lights,
-				not sidebar and toggle,
-				not chat and not copy and not example and not state.history and offered(state, app),
-				ui.spacer(),
-				title and ui.text { title, size = "small", tone = "muted", truncate = true },
-				ui.spacer(),
-				there and state.alone and icon_button { icon = "app-window", size = "small", tooltip = "Show the window again (⌘\\)", msg = "alone" },
-				live and not state.history and star(live.id, live.favorite == true),
-				simple_ideas { id = "ideas", app = app, found = "ideas", topics = state.chats },
-				-- Drawn in Earlier Chats too, to hear an agent open them from there.
-				chat and chat_share { id = `share-{chat.n}`, hidden = state.history, chat = chat.chat, title = title_of(live, chat), mod = if written then `window-{chat.window}` else nil, mac = app.window.platform == "macos" },
-				chat and chat_export { id = `export-{chat.n}`, hidden = state.history, chat = chat.chat, title = title_of(live, chat), mac = app.window.platform == "macos" },
-				mcp_servers { id = "tools", mcp = app.mcp },
-				history_button { open = state.history, unread = history and history.unread, examples = service and service.examples },
-				icon_button { icon = "square-pen", size = "small", tooltip = "New chat (⌘N)", msg = "new" },
-				has_panel and not panel and icon_button {
-					icon = "panel-right",
-					size = "small",
-					tooltip = "Show the panel",
-					-- Lit when an agent's tabs are behind it.
-					active = agent_tabs,
-					msg = { panel = true, width = with_panel },
+			simple_bar {
+				app = app,
+				left = ui.row {
+					align = "center",
+					not sidebar and lights,
+					not sidebar and toggle,
+					not chat and not copy and not example and not state.history and offered(state, app),
 				},
+				title = title,
+				joined = beside,
+				hidden = there and state.alone,
+				star = if live and not state.history then { id = live.id, on = live.favorite == true } else nil,
+				chat = if chat then { n = chat.n, id = chat.chat, title = title_of(live, chat), mod = if written then `window-{chat.window}` else nil } else nil,
+				listed = state.history,
+				topics = state.chats,
+				panel = if has_panel and not panel then { width = with_panel, lit = agent_tabs } else nil,
 			},
 			state.refused and ui.row { class = "simple-refused", shrink = false, justify = "center", ui.text { state.refused, size = "small", tone = "warning", wrap = true } },
 			body,
 			open_copy { id = "open" },
 			chat_settings { id = "settings", keep = history and history.keep, examples = service and service.examples },
 			-- A few ids, taken in turn: each is kept as saved state.
-			not chat and not state.history and history and history_watch { id = `favorites-{history.revision % 97}`, msg = { stale_favorites = true } },
+			not chat and not state.history and history and history.revision and history_watch { id = `favorites-{history.revision % 97}`, msg = { stale_favorites = true } },
 			state.begin and history_watch { id = "begin", msg = "begun" },
 			room_check { id = "room", tight = tight },
 			state.room and make_room { id = `asked-{state.room}`, width = ROOM.width + around, height = ROOM.height + (if has_status then STATUS else 0) },

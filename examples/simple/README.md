@@ -19,8 +19,21 @@ not installed, with the first agent that is.
   were writing, where and as large as it was. An agent that ended meanwhile, as
   when the computer restarted, starts again for the chat you see (`wakes` in
   `providers/chat`); it is sent nothing. A new window opens as the launcher.
-- The star over a chat makes it a favorite: a click away over each new chat,
-  first in Earlier Chats, and never dropped for being old.
+- Earlier Chats has every chat by date under Recent, whatever its folder, then
+  Favorites, your folders and the examples. Drag a chat onto a folder, or use
+  its `⋯` menu. A dot marks a chat whose agent finished while you were not
+  looking, and the button in the bar counts them.
+- Search there looks through every message of every chat, newest first
+  (SQLite full text, in `crates/moonframe-chat/src/history`).
+- Simple keeps its own copy of what was said, in `simple.sqlite` beside the
+  chats' records, so a chat can be read after its agent deleted the session.
+  Chats stay for good unless you pick 30, 90 or 365 days in Settings, which
+  says how many that deletes before it does. Favorites and chats in folders
+  stay either way, unless you turn that off there.
+- The star over a chat makes it a favorite: a click away over each new chat.
+- Six examples (`examples/`) show what a chat can build. Their windows work, and
+  no agent runs until you start a chat of your own from one. Settings hides
+  them. moonframe.dev/simple is built from the same files.
 - An empty chat has its agent started ahead, so the first prompt does not wait
   for it. One not used within ten minutes is ended, and typing starts another.
 - A new chat offers ideas to start from: simple starters at first, then a
@@ -154,5 +167,7 @@ can ask: only the shell starts, prompts or deletes chats.
 | --- | --- |
 | Cmd-N | New chat |
 | Cmd-Y | Earlier chats, each with the icon of its window |
+| Cmd-F | Search them, while they show |
+| Cmd-, | Settings |
 | Cmd-\ | Only the chat |
 | Shift-Cmd-N | New window |

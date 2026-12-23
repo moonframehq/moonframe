@@ -70,17 +70,22 @@ impl Db {
     pub(super) fn rename_folder(&self, id: i64, name: &str) -> Result<()> {
         let name = self.name(name, Some(id))?;
         found(
-            self.run("UPDATE folders SET name = ? WHERE id = ?", params![name, id])?,
+            self.run("UPDATE folders SET name = ? WHERE id = ?", params![
+                name, id
+            ])?,
             "no such folder",
         )
     }
 
     /// Deletes a folder. Its chats are in none then.
-    pub(super) fn delete_folder(&self, id: i64) -> Result<()> {
-        found(
-            self.run("DELETE FROM folders WHERE id = ?", [id])?,
-            "no such folder",
-        )
+    pub(super) fn delete_folder(&self, id: i64, now: u64) -> Result<()> {
+        self.whole(|db| {
+            db.release_folder(id, now)?;
+            found(
+                db.run("DELETE FROM folders WHERE id = ?", [id])?,
+                "no such folder",
+            )
+        })
     }
 
     /// `name` as a folder may have it: some words that no other has.
@@ -96,9 +101,10 @@ impl Db {
         if name.is_empty() {
             return Err("A folder needs a name.".into());
         }
-        let taken = self.folders()?.into_iter().any(|(id, other)| {
-            Some(id) != own && other.to_lowercase() == name.to_lowercase()
-        });
+        let taken = self
+            .folders()?
+            .into_iter()
+            .any(|(id, other)| Some(id) != own && other.to_lowercase() == name.to_lowercase());
         if taken {
             return Err(format!("There is already a folder named “{name}”.").into());
         }
@@ -106,16 +112,22 @@ impl Db {
     }
 
     /// Puts `owner`'s `chat` in `folder`, or in none.
-    pub(super) fn file(&self, owner: &str, chat: &str, folder: Option<i64>) -> Result<()> {
+    pub(super) fn file(
+        &self,
+        owner: &str,
+        chat: &str,
+        folder: Option<i64>,
+        now: u64,
+    ) -> Result<()> {
         if let Some(id) = folder {
             let there = self.one("SELECT 1 FROM folders WHERE id = ?", [id], |_| Ok(()))?;
             there.ok_or("no such folder")?;
         }
-        self.change("folder", owner, chat, &folder)
+        self.whole(|db| db.releasing(chat, now, |db| db.change("folder", owner, chat, &folder)))
     }
 
-    pub(super) fn favorite(&self, owner: &str, chat: &str, on: bool) -> Result<()> {
-        self.change("favorite", owner, chat, &on)
+    pub(super) fn favorite(&self, owner: &str, chat: &str, on: bool, now: u64) -> Result<()> {
+        self.whole(|db| db.releasing(chat, now, |db| db.change("favorite", owner, chat, &on)))
     }
 
     pub(super) fn read(&self, owner: &str, chat: &str, read: bool) -> Result<()> {

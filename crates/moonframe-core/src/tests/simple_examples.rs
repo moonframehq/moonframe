@@ -334,11 +334,15 @@ fn a_new_chat_offers_the_examples_until_one_is_opened() {
         chat.insert(key.to_owned(), value);
         Data::Map(chat)
     };
-    ws.set_host(
-        "chat",
-        with("chats", Data::List(vec![Data::map([("id", "a".into())])])),
-    );
+    let chat = |cwd: &str| {
+        let chat = Data::map([("id", "a".into()), ("cwd", cwd.into())]);
+        with("chats", Data::List(vec![chat]))
+    };
+    ws.set_host("chat", chat("/mods/window-1"));
     assert!(!offered(&ws));
+    // The hidden one that finds ideas at each launch is no chat of theirs.
+    ws.set_host("chat", chat("/ideas"));
+    assert!(offered(&ws));
     ws.set_host(
         "chat",
         with("history", Data::map([("total", Data::Integer(3))])),

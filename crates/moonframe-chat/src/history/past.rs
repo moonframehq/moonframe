@@ -4,9 +4,7 @@
 use {
     super::said,
     crate::{Chat, Phase, export::session},
-    herdr_chat_protocol::{
-        Agent, Entry, EntryId, EntryKind, SessionInfo, Status, Transcript,
-    },
+    herdr_chat_protocol::{Agent, Entry, EntryId, EntryKind, SessionInfo, Status, Transcript},
 };
 
 #[derive(Default)]
@@ -82,10 +80,10 @@ impl Chat {
             return;
         }
         let mut drawn = self.transcript.clone().unwrap_or_else(|| Transcript {
-            agent: self
-                .agent
-                .parse::<Agent>()
-                .map_or_else(|_| self.agent.clone(), |agent| agent.display_name().to_owned()),
+            agent: self.agent.parse::<Agent>().map_or_else(
+                |_| self.agent.clone(),
+                |agent| agent.display_name().to_owned(),
+            ),
             status: Status::Idle,
             ..Transcript::default()
         });

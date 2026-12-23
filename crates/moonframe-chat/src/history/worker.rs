@@ -3,9 +3,9 @@
 
 use {
     super::{
-        Ask, Job, Wake,
+        Ask, Job, Wake, claude,
         db::{Db, Fault, Result, time},
-        claude, pages::{self, Now, Place},
+        pages::{self, Now, Place},
         past::Stands,
         retention::Keep,
         said,
@@ -128,15 +128,22 @@ impl Worker {
             },
             Job::Working => self.changed = true,
             Job::Seen(chat) => {
-                let read = self.db.run(
-                    "UPDATE chats SET unread = 0 WHERE id = ? AND unread = 1",
-                    [chat],
-                );
+                let read = self
+                    .db
+                    .run("UPDATE chats SET unread = 0 WHERE id = ? AND unread = 1", [
+                        chat,
+                    ]);
                 self.changed |= matches!(read, Ok(1..));
                 self.log(read.map(|_| ()));
             },
             Job::Delete(chat) => {
-                let deleted = self.find(&chat).and_then(|n| self.delete(&[n]));
+                // One that was never kept is gone already.
+                let found = self
+                    .db
+                    .one("SELECT n FROM chats WHERE id = ?", [chat], |row| {
+                        row.get::<_, i64>(0)
+                    });
+                let deleted = found.and_then(|n| n.map_or(Ok(()), |n| self.delete(&[n])));
                 self.log(deleted);
             },
             Job::Fill(chat) => {
@@ -272,9 +279,10 @@ impl Worker {
         let on = |key: &str| message.get(key).and_then(Value::as_bool);
         let working = || -> HashSet<String> {
             let state = lock(&self.shared);
-            let working = state.chats.iter().filter(|chat| {
-                chat.phase == Phase::Live && chat.past.stands == Stands::Working
-            });
+            let working = state
+                .chats
+                .iter()
+                .filter(|chat| chat.phase == Phase::Live && chat.past.stands == Stands::Working);
             working.map(|chat| chat.id.clone()).collect()
         };
         let answer = match ask.action {
@@ -294,9 +302,9 @@ impl Worker {
                     time: now,
                     working: &working(),
                 };
-                let mut hits =
-                    self.db
-                        .search(named()?, place, pages::limit(message), &now)?;
+                let mut hits = self
+                    .db
+                    .search(named()?, place, pages::limit(message), &now)?;
                 hits["seq"] = message.get("seq").cloned().unwrap_or_default();
                 return Ok(Some(hits));
             },
@@ -306,7 +314,7 @@ impl Worker {
             },
             "favorite" => {
                 let on = on("on").ok_or("`on` is true or false")?;
-                self.db.favorite(&ask.owner, named()?, on)?;
+                self.db.favorite(&ask.owner, named()?, on, now)?;
                 self.changed = true;
                 json!({ "chat": value })
             },
@@ -335,7 +343,7 @@ impl Worker {
                     Some(Value::String(name)) => Some(pages::folder(name)?),
                     _ => return Err("`folder` is a folder's id, or false".into()),
                 };
-                self.db.file(&ask.owner, named()?, folder)?;
+                self.db.file(&ask.owner, named()?, folder, now)?;
                 self.changed = true;
                 json!({ "chat": value })
             },
@@ -352,7 +360,7 @@ impl Worker {
                 json!({ "folder": value })
             },
             "delete_folder" => {
-                self.db.delete_folder(pages::folder(named()?)?)?;
+                self.db.delete_folder(pages::folder(named()?)?, now)?;
                 self.changed = true;
                 json!({ "folder": value })
             },
@@ -384,8 +392,7 @@ impl Worker {
                 } else {
                     "the chat had ended"
                 };
-                let mut chat =
-                    Chat::starting(id.to_owned(), row.get(1)?, row.get(2)?, row.get(3)?);
+                let mut chat = Chat::starting(id.to_owned(), row.get(1)?, row.get(2)?, row.get(3)?);
                 chat.created = time(row.get(4)?);
                 chat.session = row.get(5)?;
                 chat.favorite = row.get(6)?;
@@ -442,7 +449,10 @@ impl crate::State {
     }
 
     fn busy(&self) -> HashSet<String> {
-        let loaded = self.chats.iter().filter(|chat| chat.agent != recording::AGENT);
+        let loaded = self
+            .chats
+            .iter()
+            .filter(|chat| chat.agent != recording::AGENT);
         loaded
             .map(|chat| chat.id.clone())
             .filter(|id| self.is_busy(id))

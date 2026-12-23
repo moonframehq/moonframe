@@ -56,7 +56,14 @@ fn service(revision: i64, total: i64, unread: i64, examples: i64) -> Data {
         ("icon", "map".into()),
         ("reply", "Three stops.".into()),
         ("unread", (examples > 0).into()),
-        ("picture", "trip".into()),
+        (
+            "picture",
+            map([
+                ("width", Data::Integer(206)),
+                ("height", Data::Integer(104)),
+                ("marks", "0,0,206,104,accent/20".into()),
+            ]),
+        ),
         (
             "next",
             map([
@@ -801,6 +808,53 @@ fn an_agent_files_a_chat_and_makes_a_folder_but_deleting_asks() {
 }
 
 #[test]
+fn the_favorites_over_a_new_chat_are_asked_for_at_each_revision() {
+    let (_user, mut ws) = simple();
+    let favorites = |ws: &mut Workspace| {
+        let out = sent(ws);
+        let asks = |msg: &&Data| msg.get("history") == Some(&"favorites".into());
+        out.iter().filter(asks).count()
+    };
+    ws.set_host("chat", service(1, 5, 0, 0));
+    assert_eq!(favorites(&mut ws), 1);
+    ws.set_host("chat", service(1, 5, 2, 0));
+    assert_eq!(favorites(&mut ws), 0, "the same revision");
+    ws.set_host("chat", service(2, 5, 2, 0));
+    assert_eq!(favorites(&mut ws), 1);
+    fine(&ws);
+}
+
+#[test]
+fn a_hit_by_its_title_alone_shows_how_the_chat_ended() {
+    let (_user, mut ws) = opened();
+    typed(&mut ws, "title");
+    let search = asked(&mut ws, "search");
+    answer(&mut ws, &search, &[
+        ("hits", Data::List(vec![row("x", 2, "Today")])),
+        ("seq", search.get("seq").unwrap().clone()),
+        ("more", true.into()),
+    ]);
+    assert_eq!(listed(&ws), ["Title of x"]);
+    assert!(says(&ws, LIST, "Reply of x"));
+    assert!(says(&ws, LIST, "1+ chats, newest first"));
+}
+
+#[test]
+fn a_history_that_cannot_be_opened_says_why() {
+    let (_user, mut ws) = simple();
+    let shared = map([
+        ("available", true.into()),
+        ("chats", Data::List(vec![])),
+        ("history", map([("error", "The disk is full.".into())])),
+    ]);
+    ws.set_host("chat", shared);
+    ws.send(SHELL, SHELL, "history".into());
+    ws.send(SHELL, SHELL, "settings".into());
+    fine(&ws);
+    assert!(says(&ws, LIST, "The disk is full."));
+}
+
+#[test]
 fn an_answer_after_the_list_closed_is_for_nobody() {
     let (_user, mut ws) = simple();
     ws.set_host("chat", service(1, 5, 0, 0));
@@ -852,6 +906,24 @@ fn long_history_cost() {
                 started.elapsed()
             })
             .collect();
+        // All of them read again: both lists are there until the last page.
+        ws.set_host("chat", service(2, 9, 0, 0));
+        let mut again = Vec::new();
+        for from in (0..total + 100).step_by(100) {
+            let out = sent(&mut ws);
+            let Some(next) = out.iter().find(|msg| msg.get("history").is_some()) else {
+                break;
+            };
+            let fields = [("rows", page(from, 100)), ("next", "n".into())];
+            let started = Instant::now();
+            answer(&mut ws, next, &fields);
+            again.push(started.elapsed());
+        }
+        println!(
+            "{total} chats read again: {} pages, the slowest {:?}",
+            again.len(),
+            again.iter().max()
+        );
         arrows.sort();
         streamed.sort();
         println!(

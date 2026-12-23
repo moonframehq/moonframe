@@ -2,9 +2,7 @@
 //! agent's session, and ended.
 
 use {
-    crate::{
-        Chats, Phase, attach, end_chat, lock, missing, program, recording,
-    },
+    crate::{Chats, Phase, attach, end_chat, lock, missing, program, recording},
     moonframe_providers::Handle,
     serde_json::{Value, json},
     std::{
@@ -16,7 +14,14 @@ use {
 
 impl Chats {
     /// Starts the chat's program on a thread, then attaches to it.
-    pub(crate) fn launch(&mut self, host: &Handle, id: &str, agent: &str, cwd: &Path, load: Option<String>) {
+    pub(crate) fn launch(
+        &mut self,
+        host: &Handle,
+        id: &str,
+        agent: &str,
+        cwd: &Path,
+        load: Option<String>,
+    ) {
         let Some(program) = self.program.clone() else {
             let mut state = lock(&self.state);
             if let Some(chat) = state.chat_mut(id) {
@@ -136,7 +141,12 @@ impl Chats {
         }
     }
 
-    pub(crate) fn resume(&mut self, host: &Handle, owner: &str, id: &str) -> Result<Option<Value>, String> {
+    pub(crate) fn resume(
+        &mut self,
+        host: &Handle,
+        owner: &str,
+        id: &str,
+    ) -> Result<Option<Value>, String> {
         let (agent, cwd, session) = {
             let mut state = lock(&self.state);
             let keeps = state.history.on();
@@ -167,7 +177,12 @@ impl Chats {
         Ok(Some(json!({ "chat": id })))
     }
 
-    pub(crate) fn close(&mut self, host: &Handle, owner: &str, id: &str) -> Result<Option<Value>, String> {
+    pub(crate) fn close(
+        &mut self,
+        host: &Handle,
+        owner: &str,
+        id: &str,
+    ) -> Result<Option<Value>, String> {
         let mut state = lock(&self.state);
         let at = state
             .chats

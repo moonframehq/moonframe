@@ -26,7 +26,7 @@ pub(crate) enum When {
 }
 
 /// A chat's words, on their way to be kept.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Words {
     pub(super) record: Record,
     pub(super) said: Vec<Said>,
@@ -63,11 +63,10 @@ impl Db {
                 .unwrap_or_else(|| title.clone());
             if grew || named != title {
                 db.index(n, &named, &all)?;
-                db.run("UPDATE chats SET title = ?, reply = ? WHERE n = ?", params![
-                    named,
-                    reply(&all),
-                    n
-                ])?;
+                db.run(
+                    "UPDATE chats SET title = ?, reply = ? WHERE n = ?",
+                    params![named, reply(&all), n],
+                )?;
             }
             // The first telling of a chat from before the history is not new.
             let told = words.when == When::Told;

@@ -11,7 +11,6 @@ use {
         wake,
     },
     herdr_chat_protocol::{Entry, EntryId, Status, TurnEnd, TurnSummary},
-    std::path::Path,
 };
 
 const SETTINGS: &str = r#"{ "history": true, "keep": 3, "starters": ["shell"], "store": "STORE", "program": "/nowhere/herdr-acp" }"#;
@@ -66,14 +65,18 @@ impl App {
 
     /// The answer to `sent`.
     fn ask(&mut self, mut sent: Value) -> Value {
+        use moonframe_providers::Native as _;
         let id = format!("ask-{}", self.seen.lock().unwrap().len());
         sent["id"] = json!(id);
         self.send(&sent);
-        self.until(&sent.to_string(), |app| {
+        let answer = self.until(&sent.to_string(), |app| {
             replies(&app.seen)
                 .into_iter()
                 .find(|answer| answer["reply"] == id)
-        })
+        });
+        // What it changed is shared by now.
+        self.chats.tick(&self.host);
+        answer
     }
 
     fn start(&mut self) -> String {
@@ -190,7 +193,10 @@ fn a_chat_that_leaves_memory_is_still_there_to_read_and_search() {
     assert!(loaded.len() < 8, "{} loaded", loaded.len());
     assert!(loaded.iter().all(|chat| chat["id"] != ids[0]));
     let rows = app.rows("recent");
-    let newest: Vec<&str> = rows.iter().map(|row| row["chat"].as_str().unwrap()).collect();
+    let newest: Vec<&str> = rows
+        .iter()
+        .map(|row| row["chat"].as_str().unwrap())
+        .collect();
     let mut expected: Vec<&str> = ids.iter().map(String::as_str).collect();
     expected.reverse();
     assert_eq!(newest, expected);
@@ -203,7 +209,13 @@ fn a_chat_that_leaves_memory_is_still_there_to_read_and_search() {
     let mut after = Value::Null;
     loop {
         let page = app.ask(json!({ "history": "recent", "limit": 3, "after": after }));
-        paged.extend(page["rows"].as_array().unwrap().iter().map(|row| row["chat"].clone()));
+        paged.extend(
+            page["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row["chat"].clone()),
+        );
         after = page["next"].clone();
         if after.is_null() {
             break;
@@ -225,9 +237,15 @@ fn a_chat_that_leaves_memory_is_still_there_to_read_and_search() {
     let opened = app.ask(json!({ "open_past": ids[0] }));
     assert_eq!(opened["chat"], ids[0]);
     let first = app.loaded()[0].clone();
-    assert_eq!((&first["id"], &first["status"]), (&json!(ids[0]), &json!("ended")));
+    assert_eq!(
+        (&first["id"], &first["status"]),
+        (&json!(ids[0]), &json!("ended"))
+    );
     let view = first["view"].to_string();
-    assert!(view.contains("Ask number0") && view.contains("Answer 0"), "{view}");
+    assert!(
+        view.contains("Ask number0") && view.contains("Answer 0"),
+        "{view}"
+    );
     // Its session was never known, so it can't go on; it stays readable.
     let resumed = app.ask(json!({ "resume": ids[0] }));
     assert_eq!(resumed["ok"], false);
@@ -244,7 +262,11 @@ fn it_is_all_there_at_the_next_launch() {
     let (mut app, ids) = filled(dir.path(), 6);
     // The app closes in the middle of this one's turn.
     let running = app.start();
-    app.hear(&running, vec![user("Half"), agent("way there")], Status::Working);
+    app.hear(
+        &running,
+        vec![user("Half"), agent("way there")],
+        Status::Working,
+    );
     drop(app);
     let mut app = App::open(dir.path(), SETTINGS);
     assert_eq!(app.history()["total"], 7);
@@ -288,7 +310,10 @@ fn chats_from_before_it_are_taken_in_and_are_not_new() {
         heard(&mut state, &ids[1], Told::All);
     }
     let row = app.row(&ids[1]);
-    assert_eq!((&row["title"], &row["unread"]), (&json!("Before"), &json!(false)));
+    assert_eq!(
+        (&row["title"], &row["unread"]),
+        (&json!("Before"), &json!(false))
+    );
     assert_eq!(row["updated"], before);
     app.turn(&ids[1], "More", "Now");
     assert_eq!(app.row(&ids[1])["unread"], true);
@@ -302,12 +327,18 @@ fn a_chat_is_unread_until_a_window_shows_it() {
     app.ask(json!({ "viewing": seen }));
     app.hear(&other, vec![user("Hi")], Status::Working);
     let row = app.row(&other);
-    assert_eq!((&row["working"], &row["unread"]), (&json!(true), &json!(false)));
+    assert_eq!(
+        (&row["working"], &row["unread"]),
+        (&json!(true), &json!(false))
+    );
     let revision = app.history()["revision"].as_u64().unwrap();
     app.hear(&other, vec![agent("Done")], Status::Idle);
     app.turn(&seen, "Hi", "Done");
     let row = app.row(&other);
-    assert_eq!((&row["working"], &row["unread"]), (&json!(false), &json!(true)));
+    assert_eq!(
+        (&row["working"], &row["unread"]),
+        (&json!(false), &json!(true))
+    );
     assert_eq!(app.row(&seen)["unread"], false);
     assert_eq!(app.history()["unread"], 1);
     assert!(app.history()["revision"].as_u64().unwrap() > revision);
@@ -318,11 +349,82 @@ fn a_chat_is_unread_until_a_window_shows_it() {
     assert_eq!(app.row(&other)["unread"], true);
     app.ask(json!({ "viewing": false }));
     app.turn(&seen, "Again", "Done");
+    app.rows("recent");
     assert_eq!(app.history()["unread"], 2);
     app.ask(json!({ "read": seen }));
     assert_eq!(app.history()["unread"], 1);
     assert_eq!(app.ask(json!({ "read": true }))["ok"], true);
     assert_eq!(app.history()["unread"], 0);
+}
+
+/// Such as the one that thinks of what to ask next, in `user:ideas`.
+#[test]
+fn a_chat_the_app_runs_for_itself_is_not_in_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let user = dir.path().canonicalize().unwrap();
+    let places = ["mods", "ideas"].map(|name| {
+        let folder = user.join(name);
+        std::fs::create_dir(&folder).unwrap();
+        folder
+    });
+    assert_eq!(place::user("user:mods", &places[0]), Some(user.clone()));
+    assert_eq!(place::user("/elsewhere", &places[0]), None);
+    let mut app = App::open(dir.path(), SETTINGS);
+    lock(&app.chats.state).history.places = Some((user, places[0].clone()));
+    let start = |app: &mut App, folder: &Path| {
+        let started = app.ask(json!({ "start": "claude", "cwd": folder }));
+        started["chat"].as_str().unwrap().to_owned()
+    };
+    let own = start(&mut app, &places[0]);
+    let errand = start(&mut app, &places[1]);
+    // Wherever else the user has one work.
+    let away = tempfile::tempdir().unwrap();
+    let away = start(&mut app, away.path());
+    for id in [&own, &errand, &away] {
+        app.turn(id, "Think", "Thought");
+    }
+    let rows = app.rows("recent");
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|row| row["chat"] != errand));
+    assert_eq!(
+        (&app.history()["total"], &app.history()["unread"]),
+        (&json!(2), &json!(2))
+    );
+    let found = app.ask(json!({ "search": "thought" }));
+    assert_eq!(found["hits"].as_array().unwrap().len(), 2);
+    assert_eq!(app.loaded().len(), 3, "it runs like any other");
+    assert_eq!(app.ask(json!({ "close": errand }))["ok"], true);
+    app.rows("recent");
+    assert!(lock(&app.chats.state).history.holds(), "nothing failed");
+}
+
+/// The app says that a window closed, which no mod in it can.
+#[test]
+fn a_closed_window_shows_no_chat() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::open(dir.path(), SETTINGS);
+    let (closed, open) = (app.start(), app.start());
+    let window = |id: u64| Origin::from(Some(id));
+    {
+        let mut state = lock(&app.chats.state);
+        let history = &mut state.history;
+        history.view((window(1), "shell".to_owned()), Some(&closed));
+        history.view((window(1), "shell/list#a".to_owned()), Some(&closed));
+        history.view((window(2), "shell".to_owned()), Some(&open));
+    }
+    app.turn(&closed, "Hi", "Hello");
+    app.turn(&open, "Hi", "Hello");
+    app.rows("recent");
+    assert_eq!(app.history()["unread"], 0);
+    let gone = json!({ "closed": true });
+    // A mod that says so closes nothing.
+    assert!(!app.chats.heard_hold((window(1), "shell".to_owned()), &gone));
+    assert!(lock(&app.chats.state).history.sees(&closed));
+    assert!(app.chats.heard_hold((window(1), String::new()), &gone));
+    app.turn(&closed, "More", "Done");
+    app.turn(&open, "More", "Done");
+    assert_eq!(app.row(&closed)["unread"], true);
+    assert_eq!(app.row(&open)["unread"], false);
 }
 
 #[test]
@@ -333,18 +435,32 @@ fn folders_hold_chats_and_let_them_go() {
     let trips = made["folder"].as_str().unwrap().to_owned();
     app.ask(json!({ "new_folder": "Éclairs" }));
     for bad in ["", " ", "trips"] {
-        assert_eq!(app.ask(json!({ "new_folder": bad }))["ok"], false, "{bad:?}");
+        assert_eq!(
+            app.ask(json!({ "new_folder": bad }))["ok"],
+            false,
+            "{bad:?}"
+        );
     }
     // One that is loaded, and one that is not.
     for id in [&ids[0], &ids[4]] {
         assert_eq!(app.ask(json!({ "move": id, "folder": trips }))["ok"], true);
     }
-    assert_eq!(app.ask(json!({ "move": ids[1], "folder": "folder-99" }))["ok"], false);
-    assert_eq!(app.ask(json!({ "move": "none", "folder": trips }))["ok"], false);
+    assert_eq!(
+        app.ask(json!({ "move": ids[1], "folder": "folder-99" }))["ok"],
+        false
+    );
+    assert_eq!(
+        app.ask(json!({ "move": "none", "folder": trips }))["ok"],
+        false
+    );
     let folders = app.history()["folders"].clone();
     assert_eq!(folders[0]["name"], "Éclairs");
     assert_eq!(
-        (&folders[1]["name"], &folders[1]["count"], &folders[1]["unread"]),
+        (
+            &folders[1]["name"],
+            &folders[1]["count"],
+            &folders[1]["unread"]
+        ),
         (&json!("Trips"), &json!(2), &json!(2))
     );
     assert_eq!(app.rows(&trips).len(), 2);
@@ -392,13 +508,22 @@ fn old_chats_go_only_once_the_user_confirmed() {
     // A hundred days pass.
     let long = 100 * 24 * 60 * 60 * 1000_i64;
     let db = rusqlite::Connection::open(dir.path().join("chats.sqlite")).unwrap();
-    db.execute("UPDATE chats SET updated = updated - ?1, aged = aged - ?1", [long])
-        .unwrap();
+    db.execute(
+        "UPDATE chats SET updated = updated - ?1, aged = aged - ?1",
+        [long],
+    )
+    .unwrap();
     drop(db);
     let mut app = App::open(dir.path(), SETTINGS);
     let pick = |days: u32, filed: bool| json!({ "days": days, "favorites": true, "filed": filed });
-    assert_eq!(app.ask(json!({ "keep_chats": pick(31, true) }))["ok"], false);
-    assert_eq!(app.ask(json!({ "keep_chats": { "days": 30 }, "confirm": true }))["ok"], false);
+    assert_eq!(
+        app.ask(json!({ "keep_chats": pick(31, true) }))["ok"],
+        false
+    );
+    assert_eq!(
+        app.ask(json!({ "keep_chats": { "days": 30 }, "confirm": true }))["ok"],
+        false
+    );
     let asked = app.ask(json!({ "keep_chats": pick(365, true) }));
     assert_eq!(asked["would_delete"], 0);
     let asked = app.ask(json!({ "keep_chats": pick(90, false) }));
@@ -411,19 +536,32 @@ fn old_chats_go_only_once_the_user_confirmed() {
     app.ask(json!({ "viewing": ids[4] }));
     let asked = app.ask(json!({ "keep_chats": pick(90, true) }));
     assert_eq!(asked["would_delete"], 2);
-    assert_eq!((&app.history()["total"], &app.history()["keep"]["days"]), (&json!(6), &json!(0)));
+    assert_eq!(
+        (&app.history()["total"], &app.history()["keep"]["days"]),
+        (&json!(6), &json!(0))
+    );
     let done = app.ask(json!({ "keep_chats": pick(90, true), "confirm": true }));
     assert_eq!(done["deleted"], 2);
     let left = app.rows("recent");
-    let left: Vec<&str> = left.iter().map(|row| row["chat"].as_str().unwrap()).collect();
-    assert_eq!(left, [&ids[5], &ids[4], &ids[1], &ids[0]].map(String::as_str));
+    let left: Vec<&str> = left
+        .iter()
+        .map(|row| row["chat"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        left,
+        [&ids[5], &ids[4], &ids[1], &ids[0]].map(String::as_str)
+    );
     assert_eq!(app.history()["keep"], pick(90, true));
 }
 
 #[test]
 fn chats_work_when_the_database_cannot_be_opened() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("chats.sqlite"), "no database, for sure ".repeat(100)).unwrap();
+    std::fs::write(
+        dir.path().join("chats.sqlite"),
+        "no database, for sure ".repeat(100),
+    )
+    .unwrap();
     let mut app = App::open(dir.path(), SETTINGS);
     let id = app.start();
     assert_eq!(app.loaded()[0]["id"], id);
@@ -471,7 +609,9 @@ fn a_replaced_search_is_not_answered_and_the_last_one_is() {
         app.send(&json!({ "search": text, "seq": seq, "id": "find" }));
     }
     app.until("the last search", |app| {
-        let last = replies(&app.seen).into_iter().rfind(|answer| answer["reply"] == "find")?;
+        let last = replies(&app.seen)
+            .into_iter()
+            .rfind(|answer| answer["reply"] == "find")?;
         (last["seq"] == 4 && last["hits"].as_array()?.len() == 2).then_some(())
     });
 }

@@ -20,6 +20,10 @@ fn db(dir: &Path) -> Db {
 }
 
 fn say(db: &Db, id: &str, at: u64, said: &[&str]) {
+    db.save(&said_by(id, at, said), at).unwrap();
+}
+
+fn said_by(id: &str, at: u64, said: &[&str]) -> Words {
     let said = said
         .iter()
         .enumerate()
@@ -28,7 +32,7 @@ fn say(db: &Db, id: &str, at: u64, said: &[&str]) {
             _ => Said::agent((*text).to_owned()),
         })
         .collect();
-    let words = Words {
+    Words {
         record: Record {
             id: id.to_owned(),
             owner: "shell".to_owned(),
@@ -44,8 +48,7 @@ fn say(db: &Db, id: &str, at: u64, said: &[&str]) {
         title: None,
         when: When::Finished,
         seen: true,
-    };
-    db.save(&words, at).unwrap();
+    }
 }
 
 fn find(db: &Db, text: &str) -> Vec<(String, String)> {
@@ -67,9 +70,16 @@ fn find(db: &Db, text: &str) -> Vec<(String, String)> {
 fn a_search_reads_words_and_nothing_else() {
     let dir = tempfile::tempdir().unwrap();
     let db = db(dir.path());
-    say(&db, "old", NOW - 5, &["Plan a trip", "To the café in Zürich,\n  then home."]);
-    say(&db, "new", NOW, &["What is OR in SQL?", "An operator: a OR b."]);
-    let ids = |text: &str| -> Vec<String> { find(&db, text).into_iter().map(|hit| hit.0).collect() };
+    say(&db, "old", NOW - 5, &[
+        "Plan a trip",
+        "To the café in Zürich,\n  then home.",
+    ]);
+    say(&db, "new", NOW, &[
+        "What is OR in SQL?",
+        "An operator: a OR b.",
+    ]);
+    let ids =
+        |text: &str| -> Vec<String> { find(&db, text).into_iter().map(|hit| hit.0).collect() };
     assert_eq!(find(&db, "cafe zur"), [(
         "old".to_owned(),
         "To the [café] in Zürich, then home.".to_owned()
@@ -82,14 +92,21 @@ fn a_search_reads_words_and_nothing_else() {
     // Each would be an operator, a column or an error to FTS.
     for text in ["OR", "a OR", "text:or", "\"or", "or*", "(or", "NOT or"] {
         let hits = ids(text);
-        assert!(hits.iter().all(|id| id == "new" || text == "a OR"), "{text}: {hits:?}");
+        assert!(
+            hits.iter().all(|id| id == "new" || text == "a OR"),
+            "{text}: {hits:?}"
+        );
     }
     assert_eq!(ids("OR"), ["new"]);
     for text in ["", " ", "\"", "* - ^", "'; DROP TABLE chats; --"] {
         assert_eq!(ids(text), Vec::<String>::new(), "{text}");
     }
     // Said again longer, only the new words are found.
-    say(&db, "old", NOW, &["Plan a trip", "To the café in Zürich,\n  then home.", "Not Bern"]);
+    say(&db, "old", NOW, &[
+        "Plan a trip",
+        "To the café in Zürich,\n  then home.",
+        "Not Bern",
+    ]);
     assert_eq!(ids("bern"), ["old"]);
     db.delete(1).unwrap();
     db.purge().unwrap();
@@ -110,26 +127,27 @@ fn favorites_and_filed_chats_stay_unless_told_otherwise() {
         say(&db, id, NOW - 31 * DAY, &["Hi"]);
     }
     say(&db, "recent", NOW - 29 * DAY, &["Hi"]);
-    db.favorite("shell", "favorite", true).unwrap();
+    db.favorite("shell", "favorite", true, NOW).unwrap();
     let folder = db.new_folder("Kept").unwrap();
-    db.file("shell", "filed", Some(folder)).unwrap();
+    db.file("shell", "filed", Some(folder), NOW).unwrap();
     let keep = |days, favorites, filed| Keep {
         days,
         favorites,
         filed,
     };
-    assert_eq!(db.keep().unwrap(), keep(0, true, true), "for good by default");
+    assert_eq!(
+        db.keep().unwrap(),
+        keep(0, true, true),
+        "for good by default"
+    );
     assert_eq!(old(&db, keep(0, false, false), NOW), Vec::<String>::new());
     assert_eq!(old(&db, keep(30, true, true), NOW), ["plain"]);
     assert_eq!(old(&db, keep(30, false, true), NOW), ["plain", "favorite"]);
     assert_eq!(old(&db, keep(30, true, false), NOW), ["plain", "filed"]);
     assert_eq!(old(&db, keep(90, false, false), NOW), Vec::<String>::new());
-    // A folder that goes leaves its chats like any other.
-    db.delete_folder(folder).unwrap();
-    assert_eq!(old(&db, keep(30, true, true), NOW), ["plain", "filed"]);
     // A chat that went on is not old.
     say(&db, "plain", NOW, &["Hi", "Hello"]);
-    assert_eq!(old(&db, keep(30, true, true), NOW), ["filed"]);
+    assert_eq!(old(&db, keep(30, true, true), NOW), Vec::<String>::new());
 }
 
 #[test]
@@ -159,7 +177,10 @@ fn a_clock_that_jumped_deletes_nothing_by_itself() {
 fn a_database_from_a_later_version_is_left_alone() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("chats.sqlite");
-    db(dir.path()).sqlite.pragma_update(None, "user_version", 99).unwrap();
+    db(dir.path())
+        .sqlite
+        .pragma_update(None, "user_version", 99)
+        .unwrap();
     assert!(Db::open(&path).is_err());
 }
 
@@ -182,7 +203,8 @@ fn claudes_record_gives_what_was_said_alone() {
     let path = dir.path().join("session.jsonl");
     let framed = moonframe_chat_view::frame("Build a window", "Plan a trip");
     let note = "<system-reminder>secret</system-reminder>";
-    let line = |kind: &str, content: Value| json!({ "type": kind, "message": { "content": content } });
+    let line =
+        |kind: &str, content: Value| json!({ "type": kind, "message": { "content": content } });
     let mut meta = line("user", json!("a skill"));
     meta["isMeta"] = json!(true);
     let mut helper = line("assistant", json!("a helper"));
@@ -191,12 +213,18 @@ fn claudes_record_gives_what_was_said_alone() {
         line("user", json!(format!("{note}{framed}"))),
         meta,
         helper,
-        line("assistant", json!([
-            { "type": "thinking", "thinking": "hm" },
-            { "type": "text", "text": "Where to?" },
-            { "type": "tool_use", "name": "Bash", "input": {} },
-        ])),
-        line("user", json!([{ "type": "tool_result", "content": "output" }])),
+        line(
+            "assistant",
+            json!([
+                { "type": "thinking", "thinking": "hm" },
+                { "type": "text", "text": "Where to?" },
+                { "type": "tool_use", "name": "Bash", "input": {} },
+            ]),
+        ),
+        line(
+            "user",
+            json!([{ "type": "tool_result", "content": "output" }]),
+        ),
         json!({ "type": "summary", "summary": "x" }),
     ];
     let lines: Vec<String> = lines.iter().map(Value::to_string).collect();
@@ -207,7 +235,10 @@ fn claudes_record_gives_what_was_said_alone() {
         Said::agent("Where to?".to_owned())
     ]);
     assert!(last > 0);
-    assert!(claude::read(&path, || true).is_none(), "stops as the app closes");
+    assert!(
+        claude::read(&path, || true).is_none(),
+        "stops as the app closes"
+    );
 
     // Taken in, the chat is as old as its last word, and not unread.
     let db = db(dir.path());
@@ -232,6 +263,90 @@ fn claudes_record_gives_what_was_said_alone() {
     };
     let page = db.page(Place::All, None, 10, &now).unwrap();
     let row = &page["rows"][0];
-    assert_eq!((&row["title"], &row["unread"]), (&json!("Plan a trip"), &json!(false)));
+    assert_eq!(
+        (&row["title"], &row["unread"]),
+        (&json!("Plan a trip"), &json!(false))
+    );
     assert_eq!(row["updated"], NOW);
+}
+
+/// Each way a chat loses what kept it, with a limit it is years past.
+#[test]
+fn a_chat_no_longer_kept_gets_the_whole_time_again() {
+    type Way = fn(&Db, i64);
+    let unmark: Way = |db, _| db.favorite("shell", "a", false, NOW).unwrap();
+    let unmark_loaded: Way = |db, _| {
+        let mut words = said_by("a", NOW, &[]);
+        words.record.favorite = false;
+        assert!(db.record(&words.record, NOW).unwrap());
+    };
+    let take_out: Way = |db, _| db.file("shell", "a", None, NOW).unwrap();
+    let no_folder: Way = |db, folder| db.delete_folder(folder, NOW).unwrap();
+    let keep = |favorites, filed| Keep {
+        days: 30,
+        favorites,
+        filed,
+    };
+    let both = keep(true, true);
+    // The way, whether it is a favorite and in a folder, what is kept, and
+    // whether it had been kept until now and no longer is.
+    for (name, way, favorite, filed, keep, released) in [
+        ("unmark", unmark, true, false, both, true),
+        ("unmark loaded", unmark_loaded, true, false, both, true),
+        ("take out", take_out, false, true, both, true),
+        ("no folder", no_folder, false, true, both, true),
+        // Not kept for that: it goes as old as it is.
+        (
+            "unmark, not kept",
+            unmark,
+            true,
+            false,
+            keep(false, true),
+            false,
+        ),
+        (
+            "take out, not kept",
+            take_out,
+            false,
+            true,
+            keep(true, false),
+            false,
+        ),
+        (
+            "no folder, not kept",
+            no_folder,
+            false,
+            true,
+            keep(true, false),
+            false,
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let db = db(dir.path());
+        say(&db, "a", NOW - 900 * DAY, &["Hi"]);
+        let folder = db.new_folder("Kept").unwrap();
+        db.favorite("shell", "a", favorite, NOW).unwrap();
+        if filed {
+            db.file("shell", "a", Some(folder), NOW).unwrap();
+        }
+        db.set_keep(keep, NOW).unwrap();
+        way(&db, folder);
+        let gone_after = |days| !old(&db, keep, NOW + days * DAY).is_empty();
+        assert_eq!(gone_after(0), !released, "{name}");
+        assert_eq!(gone_after(29), !released, "{name}");
+        assert!(gone_after(31), "{name}: it does go in the end");
+        let updated = db.one("SELECT updated FROM chats", [], |row| row.get::<_, i64>(0));
+        assert_eq!(updated.unwrap(), Some((NOW - 900 * DAY) as i64), "{name}");
+    }
+    // Still kept for the other reason, its age stays what it was.
+    let dir = tempfile::tempdir().unwrap();
+    let db = db(dir.path());
+    say(&db, "a", NOW - 900 * DAY, &["Hi"]);
+    let folder = db.new_folder("Kept").unwrap();
+    db.favorite("shell", "a", true, NOW).unwrap();
+    db.file("shell", "a", Some(folder), NOW).unwrap();
+    db.set_keep(both, NOW).unwrap();
+    db.delete_folder(folder, NOW).unwrap();
+    assert_eq!(old(&db, both, NOW + 900 * DAY), Vec::<String>::new());
+    assert_eq!(old(&db, keep(false, true), NOW), ["a"]);
 }
