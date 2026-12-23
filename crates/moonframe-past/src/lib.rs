@@ -29,7 +29,7 @@ mod text;
 use {
     list::{Ask, List},
     moonframe_core::Data,
-    moonframe_providers::{Handle, Native, Origin, to_json},
+    moonframe_providers::{Handle, Mods, Native, Origin, to_json},
     serde_json::{Value, json},
     std::{
         path::PathBuf,
@@ -58,7 +58,7 @@ struct Question {
 
 #[derive(Default)]
 struct Past {
-    readers: Vec<String>,
+    readers: Mods,
     inbox: Option<Sender<Question>>,
     /// Set as the provider goes, so a long look stops.
     stopped: Arc<AtomicBool>,
@@ -79,7 +79,7 @@ impl Past {
 
 impl Native for Past {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
-        self.readers = readers(host.settings());
+        self.readers = Mods::from_settings(host.settings(), "readers");
         let home = self
             .home()
             .ok_or_else(|| "there is no home folder".to_owned())?;
@@ -105,7 +105,7 @@ impl Native for Past {
             return;
         }
         let message = to_json(&message);
-        if !may_read(&self.readers, from) {
+        if !self.readers.allows(from) {
             let why = "providers/past's `readers` does not list this mod";
             host.send(from, answer(&message, Err(why.to_owned())));
             return;
@@ -146,24 +146,6 @@ fn serve(host: &Handle, questions: &Receiver<Question>, mut list: List) {
             host.send_to_origin(question.origin, &question.from, reply);
         }
     }
-}
-
-/// The names under `readers` in the settings.
-fn readers(settings: &Data) -> Vec<String> {
-    match settings.get("readers") {
-        Some(Data::List(names)) => names
-            .iter()
-            .filter_map(|name| name.as_str().map(str::to_owned))
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
-/// Whether the mod `from` is one of `readers`, itself or a component it
-/// draws (`shell/past-chats#list`). An external entry (`acme:shell`) is not.
-fn may_read(readers: &[String], from: &str) -> bool {
-    let owner = from.split(['/', '#']).next().unwrap_or(from);
-    readers.iter().any(|reader| reader == owner)
 }
 
 fn answer(message: &Value, found: Result<Value, String>) -> Data {

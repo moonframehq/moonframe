@@ -295,6 +295,9 @@ fn only_the_readers_are_answered_and_the_agents_are_told_to_all() {
     for (id, from) in [
         ("w", "window-1"),
         ("e", "acme:shell"),
+        // Any mod may mount an instance of the shell, under a key it picks.
+        ("i", "shell#x"),
+        ("c", "shell#x/past-chats#list"),
         ("s", "scratch:shell/past-chats"),
     ] {
         past.receive(&host, from, ask(id));
@@ -302,8 +305,10 @@ fn only_the_readers_are_answered_and_the_agents_are_told_to_all() {
         assert_eq!(refused["ok"], false, "{from}");
         assert!(refused.get("rows").is_none(), "{from}");
     }
-    past.receive(&host, "shell", ask("shell"));
-    assert_eq!(sent("shell")["rows"].as_array().unwrap().len(), 6);
+    for (id, from) in [("mod", "shell"), ("drawn", "shell/past-chats#list")] {
+        past.receive(&host, from, ask(id));
+        assert_eq!(sent(id)["rows"].as_array().unwrap().len(), 6, "{from}");
+    }
     let published = seen.lock().unwrap().iter().find_map(|event| match event {
         Event::Published { data, .. } => Some(to_json(data)),
         _ => None,
