@@ -274,7 +274,7 @@ webpki-roots  = "1"
 # File identity for Windows document revisions and directory scans.
 winapi-util = "0.1.11"
 # Buffered Windows directory enumeration with file IDs (moonframe-fs).
-windows-sys = { default-features = false, features = ["Win32_Foundation", "Win32_Storage_FileSystem"], version = "0.61.2" }
+windows-sys = { default-features = false, features = ["Win32_Foundation", "Win32_Storage_FileSystem"], version = "0.101.0" }
 # The native web views behind `ui.browser` (WebKit, WebView2): a fork of
 # wry that renders under GPUI.
 wry        = { default-features = false, package = "lb-wry", version = "=0.53.3" }
