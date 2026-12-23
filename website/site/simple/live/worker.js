@@ -44,20 +44,35 @@ function decode(bytes) {
   })();
 }
 
-export function start(vm, source) {
-  const handle = vm._component_create(MEMORY, INTERRUPTS, MILLISECONDS);
-  const out = () => { const at = vm._component_out_ptr(handle); return vm.HEAPU8.slice(at, at + vm._component_out_len(handle)); };
-  const call = (name, bytes) => {
-    const at = vm._luau_alloc(bytes.length);
-    vm.HEAPU8.set(bytes, at);
-    const ran = vm[name](handle, at, bytes.length);
-    vm._luau_free(at);
-    if (!ran) throw new Error(words.decode(out()));
+/** A message is `{open: source, state}`, a window's file and what it kept, or
+    `{send}`, one from its controls. A file that fails leaves the last window. */
+export function start(vm, bundle) {
+  let handle;
+  const out = at => { const from = vm._component_out_ptr(at); return vm.HEAPU8.slice(from, from + vm._component_out_len(at)); };
+  const call = (at, name, bytes) => {
+    const from = vm._luau_alloc(bytes.length);
+    vm.HEAPU8.set(bytes, from);
+    const ran = vm[name](at, from, bytes.length);
+    vm._luau_free(from);
+    if (!ran) throw new Error(words.decode(out(at)));
   };
-  call("_component_load", text.encode(source));
+  const update = (at, message) => {
+    call(at, "_component_update", encode(message));
+    return JSON.parse(decode(out(at))[0].data.join(""));
+  };
   return message => {
-    call("_component_update", encode(message));
-    return JSON.parse(decode(out())[0].data.join(""));
+    if (message.open === undefined) return update(handle, message);
+    const next = vm._component_create(MEMORY, INTERRUPTS, MILLISECONDS);
+    try {
+      call(next, "_component_load", text.encode(bundle.replace("--[[window]]", () => message.open)));
+      const drawn = update(next, { open: true, state: message.state });
+      if (handle) vm._component_destroy(handle);
+      handle = next;
+      return drawn;
+    } catch (error) {
+      vm._component_destroy(next);
+      throw error;
+    }
   };
 }
 
@@ -65,7 +80,7 @@ if (globalThis.WorkerGlobalScope) {
   const ready = Promise.all([createLuau(), fetch(new URL("windows.txt", import.meta.url)).then(reply => {
     if (!reply.ok) throw new Error("windows.txt: " + reply.status);
     return reply.text();
-  })]).then(([vm, source]) => start(vm, source));
+  })]).then(([vm, bundle]) => start(vm, bundle));
   ready.then(() => postMessage({ ready: true }), error => postMessage({ error: error.message }));
   onmessage = async ({ data }) => {
     try { postMessage({ id: data.id, drawn: (await ready)(data.message) }); }

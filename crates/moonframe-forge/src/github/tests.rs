@@ -23,6 +23,22 @@ fn graphql_rate_limits_are_not_generic_errors_even_with_partial_data() {
 }
 
 #[test]
+fn a_reviewer_hidden_from_the_token_fails_nothing_else() {
+    let data = json!({ "viewer": { "login": "user" } });
+    let hidden = json!({ "type": "FORBIDDEN", "message": "Resource not accessible",
+        "path": ["repository", "pullRequests", "nodes", 0, "reviewRequests", "nodes", 0, "requestedReviewer"] });
+    assert_eq!(
+        response(json!({ "data": data, "errors": [hidden] })).unwrap(),
+        data
+    );
+    let other = json!({ "message": "Not found", "path": ["repository"] });
+    assert_eq!(
+        response(json!({ "data": data, "errors": [hidden, other] })),
+        Err(Failure::Status(200, "Not found".into()))
+    );
+}
+
+#[test]
 fn branch_lookup_skips_other_forks_and_continues_past_the_first_page() {
     let first = json!({
         "nodes": [{ "number": 9, "headRepository": { "nameWithOwner": "other/repo" } }],

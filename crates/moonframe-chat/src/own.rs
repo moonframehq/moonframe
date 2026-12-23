@@ -157,7 +157,11 @@ fn file(place: &str) -> &str {
 /// whole path: an agent may read `~/a.luau` as another than this would.
 fn holds(folder: &Path, path: &Path) -> bool {
     if !path.is_absolute()
-        || path.components().any(|part| part == Component::ParentDir)
+        || path.components().any(|part| match part {
+            Component::ParentDir => true,
+            Component::Normal(name) => odd(name),
+            _ => false,
+        })
         || path.is_symlink()
     {
         return false;
@@ -170,6 +174,13 @@ fn holds(folder: &Path, path: &Path) -> bool {
         return false;
     };
     real.starts_with(folder) && real.extension().is_some_and(|kind| kind == "luau")
+}
+
+/// Whether `name`, one part of a path, may lead elsewhere than it says: on
+/// Windows a `:` names a stream inside another file, and a `/` in a path that
+/// starts with `\\?\` is no separator here but may be one to the agent.
+fn odd(name: &std::ffi::OsStr) -> bool {
+    cfg!(windows) && name.to_string_lossy().contains([':', '/'])
 }
 
 /// Whether `tool` is one the app gives its agents to manage it (`moonframe

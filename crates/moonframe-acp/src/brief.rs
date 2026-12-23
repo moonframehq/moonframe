@@ -23,6 +23,7 @@ const MAX_IN_FOLDER: usize = 30;
 
 /// The brief for an agent working in `editable`'s app.
 pub(crate) fn brief(editable: &Editable) -> String {
+    let editable = &editable.readable();
     let mut text = String::new();
     let _ = writeln!(text, "## This app: {}\n", editable.title);
     text.push_str(

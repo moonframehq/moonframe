@@ -134,6 +134,7 @@ herdr-i18n          = { git = "https://github.com/penso/herdr-gpui", package = "
 herdr-mcp           = { default-features = false, features = ["gateway"], git = "https://github.com/penso/herdr-gpui", package = "sheprd-mcp", rev = "17e5b902c879c74c09d571cd6be62edd51525bc5" }
 herdr-usage         = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-usage", rev = "17e5b902c879c74c09d571cd6be62edd51525bc5" }
 herdr-vcs           = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-vcs", rev = "17e5b902c879c74c09d571cd6be62edd51525bc5" }
+sheprd-client       = { git = "https://github.com/penso/herdr-gpui", rev = "17e5b902c879c74c09d571cd6be62edd51525bc5" }
 # An app's translations (`locales/<language>/*.ftl`) and how `ui.t`,
 # `ui.number` and `ui.date` write numbers and dates in its language
 # (moonframe-core). fluent-langneg 0.13 is the one fluent-bundle matches with.

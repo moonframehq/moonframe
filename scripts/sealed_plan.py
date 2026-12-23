@@ -10,6 +10,8 @@ from sealed_luau import references
 
 NATIVES = {"accounts": "accounts", "acp": "acp", "audio": "audio", "chat": "chat", "diagrams": "diagram", "docs": "docs", "edit": "tracks", "git": "git",
            "github": "forge", "gitlab": "forge", "history": "transcripts", "library": "documents", "location": "location", "media": "media", "pi": "pi", "planner": "planner", "procs": "procs", "projects": "projects", "repo": "pi", "shell": "shell", "speech": "speech", "terminals": "terminals", "torrent": "torrent", "usage": "usage", "words": "words"}
+# Native providers every build has, behind no feature.
+ALWAYS = {"clock"}
 FEATURES = set(NATIVES.values()) | {
     # keep-sorted start
     "alacritty",
@@ -230,9 +232,10 @@ class Plan:
             if kind == "native":
                 if name == "demos":
                     raise ValueError("the demos provider needs the development tools omitted by sealed builds")
-                if name not in NATIVES:
+                if name not in NATIVES and name not in ALWAYS:
                     raise ValueError(f"native provider {name} is not part of the starter; bundle it from a custom Rust host")
-                self.chosen["features"].add(NATIVES[name])
+                if name in NATIVES:
+                    self.chosen["features"].add(NATIVES[name])
             elif kind == "wasm":
                 self.chosen["features"].add("wasm")
                 # Moonframe's own capabilities are features of their name.
