@@ -17,8 +17,8 @@ use {
     },
     moonframe_core::Data,
     std::{
-        collections::BTreeMap, net::Shutdown, os::unix::net::UnixStream, path::Path, sync::mpsc,
-        thread, time::Duration,
+        collections::BTreeMap, net::Shutdown, os::unix::net::UnixStream, sync::mpsc, thread,
+        time::Duration,
     },
 };
 
