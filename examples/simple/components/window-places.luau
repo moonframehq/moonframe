@@ -225,7 +225,7 @@ end
 return component {
 	title = "Window Places",
 	category = "Simple",
-	icon = "app-window",
+	icon = "picture-in-picture-2",
 	description = "Which of a chat's views show beside it and which in windows of their own, with the button to move them.",
 	when = "Simple's shell only.",
 	props = {
@@ -345,7 +345,7 @@ return component {
 				hidden = hidden or there.at == "hidden"
 				local options = {
 					{ id = "beside", icon = if string.sub(view.key, 1, 4) == "tab-" then "panel-right" else "columns-2", tooltip = "Beside the chat", msg = { place = view.key, at = "beside" } },
-					{ id = "window", icon = "app-window", tooltip = "In a window of its own", msg = { place = view.key, at = "window" } },
+					{ id = "window", icon = "picture-in-picture-2", tooltip = "In a window of its own", msg = { place = view.key, at = "window" } },
 				}
 				if string.sub(view.key, 1, 5) == "pane-" then
 					table.insert(options, { id = "hidden", icon = "eye-off", tooltip = "Hidden", msg = { place = view.key, at = "hidden" } } :: any)
@@ -374,7 +374,7 @@ return component {
 				keys = { escape = "dismiss" },
 				content = ui.column { class = "window-places", table.unpack(rows) },
 				icon_button {
-					icon = "app-window",
+					icon = "picture-in-picture-2",
 					size = "small",
 					tooltip = if state.open then nil elseif hidden then "Show what is hidden, or move it to a window" else "Move to a window of its own",
 					-- Lit while something is out of sight.

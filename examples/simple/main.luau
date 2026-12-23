@@ -886,7 +886,7 @@ return mod<<State>> {
 				ui.spacer(),
 				title and ui.text { title, size = "small", tone = "muted", truncate = true },
 				ui.spacer(),
-				there and state.alone and icon_button { icon = "app-window", size = "small", tooltip = "Show the window again (⌘\\)", msg = "alone" },
+				there and state.alone and icon_button { icon = "eye", size = "small", tooltip = "Show the window again (⌘\\)", msg = "alone" },
 				window_places {
 					id = "places",
 					chat = chat and chat.chat,

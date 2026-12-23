@@ -10,7 +10,7 @@ local icon_button = use "icon-button"
 return component {
 	title = "Window Frame",
 	category = "Simple",
-	icon = "app-window",
+	icon = "picture-in-picture-2",
 	description = "One chat's window beside the chat; the app's window grows as it first shows.",
 	when = "Simple's shell only.",
 	props = {
@@ -61,7 +61,7 @@ return component {
 					align = "center",
 					ui.text { pane.title, size = "small", tone = "muted", truncate = true },
 					ui.spacer(),
-					icon_button { icon = "app-window", size = "small", tooltip = "Open in a window of its own", to = "parent", msg = { place = pane.key, at = "window" } },
+					icon_button { icon = "picture-in-picture-2", size = "small", tooltip = "Open in a window of its own", to = "parent", msg = { place = pane.key, at = "window" } },
 					icon_button { icon = "x", size = "small", tooltip = "Hide", to = "parent", msg = { place = pane.key, at = "hidden" } },
 				},
 				ui.mount { props.mod, id = pane.key, props = { pane = id } },
