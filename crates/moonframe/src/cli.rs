@@ -82,6 +82,7 @@ fn check(roots: Roots, capabilities: Capabilities, host: crate::app_icons::Host)
         crate::app_icons::noting(|| crate::capabilities::open(roots.clone(), false, None));
     let mut problems = problems_with(&workspace, &roots, &capabilities);
     problems.extend(crate::app_icons::missing(&roots, host.as_ref()));
+    problems.extend(crate::kept::forgetful(&workspace, &roots));
     // What the open window hit drawing with its real state and data, which
     // this headless load cannot see.
     let seen = crate::live::seen(&roots);
