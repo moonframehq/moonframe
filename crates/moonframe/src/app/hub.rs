@@ -307,6 +307,9 @@ impl Hub {
                 .as_deref(),
         );
         menu_actions(cx);
+        if hub.read(cx).launch.chrome.stay_open {
+            staying::menu_actions(cx);
+        }
         hear_notification_clicks(cx);
         menu_bar::listen(cx);
         links::deliver(cx);
@@ -667,8 +670,12 @@ fn on_every(cx: &mut App, f: impl Fn(&mut MoonframeApp, &mut Context<MoonframeAp
 /// layout, sharing the app's providers: what File > New Window does. It
 /// opens a little below and right of the front main window, and keeps no
 /// state across launches (only the first window does). Does nothing
-/// before the app has started.
+/// before the app has started. A window hidden in place of closing
+/// (`stay_open`) comes back instead.
 pub fn open_main_window(cx: &mut App) {
+    if staying::show(cx) {
+        return;
+    }
     // After any window still opening, which this one cascades from.
     crate::opening::settled(open_settled, cx);
 }

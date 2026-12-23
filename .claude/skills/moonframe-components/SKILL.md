@@ -331,6 +331,8 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   reopens where and as large as it last was, kept within the screen;
   `window = { remember = false }` opens it at its `size`, centered, instead,
   and `remember = "first"` only each new window (`new-window`).
+  `stay_open = true` keeps the app open when its last window closes, on
+  macOS: a click on its Dock icon brings the window back as it was.
 - **A mod's own window** takes `titlebar = "hidden"` and `traffic_lights`
   in its `window` too, beside `size` and `min_size`, with `drag = true` on
   what moves it. `material = "sidebar"` shows macOS's translucent sidebar

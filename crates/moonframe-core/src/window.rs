@@ -91,6 +91,9 @@ pub struct Chrome {
     pub min_size: Option<(f32, f32)>,
     /// Which windows open as large as one was, rather than at `size`.
     pub remember: Remember,
+    /// Closing the last window hides it and the app stays open, where a
+    /// Dock icon can bring it back: macOS. Elsewhere it quits all the same.
+    pub stay_open: bool,
 }
 
 /// Which of the app's windows open where and as large as one was
@@ -143,6 +146,7 @@ impl Read for Chrome {
             "size",
             "min_size",
             "remember",
+            "stay_open",
         ]])?;
         let pair = |key: &str, or: (f32, f32)| -> Result<Option<(f32, f32)>, Error> {
             let Some(value) = fields.raw(key) else {
@@ -171,6 +175,7 @@ impl Read for Chrome {
             size,
             min_size,
             remember: fields.get("remember")?.unwrap_or_default(),
+            stay_open: fields.get("stay_open")?.unwrap_or_default(),
         })
     }
 }

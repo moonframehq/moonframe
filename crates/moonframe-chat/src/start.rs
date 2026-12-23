@@ -63,14 +63,7 @@ impl Chats {
         if !cwd.is_absolute() || !cwd.is_dir() {
             return Err(format!("{} is not a folder", cwd.display()));
         }
-        let id = loop {
-            self.serial += 1;
-            let id = format!("{}-{}", now_ms(), self.serial);
-            // A launch counts anew, and may follow another at once.
-            if lock(&self.state).chat(&id).is_none() {
-                break id;
-            }
-        };
+        let id = self.new_id(now_ms());
         Ok(Chat {
             session: ask.load.clone(),
             settings: ask.settings.clone(),
@@ -81,6 +74,20 @@ impl Chats {
                 cwd.display().to_string(),
             )
         })
+    }
+
+    /// An id no chat has, for one made at `now`, in milliseconds. The count
+    /// starts again at each launch, so a saved chat may have the id already
+    /// where the clock stood still or was set back.
+    pub(crate) fn new_id(&mut self, now: u64) -> String {
+        let state = lock(&self.state);
+        loop {
+            self.serial += 1;
+            let id = format!("{now}-{}", self.serial);
+            if state.chat(&id).is_none() {
+                return id;
+            }
+        }
     }
 
     pub(crate) fn start_chat(

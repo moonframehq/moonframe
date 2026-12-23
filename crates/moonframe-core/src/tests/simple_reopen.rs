@@ -132,6 +132,8 @@ fn the_next_launch_shows_the_chat_the_last_one_did() {
     let ws = launch(&memory);
     assert_eq!(state(&ws, "history"), Some(true.into()));
     assert_eq!(ws.chrome().remember, crate::Remember::First);
+    // Closing its last window leaves it open.
+    assert!(ws.chrome().stay_open);
 }
 
 /// Only the user's own click, or the app reopening, starts an agent again: a

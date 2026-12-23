@@ -156,7 +156,13 @@ fn another_mods_chat_and_what_is_no_copy_are_refused() {
     let shared = state(dir.path(), &Entries::default());
     let (host, seen) = shared_tests::host("{}", dir.path());
     let ask = |owner: &str, action: &'static str, message: Value| {
-        handle(&shared, &host, (owner, owner, Origin::default()), action, &message)
+        handle(
+            &shared,
+            &host,
+            (owner, owner, Origin::default()),
+            action,
+            &message,
+        )
     };
     assert!(ask("other", "send_copy", json!({ "send_copy": "a" })).is_err());
     assert!(ask("shell", "send_copy", json!({ "send_copy": "a", "to": "x" })).is_err());
