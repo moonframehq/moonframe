@@ -325,7 +325,7 @@ local function current(state: State): Chat?
 end
 
 -- Leaves Earlier Chats; a launcher that grew to show them gives the room
--- back.
+-- back, unless the user resized it since (`app:grow` keeps that).
 local function close_history(state: State): { any }?
 	if not state.history then
 		return nil
@@ -334,7 +334,7 @@ local function close_history(state: State): { any }?
 	if state.roomy or state.current ~= nil then
 		return nil
 	end
-	return { { to = "app:grow", msg = { width = LAUNCHER.width, height = LAUNCHER.height, shrink = true } } }
+	return { { to = "app:grow", msg = "back" } }
 end
 
 -- Shows a chat, taking one that another window of the app started into this

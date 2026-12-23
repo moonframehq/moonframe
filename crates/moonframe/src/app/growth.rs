@@ -1,8 +1,9 @@
 //! Room for what a mod is about to show (`app:grow`): the window eases to its
 //! new size, a step each frame, in time with a pane sliding in, and moves
-//! over where it would leave the screen. Asked to `shrink`, it eases back
-//! down the same way.
+//! over where it would leave the screen. Asked for it `back`, it eases down
+//! the same way to its size before.
 
+mod back;
 mod place;
 
 use {
@@ -84,6 +85,16 @@ fn joined(to: (f32, f32), under_way: (f32, f32)) -> Option<(f32, f32)> {
     (both != under_way).then_some(both)
 }
 
+/// Where `window`'s growth under way takes it, if one is.
+fn under_way(window: WindowId) -> Option<(f32, f32)> {
+    ACTIVE.with_borrow(|active| {
+        active
+            .iter()
+            .find(|(id, (_, finished))| *id == window && !finished.get())
+            .map(|(_, (to, _))| *to)
+    })
+}
+
 /// Takes `window`'s growth over: the size to grow to for `to`, or None when
 /// the one under way already covers it. One that `shrinks` goes to `to`
 /// whatever is under way.
@@ -111,8 +122,8 @@ fn take_over(
     })
 }
 
-/// Makes `window` at least `wanted` (exactly, when it may shrink) as far as
-/// its screen has room, over `duration` (what the stylesheet makes of
+/// Makes `window` at least `wanted` as far as its screen has room, or gives
+/// that room back, over `duration` (what the stylesheet makes of
 /// [`duration`]); a window filling the screen stays as it is.
 pub(super) fn grow_within(
     window: &mut Window,
@@ -123,32 +134,41 @@ pub(super) fn grow_within(
     if window.is_fullscreen() || window.is_maximized() {
         return;
     }
-    let scale = crate::zoom::scale();
     let now = window.viewport_size();
     let from = (f32::from(now.width), f32::from(now.height));
-    let room = window
-        .display(cx)
-        .map_or((wanted.width, wanted.height), |display| {
-            let room = display.visible_bounds().size;
-            (f32::from(room.width), f32::from(room.height))
-        });
-    let least = if wanted.shrink {
-        (0.0, 0.0)
-    } else {
-        from
+    let id = window.window_handle().window_id();
+    let earlier = under_way(id);
+    let (to, shrinks) = match wanted {
+        Room::AtLeast { width, height } => {
+            let scale = crate::zoom::scale();
+            let room = window.display(cx).map_or((width, height), |display| {
+                let room = display.visible_bounds().size;
+                (f32::from(room.width), f32::from(room.height))
+            });
+            let to = (
+                (width * scale).min(room.0).max(from.0),
+                (height * scale).min(room.1).max(from.1),
+            );
+            (to, false)
+        },
+        Room::Back => match back::taken(id, from, earlier) {
+            Some(before) => (before, true),
+            None => return,
+        },
     };
-    let to = (
-        (wanted.width * scale).min(room.0).max(least.0),
-        (wanted.height * scale).min(room.1).max(least.1),
-    );
     let finished = Rc::default();
+    // Even when the window is the size asked already, a growth under way
+    // elsewhere stops.
+    let Some(to) = take_over(id, to, shrinks, &finished) else {
+        return;
+    };
     if to == from {
+        finished.set(true);
         return;
     }
-    let window_id = window.window_handle().window_id();
-    let Some(to) = take_over(window_id, to, wanted.shrink, &finished) else {
-        return;
-    };
+    if !shrinks {
+        back::grew(id, from, to, earlier);
+    }
     let duration = if motion::is_reduced() {
         Duration::ZERO
     } else {
@@ -316,6 +336,14 @@ mod tests {
             Some((680.0, 136.0))
         );
         assert!(growing.get() && !shrinking.get());
+        assert_eq!(under_way(window), Some((680.0, 136.0)));
+        // Asked again for the size it already is, the shrink stops there.
+        let staying = Rc::new(Cell::new(false));
+        assert_eq!(
+            take_over(window, (680.0, 480.0), false, &staying),
+            Some((680.0, 480.0))
+        );
+        assert!(shrinking.get());
         let shrunk = Growth {
             from: (680.0, 480.0),
             to: (680.0, 136.0),

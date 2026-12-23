@@ -174,7 +174,7 @@ pub enum Request {
     /// kept across launches and shared as `app.zoom`.
     Zoom(f32),
     /// `app:grow`: makes the window at least this wide and high, within its
-    /// screen; never smaller than it is unless it says `shrink`.
+    /// screen, never smaller than it is; or gives that room back.
     Grow(Room),
     /// `app:web-window`: an https address opened in a window of its own
     /// that shares the app's browsers' sign-ins.

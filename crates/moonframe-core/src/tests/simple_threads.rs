@@ -147,10 +147,9 @@ fn a_launcher_has_no_sidebar_until_asked() {
     assert!(
         matches!(asked[..], [(
             _,
-            Request::Grow(crate::Room {
+            Request::Grow(crate::Room::AtLeast {
                 width: 920.0,
-                height: 480.0,
-                shrink: false
+                height: 480.0
             })
         )]),
         "{asked:?}"
