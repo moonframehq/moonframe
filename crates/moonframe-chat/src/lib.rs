@@ -609,6 +609,20 @@ impl Chats {
                         // No run of the app's: the server stamps its own.
                         mcp_servers: &moonframe_providers::mcp::servers("", &agent),
                     },
+                    |pid| {
+                        if !lock(&shared).is_warm(&id) {
+                            return;
+                        }
+                        let process = program::Process::of(pid);
+                        let mut state = lock(&shared);
+                        if let Some(warm) = &mut state.warm
+                            && warm.chat.id == id
+                        {
+                            warm.process = process;
+                            state.unsaved = true;
+                            host.wake();
+                        }
+                    },
                     || {
                         let state = lock(&shared);
                         state.chat(&id).is_none() || (scripted && state.detached)

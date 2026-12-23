@@ -278,9 +278,11 @@ pub(crate) struct Spawn<'a> {
 
 /// Starts the chat program with no view, in a process group of its own so
 /// it outlives the app (the next launch attaches again) and ends whole.
-/// Answers its process id and the endpoint it listens on.
+/// Tells `runs` its process id at once, and answers that and the endpoint it
+/// listens on.
 pub(crate) fn spawn(
     spawn: &Spawn<'_>,
+    runs: impl FnOnce(u32),
     cancelled: impl Fn() -> bool,
 ) -> Result<(u32, EndpointId), String> {
     let folders = endpoint::folders();
@@ -345,6 +347,7 @@ pub(crate) fn spawn(
     let mut child = spawn_retrying_busy(&mut command, Instant::now() + LISTEN_TIMEOUT)
         .map_err(|error| format!("cannot start {}: {error}", spawn.program.display()))?;
     let pid = child.id();
+    runs(pid);
     let started = Instant::now();
     loop {
         if cancelled() {
@@ -373,6 +376,31 @@ pub(crate) fn spawn(
             );
         }
         thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// A process, told apart from a later one of the same number by when it began.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Process {
+    pub(crate) pid: u32,
+    pub(crate) born: String,
+}
+
+impl Process {
+    /// The process `pid`, if it runs and `ps` says when it began.
+    pub(crate) fn of(pid: u32) -> Option<Self> {
+        let output = Command::new("ps")
+            .args(["-o", "lstart=", "-p", &pid.to_string()])
+            // Read the same wherever the Mac is by the next launch.
+            .env("LC_ALL", "C")
+            .env("TZ", "UTC")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .filter(|output| output.status.success())?;
+        let born = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        (!born.is_empty()).then_some(Self { pid, born })
     }
 }
 

@@ -2,10 +2,13 @@
 //! `warm`) that fits, else a new one.
 
 use {
-    crate::{Chat, Chats, commands, expand, keep, lock, now_ms, offers, place, recording},
+    crate::{Chat, Chats, State, commands, expand, keep, lock, now_ms, offers, place, recording},
     moonframe_providers::Handle,
     serde_json::Value,
-    std::path::PathBuf,
+    std::{
+        path::{Path, PathBuf},
+        sync::Arc,
+    },
 };
 
 /// What `{ start = .. }` and `{ warm = .. }` ask for.
@@ -83,39 +86,40 @@ impl Chats {
         owner: &str,
         message: &Value,
     ) -> Result<(String, String), String> {
-        let mut ask = self.ask(message, "start")?;
-        let ahead = match ask.load {
-            None => self.take_warm(owner, &ask),
-            Some(_) => None,
-        };
-        let launched = ahead.is_some();
-        let mut chat = match ahead {
-            Some(chat) => chat,
-            None => self.new_chat(owner, &ask)?,
-        };
-        let (id, cwd) = (chat.id.clone(), PathBuf::from(&chat.cwd));
-        let asked = ask.cwd.as_deref().unwrap_or("");
-        chat.context = ask
-            .context
-            .take()
-            .map(|context| place::named(context, asked, &cwd));
-        {
-            let mut state = lock(&self.state);
-            state.chats.insert(0, chat);
-            keep::trim(&mut state, ask.agent == recording::AGENT, self.keep);
-            if self
-                .output_cache
-                .as_ref()
-                .is_some_and(|cached| state.chat(cached.chat_id()).is_none())
-            {
-                self.output_cache = None;
+        let ask = self.ask(message, "start")?;
+        let shared = Arc::clone(&self.state);
+        if ask.load.is_none() {
+            // Taken and listed under one lock: its threads end a chat that
+            // is in neither place.
+            let mut state = lock(&shared);
+            if let Some(chat) = state.take_warm(owner, &ask) {
+                return Ok(self.list(&mut state, chat, &ask));
             }
-            state.shown.show(&id);
-            state.unsaved |= ask.agent != recording::AGENT;
         }
-        if !launched {
-            self.launch(host, &id, &ask.agent, &cwd, ask.load);
+        let chat = self.new_chat(owner, &ask)?;
+        let (id, cwd) = self.list(&mut lock(&shared), chat, &ask);
+        self.launch(host, &id, &ask.agent, Path::new(&cwd), ask.load);
+        Ok((id, cwd))
+    }
+
+    /// Puts `chat` first among the chats, with the context `ask` gives it, and
+    /// answers its id and folder.
+    fn list(&mut self, state: &mut State, mut chat: Chat, ask: &Ask) -> (String, String) {
+        let (id, cwd) = (chat.id.clone(), chat.cwd.clone());
+        let asked = ask.cwd.as_deref().unwrap_or("");
+        let context = ask.context.clone();
+        chat.context = context.map(|context| place::named(context, asked, Path::new(&cwd)));
+        state.chats.insert(0, chat);
+        keep::trim(state, ask.agent == recording::AGENT, self.keep);
+        if self
+            .output_cache
+            .as_ref()
+            .is_some_and(|cached| state.chat(cached.chat_id()).is_none())
+        {
+            self.output_cache = None;
         }
-        Ok((id, cwd.display().to_string()))
+        state.shown.show(&id);
+        state.unsaved |= ask.agent != recording::AGENT;
+        (id, cwd)
     }
 }

@@ -36,7 +36,7 @@ fn chats(dir: &Path) -> (Chats, Handle, Seen) {
     use moonframe_providers::Native as _;
     let program = dir.join("sheprd-acp");
     let script = format!(
-        "#!/bin/sh\ncase \"$1\" in --headless) echo $$ >>'{}/pids'; exec sleep 60;; esac\n",
+        "#!/bin/sh\ncase \"$1\" in --headless) echo $$ >>'{}/pids'; exec /bin/sleep 60;; esac\n",
         dir.display()
     );
     std::fs::write(&program, script).unwrap();
@@ -170,6 +170,7 @@ fn its_new_folder_goes_with_it_unless_something_is_in_it() {
             chat: Chat::starting("1".into(), "shell".into(), "claude".into(), cwd),
             cwd: Some(asked.to_owned()),
             asked: 0,
+            process: None,
             starting: None,
         };
         (folder, warm)
@@ -189,6 +190,69 @@ fn its_new_folder_goes_with_it_unless_something_is_in_it() {
     let (folder, left) = warm("window-3", "user:mods/window-*");
     end_left(&left.record());
     assert!(!folder.exists());
+}
+
+/// A chat's threads end it where they don't find it, so it may never be gone
+/// for a moment as a start takes it.
+#[test]
+fn a_chat_is_always_there_while_a_start_takes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut chats, host, seen) = chats(dir.path());
+    for round in 1..=20 {
+        send(&mut chats, &host, "shell", &json!({ "warm": "claude" }));
+        let id = warm_id(&chats).unwrap();
+        let shared = std::sync::Arc::clone(&chats.state);
+        let watched = id.clone();
+        let (ready, go) = std::sync::mpsc::channel();
+        let watch = thread::spawn(move || {
+            ready.send(()).unwrap();
+            loop {
+                let state = lock(&shared);
+                assert!(state.chat(&watched).is_some(), "gone in round {round}");
+                if !state.is_warm(&watched) {
+                    return;
+                }
+            }
+        });
+        go.recv().unwrap();
+        send(&mut chats, &host, "shell", &json!({ "start": "claude" }));
+        assert_eq!(started(&seen)["chat"], json!(id));
+        watch.join().unwrap();
+        send(&mut chats, &host, "shell", &json!({ "close": id }));
+    }
+}
+
+#[test]
+fn a_crash_before_its_program_listens_leaves_what_ends_it() {
+    use moonframe_providers::Native as _;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut chats, host, _) = chats(dir.path());
+    send(&mut chats, &host, "shell", &json!({ "warm": "claude" }));
+    let pid = pids(dir.path(), 1)[0];
+    let deadline = Instant::now() + Duration::from_secs(10);
+    // As the next launch reads it. This program never listens.
+    let mut left = loop {
+        chats.tick(&host);
+        let saved = std::fs::read_to_string(dir.path().join("chats.json")).unwrap_or_default();
+        let saved: Value = serde_json::from_str(&saved).unwrap_or_default();
+        if saved["warm"]["pid"] == json!(pid) {
+            break saved["warm"].clone();
+        }
+        assert!(Instant::now() < deadline, "{saved}");
+        thread::sleep(Duration::from_millis(10));
+    };
+    let born = left["born"].take();
+    // Another process that got its number since is left alone.
+    left["born"] = json!("Thu Jan  1 00:00:00 1970");
+    end_left(&left);
+    thread::sleep(Duration::from_millis(200));
+    assert!(runs(pid));
+    left["born"] = born;
+    end_left(&left);
+    while runs(pid) {
+        assert!(Instant::now() < deadline, "still runs");
+        thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// How long the first prompt waits for its agent, with and without one

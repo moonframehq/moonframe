@@ -12,7 +12,6 @@ use {
     crate::{
         Chat, Chats, Phase, State, end_chat, lock, now_ms, place, program, recording, start::Ask,
     },
-    herdr_chat_protocol::EndpointId,
     moonframe_providers::Handle,
     serde_json::{Value, json},
     std::{path::PathBuf, thread::JoinHandle},
@@ -28,6 +27,9 @@ pub(crate) struct Warm {
     cwd: Option<String>,
     /// When it was last asked for (Unix ms).
     asked: u64,
+    /// Its program, from the moment it runs: a crash may come before it is
+    /// known where it listens.
+    pub(crate) process: Option<program::Process>,
     /// The thread that starts its program.
     pub(crate) starting: Option<JoinHandle<()>>,
 }
@@ -50,8 +52,8 @@ impl Warm {
     /// What the next launch needs to end it, should this one not.
     pub(crate) fn record(&self) -> Value {
         json!({
-            "pid": self.chat.pid,
-            "endpoint": self.chat.endpoint.as_ref().map(EndpointId::as_str),
+            "pid": self.process.as_ref().map(|process| process.pid),
+            "born": self.process.as_ref().map(|process| &process.born),
             "folder": self.folder(),
         })
     }
@@ -81,17 +83,14 @@ impl Warm {
 
 /// Ends what an app that did not quit cleanly left, as [`Warm::record`] has it.
 pub(crate) fn end_left(left: &Value) {
-    let endpoint = left
-        .get("endpoint")
-        .and_then(Value::as_str)
-        .and_then(|endpoint| endpoint.parse::<EndpointId>().ok());
     let pid = left
         .get("pid")
         .and_then(Value::as_u64)
         .and_then(|pid| u32::try_from(pid).ok());
-    // Its socket says that the process of that number is still it.
+    // The number may be another process's by now.
     if let Some(pid) = pid
-        && endpoint.as_ref().is_some_and(program::alive)
+        && let Some(running) = program::Process::of(pid)
+        && left.get("born").and_then(Value::as_str) == Some(&running.born)
     {
         program::end(pid);
     }
@@ -103,6 +102,16 @@ pub(crate) fn end_left(left: &Value) {
 impl State {
     pub(crate) fn is_warm(&self, id: &str) -> bool {
         self.warm.as_ref().is_some_and(|warm| warm.chat.id == id)
+    }
+
+    /// The chat started ahead, if it is what `ask` wants. It is to be listed
+    /// before the state is unlocked.
+    pub(crate) fn take_warm(&mut self, owner: &str, ask: &Ask) -> Option<Chat> {
+        let warm = self.warm.take_if(|warm| warm.fits(owner, ask))?;
+        Some(Chat {
+            created: now_ms(),
+            ..warm.chat
+        })
     }
 }
 
@@ -138,23 +147,13 @@ impl Chats {
                 chat,
                 cwd: ask.cwd,
                 asked: now_ms(),
+                process: None,
                 starting: None,
             });
             state.unsaved = true;
         }
         self.launch(host, &id, &ask.agent, &cwd, None);
         Ok(())
-    }
-
-    /// The chat started ahead, if it is what `ask` wants.
-    pub(crate) fn take_warm(&self, owner: &str, ask: &Ask) -> Option<Chat> {
-        let warm = lock(&self.state)
-            .warm
-            .take_if(|warm| warm.fits(owner, ask))?;
-        Some(Chat {
-            created: now_ms(),
-            ..warm.chat
-        })
     }
 
     /// Ends the chat started ahead once nobody took it for long, or its
