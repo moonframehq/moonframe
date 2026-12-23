@@ -105,6 +105,29 @@ return state, { { to = "app:suggest", msg = {
 - `reply` comes back with `ok`, and `error` when it was refused. Without
   `reply`, a refusal is your mod's error.
 
+## The time
+
+Luau has no clock, and a view must not depend on one. The app keeps the time
+for plugins, in the starter app and in Simple, and they need no provider and
+no permission for it:
+
+- `app.clock` is `{ today = "2026-12-24", day = 20811 }`, new at midnight;
+  `day` counts from 1970-01-01, so the days between two dates are a
+  subtraction.
+- For a timer, send `provider:clock` `{ start = "tea", seconds = 240 }`. Your
+  `update` hears `{ clock = "tea", left, ends }`, each minute, then each second
+  of the last one, and `{ clock = "tea", done = true }` at the end.
+  `{ stop = "tea" }` stops it.
+- Timers end with the app. Keep `ends` and send `{ start = "tea", ends = ends }`
+  from `init`: it goes on, or is done at once with `late`, the seconds since.
+- A mod runs 16 timers at once, each a week at most. One more is answered
+  `{ clock = "tea", error }`.
+
+`app.clock` is nil in Moonframe 1.11.0 and older.
+[Focus Timer](../examples/plugins/focus-timer) and
+[Countdown](../examples/plugins/countdown) use it; the
+[other examples](../examples/plugins) show a tab, a list and a web request.
+
 ## Getting yours listed
 
 1. Make it with `moonframe mod new`, try it in the app with `moonframe

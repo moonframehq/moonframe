@@ -46,9 +46,11 @@
 // keep-sorted start
 #[cfg(feature = "tokio")]
 mod asynchronous;
+mod builds;
 mod builtin;
 #[cfg_attr(not(feature = "wasm"), allow(dead_code))]
 mod capability;
+pub mod clock;
 pub mod collection;
 mod consent;
 mod correlation;
@@ -111,6 +113,7 @@ pub use {
     tokio,
 };
 pub use {
+    builds::agents_build,
     builtin::BUILTIN,
     capability::{
         Bounds, Caller, Capabilities, HostCallLimits, HostCapability, MOONFRAME_CAPABILITIES,

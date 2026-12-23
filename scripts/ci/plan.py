@@ -350,7 +350,7 @@ def plan(files=None, *, nightly=False):
                 select(PRODUCTS, "ui")
         elif path.startswith(("app/providers/", "examples/")) and "/providers/" in path and path.endswith((".rs", "Cargo.toml", "Cargo.lock", ".wit")):
             directory = path.split("/providers/", 1)[0]
-            if name == "portable" or path.startswith("examples/helpdesk/"):
+            if name in {"plugins", "portable"} or path.startswith("examples/helpdesk/"):
                 # These providers also have native tests.
                 flags.update(["lint", "providers", "build"])
             elif re.fullmatch(r"app|examples/[a-z0-9_-]+", directory):

@@ -20,6 +20,7 @@ mod diagnose;
 mod explain;
 mod history;
 mod incremental;
+mod kept;
 mod limited;
 mod load;
 mod look;
