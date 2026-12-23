@@ -1,0 +1,558 @@
+//! Settings' page of connections: each one at the left, and at the right
+//! what it is, who may read it, and how to end it.
+
+use {
+    crate::connection_access::one_line,
+    futures::{
+        StreamExt as _,
+        channel::{mpsc::unbounded, oneshot},
+    },
+    gpui_kit::{
+        component::{
+            ActiveTheme as _, Colorize as _, Disableable as _, Icon, Sizable as _,
+            button::{Button, ButtonVariants as _},
+            switch::Switch,
+        },
+        prelude::FluentBuilder as _,
+        *,
+    },
+    moonframe_connections::{Act, Connection, Connections, Listed, Reader, State, Who},
+};
+
+/// A connection by its service and its own id.
+type Key = (String, String);
+
+pub(super) struct ConnectionsPage {
+    connections: Connections,
+    /// Nothing until each service answered once.
+    listed: Option<Vec<Listed>>,
+    selected: Option<Key>,
+    /// The list is being read, and whether to read it again after.
+    reading: bool,
+    again: bool,
+    /// An act is under way: one at a time.
+    busy: bool,
+    /// Asks whether to disconnect the selected one.
+    confirm: bool,
+    /// Why the last act failed.
+    problem: Option<String>,
+}
+
+impl ConnectionsPage {
+    pub(super) fn new(connections: Connections, cx: &mut Context<Self>) -> Self {
+        let (wake, mut woken) = unbounded();
+        let watching = connections.watch(move || {
+            let _ = wake.unbounded_send(());
+        });
+        cx.spawn(async move |this, cx| {
+            let _watching = watching;
+            while woken.next().await.is_some() {
+                if this.update(cx, Self::read).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+        let mut this = Self {
+            connections,
+            listed: None,
+            selected: None,
+            reading: false,
+            again: false,
+            busy: false,
+            confirm: false,
+            problem: None,
+        };
+        this.read(cx);
+        this
+    }
+
+    /// Asks every service, on a thread, as any may take its time.
+    fn read(&mut self, cx: &mut Context<Self>) {
+        if self.reading {
+            self.again = true;
+            return;
+        }
+        self.reading = true;
+        let connections = self.connections.clone();
+        self.on_thread(
+            move || connections.list(),
+            |this, listed, cx| {
+                this.reading = false;
+                if let Some(listed) = listed {
+                    this.show(listed);
+                }
+                if std::mem::take(&mut this.again) {
+                    this.read(cx);
+                }
+            },
+            cx,
+        );
+    }
+
+    /// Runs `work` on a thread of its own: it may wait for minutes on the
+    /// user, which would hold up the app's few background threads.
+    fn on_thread<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> T + Send + 'static,
+        then: impl FnOnce(&mut Self, Option<T>, &mut Context<Self>) + 'static,
+        cx: &Context<Self>,
+    ) {
+        let (finish, finished) = oneshot::channel();
+        let started = std::thread::Builder::new()
+            .name("settings".to_owned())
+            .spawn(move || {
+                let _ = finish.send(work());
+            });
+        if let Err(error) = started {
+            tracing::warn!("cannot read the connections: {error}");
+        }
+        cx.spawn(async move |this, cx| {
+            let done = finished.await.ok();
+            let _ = this.update(cx, |this, cx| {
+                then(this, done, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn show(&mut self, listed: Vec<Listed>) {
+        let keys: Vec<Key> = all(&listed).map(|(key, _)| key).collect();
+        if !(self.selected.as_ref()).is_some_and(|selected| keys.contains(selected)) {
+            self.selected = keys.into_iter().next();
+            self.confirm = false;
+        }
+        self.listed = Some(listed);
+    }
+
+    fn act(&mut self, act: Act, cx: &mut Context<Self>) {
+        let Some((service, id)) = self.selected.clone().filter(|_| !self.busy) else {
+            return;
+        };
+        self.busy = true;
+        self.confirm = false;
+        self.problem = None;
+        let connections = self.connections.clone();
+        self.on_thread(
+            move || connections.act(&service, &id, act),
+            |this, done, cx| {
+                this.busy = false;
+                this.problem = done
+                    .unwrap_or_else(|| Err("it stopped before it was done".to_owned()))
+                    .err();
+                // A service that says nothing of its change shows it too.
+                this.read(cx);
+            },
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// Closes the question, if one is open.
+    pub(super) fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
+        cx.notify();
+        std::mem::take(&mut self.confirm)
+    }
+
+    fn list(&self, listed: &[Listed], cx: &Context<Self>) -> Div {
+        let theme = cx.theme();
+        let rows = all(listed).enumerate().map(|(index, (key, connection))| {
+            let shown = self.selected.as_ref() == Some(&key);
+            let (line, tone) = summary(connection);
+            div()
+                .id(("connection", index))
+                .debug_selector(move || format!("connection-{index}"))
+                .p(px(10.))
+                .flex()
+                .items_center()
+                .gap_3()
+                .rounded(px(10.))
+                .when(shown, |row| row.bg(theme.list_active))
+                .when(!shown, |row| row.hover(|row| row.bg(theme.list_hover)))
+                .child(tile(connection, 36., cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .truncate()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(connection.title.clone()),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_sm()
+                                .text_color(if tone {
+                                    theme.warning
+                                } else {
+                                    theme.muted_foreground
+                                })
+                                .child(line),
+                        ),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.selected = Some(key.clone());
+                    this.confirm = false;
+                    this.problem = None;
+                    cx.notify();
+                }))
+        });
+        // A service that does not answer says so where its rows would be.
+        let silent = listed.iter().filter_map(|listed| {
+            let problem = listed.connections.as_ref().err()?;
+            Some(
+                div()
+                    .p(px(10.))
+                    .text_sm()
+                    .text_color(theme.warning)
+                    .child(problem.clone()),
+            )
+        });
+        div()
+            .flex_none()
+            .w(px(264.))
+            .h_full()
+            .flex()
+            .flex_col()
+            .border_r_1()
+            .border_color(theme.border)
+            .child(
+                div()
+                    .flex_none()
+                    .px(px(18.))
+                    .pt_4()
+                    .pb_2()
+                    .text_lg()
+                    .font_weight(FontWeight::BOLD)
+                    .child("Connections"),
+            )
+            .child(
+                div()
+                    .id("connections-rows")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px_2()
+                    .pb_2()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .children(rows)
+                    .children(silent),
+            )
+    }
+
+    fn details(&self, connection: &Connection, cx: &Context<Self>) -> Stateful<Div> {
+        let theme = cx.theme();
+        let about = [
+            connection.account.clone(),
+            (connection.read_only).then(|| "Read only".to_owned()),
+        ];
+        let about: Vec<String> = about.into_iter().flatten().collect();
+        div()
+            .id("connection-details")
+            .size_full()
+            .overflow_y_scroll()
+            .p_5()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(tile(connection, 44., cx))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_lg()
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(connection.title.clone()),
+                            )
+                            .child(muted(about.join(" · "), cx)),
+                    ),
+            )
+            .child(
+                div()
+                    .pt_4()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .children(connection.facts.iter().map(|fact| {
+                        div()
+                            .flex()
+                            .text_sm()
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .w(px(92.))
+                                    .text_color(theme.muted_foreground)
+                                    .child(fact.label.clone()),
+                            )
+                            .child(div().min_w_0().child(fact.value.clone()))
+                    })),
+            )
+            .when_some(self.trouble(connection), |page, trouble| {
+                page.child(
+                    div()
+                        .debug_selector(|| "connection-problem".to_owned())
+                        .pt_4()
+                        .text_sm()
+                        .text_color(theme.danger)
+                        .child(trouble),
+                )
+            })
+            .when(!connection.readers.is_empty(), |page| {
+                page.child(
+                    div()
+                        .pt_5()
+                        .pb_1()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.muted_foreground)
+                        .child("Can read it"),
+                )
+                .children(
+                    (connection.readers.iter().enumerate())
+                        .map(|(index, reader)| self.reader(index, reader, cx)),
+                )
+            })
+            .child(div().flex_1().min_h(px(16.)))
+            .child(self.ending(connection, cx))
+    }
+
+    /// What is wrong with it: its own trouble, or the last act's.
+    fn trouble(&self, connection: &Connection) -> Option<String> {
+        match &connection.state {
+            State::Failed(why) => Some(why.clone()),
+            _ => self.problem.clone(),
+        }
+    }
+
+    fn reader(&self, index: usize, reader: &Reader, cx: &Context<Self>) -> Div {
+        let theme = cx.theme();
+        let (icon, title, detail) = match &reader.who {
+            Who::Agents => (
+                "icons/sparkles.svg",
+                format!("{}'s agents", crate::title()),
+                "What they read goes to the company that runs their model".to_owned(),
+            ),
+            Who::Part(name) => {
+                // A mod picks its own title, so its name is there too.
+                let (title, detail) = match crate::app::plugins::mod_title(name, cx) {
+                    Some(title) => (one_line(&title), format!("The window named {name}")),
+                    None => (one_line(name), "A window of this app".to_owned()),
+                };
+                ("icons/layout-grid.svg", title, detail)
+            },
+        };
+        let (who, allowed) = (reader.who.clone(), reader.allowed);
+        div()
+            .py(px(7.))
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(
+                Icon::default()
+                    .path(icon)
+                    .size(px(16.))
+                    .flex_none()
+                    .text_color(theme.muted_foreground),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().truncate().child(title))
+                    .child(muted(detail, cx)),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .debug_selector(move || format!("reader-{index}"))
+                    .child(
+                        Switch::new(("reader", index))
+                            .checked(allowed)
+                            .disabled(self.busy)
+                            .on_click(cx.listener(move |this, on: &bool, _, cx| {
+                                let who = who.clone();
+                                this.act(Act::Allow { who, allowed: *on }, cx);
+                            })),
+                    ),
+            )
+    }
+
+    /// The buttons at the end: to connect it, or to disconnect it, which
+    /// asks first.
+    fn ending(&self, connection: &Connection, cx: &Context<Self>) -> Div {
+        let row = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap_2();
+        let button = |name: &'static str, label: &'static str| {
+            Button::new(name)
+                .debug_selector(move || name.to_owned())
+                .small()
+                .label(label)
+                .disabled(self.busy)
+        };
+        if self.confirm {
+            return row
+                .child(div().flex_1().child(muted(
+                    "Nothing in this app will read it until you allow it again.",
+                    cx,
+                )))
+                .child(
+                    button("disconnect-no", "Cancel")
+                        .ghost()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.dismiss(cx);
+                        })),
+                )
+                .child(
+                    button("disconnect-yes", "Disconnect")
+                        .danger()
+                        .on_click(cx.listener(|this, _, _, cx| this.act(Act::Disconnect, cx))),
+                );
+        }
+        let connect = |act: Act, label| {
+            button("connect", label)
+                .primary()
+                .on_click(cx.listener(move |this, _, _, cx| this.act(act.clone(), cx)))
+        };
+        let ends = connection.state == State::Connected
+            || connection.state == State::SignIn
+            || !connection.readers.is_empty();
+        row.when(ends, |row| {
+            row.child(
+                button("disconnect", "Disconnect…")
+                    .outline()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.confirm = true;
+                        cx.notify();
+                    })),
+            )
+        })
+        .when(connection.state == State::Available, |row| {
+            row.child(connect(Act::Connect, "Connect"))
+        })
+        .when(connection.state == State::SignIn, |row| {
+            row.child(connect(Act::SignIn, "Sign In"))
+        })
+    }
+}
+
+/// Every connection with its key, in the order the services came.
+fn all(listed: &[Listed]) -> impl Iterator<Item = (Key, &Connection)> {
+    listed.iter().flat_map(|listed| {
+        (listed.connections.iter().flatten())
+            .map(|connection| ((listed.service.clone(), connection.id.clone()), connection))
+    })
+}
+
+/// A row's second line, and whether it wants the user's attention.
+fn summary(connection: &Connection) -> (String, bool) {
+    match &connection.state {
+        State::Available => ("Not connected".to_owned(), false),
+        State::SignIn => ("Sign in again".to_owned(), true),
+        State::Failed(_) => ("Not working".to_owned(), true),
+        State::Connected => {
+            let agents = connection
+                .readers
+                .iter()
+                .any(|reader| reader.allowed && reader.who == Who::Agents);
+            let parts = connection.allowed() - usize::from(agents);
+            let parts = match parts {
+                0 => None,
+                1 => Some("1 window".to_owned()),
+                many => Some(format!("{many} windows")),
+            };
+            let line = match (parts, agents) {
+                (Some(parts), true) => format!("{parts} and the agents"),
+                (Some(parts), false) => parts,
+                (None, true) => "The agents".to_owned(),
+                (None, false) => {
+                    (connection.account.clone()).unwrap_or_else(|| "Nothing reads it".to_owned())
+                },
+            };
+            (line, false)
+        },
+    }
+}
+
+fn muted(text: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .text_sm()
+        .text_color(cx.theme().muted_foreground)
+        .child(text.into())
+}
+
+fn tile(connection: &Connection, side: f32, cx: &App) -> Div {
+    let color = (connection.color.as_deref())
+        .and_then(|color| Hsla::parse_hex(color).ok())
+        .unwrap_or(cx.theme().primary);
+    div()
+        .flex_none()
+        .size(px(side))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(10.))
+        .bg(color.opacity(0.16))
+        .child(
+            Icon::default()
+                .path(format!("icons/{}.svg", connection.icon))
+                .size(px(side * 0.45))
+                .text_color(color),
+        )
+}
+
+impl Render for ConnectionsPage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let page = div().size_full().flex();
+        let Some(listed) = &self.listed else {
+            return page;
+        };
+        let shown = (self.selected.as_ref())
+            .and_then(|selected| all(listed).find(|(key, _)| key == selected));
+        page.child(self.list(listed, cx)).child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .when_some(shown, |side, (_, connection)| {
+                    side.child(self.details(connection, cx))
+                }),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Not all of them: GPUI has a `test` of its own.
+    use super::{Connection, Reader, State, Who, summary};
+
+    #[test]
+    fn a_row_says_who_reads_and_what_needs_the_user() {
+        let mut connection = Connection::new("mac", "calendar", "Calendars");
+        assert_eq!(summary(&connection), ("Not connected".to_owned(), false));
+        connection.state = State::Connected;
+        assert_eq!(summary(&connection).0, "Nothing reads it");
+        let reader = |who, allowed| Reader { who, allowed };
+        connection.readers = vec![
+            reader(Who::Agents, true),
+            reader(Who::Part("a".to_owned()), true),
+            reader(Who::Part("b".to_owned()), false),
+        ];
+        assert_eq!(summary(&connection).0, "1 window and the agents");
+        connection.state = State::SignIn;
+        assert!(summary(&connection).1);
+    }
+}
