@@ -9,10 +9,15 @@ use {
     super::APP,
     crate::{
         Data, Display, Error, SHELL, WindowPlace,
+        node::Instance,
         window::{MOD_WINDOW_HEIGHT, MOD_WINDOW_WIDTH},
     },
     std::path::{Path, PathBuf},
 };
+
+mod pane;
+
+pub use pane::PaneWindow;
 
 /// What `app:window` asks.
 #[derive(Clone, Debug, PartialEq)]
@@ -34,8 +39,12 @@ pub enum WindowRequest {
     /// Opens the mod in a folder outside the app's in a window of its own,
     /// with scratch state: `{ open = "/abs/folder", state = "scratch" }`.
     Scratch(ScratchWindow),
+    /// Opens a mounted copy of a mod in a window of its own, or raises it.
+    Pane(PaneWindow),
     /// Closes the mod `name`'s window, if it is open.
     Close(String),
+    /// Closes the window of a mounted copy, if it is open.
+    ClosePane(Instance),
 }
 
 /// A mod from a folder of its own, read and never written, in a window
@@ -91,6 +100,9 @@ pub(super) fn window(msg: &Data) -> Result<WindowRequest, Error> {
         Data::Map(fields) => fields,
         _ => return Err(fail(usage)),
     };
+    if fields.contains_key("id") {
+        return pane::read(fields);
+    }
     if let Some(key) = fields.keys().find(|key| {
         !matches!(
             key.as_str(),
@@ -109,20 +121,12 @@ pub(super) fn window(msg: &Data) -> Result<WindowRequest, Error> {
         )
     }) {
         return Err(fail(&format!(
-            "unknown key `{key}`; it takes open, send, display, fullscreen, panel, on_top, private, size, state, title, closed and close"
+            "unknown key `{key}`; it takes open, send, display, fullscreen, panel, on_top, private, size, state, title, closed and close, or an id with open or close"
         )));
     }
     let size = match fields.get("size") {
         None | Some(Data::Nil) => None,
-        Some(size) => Some(window_size(size).ok_or_else(|| {
-            fail(&format!(
-                "`size` is {{ width, height }}, width {}–{} and height {}–{}",
-                MOD_WINDOW_WIDTH.start(),
-                MOD_WINDOW_WIDTH.end(),
-                MOD_WINDOW_HEIGHT.start(),
-                MOD_WINDOW_HEIGHT.end()
-            ))
-        })?),
+        Some(size) => Some(window_size(size).ok_or_else(|| fail(&size_usage()))?),
     };
     let display = match fields.get("display") {
         None | Some(Data::Nil) => None,
@@ -227,6 +231,17 @@ pub(super) fn window(msg: &Data) -> Result<WindowRequest, Error> {
         (Some(_), Some(_)) => Err(fail("takes `open` or `close`, not both")),
         (None, None) => Err(fail(usage)),
     }
+}
+
+/// What `size` takes, for one that is something else.
+fn size_usage() -> String {
+    format!(
+        "`size` is {{ width, height }}, width {}–{} and height {}–{}",
+        MOD_WINDOW_WIDTH.start(),
+        MOD_WINDOW_WIDTH.end(),
+        MOD_WINDOW_HEIGHT.start(),
+        MOD_WINDOW_HEIGHT.end()
+    )
 }
 
 /// `{ width, height }` within what a mod's window may ask for.

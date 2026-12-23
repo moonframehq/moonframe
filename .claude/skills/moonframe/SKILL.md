@@ -1457,6 +1457,35 @@ end,
   Close a mod's own window
   from its `update` with `{ close = "<mod>" }`: `app:command`
   `close-window` runs in the main window and would close that.
+- `app:window` with an `id`, `{ open = "<mod>", id = "<id>", props?,
+  title?, size?, focus?, closed? }`: a copy of the mod in a window of its
+  own, the same one `ui.mount { "<mod>", id = "<id>", props = ... }` draws
+  (from the asking module). So any pane made of a mounted mod can move out
+  of the main window: stop mounting it and ask for its window in the same
+  update, and it goes on as it was, with its state, its terminals and its
+  pages (a web page moves without loading again on macOS). To
+  bring it back, mount it again and send `{ close = "<mod>", id = "<id>" }`
+  in one update. The window opens beside the main one where there is room,
+  at `size` (kept within the screen); `focus = false` leaves the keyboard
+  where the user types, for a window that comes by itself. Asked again, the
+  window comes forward. `closed` is heard when the user closes it or `close`
+  does, and that update opens no window. Escape does not close it. It closes
+  with the main window, and `closed` is not heard then, so the state kept
+  says it was open: open it again from `init` when restored. At most 12 at
+  once: one refused sends `closed` at once, with `refused` (why) added, so
+  the view can be shown where it was. GPUI only.
+
+  ```lua
+  -- the page leaves the split for a window, live
+  if msg == "page out" then
+  	state.out = true
+  	return state, { { to = "app:window", msg = { open = "site", id = "page", title = "Website",
+  		size = { width = 1100, height = 760 }, closed = "page back" } } }
+  elseif msg == "page back" then
+  	state.out = false -- the view mounts { "site", id = "page" } again
+  	return state, { { to = "app:window", msg = { close = "site", id = "page" } } }
+  end
+  ```
 - `app:window` with a folder, `{ open = "/abs/path/to/mod", state =
   "scratch", title?, closed?, send?, size?, display?, fullscreen? }`: the
   mod in that folder (its `main.luau`, outside the app's folders, read and

@@ -105,6 +105,7 @@ mod view_access;
 #[cfg(feature = "messaging")]
 mod window_agent;
 mod window_closed;
+mod window_panes;
 mod window_size;
 mod windows;
 mod wrapped_rows;

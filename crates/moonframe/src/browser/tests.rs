@@ -621,3 +621,40 @@ fn a_document_hands_back_only_the_keys_it_lists() {
     let (_, _, keys) = browsers.take();
     assert!(keys.is_empty());
 }
+
+#[test]
+fn a_page_in_another_window_keeps_its_place_while_that_window_is_open() {
+    let mut browsers = browsers();
+    let [main, own] = [1, 2].map(gpui_kit::WindowId::from);
+    // Three beside the chat, and one in a window that draws once.
+    browsers.draw_in(own);
+    let moved = browsers.open("docs", &element("moved", None)).unwrap();
+    browsers.pages();
+    for _ in 0..4 {
+        browsers.draw_in(main);
+        for id in ["a", "b", "c"] {
+            browsers.open("docs", &element(id, None)).unwrap();
+        }
+        browsers.pages();
+    }
+    // However often the main window draws, the other's page is on screen.
+    browsers.draw_in(main);
+    assert!(browsers.open("docs", &element("d", None)).is_err());
+    // Drawn in the main window, it is the same page, and stays as its
+    // window closes.
+    let back = browsers.open("docs", &element("moved", None)).unwrap();
+    assert!(Rc::ptr_eq(&moved, &back));
+    browsers.pages();
+    browsers.windows_closed(&[main]);
+    browsers.draw_in(main);
+    let kept = browsers.open("docs", &element("moved", None)).unwrap();
+    assert!(Rc::ptr_eq(&moved, &kept));
+    // One only a closed window showed goes with it.
+    browsers.draw_in(own);
+    browsers.open("docs", &element("moved", None)).unwrap();
+    browsers.pages();
+    browsers.windows_closed(&[main]);
+    browsers.draw_in(main);
+    let new = browsers.open("docs", &element("moved", None)).unwrap();
+    assert!(!Rc::ptr_eq(&moved, &new));
+}
