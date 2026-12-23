@@ -5,7 +5,9 @@
 
 use {
     super::*,
-    moonframe_core::{Selected, TextRequest},
+    moonframe_core::{
+        Error, SHELL, Selected, TextRequest, WindowRestoreRequest, WindowStateRequest,
+    },
 };
 
 impl MoonframeApp {
@@ -36,5 +38,51 @@ impl MoonframeApp {
             .filter(|selected| self.workspace.may_read_text(from, &selected.owner));
         let answer = request.answer(text, selected);
         self.deliver(from, answer, cx);
+    }
+
+    /// Answers the shell's `app:window-state`, or a component's it drew.
+    pub(super) fn window_state(
+        &mut self,
+        from: &str,
+        request: WindowStateRequest,
+        cx: &mut Context<Self>,
+    ) {
+        if from.split('/').next() != Some(SHELL) {
+            self.workspace.refuse(
+                from,
+                Error::new("`app:window-state`: only the shell may read what a mod keeps"),
+            );
+            return;
+        }
+        let state = self
+            .workspace
+            .window_state(&request.of, request.id.as_deref());
+        let sketch = request
+            .sketch
+            .then(|| {
+                self.workspace
+                    .window_sketch(&request.of, request.id.as_deref())
+            })
+            .flatten();
+        self.deliver(from, request.answer(state, sketch), cx);
+    }
+
+    /// Does the shell's `app:window-restore`, or a component's it drew.
+    pub(super) fn window_restore(
+        &mut self,
+        from: &str,
+        request: WindowRestoreRequest,
+        cx: &mut Context<Self>,
+    ) {
+        if from.split('/').next() != Some(SHELL) {
+            self.workspace.refuse(
+                from,
+                Error::new("`app:window-restore`: only the shell may change what a mod keeps"),
+            );
+            return;
+        }
+        self.workspace
+            .restore_window(&request.of, &request.id, request.state);
+        self.flush(from, cx);
     }
 }

@@ -117,8 +117,14 @@ pub(crate) fn start(
     Ok(None)
 }
 
-/// What the file of the chat `title` is called: no folder, nothing hidden.
+/// What the file of the chat `title` is called.
 fn file_name(title: &str) -> String {
+    format!("{} (debug).zip", plain_title(title))
+}
+
+/// `title` as a file's name, without what it ends with: no folder, nothing
+/// hidden.
+pub(crate) fn plain_title(title: &str) -> String {
     let name: String = title
         .chars()
         .map(|c| {
@@ -132,9 +138,9 @@ fn file_name(title: &str) -> String {
         .collect();
     let words: Vec<&str> = name.split_whitespace().collect();
     if words.is_empty() {
-        return "Chat (debug).zip".to_owned();
+        return "Chat".to_owned();
     }
-    format!("{} (debug).zip", words.join(" "))
+    words.join(" ")
 }
 
 /// Shows the file `path` where the user keeps files.

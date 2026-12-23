@@ -2785,6 +2785,8 @@ export type Polyline = {
 	-- Corners in order, flat: { x1, y1, x2, y2, ... }, in pixels.
 	points: { number },
 	color: string?,
+	-- Its width, 0.5 to 4096: a straight line may be as wide as a box, for a
+	-- picture of many boxes in one element.
 	stroke: number?,
 	dashed: boolean?,
 	-- Rounds each corner by this many pixels, as an elbow connector does.
@@ -4801,6 +4803,28 @@ export type TextMsg = {
 	reply: Data,
 }
 
+-- What `{ to = "app:window-state", msg = ... }` asks, from the shell alone:
+-- what the mod `mod` and what it draws keep, to send with a copy of it. Its
+-- mounted copy `id` counts as last saved when it is not drawn. The shell
+-- hears `reply` back with `state` added, when there is any, and with
+-- `sketch = true` a small picture of the window: its boxes, icons and colors
+-- as data, with no word of its text.
+export type WindowStateMsg = {
+	mod: string,
+	id: string?,
+	sketch: boolean?,
+	reply: Data,
+}
+
+-- What `{ to = "app:window-restore", msg = ... }` asks, from the shell alone:
+-- the mounted copy `id` of the mod `mod` starts again from `state`, as
+-- `app:window-state` answered it, or as new without one.
+export type WindowRestoreMsg = {
+	mod: string,
+	id: string,
+	state: Data,
+}
+
 -- What `{ to = "app:suggest", msg = ... }` puts in the box of the chat the
 -- user is in, for them to send: `text`, up to 500 characters on 8 lines. Only
 -- a mod of an installed package the user gave `chats.suggest` may (its
@@ -4902,7 +4926,7 @@ export type DevtoolsMsg =
 -- `"app:zoom"` (`msg` a `ZoomMsg`), `"app:grow"` (`msg` a `GrowMsg`), `"app:allow-http"` (`msg` an `AllowHttpMsg`), `"app:allow-files"` (`msg` an `AllowFilesMsg`),
 -- `"app:edit"` (`msg` an `EditMsg`), `"app:window"` (`msg` a `WindowMsg`),
 -- `"app:devtools"` (`msg` a `DevtoolsMsg`), `"app:capture"` (`msg` a `CaptureMsg`), `"app:share"` (`msg` a `ShareMsg`), `"app:selection"` (`msg` a `SelectionMsg`), `"app:accessibility"` (`msg` an `AccessibilityMsg`), `"app:status-item"` (`msg` a
--- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:suggest"` (`msg` a `SuggestMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
+-- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:suggest"` (`msg` a `SuggestMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`), `"app:window-restore"` (`msg` a `WindowRestoreMsg`), `"app:window-state"` (`msg` a `WindowStateMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
 export type Send = {
 	to: string,
 	msg: Data,
@@ -5617,6 +5641,8 @@ type UseAgentChatProps = {
 	read warm: boolean?,
 	read placeholder: string?,
 	read suggestions: { any }?,
+	read start: any,
+	read chip: { read icon: string?, read label: string, read msg: any }?,
 	read suggested: any,
 	read title: string?,
 	read started: any,
@@ -6069,6 +6095,8 @@ type UseChatEmptyProps = {
 	read suggestions: { UseChatEmptySuggestion }?,
 	read compact: boolean?,
 }
+type UseChatFilesChip = any
+type UseChatFilesProps = { read files: { string }, read start: UseChatFilesChip? }
 type UseChatMarkProps = { read row: any }
 type UseChatMarkdownProps = {
 	read text: string?,
@@ -9084,6 +9112,7 @@ type UseProps = {
 	["chat-composer"]: UseChatComposerProps,
 	["chat-controls"]: UseChatControlsProps,
 	["chat-empty"]: UseChatEmptyProps,
+	["chat-files"]: UseChatFilesProps,
 	["chat-mark"]: UseChatMarkProps,
 	["chat-markdown"]: UseChatMarkdownProps,
 	["chat-message"]: UseChatMessageProps,

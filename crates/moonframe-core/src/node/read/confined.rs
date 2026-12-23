@@ -23,6 +23,9 @@ pub(super) fn kind(kind: Element, cx: &Cx) -> Result<(), Error> {
         | Element::RevisionTimeline
         | Element::Hatch
         | Element::Input
+        // Its tiles come from the providers the app lists, never an address
+        // the mod writes; `node` keeps out those that take a key.
+        | Element::Map
         | Element::Markdown
         | Element::Divider
         | Element::Spacer
@@ -34,7 +37,6 @@ pub(super) fn kind(kind: Element, cx: &Cx) -> Result<(), Error> {
         // Files, other processes, the network, code of its own and the
         // app's other mods.
         Element::Image
-        | Element::Map
         | Element::Terminal
         | Element::Browser
         | Element::Document
@@ -56,6 +58,10 @@ pub(super) fn node(node: &Node, cx: &Cx) -> Result<(), Error> {
         Node::Markdown(markdown) if markdown.images => Err(cx
             .key("images")
             .fail("a window someone sent shows no images")),
+        // A key is an account's, and could tell whose window this is.
+        Node::Map(map) if map.key.is_some() || map.provider.source().key => Err(cx
+            .key("provider")
+            .fail("a window someone sent draws maps without a key only")),
         // An address bar loads pages before any message is checked.
         Node::Input(input) if input.browser.is_some() => Err(cx
             .key("browser")
