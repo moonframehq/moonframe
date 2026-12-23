@@ -434,7 +434,7 @@ impl<'w, 'm> Painter<'w, 'm> {
         self
     }
 
-    /// For the main window, whose browsers show their pages.
+    /// For the app's windows, whose browsers show their pages.
     pub(crate) fn with_browsers(mut self, browsers: &'m mut Browsers) -> Self {
         self.browsers = Some(browsers);
         self

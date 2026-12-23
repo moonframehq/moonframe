@@ -119,6 +119,19 @@ impl MoonframeApp {
         title: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        self.show_window(name, place, size, title, None, cx);
+    }
+
+    /// The same, for a mod or, with `pane`, a mounted copy of one.
+    pub(super) fn show_window(
+        &mut self,
+        name: &str,
+        place: Option<moonframe_core::WindowPlace>,
+        size: Option<(f32, f32)>,
+        title: Option<String>,
+        pane: Option<crate::mod_window::Pane>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(slot) = self.workspace.prepare_mod_window(name) else {
             tracing::warn!("no mod `{name}` to open in a window");
             return;
@@ -126,7 +139,9 @@ impl MoonframeApp {
         let title = title
             .or_else(|| slot.meta().and_then(|meta| meta.title.clone()))
             .unwrap_or_else(|| name.to_owned());
-        let mut sizing = slot.meta().and_then(|meta| meta.window).unwrap_or_default();
+        // A mod's `window` key is about its own, not a copy's.
+        let own = slot.meta().filter(|_| pane.is_none());
+        let mut sizing = own.and_then(|meta| meta.window).unwrap_or_default();
         if let Some(place) = place {
             sizing.place = place;
         }
@@ -156,6 +171,7 @@ impl MoonframeApp {
         // may be opening or closing the same mod's window.
         let app = cx.entity();
         let name = name.to_owned();
+        let main = self.main_window;
         after_opening(cx, move |cx| {
             let open = (app.read(cx).mod_windows)
                 .get(&name)
@@ -168,23 +184,31 @@ impl MoonframeApp {
                         if let Some(size) = size {
                             grow(window, size);
                         }
-                        window.activate_window();
+                        if pane.is_none_or(|pane| pane.focus) {
+                            window.activate_window();
+                        }
                     });
                 },
                 None => {
                     let opened = app.clone();
                     let opens = name.clone();
+                    // Beside the main window, where it will be.
+                    let pane = pane.map(|pane| (pane, growth::settles_at(main, cx)));
                     ModWindow::open(
                         app,
                         opens,
                         title,
                         sizing,
+                        pane,
                         move |handle, cx| {
                             opened.update(cx, |app, cx| match handle {
                                 Some(handle) => {
                                     app.mod_windows.insert(name, handle);
                                 },
-                                None => app.scratch_closed(&name, cx),
+                                None => {
+                                    app.workspace.set_mod_window(&name, None);
+                                    app.scratch_closed(&name, cx);
+                                },
                             });
                         },
                         cx,
@@ -214,7 +238,7 @@ impl MoonframeApp {
         let place = match &request {
             WindowRequest::Open { place, .. } => *place,
             WindowRequest::Scratch(request) => request.place,
-            WindowRequest::Close(_) => None,
+            WindowRequest::Pane(_) | WindowRequest::Close(_) | WindowRequest::ClosePane(_) => None,
         };
         if place.is_some_and(|place| place.special())
             && (matches!(request, WindowRequest::Scratch(_)) || !self.workspace.own_module(from))
@@ -250,6 +274,17 @@ impl MoonframeApp {
                 }
             },
             WindowRequest::Scratch(request) => self.scratch_window(from, request, cx),
+            WindowRequest::Pane(pane) => {
+                let name = pane.instance.key(from);
+                let shown = crate::mod_window::Pane { focus: pane.focus };
+                self.show_window(&name, None, pane.size, pane.title, Some(shown), cx);
+                if let Some(msg) = pane.closed {
+                    self.tell_on_close(from, &name, msg, cx);
+                }
+            },
+            WindowRequest::ClosePane(instance) => {
+                self.window_request(from, WindowRequest::Close(instance.key(from)), cx);
+            },
             WindowRequest::Close(name) => {
                 // After this update: the mod may have asked from its own
                 // window, which is busy until it returns. Resolve its
@@ -274,13 +309,13 @@ impl MoonframeApp {
         }
     }
 
-    /// A mod window's content, and whether it is still moving.
+    /// A mod window's content, whether it is still moving, and its pages.
     pub(crate) fn mod_window_content(
         &mut self,
         name: &str,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> (AnyElement, bool) {
+    ) -> (AnyElement, bool, Vec<Rc<crate::browser::Page>>) {
         let id = Some(window.window_handle().window_id());
         if crate::render::sync_lists(&mut self.workspace, &mut self.motion, id)
             && self.workspace.has_outgoing()
@@ -294,6 +329,7 @@ impl MoonframeApp {
         let inspected = self.inspector.in_window(id);
         let sink = inspected.then(|| self.inspector.sink()).flatten();
         self.inputs.begin_frame(window.window_handle().window_id());
+        self.browsers.draw_in(window.window_handle().window_id());
         // What this window draws now replaces what it drew last.
         #[cfg(feature = "terminal")]
         self.terminals
@@ -307,10 +343,13 @@ impl MoonframeApp {
             sink,
             cx.theme(),
         )
+        .with_browsers(&mut self.browsers)
         .with_views(&mut self.views)
         .in_window(window.window_handle().window_id());
         let content = painter.window(name, cx);
         let frame = painter.finish();
+        let (pages, retry) = self.browsers.pages();
+        self.browsers.schedule_retry(retry, window, cx);
         #[cfg(feature = "terminal")]
         self.terminals.end_window_frame();
         let animating = self.after_frame(frame, window, cx);
@@ -326,7 +365,7 @@ impl MoonframeApp {
             .children(self.problems_layer(cx))
             .children(inspector)
             .into_any_element();
-        (content, animating)
+        (content, animating, pages)
     }
 
     /// Does what a frame drawn in `window` left to do: keeps the keys of

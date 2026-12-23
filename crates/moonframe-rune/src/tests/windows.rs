@@ -349,3 +349,54 @@ fn a_windowless_mod_cannot_override_the_main_windows_system_appearance() {
     assert!(!drawn_again(&mut main));
     assert!(!drawn_again(&mut side));
 }
+
+/// Rune opens no window for a mounted copy: whoever asked hears so, and the
+/// view it moved out comes back as it was.
+#[test]
+fn a_copy_refused_a_window_comes_back_as_it_was() {
+    let dir = folder(
+        r#"return mod {
+            init = function() return { out = false, why = "" } end,
+            update = function(state, msg)
+                if msg == "out" then
+                    state.out = true
+                    return state, { { to = "app:window", msg = { open = "site", id = "page", closed = { gone = true } } } }
+                elseif msg.gone then
+                    state.out, state.why = false, msg.refused
+                end
+                return state
+            end,
+            view = function(state)
+                return ui.column {
+                    ui.button { "Move out", msg = "out" },
+                    ui.text { if state.why ~= "" then "refused" else "asked nothing" },
+                    not state.out and ui.mount { "site", id = "page" },
+                }
+            end,
+        }"#,
+    );
+    let site = dir.path().join("mods/site");
+    std::fs::create_dir_all(&site).unwrap();
+    let source = r#"return mod {
+        init = function() return { count = 0 } end,
+        update = function(state) state.count += 1 return state end,
+        view = function(state) return ui.button { `site {state.count}`, msg = "add" } end,
+    }"#;
+    std::fs::write(site.join("main.luau"), source).unwrap();
+    let mut main = open(dir.path());
+    let press = |main: &mut Runtime<Ui>, said: &str| {
+        let button = rect_of(main, |element| element.text.as_deref() == Some(said));
+        click_at(main, button);
+        polled(main);
+        polled(main);
+    };
+    press(&mut main, "site 0");
+    assert!(shows(&main, "site 1"));
+    press(&mut main, "Move out");
+    assert!(shows(&main, "refused"), "the shell hears why");
+    assert!(shows(&main, "site 1"), "the copy goes on as it was");
+    main.update(|ui, _| {
+        assert_eq!(ui.workspace().window_panes().count(), 0);
+        assert!(ui.workspace().problems().is_empty());
+    });
+}

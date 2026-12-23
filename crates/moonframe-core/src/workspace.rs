@@ -161,6 +161,9 @@ pub struct Workspace {
     zoom: f32,
     /// Open mod windows, whose views see their own state instead of the shell's.
     mod_windows: BTreeMap<String, WindowState>,
+    /// The mounted copies windows of their own show (`app:window` with an
+    /// `id`), by key, each with the module that asked.
+    window_panes: BTreeMap<String, (String, Instance)>,
     /// Compile-time host capabilities; separate from provider-published data.
     capabilities: BTreeMap<String, bool>,
     /// What the host shares with every view under `app`, such as
@@ -485,6 +488,7 @@ impl Workspace {
             modifiers: Held::default(),
             zoom: 1.,
             mod_windows: BTreeMap::new(),
+            window_panes: BTreeMap::new(),
             capabilities,
             host: BTreeMap::new(),
             host_problems: BTreeMap::new(),

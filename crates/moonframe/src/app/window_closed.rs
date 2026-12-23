@@ -27,11 +27,8 @@ impl MoonframeApp {
         // After the open `show_mod_window` queued has finished, as GPUI opens
         // a window in a task, and any close queued before it.
         windows::after_opening(cx, move |cx| {
-            let open = (app.read(cx).mod_windows.get(&name).copied()).filter(|handle| {
-                cx.windows()
-                    .iter()
-                    .any(|window| window.window_id() == handle.window_id())
-            });
+            let open = (app.read(cx).mod_windows.get(&name).copied())
+                .filter(|handle| windows::is_open(*handle, cx));
             app.update(cx, |app, cx| match open {
                 Some(handle) => {
                     // Each mod hears what it asked last.
@@ -44,11 +41,33 @@ impl MoonframeApp {
         });
     }
 
-    /// The mod window `id` closed: whoever asked hears it.
-    pub(crate) fn mod_window_gone(&mut self, id: WindowId, cx: &mut Context<Self>) {
-        if let Some(told) = self.window_closed.remove(&id) {
+    /// The mod window `id` closed: whoever asked hears it. A `pane` that
+    /// went with the main window, or as the app quits, was not closed by the
+    /// user: it is not told, so what a mod keeps says it is open and the
+    /// next launch can open it again.
+    pub(crate) fn mod_window_gone(&mut self, id: WindowId, pane: bool, cx: &mut Context<Self>) {
+        let Some(told) = self.window_closed.remove(&id) else {
+            return;
+        };
+        let main = self.main_window;
+        if !pane || cx.windows().iter().any(|window| window.window_id() == main) {
             self.tell_closed(told, cx);
         }
+    }
+
+    /// The main window closed: the windows its views were moved to go too.
+    pub(super) fn close_panes(&mut self, cx: &mut Context<Self>) {
+        let names: Vec<_> = self.workspace.window_panes().map(str::to_owned).collect();
+        // After any the last update opened.
+        let app = cx.entity();
+        windows::after_opening(cx, move |cx| {
+            for name in names {
+                let handle = app.update(cx, |app, _| app.mod_windows.remove(&name));
+                if let Some(handle) = handle {
+                    let _ = handle.update(cx, |_, window, _| window.remove_window());
+                }
+            }
+        });
     }
 
     fn tell_closed(&mut self, told: Vec<(String, Data)>, cx: &mut Context<Self>) {
@@ -64,16 +83,26 @@ impl MoonframeApp {
     }
 
     /// Refuses the windows the updates that heard a close asked to open.
-    pub(super) fn refuse_reopening(&mut self, requests: &mut Vec<(String, Request)>) {
+    pub(super) fn refuse_reopening(&mut self, requests: &mut Vec<(String, Request)>, cx: &App) {
         if !self.hearing_closed {
             return;
         }
         requests.retain(|(asker, request)| {
             let opens = matches!(
                 request,
-                Request::Window(WindowRequest::Open { .. } | WindowRequest::Scratch(_))
+                Request::Window(
+                    WindowRequest::Open { .. } | WindowRequest::Pane(_) | WindowRequest::Scratch(_)
+                )
             );
             if opens {
+                // The copy it was kept for, unless its window is open.
+                if let Request::Window(WindowRequest::Pane(pane)) = request {
+                    let name = pane.instance.key(asker);
+                    let open = self.mod_windows.get(&name).copied();
+                    if !open.is_some_and(|handle| windows::is_open(handle, cx)) {
+                        self.workspace.set_mod_window(&name, None);
+                    }
+                }
                 self.workspace.refuse(
                     asker,
                     Error::new("`app:window`: a window's `closed` message opens no window"),

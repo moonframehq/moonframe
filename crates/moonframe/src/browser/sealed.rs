@@ -149,6 +149,9 @@ pub(crate) struct State {
     /// nothing, the HTML from before the edit loads again, and HTML the mod
     /// leaves as it was never undoes edits it was not given.
     shown: Option<String>,
+    /// What a view built in place of a lost one shows, unless the mod gave
+    /// other HTML since: what that one showed, its edits with it.
+    again: Option<String>,
     /// The view finished its last load.
     ready: bool,
     /// The editing switch the loaded document was last given.
@@ -239,6 +242,13 @@ impl State {
         self.sealed = true;
     }
 
+    /// The view is lost, and another is to be built in its place.
+    pub(crate) fn lost(&mut self) {
+        self.sealed = false;
+        self.ready = false;
+        self.again = self.shown.take().or(self.again.take());
+    }
+
     /// The view finished a load.
     pub(crate) fn loaded(&mut self) {
         if self.shown.is_some() {
@@ -257,10 +267,12 @@ impl State {
         if look != self.dark {
             work.dark = self.dark;
         }
-        let given = std::mem::take(&mut self.given) || self.shown.is_none();
-        if given && self.shown.as_deref() != Some(self.html.as_str()) {
-            work.load = Some(sealed(&self.html));
-            self.shown = Some(self.html.clone());
+        let given = std::mem::take(&mut self.given);
+        let again = self.again.take().filter(|_| !given);
+        if (given || self.shown.is_none()) && self.shown.as_deref() != Some(self.html.as_str()) {
+            let html = again.unwrap_or_else(|| self.html.clone());
+            work.load = Some(sealed(&html));
+            self.shown = Some(html);
             self.ready = false;
             self.switched = None;
             // A new page's script has found nothing yet.
