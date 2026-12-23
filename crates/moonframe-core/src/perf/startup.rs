@@ -57,6 +57,41 @@ pub fn mark_once(guard: &AtomicBool, stage: &'static str) {
     }
 }
 
+/// End of the main element build. A benchmark can additionally require a
+/// named, enabled local button in the shell. Never log its name, dispatch
+/// input, borrow a live workspace in normal operation or schedule a frame.
+#[inline]
+pub fn first_view<W: std::ops::Deref<Target = crate::Workspace>>(
+    stage: &'static str,
+    workspace: impl FnOnce() -> W,
+) {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if !enabled() || DONE.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    record(stage);
+    if let Ok(label) = std::env::var("MOONFRAME_STARTUP_BUTTON")
+        && has_button(&workspace(), &label)
+    {
+        record("startup_button_ready");
+    }
+}
+
+fn has_button(workspace: &crate::Workspace, label: &str) -> bool {
+    workspace.problems().is_empty()
+        && workspace
+            .view_tree(crate::SHELL, &|_| true, &|_, _| None)
+            .is_ok_and(|tree| {
+                !tree.truncated
+                    && tree.nodes.iter().any(|node| {
+                        node.role == "button"
+                            && node.name == label
+                            && node.local_message
+                            && !node.disabled
+                    })
+            })
+}
+
 #[cold]
 #[inline(never)]
 fn record(stage: &'static str) {
@@ -74,6 +109,47 @@ fn record(stage: &'static str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn readiness_requires_an_enabled_local_button() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::{Acting, SHELL, ViewAct, Workspace};
+
+        let dir = tempfile::tempdir()?;
+        std::fs::write(
+            dir.path().join("main.luau"),
+            r#"return mod {
+                init = function() return { count = 0 } end,
+                update = function(state, msg)
+                    if msg == "inc" then state.count += 1 end
+                end,
+                view = function(state) return ui.column {
+                    ui.text "Label",
+                    ui.button { "Tick " .. state.count, msg = "inc" },
+                    ui.button { "Wait", msg = "inc", disabled = true },
+                    ui.button { "Remote", msg = "inc", to = "other" },
+                } end,
+            }"#,
+        )?;
+        let mut ws = Workspace::open_for_window(dir.path(), true, None, Default::default());
+        assert!(has_button(&ws, "Tick 0"), "{:?}", ws.problems());
+        for name in ["Label", "Wait", "Remote", "Missing"] {
+            assert!(!has_button(&ws, name));
+        }
+        let tree = ws.view_tree(SHELL, &|_| true, &|_, _| None)?;
+        let tick = tree
+            .nodes
+            .iter()
+            .find(|n| n.name == "Tick 0")
+            .ok_or("no tick")?;
+        let Acting::Send { owner, action } =
+            ws.view_act(SHELL, &|_| true, &tick.reference, &ViewAct::Click)?
+        else {
+            return Err("button lost its click".into());
+        };
+        ws.dispatch(&owner, &action);
+        assert!(has_button(&ws, "Tick 1"));
+        Ok(())
+    }
 
     #[test]
     fn disabled_when_env_unset_and_mark_is_noop() {

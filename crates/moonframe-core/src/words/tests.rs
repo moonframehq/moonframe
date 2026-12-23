@@ -153,6 +153,22 @@ fn broken_files_and_stray_translations_are_problems() {
 }
 
 #[test]
+fn formats_are_lazy_and_shared_only_within_a_load() {
+    let (french, _, _dir) = words(&["fr"]);
+    let module = french.clone();
+    assert_eq!(module.text("compose", None), "Écrire");
+    assert!(french.0.formats.get().is_none());
+    assert_eq!(module.formats().number(1234.5, None), "1\u{202f}234,5");
+    assert!(std::ptr::eq(module.formats(), french.formats()));
+
+    let worker = Words::from_snapshot(french.snapshot());
+    assert!(worker.0.formats.get().is_none());
+    assert_eq!(worker.formats().number(1234.5, None), "1\u{202f}234,5");
+    assert!(!std::ptr::eq(worker.formats(), french.formats()));
+    assert_eq!(Words::default().formats().number(1234.5, None), "1,234.5");
+}
+
+#[test]
 fn numbers_are_written_the_languages_way() {
     let english = Formats::new(&language("en-US"));
     let french = Formats::new(&language("fr"));
