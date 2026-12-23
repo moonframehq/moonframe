@@ -28,15 +28,16 @@ def pull(name, remote, local):
     # Only the movie is served, from a folder of its own, while it is copied.
     server = screencast.sh(
         name, 'd=$(mktemp -d) && ln "$1" "$d/" && cd "$d" && '
-              '{ nohup python3 -m http.server "$3" --bind "$2" >/dev/null 2>&1 & echo $!; }',
+              '{ nohup python3 -m http.server "$3" --bind "$2" >/dev/null 2>&1 & echo "$! $d"; }',
         remote, address, PORT)
-    pid = re.search(r"\d+", server).group()
+    pid, folder = re.search(r"(\d+) (/\S+)", server).groups()
     try:
         time.sleep(1)
         subprocess.run(["curl", "-sSf", "--retry", "5", "--retry-connrefused", "-o", str(local),
                         f"http://{address}:{PORT}/{movie.name}"], check=True)
     finally:
-        screencast.machine(name, "exec", "--", "kill", pid)
+        # With its link, which would keep the movie on the disk once deleted.
+        screencast.sh(name, 'kill "$1"; rm -r "$2"', pid, folder)
     theirs = screencast.sh(name, 'shasum -a 256 "$1"', remote).split()[0]
     if theirs != screencast.run("shasum", "-a", "256", str(local)).split()[0]:
         sys.exit("the copied movie does not match the guest's SHA-256")
