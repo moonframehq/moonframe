@@ -1,6 +1,7 @@
 //! What a frame of `ui.diagram` costs while nodes are dragged: a headless
 //! window with 1,000 placed nodes in view, one dragged and then 100,
-//! drawn frame after frame. Run in release:
+//! drawn frame after frame, with labels of two words and then with ones
+//! that have to wrap. Run in release:
 //!
 //!   cargo test --release -p moonframe --features capture,diagram diagram::bench -- --ignored --nocapture
 
@@ -16,10 +17,10 @@ use {
     },
 };
 
-fn diagram(n: usize, columns: usize) -> Diagram {
+fn diagram(n: usize, columns: usize, label: &str) -> Diagram {
     let mut d = Diagram::default();
     for i in 0..n {
-        let mut node = Node::new(format!("n{i}"), format!("Box {i}"));
+        let mut node = Node::new(format!("n{i}"), format!("{label} {i}"));
         node.at = Some(Rect::new(
             (i % columns) as f32 * 160.0,
             (i / columns) as f32 * 90.0,
@@ -52,7 +53,15 @@ fn frames_while_dragging() {
         gpui_platform_capture::current_headless_renderer,
     );
     cx.update(gpui_kit::init);
-    for (n, columns) in [(100, 10), (500, 25), (1000, 40)] {
+    const LONG: &str = "Status line, left and right ends, number";
+    for (n, columns, label) in [
+        (100, 10, "Box"),
+        (500, 25, "Box"),
+        (1000, 40, "Box"),
+        (100, 10, LONG),
+        (500, 25, LONG),
+        (1000, 40, LONG),
+    ] {
         let mut view = None;
         let handle = cx
             .open_window(size(px(1400.0), px(900.0)), |_, cx| {
@@ -74,7 +83,7 @@ fn frames_while_dragging() {
         cx.update_window(handle.into(), |_, window, cx| {
             view.update(cx, |v, cx| {
                 v.set_mode(Mode::Edit, cx);
-                v.set_diagram(diagram(n, columns), window, cx);
+                v.set_diagram(diagram(n, columns, label), window, cx);
             });
         })
         .expect("set");
@@ -119,7 +128,12 @@ fn frames_while_dragging() {
                 .collect();
             let zoom = cx.update(|cx| view.read(cx).camera().zoom);
             println!(
-                "{n:>5} nodes (zoom {:>3.0} %): idle {:>8.2?}, dragging one {:>8.2?}, dragging 100 {:>8.2?}",
+                "{n:>5} nodes, {} (zoom {:>3.0} %): idle {:>8.2?}, dragging one {:>8.2?}, dragging 100 {:>8.2?}",
+                if label == LONG {
+                    "long labels"
+                } else {
+                    "short labels"
+                },
                 zoom * 100.0,
                 median(idle),
                 median(one),

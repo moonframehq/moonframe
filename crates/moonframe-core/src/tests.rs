@@ -38,6 +38,7 @@ mod composer;
 mod composer_field;
 mod conformance;
 mod connect_card;
+mod diagram_board;
 mod diagram_editor;
 mod dictation;
 mod document;
