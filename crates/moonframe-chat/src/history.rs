@@ -1,0 +1,472 @@
+//! `[settings] history = true`: every chat stays, with what was said in it,
+//! in a database beside the chats' records (`<profile>.sqlite`), until the
+//! user deletes it. `app.chat.chats` is then only what is loaded, at most
+//! `keep` beside those that run, and the rest is asked for:
+//! - `{ history = "recent" | "favorites" | <folder>, after?, limit? }` for a
+//!   page of chats, newest first, and `{ search = text, folder?, .. }` for
+//!   those in which it was said;
+//! - `{ open_past = chat, wake? }` loads one, as `focus` shows one that is;
+//! - `{ viewing = chat | false }` says what the window shows, which is read;
+//! - `read`, `move`, `new_folder`, `rename_folder`, `delete_folder` and
+//!   `keep_chats`, as `folders` and `retention` have them.
+//!
+//! `app.chat.history` counts them, and its `revision` changes when a page may
+//! be out of date. What was said is kept as a turn ends, never as it streams.
+//! One thread has the database, so nothing here waits on a disk but that.
+
+// keep-sorted start
+mod claude;
+mod day;
+mod db;
+mod folders;
+mod pages;
+mod past;
+mod retention;
+mod said;
+mod save;
+mod words;
+mod worker;
+// keep-sorted end
+
+pub(crate) use past::Past;
+
+use {
+    crate::{Chats, State, lock, now_ms, recording},
+    chrono::Local,
+    db::{Db, Record},
+    herdr_chat_protocol::{Change, EntryKind, ServerMessage, Transcript},
+    moonframe_providers::{Handle, Origin},
+    past::Stands,
+    save::{When, Words},
+    serde_json::{Value, json},
+    std::{
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+            mpsc::{self, Sender},
+        },
+        thread::{self, JoinHandle},
+        time::{Duration, Instant},
+    },
+};
+
+/// How long the app waits, as it closes, for the last words to be kept.
+const LAST: Duration = Duration::from_millis(1500);
+
+/// The messages the database's thread answers.
+const ASKED: &[&str] = &[
+    // keep-sorted start
+    "delete_folder",
+    "history",
+    "keep_chats",
+    "move",
+    "new_folder",
+    "open_past",
+    "read",
+    "rename_folder",
+    "search",
+    // keep-sorted end
+];
+
+/// What the database's thread is asked to do.
+enum Job {
+    // keep-sorted start
+    Ask(Ask),
+    /// Another day began.
+    Day,
+    /// The user closed this chat.
+    Delete(String),
+    /// Bring back what was said in a chat that is loaded.
+    Fill(String),
+    /// The chats of the last launch are all told.
+    Launch,
+    Records(Vec<Record>),
+    Save(Box<Words>),
+    /// This chat is shown to the user.
+    Seen(String),
+    /// A chat's agent began to work, or stopped.
+    Working,
+    // keep-sorted end
+}
+
+/// A mod's message, and whom to answer.
+struct Ask {
+    from: Origin,
+    to: String,
+    owner: String,
+    action: &'static str,
+    message: Value,
+}
+
+impl Ask {
+    fn answer(&self, host: &Handle, result: Result<Value, String>) {
+        let mut answer = result.unwrap_or_else(|error| json!({ "ok": false, "error": error }));
+        if answer.get("ok").is_none() {
+            answer["ok"] = json!(true);
+        }
+        answer["action"] = json!(self.action);
+        let reply = self.message.get("id").cloned();
+        answer["reply"] = reply.unwrap_or_else(|| json!(self.action));
+        if let Ok(data) = moonframe_providers::from_json(&answer) {
+            host.send_to_origin(self.from, &self.to, data);
+        }
+    }
+}
+
+/// A chat to start again now that it is loaded.
+struct Wake {
+    owner: String,
+    chat: String,
+}
+
+#[derive(Default)]
+pub(crate) struct History {
+    /// None without a history.
+    jobs: Option<Sender<Job>>,
+    /// `app.chat.history`.
+    pub(crate) shared: Value,
+    /// What each window shows.
+    viewing: Vec<((Origin, String), String)>,
+    /// The day the pages' headings are for.
+    day: i32,
+    wakes: Vec<Wake>,
+    /// `[settings] keep`.
+    keep: Option<usize>,
+    /// The database takes nothing at the moment.
+    failing: bool,
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl History {
+    pub(crate) fn on(&self) -> bool {
+        self.jobs.is_some()
+    }
+
+    /// Whether an ended chat is safe with it, to leave memory.
+    pub(crate) fn holds(&self) -> bool {
+        self.on() && !self.failing
+    }
+
+    fn send(&self, job: Job) {
+        if let Some(jobs) = &self.jobs {
+            let _ = jobs.send(job);
+        }
+    }
+
+    /// Whether a window shows the chat `id`.
+    pub(crate) fn sees(&self, id: &str) -> bool {
+        self.viewing.iter().any(|(_, chat)| chat == id)
+    }
+
+    /// The chat `id`, closed, goes for good.
+    pub(crate) fn forget(&self, id: &str) {
+        self.send(Job::Delete(id.to_owned()));
+    }
+}
+
+/// What a message of the chat program may mean for the history.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Told {
+    /// The whole transcript.
+    All,
+    Prompt,
+    TurnEnded,
+    Other,
+}
+
+impl Told {
+    pub(crate) fn by(message: &ServerMessage) -> Self {
+        match message {
+            ServerMessage::Snapshot { .. } => Self::All,
+            ServerMessage::Change {
+                change: Change::Push { entry },
+                ..
+            } => match entry.kind {
+                EntryKind::User { .. } => Self::Prompt,
+                EntryKind::Turn(_) => Self::TurnEnded,
+                _ => Self::Other,
+            },
+            _ => Self::Other,
+        }
+    }
+}
+
+/// The chat `id` was heard from, `told` being what: keeps what was said when
+/// a prompt came or a turn ended, and nothing while an answer streams.
+pub(crate) fn heard(state: &mut State, id: &str, told: Told) {
+    if !state.history.on() {
+        return;
+    }
+    let Some(chat) = state.chats.iter_mut().find(|chat| chat.id == id) else {
+        return;
+    };
+    chat.draw();
+    let Some(transcript) = chat.transcript.as_ref() else {
+        return;
+    };
+    if chat.agent == recording::AGENT {
+        return;
+    }
+    let stands = Stands::of(&transcript.status);
+    let was = std::mem::replace(&mut chat.past.stands, stands);
+    let when = match told {
+        // An agent may be telling an old session, a message at a time.
+        _ if stands == Stands::Starting => None,
+        Told::All if stands == Stands::Working => Some(When::During),
+        Told::All => Some(When::Told),
+        _ if was == Stands::Starting => Some(When::Told),
+        Told::Prompt => Some(When::During),
+        Told::TurnEnded => Some(When::Finished),
+        Told::Other if was == Stands::Working && stands != was => Some(When::Finished),
+        Told::Other => None,
+    };
+    let title = title(transcript);
+    let named = title.is_some() && title != chat.past.title;
+    if when.is_some() || named {
+        keep(state, id, when);
+    }
+    if (was == Stands::Working) != (stands == Stands::Working) {
+        state.history.send(Job::Working);
+    }
+}
+
+/// The program of the chat `id` ended, perhaps in the middle of a turn.
+pub(crate) fn gone(state: &mut State, id: &str) {
+    if let Some(chat) = state.chats.iter_mut().find(|chat| chat.id == id)
+        && std::mem::replace(&mut chat.past.stands, Stands::Quiet) == Stands::Working
+        && state.history.on()
+    {
+        keep(state, id, Some(When::Finished));
+        state.history.send(Job::Working);
+    }
+}
+
+/// Sends what was said in the chat `id` to be kept, or with no `when` only
+/// what it is called.
+fn keep(state: &mut State, id: &str, when: Option<When>) {
+    let seen = state.history.sees(id);
+    let Some(chat) = state.chats.iter_mut().find(|chat| chat.id == id) else {
+        return;
+    };
+    let Some(transcript) = &chat.transcript else {
+        return;
+    };
+    let title = title(transcript);
+    if title.is_some() {
+        chat.past.title.clone_from(&title);
+    }
+    let words = Words {
+        said: when.map_or_else(Vec::new, |_| said::of(transcript)),
+        record: Record::of(chat),
+        title,
+        when: when.unwrap_or(When::During),
+        seen,
+    };
+    state.history.send(Job::Save(Box::new(words)));
+}
+
+/// What the agent calls its session, where it is no part of the app's brief.
+fn title(transcript: &Transcript) -> Option<String> {
+    let title = transcript.session.as_ref()?.title.as_deref()?;
+    let title = moonframe_chat_view::unframe(title).1.lines().next()?.trim();
+    (!title.is_empty() && !title.starts_with('<')).then(|| title.chars().take(200).collect())
+}
+
+impl Chats {
+    /// Opens the history, before the chats of the last launch are attached
+    /// to. Without it, chats work as in an app that keeps none.
+    pub(crate) fn open_history(&mut self, host: &Handle) {
+        let Some(store) = &self.store else {
+            return;
+        };
+        let mut state = lock(&self.state);
+        let opened = Db::open(&store.with_extension("sqlite"))
+            .and_then(|db| db.summary().map(|summary| (db, summary)));
+        let (db, summary) = match opened {
+            Ok(opened) => opened,
+            Err(error) => {
+                tracing::warn!("chat: no history: {error}");
+                state.history.shared = json!({
+                    "revision": 0, "total": 0, "unread": 0, "folders": [],
+                    "keep": { "days": 0, "favorites": true, "filed": true },
+                    "error": error.to_string(),
+                });
+                return;
+            },
+        };
+        let (jobs, asked) = mpsc::channel();
+        let worker = worker::Worker {
+            db,
+            shared: Arc::clone(&self.state),
+            host: host.clone(),
+            stop: Arc::clone(&state.history.stop),
+            revision: now_ms(),
+            changed: false,
+            purge: false,
+            unheard: Vec::new(),
+        };
+        state.history.shared = summary;
+        state.history.shared["revision"] = json!(worker.revision);
+        state.history.day = day::of(now_ms(), &Local);
+        state.history.keep = self.keep;
+        let thread = thread::Builder::new()
+            .name("chat-history".to_owned())
+            .spawn(move || worker.run(&asked));
+        match thread {
+            Ok(thread) => {
+                state.history.thread = Some(thread);
+                state.history.jobs = Some(jobs);
+            },
+            Err(error) => tracing::warn!("chat: no history: {error}"),
+        }
+    }
+
+    /// The chats of the last launch are back.
+    pub(crate) fn launched(&self) {
+        let state = lock(&self.state);
+        state.keep_records();
+        state.history.send(Job::Launch);
+    }
+
+    pub(crate) fn tick_history(&mut self, host: &Handle) {
+        let wakes = {
+            let mut state = lock(&self.state);
+            if !state.history.on() {
+                return;
+            }
+            let day = day::of(now_ms(), &Local);
+            if std::mem::replace(&mut state.history.day, day) != day {
+                state.history.send(Job::Day);
+            }
+            std::mem::take(&mut state.history.wakes)
+        };
+        for Wake { owner, chat } in wakes {
+            self.wake(host, &owner, &chat);
+        }
+    }
+
+    /// Whether the history answers `action` of `message`: all about chats it
+    /// alone has, and about folders and pages.
+    pub(crate) fn asks_history(&self, action: &str, message: &Value) -> bool {
+        if ASKED.contains(&action) || action == "viewing" {
+            return true;
+        }
+        let state = lock(&self.state);
+        matches!(action, "favorite" | "close")
+            && state.history.on()
+            && message
+                .get(action)
+                .and_then(Value::as_str)
+                .is_some_and(|id| state.chat(id).is_none())
+    }
+
+    /// Does `action`, sent by `from` of the mod `owner`, or has it answered.
+    pub(crate) fn ask_history(
+        &mut self,
+        host: &Handle,
+        (from, owner): (&str, &str),
+        action: &'static str,
+        message: &Value,
+    ) -> Result<Option<Value>, String> {
+        let named = message.get(action).and_then(Value::as_str);
+        let mut state = lock(&self.state);
+        if action == "read" && named.is_none() {
+            state.examples.read_all();
+        }
+        if !state.history.on() {
+            return Err("this app keeps no history".to_owned());
+        }
+        if action == "viewing" {
+            let window = (host.origin(), from.to_owned());
+            state.history.viewing.retain(|(at, _)| *at != window);
+            if let Some(id) = named {
+                state.history.viewing.push((window, id.to_owned()));
+                state.history.send(Job::Seen(id.to_owned()));
+            }
+            return Ok(Some(json!({})));
+        }
+        if action == "open_past"
+            && let Some(id) = named
+            && state.chats.iter().any(|chat| chat.id == id)
+        {
+            state.shown.show(id);
+            state.fill(id);
+            drop(state);
+            if message.get("wake") == Some(&Value::Bool(true)) {
+                self.wake(host, owner, id);
+            }
+            return Ok(Some(json!({ "chat": id })));
+        }
+        state.history.send(Job::Ask(Ask {
+            from: host.origin(),
+            to: from.to_owned(),
+            owner: owner.to_owned(),
+            action,
+            message: message.clone(),
+        }));
+        // Answered from the history's own thread.
+        Ok(None)
+    }
+}
+
+impl State {
+    /// Has what was said in the chat `id` shown, where nothing is.
+    pub(crate) fn fill(&self, id: &str) {
+        let mut chats = self.chats.iter();
+        if self.history.on() && chats.any(|chat| chat.id == id && chat.silent()) {
+            self.history.send(Job::Fill(id.to_owned()));
+        }
+    }
+
+    /// Keeps the chats' records, as they changed.
+    pub(crate) fn keep_records(&self) {
+        if !self.history.on() {
+            return;
+        }
+        let kept = self.chats.iter();
+        let kept = kept.filter(|chat| chat.agent != recording::AGENT);
+        self.history
+            .send(Job::Records(kept.map(Record::of).collect()));
+    }
+
+    /// The app closes: keeps what was said so far, and takes the history's
+    /// thread, for [`finish`].
+    pub(crate) fn close_history(&mut self) -> Option<JoinHandle<()>> {
+        let working: Vec<String> = self
+            .chats
+            .iter()
+            .filter(|chat| chat.past.stands == Stands::Working)
+            .map(|chat| chat.id.clone())
+            .collect();
+        if self.history.on() {
+            for id in working {
+                keep(self, &id, Some(When::During));
+            }
+        }
+        self.history.stop.store(true, Ordering::Relaxed);
+        self.history.jobs = None;
+        self.history.thread.take()
+    }
+}
+
+/// Waits a moment for the history's thread, with no lock held.
+pub(crate) fn finish(thread: JoinHandle<()>) {
+    let deadline = Instant::now() + LAST;
+    while !thread.is_finished() {
+        if Instant::now() > deadline {
+            tracing::warn!("chat: the history is still being written");
+            return;
+        }
+        thread::sleep(Duration::from_millis(2));
+    }
+    let _ = thread.join();
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::print_stdout)]
+mod bench;

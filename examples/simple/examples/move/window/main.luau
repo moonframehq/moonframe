@@ -3,7 +3,10 @@ local checkbox = use "checkbox"
 local kanban_column = use "kanban-column"
 
 -- 1: a board. 2: the same tasks as a list, soonest first.
-local STEP = {step}
+local STEP = 1
+-- In the app an example runs confined, and nothing is dragged out of such a
+-- window: a click moves a card on. The website's build turns this on.
+local DRAGS = false
 
 local COLUMNS = {
 	{ id = "todo", title = "To do", color = "#e3814f" },
@@ -45,6 +48,11 @@ local function dated(at)
 	return ui.column { style = { gap = 0 }, table.unpack(rows) }
 end
 
+-- Where a click takes a card: the next column, and from the last the first.
+local function after(at)
+	return if at == "todo" then "doing" elseif at == "doing" then "done" else "todo"
+end
+
 return mod {
 	tab = { title = "The move", icon = "truck", props = { chat = "left", width = 350 } },
 	agents = true,
@@ -58,6 +66,8 @@ return mod {
 			state.at[msg.carry.task] = msg.drop
 		elseif type(msg) == "table" and msg.tick then
 			state.at[msg.tick] = if msg.done then "done" else "todo"
+		elseif type(msg) == "table" and msg.on then
+			state.at[msg.on] = after(msg.from)
 		end
 	end,
 	view = function(state, app)
@@ -68,7 +78,8 @@ return mod {
 				if (state.at[task.id] or task.at) == column.id then
 					table.insert(cards, board_card {
 						title = task.title, subtitle = task.subtitle, date = task.date, labels = task.labels,
-						owner = task.owner, owner_color = PEOPLE[task.owner], carry = { task = task.id },
+						owner = task.owner, owner_color = PEOPLE[task.owner],
+						msg = if DRAGS then nil else { on = task.id, from = column.id }, carry = if DRAGS then { task = task.id } else nil,
 					})
 				end
 			end
@@ -76,7 +87,7 @@ return mod {
 				done = #cards
 			end
 			table.insert(columns, kanban_column {
-				title = column.title, color = column.color, count = #cards, width = 244, accept = { drop = column.id },
+				title = column.title, color = column.color, count = #cards, width = 244, accept = if DRAGS then { drop = column.id } else nil,
 				table.unpack(cards),
 			})
 		end
@@ -84,7 +95,7 @@ return mod {
 			ui.row { align = "end",
 				ui.column { style = { gap = 4 },
 					ui.text { "Moving on March 13", size = "headline", weight = "semibold" },
-					ui.text { if STEP == 1 then "Drag a card as things get done" else "Soonest first", tone = "muted" },
+					ui.text { if STEP == 1 then (if DRAGS then "Drag a card as things get done" else "Click a card to move it on") else "Soonest first", tone = "muted" },
 				},
 				ui.spacer(),
 				ui.text { `{done} of {#TASKS} done`, size = "large", weight = "medium" },

@@ -1,7 +1,7 @@
 local prose_editor = use "prose-editor"
 
 -- 1: the first draft. 2: a shorter one.
-local STEP = {step}
+local STEP = 1
 
 local DRAFTS = { [[Maya and Tom,
 

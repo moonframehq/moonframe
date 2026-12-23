@@ -8,6 +8,7 @@ use {
 };
 
 const SHARE: &str = "shell/chat-share#share-1";
+const LIST: &str = "shell/chat-history#list";
 const OPEN: &str = "shell/open-copy#open";
 
 fn map<const N: usize>(fields: [(&'static str, Data); N]) -> Data {
@@ -209,8 +210,9 @@ fn a_copy_is_kept_only_once_the_user_says_so_then_shows_with_its_window() {
     assert!(ws.slot("shell/agent-chat#talk-1").is_none());
     // It is listed, and leaves as it is deleted.
     ws.send(SHELL, SHELL, "history".into());
-    assert!(format!("{:?}", ws.slot(SHELL).unwrap().view()).contains("From Ana"));
-    ws.send(SHELL, SHELL, map([("delete_copy", "c1".into())]));
+    ws.send(LIST, LIST, map([("go", "received".into())]));
+    assert!(format!("{:?}", ws.slot(LIST).unwrap().view()).contains("From Ana"));
+    ws.send(LIST, LIST, map([("delete_copy", "c1".into())]));
     assert_eq!(
         sent(&mut ws, "delete_copy").get("delete_copy"),
         Some(&"c1".into())

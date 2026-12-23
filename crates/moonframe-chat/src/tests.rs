@@ -3,6 +3,7 @@ use {
     crate::commands::{MAX_CONTEXT, command},
     herdr_chat_protocol::{Change, Entry, EntryId, EntryKind},
     moonframe_providers::Event,
+    std::path::Path,
 };
 
 pub(crate) type Seen = Arc<Mutex<Vec<Event>>>;
@@ -18,7 +19,7 @@ pub(crate) fn host(settings: &str, dir: &Path) -> (Handle, Seen) {
     (Handle::new("chat", dir, settings, events), seen)
 }
 
-fn message(text: &str) -> Data {
+pub(crate) fn message(text: &str) -> Data {
     moonframe_providers::from_json(&serde_json::from_str(text).unwrap()).unwrap()
 }
 
@@ -44,7 +45,7 @@ pub(crate) fn published(seen: &Seen) -> Value {
         .unwrap()
 }
 
-fn chats(dir: &Path, settings: &str) -> (Chats, Handle, Seen) {
+pub(crate) fn chats(dir: &Path, settings: &str) -> (Chats, Handle, Seen) {
     let store = dir.join("chats.json");
     // As a JSON string, so a Windows path's backslashes are escaped.
     let store = serde_json::to_string(&store.display().to_string()).unwrap();
@@ -603,6 +604,7 @@ fn commands_wait_for_a_starting_chat_and_answer_their_sender() {
         held: Vec::new(),
         closing: false,
         favorite: false,
+        past: history::Past::default(),
     };
     {
         let mut state = lock(&chats.state);
@@ -669,6 +671,7 @@ fn the_start_context_goes_only_with_the_first_prompt_even_one_with_its_own() {
             held: Vec::new(),
             closing: false,
             favorite: false,
+            past: history::Past::default(),
         });
     }
     chats.receive(
@@ -941,6 +944,7 @@ fn only_a_live_chat_working_keeps_its_clock_ticking() {
             held: Vec::new(),
             closing: false,
             favorite: false,
+            past: history::Past::default(),
         }
     };
     assert!(project::ticking(&chat(Phase::Live)));

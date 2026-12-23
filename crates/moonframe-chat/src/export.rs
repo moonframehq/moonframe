@@ -17,7 +17,7 @@
 // keep-sorted start
 pub(crate) mod clean;
 mod pages;
-mod session;
+pub(crate) mod session;
 // keep-sorted end
 
 use {
@@ -270,7 +270,7 @@ impl Source {
             cwd: PathBuf::from(&chat.cwd),
             created: chat.created,
             session: chat.session.clone(),
-            transcript: chat.transcript.clone(),
+            transcript: chat.told().cloned(),
             title: title.to_owned(),
             note: note.to_owned(),
         }

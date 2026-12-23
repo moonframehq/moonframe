@@ -1,0 +1,451 @@
+//! The thread that has the database: it keeps what is said and answers what
+//! mods ask, in the order it was asked.
+
+use {
+    super::{
+        Ask, Job, Wake,
+        db::{Db, Fault, Result, time},
+        claude, pages::{self, Now, Place},
+        past::Stands,
+        retention::Keep,
+        said,
+    },
+    crate::{Chat, Phase, Shared, keep, lock, now_ms, recording, wake},
+    moonframe_providers::Handle,
+    serde_json::{Value, json},
+    std::{
+        collections::{HashSet, VecDeque},
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+            mpsc::{Receiver, RecvTimeoutError},
+        },
+        time::{Duration, Instant},
+    },
+};
+
+/// How long nothing must happen before what deleted chats left is cleared.
+const IDLE: Duration = Duration::from_secs(5);
+/// How often lists hear of chats from before the history as they are read.
+const PACE: Duration = Duration::from_millis(500);
+
+pub(super) struct Worker {
+    pub(super) db: Db,
+    pub(super) shared: Shared,
+    pub(super) host: Handle,
+    /// The app is closing: nothing long starts any more.
+    pub(super) stop: Arc<AtomicBool>,
+    /// Counts from when it started, so that no two launches share one.
+    pub(super) revision: u64,
+    /// Something a list shows changed since `app.chat.history` last did.
+    pub(super) changed: bool,
+    pub(super) purge: bool,
+    /// Chats and their Claude sessions, still to be read.
+    pub(super) unheard: Vec<(i64, String)>,
+}
+
+impl Worker {
+    pub(super) fn run(mut self, jobs: &Receiver<Job>) {
+        let mut waiting = VecDeque::new();
+        let mut told = Instant::now();
+        loop {
+            waiting.extend(jobs.try_iter());
+            let job = match waiting.pop_front() {
+                Some(job) => job,
+                None => {
+                    if self.unheard.is_empty() || told.elapsed() > PACE {
+                        self.tell();
+                        told = Instant::now();
+                    }
+                    if !self.stop.load(Ordering::Relaxed)
+                        && let Some((n, session)) = self.unheard.pop()
+                    {
+                        let heard = self.hear(n, &session);
+                        self.log(heard);
+                        continue;
+                    }
+                    let next = if self.purge {
+                        jobs.recv_timeout(IDLE)
+                    } else {
+                        jobs.recv().map_err(|_| RecvTimeoutError::Disconnected)
+                    };
+                    match next {
+                        Ok(job) => job,
+                        Err(RecvTimeoutError::Timeout) => {
+                            self.purge = false;
+                            let purged = self.db.purge().and_then(|()| self.db.set("purge", 0));
+                            self.log(purged);
+                            continue;
+                        },
+                        Err(RecvTimeoutError::Disconnected) => return,
+                    }
+                },
+            };
+            if !replaced(&job, &waiting) {
+                self.work(job);
+            }
+        }
+    }
+
+    /// Logs a failure; the chats go on, and the next save tells all again.
+    fn log(&self, result: Result<()>) {
+        let failed = result.is_err();
+        if let Err(error) = result {
+            tracing::warn!("chat: {error}");
+        }
+        lock(&self.shared).history.failing = failed;
+    }
+
+    fn work(&mut self, job: Job) {
+        let now = now_ms();
+        match job {
+            Job::Ask(ask) => {
+                let answer = self.answer(&ask, now);
+                // Known to lists before the one who asked hears it is done.
+                self.tell();
+                let answer = match answer {
+                    Ok(None) => return,
+                    Ok(Some(answer)) => Ok(answer),
+                    Err(fault) => Err(fault.to_string()),
+                };
+                ask.answer(&self.host, answer);
+            },
+            Job::Records(records) => {
+                let kept = self.db.whole(|db| {
+                    let mut changed = false;
+                    for record in &records {
+                        changed |= db.record(record, now)?;
+                    }
+                    Ok(changed)
+                });
+                self.changed |= *kept.as_ref().unwrap_or(&false);
+                self.log(kept.map(|_| ()));
+            },
+            Job::Save(words) => {
+                self.changed = true;
+                let saved = self.db.save(&words, now);
+                self.log(saved);
+            },
+            Job::Working => self.changed = true,
+            Job::Seen(chat) => {
+                let read = self.db.run(
+                    "UPDATE chats SET unread = 0 WHERE id = ? AND unread = 1",
+                    [chat],
+                );
+                self.changed |= matches!(read, Ok(1..));
+                self.log(read.map(|_| ()));
+            },
+            Job::Delete(chat) => {
+                let deleted = self.find(&chat).and_then(|n| self.delete(&[n]));
+                self.log(deleted);
+            },
+            Job::Fill(chat) => {
+                let words = self.find(&chat).and_then(|n| self.db.messages(n));
+                if let Ok(words) = words {
+                    let mut state = lock(&self.shared);
+                    if let Some(chat) = state.chats.iter_mut().find(|found| found.id == chat) {
+                        chat.recall(said::entries(words));
+                        state.dirty = true;
+                    }
+                    drop(state);
+                    self.host.wake();
+                }
+            },
+            Job::Launch => {
+                let launched = self.launch(now);
+                self.log(launched);
+            },
+            Job::Day => {
+                // Today's chats are yesterday's.
+                self.changed = true;
+                let swept = self.sweep_due(now);
+                self.log(swept);
+            },
+        }
+    }
+
+    fn launch(&mut self, now: u64) -> Result<()> {
+        self.changed = true;
+        self.purge = self.db.setting("purge")? == Some(1);
+        self.sweep_due(now)?;
+        self.unheard = self.db.all(
+            "SELECT n, session FROM chats
+             WHERE heard = 0 AND agent = 'claude' AND session IS NOT NULL ORDER BY updated",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        Ok(())
+    }
+
+    /// Takes in what Claude recorded of a chat from before the history.
+    fn hear(&mut self, n: i64, session: &str) -> Result<()> {
+        let stop = Arc::clone(&self.stop);
+        let Some((said, last)) = claude::said(session, || stop.load(Ordering::Relaxed)) else {
+            if !self.stop.load(Ordering::Relaxed) {
+                self.db.run("UPDATE chats SET heard = 2 WHERE n = ?", [n])?;
+            }
+            return Ok(());
+        };
+        self.changed |= self.db.take(n, &said, last)?;
+        Ok(())
+    }
+
+    /// Shares `app.chat.history`, when it changed.
+    fn tell(&mut self) {
+        if !std::mem::take(&mut self.changed) {
+            return;
+        }
+        self.revision += 1;
+        match self.db.summary() {
+            Ok(mut summary) => {
+                summary["revision"] = json!(self.revision);
+                let mut state = lock(&self.shared);
+                state.history.shared = summary;
+                state.dirty = true;
+                drop(state);
+                self.host.wake();
+            },
+            Err(error) => tracing::warn!("chat: {error}"),
+        }
+    }
+
+    fn find(&self, chat: &str) -> Result<i64> {
+        let n = self
+            .db
+            .one("SELECT n FROM chats WHERE id = ?", [chat], |row| row.get(0))?;
+        n.ok_or_else(|| "no such chat".into())
+    }
+
+    fn delete(&mut self, chats: &[i64]) -> Result<()> {
+        self.db.whole(|db| {
+            for n in chats {
+                db.delete(*n)?;
+            }
+            db.set("purge", 1)
+        })?;
+        self.unheard.retain(|(n, _)| !chats.contains(n));
+        self.purge = true;
+        self.changed = true;
+        Ok(())
+    }
+
+    /// Deletes what the user's own setting says, unless the clock leapt.
+    fn sweep_due(&mut self, now: u64) -> Result<()> {
+        let keep = self.db.keep()?;
+        if self.db.settled(now)? {
+            self.sweep(keep, now)?;
+        } else if keep.days > 0 {
+            tracing::info!("chat: the clock is far ahead, so no old chat is deleted yet");
+        }
+        Ok(())
+    }
+
+    fn sweep(&mut self, keep: Keep, now: u64) -> Result<usize> {
+        let old = self.db.old(keep, now, &HashSet::new())?;
+        if old.is_empty() {
+            return Ok(0);
+        }
+        let mut going = Vec::new();
+        {
+            // Out of the chats loaded first, so none can start meanwhile.
+            let mut state = lock(&self.shared);
+            for (n, id) in old {
+                if !state.is_busy(&id) {
+                    state.chats.retain(|chat| chat.id != id);
+                    going.push(n);
+                }
+            }
+            state.unsaved = true;
+            state.dirty = true;
+        }
+        self.delete(&going)?;
+        Ok(going.len())
+    }
+
+    fn answer(&mut self, ask: &Ask, now: u64) -> Result<Option<Value>> {
+        let message = &ask.message;
+        let value = message.get(ask.action).unwrap_or(&Value::Null);
+        let named = || {
+            let name = value.as_str();
+            name.ok_or_else(|| Fault::from(format!("`{}` is a string", ask.action)))
+        };
+        let on = |key: &str| message.get(key).and_then(Value::as_bool);
+        let working = || -> HashSet<String> {
+            let state = lock(&self.shared);
+            let working = state.chats.iter().filter(|chat| {
+                chat.phase == Phase::Live && chat.past.stands == Stands::Working
+            });
+            working.map(|chat| chat.id.clone()).collect()
+        };
+        let answer = match ask.action {
+            "history" => {
+                let after = message.get("after").and_then(Value::as_str);
+                let now = Now {
+                    time: now,
+                    working: &working(),
+                };
+                self.db
+                    .page(Place::read(named()?)?, after, pages::limit(message), &now)?
+            },
+            "search" => {
+                let place = message.get("folder").and_then(Value::as_str);
+                let place = place.map_or(Ok(Place::All), Place::read)?;
+                let now = Now {
+                    time: now,
+                    working: &working(),
+                };
+                let mut hits =
+                    self.db
+                        .search(named()?, place, pages::limit(message), &now)?;
+                hits["seq"] = message.get("seq").cloned().unwrap_or_default();
+                return Ok(Some(hits));
+            },
+            "open_past" => {
+                self.open(named()?, &ask.owner, on("wake") == Some(true))?;
+                json!({ "chat": value })
+            },
+            "favorite" => {
+                let on = on("on").ok_or("`on` is true or false")?;
+                self.db.favorite(&ask.owner, named()?, on)?;
+                self.changed = true;
+                json!({ "chat": value })
+            },
+            "close" => {
+                let n = self.db.one(
+                    "SELECT n FROM chats WHERE id = ? AND owner = ?",
+                    [named()?, &ask.owner],
+                    |row| row.get(0),
+                )?;
+                self.delete(&[n.ok_or("no such chat")?])?;
+                json!({ "chat": value })
+            },
+            "read" => {
+                if value == &Value::Bool(true) {
+                    self.db.read_all()?;
+                } else {
+                    self.db
+                        .read(&ask.owner, named()?, on("on").unwrap_or(true))?;
+                }
+                self.changed = true;
+                json!({ "chat": value.as_str() })
+            },
+            "move" => {
+                let folder = match message.get("folder") {
+                    Some(Value::Bool(false)) => None,
+                    Some(Value::String(name)) => Some(pages::folder(name)?),
+                    _ => return Err("`folder` is a folder's id, or false".into()),
+                };
+                self.db.file(&ask.owner, named()?, folder)?;
+                self.changed = true;
+                json!({ "chat": value })
+            },
+            "new_folder" => {
+                let id = self.db.new_folder(named()?)?;
+                self.changed = true;
+                json!({ "folder": pages::folder_name(id) })
+            },
+            "rename_folder" => {
+                let name = message.get("name").and_then(Value::as_str);
+                self.db
+                    .rename_folder(pages::folder(named()?)?, name.unwrap_or_default())?;
+                self.changed = true;
+                json!({ "folder": value })
+            },
+            "delete_folder" => {
+                self.db.delete_folder(pages::folder(named()?)?)?;
+                self.changed = true;
+                json!({ "folder": value })
+            },
+            "keep_chats" => {
+                let keep = Keep::read(value)?;
+                if on("confirm") == Some(true) {
+                    self.db.set_keep(keep, now)?;
+                    self.changed = true;
+                    json!({ "deleted": self.sweep(keep, now)? })
+                } else {
+                    let busy = lock(&self.shared).busy();
+                    json!({ "would_delete": self.db.old(keep, now, &busy)?.len() })
+                }
+            },
+            _ => return Err(format!("unknown action `{}`", ask.action).into()),
+        };
+        Ok(Some(answer))
+    }
+
+    /// Loads the chat `id` among the others, with what was said in it.
+    fn open(&self, id: &str, owner: &str, wake: bool) -> Result<()> {
+        let found = self.db.one(
+            "SELECT n, owner, agent, cwd, created, session, favorite, asleep, title FROM chats
+             WHERE id = ?",
+            [id],
+            |row| {
+                let why = if row.get(7)? {
+                    wake::ASLEEP
+                } else {
+                    "the chat had ended"
+                };
+                let mut chat =
+                    Chat::starting(id.to_owned(), row.get(1)?, row.get(2)?, row.get(3)?);
+                chat.created = time(row.get(4)?);
+                chat.session = row.get(5)?;
+                chat.favorite = row.get(6)?;
+                chat.phase = Phase::Ended(why.to_owned());
+                chat.past.title = row.get(8)?;
+                Ok((row.get(0)?, chat))
+            },
+        )?;
+        let (n, mut chat): (i64, Chat) = found.ok_or("no such chat")?;
+        chat.recall(said::entries(self.db.messages(n)?));
+        let mut state = lock(&self.shared);
+        // Asked for twice, it is there already.
+        if !state.chats.iter().any(|loaded| loaded.id == id) {
+            state.chats.insert(0, chat);
+        }
+        state.shown.show(id);
+        let most = state.history.keep;
+        keep::trim(&mut state, false, most);
+        if wake {
+            state.history.wakes.push(Wake {
+                owner: owner.to_owned(),
+                chat: id.to_owned(),
+            });
+        }
+        state.unsaved = true;
+        state.dirty = true;
+        drop(state);
+        self.host.wake();
+        Ok(())
+    }
+}
+
+/// Whether a later search of the same view waits, so nobody reads this one's.
+fn replaced(job: &Job, waiting: &VecDeque<Job>) -> bool {
+    let Job::Ask(ask) = job else {
+        return false;
+    };
+    ask.action == "search"
+        && waiting.iter().any(|later| {
+            matches!(later, Job::Ask(later)
+                if later.action == "search" && later.from == ask.from && later.to == ask.to)
+        })
+}
+
+impl crate::State {
+    /// Whether the chat `id` runs, or a window shows it: neither goes for
+    /// being old.
+    pub(super) fn is_busy(&self, id: &str) -> bool {
+        self.history.sees(id)
+            || self.shown.rank(id).is_some()
+            || self.chats.iter().any(|chat| {
+                chat.id == id && !matches!(chat.phase, Phase::Ended(_) | Phase::Failed(_))
+            })
+    }
+
+    fn busy(&self) -> HashSet<String> {
+        let loaded = self.chats.iter().filter(|chat| chat.agent != recording::AGENT);
+        loaded
+            .map(|chat| chat.id.clone())
+            .filter(|id| self.is_busy(id))
+            .collect()
+    }
+}

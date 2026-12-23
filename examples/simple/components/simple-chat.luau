@@ -5,7 +5,7 @@
 
 local agent_chat = use "agent-chat"
 
-type Props = { app: any, seat: number, window: number?, locates: boolean?, chat: string?, started: any, link: any, launcher: boolean?, room: any?, ideas: { any }? }
+type Props = { app: any, seat: number, window: number?, locates: boolean?, chat: string?, started: any, link: any, launcher: boolean?, loading: boolean?, room: any?, ideas: { any }? }
 
 -- What the agent is told. {dir} is its working folder, {name} its window's
 -- mod, {check} the command that checks the app, {parts} where the
@@ -183,6 +183,24 @@ local STARTERS = {
 	{ label = "Compare two options", prompt = "Help me compare two options side by side. Ask me what they are." },
 }
 
+-- What a new chat offers: the examples first, until the user has opened one or
+-- has a chat of their own, then prompts.
+local function offered(ideas: { any }?, service: any): { any }
+	local out: { any } = {}
+	local examples = service and service.examples
+	if examples and not examples.hidden then
+		local count = #examples.list
+		local own = #(service.chats or {}) > 0 or (service.history ~= nil and (service.history.total or 0) > 0)
+		if count > 0 and examples.unread == count and not own then
+			table.insert(out, { label = `See {count} examples`, icon = "sparkles", msg = "examples", to = "parent" })
+		end
+	end
+	for _, idea in if ideas and #ideas > 0 then ideas else STARTERS do
+		table.insert(out, idea)
+	end
+	return out
+end
+
 -- As many of `ideas` as fit on one line over the field, `width` wide: a
 -- launcher has room for no more.
 local function fitting(ideas: { any }, width: number): { any }
@@ -190,7 +208,7 @@ local function fitting(ideas: { any }, width: number): { any }
 	local used = 0
 	for _, idea in ideas do
 		-- A small button: its padding and the gap, and about 6.6 px a letter.
-		used += (utf8.len(idea.label or "") or 0) * 6.6 + 32
+		used += (utf8.len(idea.label or "") or 0) * 6.6 + (if idea.icon then 52 else 32)
 		if used > width and #kept > 0 then
 			break
 		end
@@ -231,6 +249,7 @@ return component {
 		["chat"] = "the `app.chat` chat, once started",
 		["started"] = "sent with `chat` and `prompt` as the first prompt starts it",
 		["launcher"] = "the window is only as high as the field: no title over it",
+		["loading"] = "the chat was asked for and is not there yet",
 		["room"] = "sent when the chat needs more than that",
 		["link"] = "sent with `url` when a link in an answer is clicked",
 		["ideas"] = "prompts to start from, { label, prompt }; simple starters without them",
@@ -247,7 +266,7 @@ return component {
 		if props.chat then
 			-- At launch it is a moment before the chats are there. Another of
 			-- the app's windows may have deleted this one.
-			title = if service then "This chat was deleted" else ""
+			title = if service and not props.loading then "This chat was deleted" else ""
 		end
 		return agent_chat {
 			id = `talk-{props.seat}`,
@@ -268,7 +287,7 @@ return component {
 			modes = modes_of(app),
 			started = props.started,
 			link = props.link,
-			suggestions = fitting(if props.ideas and #props.ideas > 0 then props.ideas else STARTERS, ((app.window and app.window.width) or 680) - 40),
+			suggestions = fitting(offered(props.ideas, service), ((app.window and app.window.width) or 680) - 40),
 		}
 	end,
 }

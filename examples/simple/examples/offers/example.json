@@ -1,0 +1,45 @@
+{
+ "order": 2,
+ "title": "Compare two job offers",
+ "kind": "Comparison",
+ "icon": "scale",
+ "reply": "Fennel is ahead, because you'd get a day a week back. Drag what matters to you and watch it change.",
+ "next": {
+  "label": "Compare my offers",
+  "prompt": "Help me compare two job offers. Ask me what each one offers and what matters to me.",
+  "placeholder": "Or say what you'd compare"
+ },
+ "website": "Compare job offers",
+ "shown": 1,
+ "steps": [
+  {
+   "ask": "I have two job offers. Harbor pays $112k with two days at home. Fennel pays $98k, fully remote, with a 4-day week. Help me choose.",
+   "answer": "I put them side by side, scored on what usually decides it.\n\n**Fennel is ahead**, because you'd get a day a week back. Drag what matters to you and watch it change.\n\nThe scores for growth and the team are my guesses, so tell me where I'm wrong."
+  },
+  {
+   "ask": "A third one came in: Quill, $125k, in the office every day.",
+   "answer": "Quill is in. It pays the most, but it's last on free time and working from home.\n\nPut **Pay** all the way up and the other two down, and see if it ever wins for you."
+  }
+ ],
+ "picture": {
+  "width": 206,
+  "height": 104,
+  "marks": "0,0,206,104,secondary/60;20,17,78,70,muted-foreground;21,18,76,68,card;29,54,44,4,muted-foreground;29,64,28,4,muted-foreground;29,74,38,4,muted-foreground;107,17,78,70,accent;108,18,76,68,card;116,54,58,4,accent;116,64,42,4,accent;116,74,52,4,accent",
+  "words": [
+   {
+    "x": 29,
+    "y": 26,
+    "width": 60,
+    "text": "60%",
+    "tone": "muted"
+   },
+   {
+    "x": 116,
+    "y": 26,
+    "width": 60,
+    "text": "74%",
+    "tone": "accent"
+   }
+  ]
+ }
+}

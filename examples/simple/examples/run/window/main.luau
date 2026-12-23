@@ -3,7 +3,7 @@ local checkbox = use "checkbox"
 
 -- 1: the plan by week. 2: as a calendar, long runs on Saturday. 3: the chat
 -- underneath, with race day's list beside the calendar.
-local STEP = {step}
+local STEP = 2
 
 local DAYS = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" }
 local LONG = if STEP == 1 then 7 else 6

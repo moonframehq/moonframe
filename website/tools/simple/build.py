@@ -12,11 +12,31 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 OUT = ROOT / "website/site/simple/live"
+# The app's own examples: what was said, and the window, of each.
+EXAMPLES = ROOT / "examples/simple/examples"
 ICONS = (ROOT / "assets/icons", ROOT / "crates/moonframe-rune/icons")
 
 
+def examples():
+    """Those the page shows, which name themselves for it with `website`."""
+    found = []
+    for path in EXAMPLES.glob("*/example.json"):
+        example = json.loads(path.read_text())
+        if "website" in example:
+            found.append((example["order"], {"id": path.parent.name, "label": example["website"], "steps": example["steps"]}))
+    return [scene for _, scene in sorted(found, key=lambda each: each[0])]
+
+
+def at_step(source, step):
+    """A window as it was after `step` requests: the app shows only one."""
+    source, found = re.subn(r"^local STEP = \d+$", f"local STEP = {step}", source, flags=re.M)
+    if found != 1:
+        raise SystemExit("a window says which request it answers in one line, `local STEP = 1`")
+    return source.replace("local DRAGS = false\n", "local DRAGS = true\n")
+
+
 def build():
-    scenes = json.loads((HERE / "scenes.json").read_text())
+    scenes = examples()
     windows, components, icons = {}, {}, set()
 
     def need(source):
@@ -27,10 +47,10 @@ def build():
                 need(components[name])
 
     for scene in scenes:
-        source = (HERE / f"windows/{scene['id']}.luau").read_text()
+        source = (EXAMPLES / scene["id"] / "window/main.luau").read_text()
         need(source)
         for step, turn in enumerate(scene["steps"], 1):
-            turn["code"] = windows[f"{scene['id']}-{step}"] = source.replace("{step}", str(step))
+            turn["code"] = windows[f"{scene['id']}-{step}"] = at_step(source, step)
     icons.add("check")
 
     # Not named .luau: it is generated, and the checks on our Luau are for its parts.

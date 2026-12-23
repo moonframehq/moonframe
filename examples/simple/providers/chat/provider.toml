@@ -22,9 +22,12 @@ builds = true
 # Only the shell may start agents. It is `guarded` (main.luau): a window an
 # agent wrote can neither start one nor have the shell's chat do it.
 starters = ["shell"]
-# Chats remembered before the oldest ended ones are dropped: more than the
-# default 24, for a sidebar that files them away (examples/simple-threads).
-# Favorites, up to 200, are never dropped and don't count.
+# Every chat is kept with what was said in it, in a database beside the chats'
+# records, until the user deletes it or picks how long chats stay. Lists ask
+# for them in pages, and can search them.
+history = true
+# Of those, the chats loaded at once: the running ones and the newest, which
+# `app.chat.chats` shares. The others load as the user opens them.
 keep = 100
 # A chat whose agent ended while the app was closed (the computer restarted)
 # starts it again as the user opens it, or the app reopens on it, so its

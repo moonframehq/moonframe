@@ -1,5 +1,5 @@
 -- 1: one card at a time. 2: all of them on a page.
-local STEP = {step}
+local STEP = 1
 
 local CARDS = {
 	{ verb = "tener", person = "yo", answer = "tuve", options = { "tení", "tuve", "tenía", "tuvo" }, why = "I had. The stem changes to tuv-." },

@@ -1,7 +1,7 @@
 local slider = use "slider"
 
 -- 1: two offers. 2: a third beside them.
-local STEP = {step}
+local STEP = 1
 
 -- Out of 10: the first two from what they said, the others guesses to correct.
 local MATTERS = {
