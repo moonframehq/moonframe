@@ -95,6 +95,9 @@ can ask Claude.
   (`crates/moonframe-accounts`). Agents and windows never see a token.
 - The first time a chat wants an account, the app asks you. A yes covers that
   chat, its agent and its window, until you take it back or delete the chat.
+  An answer still on its way then is not handed over.
+- When a change can't be saved (a locked Keychain), the key button turns red
+  and Accounts says so, with a button to try again.
 - Anything that would change something, such as sending mail, asks every time
   and shows all it sends. Requests to Claude don't, and each one costs money.
 - What a chat reads, its agent sees: your mail goes to the model it runs on.

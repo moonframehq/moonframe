@@ -65,12 +65,16 @@ impl Accounts {
                 .map(|(party, service)| json!({ "party": party, "account": service }))
                 .collect()
         };
-        json!({
+        let mut shown = json!({
             "services": services,
             "asks": asks,
             "grants": pairs(&self.record.grants),
             "denied": pairs(&self.denied),
-        })
+        });
+        if let Some(error) = &self.unsaved {
+            shown["unsaved"] = json!(error);
+        }
+        shown
     }
 
     /// Each open question, with what a change would send, to the mods that ask

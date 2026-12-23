@@ -919,7 +919,9 @@ must stay plain data (see the rules above): a function in it is not saved.
 
 **A mod mounted with an id** is an instance with its own state:
 `ui.mount { "explorer", id = "files-2", props = { root = "app" } }`. Its key
-is `explorer#files-2`, the same wherever it is mounted. It runs the mod's
+is `explorer#files-2`, the same wherever it is mounted (a chat's window,
+`window-<number>`, only where the shell mounts it: any other mod's mount is
+kept under that mod and has none of the chat's permissions). It runs the mod's
 file in a Luau state of its own; `init`, `update` and `view` get `props`
 last. Without an id, `ui.mount "explorer"` draws the mod itself, as before.
 

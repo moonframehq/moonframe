@@ -108,6 +108,7 @@ impl Accounts {
             Ok(Answer { status, .. }) => Err(format!("{} answered {status}", service.name)),
             Err(error) => Err(error),
         };
+        let mut another = false;
         let result = result.and_then(|login| {
             let account = Account {
                 token,
@@ -126,6 +127,7 @@ impl Accounts {
                 None => self.record.logins.remove(service.id),
             };
             let grants = self.record.grants.clone();
+            another = !same;
             if !same {
                 self.record.grants.retain(|(_, id)| id != service.id);
             }
@@ -139,6 +141,18 @@ impl Accounts {
                 format!("{} took it, but it can't be kept: {error}", service.name)
             })
         });
+        if another && result.is_ok() {
+            // A change waiting on the user was for the other account.
+            let changes: Vec<u64> = self
+                .asks
+                .iter()
+                .filter(|ask| ask.service.id == service.id && ask.change.is_some())
+                .map(|ask| ask.id)
+                .collect();
+            self.drop_waiting(host, "the user signed in to another account", |one| {
+                changes.contains(&one.ask)
+            });
+        }
         let standing = self.standing(service);
         match &result {
             Ok(_) => {

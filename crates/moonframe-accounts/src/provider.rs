@@ -17,7 +17,7 @@ use {
         keep::{Keep, Record, Secrets, hex},
         service::{ALL, Call, Need, Service, find},
     },
-    moonframe_core::Data,
+    moonframe_core::{Data, chat_window},
     moonframe_providers::{
         Handle, Mods, Native, Origin, from_json, mcp::socket::Listening, to_json,
     },
@@ -71,13 +71,21 @@ pub(crate) enum Event {
         result: Result<Answer, String>,
     },
     Fetched {
-        service: &'static Service,
-        epoch: u64,
-        party: String,
+        sent: Sent,
         asker: Asker,
         result: Result<Answer, String>,
     },
     // keep-sorted end
+}
+
+/// A request under way.
+pub(crate) struct Sent {
+    party: String,
+    service: &'static Service,
+    /// The token it went with ([`Standing::epoch`]).
+    epoch: u64,
+    /// When it was made, by `serial`.
+    at: u64,
 }
 
 /// A request waiting on the user.
@@ -118,6 +126,12 @@ pub(crate) struct Accounts {
     record: Record,
     /// Why the record could not be read; it is then never written over.
     unread: Option<String>,
+    /// Why what the user last changed is not saved: the next launch would
+    /// not know of it.
+    unsaved: Option<String>,
+    /// Taken back while the record could not be read: goes from it once it
+    /// is.
+    owed: Vec<(String, Option<String>)>,
     standing: BTreeMap<&'static str, Standing>,
     waiting: Vec<Waiting>,
     asks: Vec<Ask>,
@@ -125,6 +139,9 @@ pub(crate) struct Accounts {
     denied: BTreeSet<(String, String)>,
     /// Requests under way, by party.
     busy: BTreeMap<String, usize>,
+    /// When a party with requests under way last lost an account, by
+    /// `serial`: what was asked before then is not told.
+    taken: BTreeMap<(String, String), u64>,
     serial: u64,
     signers: Mods,
     /// The same mods, by name, to tell what a change would send.
@@ -145,11 +162,14 @@ impl Accounts {
             keep,
             record: Record::default(),
             unread: None,
+            unsaved: None,
+            owed: Vec::new(),
             standing: BTreeMap::new(),
             waiting: Vec::new(),
             asks: Vec::new(),
             denied: BTreeSet::new(),
             busy: BTreeMap::new(),
+            taken: BTreeMap::new(),
             serial: 0,
             signers: Mods::default(),
             shells: Vec::new(),
@@ -171,21 +191,34 @@ impl Accounts {
         };
         match Record::load(keep.as_ref()) {
             Ok(record) => {
-                self.record = record;
+                let secret = std::mem::replace(&mut self.record, record).secret;
+                if self.record.secret.is_empty() {
+                    self.record.secret = secret;
+                }
                 self.unread = None;
+                let owed = std::mem::take(&mut self.owed);
+                for (party, service) in &owed {
+                    self.record
+                        .grants
+                        .retain(|key| !names(key, party, service.as_deref()));
+                }
+                if !owed.is_empty() {
+                    self.keep_or_warn();
+                }
             },
             Err(error) => self.unread = Some(error),
         }
     }
 
-    fn save(&self) -> Result<(), String> {
+    fn save(&mut self) -> Result<(), String> {
         if let Some(unread) = &self.unread {
             return Err(unread.clone());
         }
-        match &self.keep {
-            Some(keep) => self.record.save(keep.as_ref()),
-            None => Ok(()),
+        if let Some(keep) = &self.keep {
+            self.record.save(keep.as_ref())?;
         }
+        self.unsaved = None;
+        Ok(())
     }
 
     fn next(&mut self) -> u64 {
@@ -354,15 +387,17 @@ impl Accounts {
             return;
         };
         let token = account.token.clone();
-        let epoch = self.standing(service).epoch;
+        let sent = Sent {
+            party: party.to_owned(),
+            service,
+            epoch: self.standing(service).epoch,
+            at: self.next(),
+        };
         *self.busy.entry(party.to_owned()).or_default() += 1;
-        let party = party.to_owned();
         self.spawn(host, move |fetch| {
             let result = fetch(service, &call, &token);
             Event::Fetched {
-                service,
-                epoch,
-                party,
+                sent,
                 asker,
                 result,
             }
@@ -436,21 +471,43 @@ impl Accounts {
         }
     }
 
-    fn keep_or_warn(&self) {
+    /// Saves what changed; when it can't, it holds until the app quits, and
+    /// `app.accounts.unsaved` says so.
+    fn keep_or_warn(&mut self) {
         if let Err(error) = self.save() {
-            tracing::warn!("accounts: what you allowed lasts until the app quits: {error}");
+            tracing::warn!("accounts: what you changed lasts until the app quits: {error}");
+            self.unsaved = Some(error);
         }
+    }
+
+    /// Tries once more to save what could not be.
+    fn save_again(&mut self) {
+        if self.unread.is_some() {
+            self.load();
+        }
+        self.keep_or_warn();
     }
 
     /// Takes back what `party` may use: one account, or all.
     fn revoke(&mut self, host: &Handle, party: &str, service: Option<&str>) {
-        let gone = |key: &(String, String)| {
-            key.0 == party && service.is_none_or(|service| key.1 == service)
-        };
+        let gone = |key: &(String, String)| names(key, party, service);
         let before = self.record.grants.len();
         self.record.grants.retain(|key| !gone(key));
         self.denied.retain(|key| !gone(key));
-        if self.record.grants.len() != before {
+        if self.busy.contains_key(party) {
+            let now = self.next();
+            for one in ALL {
+                let key = (party.to_owned(), one.id.to_owned());
+                if gone(&key) {
+                    self.taken.insert(key, now);
+                }
+            }
+        }
+        if self.unread.is_some() {
+            self.owed
+                .push((party.to_owned(), service.map(str::to_owned)));
+            self.save_again();
+        } else if self.record.grants.len() != before {
             self.keep_or_warn();
         }
         self.drop_waiting(host, "the user took the account back", |one| {
@@ -474,19 +531,20 @@ impl Accounts {
             .retain(|ask| waiting.iter().any(|one| one.ask == ask.id));
     }
 
-    fn fetched(
-        &mut self,
-        host: &Handle,
-        service: &'static Service,
-        epoch: u64,
-        party: &str,
-        asker: Asker,
-        result: Result<Answer, String>,
-    ) {
-        if let Some(busy) = self.busy.get_mut(party) {
+    fn fetched(&mut self, host: &Handle, sent: Sent, asker: Asker, result: Result<Answer, String>) {
+        let Sent {
+            party,
+            service,
+            epoch,
+            at,
+        } = sent;
+        let key = (party, service.id.to_owned());
+        let taken = self.taken.get(&key).is_some_and(|taken| *taken > at);
+        if let Some(busy) = self.busy.get_mut(&key.0) {
             *busy = busy.saturating_sub(1);
             if *busy == 0 {
-                self.busy.remove(party);
+                self.busy.remove(&key.0);
+                self.taken.retain(|(party, _), _| *party != key.0);
             }
         }
         let current = self.standing(service).epoch == epoch;
@@ -507,6 +565,7 @@ impl Accounts {
             },
             // Signed out while it was under way: nothing of it is told.
             Ok(_) if !current => Err("the user signed out".to_owned()),
+            Ok(_) if taken => Err("the user took the account back".to_owned()),
             Ok(Answer { status, body }) => Ok(json!({ "status": status, "body": body })),
             Err(error) => Err(error),
         };
@@ -530,12 +589,10 @@ impl Accounts {
                     result,
                 } => self.checked(host, service, attempt, token, result),
                 Event::Fetched {
-                    service,
-                    epoch,
-                    party,
+                    sent,
                     asker,
                     result,
-                } => self.fetched(host, service, epoch, &party, asker, result),
+                } => self.fetched(host, sent, asker, result),
             }
         }
     }
@@ -561,6 +618,8 @@ impl Accounts {
         } else if message["details"] == true {
             self.untold = true;
             host.wake();
+        } else if message["save"] == true {
+            self.save_again();
         } else if let Some(service) = message["account"].as_str().and_then(find) {
             if let Some(party) = message["allow"].as_str() {
                 let key = (party.to_owned(), service.id.to_owned());
@@ -579,11 +638,21 @@ impl Accounts {
     }
 }
 
-/// The mod that speaks: `window-7#shown/table#1` is `window-7`'s, wherever
-/// it is mounted.
-pub(crate) fn party(from: &str) -> &str {
+/// Whether the grant `key` is `party`'s, for `service` or any.
+fn names(key: &(String, String), party: &str, service: Option<&str>) -> bool {
+    key.0 == party && service.is_none_or(|service| key.1 == service)
+}
+
+/// The mod that speaks: `window-7#shown/table#1` is `window-7`, which only
+/// the shell mounts under its own name ([`chat_window`]). Any mod may mount
+/// another one's instance, with props of its choosing, so such an instance
+/// is nobody the user allowed.
+pub(crate) fn party(from: &str) -> Option<&str> {
     let owner = from.split('/').next().unwrap_or(from);
-    owner.split('#').next().unwrap_or(owner)
+    match owner.split_once('#') {
+        None => Some(owner),
+        Some((name, _)) => chat_window(name).then_some(name),
+    }
 }
 
 impl Native for Accounts {
@@ -634,7 +703,13 @@ impl Native for Accounts {
                 id: from_json(&message["id"]).unwrap_or(Data::Nil),
                 origin: host.origin(),
             };
-            self.take(host, party(from), &message["request"], asker);
+            match party(from) {
+                Some(party) => self.take(host, party, &message["request"], asker),
+                None => {
+                    let error = "a mounted copy of a mod can't use accounts; ask from the mod";
+                    Self::answer(host, asker, Err(error.to_owned()));
+                },
+            }
             if self.untold {
                 host.wake();
             }

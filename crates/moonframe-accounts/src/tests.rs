@@ -570,15 +570,112 @@ fn jmap_reads_are_told_from_changes() {
 }
 
 #[test]
-fn a_window_is_one_party_wherever_it_is_mounted() {
+fn a_window_is_one_party_only_where_the_shell_mounts_it() {
     for from in [
         "window-7",
         "window-7#shown",
         "window-7#shown/table#1",
         "window-7/x",
     ] {
-        assert_eq!(party(from), "window-7");
+        assert_eq!(party(from), Some("window-7"));
     }
+    // As the app keeps one that another mod mounts.
+    assert_eq!(party("evil/window-7#shown"), Some("evil"));
+    // Any mod may mount this one, with props of its choosing.
+    assert_eq!(party("mail#main"), None);
+    let mut rig = signed_in();
+    rig.say(
+        "shell",
+        json!({ "allow": "window-7", "account": "fastmail" }),
+    );
+    let before = rig.calls();
+    rig.say("evil/window-7#shown", read("a"));
+    assert_eq!(rig.asks()[0].1, "evil", "it asks for itself");
+    rig.say("mail#main", read("b"));
+    assert_eq!(rig.reply("mail#main", "b")["ok"], false);
+    assert_eq!(rig.calls(), before);
+}
+
+/// The answer is there, but not heard, as the user takes the account back.
+#[test]
+fn an_answer_under_way_is_not_told_once_taken_back() {
+    let mut rig = signed_in();
+    for window in ["window-1", "window-2"] {
+        rig.say("shell", json!({ "allow": window, "account": "fastmail" }));
+    }
+    let mut hear = |from: &str, message: Value| {
+        let message = from_json(&message).unwrap();
+        rig.accounts.receive(&rig.host, from, message);
+    };
+    hear("window-1", read("a"));
+    hear("window-2", read("b"));
+    hear("shell", json!({ "revoke": "window-1" }));
+    // Allowed again before it came: what it asked before stays untold.
+    hear(
+        "shell",
+        json!({ "allow": "window-1", "account": "fastmail" }),
+    );
+    hear("window-1", read("c"));
+    let late = rig.reply("window-1", "a");
+    assert_eq!(late["ok"], false);
+    assert!(!late.to_string().contains("alex"), "{late}");
+    assert_eq!(rig.reply("window-1", "c")["ok"], true);
+    assert_eq!(rig.reply("window-2", "b")["ok"], true);
+}
+
+#[test]
+fn what_could_not_be_saved_is_shown_until_it_is() {
+    let mut rig = signed_in();
+    rig.say(
+        "shell",
+        json!({ "allow": "window-1", "account": "fastmail" }),
+    );
+    let kept = rig.kept.clone();
+    *kept.broken.lock().unwrap() = true;
+    rig.say("shell", json!({ "revoke": "window-1" }));
+    assert_eq!(rig.published()["grants"], json!([]));
+    assert_eq!(rig.published()["unsaved"], "the keychain is locked");
+    assert!(kept.text().contains("window-1"));
+    rig.say("window-1", json!({ "save": true }));
+    rig.say("shell", json!({ "save": true }));
+    assert!(rig.published()["unsaved"].is_string());
+    *kept.broken.lock().unwrap() = false;
+    rig.say("shell", json!({ "save": true }));
+    assert_eq!(rig.published()["unsaved"], Value::Null);
+    assert!(!kept.text().contains("window-1"));
+}
+
+/// A chat is deleted while the saved grants can't be read.
+#[test]
+fn what_is_taken_back_unread_goes_once_it_is_read() {
+    let mut first = signed_in();
+    for window in ["window-1", "window-2"] {
+        first.say("shell", json!({ "allow": window, "account": "fastmail" }));
+    }
+    let kept = first.kept.clone();
+    *kept.broken.lock().unwrap() = true;
+    let mut rig = rig_with(kept.clone());
+    rig.say("shell", json!({ "revoke": "window-1" }));
+    assert!(rig.published()["unsaved"].is_string());
+    *kept.broken.lock().unwrap() = false;
+    rig.say("shell", json!({ "save": true }));
+    assert_eq!(rig.published()["unsaved"], Value::Null);
+    assert!(!kept.text().contains("window-1") && kept.text().contains("window-2"));
+    assert_eq!(rig.status(), "signed_in");
+}
+
+#[test]
+fn a_change_waiting_is_not_made_in_another_persons_account() {
+    let mut rig = signed_in();
+    rig.say(
+        "shell",
+        json!({ "allow": "window-1", "account": "fastmail" }),
+    );
+    rig.say("window-1", send("a"));
+    assert_eq!(rig.asks()[0].2, "change");
+    rig.sign_in("fmu1-token-of-sam");
+    assert_eq!(rig.reply("window-1", "a")["ok"], false);
+    assert!(rig.asks().is_empty());
 }
 
 #[test]

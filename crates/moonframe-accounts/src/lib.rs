@@ -13,10 +13,14 @@
 //! - A change (sending mail) takes a yes each time, for exactly the request
 //!   shown.
 //!
-//! A party is told apart by its mod's name alone. Another mod can mount it or
-//! send it a message, and agents can look at a view that shows: so what one
-//! party asks for and draws is open to the others, but none can make it ask
-//! for something its own code does not.
+//! A party is told apart by its mod's name. An instance another mod mounts,
+//! with props of its choosing, is not that party: it has no accounts, and a
+//! chat's window mounted by any mod but the shell counts as the mod that
+//! mounts it. Any mod can still send a party a message, and agents can look
+//! at a view that shows: so what one party asks for and draws is open to the
+//! others, but none can make it ask for something its own code does not.
+//!
+//! What is taken back ends at once: answers still on their way are not told.
 //!
 //! Requests wait while the user signs in or decides, for ten minutes.
 //!
@@ -26,7 +30,8 @@
 //!   `{ reply, action, ok, login | error }`;
 //! - `{ answer = <ask's id>, allow = true | false }`;
 //! - `{ allow = <party>, account }`, `{ revoke = <party>, account? }`;
-//! - `{ details = true }`: the open asks' text once more.
+//! - `{ details = true }`: the open asks' text once more;
+//! - `{ save = true }`: tries again to save what `unsaved` says was not.
 //!
 //! From any mod: `{ id?, request = { account, path, method?, body? } }`,
 //! answered `{ reply = id, ok, status, body | error }`. `body` is a table or
@@ -35,7 +40,8 @@
 //! `app.accounts = { services = { { id, name, icon, about, access, methods,
 //! auth } },
 //! asks = { { id, party, account, kind = "access" | "change" } }, grants,
-//! denied = { { party, account } } }`. What a change would send goes only to
+//! denied = { { party, account } }, unsaved? }`. `unsaved` is why the last
+//! change could not be saved: it holds until the app quits. What a change would send goes only to
 //! the mods in `accounts`, as `{ ask, what, text }`: it is one window's. They
 //! hear `{ ask }` of the other questions, to make room for them.
 

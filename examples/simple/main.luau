@@ -53,6 +53,8 @@ type State = {
 	-- The window has grown past the launcher, so closing Earlier Chats
 	-- leaves it as it is rather than giving the room back.
 	roomy: boolean,
+	-- The Accounts panel shows.
+	accounts: boolean?,
 	-- The Tools panel is open, so closing Earlier Chats keeps the room it
 	-- needs (components/mcp-servers).
 	tools: boolean,
@@ -230,11 +232,12 @@ local COMMANDS: { AgentCommand } = {
 }
 
 -- Each chat's title by its window's mod: who asks for an account. The shell
--- draws as a chat streams, so it is one pass, and none with nobody to name.
+-- draws as a chat streams, so it is one pass, and none unless they show: in
+-- a question, or in the open panel.
 local function parties(state: State, app: any): { [string]: string }
 	local titles: { [string]: string } = {}
 	local accounts = app.accounts
-	if #accounts.asks + #accounts.grants + #accounts.denied == 0 then
+	if #accounts.asks == 0 and not (state.accounts and #accounts.grants + #accounts.denied > 0) then
 		return titles
 	end
 	for _, chat in state.chats do
@@ -648,6 +651,8 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg == "hide-window" or msg == "show-window" then
 		state.alone = msg == "hide-window"
 		state.history = false
+	elseif msg == "accounts-open" or msg == "accounts-closed" then
+		state.accounts = msg == "accounts-open"
 	elseif msg == "show-accounts" then
 		return state, { { to = "simple-accounts#accounts", msg = "open" } }
 	elseif msg == "tools-open" then

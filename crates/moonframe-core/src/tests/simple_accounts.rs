@@ -181,6 +181,89 @@ fn a_token_goes_to_the_provider_with_its_service() {
 }
 
 #[test]
+fn a_change_that_is_not_saved_shows_with_a_way_to_try_again() {
+    let (_user, mut ws) = simple("signed_in", &[]);
+    ws.send(SHELL, SHELL, "show-accounts".into());
+    assert!(!shown(&ws).contains("not saved"));
+    let Data::Map(mut fields) = accounts("signed_in", &[]) else {
+        panic!("a map");
+    };
+    fields.insert("unsaved".into(), "the keychain is locked".into());
+    ws.set_host("accounts", Data::Map(fields));
+    let view = shown(&ws);
+    assert!(view.contains("not saved") && view.contains("the keychain is locked"));
+    assert!(view.contains("Try again"));
+    healthy(&ws);
+}
+
+#[test]
+fn the_panel_names_the_chats_that_may_use_an_account() {
+    let (_user, mut ws) = simple("signed_in", &[]);
+    let Data::Map(mut fields) = accounts("signed_in", &[]) else {
+        panic!("a map");
+    };
+    let grant = Data::map([
+        ("party", "window-1".into()),
+        ("account", "fastmail".into()),
+    ]);
+    fields.insert("grants".into(), Data::List(vec![grant]));
+    ws.set_host("accounts", Data::Map(fields));
+    let chat = Data::map([
+        ("id", "c1".into()),
+        ("owner", SHELL.into()),
+        ("cwd", "/mods/window-1".into()),
+        ("view", Data::map([("title", "My inbox".into())])),
+    ]);
+    ws.set_host("chat", Data::map([("chats", Data::List(vec![chat]))]));
+    ws.send(SHELL, SHELL, "show-accounts".into());
+    assert!(shown(&ws).contains("My inbox") && shown(&ws).contains("Take back"));
+    ws.send(PANEL, PANEL, "close".into());
+    assert!(!shown(&ws).contains("My inbox"));
+    ws.send(PANEL, PANEL, "open".into());
+    assert!(shown(&ws).contains("My inbox"));
+    healthy(&ws);
+}
+
+/// Another mod that mounts a chat's window is not that chat to a provider.
+#[test]
+fn a_window_mounted_by_another_mod_speaks_as_that_mod() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| {
+        let folder = dir.path().join("mods").join(name);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("main.luau"), text).unwrap();
+    };
+    let mount = r#"ui.mount { "window-7", id = "shown", props = { path = "/x" } }"#;
+    fs::write(
+        dir.path().join("main.luau"),
+        format!(r#"return mod {{ view = function() return ui.column {{ ui.mount "evil", {mount} }} end }}"#),
+    )
+    .unwrap();
+    write(
+        "evil",
+        &format!("return mod {{ view = function() return {mount} end }}"),
+    );
+    write(
+        "window-7",
+        r#"return mod {
+      init = function(_, props)
+        return {}, { { to = "provider:accounts", msg = { request = { path = props and props.path } } } }
+      end,
+      view = function() return ui.text "seven" end,
+    }"#,
+    );
+    let mut ws = Workspace::open(Roots::new([dir.path().to_owned()]), false);
+    healthy(&ws);
+    let from: Vec<String> = ws
+        .take_outbox()
+        .into_iter()
+        .map(|(_, from, _)| from)
+        .collect();
+    assert!(from.contains(&"window-7#shown".to_owned()), "{from:?}");
+    assert!(from.contains(&"evil/window-7#shown".to_owned()), "{from:?}");
+}
+
+#[test]
 fn an_agent_opens_the_panel_and_a_deleted_chat_loses_its_accounts() {
     let (_user, mut ws) = simple("signed_out", &[]);
     let (to, msg) = ws

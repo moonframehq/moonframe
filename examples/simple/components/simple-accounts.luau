@@ -113,6 +113,21 @@ local function list(props: Props, state: State): any
 			table.insert(rows, row)
 		end
 	end
+	local unsaved = props.accounts.unsaved
+	if unsaved then
+		table.insert(rows, 1, ui.row {
+			class = "simple-accounts-chat",
+			align = "center",
+			gap = "normal",
+			ui.column {
+				grow = true,
+				gap = "none",
+				ui.text { "Your last change is not saved", tone = "warning" },
+				ui.text { `It holds until Simple quits, then the chats can use what they could before: {unsaved}`, size = "small", tone = "muted", wrap = true },
+			},
+			ui.button { "Try again", small = true, variant = "outline", to = "provider:accounts", msg = { save = true } },
+		})
+	end
 	return dialog {
 		open = true,
 		dismiss = "close",
@@ -205,7 +220,7 @@ return component {
 		state.pause = false
 		state.later = nil
 		-- What it was told went with the last load of this file.
-		return state, { { to = "provider:accounts", msg = { details = true } } }
+		return state, { { to = "provider:accounts", msg = { details = true } }, { to = "parent", msg = "accounts-closed" } }
 	end,
 
 	update = function(state: State, msg: any, props: Props): (State?, { any }?)
@@ -213,10 +228,12 @@ return component {
 			state.later = nil
 			state.pause = false
 			state.open = true
-			return state, { { to = "app:grow", msg = ROOM } }
+			-- The shell names the chats only while they show.
+			return state, { { to = "app:grow", msg = ROOM }, { to = "parent", msg = "accounts-open" } }
 		elseif msg == "close" then
 			state.open = false
 			state.service = nil
+			return state, { { to = "parent", msg = "accounts-closed" } }
 		elseif msg == "resume" then
 			state.pause = false
 		elseif type(msg) ~= "table" then
@@ -263,7 +280,7 @@ return component {
 		end
 		return ui.row {
 			shrink = false,
-			icon_button { icon = "key-round", size = "small", tooltip = if #asks > 0 then "A chat asks for an account" else "Accounts", active = state.open or #asks > 0, msg = "open" },
+			icon_button { icon = "key-round", size = "small", tone = if props.accounts.unsaved then "danger" else nil, tooltip = if #asks > 0 then "A chat asks for an account" elseif props.accounts.unsaved then "Accounts: a change is not saved" else "Accounts", active = state.open or #asks > 0, msg = "open" },
 			over,
 		}
 	end,
