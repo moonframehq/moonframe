@@ -103,7 +103,14 @@ fn a_new_chat_asks_first_and_writes_the_window_the_provider_numbers() {
     };
     // The provider puts the number in; what the brief leaves open is filled.
     assert!(brief.contains("/mods/window-*/main.luau"));
-    for left in ["{dir}", "{name}", "{check}", "{parts}", "{location}"] {
+    for left in [
+        "{dir}",
+        "{name}",
+        "{check}",
+        "{parts}",
+        "{accounts}",
+        "{location}",
+    ] {
         assert!(!brief.contains(left), "{left}");
     }
     started(&mut ws, "c1", "/mods/window-7");

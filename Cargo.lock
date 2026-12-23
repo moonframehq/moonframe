@@ -8332,6 +8332,7 @@ dependencies = [
  "libc",
  "markdown",
  "metal",
+ "moonframe-accounts",
  "moonframe-acp",
  "moonframe-activity",
  "moonframe-audio",
@@ -8396,6 +8397,21 @@ dependencies = [
  "unicode-properties",
  "ureq",
  "url",
+]
+
+[[package]]
+name = "moonframe-accounts"
+version = "1.10.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "moonframe-core",
+ "moonframe-providers",
+ "secrecy",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "tracing",
+ "ureq",
 ]
 
 [[package]]

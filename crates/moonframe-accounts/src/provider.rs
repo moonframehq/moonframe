@@ -1,0 +1,647 @@
+//! The provider's own thread: who is signed in, who may ask what, which
+//! requests wait on the user, and what goes out as `app.accounts`. The
+//! network is a thread per request, whose answer wakes this one.
+
+mod agents;
+mod show;
+mod sign;
+
+pub use agents::servers;
+#[cfg(test)]
+pub(crate) use {agents::heard, show::masked};
+
+use {
+    self::show::shown,
+    crate::{
+        fetch::{Answer, Fetch, network},
+        keep::{Keep, Record, Secrets, hex},
+        service::{ALL, Call, Need, Service, find},
+    },
+    moonframe_core::Data,
+    moonframe_providers::{
+        Handle, Mods, Native, Origin, from_json, mcp::socket::Listening, to_json,
+    },
+    secrecy::SecretString,
+    serde_json::{Value, json},
+    std::{
+        collections::{BTreeMap, BTreeSet},
+        sync::mpsc::{Receiver, Sender, channel},
+        time::{Duration, Instant},
+    },
+};
+
+/// How long a request waits on the user.
+pub(crate) const PATIENCE: Duration = Duration::from_secs(600);
+/// Most requests of one party waiting or under way.
+pub(crate) const MAX_AT_ONCE: usize = 16;
+/// A change is shown whole or not made, so the user sees all of it.
+pub(crate) const MAX_SHOWN: usize = 20_000;
+
+pub fn native() -> Box<dyn Native> {
+    Box::new(Accounts::new(network(), None))
+}
+
+/// Who hears an answer.
+pub(crate) enum Asker {
+    // keep-sorted start
+    Agent(Sender<Result<Value, String>>),
+    Mod {
+        to: String,
+        id: Data,
+        origin: Origin,
+    },
+    // keep-sorted end
+}
+
+pub(crate) enum Event {
+    // keep-sorted start
+    /// An agent's tool, for the window its pass names.
+    Asked {
+        party: String,
+        tool: String,
+        args: Value,
+        asker: Asker,
+    },
+    /// A token, tried.
+    Checked {
+        service: &'static Service,
+        attempt: u64,
+        token: SecretString,
+        result: Result<Answer, String>,
+    },
+    Fetched {
+        service: &'static Service,
+        epoch: u64,
+        party: String,
+        asker: Asker,
+        result: Result<Answer, String>,
+    },
+    // keep-sorted end
+}
+
+/// A request waiting on the user.
+struct Waiting {
+    party: String,
+    service: &'static Service,
+    call: Call,
+    asker: Asker,
+    until: Instant,
+    /// The question that lets it go.
+    ask: u64,
+}
+
+struct Ask {
+    id: u64,
+    party: String,
+    service: &'static Service,
+    /// What it would do, for a change: asked for that request alone.
+    change: Option<String>,
+}
+
+/// Where a service's sign-in stands, besides the token kept.
+#[derive(Default)]
+struct Standing {
+    /// Trying a token: which attempt, and who pasted it.
+    trying: Option<(u64, Asker)>,
+    error: Option<String>,
+    /// The service refused the token it had taken before.
+    expired: bool,
+    /// Counts the tokens it had: an answer to an earlier one says nothing
+    /// of this one.
+    epoch: u64,
+}
+
+pub(crate) struct Accounts {
+    fetch: Fetch,
+    keep: Option<Box<dyn Keep>>,
+    record: Record,
+    /// Why the record could not be read; it is then never written over.
+    unread: Option<String>,
+    standing: BTreeMap<&'static str, Standing>,
+    waiting: Vec<Waiting>,
+    asks: Vec<Ask>,
+    /// Said no to, until the user allows it or the app quits.
+    denied: BTreeSet<(String, String)>,
+    /// Requests under way, by party.
+    busy: BTreeMap<String, usize>,
+    serial: u64,
+    signers: Mods,
+    /// The same mods, by name, to tell what a change would send.
+    shells: Vec<String>,
+    untold: bool,
+    sender: Sender<Event>,
+    events: Receiver<Event>,
+    listening: Option<Listening>,
+    published: Value,
+}
+
+impl Accounts {
+    /// `keep` stands in for the provider's own secrets.
+    pub(crate) fn new(fetch: Fetch, keep: Option<Box<dyn Keep>>) -> Self {
+        let (sender, events) = channel();
+        Self {
+            fetch,
+            keep,
+            record: Record::default(),
+            unread: None,
+            standing: BTreeMap::new(),
+            waiting: Vec::new(),
+            asks: Vec::new(),
+            denied: BTreeSet::new(),
+            busy: BTreeMap::new(),
+            serial: 0,
+            signers: Mods::default(),
+            shells: Vec::new(),
+            untold: false,
+            sender,
+            events,
+            listening: None,
+            published: Value::Null,
+        }
+    }
+
+    fn standing(&mut self, service: &Service) -> &mut Standing {
+        self.standing.entry(service.id).or_default()
+    }
+
+    fn load(&mut self) {
+        let Some(keep) = &self.keep else {
+            return;
+        };
+        match Record::load(keep.as_ref()) {
+            Ok(record) => {
+                self.record = record;
+                self.unread = None;
+            },
+            Err(error) => self.unread = Some(error),
+        }
+    }
+
+    fn save(&self) -> Result<(), String> {
+        if let Some(unread) = &self.unread {
+            return Err(unread.clone());
+        }
+        match &self.keep {
+            Some(keep) => self.record.save(keep.as_ref()),
+            None => Ok(()),
+        }
+    }
+
+    fn next(&mut self) -> u64 {
+        self.serial += 1;
+        self.serial
+    }
+
+    /// Answers `asker` with a request's outcome.
+    fn answer(host: &Handle, asker: Asker, result: Result<Value, String>) {
+        match asker {
+            // It may have given up waiting.
+            Asker::Agent(sender) => drop(sender.send(result)),
+            Asker::Mod { to, id, origin } => {
+                let (ok, fields) = match result {
+                    Ok(answer) => match from_json(&answer) {
+                        Ok(Data::Map(fields)) => (true, Data::Map(fields)),
+                        Ok(_) => (true, Data::map([("body", Data::Nil)])),
+                        Err(_) => {
+                            let error = "the answer is too large for a window; ask for less";
+                            (false, Data::map([("error", error.into())]))
+                        },
+                    },
+                    Err(error) => (false, Data::map([("error", error.into())])),
+                };
+                let mut told = vec![("reply".to_owned(), id), ("ok".to_owned(), ok.into())];
+                if let Data::Map(fields) = fields {
+                    told.extend(
+                        fields
+                            .iter()
+                            .map(|(key, value)| (key.clone(), value.clone())),
+                    );
+                }
+                host.send_to_origin(origin, &to, Data::map(told));
+            },
+        }
+    }
+
+    /// What `party` asked, once: made now, or waiting on the user.
+    fn take(&mut self, host: &Handle, party: &str, request: &Value, asker: Asker) {
+        match self.read(party, request) {
+            Err(error) => Self::answer(host, asker, Err(error)),
+            Ok((service, call, need)) => self.route(host, party, service, call, need, asker),
+        }
+    }
+
+    fn read(&self, party: &str, request: &Value) -> Result<(&'static Service, Call, Need), String> {
+        let id = request["account"].as_str().unwrap_or_default();
+        let service = find(id).ok_or_else(|| {
+            let ids: Vec<&str> = ALL.iter().map(|service| service.id).collect();
+            format!("no account `{id}`; there are {}", ids.join(", "))
+        })?;
+        let body = match &request["body"] {
+            Value::Null => None,
+            Value::String(text) => {
+                Some(serde_json::from_str(text).map_err(|error| format!("`body`: {error}"))?)
+            },
+            body => Some(body.clone()),
+        };
+        let post = match request["method"].as_str() {
+            Some("GET") => false,
+            Some("POST") => true,
+            None => body.is_some(),
+            Some(other) => return Err(format!("`method` is GET or POST, not `{other}`")),
+        };
+        let call = Call {
+            post,
+            path: request["path"].as_str().unwrap_or_default().to_owned(),
+            body,
+        };
+        let need = service.need(&call)?;
+        if self.is_denied(party, service) {
+            return Err(format!(
+                "the user said no to this chat using their {} account; they can allow it under Accounts",
+                service.name
+            ));
+        }
+        let waiting = self.waiting.iter().filter(|one| one.party == party).count();
+        if waiting + self.busy.get(party).copied().unwrap_or_default() >= MAX_AT_ONCE {
+            return Err("too many requests at once; wait for their answers".to_owned());
+        }
+        if matches!(need, Need::Change(_)) && shown(&call).len() > MAX_SHOWN {
+            return Err(
+                "the user has to read what a change sends, and this is too long to show; send less at once"
+                    .to_owned(),
+            );
+        }
+        Ok((service, call, need))
+    }
+
+    fn is_denied(&self, party: &str, service: &Service) -> bool {
+        self.denied
+            .contains(&(party.to_owned(), service.id.to_owned()))
+    }
+
+    /// Makes `call` when the user let it be made, else asks.
+    fn route(
+        &mut self,
+        host: &Handle,
+        party: &str,
+        service: &'static Service,
+        call: Call,
+        need: Need,
+        asker: Asker,
+    ) {
+        let granted = self
+            .record
+            .grants
+            .contains(&(party.to_owned(), service.id.to_owned()));
+        let ready = granted && self.record.accounts.contains_key(service.id);
+        let change = match need {
+            Need::Read if ready => {
+                self.request(host, party, service, call, asker);
+                return;
+            },
+            // First whether it may use the account at all.
+            _ if !ready => None,
+            Need::Read => None,
+            Need::Change(what) => Some(what),
+        };
+        let open = self
+            .asks
+            .iter()
+            .find(|ask| {
+                change.is_none()
+                    && ask.change.is_none()
+                    && ask.party == party
+                    && ask.service.id == service.id
+            })
+            .map(|ask| ask.id);
+        let ask = open.unwrap_or_else(|| {
+            let id = self.next();
+            self.asks.push(Ask {
+                id,
+                party: party.to_owned(),
+                service,
+                change,
+            });
+            self.untold = true;
+            id
+        });
+        self.waiting.push(Waiting {
+            party: party.to_owned(),
+            service,
+            call,
+            asker,
+            until: Instant::now() + PATIENCE,
+            ask,
+        });
+    }
+
+    /// Makes `call`, on a thread of its own.
+    fn request(
+        &mut self,
+        host: &Handle,
+        party: &str,
+        service: &'static Service,
+        call: Call,
+        asker: Asker,
+    ) {
+        let Some(account) = self.record.accounts.get(service.id) else {
+            Self::answer(
+                host,
+                asker,
+                Err(format!("not signed in to {}", service.name)),
+            );
+            return;
+        };
+        let token = account.token.clone();
+        let epoch = self.standing(service).epoch;
+        *self.busy.entry(party.to_owned()).or_default() += 1;
+        let party = party.to_owned();
+        self.spawn(host, move |fetch| {
+            let result = fetch(service, &call, &token);
+            Event::Fetched {
+                service,
+                epoch,
+                party,
+                asker,
+                result,
+            }
+        });
+    }
+
+    fn spawn(&self, host: &Handle, job: impl FnOnce(&Fetch) -> Event + Send + 'static) {
+        let (fetch, sender, host) = (self.fetch.clone(), self.sender.clone(), host.clone());
+        let spawned = std::thread::Builder::new()
+            .name("moonframe-accounts".to_owned())
+            .spawn(move || {
+                // The provider may be gone.
+                let _ = sender.send(job(&fetch));
+                host.wake();
+            });
+        if let Err(error) = spawned {
+            tracing::error!("accounts: cannot start a thread: {error}");
+        }
+    }
+
+    /// The user's answer to the question `id`.
+    fn decide(&mut self, host: &Handle, id: u64, allow: bool) {
+        let Some(at) = self.asks.iter().position(|ask| ask.id == id) else {
+            return;
+        };
+        let signed_in = self
+            .asks
+            .get(at)
+            .is_some_and(|ask| self.record.accounts.contains_key(ask.service.id));
+        // Nothing to allow yet: the question stays until they signed in.
+        if allow && !signed_in {
+            return;
+        }
+        let ask = self.asks.remove(at);
+        let (held, rest) = std::mem::take(&mut self.waiting)
+            .into_iter()
+            .partition(|one| one.ask == id);
+        self.waiting = rest;
+        let key = (ask.party.clone(), ask.service.id.to_owned());
+        if ask.change.is_none() {
+            if allow {
+                self.denied.remove(&key);
+                self.record.grants.insert(key);
+                self.keep_or_warn();
+            } else {
+                self.denied.insert(key);
+            }
+        }
+        let held: Vec<Waiting> = held;
+        for one in held {
+            if !allow {
+                let error = match &ask.change {
+                    Some(what) => format!("the user said no; it did not {what}"),
+                    None => format!(
+                        "the user said no to this chat using their {} account",
+                        ask.service.name
+                    ),
+                };
+                Self::answer(host, one.asker, Err(error));
+            } else if ask.change.is_some() {
+                self.request(host, &one.party, one.service, one.call, one.asker);
+            } else {
+                // Allowed to read; a change still asks for itself.
+                match one.service.need(&one.call) {
+                    Ok(need) => {
+                        self.route(host, &one.party, one.service, one.call, need, one.asker);
+                    },
+                    Err(error) => Self::answer(host, one.asker, Err(error)),
+                }
+            }
+        }
+    }
+
+    fn keep_or_warn(&self) {
+        if let Err(error) = self.save() {
+            tracing::warn!("accounts: what you allowed lasts until the app quits: {error}");
+        }
+    }
+
+    /// Takes back what `party` may use: one account, or all.
+    fn revoke(&mut self, host: &Handle, party: &str, service: Option<&str>) {
+        let gone = |key: &(String, String)| {
+            key.0 == party && service.is_none_or(|service| key.1 == service)
+        };
+        let before = self.record.grants.len();
+        self.record.grants.retain(|key| !gone(key));
+        self.denied.retain(|key| !gone(key));
+        if self.record.grants.len() != before {
+            self.keep_or_warn();
+        }
+        self.drop_waiting(host, "the user took the account back", |one| {
+            one.party == party && service.is_none_or(|service| one.service.id == service)
+        });
+    }
+
+    /// Answers the waiting requests `which` picks with `error`, and closes
+    /// questions nothing waits on any more.
+    fn drop_waiting(&mut self, host: &Handle, error: &str, which: impl Fn(&Waiting) -> bool) {
+        let (gone, rest) = std::mem::take(&mut self.waiting)
+            .into_iter()
+            .partition(|one| which(one));
+        self.waiting = rest;
+        let gone: Vec<Waiting> = gone;
+        for one in gone {
+            Self::answer(host, one.asker, Err(error.to_owned()));
+        }
+        let waiting = &self.waiting;
+        self.asks
+            .retain(|ask| waiting.iter().any(|one| one.ask == ask.id));
+    }
+
+    fn fetched(
+        &mut self,
+        host: &Handle,
+        service: &'static Service,
+        epoch: u64,
+        party: &str,
+        asker: Asker,
+        result: Result<Answer, String>,
+    ) {
+        if let Some(busy) = self.busy.get_mut(party) {
+            *busy = busy.saturating_sub(1);
+            if *busy == 0 {
+                self.busy.remove(party);
+            }
+        }
+        let current = self.standing(service).epoch == epoch;
+        let result = match result {
+            Ok(Answer { status: 401, .. }) => {
+                if current && self.record.accounts.contains_key(service.id) {
+                    // The grants stay: the same person signs in again.
+                    self.record.accounts.remove(service.id);
+                    self.keep_or_warn();
+                    let standing = self.standing(service);
+                    standing.epoch += 1;
+                    standing.expired = true;
+                }
+                Err(format!(
+                    "{} no longer takes the sign-in; the user has to sign in again",
+                    service.name
+                ))
+            },
+            // Signed out while it was under way: nothing of it is told.
+            Ok(_) if !current => Err("the user signed out".to_owned()),
+            Ok(Answer { status, body }) => Ok(json!({ "status": status, "body": body })),
+            Err(error) => Err(error),
+        };
+        Self::answer(host, asker, result);
+    }
+
+    fn drain(&mut self, host: &Handle) {
+        let events: Vec<Event> = self.events.try_iter().collect();
+        for event in events {
+            match event {
+                Event::Asked {
+                    party,
+                    tool,
+                    args,
+                    asker,
+                } => self.agent(host, &party, &tool, &args, asker),
+                Event::Checked {
+                    service,
+                    attempt,
+                    token,
+                    result,
+                } => self.checked(host, service, attempt, token, result),
+                Event::Fetched {
+                    service,
+                    epoch,
+                    party,
+                    asker,
+                    result,
+                } => self.fetched(host, service, epoch, &party, asker, result),
+            }
+        }
+    }
+
+    /// Ends what waited too long, as of `now`.
+    pub(crate) fn expire(&mut self, host: &Handle, now: Instant) {
+        if self.waiting.iter().any(|one| one.until <= now) {
+            self.drop_waiting(host, "the user has not answered", |one| one.until <= now);
+        }
+    }
+
+    /// What only the mods in `accounts` may say.
+    fn manage(&mut self, host: &Handle, from: &str, message: &Value) {
+        let asker = Asker::Mod {
+            to: from.to_owned(),
+            id: from_json(&message["id"]).unwrap_or(Data::Nil),
+            origin: host.origin(),
+        };
+        if let Some(id) = message["answer"].as_u64() {
+            self.decide(host, id, message["allow"] == true);
+        } else if let Some(party) = message["revoke"].as_str() {
+            self.revoke(host, party, message["account"].as_str());
+        } else if message["details"] == true {
+            self.untold = true;
+            host.wake();
+        } else if let Some(service) = message["account"].as_str().and_then(find) {
+            if let Some(party) = message["allow"].as_str() {
+                let key = (party.to_owned(), service.id.to_owned());
+                self.denied.remove(&key);
+                self.record.grants.insert(key);
+                self.keep_or_warn();
+            } else if let Some(token) = message["token"].as_str() {
+                self.sign_in(host, service, token, asker);
+            } else if message["cancel"] == true {
+                self.cancel(host, service);
+                Self::signed(host, asker, "cancel", Ok(None));
+            } else if message["sign_out"] == true {
+                self.sign_out(host, service, asker);
+            }
+        }
+    }
+}
+
+/// The mod that speaks: `window-7#shown/table#1` is `window-7`'s, wherever
+/// it is mounted.
+pub(crate) fn party(from: &str) -> &str {
+    let owner = from.split('/').next().unwrap_or(from);
+    owner.split('#').next().unwrap_or(owner)
+}
+
+impl Native for Accounts {
+    fn start(&mut self, host: &Handle) -> Result<(), String> {
+        self.signers = Mods::from_settings(host.settings(), "accounts");
+        self.shells = to_json(host.settings())["accounts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|name| name.as_str().map(str::to_owned))
+            .collect();
+        if self.keep.is_none() {
+            self.keep = Some(Box::new(Secrets(host.clone())));
+        }
+        self.load();
+        if self.record.secret.is_empty() {
+            let mut bytes = [0; 32];
+            getrandom::fill(&mut bytes).map_err(|error| format!("no randomness: {error}"))?;
+            self.record.secret = hex(&bytes);
+            self.keep_or_warn();
+        }
+        // Windows still can where agents' tools can't ask.
+        if let Err(error) = self.listen(host) {
+            tracing::info!("accounts: agents have no tools for them: {error}");
+        }
+        self.publish(host);
+        Ok(())
+    }
+
+    /// Only a request waiting on the user runs out by the clock.
+    fn needs_tick(&self) -> bool {
+        !self.waiting.is_empty()
+    }
+
+    fn tick(&mut self, host: &Handle) {
+        self.drain(host);
+        self.expire(host, Instant::now());
+        self.publish(host);
+        self.tell(host);
+    }
+
+    fn receive(&mut self, host: &Handle, from: &str, message: Data) {
+        let message = to_json(&message);
+        if message["request"].is_object() {
+            let asker = Asker::Mod {
+                to: from.to_owned(),
+                id: from_json(&message["id"]).unwrap_or(Data::Nil),
+                origin: host.origin(),
+            };
+            self.take(host, party(from), &message["request"], asker);
+            if self.untold {
+                host.wake();
+            }
+        } else if self.signers.allows(from) {
+            self.manage(host, from, &message);
+            if self.untold {
+                host.wake();
+            }
+        }
+        self.publish(host);
+    }
+}

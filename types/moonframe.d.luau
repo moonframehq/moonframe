@@ -5472,6 +5472,16 @@ type UseAccordionProps = {
 	read event: string?,
 	read to: string?,
 }
+type UseAccountRowProps = {
+	read name: string,
+	read icon: string?,
+	read about: string?,
+	read auth: any,
+	read open: boolean?,
+	read msg: any,
+	read to: string?,
+	read [number]: any,
+}
 type UseActionTilesTile = any
 type UseActionTilesRow = any
 type UseActionTilesProps = {
@@ -6724,6 +6734,7 @@ type UseForgePrProps = {
 type UseForgeSignInProps = {
 	read forge: any,
 	read provider: string?,
+	read done: any,
 }
 type UseFormGridRow = any
 type UseFormGridProps = {
@@ -8183,6 +8194,21 @@ type UseSidebarProps = {
 	read fill: boolean?,
 	read [number]: any,
 }
+type UseSignInField = any
+type UseSignInMethod = any
+type UseSignInProps = {
+	read id: string?,
+	read name: string,
+	read icon: string?,
+	read about: string?,
+	read auth: any,
+	read methods: { UseSignInMethod }?,
+	read to: string?,
+	read account: string?,
+	read done: any,
+	read dismiss: any,
+}
+type UseSignInState = any
 type UseSliderProps = {
 	read value: number,
 	read min: number?,
@@ -8920,6 +8946,7 @@ type UseWritingStatsProps = {
 type UseProps = {
 	["about"]: UseAboutProps,
 	["accordion"]: UseAccordionProps,
+	["account-row"]: UseAccountRowProps,
 	["action-tiles"]: UseActionTilesProps,
 	["activity-bar"]: UseActivityBarProps,
 	["activity-feed"]: UseActivityFeedProps,
@@ -9112,6 +9139,7 @@ type UseProps = {
 	["side-panels"]: UseSidePanelsProps,
 	["sidebar-section"]: UseSidebarSectionProps,
 	["sidebar"]: UseSidebarProps,
+	["sign-in"]: UseSignInProps,
 	["slider"]: UseSliderProps,
 	["sparkline"]: UseSparklineProps,
 	["split-tree"]: UseSplitTreeProps,
