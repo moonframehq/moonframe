@@ -86,7 +86,7 @@ pub use {
         StatusEntry, StatusIcon, StatusItem, StatusLook, TextOf, TextRequest, TryVariant,
         WindowRequest, public_address,
     },
-    roots::{AppLayer, Roots, mod_name},
+    roots::{AppLayer, Replaces, Roots, mod_name},
     schema::{
         ElementSchema, KeySchema, KeyType, SCHEMA_VERSION, Schema, StyleSchema, TokenSet, schema,
     },

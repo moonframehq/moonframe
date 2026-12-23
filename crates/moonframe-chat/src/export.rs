@@ -132,9 +132,9 @@ fn file_name(title: &str) -> String {
         .collect();
     let words: Vec<&str> = name.split_whitespace().collect();
     if words.is_empty() {
-        return "Chat.zip".to_owned();
+        return "Chat (debug).zip".to_owned();
     }
-    format!("{}.zip", words.join(" "))
+    format!("{} (debug).zip", words.join(" "))
 }
 
 /// Shows the file `path` where the user keeps files.
@@ -324,7 +324,10 @@ impl Source {
             &self.title
         };
         let app = moonframe_providers::editable().map_or("Moonframe", |app| app.title.as_str());
-        let mut out = format!("# {title}\n\nA chat exported from {app}.\n\n");
+        let mut out = format!(
+            "# {title}\n\nA chat exported from {app} for debugging. It cannot be opened in the app \
+             again.\n\n"
+        );
         if !self.note.is_empty() {
             let _ = write!(out, "## What should have gone better\n\n{}\n\n", self.note);
         }

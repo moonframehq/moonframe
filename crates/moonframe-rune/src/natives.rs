@@ -13,6 +13,7 @@ pub(crate) fn natives() -> Natives {
         ("acp", moonframe_acp::native),
         ("audio", moonframe_audio::native),
         ("chat", moonframe_chat::native),
+        ("clock", moonframe_providers::clock::native),
         ("diskmap", moonframe_diskmap::native),
         ("docs", moonframe_docs::native),
         ("files", moonframe_docs::explorer::native),

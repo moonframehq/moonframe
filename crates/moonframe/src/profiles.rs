@@ -432,7 +432,7 @@ fn remove(user: &Path, name: &str, force: bool) -> Result<(), String> {
         .filter(|file| {
             !matches!(
                 file.as_str(),
-                "packages" | "packages.toml" | "settings.toml"
+                "packages" | "packages.toml" | "replaces.toml" | "settings.toml"
             )
         })
         .collect();

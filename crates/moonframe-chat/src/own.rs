@@ -7,7 +7,9 @@
 //!   toolbox, not of the user's folder;
 //! - the app's own tools for its agents (`look`, `act`, `run`): they reach only
 //!   what its mods offer agents, and the app itself asks the user before a
-//!   command that a mod says asks;
+//!   command that a mod says asks. Its accounts too (`accounts`,
+//!   `account_request`): the app asks before a chat's first use of one, and
+//!   before each change;
 //! - the command that checks the app, as the app gives it, or with its output
 //!   cut by `tail` or `head`.
 //!
@@ -193,8 +195,17 @@ fn manages(tool: &Tool) -> bool {
             .any(|part| matches!(part, ToolContent::Diff { .. }))
         && tool
             .title
-            .strip_prefix("mcp__moonframe-app__")
-            .is_some_and(|name| matches!(name, "act" | "look" | "run"))
+            .strip_prefix("mcp__moonframe-")
+            .is_some_and(|name| {
+                matches!(
+                    name,
+                    "accounts__account_request"
+                        | "accounts__accounts"
+                        | "app__act"
+                        | "app__look"
+                        | "app__run"
+                )
+            })
 }
 
 /// Whether `tool` runs `check` and nothing else but showing part of what it

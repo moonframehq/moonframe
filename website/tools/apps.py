@@ -256,24 +256,41 @@ def installation(app):
 def live(app):
     """The app itself, running on the page: site/<id>/live/, or its picture."""
     slug = app["id"]
+    film = ""
+    if "film" in app:
+        # Its introduction: a film that plays in the page, before the demo.
+        path, poster, captions = (app["film"][key] for key in ("video", "poster", "captions"))
+        film = f"""<section class="part film" id="film">
+  <div class="screen"><video controls playsinline preload="none" poster="{poster}" aria-label="{app['title']}, a {escape(app['film']['duration'])} film">
+    <source src="{path}" type="video/mp4">
+    <track kind="captions" srclang="en" label="English" src="{captions}">
+  </video><button type="button" class="play" hidden>▶ Watch {escape(app['film']['duration'])}</button></div>
+  <p class="live-note">{escape(app['film']['note'])}</p>
+</section>
+"""
     return f"""<link rel="stylesheet" href="/{slug}/live/live.css">
+{film}<section class="part" id="try">
+  <h2>{escape(app['live']['title'])}</h2>
+  <p>{escape(app['live']['intro'])}</p>
+</section>
 <section id="live" aria-label="{app['title']}, live">
   <div class="scenes" data-part="scenes" role="group" aria-label="Pick a request"></div>
-  <div class="app">
-    <div class="bar"><span data-part="title"></span><button type="button" data-part="toggle" aria-expanded="false">See its code</button></div>
+  <div class="stage"><div class="app">
+    <div class="bar"><span data-part="title"></span><div class="tools"><button type="button" data-part="toggle" aria-expanded="false">See its code</button><button type="button" data-part="new" aria-label="New chat" title="New chat"></button></div></div>
     <div class="body">
       <div class="window" data-part="window"></div>
       <div class="chat">
         <div class="log" data-part="log" aria-live="polite" tabindex="0"></div>
         <div class="next" data-part="next"></div>
-        <form data-part="form"><input aria-label="Message" autocomplete="off"><button aria-label="Send">↑</button></form>
+        <form data-part="form"><input aria-label="Message" autocomplete="off" maxlength="400"><button aria-label="Send"></button></form>
+        <p class="under">Stand-in agent · no model behind it</p>
       </div>
-      <pre class="code" data-part="code" tabindex="0" hidden><code></code></pre>
+      <pre class="code" data-part="code" tabindex="0" hidden></pre>
     </div>
-  </div>
+  </div></div>
   <a class="still" href="{app['image']}"><img src="{app['image']}" alt="{app['alt']}"></a>
 </section>
-<p class="live-note">{escape(app['live'])}</p>
+<p class="live-note">{escape(app['live']['note'])}</p>
 <script type="module" src="/{slug}/live/live.js"></script>"""
 
 
@@ -284,6 +301,8 @@ def product(app):
         current = ' aria-current="true"' if index == app["number"] else ""
         controls.append(f'<a href="{src}" data-alt="{escape(alt)}"{current}>{escape(label)}</a>')
     action = '<a href="' + app["image"] + '" id="tour">Take the tour →</a>'
+    if "film" in app:
+        action = f'<a href="#film">▶ Watch {escape(app["film"]["duration"])}</a><a href="#try">Try it here</a>'
     if "video" in app:
         action = f'<a href="{app["video"]}" id="watch">▶ Watch {escape(app["duration"])}</a>'
     features = "\n".join(
@@ -403,6 +422,7 @@ def build(verify):
         media = [src for _, src, _ in screens] + [f"/img/{slug}.webp"]
         if "video" in app:
             media.append(app["video"])
+        media += [app["film"][key] for key in ("video", "poster", "captions") if "film" in app]
         for asset in media:
             file = SITE / urljoin(f"/{slug}/", asset).lstrip("/")
             if not file.is_file() or not file.stat().st_size:

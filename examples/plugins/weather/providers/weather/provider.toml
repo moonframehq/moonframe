@@ -1,0 +1,11 @@
+# The forecast for the places you pick, from Open-Meteo (open-meteo.com),
+# shared as `app.weather`. A Rust crate built to a WebAssembly component and
+# run sandboxed: it reaches the two hosts below and nothing else, and sends
+# them only the words you search and the places you picked, never where you
+# are.
+capabilities = ["http", "storage"]
+interval     = 1800
+kind         = "wasm"
+
+[http]
+hosts = ["api.open-meteo.com", "geocoding-api.open-meteo.com"]

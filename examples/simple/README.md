@@ -19,6 +19,8 @@ not installed, with the first agent that is.
   were writing, where and as large as it was. An agent that ended meanwhile, as
   when the computer restarted, starts again for the chat you see (`wakes` in
   `providers/chat`); it is sent nothing. A new window opens as the launcher.
+- On macOS, closing its last window leaves it open, its agents working: click
+  its Dock icon to have the window back as it was. Cmd-Q quits.
 - The star over a chat makes it a favorite: a click away over each new chat,
   first in Earlier Chats, and never dropped for being old.
 - An empty chat has its agent started ahead, so the first prompt does not wait
@@ -57,8 +59,9 @@ not installed, with the first agent that is.
   hide the window, start a chat, make one a favorite, click and fill the window it built. The app
   asks you before it ends a chat or changes the model. How much it may do without asking,
   and the answers to its questions, stay yours (`agents` in `main.luau`).
-- The share button beside a chat's name zips it: the conversation, each tool's
-  input and output, the brief, the window's code, pictures, sent files and a
+- The debug button (a bug) beside a chat's name exports it as a zip for
+  finding out what went wrong, not one Simple can open again: the
+  conversation, each tool's input and output, the brief, the window's code, pictures, sent files and a
   note on what should have gone better. Give the zip to an agent working on
   Simple. Home paths and keys are hidden in it, other private things are not.
 - The windows are the agent's code, so they can't start agents or type in the
@@ -76,7 +79,8 @@ not installed, with the first agent that is.
   The photos and words come from Wikimedia Commons and Wikipedia, which are
   sent the place's name (or where it is, when they don't know the name), never
   where you are (`providers/places`). Each photo names who took it.
-- Ready-made windows: `trip-map` (stops, cards, routes, times) and `project-window`
+- Ready-made windows: `trip-map` (stops, cards, routes, times), `calendar-window`
+  (your own day, week or month) and `project-window`
   (files, a code editor that saves as you leave a file, a shell). For anything
   else the agent uses the catalogue.
 - The map's "Go to My Location" button, under its zoom buttons, asks macOS
@@ -87,6 +91,39 @@ not installed, with the first agent that is.
   you the first time. macOS answers only an app bundle: `just bundle-app
   simple`, then open `target/bundle/Simple.app`. From a terminal the agent
   guesses from the time zone, and says so.
+- It can show your own calendars, the ones the Mac's Calendar app has
+  (iCloud, Google, Exchange), and the agent can look at your schedule with
+  the tool `calendar_events`. The app asks you for each window that wants to
+  read them, in a dialog, and once for the agents, on a card in the chat;
+  macOS asks once for the app. What the agent reads goes to the company that
+  runs its model. Nobody can add or change an event. Like where you are, it
+  needs the app's bundle (`providers/calendars`).
+- **Settings…** (⌘,) lists what Simple is connected to and who may read it,
+  with a switch for the agents and for each window, and Disconnect. Its other
+  page is the plugins. The app draws it, so no agent can change it.
+
+## Accounts
+
+The key button in the title bar signs in to services, for now Fastmail (an API
+token) and Anthropic (an API key). A chat can then show your inbox, or a window
+can ask Claude.
+
+- The `accounts` provider keeps the tokens in the Keychain (in a
+  build of your own, a private file) and makes the
+  requests itself, only to that service's own addresses
+  (`crates/moonframe-accounts`). Agents and windows never see a token.
+- The first time a chat wants an account, the app asks you. A yes covers that
+  chat, its agent and its window, until you take it back or delete the chat.
+  An answer still on its way then is not handed over.
+- When a change can't be saved (a locked Keychain), the key button turns red
+  and Accounts says so, with a button to try again.
+- Anything that would change something, such as sending mail, asks every time
+  and shows all it sends. Requests to Claude don't, and each one costs money.
+- What a chat reads, its agent sees: your mail goes to the model it runs on.
+- What a chat's window shows, the agents of your other chats can see too, as
+  they can everything the app shows.
+- It keeps chats apart from each other, not from a program on your Mac:
+  an agent you let run any command can do what you can.
 
 ## Plugins
 
@@ -112,6 +149,9 @@ its own with `region`:
 
 A plugin reads what Simple's providers share, as any mod, and can hear which
 chat is shown on `simple/chats` (below). It can't message the shell or a chat.
+For the date and timers it has `app.clock`
+([docs/plugins.md](../../docs/plugins.md#the-time)). There are a few to try in
+[examples/plugins](../plugins).
 
 ### Tabs from the chat
 

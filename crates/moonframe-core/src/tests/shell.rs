@@ -32,6 +32,7 @@ fn the_shell_asks_for_its_window_and_views_see_it() {
         size: None,
         min_size: None,
         remember: crate::Remember::Every,
+        stay_open: false,
     });
     let row = |workspace: &Workspace| {
         let Some(Node::Stack(row)) = workspace.shell().view() else {

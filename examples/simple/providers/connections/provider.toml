@@ -1,0 +1,13 @@
+# What waits for the user's yes before Simple's agents read an account of
+# theirs, as `app.connections = { asks }`: the chat shows it as a card
+# (app/components/connect-card). What is connected is never told here, as
+# every mod reads `app`; Settings… in the app's menu shows it. A native
+# provider: Rust built into the app (the `connections` feature).
+interval = 60.0
+kind     = "native"
+start    = "always"
+
+[settings]
+# Whose card may answer: the shell's, which has the chat. A window an agent
+# wrote can draw the card too, but its answer is not heard.
+askers = ["shell"]

@@ -109,7 +109,16 @@ fn a_new_chat_asks_first_and_writes_the_window_the_provider_numbers() {
     };
     // The provider puts the number in; what the brief leaves open is filled.
     assert!(brief.contains("/mods/window-*/main.luau"));
-    for left in ["{dir}", "{name}", "{check}", "{parts}", "{location}"] {
+    for left in [
+        "{dir}",
+        "{name}",
+        "{check}",
+        "{parts}",
+        "{accounts}",
+        "{location}",
+        "{calendars}",
+        "{schedule}",
+    ] {
         assert!(!brief.contains(left), "{left}");
     }
     started(&mut ws, "c1", "/mods/window-7");
@@ -359,7 +368,7 @@ fn an_agent_opens_the_export_panel_even_from_earlier_chats() {
     run(&mut ws, "show_chat", Some("1:a"));
     assert!(!open(&ws));
     ws.send(SHELL, SHELL, "history".into());
-    run(&mut ws, "share_chat", None);
+    run(&mut ws, "export_debug", None);
     assert!(open(&ws));
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }

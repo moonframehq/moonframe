@@ -29,6 +29,10 @@ audio = ["dep:moonframe-audio"]
 awake = ["dep:keepawake"]
 # Native web views for `ui.browser` (WebKit on macOS, WebView2 on Windows).
 browser = ["dep:dispatch2", "dep:herdr-credentials", "dep:objc2-web-kit", "dep:secrecy", "dep:wry"]
+# The `calendars` native provider and `moonframe mcp calendars`: the user's
+# own events, for the mods and agents they let read them (macOS, from an app
+# bundle). Off by default; the starter turns it on.
+calendars = ["connections", "dep:moonframe-calendars"]
 # Developer-only export of this app's own rendered frame, without desktop capture,
 # and `render_entry`: one miniapp entry drawn headless to PNG.
 capture = ["dep:gpui-apple-capture", "dep:gpui-capture", "dep:gpui-platform-capture", "dep:image"]
@@ -96,6 +100,10 @@ default = [
   "wasm",
   # keep-sorted end
 ]
+# What the app is connected to (`Moonframe::connections`): the Settings window
+# that shows who may read each, the `connections` native provider and the
+# `connect-card` it feeds. Off by default; the starter turns it on.
+connections = ["dep:moonframe-connections"]
 # `app.crash`: a panic leaves a report in the state folder, and the next
 # launch offers it. Off by default; the starter turns it on.
 crash = []
@@ -106,6 +114,10 @@ diagram = ["dep:image", "dep:moonframe-diagram", "dep:moonframe-diagrams", "moon
 # scanning, squarified treemap layout and reclaimable findings on disktree.
 # Off by default; the starter turns it on.
 diskmap = ["dep:moonframe-diskmap"]
+# The `accounts` native provider and `moonframe mcp accounts`: sign-ins the
+# app keeps and makes requests with, for windows and agents the user allows.
+# Off by default; the starter turns it on.
+accounts = ["dep:moonframe-accounts", "secrets"]
 # The `location` native provider and `moonframe mcp location`: where the Mac
 # is, for an agent that asks (macOS, from an app bundle).
 location = ["dep:moonframe-location"]
@@ -336,10 +348,13 @@ imagesize.workspace           = true
 keepawake                     = { optional = true, workspace = true }
 latex-rust                    = { optional = true, workspace = true }
 markdown                      = { optional = true, workspace = true }
+moonframe-accounts            = { optional = true, workspace = true }
 moonframe-acp                 = { optional = true, workspace = true }
 moonframe-activity.workspace  = true
 moonframe-audio               = { optional = true, workspace = true }
+moonframe-calendars           = { optional = true, workspace = true }
 moonframe-chat                = { optional = true, workspace = true }
+moonframe-connections         = { optional = true, workspace = true }
 moonframe-core.workspace      = true
 moonframe-diagram             = { optional = true, workspace = true }
 moonframe-diagrams            = { optional = true, workspace = true }
