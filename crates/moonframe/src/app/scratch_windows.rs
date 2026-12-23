@@ -156,7 +156,7 @@ impl MoonframeApp {
         });
         // Loaded now, for the window to show it at once; the other
         // windows load it as the registry tells them.
-        self.reload_packages(cx);
+        self.reload_entries(cx);
         if let Some(send) = request.send {
             self.workspace.send(from, &name, send);
             self.flush(&name, cx);
