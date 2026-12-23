@@ -102,6 +102,7 @@ pub fn readable(path: &Path) -> PathBuf {
         _ => path.to_owned(),
     }
 }
+
 /// The git repository holding `folder`, if any.
 pub fn repository(folder: &Path) -> Option<PathBuf> {
     let folder = folder.canonicalize().ok()?;

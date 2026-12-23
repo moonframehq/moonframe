@@ -313,7 +313,7 @@ impl Read for Polyline {
         Ok(Self {
             points: flat.as_chunks::<2>().0.to_vec(),
             color: fields.get("color")?,
-            stroke: fields.number("stroke", 0.5..=8.0)?.unwrap_or(1.5),
+            stroke: fields.number("stroke", 0.5..=4096.0)?.unwrap_or(1.5),
             dashed: fields.get("dashed")?.unwrap_or(false),
             radius: fields.number("radius", 0.0..=64.0)?.unwrap_or(0.0),
             arrow: fields.get("arrow")?,

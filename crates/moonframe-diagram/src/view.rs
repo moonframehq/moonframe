@@ -22,6 +22,7 @@ pub mod style;
 use {
     crate::{
         geometry::{Point, Rect},
+        label,
         layout::{self, Layout, Options, Widths},
         model::{Diagram, DiagramKind, NodeKind},
     },
@@ -30,7 +31,7 @@ use {
         *,
     },
     std::{
-        cell::Cell,
+        cell::{Cell, RefCell},
         collections::{HashMap, HashSet},
         rc::Rc,
         sync::Arc,
@@ -122,6 +123,8 @@ pub struct DiagramView {
     options: Options,
     /// Each label's width as the theme's font draws it.
     widths: HashMap<String, f32>,
+    /// The labels as last broken into lines, for the next frame.
+    pub(crate) labels: Rc<RefCell<label::Kept>>,
     pub(crate) camera: Camera,
     /// The canvas's box in the window, as last drawn.
     pub(crate) bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -167,6 +170,7 @@ impl DiagramView {
             layout: Arc::new(Layout::default()),
             options: Options::default(),
             widths: HashMap::new(),
+            labels: Rc::default(),
             camera: Camera::default(),
             bounds: Rc::new(Cell::new(Bounds::default())),
             mode: Mode::View,

@@ -51,7 +51,11 @@ impl WindowStates {
         }
         let Some(read_saved) = workspace.window_state_reader() else {
             let state = workspace.window_state_with_saved(&request.of, BTreeMap::new());
-            workspace.send(from, from, request.answer(state));
+            let sketch = request
+                .sketch
+                .then(|| workspace.window_sketch(&request.of, request.id.as_deref()))
+                .flatten();
+            workspace.send(from, from, request.answer(state, sketch));
             return true;
         };
         let sender = self.sender.clone();
@@ -77,7 +81,11 @@ impl WindowStates {
         if let Err(error) = spawned {
             tracing::warn!("rune: cannot read saved window state off thread: {error}");
             let state = workspace.window_state_with_saved(&fallback.of, BTreeMap::new());
-            workspace.send(from, from, fallback.answer(state));
+            let sketch = fallback
+                .sketch
+                .then(|| workspace.window_sketch(&fallback.of, fallback.id.as_deref()))
+                .flatten();
+            workspace.send(from, from, fallback.answer(state, sketch));
             return true;
         }
         false
@@ -89,7 +97,16 @@ impl WindowStates {
         let mut changed = false;
         while let Ok(ready) = self.receiver.try_recv() {
             let state = workspace.window_state_with_saved(&ready.request.of, ready.saved);
-            workspace.send(&ready.from, &ready.from, ready.request.answer(state));
+            let sketch = ready
+                .request
+                .sketch
+                .then(|| workspace.window_sketch(&ready.request.of, ready.request.id.as_deref()))
+                .flatten();
+            workspace.send(
+                &ready.from,
+                &ready.from,
+                ready.request.answer(state, sketch),
+            );
             changed = true;
         }
         changed
@@ -168,6 +185,7 @@ mod tests {
         let request = WindowStateRequest {
             of: "window-1".into(),
             id: Some("shown".into()),
+            sketch: false,
             reply: Data::map([("kept", Data::Bool(true))]),
         };
         assert!(!states.ask(&mut ws, "other", request.clone(), None));

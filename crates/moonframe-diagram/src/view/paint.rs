@@ -9,12 +9,13 @@ use {
     super::{DiagramView, Mode, Tool, camera::Camera, hit, input, scene::Scene, style::Palette},
     crate::{
         geometry::{Point, Rect},
+        label,
         layout::Layout,
         model::{Diagram, EdgeKind, Head, MessageKind, NodeKind},
     },
-    gpui_kit::*,
+    gpui_kit::{component::ActiveTheme as _, *},
     shapes::{Stroke, bounds_of},
-    std::{collections::HashSet, sync::Arc},
+    std::{cell::RefCell, collections::HashSet, rc::Rc, sync::Arc},
 };
 
 /// What a frame needs from the view besides its scene, owned so the paint
@@ -29,6 +30,8 @@ pub(crate) struct Shown {
     handles: Option<String>,
     editing: Option<String>,
     font: f32,
+    /// The labels as fitted in earlier frames.
+    kept: Rc<RefCell<label::Kept>>,
 }
 
 impl Shown {
@@ -43,6 +46,7 @@ impl Shown {
             handles: None,
             editing: None,
             font: 14.0,
+            kept: Rc::default(),
         }
     }
 
@@ -60,6 +64,7 @@ impl Shown {
             handles,
             editing: view.editing.as_ref().map(|(id, ..)| id.clone()),
             font: 14.0,
+            kept: view.labels.clone(),
         }
     }
 }
@@ -78,6 +83,8 @@ pub(crate) fn paint(
     let screen = Rect::new(0.0, 0.0, w, h);
     let zoom = camera.zoom;
     let font = shown.font * zoom;
+    let mut kept = shown.kept.borrow_mut();
+    kept.frame(&cx.theme().font_family, shown.diagram.nodes.len());
     let on_screen = |r: Rect| camera.rect_to_screen(r);
     window.with_content_mask(Some(ContentMask { bounds: b }), |window| {
         // Groups, under everything.
@@ -239,23 +246,13 @@ pub(crate) fn paint(
             }
             // The label in the middle (a diamond's in its middle half; a
             // note's from the top), the sublabel under it.
-            let room = match node.kind {
-                NodeKind::Diamond => r.w * 0.6,
-                NodeKind::Circle => r.w * 0.8,
-                // No outline to keep clear of: sized to its label alone.
-                NodeKind::Text => r.w,
-                _ => r.w - 12.0 * zoom,
-            };
+            let (room, tall) = label::room(node.kind, &r, zoom);
             let note = node.kind == NodeKind::Note;
             let pad = 10.0 * zoom;
             let middle = if note {
                 Point::new(r.center().x, r.y + pad)
             } else {
                 r.center()
-            };
-            let tall = match node.kind {
-                NodeKind::Diamond => r.h * 0.55,
-                _ => r.h - pad * 2.0,
             };
             if let Some(sub) = &node.sublabel {
                 let line = font * 1.3;
@@ -283,6 +280,8 @@ pub(crate) fn paint(
                 );
             } else {
                 shapes::paragraph(
+                    &mut kept,
+                    &node.id,
                     &node.label,
                     middle,
                     note,

@@ -180,6 +180,8 @@ pub struct Workspace {
     requests: Vec<(String, Request)>,
     /// Where state outlives the app; nothing is saved without it.
     persist: Option<Box<dyn Persist>>,
+    /// What instances start from next (`app:window-restore`), by key.
+    returned: BTreeMap<String, Data>,
     /// The last value published on each topic (`to = "topic:<name>"`).
     topics: BTreeMap<String, Data>,
     /// What views last got as `app`.
@@ -496,6 +498,7 @@ impl Workspace {
                 .map(|persist| persist.topics())
                 .unwrap_or_default(),
             persist,
+            returned: BTreeMap::new(),
             app: Rc::new(AppData::new()),
             versions: Versions::default(),
             limited: limited::Limited::default(),

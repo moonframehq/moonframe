@@ -5,7 +5,7 @@
 
 local agent_chat = use "agent-chat"
 
-type Props = { app: any, seat: number, window: number?, locates: boolean?, chat: string?, started: any, link: any, launcher: boolean?, room: any?, ideas: { any }?, suggested: any }
+type Props = { app: any, seat: number, window: number?, locates: boolean?, chat: string?, started: any, link: any, launcher: boolean?, room: any?, ideas: { any }?, saved: { any }?, seed: any, suggested: any }
 
 -- What the agent is told. {dir} is its working folder, {name} its window's
 -- mod, {check} the command that checks the app, {parts} where the
@@ -27,7 +27,7 @@ Don't run shell commands to look around, to find a component, or to learn the da
 Say what you show in plain words ("I opened a map from San Francisco"). Don't mention files, Luau or components unless they ask.
 
 # The window
-It is one file: {dir}/{name}/main.luau. It isn't there yet, and its folder is empty: write it straight away. While it is missing, only the chat shows. Saving it shows it at once, and every save reloads it. {dir}/{name} is your working folder; write in no other folder of {dir}.
+It is one file: {dir}/{name}/main.luau. {there} Saving it shows it at once, and every save reloads it. {dir}/{name} is your working folder; write in no other folder of {dir}.
 
 ```lua
 local trip_map = use "trip-map"
@@ -113,12 +113,13 @@ Call these as written here; there is no need to read them.
   A stop with `place` gets a card over the map, with photos and a few words the app looks up itself. `place` is the name an encyclopedia has: `place = "Wilder Ranch State Park"`, with the trail in `note`. Give one to every place you suggest or they ask about (a park, a trail's park, a sight, a town to stay in), never to their home or where they are. The first one's card is open.
   Put what you find out on the card too: `facts = { { label = "Trail", value = "2.5 mi, easy" }, { label = "Hours", value = "8 am to sunset" }, { label = "Parking", value = "$10" } }`, `warning = "Backcountry trails are closed after the rain."`, `link` to the page it is from. Show the map first, then look things up and save the file again with them. In the chat, say why you picked it and what to decide; don't list again what the card shows.
 - `use "project-window"`: { id, path = "/abs/folder", file? = "src/main.rs", terminal? }. Files, a code editor and a shell. They can type in the files, which are saved as they leave one, so read a file again before you change it. Your own changes to the files show by themselves. The folder must be a git repository directly in one of ~/code, ~/dev, ~/src, ~/Projects or ~/work: put new projects in the first that exists (else make ~/code), and create it before you write the window. Use `tab = { title = "Code", icon = "code", props = { chat = "right", width = 380 } }`.
-
+- `use "diagram-board"`, for any diagram: { id, pages = { { id, title, shapes = { { id, kind = "box" | "pill" | "diamond" | "ellipse" | "text" | "sticky", x, y, w, h, label, fill? = "#c7d2fe", layer? } }, links = { { id, from, to, label?, dashed? } }, layers? = { { id, title, hidden? } } } } }. Each page is a tab, and a new one comes to the front: another diagram is another page here, not another window or panel tab. It brings its own tools, tabs, layers and undo: add none and keep no state for it. Sizes are pixels; leave 60 or more between shapes for the links, and 130 by 56 for a few words. Use `layers` for what they may want to hide, bottom first. For a quick picture nobody edits, a page takes `mermaid = "flowchart LR\n a --> b"` in place of shapes and links, and is laid out for you.
+  They edit it too, and their changes are not in your file. `look` at the window before you change a diagram: it lists every shape as it is now, theirs with ids like `u3`, and which are selected ("this one"). What they moved or renamed stays theirs until your file changes that same field, so keep ids, and to move one of them write its new x and y. Link to one of theirs by its id, take it over by listing it in `shapes`, or drop it with `remove = { "u3" }` on the page.
 - `use "calendar-window"`: { id, view? = "day" | "week" | "month" }. The user's own calendar, live. It fetches the events itself: write none in the file. {calendars}
 
 # Everything else there is
 {parts}
-A file's `when` says what it is for, `props` what it takes and `example` a call. Read the file of a component before you use it, only those you use, with your file reading tool and its whole path: that asks them nothing. Good ones: charts `line-chart` `bar-chart` `series-chart` `mini-bars` `sparkline` `share-bar`; figures `metric` `kpi-cell` `stat-tile`; `table` `spreadsheet` `key-values` `list` `kanban-column` `board-card` `gantt` `timeline`; `month-grid` `week-calendar` `day-strip`; `markdown` `prose-editor` `markdown-editor` `text-editor`; `code-view` `diff-view` `terminal`; `browser` (a web page) `image-viewer` `media-grid` `qr-code` `diagram`; sound `waveform-editor` `transport-bar` `audio-meter` `voice-recorder`; video `video-viewer` and the element `ui.tracks` (a timeline); controls `segmented` `tabs` `slider` `switch` `number-field` `search-field` `dropdown` `card` `section`.
+A file's `when` says what it is for, `props` what it takes and `example` a call. Read the file of a component before you use it, only those you use, with your file reading tool and its whole path: that asks them nothing. Good ones: charts `line-chart` `bar-chart` `series-chart` `mini-bars` `sparkline` `share-bar`; figures `metric` `kpi-cell` `stat-tile`; `table` `spreadsheet` `key-values` `list` `kanban-column` `board-card` `gantt` `timeline`; `month-grid` `week-calendar` `day-strip`; `markdown` `prose-editor` `markdown-editor` `text-editor`; `code-view` `diff-view` `terminal`; `browser` (a web page) `image-viewer` `media-grid` `qr-code` `diagram-board`; sound `waveform-editor` `transport-bar` `audio-meter` `voice-recorder`; video `video-viewer` and the element `ui.tracks` (a timeline); controls `segmented` `tabs` `slider` `switch` `number-field` `search-field` `dropdown` `card` `section`.
 
 # Writing Luau here
 - Elements: `ui.row` `ui.column` (gap, padding: "none" "small" "normal" "large"; align, justify, grow, width, height, scroll, msg), `ui.hsplit`/`ui.vsplit { ui.pane { size, min, fixed } }`, `ui.text { "words", size, weight, tone, wrap }`, `ui.button { "Label", msg, icon, variant }`, `ui.icon "name"`, `ui.input { id, value, change }`, `ui.image "/abs.png"`, `ui.spacer()`, `ui.divider()`. Pixel values and colours go in `style = { padding = { 8, 12 }, background = "card", radius = 10 }`. Sizes of text: small normal large title headline display. Tones: muted accent success warning danger.
@@ -183,7 +184,12 @@ Show what is loading and what went wrong. State is saved to disk, so keep only w
 
 ]==]
 
-local function brief(app: any, name: string, locates: boolean?): string
+-- Whether the window is there yet: a chat may start on a copy of a saved UI.
+local EMPTY = "It isn't there yet, and its folder is empty: write it straight away. While it is missing, only the chat shows."
+local SEEDED = [[It is there already: a copy of a window they saved earlier, "{saved}", with what they ticked and typed in it. Read it first. Then fit it to what they ask here: keep its layout and how it works, and change what it is about. The saved one stays as it is.]]
+local OPENED = [[It is there already: a window they saved earlier, "{saved}", as they left it. They see it beside this chat and ask about it. Read it first, and go on from it: change only what they ask for.]]
+
+local function brief(app: any, name: string, locates: boolean?, seed: any): string
 	local acp = app.acp or {}
 	local target = acp.target or {}
 	-- Which folder holds what, as an agent left to guess looks around in a
@@ -210,7 +216,12 @@ local function brief(app: any, name: string, locates: boolean?): string
 		schedule = if shares then CALENDARS else NO_CALENDARS,
 		check = target.check or "(no check command: read your file again instead)",
 		parts = parts,
+		there = EMPTY,
 	}
+	if seed then
+		local quoted = string.gsub(seed.name, '["%%]', "")
+		filled.there = (string.gsub(if seed.linked then OPENED else SEEDED, "{saved}", quoted))
+	end
 	return (string.gsub(BRIEF, "{(%a+)}", filled :: any))
 end
 
@@ -224,6 +235,26 @@ local STARTERS = {
 	{ label = "Compare two options", prompt = "Help me compare two options side by side. Ask me what they are." },
 }
 
+-- How many saved UIs are offered before the ideas; all are in Earlier Chats.
+local OFFERED = 3
+
+-- What a new chat offers: the saved UIs used last, then prompts.
+local function offered(props: Props): { any }
+	if props.seed then
+		-- Its place in a launcher goes to the chip that names it.
+		return {}
+	end
+	local out: { any } = {}
+	local saved = props.saved or {}
+	for index = #saved, math.max(#saved - OFFERED + 1, 1), -1 do
+		table.insert(out, { label = saved[index].name, icon = "bookmark", msg = { seed = saved[index].id }, to = "parent" })
+	end
+	for _, idea in if props.ideas and #props.ideas > 0 then props.ideas else STARTERS do
+		table.insert(out, idea)
+	end
+	return out
+end
+
 -- As many of `ideas` as fit on one line over the field, `width` wide: a
 -- launcher has room for no more.
 local function fitting(ideas: { any }, width: number): { any }
@@ -231,7 +262,7 @@ local function fitting(ideas: { any }, width: number): { any }
 	local used = 0
 	for _, idea in ideas do
 		-- A small button: its padding and the gap, and about 6.6 px a letter.
-		used += (utf8.len(idea.label or "") or 0) * 6.6 + 32
+		used += (utf8.len(idea.label or "") or 0) * 6.6 + (if idea.icon then 52 else 32)
 		if used > width and #kept > 0 then
 			break
 		end
@@ -274,6 +305,8 @@ return component {
 		["launcher"] = "the window is only as high as the field: no title over it",
 		["room"] = "sent when the chat needs more than that",
 		["link"] = "sent with `url` when a link in an answer is clicked",
+		["saved"] = "`app.chat.saved`: UIs to start from, sent as `{ seed = id }`",
+		["seed"] = "the one a new chat starts from, { id, name, linked }: `linked` when it shows beside the chat already",
 		["ideas"] = "prompts to start from, { label, prompt }; simple starters without them",
 		["suggested"] = "a package's words for the message box, as `agent-chat` takes them",
 	},
@@ -306,13 +339,15 @@ return component {
 			room = props.room,
 			-- One whose agent was started again is still the same chat.
 			continued = true,
-			brief = brief(app, window, props.locates),
+			brief = brief(app, window, props.locates, props.seed),
+			start = props.seed and { seed = props.seed.id, linked = props.seed.linked },
+			chip = props.seed and not props.seed.linked and { icon = "bookmark", label = props.seed.name, msg = { seed = false } } or nil,
 			agent = service and service.default,
 			modes = modes_of(app),
 			started = props.started,
 			link = props.link,
 			suggested = props.suggested,
-			suggestions = fitting(if props.ideas and #props.ideas > 0 then props.ideas else STARTERS, ((app.window and app.window.width) or 680) - 40),
+			suggestions = fitting(offered(props), ((app.window and app.window.width) or 680) - 40),
 		}
 	end,
 }

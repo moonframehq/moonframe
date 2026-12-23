@@ -458,6 +458,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`chat-box`](#chat-box) | Data | `agent-chat { compact = true }` draws it; use it for a chat of your own in a small window. For a box with the agent's name and larger controls use `composer`. |
 | [`chat-controls`](#chat-controls) | Data | Under the composer of an agent conversation from `app.chat`, or where a mod starts one with a model the user picks; `agent-chat` draws it already. For one choice of your own use `dropdown`; for a page of settings use `settings-row`. |
 | [`chat-empty`](#chat-empty) | Data | `agent-chat` draws it; use it over a composer of your own. |
+| [`chat-files`](#chat-files) | Data | Over a chat's box; `agent-chat` draws it already. Its messages go to the module that draws it. |
 | [`chat-mark`](#chat-mark) | Data | A chat of your own on the `chat` provider; `agent-chat` draws it already. For a notice with words that fold use `chat-notice`. |
 | [`chat-message`](#chat-message) | Data | Each turn of a conversation with an agent or a person, stacked in a scrolling column over a `composer`. For a comment on a pull request use `comment-card`; for a notification use `toast`. |
 | [`chat-next`](#chat-next) | Data | A chat of your own on the `chat` provider; `agent-chat` draws it already. For the ideas an empty chat starts with use `chat-empty`. |
@@ -478,6 +479,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`course-card`](#course-card) | Data | The one course, plan or program a page puts first, with where the reader is and a button to carry on. For a grid of guides use `guide-card`; for a figure with a trend use `stat-tile`; for a titled box of anything use `card`. |
 | [`date-tile`](#date-tile) | Data | Beside dated items in a list (deadlines, calls, distributions, events) where the date leads. For a date inside a line of text use plain text; for picking a day use `day-strip` or `month-grid`. |
 | [`diagram`](#diagram) | Data | An editable diagram the user draws: flows, architecture sketches, mind maps. The parent keeps `shapes`, `links` and `selected` and applies the edits it is sent. For a fixed system diagram on a grid use `flow-diagram`; for dependency arrows between dated bars use `gantt`. |
+| [`diagram-board`](#diagram-board) | Data | Any diagram a user may edit while an agent or a mod also changes it, and several diagrams side by side as tabs. For a canvas whose document the mod keeps itself use `ui.diagram`, or `diagram` in a build without it. |
 | [`document-card`](#document-card) | Data | A home screen or a folder of notes shown as a grid. For a list beside an editor use `document-row`; for attached files use `file-card`; for reading material with progress use `guide-card`. |
 | [`dot-chart`](#dot-chart) | Data | A daily or weekly count compared with the period before (signups, orders), where the squares' rhythm reads better than smooth bars. For stacked counts by kind use `bar-chart`; for a balance against a floor use `forecast-chart`; for a trend line use `ui.line`. |
 | [`embed-card`](#embed-card) | Data | Unfurled links, bot notifications, or structured attachment summaries inside a chat message. For a compact single-line linked record use `record-card`; for an attached file use `file-card`; for a gallery of photos or videos use `media-grid`. |
@@ -2001,6 +2003,7 @@ A whole mod using it, with state: `app/components/demos/transport-bar.luau`.
 | `asks` | false where there is no room for a `connect-card`, what the app asks before its agents read an account (default true) |
 | `brief` | text for the agent before the first prompt of a chat it starts, once: what the app is and what it may do; needs no `context`, which goes with every prompt instead |
 | `chat` | the `app.chat` chat to draw; without it the first prompt starts one, and `started` says which |
+| `chip` | what a new chat starts from, over the field like a file: { icon?, label, msg }, `msg` sent to the mod by its × |
 | `compact` | a small window's look: the field on one line with its buttons, and under it one quiet line with the model, the effort and what the chat used |
 | `context` | text put before every prompt for the agent (what the user is looking at); never shown in the user's bubble |
 | `continued` | show a resumed session's conversation from before right away, not behind a button |
@@ -2010,9 +2013,10 @@ A whole mod using it, with state: `app/components/demos/transport-bar.luau`.
 | `modes` | by agent, the mode a new chat starts in unless the user picks another (ids from `app.chat.controls`) |
 | `placeholder` | the composer's grey text |
 | `room` | sent when more shows than the empty field on its line (a menu, files, a longer prompt, the chat starting), for a window that opens only as high as that |
-| `started` | sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, and `prompt` to its first words |
+| `start` | more for the `start` a first prompt sends (such as `seed`), but not for `warm` |
+| `started` | sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, `prompt` to its first words and `state` to what a `seed` keeps |
 | `suggested` | what the app's shell heard on `app/suggested`, { n, text, by }: an installed package's words for the box, which the user sends |
-| `suggestions` | chips on the empty chat: strings, or { label, prompt } |
+| `suggestions` | chips on the empty chat: strings, or { label, prompt }; { label, icon?, msg, to = "parent" } sends the mod `msg` instead |
 | `title` | the empty chat's heading (default "Ask the agent") |
 | `to` | where its commands go (default "provider:chat"; "parent" sends them to the mod, as a demo does) |
 | `view` | stands in for the `app.chat` chat { id, status, error?, session?, view }, for a preview or demo |
@@ -2266,7 +2270,7 @@ chat_controls { controls = { effort = { choices = { { id = "auto", name = "Auto"
 | `compact` | at the bottom left, for a small window |
 | `icon` | over the heading, unless `compact` |
 | `reason` | why no chat can start |
-| `suggestions` | prompts as buttons, each sending { suggest = prompt }: a string or { label, prompt? } |
+| `suggestions` | prompts as buttons, each sending { suggest = prompt }: a string or { label, prompt?, icon? }; one with a `msg` (and `to`) sends that instead |
 | `title` | the heading (default "Ask the agent"); "" for none |
 
 **Styles:** `.chat-empty-compact` `.chat-empty-icon`
@@ -2275,6 +2279,23 @@ chat_controls { controls = { effort = { choices = { { id = "auto", name = "Auto"
 local chat_empty = use "chat-empty"
 
 chat_empty { icon = "message-square", suggestions = { "What does this app do?", "Find the slowest test" } }
+```
+
+#### `chat-files`
+
+**Chat Files.** The files attached to a message being written, as chips with an × each, after the one a new chat starts from.
+
+**When:** Over a chat's box; `agent-chat` draws it already. Its messages go to the module that draws it.
+
+| Prop | Meaning |
+| --- | --- |
+| `files` | their paths; the × of the one at `index` sends `{ unfile = index }` |
+| `start` | one more chip before them, { icon?, label, msg }; its × sends `msg` to the parent of the module that draws it |
+
+```lua
+local chat_files = use "chat-files"
+
+chat_files { files = { "/tmp/route.gpx", "/tmp/photo.png" } }
 ```
 
 #### `chat-mark`
@@ -2770,6 +2791,25 @@ diagram { id = "example", links = { { from = "a", id = "l1", to = "b" }, { from 
 ```
 
 A whole mod using it, with state: `app/components/demos/diagram.luau`.
+
+#### `diagram-board`
+
+**Diagram board.** Diagrams in tabs, each with layers, drawing tools, undo and Show all, for a user and an agent to edit together: the user's changes stay when the pages given are rewritten.
+
+**When:** Any diagram a user may edit while an agent or a mod also changes it, and several diagrams side by side as tabs. For a canvas whose document the mod keeps itself use `ui.diagram`, or `diagram` in a build without it.
+
+| Prop | Meaning |
+| --- | --- |
+| `id` | the instance's id; what the user does is kept under it |
+| `pages` | the tabs, a list of { id, title?, shapes?, links?, layers?, remove?, mermaid?, dot? }. `shapes` { id, kind (box pill diamond ellipse text sticky), x, y, w, h, label?, fill? (#rrggbb), layer? } and `links` { id, from, to, label?, dashed? } can be edited; `mermaid` or `dot` text is laid out and only shown. `layers` are { id, title?, hidden? }, bottom first; `remove` names shapes or links the user drew to take away. Ids are letters, digits, - and _: keep them, as the user's changes go by them. Some 800 shapes over all pages |
+
+**Styles:** `.diagram-board` `.diagram-board-layer` `.diagram-board-layer:hover` `.diagram-board-layer:selected` `.diagram-board-layers` `.diagram-board-tabs` `.diagram-board-tools`
+
+```lua
+local diagram_board = use "diagram-board"
+
+diagram_board { id = "example", pages = { { id = "checkout", layers = { { id = "steps", title = "Steps" }, { id = "notes", title = "Notes" } }, links = { { from = "cart", id = "l1", to = "auth" } }, shapes = { { fill = "#e2e8f0", h = 56, id = "cart", kind = "box", label = "Cart", w = 130, x = 0, y = 0 }, { fill = "#ddd6fe", h = 56, id = "auth", kind = "pill", label = "Signed in?", w = 140, x = 210, y = 0 }, { fill = "#fde68a", h = 80, id = "ask", kind = "sticky", label = "Guest checkout later?", layer = "notes", w = 150, x = 210, y = 110 } }, title = "Checkout" }, { id = "services", mermaid = "flowchart LR\n  web --> api --> store", title = "Services" } } }
+```
 
 #### `document-card`
 

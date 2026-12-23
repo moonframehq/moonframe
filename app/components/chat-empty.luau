@@ -1,7 +1,7 @@
 -- What an agent chat shows before its first prompt: a title, why no chat can
 -- start if none can, and prompts to start from.
 
-type Suggestion = string | { label: string, prompt: string? }
+type Suggestion = string | { label: string, prompt: string?, icon: string?, msg: any, to: string? }
 type Props = {
 	title: string?,
 	icon: IconName?,
@@ -20,7 +20,7 @@ return component {
 		["title"] = "the heading (default \"Ask the agent\"); \"\" for none",
 		["icon"] = "over the heading, unless `compact`",
 		["reason"] = "why no chat can start",
-		["suggestions"] = "prompts as buttons, each sending { suggest = prompt }: a string or { label, prompt? }",
+		["suggestions"] = "prompts as buttons, each sending { suggest = prompt }: a string or { label, prompt?, icon? }; one with a `msg` (and `to`) sends that instead",
 		["compact"] = "at the bottom left, for a small window",
 	},
 	styles = {
@@ -35,9 +35,9 @@ return component {
 	build = function(props: Props)
 		local chips: { any } = {}
 		for _, suggestion in props.suggestions or {} do
-			local label = if type(suggestion) == "table" then suggestion.label else suggestion
-			local prompt = if type(suggestion) == "table" then (suggestion.prompt or suggestion.label) else suggestion
-			table.insert(chips, ui.button { label, small = true, variant = "outline", msg = { suggest = prompt } })
+			local own: any = if type(suggestion) == "table" then suggestion else { label = suggestion }
+			local msg = own.msg or { suggest = own.prompt or own.label }
+			table.insert(chips, ui.button { own.label, icon = own.icon, small = true, variant = "outline", msg = msg, to = own.to })
 		end
 		local title: string? = props.title or "Ask the agent"
 		if title == "" then

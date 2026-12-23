@@ -369,6 +369,20 @@ impl Ui {
                 }
                 changed
             },
+            Request::WindowRestore(request) => {
+                if from.split('/').next() != Some(moonframe_core::SHELL) {
+                    self.shared.workspace_mut().refuse(
+                        from,
+                        Error::new(
+                            "`app:window-restore`: only the shell may change what a mod keeps",
+                        ),
+                    );
+                    return false;
+                }
+                self.workspace_mut()
+                    .restore_window(&request.of, &request.id, request.state);
+                true
+            },
             Request::Appearance(appearance) => {
                 self.set_appearance(appearance);
                 true
