@@ -142,8 +142,8 @@ end
 -- Puts a view of the chat shown somewhere, `focus` when the user asked.
 local function put(state: State, props: Props, key: string, at: At, focus: boolean): { any }
 	local chat = props.chat
-	local views = chat and state.chats[chat]
-	local now = views and views[key]
+	local views: { [string]: Placed } = (chat and state.chats[chat]) or {}
+	local now: Placed? = views[key]
 	local view = find(props, key)
 	if not chat or not now or not view or (at == "hidden" and string.sub(key, 1, 5) ~= "pane-") then
 		return {}
@@ -186,11 +186,12 @@ local function unplaced(state: State, props: Props, app: any): { any }?
 	if not chat or not props.mod then
 		return nil
 	end
-	local now = state.chats[chat] or {}
+	local now: { [string]: Placed } = state.chats[chat] or {}
 	local views = views_of(props)
 	local place = props.place or {}
 	local room = beside(state, props, app)
-	if place.window ~= false and not (now.main and now.main.at == "window") then
+	local main: Placed? = now.main
+	if place.window ~= false and not (main and main.at == "window") then
 		room -= number(place.min, MAIN_MIN, 200, 1600)
 	end
 	local listed: { [string]: boolean } = {}
@@ -250,12 +251,9 @@ return component {
 		room = 1180,
 	},
 
-	init = function(previous: any, props: Props, restored: boolean): (State, { any }?)
-		local state: State = previous or {}
-		state.chats = state.chats or {}
-		state.mods = state.mods or {}
-		state.asked = state.asked or 0
-		state.open = false
+	init = function(previous: any, props: Props, restored: boolean)
+		local kept: any = previous or {}
+		local state: State = { chats = kept.chats or {}, mods = kept.mods or {}, asked = kept.asked or 0, open = false }
 		local sends: { any } = {}
 		if restored then
 			-- The windows went with the app. Those of the chat it reopens on

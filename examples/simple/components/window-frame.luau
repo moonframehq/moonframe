@@ -47,7 +47,8 @@ return component {
 		if main then
 			table.insert(parts, ui.pane { min = 200, gap = "none", main })
 		end
-		for _, pane in props.panes or {} do
+		local shown: { { key: string, title: string, min: number } } = props.panes or {}
+		for _, pane in shown do
 			local id = string.sub(pane.key, 6)
 			table.insert(parts, ui.pane {
 				size = pane.min,

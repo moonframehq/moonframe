@@ -268,11 +268,11 @@ local function tells(state: State, app: any): any
 	end
 	for _, chat in state.chats do
 		if chat.n == state.current then
-			local views: { any } = {}
+			local views: { { id: string, title: string, at: string } } = {}
 			for id, view in state.placed[chat.chat] or {} do
 				table.insert(views, { id = id, title = view.title, at = view.at })
 			end
-			table.sort(views, function(a, b)
+			table.sort(views, function(a: { id: string }, b: { id: string })
 				return a.id < b.id
 			end)
 			told.views = views
