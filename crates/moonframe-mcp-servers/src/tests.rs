@@ -283,4 +283,24 @@ fn what_could_be_a_secret_is_never_published() {
         ])),
         "/bin/tool --api-key ••• --token=••• --root /srv"
     );
+    assert_eq!(
+        crate::view::target(&command(&[
+            "-e",
+            "GITHUB_TOKEN=ghp_1",
+            "-psecret",
+            "sk_live_9"
+        ])),
+        "/bin/tool -e GITHUB_TOKEN=••• ••• •••"
+    );
+    assert_eq!(
+        crate::view::target(&command(&[
+            "postgres://me:pw@db.local:5432/app?ssl=1",
+            "serve"
+        ])),
+        "/bin/tool postgres://db.local:5432/app serve"
+    );
+    assert_eq!(
+        crate::view::target(&command(&["-y", "@playwright/mcp@0.0.87", "--headless"])),
+        "/bin/tool -y @playwright/mcp@0.0.87 --headless"
+    );
 }

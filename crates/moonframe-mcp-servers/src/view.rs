@@ -129,25 +129,22 @@ fn kind(server: &Server) -> &'static str {
 
 /// Where it is, as the user would type it, less what could be a secret:
 /// `app.mcp` is read by every mod, the windows agents write too. A URL
-/// keeps its scheme, host, port and path; a command's flag values are
-/// masked (`--token=•••`, `--api-key •••`).
+/// keeps its scheme, host, port and path. A command's words show only when
+/// they are plainly harmless (flags, paths, package names, plain words);
+/// any other value is masked, as is whatever follows `=`.
 pub(crate) fn target(server: &Server) -> String {
     match (&server.url, &server.command) {
         (Some(url), _) => bare_url(url),
         (None, Some(command)) => {
             let mut words = vec![command.clone()];
-            let mut masking = false;
+            let mut after_secret = false;
             for arg in &server.args {
-                if masking {
-                    words.push(MASK.to_owned());
-                    masking = false;
-                } else if let Some((flag, _)) = arg.split_once('=').filter(|_| arg.starts_with('-'))
-                {
-                    words.push(format!("{flag}={MASK}"));
+                words.push(if after_secret {
+                    MASK.to_owned()
                 } else {
-                    masking = arg.starts_with('-') && secret_flag(arg);
-                    words.push(arg.clone());
-                }
+                    safe_arg(arg)
+                });
+                after_secret = arg.starts_with('-') && !arg.contains('=') && secret_flag(arg);
             }
             words.join(" ")
         },
@@ -157,6 +154,37 @@ pub(crate) fn target(server: &Server) -> String {
 
 const MASK: &str = "•••";
 
+fn safe_arg(arg: &str) -> String {
+    if arg.contains("://") {
+        return bare_url(arg);
+    }
+    // `--token=x`, `-e KEY=x`'s `KEY=x`.
+    if let Some((name, _)) = arg.split_once('=') {
+        return format!("{name}={MASK}");
+    }
+    if let Some(flag) = arg.strip_prefix('-') {
+        // `-psecret`: a short flag with its value attached.
+        let attached = !flag.starts_with('-') && flag.chars().count() > 1;
+        return if attached || !plain(flag.trim_start_matches('-')) {
+            MASK.to_owned()
+        } else {
+            arg.to_owned()
+        };
+    }
+    let path = arg.starts_with('/') || arg.starts_with("~/") || arg.starts_with("./");
+    // `@scope/name@1.2`, `name@1.2`: a package and its version.
+    let package = arg.contains('@')
+        && arg
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "@/._-".contains(c));
+    if path || package || plain(arg) {
+        arg.to_owned()
+    } else {
+        MASK.to_owned()
+    }
+}
+
+/// `--api-key`, `--token`: a flag whose value is a secret, whatever it looks like.
 fn secret_flag(flag: &str) -> bool {
     let flag = flag.to_ascii_lowercase();
     [
@@ -170,6 +198,13 @@ fn secret_flag(flag: &str) -> bool {
     ]
     .iter()
     .any(|word| flag.contains(word))
+}
+
+/// A short word of letters and hyphens: `stdio`, `serve`, `headless`.
+fn plain(word: &str) -> bool {
+    !word.is_empty()
+        && word.len() <= 32
+        && word.chars().all(|c| c.is_ascii_alphabetic() || c == '-')
 }
 
 /// `https://user:pw@host:8080/mcp?key=x#y` → `https://host:8080/mcp`.
