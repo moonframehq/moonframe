@@ -59,6 +59,10 @@ fn torrent(content: &Path, out: &Path, name: &str) {
 
 #[test]
 fn schedule_program_and_watch_folders_on_the_native_engine() {
+    if !moonframe_libtorrent::available() {
+        eprintln!("no libtorrent in this build: skipped");
+        return;
+    }
     let root = std::env::temp_dir().join(format!("riptide-desktop-native-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();

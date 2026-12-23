@@ -45,7 +45,10 @@ fn keymap_has_zero_conflicts_and_passes_os_guards_on_every_platform() {
 #[test]
 fn luau_keymap_table_matches_rust_single_source_of_truth() {
     let path = app_dir().join("components/keymap.luau");
-    let source = fs::read_to_string(&path).unwrap_or_default();
+    // Git may check the file out with Windows line endings.
+    let source = fs::read_to_string(&path)
+        .unwrap_or_default()
+        .replace("\r\n", "\n");
     let begin = "-- BEGIN GENERATED KEYMAP (moonmail-core/src/keymap.rs)\n";
     let end = "-- END GENERATED KEYMAP\n";
     let start_idx = source.find(begin);

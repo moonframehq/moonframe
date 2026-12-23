@@ -16,9 +16,12 @@
 //! would push down.
 
 use {
-    super::super::{Cx, Draw, Painter, Place},
-    crate::motion::{Leaves, ListRow, ListRows, Shown},
-    gpui_kit::*,
+    super::{
+        super::{Cx, Draw, Painter, Place},
+        moving::{Frame, Moves, REST, Step},
+    },
+    crate::motion::{Leaves, ListRow, ListRows, Moving, Shown, is_reduced},
+    gpui_kit::{prelude::FluentBuilder as _, *},
     moonframe_core::{Direction, List, Node, RowHeights, TransitionKind},
     std::{collections::HashMap, rc::Rc},
 };
@@ -52,6 +55,8 @@ pub(super) struct Gone<'w> {
     /// The row it sits above, in the list as it is now.
     at: usize,
     shown: Shown,
+    /// The move it was on when it went, which it goes on with.
+    moving: Option<Moving>,
 }
 
 impl Gone<'_> {
@@ -72,13 +77,14 @@ impl<'w> Leaving<'w> {
     /// Compares the rows built now with those the list drew before, and
     /// records the new ones (with those still leaving) for the next frame.
     /// `showed` is how far down its rows the box showed from as the frame
-    /// began.
+    /// began, and `scrolled` how much further down it shows from now.
     pub(super) fn plan(
         painter: &mut Painter<'w, '_>,
         place: &Place<'w>,
         list: &'w List,
         showed: f32,
-    ) -> Self {
+        scrolled: f32,
+    ) -> (Self, Moves) {
         let before = painter
             .last_keyed
             .and_then(|last| last.lists.get(&place.path));
@@ -124,6 +130,7 @@ impl<'w> Leaving<'w> {
                 height: list.row_height.height(index),
                 leaves,
                 leaving: false,
+                moving: None,
             });
         }
         let mut gone = Vec::new();
@@ -157,29 +164,36 @@ impl<'w> Leaving<'w> {
                 painter.motion.forget(&keyed.path);
                 continue;
             }
-            gone.push((order, key.as_str(), leaves, row.height, at, keyed, shown));
+            gone.push((order, Gone {
+                key,
+                leaves,
+                height: row.height,
+                place: keyed,
+                at,
+                shown,
+                moving: row.moving,
+            }));
         }
         // A leaving row sits under those leaving above it.
-        gone.sort_by_key(|(order, _, _, _, at, ..)| (*at, *order));
+        gone.sort_by_key(|(order, gone)| (gone.at, *order));
         let animated = !gone.is_empty() || rows.iter().any(|row| row.leaves.is_some());
         let leaving = Self {
             animated,
-            gone: gone
-                .into_iter()
-                .map(|(_, key, leaves, height, at, place, shown)| Gone {
-                    key,
-                    leaves,
-                    height,
-                    place,
-                    at,
-                    shown,
-                })
-                .collect(),
+            gone: gone.into_iter().map(|(_, gone)| gone).collect(),
         };
         let heights = &list.row_height;
         for row in &mut rows {
             row.top = heights.top(row.index) + leaving.offset(row.index);
         }
+        let height = crate::zoom::unscaled(painter.motion.scroll(&place.path).bounds().size.height);
+        let moves = Moves::plan(before.map(|before| &**before), &mut rows, Frame {
+            count: list.count,
+            scrolled,
+            height,
+            reduced: is_reduced(),
+            at: painter.now,
+        });
+        painter.animating |= moves.any();
         let mut above = 0.0;
         for gone in &leaving.gone {
             rows.push(ListRow {
@@ -189,6 +203,7 @@ impl<'w> Leaving<'w> {
                 height: gone.height,
                 leaves: Some(gone.leaves.clone()),
                 leaving: true,
+                moving: gone.moving,
             });
             above += gone.height();
         }
@@ -206,10 +221,11 @@ impl<'w> Leaving<'w> {
             place.path.clone(),
             animated.then(|| ListRows {
                 rows,
+                count: list.count,
                 seen: painter.now,
             }),
         );
-        leaving
+        (leaving, moves)
     }
 
     /// How far down leaving rows above it push row `index`.
@@ -240,17 +256,27 @@ impl<'w> Leaving<'w> {
             // Below the row above its place, and any leaving before it there.
             let top = heights.top(gone.at) + above;
             above += gone.height();
+            // Gone mid-move, it goes on from where it was drawn.
+            let step = gone
+                .moving
+                .map_or(REST, |moving| Step::of(&moving, painter.now));
             let element = painter.moving(true, |painter| {
-                gone.leaves.node.draw(painter, &gone.place, cx)
+                painter.faded((step.shows < 1.0).then_some(step.shows), |painter| {
+                    gone.leaves.node.draw(painter, &gone.place, cx)
+                })
             });
             let fades = matches!(
                 gone.leaves.transition.kind,
                 TransitionKind::Fade | TransitionKind::SlideFade
             );
-            let amount = gone.shown.moving().unwrap_or(1.0);
+            let opacity = if fades {
+                step.shows * gone.shown.moving().unwrap_or(1.0)
+            } else {
+                step.shows
+            };
             let outer = div()
                 .absolute()
-                .top(crate::zoom::px(top))
+                .top(crate::zoom::px(top + step.offset))
                 .left_0()
                 .right_0()
                 .h(crate::zoom::px(gone.height()))
@@ -265,12 +291,9 @@ impl<'w> Leaving<'w> {
                 )
                 .child(div().absolute().inset_0().occlude());
             elements.push(
-                if fades {
-                    outer.opacity(amount)
-                } else {
-                    outer
-                }
-                .into_any_element(),
+                outer
+                    .when(opacity < 1.0, |row| row.opacity(opacity))
+                    .into_any_element(),
             );
         }
         elements
