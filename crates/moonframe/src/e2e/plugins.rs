@@ -305,3 +305,73 @@ async fn what_was_read_for_a_change_outlives_a_window_but_not_a_permission(
     assert!(!cx.update(|cx| lay_over_read(ahead, cx)));
     assert_eq!(runs(cx), (true, true));
 }
+
+/// The answers are read off the window's thread as the file changes, and
+/// the window then draws with them; other changes to the layers read none.
+#[cfg(all(unix, feature = "markdown", feature = "studio"))]
+#[gpui_kit::test]
+fn an_open_window_hears_which_components_a_package_may_replace(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let dir = folder(SHELL);
+    let user = tempfile::tempdir().unwrap();
+    let plugin = tempfile::tempdir().unwrap();
+    let looks = plugin.path().join("looks");
+    package(&looks, "looks");
+    // The app draws a `card` of its own.
+    fs::create_dir(looks.join("components")).unwrap();
+    fs::copy(
+        dir.path().join("components/card.luau"),
+        looks.join("components/card.luau"),
+    )
+    .unwrap();
+    packages::link(user.path(), looks.to_str().unwrap(), &|_| Ok(())).unwrap();
+    let folders = Folders {
+        builtin: dir.path().to_owned(),
+        host: None,
+        user: Some(user.path().to_owned()),
+        profile: None,
+        bundled: None,
+    };
+    launch(&folders, cx);
+    cx.run_until_parked();
+    let (app, window) = cx.update(|cx| {
+        let app = main_windows(cx).pop().unwrap();
+        (app, cx.windows().pop().unwrap())
+    });
+    let mut cx = VisualTestContext::from_window(window, cx);
+    let cx = &mut cx;
+    let layer = |cx: &mut VisualTestContext| {
+        app.read_with(cx, |app, _| {
+            let roots = app.workspace.roots();
+            let card = roots.entries("components", "luau").remove("card").unwrap();
+            let layer = roots.layers().find(|layer| card.starts_with(layer));
+            layer.unwrap().to_owned()
+        })
+    };
+    assert_eq!(layer(cx), dir.path(), "nobody agreed to the package's");
+
+    let answers = user.path().join(packages::REPLACES_FILE);
+    let _watched = app.update(cx, |app, cx| {
+        app.watch_source_reload(answers.clone(), cx).unwrap()
+    });
+    let package = app.read_with(cx, |app, _| {
+        let mut layers = app.workspace.roots().layers();
+        layers
+            .find(|layer| layer.ends_with("looks"))
+            .unwrap()
+            .to_owned()
+    });
+    let place = moonframe_providers::place(user.path(), &package);
+    fs::write(&answers, format!("[replaces]\n{place:?} = [\"card\"]\n")).unwrap();
+    until(cx, "the package's card", |cx| {
+        // The burst of changes settles on the test's clock.
+        cx.executor().advance_clock(Duration::from_secs(1));
+        layer(cx) == package
+    });
+
+    // Watched no longer (tests watch once), so nothing says this changed:
+    // laying over the registered entries keeps the layers there are.
+    fs::remove_file(&answers).unwrap();
+    app.update(cx, |app, cx| assert!(!app.reload_entries(cx)));
+    assert_eq!(layer(cx), package);
+}

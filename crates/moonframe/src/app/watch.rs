@@ -273,10 +273,15 @@ fn watch(
         .collect();
     let resolved = |folder: &Path| folder.canonicalize().unwrap_or_else(|_| folder.to_owned());
     let own = folders.own().map(|own| resolved(&own));
-    // The packages, and which of the app's components they may replace.
-    let lists = own
-        .as_ref()
-        .map(|own| [packages::FILE, packages::REPLACES_FILE].map(|file| own.join(file)));
+    let folders = folders.clone();
+    // The packages, and which of the app's components they may replace. An
+    // event names them as watched, which may be through a link.
+    let lists: Vec<PathBuf> = folders
+        .own()
+        .into_iter()
+        .chain(own.clone())
+        .flat_map(|own| [packages::FILE, packages::REPLACES_FILE].map(|file| own.join(file)))
+        .collect();
     let others = folders
         .user
         .as_deref()
@@ -318,7 +323,7 @@ fn watch(
             if path.components().any(|part| part.as_os_str() == ".git") {
                 continue;
             }
-            if lists.as_ref().is_some_and(|lists| lists.contains(path)) {
+            if lists.contains(path) {
                 found.packages = true;
             } else if providers
                 .iter()
@@ -376,8 +381,9 @@ fn watch(
         while changes.next().await.is_some() {
             let pending = pending.clone();
             let loader = loader.clone();
+            let folders = folders.clone();
             let settle = cx.background_executor().timer(SETTLE);
-            let (burst, catalogue) = cx
+            let (burst, catalogue, base) = cx
                 .background_executor()
                 .spawn(async move {
                     settle.await;
@@ -389,14 +395,16 @@ fn watch(
                     } else {
                         None
                     };
-                    (burst, catalogue)
+                    // The lists of packages, and what they may replace.
+                    let base = burst.packages.then(|| folders.roots());
+                    (burst, catalogue, base)
                 })
                 .await;
             let reloaded = this.update(cx, |this, cx| {
                 // Kept before it shows, so it can be undone.
                 this.snapshot("changed", cx);
                 // Lays the app over again, reloading everything in it.
-                if burst.packages && this.reload_packages(cx) {
+                if base.is_some_and(|base| this.lay_over(base, cx)) {
                     return;
                 }
                 if !matches!(burst.modules, Modules::Unchanged) {

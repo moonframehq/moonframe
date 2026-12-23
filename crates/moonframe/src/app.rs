@@ -926,16 +926,17 @@ impl MoonframeApp {
         self.layers = Some(layers);
     }
 
-    /// Lays the app over again when the installed packages change: mods
-    /// and providers that stay keep running, and the new folders are
-    /// watched. False if the layers are the same.
-    fn reload_packages(&mut self, cx: &mut Context<Self>) -> bool {
-        let base = self.layers.clone().unwrap_or_else(|| self.folders.roots());
-        self.lay_over(base, cx)
+    /// Lays the app over again when the registered entries change, over the
+    /// layers it has: this reads no list of packages.
+    pub(crate) fn reload_entries(&mut self, cx: &mut Context<Self>) -> bool {
+        self.lay_over(self.workspace.roots().clone(), cx)
     }
 
-    /// [`Self::reload_packages`] over `base`, read from the folders already.
+    /// Lays the app over `base`, read from the folders off the main thread:
+    /// mods and providers that stay keep running, and the new folders are
+    /// watched. False if the layers are the same.
     fn lay_over(&mut self, base: Roots, cx: &mut Context<Self>) -> bool {
+        let base = self.layers.clone().unwrap_or(base);
         let roots = self.hub.read(cx).entry_roots(base);
         if &roots == self.workspace.roots() {
             return false;
