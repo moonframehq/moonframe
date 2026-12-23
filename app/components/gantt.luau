@@ -125,7 +125,8 @@ return component {
 		[".gantt-month"] = { size = "small", weight = "semibold", padding = { 0, 8 } },
 		[".gantt-day"] = { size = "small", color = "muted-foreground" },
 		[".gantt-day-weekend"] = { color = "muted-foreground/60" },
-		[".gantt-day-today"] = { color = "accent-foreground", background = "accent", radius = 999, weight = "semibold" },
+		[".gantt-day-today"] = { background = "accent", radius = 999 },
+		[".gantt-day-today-label"] = { color = "accent-foreground", size = "small", weight = "semibold" },
 		[".gantt-weekend"] = { background = "muted-foreground/5" },
 		[".gantt-today"] = { background = "accent" },
 		[".gantt-row"] = { border = "bottom", border_color = "border/60" },
@@ -193,7 +194,9 @@ gantt {
 				})
 			end
 			local class = { "gantt-day" }
-			if day.weekend then
+			if day.today then
+				class = { "gantt-day-today-label" }
+			elseif day.weekend then
 				table.insert(class, "gantt-day-weekend")
 			end
 			table.insert(numbers, ui.row {

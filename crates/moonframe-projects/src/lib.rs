@@ -2,7 +2,7 @@
 //! repositories: every git repository under the project folders, with its
 //! branch and changes, and for the one an app has open, its changed files,
 //! its folders and one file's text. It runs git with the user's access, and
-//! reads only inside the open project.
+//! reads and writes only inside a project.
 //!
 //! Publishes `app.projects`:
 //!
@@ -21,11 +21,15 @@
 //!   the root): `{ "<kind><name>" }`, kind d (a folder), f (a file), and D or
 //!   F when git ignores it
 //! - `file`: the file being read: `{ path, lines, total, truncated, binary,
-//!   missing }`
+//!   missing }`; asked for with `whole = true`, a text file of up to 256 KiB
+//!   comes as `text` and `version` instead, exact, for an editor
 //! - `forge`: what `gh` says of the open project, once asked: `{ path, prs =
 //!   { { number, title, branch, author, draft, updated } }, runs = { { id,
 //!   title, workflow, branch, status, conclusion, created } }, error? }`
 //! - `action`: the last write's outcome: `{ id, action, ok, message | error }`
+//! - `views`: the projects shown each on its own (`view` below), by key: `{
+//!   path, files, dirs, file }` as in `current` and beside it, or `{ path,
+//!   unknown = true }` when it is no project
 //! - `running`: the write under way, by its action's name, or absent
 //!
 //! Messages, any combination of keys in one table: `select = "<path>"` opens
@@ -37,6 +41,13 @@
 //! true` looks again now; `forge = true` asks `gh` for pull requests and
 //! workflow runs, again each minute while asked, false stops.
 //!
+//! `view = "<path>"`, with `open` and `read` as above (`whole = true` with
+//! `read`: the file's exact text), shows the sender that project alone, in
+//! the window it is in, and leaves `current` to the others. Answered `{
+//! viewing = "<key>" }`: it is `app.projects.views[key]`, there at once,
+//! `projects` still empty, when the first look through them is not over.
+//! The last 24 views asked for are kept; one whose key is gone asks again.
+//!
 //! Writes, only from the mods named in `[settings] writers` (or the
 //! comma-separated `MOONFRAME_PROJECTS_WRITERS`), one at a time and in the
 //! background, so a signing key waiting for a tap holds nothing up: `commit =
@@ -45,23 +56,33 @@
 //! adds a work tree on a new branch `<name>`, in
 //! `~/.moonframe/worktrees/<repo>/<name>`.
 //!
+//! Saves, only from the mods named in `[settings] editors` and their
+//! instances: `save = "<path>", project = "<path>", text = "...", version =
+//! "<the version it was made from>", id?` writes a file already in that
+//! project, and answers the mod `{ saved = "<path>", id?, ok, version | error,
+//! conflict }`. One changed since that version is left as it is (`conflict`)
+//! unless `over = true`. Such a mod should be `guarded`, so that one which
+//! places it cannot write through it.
+//!
 //! The project folders are `MOONFRAME_PROJECTS` (colon-separated), else those
 //! of `~/code ~/dev ~/src ~/Projects ~/projects ~/work ~/.herdr/worktrees`
-//! that exist. Each is searched two levels deep. Only what that finds, and
+//! that exist, at each look. Each is searched two levels deep. Only what that finds, and
 //! the work trees of it, can be opened or get a work tree: a mod cannot point
 //! the provider at another folder to read it.
 
+mod edit;
 mod git;
 mod jobs;
 mod kept;
 mod open;
 mod scan;
+mod views;
 
 use {
     jobs::{Done, Finished},
     kept::Kept,
     moonframe_core::Data,
-    moonframe_providers::{Handle, Native, profile, to_json},
+    moonframe_providers::{Handle, Native, Origin, profile, to_json},
     open::Reader,
     scan::{Found, Summaries},
     serde_json::{Map, Value, json},
@@ -71,6 +92,7 @@ use {
         path::{Path, PathBuf},
         time::{Duration, Instant},
     },
+    views::{Ask, Views},
 };
 
 /// Projects listed.
@@ -145,6 +167,13 @@ fn text_of(value: Option<&Value>) -> Option<String> {
     }
 }
 
+/// The paths of a message's `open`, one per line.
+fn paths_of(open: &Value) -> Vec<String> {
+    let open = text_of(Some(open)).unwrap_or_default();
+    let open = open.split('\n').filter(|path| !path.is_empty());
+    open.map(str::to_owned).collect()
+}
+
 fn scope_known(scope: &str) -> bool {
     matches!(scope, "uncommitted" | "branch" | "last")
 }
@@ -160,10 +189,13 @@ fn branch_name(name: &str) -> bool {
 /// Where this provider looks and whom it obeys.
 struct Config {
     home: String,
-    /// The project folders, those that exist.
+    /// The project folders, there or not: the first project may be made
+    /// after the app starts, and its folder with it.
     roots: Vec<String>,
     /// The mods that may write.
     writers: Vec<String>,
+    /// The mods whose instances may save files.
+    editors: Vec<String>,
     /// The file what the app asked for is kept in.
     kept: PathBuf,
 }
@@ -191,11 +223,7 @@ impl Config {
             },
             |wanted| wanted.split(':').map(str::to_owned).collect(),
         );
-        let roots = wanted
-            .iter()
-            .map(|root| expand(root, &home))
-            .filter(|root| Path::new(root).is_dir())
-            .collect();
+        let roots = wanted.iter().map(|root| expand(root, &home)).collect();
         let settings = to_json(host.settings());
         let writers = env::var("MOONFRAME_PROJECTS_WRITERS").map_or_else(
             |_| {
@@ -211,11 +239,15 @@ impl Config {
                     .collect()
             },
         );
+        let editors = settings.get("editors").and_then(Value::as_array);
+        let editors = editors.into_iter().flatten().filter_map(Value::as_str);
+        let editors = editors.map(str::to_owned).collect();
         let kept = kept::file(&home, profile());
         Self {
             home,
             roots,
             writers,
+            editors,
             kept,
         }
     }
@@ -240,6 +272,15 @@ struct Projects {
     /// Every repository and work tree found, listed or not.
     known: BTreeSet<String>,
     last_scan: u64,
+    /// The look through every project under way, by its number: an older
+    /// one that comes in late is dropped.
+    scanning: Option<u64>,
+    scans: u64,
+    /// The first look is over, so `projects` says something.
+    scanned: bool,
+    /// The projects shown each on its own.
+    views: Views,
+    host: Option<Handle>,
     last: Option<String>,
     action: Option<Value>,
     running: Option<String>,
@@ -261,6 +302,11 @@ impl Projects {
             projects: Vec::new(),
             known: BTreeSet::new(),
             last_scan: 0,
+            scanning: None,
+            scans: 0,
+            scanned: false,
+            views: Views::default(),
+            host: None,
             last: None,
             action: None,
             running: None,
@@ -302,9 +348,24 @@ impl Projects {
                     self.ask.busy = false;
                     self.forge = Some(result);
                 },
+                Done::Scan { number, rows } if self.scanning == Some(number) => {
+                    self.scanning = None;
+                    self.land(rows);
+                },
+                Done::Scan { .. } => {},
             }
         }
         any
+    }
+
+    /// Runs `work` on a thread, and looks at what it found as it ends.
+    fn start(&self, work: impl FnOnce() -> Done + Send + 'static) {
+        let host = self.host.clone();
+        self.finished.start(work, move || {
+            if let Some(host) = &host {
+                host.wake();
+            }
+        });
     }
 
     /// Runs `work` as the write `name`, if `from` may and none is under way.
@@ -324,7 +385,7 @@ impl Projects {
         } else {
             self.running = Some(name.to_owned());
             let name = name.to_owned();
-            self.finished.start(move || Done::Write {
+            self.start(move || Done::Write {
                 result: work(),
                 name,
                 id,
@@ -369,7 +430,7 @@ impl Projects {
         }
         if let Some(path) = text_of(msg.get("select")) {
             let path = expand(&path, &self.config.home);
-            if self.state.select.as_ref() != Some(&path) && self.selectable(&path) {
+            if self.selectable(&path) && self.state.select.as_ref() != Some(&path) {
                 self.state.select = Some(path);
                 self.completion = None;
                 self.state.open.clear();
@@ -383,8 +444,7 @@ impl Projects {
             .get("open")
             .filter(|open| !open.is_array() && !open.is_object() && !open.is_boolean())
         {
-            let open = text_of(Some(open)).unwrap_or_default();
-            let open = open.split('\n').filter(|path| !path.is_empty());
+            let open = paths_of(open).into_iter();
             self.state.open = open.map(|path| json!(path)).collect();
         }
         if msg.get("complete").is_some() && text_of(msg.get("cwd")) == self.state.select {
@@ -434,10 +494,75 @@ impl Projects {
         self.state.keep(&self.config.kept);
     }
 
+    /// `path` as projects are known by: no `~`, no slash at the end.
+    fn project_at(&self, path: &str) -> String {
+        expand(path.trim_end_matches('/'), &self.config.home)
+    }
+
+    /// Shows `from`, in the window `origin`, the project its message asks
+    /// to view; what to answer it.
+    fn view(&mut self, origin: Origin, from: &str, msg: &Value) -> Option<Value> {
+        let path = self.project_at(msg.get("view")?.as_str()?);
+        // Look now if it is not among those found: it may be new.
+        self.knows(&path);
+        let key = self.views.ask(origin, from, Ask {
+            path,
+            open: msg.get("open").map(paths_of),
+            read: msg.get("read").map(|read| text_of(Some(read))),
+            whole: truthy(msg.get("whole")),
+        });
+        Some(json!({ "viewing": key }))
+    }
+
+    /// What to answer `from`, when its message is a save.
+    fn save(&mut self, from: &str, msg: &Value) -> Option<Value> {
+        let path = msg.get("save")?.as_str()?;
+        let mut out = self.saved(from, path, msg);
+        if let Some(project) = text_of(msg.get("project")) {
+            self.views.touch(&self.project_at(&project));
+        }
+        out["saved"] = json!(path);
+        if let Some(id) = msg.get("id") {
+            out["id"] = id.clone();
+        }
+        Some(out)
+    }
+
+    fn saved(&self, from: &str, path: &str, msg: &Value) -> Value {
+        // An instance (`project-editor#app`) counts as its mod here.
+        let editor = from.split('#').next().unwrap_or(from);
+        if from.contains('/') || !self.config.editors.iter().any(|name| name == editor) {
+            return json!({ "ok": false, "error": format!("`{from}` may not save files") });
+        }
+        // Another window may have opened another project meanwhile.
+        let project = text_of(msg.get("project")).map(|path| self.project_at(&path));
+        let Some(dir) = project.filter(|dir| self.known.contains(dir)) else {
+            return json!({ "ok": false, "error": "Not one of your projects" });
+        };
+        let Some(text) = msg.get("text").and_then(Value::as_str) else {
+            return json!({ "ok": false, "error": "No text to save" });
+        };
+        let base = msg.get("version").and_then(Value::as_str);
+        let over = truthy(msg.get("over"));
+        if base.is_none() && !over {
+            return json!({ "ok": false, "error": "Say which version it was made from" });
+        }
+        edit::save(&dir, &edit::Save {
+            path,
+            text,
+            base: base.filter(|_| !over),
+        })
+    }
+
     /// Whether `path` is a repository or work tree found, looking again if
-    /// not: it may be a work tree added a moment ago.
+    /// not: it may have been made a moment ago. Finding the repositories is
+    /// quick; only a work tree elsewhere needs git to ask each of them.
     fn knows(&mut self, path: &str) -> bool {
         if !self.known.contains(path) {
+            let found = scan::find_projects(&self.config.roots);
+            self.known.extend(found.into_iter().map(|found| found.path));
+        }
+        if !self.known.contains(path) && Path::new(path).join(".git").exists() {
             self.scan(scan::now());
         }
         self.known.contains(path)
@@ -452,14 +577,49 @@ impl Projects {
         self.ask.at = now;
         self.ask.busy = true;
         let dir = dir.to_owned();
-        self.finished
-            .start(move || Done::Forge(jobs::ask_forge(&dir)));
+        self.start(move || Done::Forge(jobs::ask_forge(&dir)));
     }
 
+    /// Looks at every project on a thread: hundreds of them take seconds,
+    /// and the open one is not to wait for the rest.
+    fn begin_scan(&mut self, now: u64) {
+        if self.scanning.is_some() {
+            // What asked may be newer than what it reads: once more after.
+            self.rescan = true;
+            return;
+        }
+        self.rescan = false;
+        self.last_scan = now;
+        self.scans += 1;
+        self.scanning = Some(self.scans);
+        let (number, roots) = (self.scans, self.config.roots.clone());
+        let (home, mut summaries) = (self.config.home.clone(), self.summaries.clone());
+        self.start(move || {
+            let found = scan::find_projects(&roots);
+            summaries.of(&found, &home);
+            Done::Scan {
+                number,
+                rows: (found, summaries),
+            }
+        });
+    }
+
+    /// Looks at every project now.
     fn scan(&mut self, now: u64) {
         self.rescan = false;
+        self.scanning = None;
+        self.last_scan = now;
         let found = scan::find_projects(&self.config.roots);
-        let mut projects = self.summaries.of(&found, &self.config.home);
+        let mut summaries = std::mem::take(&mut self.summaries);
+        summaries.of(&found, &self.config.home);
+        self.land((found, summaries));
+    }
+
+    /// Takes in what a look found.
+    fn land(&mut self, (found, summaries): (Vec<Found>, Summaries)) {
+        let mut projects = summaries.rows(&found);
+        self.summaries = summaries;
+        self.scanned = true;
         self.known = projects
             .iter()
             .flat_map(|project| {
@@ -469,6 +629,18 @@ impl Projects {
             .filter_map(Value::as_str)
             .map(str::to_owned)
             .collect();
+        // Asked for while the look was under way: made since, perhaps.
+        let asked = self.state.select.iter().chain(self.views.paths());
+        let missing: BTreeSet<String> = asked
+            .filter(|path| !self.known.contains(*path))
+            .cloned()
+            .collect();
+        if !missing.is_empty() {
+            let again = scan::find_projects(&self.config.roots);
+            let again = again.into_iter().map(|found| found.path);
+            self.known
+                .extend(again.filter(|path| missing.contains(path)));
+        }
         projects.sort_by_key(|project| std::cmp::Reverse(project["time"].as_u64().unwrap_or(0)));
         projects.truncate(MAX_PROJECTS);
         for project in &mut projects {
@@ -477,7 +649,6 @@ impl Projects {
             }
         }
         self.projects = projects;
-        self.last_scan = now;
         // What was kept may be gone, or may never have been one of these.
         let (known, home) = (&self.known, &self.config.home);
         let kept = self.state.select.take();
@@ -532,18 +703,23 @@ impl Projects {
             Value::Object(open::listings(&dir, &wanted)),
         );
         if let Some(read) = self.state.read.clone().filter(|read| open::inside(read)) {
-            out.insert("file".to_owned(), self.reader.read(&dir, &read));
+            out.insert("file".to_owned(), self.reader.read(&dir, &read, false));
         }
     }
 
-    /// What to publish, when it changed. `force` looks for projects now.
+    /// What to publish, when it changed. `force` looks for projects again,
+    /// which shows once that look is over.
     fn emit(&mut self, force: bool) -> Option<Value> {
         let now = scan::now();
         if force || self.rescan || now.saturating_sub(self.last_scan) >= SCAN_EVERY {
-            self.scan(now);
+            self.begin_scan(now);
+        }
+        if !self.scanned && self.views.is_empty() {
+            return None;
         }
         let home = self.config.home.clone();
-        let roots: Vec<String> = self.config.roots.iter().map(|r| tilde(r, &home)).collect();
+        let roots = self.config.roots.iter().filter(|r| Path::new(r).is_dir());
+        let roots: Vec<String> = roots.map(|r| tilde(r, &home)).collect();
         // To the minute: ages show no finer, and a clock that ticks every
         // look would publish, and redraw, with nothing else new.
         let out = json!({ "available": true, "now": now - now % 60, "roots": roots,
@@ -555,6 +731,11 @@ impl Projects {
         self.current(&mut out, now);
         if let Some(action) = &self.action {
             out.insert("action".to_owned(), action.clone());
+        }
+        if !self.views.is_empty() {
+            let known = &self.known;
+            let views = self.views.look(|path| known.contains(path));
+            out.insert("views".to_owned(), views);
         }
         if let Some(running) = &self.running {
             out.insert("running".to_owned(), json!(running));
@@ -590,7 +771,9 @@ impl Provider {
 
 impl Native for Provider {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
-        self.projects = Some(Projects::new(Config::of(host)));
+        let mut projects = Projects::new(Config::of(host));
+        projects.host = Some(host.clone());
+        self.projects = Some(projects);
         self.emit(host, true);
         Ok(())
     }
@@ -601,13 +784,27 @@ impl Native for Provider {
             .looked
             .is_none_or(|looked| looked.elapsed() >= LOOK_EVERY);
         if finished || due {
-            self.emit(host, finished);
+            // A write asked for another look itself (`rescan`).
+            self.emit(host, false);
         }
     }
 
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
         if let Some(projects) = &mut self.projects {
-            projects.receive(from, &to_json(&message));
+            let message = to_json(&message);
+            let answer = projects
+                .save(from, &message)
+                .or_else(|| projects.view(host.origin(), from, &message));
+            if let Some(answer) = answer {
+                // What is there now first, for the editor to go on from.
+                self.emit(host, false);
+                match moonframe_providers::from_json(&answer) {
+                    Ok(answer) => host.send(from, answer),
+                    Err(error) => host.fail(error.to_string()),
+                }
+                return;
+            }
+            projects.receive(from, &message);
         }
         self.emit(host, true);
     }

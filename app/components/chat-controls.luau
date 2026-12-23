@@ -15,6 +15,7 @@ type Props = {
 	picks: any,
 	agent: string?,
 	open: string?,
+	compact: boolean?,
 }
 
 local dropdown = use "dropdown"
@@ -38,26 +39,28 @@ local function options_of(control: any): { any }
 	return options
 end
 
--- The value a control shows, and its name: what was picked, else its own.
-local function current(control: any, picks: any): (string, string)
+-- The value a control shows, its name, and whether it is a mode that never
+-- asks: what was picked, else its own.
+local function current(control: any, picks: any): (string, string, boolean)
 	local picked = nil
 	if picks and control.send == "mode" then
 		picked = picks.mode
 	elseif picks and picks.settings then
 		picked = picks.settings[control.id]
 	end
+	local free = control.free == true
 	if picked == nil then
-		return control.current, control.current_name
+		return control.current, control.current_name, free
 	end
 	for _, choice in control.choices or {} do
 		if choice.id == picked then
-			return choice.id, choice.name
+			return choice.id, choice.name, choice.free == true
 		end
 	end
 	if control.kind == "toggle" then
-		return tostring(picked), control.current_name
+		return tostring(picked), control.current_name, false
 	end
-	return control.current, control.current_name
+	return control.current, control.current_name, free
 end
 
 local function control_element(name: string, control: any, props: Props): any
@@ -73,6 +76,10 @@ local function control_element(name: string, control: any, props: Props): any
 			msg = { toggle_setting = control.id, on = value ~= "true", picks_for = props.agent },
 		}
 	end
+	if props.compact and value_name then
+		-- One line has no room for "Opus 5.6 (recommended)".
+		value_name = (string.gsub(value_name, "%s*%([^)]*%)$", ""))
+	end
 	local open = props.open == name
 	return dropdown {
 		icon = ICONS[name],
@@ -85,6 +92,7 @@ local function control_element(name: string, control: any, props: Props): any
 		-- The choice's message names how it is sent and the setting's id,
 		-- which a module's `update` (with no `app`) could not look up.
 		event = `pick:{control.send}:{control.id}`,
+		plain = props.compact,
 		side = "top",
 		width = 300,
 		max_height = 400,
@@ -101,9 +109,11 @@ return component {
 		["controls"] = "the chat's `view`, or `app.chat.controls[agent]` before it starts: { mode?, model?, effort?, settings, auto_accept? }",
 		["picks"] = "before it starts, what was picked: { mode?, settings? = { [id] = value }, auto_accept? }, as `start` takes them",
 		["agent"] = "before it starts, the agent they are for; sent back as `picks_for`",
+		["compact"] = "only their values, as small text with no boxes or icons, for one quiet line; whether it asks is an icon there while it does, and words once it does not",
 		["open"] = "the open dropdown: \"mode\", \"model\", \"effort\" or \"setting-<id>\"",
 	},
 	styles = {
+		[".chat-controls-quiet"] = { color = "muted-foreground", weight = "normal", background = "#00000000", padding = { 2, 5 } },
 		[".chat-controls-auto-accept"] = { color = "warning", border_color = "warning/50" },
 	},
 	example = {
@@ -134,15 +144,21 @@ return component {
 		if props.picks and props.picks.auto_accept ~= nil then
 			auto_accept = props.picks.auto_accept
 		end
+		-- A mode that never asks says so by its name; any other's does not say
+		-- what happens to a request.
+		local free = controls.mode and select(3, current(controls.mode, props.picks))
+		if free and not auto_accept then
+			return ui.row { gap = if props.compact then "none" else "small", align = "center", wrap = true, table.unpack(children) }
+		end
 		table.insert(children, ui.button {
-			if auto_accept then "Auto-accepting" else "Asks first",
+			(if auto_accept then "Auto-accepting" elseif props.compact then nil else "Asks first") :: any,
 			icon = if auto_accept then "zap" else "shield",
 			small = true,
-			variant = if auto_accept then "outline" else "ghost",
-			class = if auto_accept then "chat-controls-auto-accept" else nil,
+			variant = if auto_accept and not props.compact then "outline" else "ghost",
+			class = if auto_accept then "chat-controls-auto-accept" elseif props.compact then "chat-controls-quiet" else nil,
 			msg = { auto_accept = not auto_accept, picks_for = props.agent },
 			tooltip = if auto_accept then "Allows every request without asking; click to ask first again" else "Asks before acting; click to allow every request",
 		})
-		return ui.row { gap = "small", align = "center", wrap = true, table.unpack(children) }
+		return ui.row { gap = if props.compact then "none" else "small", align = "center", wrap = true, table.unpack(children) }
 	end,
 }

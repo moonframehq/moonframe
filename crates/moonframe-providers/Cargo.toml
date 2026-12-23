@@ -15,6 +15,10 @@ name              = "moonframe-transform"
 path              = "src/bin/moonframe-transform.rs"
 required-features = ["moondata"]
 
+[[bench]]
+harness = false
+name    = "plugin_change_bench"
+
 [[example]]
 name              = "desktop_undo"
 required-features = ["desktop"]
@@ -84,7 +88,7 @@ webpki-roots                 = { optional = true, workspace = true }
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 # Both developer source files and the files capability use descriptor-relative I/O.
-rustix.workspace = true
+rustix = { features = ["process"], workspace = true }
 
 [dev-dependencies]
 futures.workspace  = true

@@ -10,6 +10,8 @@
 //! ```
 
 // keep-sorted start
+mod agents;
+mod ahead;
 mod capture;
 mod cause;
 mod commands;
@@ -32,6 +34,8 @@ mod windows;
 
 pub(crate) use scope::read_style;
 pub use {
+    agents::{AgentOffer, agent_mod},
+    ahead::ReadAhead,
     capture::{
         CaptureError, CaptureGrant, CapturePicker, ComponentCapture, ComponentReplay, EditPreview,
         EditUndo, InteractionPreview, InteractionReplay, ReplayJob, ReplayResult, ReplayedEdit,
@@ -553,6 +557,14 @@ impl Workspace {
     /// installed, keeping the state of mods that stay.
     /// Static preview workspaces never accept source roots.
     pub fn set_roots(&mut self, roots: Roots) {
+        self.set_roots_using(roots, |_| None);
+    }
+
+    fn set_roots_using(
+        &mut self,
+        roots: Roots,
+        prepared: impl FnOnce(&Self) -> Option<Vec<Component>>,
+    ) {
         if self.inert {
             return;
         }
@@ -560,7 +572,7 @@ impl Workspace {
             self.shell_generation = Default::default();
         }
         self.roots = roots;
-        self.reload();
+        self.reload_using(prepared, |_| {});
     }
 
     /// Shares `value` with every view as `app.<key>`, and draws again the

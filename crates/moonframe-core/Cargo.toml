@@ -24,6 +24,7 @@ icu_locale_core.workspace = true
 intl-memoizer.workspace   = true
 mlua.workspace            = true
 roxmltree.workspace       = true
+serde.workspace           = true
 sha2.workspace            = true
 sys-locale.workspace      = true
 thiserror.workspace       = true
@@ -35,6 +36,10 @@ url.workspace             = true
 qrcode.workspace     = true
 serde_json.workspace = true
 tempfile.workspace   = true
+
+[[bench]]
+harness = false
+name    = "agent_chat_bench"
 
 [[bench]]
 harness = false

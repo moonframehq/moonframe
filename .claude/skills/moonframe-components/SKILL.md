@@ -294,6 +294,9 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   every window, 0.8 to 2, kept across launches and read as `app.zoom`:
   text, controls and every length a mod gives grow; what the app tells
   mods about sizes stays in their own pixels.
+- **Room:** `{ to = "app:grow", msg = { width = 1180, height = 760 } }`
+  makes the window at least that large, within its screen, and never
+  smaller: for content that shows up in a small window.
 - **Variants:** `{ to = "app:variants", msg = { try = "/abs/x.variants",
   variant = "b" } }` opens one version of the app from a folder
   `moonframe variants` drew live, in a window of its own that keeps
@@ -444,8 +447,11 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`avatar`](#avatar) | Data | Stand for a person, space, project or agent by its name: comment authors, chat members, workspace switchers, people lists. Use `comment-card` for an authored message (it draws one), `status-dot` for a state alone. |
 | [`avatar-stack`](#avatar-stack) | Data | Who is in a group, in a card or a row (38 investors, 3 reviewers), when their names matter less than how many. For one person use `avatar`; for a list of people use `list` or `table`. |
 | [`bar-chart`](#bar-chart) | Data | Counts over time or per category: tokens per day, runs per hour, alerts per device, stacked by kind. For a tiny live trend in a status bar use `sparkline`; for one fraction use `meter`; for one headline number use `stat-tile`. |
+| [`chat-box`](#chat-box) | Data | `agent-chat { compact = true }` draws it; use it for a chat of your own in a small window. For a box with the agent's name and larger controls use `composer`. |
 | [`chat-controls`](#chat-controls) | Data | Under the composer of an agent conversation from `app.chat`, or where a mod starts one with a model the user picks; `agent-chat` draws it already. For one choice of your own use `dropdown`; for a page of settings use `settings-row`. |
+| [`chat-empty`](#chat-empty) | Data | `agent-chat` draws it; use it over a composer of your own. |
 | [`chat-message`](#chat-message) | Data | Each turn of a conversation with an agent or a person, stacked in a scrolling column over a `composer`. For a comment on a pull request use `comment-card`; for a notification use `toast`. |
+| [`chat-prompt`](#chat-prompt) | Data | A user's row in an agent conversation of your own; `agent-chat` draws it already. For messages between people use `message-row`. |
 | [`chat-question`](#chat-question) | Data | A permission in `app.chat`'s view that carries a `question`; `agent-chat` draws it already. For a yes/no permission use the permission's options as buttons; for a form of your own use `form-grid`. |
 | [`chat-waiting`](#chat-waiting) | Data | Between an agent conversation from `app.chat`'s view and its composer; `agent-chat` draws it already. For one run's question use `agent-run`; for a plain confirmation use `confirm`. |
 | [`chat-working`](#chat-working) | Data | Under an agent conversation drawn from `app.chat`'s view; `agent-chat` draws it already. For one run's status use `agent-run`; for a plain spinner use `loading`. |
@@ -1091,7 +1097,7 @@ A whole mod using it, with state: `app/components/demos/call-stage.luau`.
 
 #### `chat-markdown`
 
-**Chat Markdown.** Markdown drawn as rich text: bold, italic, code and links in the line, headings, lists, tables, code blocks, quotes, and source chips.
+**Chat Markdown.** Markdown drawn as rich text: bold, italic, code and links in the line, headings, lists, tables, code blocks, quotes, source chips, and words set larger with `:big[…]` (or `small`, `huge`, `giant`).
 
 **When:** A chat answer in markdown, including one still streaming in (pass `cursor` while it grows) or citing its sources with `[label](cite:source)` chips. For a whole document, a note or a README use `markdown` (drawn by the host, with links the mod handles); for a file to edit use `markdown-editor`; for plain text use `ui.text`; for a file's source use `code-view`; for ordered steps alone use `numbered-list`.
 
@@ -1108,7 +1114,7 @@ A whole mod using it, with state: `app/components/demos/call-stage.luau`.
 ```lua
 local chat_markdown = use "chat-markdown"
 
-chat_markdown { text = "A reply with **bold**, _italic_ and `code` in the line, a [link](https://example.com) and a source chip [Loomwell +1](cite:loomwell).\n\n| Term | Emphasis |\n|---|---|\n| Clay Software | Software that keeps taking the shape of your needs |\n| Live Software | Changes land at once, with no redeploy |\n\n- **Clay Software** — the most memorable.\n- **Self-Rewriting Software** — the most literal.\n\n```lua\nlocal markdown = use \"chat-markdown\"\n```" }
+chat_markdown { text = "A reply with **bold**, _italic_ and `code` in the line, a :big[larger] word, a [link](https://example.com) and a source chip [Loomwell +1](cite:loomwell).\n\n| Term | Emphasis |\n|---|---|\n| Clay Software | Software that keeps taking the shape of your needs |\n| Live Software | Changes land at once, with no redeploy |\n\n- **Clay Software** — the most memorable.\n- **Self-Rewriting Software** — the most literal.\n\n```lua\nlocal markdown = use \"chat-markdown\"\n```" }
 ```
 
 A whole mod using it, with state: `app/components/demos/chat-markdown.luau`.
@@ -1473,6 +1479,7 @@ A whole mod using it, with state: `app/components/demos/copy-field.luau`.
 | `open` | true while the menu shows |
 | `options` | `menu` items: { id, label, icon?, shortcut?, detail?, danger?, disabled? }, "separator", { heading = ... } |
 | `placeholder` | button text when nothing is selected |
+| `plain` | only small text that opens the menu, with no box, icon or chevron, for a line of settings under a field |
 | `selected` | id of the current option; it gets a check |
 | `side` | "bottom" (default) or "top" |
 | `submenu_highlighted` | keyboard-highlighted row of the open submenu (id or index) |
@@ -1482,7 +1489,7 @@ A whole mod using it, with state: `app/components/demos/copy-field.luau`.
 | `value` | text on the button; defaults to the selected option's label |
 | `width` | menu width in pixels (default 220) |
 
-**Styles:** `.dropdown-chevron` `.dropdown-disabled` `.dropdown-icon` `.dropdown-label` `.dropdown-popover` `.dropdown-trigger` `.dropdown-trigger:hover` `.dropdown-trigger:selected`
+**Styles:** `.dropdown-chevron` `.dropdown-disabled` `.dropdown-icon` `.dropdown-label` `.dropdown-plain` `.dropdown-plain:hover` `.dropdown-plain:selected` `.dropdown-popover` `.dropdown-trigger` `.dropdown-trigger:hover` `.dropdown-trigger:selected`
 
 ```lua
 local dropdown = use "dropdown"
@@ -1875,19 +1882,23 @@ A whole mod using it, with state: `app/components/demos/transport-bar.luau`.
 | Prop | Meaning |
 | --- | --- |
 | `agent` | the agent a new chat starts (default `app.chat.default`); the composer offers the others |
+| `brief` | text for the agent before the first prompt of a chat it starts, once: what the app is and what it may do; needs no `context`, which goes with every prompt instead |
 | `chat` | the `app.chat` chat to draw; without it the first prompt starts one, and `started` says which |
+| `compact` | a small window's look: the field on one line with its buttons, and under it one quiet line with the model, the effort and what the chat used |
 | `context` | text put before every prompt for the agent (what the user is looking at); never shown in the user's bubble |
 | `cwd` | the folder a new chat starts in (default the provider's) |
 | `id` | the instance's id (one per chat drawn) |
 | `link` | sent to the mod with `url` when a link in an answer is clicked |
+| `modes` | by agent, the mode a new chat starts in unless the user picks another (ids from `app.chat.controls`) |
 | `placeholder` | the composer's grey text |
-| `started` | sent to the mod with `chat` set to the id of a chat it started |
+| `room` | sent when more shows than the empty field on its line (a menu, files, a longer prompt, the chat starting), for a window that opens only as high as that |
+| `started` | sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, and `prompt` to its first words |
 | `suggestions` | chips on the empty chat: strings, or { label, prompt } |
 | `title` | the empty chat's heading (default "Ask the agent") |
 | `to` | where its commands go (default "provider:chat"; "parent" sends them to the mod, as a demo does) |
 | `view` | stands in for the `app.chat` chat { id, status, error?, session?, view }, for a preview or demo |
 
-**Styles:** `.agent-chat` `.agent-chat-bottom` `.agent-chat-composer` `.agent-chat-context` `.agent-chat-empty-icon` `.agent-chat-ended` `.agent-chat-error` `.agent-chat-field` `.agent-chat-file` `.agent-chat-guest` `.agent-chat-handoff` `.agent-chat-handoff-line` `.agent-chat-notice` `.agent-chat-notice:error` `.agent-chat-notice:warning` `.agent-chat-notice-details` `.agent-chat-transcript` `.agent-chat-turn` `.agent-chat-turn:cancelled` `.agent-chat-turn:failed` `.agent-chat-user` `.agent-chat-working`
+**Styles:** `.agent-chat` `.agent-chat-bottom` `.agent-chat-composer` `.agent-chat-ended` `.agent-chat-error` `.agent-chat-field` `.agent-chat-file` `.agent-chat-handoff` `.agent-chat-handoff-line` `.agent-chat-notice` `.agent-chat-notice:error` `.agent-chat-notice:warning` `.agent-chat-notice-details` `.agent-chat-transcript` `.agent-chat-turn` `.agent-chat-turn:cancelled` `.agent-chat-turn:failed` `.agent-chat-working`
 
 ```lua
 local agent_chat = use "agent-chat"
@@ -2079,6 +2090,29 @@ bar_chart {
 
 A whole mod using it, with state: `app/components/demos/bar-chart.luau`.
 
+#### `chat-box`
+
+**Chat Box.** An agent chat's composer in two slim lines: the field with Add files and Send or Stop, and under it the settings it runs with, the context used and the cost.
+
+**When:** `agent-chat { compact = true }` draws it; use it for a chat of your own in a small window. For a box with the agent's name and larger controls use `composer`.
+
+| Prop | Meaning |
+| --- | --- |
+| `accepts` | false while nothing can be sent |
+| `field` | the `ui.input` to write in |
+| `settings` | elements at the start of the lower line, such as `chat-controls { compact = true }` |
+| `typed` | something is typed: Send is lit |
+| `usage` | a chat view's `usage`: { text = "14.1k / 200k", percent, cost? } |
+| `working` | the agent works: the button stops it while nothing is typed |
+
+**Styles:** `.chat-box` `.chat-box-line` `.chat-box-quiet` `.chat-box-send` `.chat-box-send:idle`
+
+```lua
+local chat_box = use "chat-box"
+
+chat_box { typed = true, usage = { cost = "$0.10", percent = 7, text = "14.1k / 200k" } }
+```
+
 #### `chat-controls`
 
 **Chat Controls.** What an agent's chat runs with: dropdowns for its mode, model, effort and other settings, and a button for whether it asks before acting. Works on a running chat and on one not started yet.
@@ -2088,16 +2122,39 @@ A whole mod using it, with state: `app/components/demos/bar-chart.luau`.
 | Prop | Meaning |
 | --- | --- |
 | `agent` | before it starts, the agent they are for; sent back as `picks_for` |
+| `compact` | only their values, as small text with no boxes or icons, for one quiet line; whether it asks is an icon there while it does, and words once it does not |
 | `controls` | the chat's `view`, or `app.chat.controls[agent]` before it starts: { mode?, model?, effort?, settings, auto_accept? } |
 | `open` | the open dropdown: "mode", "model", "effort" or "setting-<id>" |
 | `picks` | before it starts, what was picked: { mode?, settings? = { [id] = value }, auto_accept? }, as `start` takes them |
 
-**Styles:** `.chat-controls-auto-accept`
+**Styles:** `.chat-controls-auto-accept` `.chat-controls-quiet`
 
 ```lua
 local chat_controls = use "chat-controls"
 
 chat_controls { controls = { effort = { choices = { { id = "auto", name = "Auto" }, { id = "high", name = "High" } }, current = "auto", current_name = "Auto", id = "effort", kind = "select", name = "Effort", send = "setting" }, mode = { choices = { { id = "default", name = "Ask first" }, { id = "plan", name = "Plan" } }, current = "default", current_name = "Ask first", id = "mode", kind = "select", name = "Mode", send = "mode" }, model = { choices = { { id = "opus", name = "Opus 5.5" }, { id = "haiku", name = "Haiku 5.5" } }, current = "opus", current_name = "Opus 5.5", id = "model", kind = "select", name = "Model", send = "setting" }, settings = {  } } }
+```
+
+#### `chat-empty`
+
+**Chat Empty.** An agent chat before its first prompt: its title, why none can start, and prompts to pick; centered, or just over the field when `compact`.
+
+**When:** `agent-chat` draws it; use it over a composer of your own.
+
+| Prop | Meaning |
+| --- | --- |
+| `compact` | at the bottom left, for a small window |
+| `icon` | over the heading, unless `compact` |
+| `reason` | why no chat can start |
+| `suggestions` | prompts as buttons, each sending { suggest = prompt }: a string or { label, prompt? } |
+| `title` | the heading (default "Ask the agent"); "" for none |
+
+**Styles:** `.chat-empty-compact` `.chat-empty-icon`
+
+```lua
+local chat_empty = use "chat-empty"
+
+chat_empty { icon = "message-square", suggestions = { "What does this app do?", "Find the slowest test" } }
 ```
 
 #### `chat-message`
@@ -2125,6 +2182,28 @@ chat_message {
 	author = "Sales agent", text = "Start with Lumen Retail: the biggest deal at risk.",
 	thinking { seconds = 4, open = state.thought, msg = "toggle-thought" },
 }
+```
+
+#### `chat-prompt`
+
+**Chat Prompt.** A prompt the user sent an agent: a bubble at the right with its files, the guest who wrote it, and whether context went along.
+
+**When:** A user's row in an agent conversation of your own; `agent-chat` draws it already. For messages between people use `message-row`.
+
+| Prop | Meaning |
+| --- | --- |
+| `context` | the app sent context of its own with it |
+| `files` | names of the files sent with it |
+| `guest` | who wrote it, when not the user |
+| `key` | the row's key, so it stays in place as others arrive |
+| `text` | the words |
+
+**Styles:** `.chat-prompt` `.chat-prompt-context` `.chat-prompt-file` `.chat-prompt-guest`
+
+```lua
+local chat_prompt = use "chat-prompt"
+
+chat_prompt { context = true, files = { "main.rs" }, text = "What changed in this file?" }
 ```
 
 #### `chat-question`
@@ -2158,8 +2237,9 @@ chat_question { id = "example", permission = { id = 1, question = { header = "Ta
 | `plan_open` | the plan is listed item by item rather than folded |
 | `plan_toggle` | message sent when the plan's line is clicked |
 | `view` | the chat's view: its `plan`, `permissions`, `queue`, `status` and `can_steer` |
+| `whole` | which long requests show whole, by `request-<permission id>`: the others show their beginning and end, with no button that allows them, and a click sends `{ fold = "request-<permission id>" }` |
 
-**Styles:** `.chat-waiting` `.chat-waiting-guest` `.chat-waiting-permission` `.chat-waiting-permission-icon` `.chat-waiting-permission-tool` `.chat-waiting-plan` `.chat-waiting-plan-done` `.chat-waiting-plan-running` `.chat-waiting-queued` `.chat-waiting-queued:held`
+**Styles:** `.chat-waiting` `.chat-waiting-answer` `.chat-waiting-answer:hover` `.chat-waiting-guest` `.chat-waiting-mark` `.chat-waiting-more` `.chat-waiting-more:hover` `.chat-waiting-permission` `.chat-waiting-permission-icon` `.chat-waiting-permission-tool` `.chat-waiting-plan` `.chat-waiting-plan-done` `.chat-waiting-plan-running` `.chat-waiting-queued` `.chat-waiting-queued:held`
 
 ```lua
 local chat_waiting = use "chat-waiting"
@@ -2682,7 +2762,7 @@ forecast_chart { bars = { { current = true, delta = "$46.8M", label = "Today", l
 | `selected` | id of the chosen task |
 | `to` | mod to send them to, if not the drawing one |
 
-**Styles:** `.gantt` `.gantt-bar` `.gantt-bar:selected` `.gantt-bar-after` `.gantt-bar-text` `.gantt-count` `.gantt-day` `.gantt-day-today` `.gantt-day-weekend` `.gantt-grip` `.gantt-group` `.gantt-head` `.gantt-heading` `.gantt-milestone` `.gantt-month` `.gantt-name` `.gantt-name:hover` `.gantt-name:selected` `.gantt-names` `.gantt-row` `.gantt-today` `.gantt-weekend`
+**Styles:** `.gantt` `.gantt-bar` `.gantt-bar:selected` `.gantt-bar-after` `.gantt-bar-text` `.gantt-count` `.gantt-day` `.gantt-day-today` `.gantt-day-today-label` `.gantt-day-weekend` `.gantt-grip` `.gantt-group` `.gantt-head` `.gantt-heading` `.gantt-milestone` `.gantt-month` `.gantt-name` `.gantt-name:hover` `.gantt-name:selected` `.gantt-names` `.gantt-row` `.gantt-today` `.gantt-weekend`
 
 ```lua
 local gantt = use "gantt"
@@ -3545,6 +3625,7 @@ rich_text { parts = {
 | `stops` | list of { lat, lon, label? (default its number), icon? (instead of the label), color? } |
 | `to` | mod to send messages to, if not the drawing one |
 | `travel` | without `legs`: join each stop to the next along streets, "walk", "bike" or "car" |
+| `zoom` | with a single stop, how close to show it (11 is a town, 14 a neighbourhood); without it, as close as the map goes |
 
 **Styles:** `.route-map`
 
@@ -3826,6 +3907,7 @@ system_load { cpu = 0.14, history = { 0.1, 0.2, 0.1, 0.3, 0.2, 0.6, 0.4, 0.2, 0.
 | `groups` | rows in groups instead of `rows`: { id, title, rows, count? (default the rows), color? (a dot), icon?, collapsed?, add? (a message: an "Add" row under them) } |
 | `grow` | fill the parent and scroll the body |
 | `height` | pixels: the body scrolls within it |
+| `held` | a header click's { sort = key } says which keys were held (`shift = true` for a second sort) |
 | `id` | names the list a long scrolling body becomes (default "table"); two long tables in one mod need two |
 | `marker` | draw a drop line by a row: { id, after? }, or { group } for a group's end |
 | `measure` | with `height` or `grow`, the scrolling body's `measure`, sent to `to`: its `first`, `last`, `y`, ... count rows, not the header (with `groups`, headings and Add rows too; empty, `first` and `last` are 0); a body past 200 rows is a `ui.list`, which takes `range` instead |
@@ -3836,6 +3918,8 @@ system_load { cpu = 0.14, history = { 0.1, 0.2, 0.1, 0.3, 0.2, 0.6, 0.4, 0.2, 0.
 | `selected` | id of the selected row |
 | `sort` | key of the sorted column (shows an arrow) |
 | `sortable` | false makes no header clickable (a column can also set `sortable = false`) |
+| `then_descending` | the second sort's arrow points down |
+| `then_sort` | key of the column sorted second (a smaller, muted arrow) |
 | `to` | the mod to send { sort = key } and { select = id } to |
 | `zebra` | stripe every other row |
 
@@ -5171,9 +5255,10 @@ A whole mod using it, with state: `app/components/demos/recipient-field.luau`.
 
 | Prop | Meaning |
 | --- | --- |
+| `blur` | sent when the field loses focus (turn `focus` off then, to ask again later) |
 | `cancel` | sent on Esc |
 | `change` | sent on each edit, with `value` set to the text |
-| `focus` | take focus when it appears |
+| `focus` | take focus when it appears, or when it turns from false to true |
 | `grow` | fill the width of its row or column instead |
 | `icon` | an icon before the text (`true` for a magnifier); draws the field in a rounded box of its own |
 | `id` | keeps the text across renders |
@@ -8744,7 +8829,7 @@ A whole mod using it, with state: `app/components/demos/lightbox.luau`.
 | `expand` | key of the message an item with a submenu sends, default "expand": { expand = id } |
 | `expanded` | id of the item whose submenu shows beside it (on the right, or the left near the window's edge); a click on an item with `items` sends { expand = id } (the mod sets this, or clears it on a second click) |
 | `highlighted` | the keyboard-highlighted row: an item id, or its index in `items` |
-| `items` | list of { id, label, icon?, avatar? (a name: a small round `avatar` instead of the icon), avatar_src? (the person's picture in that avatar, as `avatar`'s `src`; a missing file leaves the coloured circle, without the initial), dot? (a colour: a small round dot instead of the icon), shortcut? (kbd keys, "cmd-s"), checked? (true/false shows the check column), danger?, disabled?, detail? (muted text on the right), subtitle? (a muted line under the label, cut to the row's width like it), tooltip? (the row's, under the pointer), items? (a submenu: the same kinds of entries, one level deep), msg? (sent instead of the default) }, the string "separator", or { heading = "Text" } |
+| `items` | list of { id, label, icon?, avatar? (a name: a small round `avatar` instead of the icon), avatar_src? (the person's picture in that avatar, as `avatar`'s `src`; a missing file leaves the coloured circle, without the initial), dot? (a colour: a small round dot instead of the icon), shortcut? (kbd keys, "cmd-s"), checked? (true/false shows the check column), danger?, disabled?, detail? (muted text on the right), subtitle? (a muted line under the label, cut to the row's width like it), tooltip? (the row's, under the pointer), items? (a submenu: the same kinds of entries, one level deep), msg? (sent instead of the default), to? (the mod its msg goes to, over the menu's), copy? (text a click copies) }, the string "separator", or { heading = "Text" } |
 | `max_height` | cap the menu height in pixels and scroll; changing `highlighted` reveals that row |
 | `submenu_highlighted` | the keyboard-highlighted row of the open submenu: an id or an index |
 | `submenu_width` | the submenu's width in pixels (default 200) |

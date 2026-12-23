@@ -5,10 +5,10 @@ use {
     super::*,
     crate::{
         component::Demo,
+        disk,
         vm::{self, Meter},
     },
     mlua::{Table, Value},
-    std::fs,
 };
 
 impl Workspace {
@@ -19,18 +19,19 @@ impl Workspace {
     }
 
     fn reload_stages(&mut self, mark: impl FnMut(&'static str)) {
-        self.reload_using(None, mark);
+        self.reload_using(|_| None, mark);
     }
 
     /// Full watcher reload. Always read current inputs and preserve live state.
     /// Returns whether the background previews could be used.
     pub fn reload_with_catalogue(&mut self, prepared: PreparedCatalogue) -> bool {
-        self.reload_using(Some(prepared), |_| {})
+        self.reload_using(|workspace| prepared.take_if_current(workspace), |_| {})
     }
 
-    fn reload_using(
+    /// Reloads with the components `prepared` has, if it still can.
+    pub(super) fn reload_using(
         &mut self,
-        prepared: Option<PreparedCatalogue>,
+        prepared: impl FnOnce(&Self) -> Option<Vec<Component>>,
         mut mark: impl FnMut(&'static str),
     ) -> bool {
         if self.inert {
@@ -66,17 +67,13 @@ impl Workspace {
             .with_words(self.words.clone());
         mark("sources");
         startup_mark("workspace_sources");
-        let ready = prepared.and_then(|candidate| candidate.take_if_current(self));
+        let ready = prepared(self);
         let reused = ready.is_some();
         self.components = ready.unwrap_or_else(|| {
             if self.demos_shown {
                 self.library.catalogue(&self.stylesheet)
             } else {
-                parallel_meta::catalogue_without_previews(
-                    &self.library,
-                    &self.stylesheet,
-                    &component_names,
-                )
+                catalogue_without_previews(&self.library, &self.stylesheet, &component_names)
             }
         });
         startup_mark("workspace_component_metadata");
@@ -125,7 +122,7 @@ impl Workspace {
                     && !scratch(name)
                     && !self.mod_windows.contains_key(name)
                     && let [path] = candidates.as_slice()
-                    && let Ok(source) = fs::read_to_string(path)
+                    && let Ok(source) = disk::read_to_string(path)
                 {
                     slot.source = Some(path.clone());
                     slot.load_error = None;
@@ -270,7 +267,7 @@ impl Workspace {
         let merged = lua.create_table()?;
         for path in &files {
             let within = |error: Error| Error::new(format!("{}: {error}", path.display()));
-            let source = fs::read_to_string(path)
+            let source = disk::read_to_string(path)
                 .map_err(|error| Error::new(format!("cannot read: {error}")))
                 .map_err(within)?;
             // Each file gets globals of its own and the whole budget,
@@ -323,7 +320,7 @@ impl Workspace {
         let mut found = BTreeSet::new();
         for component in &mut self.components {
             let demo = match files.get(&component.name) {
-                Some(path) => match fs::read_to_string(path) {
+                Some(path) => match disk::read_to_string(path) {
                     Ok(source) => Some(Demo {
                         source,
                         path: Some(path.clone()),
@@ -398,6 +395,8 @@ pub(super) fn valid_name(name: &str) -> bool {
 
 mod module_reload;
 mod parallel_meta;
+
+pub(super) use parallel_meta::catalogue_without_previews;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]

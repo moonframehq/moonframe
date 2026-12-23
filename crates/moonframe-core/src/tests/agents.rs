@@ -1,0 +1,173 @@
+//! What mods offer agents (`agents`), and what running it sends.
+use {super::*, crate::SHELL};
+
+const SHELL_MOD: &str = r#"return mod {
+    guarded = true,
+    agents = {
+        commands = {
+            { name = "add", about = "Adds one.", msg = "add" },
+            { name = "say", about = "Says it.", msg = "say", value = "what to say" },
+            { name = "clear", about = "Starts over.", msg = "clear", asks = true },
+        },
+        tells = function(state, app) return { count = state.count, there = app.system ~= nil } end,
+    },
+    init = function() return { count = 0, said = "" } end,
+    update = function(state, msg)
+        if msg == "add" then state.count += 1
+        elseif msg == "clear" then state.count = 0
+        elseif msg.msg == "say" then state.said = msg.value end
+    end,
+    view = function(state)
+        return ui.column { ui.text { state.said }, ui.mount { "garden", id = "g" }, ui.mount { "secret", id = "s" } }
+    end,
+}"#;
+
+fn folder() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "main.luau", SHELL_MOD);
+    for (name, agents) in [
+        ("garden", "agents = true,"),
+        ("secret", ""),
+        ("hidden", "agents = true,"),
+    ] {
+        write(
+            dir.path(),
+            &format!("mods/{name}/main.luau"),
+            &format!(
+                r#"return mod {{ {agents} view = function() return ui.button {{ "In {name}", msg = "x" }} end }}"#
+            ),
+        );
+    }
+    dir
+}
+
+#[test]
+fn agents_see_only_what_mods_offer_them() {
+    let dir = folder();
+    let ws = Workspace::open(dir.path(), false);
+    let offers = ws.agent_offers();
+    let shell = &offers[0];
+    assert_eq!((shell.name.as_str(), shell.view), (SHELL, false));
+    assert_eq!(
+        shell.tells,
+        Ok(Data::map([("count", 0.into()), ("there", false.into())]))
+    );
+    assert!(offers.iter().all(|offer| !offer.name.contains("secret")));
+    assert!(offers.iter().all(|offer| offer.name != "garden"));
+    // Its mod's name is enough for the one copy that shows.
+    let garden = ws.agent_view("garden").unwrap();
+    assert!(garden.starts_with("garden#"), "{garden}");
+    assert!(ws.agent_views().contains(&garden));
+    for (name, problem) in [
+        (SHELL, "does not offer its view"),
+        ("secret", "does not offer its view"),
+        ("hidden", "does not show now"),
+        ("nothing", "no mod named"),
+    ] {
+        let refused = ws.agent_view(name).unwrap_err();
+        assert!(refused.contains(problem), "{name}: {refused}");
+    }
+}
+
+#[test]
+fn a_command_sends_the_mod_its_message() {
+    let dir = folder();
+    let mut ws = Workspace::open(dir.path(), false);
+    let mut run = |command: &str, value: Option<&str>, asked: bool| {
+        let (to, msg) = ws.agent_command(SHELL, command, value, asked)?;
+        // As the host sends it: guarded mods hear no other.
+        ws.send(&to, &to, msg);
+        Ok::<_, String>(ws.agent_offers().remove(0).tells.unwrap())
+    };
+    let told = run("add", None, false).unwrap();
+    assert_eq!(told.get("count"), Some(&1.into()));
+    assert!(run("say", None, false).unwrap_err().contains("what to say"));
+    run("say", Some("hi"), false).unwrap();
+    assert!(run("clear", None, false).unwrap_err().contains("say yes"));
+    let told = run("clear", None, true).unwrap();
+    assert_eq!(told.get("count"), Some(&0.into()));
+    assert!(run("quit", None, true).unwrap_err().contains("no command"));
+}
+
+#[test]
+fn a_guarded_mod_keeps_its_view() {
+    let dir = tempfile::tempdir().unwrap();
+    for (agents, problem) in [
+        ("guarded = true, agents = true", "commands, not its view"),
+        (
+            r#"agents = { commands = { { name = "a", about = "", msg = "a" }, { name = "a", about = "", msg = "b" } } }"#,
+            "two are named",
+        ),
+        (
+            r#"agents = { commands = { { name = "Add one", about = "", msg = "a" } } }"#,
+            "a-z",
+        ),
+    ] {
+        write(
+            dir.path(),
+            "main.luau",
+            &format!("return mod {{ {agents}, view = function() return ui.text 'x' end }}"),
+        );
+        let ws = Workspace::open(dir.path(), false);
+        let error = ws.shell().error().expect(agents).to_string();
+        assert!(error.contains(problem), "{error}");
+    }
+}
+
+#[test]
+fn the_user_is_asked_in_the_mods_words() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "main.luau",
+        r#"return mod {
+    agents = {
+        commands = {
+            { name = "drop", about = "Drops it.", msg = "drop", value = "its id", asks = true },
+            { name = "add", about = "Adds one.", msg = "add" },
+        },
+        question = function(state, app, command, value)
+            return if value == "7" then `{command} the seventh?` else nil
+        end,
+    },
+    view = function() return ui.text "x" end,
+}"#,
+    );
+    let ws = Workspace::open(dir.path(), false);
+    let ask = |command, value| ws.agent_question(SHELL, command, Some(value));
+    let does = "Drops it.".to_owned();
+    assert_eq!(
+        ask("drop", "7"),
+        Some(("drop the seventh?".to_owned(), does))
+    );
+    assert!(ask("drop", "8").unwrap().0.contains("drop with"));
+    assert_eq!(ask("add", "7"), None);
+}
+
+#[test]
+fn a_ticked_box_and_a_switch_say_so() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, on) in [("checkbox", "checked"), ("switch", "on")] {
+        let part = format!(
+            "{}/../../app/components/{name}.luau",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let source = fs::read_to_string(part).unwrap();
+        write(dir.path(), &format!("components/{name}.luau"), &source);
+        write(
+            dir.path(),
+            "main.luau",
+            &format!(
+                r#"local part = use "{name}"
+return mod {{ view = function() return ui.column {{
+    part {{ label = "Yes", {on} = true, msg = "a" }}, part {{ label = "No", {on} = false, msg = "b" }},
+}} end }}"#
+            ),
+        );
+        let ws = Workspace::open(dir.path(), false);
+        let tree = ws.view_tree(SHELL, &|_| true, &|_, _| None).unwrap();
+        let lines = tree.lines();
+        assert!(lines.contains(r#""Yes" selected"#), "{lines}");
+        assert!(!lines.contains(r#""No" selected"#), "{lines}");
+    }
+}
