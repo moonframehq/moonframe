@@ -1,13 +1,15 @@
 //! Room for what a mod is about to show (`app:grow`): the window eases to its
 //! new size, a step each frame, in time with a pane sliding in, and moves
-//! over where it would leave the screen.
+//! over where it would leave the screen. Asked for it `back`, it eases down
+//! the same way to its size before.
 
+mod back;
 mod place;
 
 use {
     crate::motion,
     gpui_kit::{App, Window, WindowId, px, size},
-    moonframe_core::Curve,
+    moonframe_core::{Curve, Room},
     std::{
         cell::{Cell, RefCell},
         rc::Rc,
@@ -83,9 +85,25 @@ fn joined(to: (f32, f32), under_way: (f32, f32)) -> Option<(f32, f32)> {
     (both != under_way).then_some(both)
 }
 
+/// Where `window`'s growth under way takes it, if one is.
+fn under_way(window: WindowId) -> Option<(f32, f32)> {
+    ACTIVE.with_borrow(|active| {
+        active
+            .iter()
+            .find(|(id, (_, finished))| *id == window && !finished.get())
+            .map(|(_, (to, _))| *to)
+    })
+}
+
 /// Takes `window`'s growth over: the size to grow to for `to`, or None when
-/// the one under way already covers it.
-fn take_over(window: WindowId, to: (f32, f32), finished: &Rc<Cell<bool>>) -> Option<(f32, f32)> {
+/// the one under way already covers it. One that `shrinks` goes to `to`
+/// whatever is under way.
+fn take_over(
+    window: WindowId,
+    to: (f32, f32),
+    shrinks: bool,
+    finished: &Rc<Cell<bool>>,
+) -> Option<(f32, f32)> {
     ACTIVE.with_borrow_mut(|active| {
         active.retain(|(_, (_, finished))| !finished.get());
         let slot = active.iter_mut().find(|(id, _)| *id == window);
@@ -93,43 +111,66 @@ fn take_over(window: WindowId, to: (f32, f32), finished: &Rc<Cell<bool>>) -> Opt
             active.push((window, (to, Rc::clone(finished))));
             return Some(to);
         };
-        let to = joined(to, *under_way)?;
+        let to = if shrinks {
+            (to != *under_way).then_some(to)?
+        } else {
+            joined(to, *under_way)?
+        };
         theirs.replace(true);
         (*under_way, *theirs) = (to, Rc::clone(finished));
         Some(to)
     })
 }
 
-/// Makes `window` at least `wanted` as far as its screen has room, over
-/// `duration` (what the stylesheet makes of [`duration`]); a window filling
-/// the screen stays as it is.
+/// Makes `window` at least `wanted` as far as its screen has room, or gives
+/// that room back, over `duration` (what the stylesheet makes of
+/// [`duration`]); a window filling the screen stays as it is.
 pub(super) fn grow_within(
     window: &mut Window,
-    wanted: (f32, f32),
+    wanted: Room,
     scaled: impl FnOnce(Duration) -> Duration,
     cx: &App,
 ) {
     if window.is_fullscreen() || window.is_maximized() {
         return;
     }
-    let scale = crate::zoom::scale();
     let now = window.viewport_size();
     let from = (f32::from(now.width), f32::from(now.height));
-    let room = window.display(cx).map_or(wanted, |display| {
-        let room = display.visible_bounds().size;
-        (f32::from(room.width), f32::from(room.height))
-    });
-    let to = (
-        (wanted.0 * scale).min(room.0).max(from.0),
-        (wanted.1 * scale).min(room.1).max(from.1),
-    );
+    let id = window.window_handle().window_id();
+    let earlier = under_way(id);
+    let (to, shrinks) = match wanted {
+        Room::AtLeast { width, height } => {
+            let scale = crate::zoom::scale();
+            let room = window.display(cx).map_or((width, height), |display| {
+                let room = display.visible_bounds().size;
+                (f32::from(room.width), f32::from(room.height))
+            });
+            let to = (
+                (width * scale).min(room.0).max(from.0),
+                (height * scale).min(room.1).max(from.1),
+            );
+            (to, false)
+        },
+        Room::Back => match back::taken(id, from, earlier) {
+            Some(before) => (before, true),
+            None => return,
+        },
+    };
     let finished = Rc::default();
-    if to == from {
-        return;
-    }
-    let Some(to) = take_over(window.window_handle().window_id(), to, &finished) else {
+    // Even when the window is the size asked already, a growth under way
+    // elsewhere stops.
+    let Some(to) = take_over(id, to, shrinks, &finished) else {
         return;
     };
+    if !shrinks {
+        // Even at the size already: one that stops a way back keeps the
+        // size to go back to.
+        back::grew(id, from, to, earlier);
+    }
+    if to == from {
+        finished.set(true);
+        return;
+    }
     let duration = if motion::is_reduced() {
         Duration::ZERO
     } else {
@@ -259,29 +300,60 @@ mod tests {
         let other = WindowId::from(8);
         let [first, same, larger, elsewhere] = [(); 4].map(|()| Rc::new(Cell::new(false)));
         assert_eq!(
-            take_over(window, (680.0, 480.0), &first),
+            take_over(window, (680.0, 480.0), false, &first),
             Some((680.0, 480.0))
         );
         // Asked again on its way: nothing new starts.
-        assert_eq!(take_over(window, (680.0, 480.0), &same), None);
+        assert_eq!(take_over(window, (680.0, 480.0), false, &same), None);
         assert!(!first.get());
         // Asked for more: the first stops, and the next covers both.
         assert_eq!(
-            take_over(window, (1180.0, 400.0), &larger),
+            take_over(window, (1180.0, 400.0), false, &larger),
             Some((1180.0, 480.0))
         );
         assert!(first.get() && !larger.get());
         assert_eq!(
-            take_over(other, (680.0, 480.0), &elsewhere),
+            take_over(other, (680.0, 480.0), false, &elsewhere),
             Some((680.0, 480.0))
         );
         assert!(!larger.get());
         // Once there, it may be asked anew.
         larger.set(true);
         assert_eq!(
-            take_over(window, (680.0, 480.0), &same),
+            take_over(window, (680.0, 480.0), false, &same),
             Some((680.0, 480.0))
         );
+    }
+
+    #[test]
+    fn a_shrink_takes_over_whatever_is_under_way() {
+        let window = WindowId::from(9);
+        let [growing, shrinking] = [(); 2].map(|()| Rc::new(Cell::new(false)));
+        assert_eq!(
+            take_over(window, (680.0, 480.0), false, &growing),
+            Some((680.0, 480.0))
+        );
+        assert_eq!(
+            take_over(window, (680.0, 136.0), true, &shrinking),
+            Some((680.0, 136.0))
+        );
+        assert!(growing.get() && !shrinking.get());
+        assert_eq!(under_way(window), Some((680.0, 136.0)));
+        // Asked again for the size it already is, the shrink stops there.
+        let staying = Rc::new(Cell::new(false));
+        assert_eq!(
+            take_over(window, (680.0, 480.0), false, &staying),
+            Some((680.0, 480.0))
+        );
+        assert!(shrinking.get());
+        let shrunk = Growth {
+            from: (680.0, 480.0),
+            to: (680.0, 136.0),
+            moves: None,
+            ..growth(Duration::from_millis(320))
+        };
+        let (mid, _) = shrunk.at(shrunk.began + Duration::from_millis(100));
+        assert!(mid.1 < 480.0 && mid.1 > 136.0, "{mid:?}");
     }
 
     #[test]

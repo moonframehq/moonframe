@@ -25,6 +25,8 @@ type State = {
 	-- scroll past a page still on its way moves the window once it lands.
 	seen: { first: number, last: number }?,
 	views: { [string]: any },
+	-- The folder of the vault shown.
+	vault: string?,
 	-- What the shell puts beside this layout (the agent chat), in pixels.
 	beside: number?,
 }
@@ -402,6 +404,8 @@ end
 return mod {
 	title = "Library",
 
+	subscribe = { "provider/notes" },
+
 	init = function(previous: State?): (State, { any })
 		local state: State = previous or { section = "notes", query = "", tab = "links", offset = 0, views = {} }
 		-- Views come again from the provider; keep none from before.
@@ -434,6 +438,21 @@ return mod {
 				return state, { { to = "app:pick", msg = { kind = "folder", prompt = "Choose the folder of Notes.app's Markdown export", reply = { picked_export = true } } } }
 			end
 			return
+		end
+		if msg.topic == "provider/notes" then
+			local path = msg.value and msg.value.vault and msg.value.vault.path
+			local before = state.vault
+			if not path or path == before then
+				return
+			end
+			state.vault = path
+			if before then
+				-- Another vault: what was open is not in it.
+				state.open, state.tag, state.notice, state.seen = nil, nil, nil, nil
+				state.query, state.offset, state.views = "", 0, {}
+				return state, watches(state, true)
+			end
+			return state
 		end
 		if msg.picked_export then
 			if msg.paths and msg.paths[1] then

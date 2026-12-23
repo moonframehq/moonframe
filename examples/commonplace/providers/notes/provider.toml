@@ -9,7 +9,8 @@ start    = "always"
 
 [settings]
 # The vault: a folder of markdown notes (Obsidian's format). Unset, it is the
-# one last opened from the app, else ~/Commonplace, made the first time.
+# one last chosen (File > Choose Vault Folder…), which every app with these
+# notes shares, else ~/Commonplace, made the first time.
 # vault = "~/Commonplace"
 # The mods that may change the vault; any mod may read it.
 writers = ["journal", "library", "shell", "wiki", "workspace"]

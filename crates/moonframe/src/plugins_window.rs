@@ -244,8 +244,11 @@ impl PluginsWindow {
 
     fn install(&mut self, listing: Listing, cx: &mut Context<Self>) {
         let title = listing.title.clone();
+        let shipped = self.folders.shipped();
         self.change(listing.id(), title, None, cx, move |own, asked| {
-            plugins::install(own, &listing, &|asks| wait_for_answer(asked, asks))
+            plugins::install(own, &shipped, &listing, &|asks| {
+                wait_for_answer(asked, asks)
+            })
         });
     }
 
@@ -272,8 +275,11 @@ impl PluginsWindow {
             },
         };
         let name = id.rsplit('/').next().unwrap_or(&id).to_owned();
+        let shipped = self.folders.shipped();
         self.change(id, name, Some(address.clone()), cx, move |own, asked| {
-            plugins::install_address(own, &address, &|asks| wait_for_answer(asked, asks))
+            plugins::install_address(own, &shipped, &address, &|asks| {
+                wait_for_answer(asked, asks)
+            })
         });
     }
 

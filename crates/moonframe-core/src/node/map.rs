@@ -204,7 +204,11 @@ pub struct Map {
     /// Sent once a routed route's way is known, with `route` (its index,
     /// from 1), `seconds` and `meters` added.
     pub routed: Option<Data>,
-    /// The mod `moved` and `select` go to; the drawing mod when unset.
+    /// Draws a button under the zoom buttons, to go to where the user is;
+    /// sent with the map's `zoom` added when it is clicked. The view finds
+    /// the place and answers with `center`.
+    pub locate: Option<Data>,
+    /// The mod these messages go to; the drawing mod when unset.
     pub to: Option<String>,
     pub width: Option<f32>,
     pub height: Option<f32>,

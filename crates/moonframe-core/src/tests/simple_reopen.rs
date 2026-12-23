@@ -238,7 +238,7 @@ fn a_chat_opened_from_the_launcher_gets_room_for_its_window_again() {
         let asked = ws.take_requests().into_iter();
         asked
             .filter_map(|(_, asked)| match asked {
-                Request::Grow(width, _) => Some(width),
+                Request::Grow(crate::Room::AtLeast { width, .. }) => Some(width),
                 _ => None,
             })
             .fold(0.0, f32::max)

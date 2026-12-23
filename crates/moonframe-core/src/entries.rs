@@ -59,6 +59,18 @@ pub struct Entry {
 /// embedder's.
 pub const SCRATCH: &str = "scratch";
 
+/// The namespace of a mod someone else sent, which runs confined: it reads
+/// nothing of the app's, opens nothing and sends nothing out. The app's own,
+/// never an embedder's. See [`Entries::add_received`].
+pub const RECEIVED: &str = "received";
+
+/// Whether `name` is a received mod's (`received:<id>`), a mounted copy of
+/// one, or an instance one drew: what the window must run no command, open
+/// no window and drive no page for.
+pub fn is_received(name: &str) -> bool {
+    crate::received::home(name).is_some()
+}
+
 /// Whether `name` is a scratch mod's (`scratch:<id>`) or an instance owned
 /// by one (`scratch:<id>/...`).
 pub fn is_scratch(name: &str) -> bool {
@@ -181,20 +193,33 @@ impl Entries {
     /// default policy, and no provider it ships ever runs. Its name, or why
     /// not.
     pub fn add_scratch(&self, id: &str, path: impl Into<PathBuf>) -> Result<String, String> {
+        self.add_alone(SCRATCH, id, path.into())
+    }
+
+    /// Adds the mod in `path`, which someone else sent, as `received:<id>`:
+    /// its mod alone, confined, and no provider it ships ever runs. Its
+    /// state is saved as any mod's. Its name, or why not.
+    pub fn add_received(&self, id: &str, path: impl Into<PathBuf>) -> Result<String, String> {
+        self.add_alone(RECEIVED, id, path.into())
+    }
+
+    /// Adds a mod under one of the app's own namespaces, which no root
+    /// registers.
+    fn add_alone(&self, namespace: &str, id: &str, path: PathBuf) -> Result<String, String> {
         if !plain_name(id) {
             return Err(format!("invalid entry id `{id}`"));
         }
-        let path = std::path::absolute(path.into()).map_err(|e| e.to_string())?;
-        let name = format!("{SCRATCH}:{id}");
+        let path = std::path::absolute(path).map_err(|e| e.to_string())?;
+        let name = format!("{namespace}:{id}");
         let changed = {
             let mut registry = self
                 .0
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            registry.files.forget(SCRATCH, id);
+            registry.files.forget(namespace, id);
             registry.entries.insert(name.clone(), Entry {
                 name: name.clone(),
-                namespace: SCRATCH.to_owned(),
+                namespace: namespace.to_owned(),
                 root: path.clone(),
                 path,
                 policy: RootPolicy::default(),
@@ -296,7 +321,15 @@ fn valid_namespace(name: &str) -> bool {
     plain_name(name)
         && !matches!(
             name,
-            "app" | "provider" | "topic" | "demo" | "component" | "shell" | "parent" | SCRATCH
+            "app"
+                | "provider"
+                | "topic"
+                | "demo"
+                | "component"
+                | "shell"
+                | "parent"
+                | RECEIVED
+                | SCRATCH
         )
 }
 
@@ -304,7 +337,8 @@ fn valid_namespace(name: &str) -> bool {
 pub fn module_name(name: &str) -> bool {
     match name.split_once(':') {
         Some((namespace, id)) => {
-            (namespace == SCRATCH || valid_namespace(namespace)) && plain_name(id)
+            (matches!(namespace, RECEIVED | SCRATCH) || valid_namespace(namespace))
+                && plain_name(id)
         },
         None => crate::style::valid_name(name),
     }

@@ -6,14 +6,21 @@
 -- `tab.props` says. The chat is the shell's, not the window's, so a window
 -- that breaks never takes away the means to mend it.
 --
--- A package may add a sidebar: a mod with `region = "sidebar"`, such as
--- examples/simple-threads. The shell is `guarded`, so that mod can't message
--- it; it asks on the topic `simple/open`, which can only show a chat or an
--- empty new one, and hears what is shown on `simple/chats`.
+-- A package may add a mod to three places, by its `region`: a `sidebar`, such
+-- as examples/simple-threads, a tab of the panel on the `right`, where the
+-- chat's agent can open some too (components/side-panel), and the `status`
+-- line under the chat, or its right end, `status-right`. The last three are named
+-- as the starter app's, so one plugin fits both. The shell is `guarded`, so
+-- those mods can't message it; they ask on the topic `simple/open`, which can
+-- only show a chat or an empty new one, and hear what is shown on
+-- `simple/chats`.
 
 local chat_export = use "chat-export"
 local icon_button = use "icon-button"
+local make_room = use "make-room"
+local side_panel = use "side-panel"
 local simple_chat = use "simple-chat"
+local simple_ideas = use "simple-ideas"
 local window_frame = use "window-frame"
 
 -- `n` is its place in this window's list, `window` the number of the window
@@ -35,21 +42,38 @@ type State = {
 	alone: boolean,
 	-- A package's sidebar shows, where there is one.
 	sidebar: boolean,
+	-- The panel on the right shows, where there is room for it: until the
+	-- user says, when it has a tab.
+	panel: boolean?,
+	-- How often an agent asked for room, each once acted on by its size.
+	room: number?,
+	-- The window has grown past the launcher, so closing Earlier Chats
+	-- leaves it as it is rather than giving the room back.
+	roomy: boolean,
 	-- The `n` of the last `simple/open` acted on: a topic keeps its last
 	-- value, so a reload or the next launch hears it again.
 	heard: number,
 	-- The window reopens as it was. Not set by a version that didn't.
 	reopens: boolean,
+	-- What a new chat offers to start from, as the agent last suggested
+	-- (components/simple-ideas); kept for the next launch.
+	ideas: { any }?,
 }
 
 -- What the app's window grows to as a chat's window first shows.
 local ROOM = { width = 1180, height = 760 }
 -- How wide a package's sidebar starts.
 local SIDEBAR = 240
+-- How wide the panel on the right starts, and the least it leaves the chat, and
+-- the chat with a window beside it.
+local PANEL = 320
+local BESIDE_PANEL, BOTH_BESIDE_PANEL = 360, 640
+-- How high the packages' status line is.
+local STATUS = 28
 
 -- It opens as a launcher, only as high as the field to write in, and grows
--- to a chat once there is more to show.
-local LAUNCHER = { width = 680, height = 136 }
+-- to a chat once there is more to show. Over the field, a row of ideas.
+local LAUNCHER = { width = 680, height = 184 }
 local CHAT = { width = 680, height = 480 }
 
 -- Favorites a new chat offers over it; all of them are in Earlier Chats.
@@ -92,6 +116,22 @@ local function record(app: any, id: string): any
 		end
 	end
 	return nil
+end
+
+-- The prompts a chat's agent is at or has waiting.
+local function prompts(view: any): { string }
+	local out: { string } = {}
+	for _, queued in (view and view.queue) or {} do
+		table.insert(out, queued.text)
+	end
+	local rows = (view and view.status == "working" and view.rows) or {}
+	for index = #rows, 1, -1 do
+		if rows[index].type == "user" then
+			table.insert(out, rows[index].text)
+			break
+		end
+	end
+	return out
 end
 
 -- A chat's name: its session's, else how it began.
@@ -246,28 +286,41 @@ local function past(state: State, app: any): Element
 		local title = title_of(app, chat)
 		local shown = window_of(app, chat.window)
 		local kind = if shown then shown.title else "Chat"
-		if query == "" or string.find(string.lower(`{title} {kind}`), query, 1, true) then
-			local live = record(app, chat.chat)
+		local live = record(app, chat.chat)
+		-- The opening of the agent's last answer, kept by an ended chat too.
+		local reply = live and live.view and live.view.reply
+		if query == "" or string.find(string.lower(`{title} {kind} {reply or ""}`), query, 1, true) then
 			local working = live and live.status == "live" and live.view and live.view.status == "working"
 			table.insert(rows, ui.row {
 				key = `past-{chat.chat}`,
 				class = "past-row",
-				height = 40,
 				shrink = false,
-				align = "center",
+				align = "start",
 				selected = chat.n ~= nil and chat.n == state.current,
 				msg = { open = chat, cramped = cramped(app) },
 				ui.row {
 					width = 22,
+					height = 24,
+					shrink = false,
 					justify = "center",
+					align = "center",
 					ui.icon { name = if shown and shown.icon then shown.icon else "message-square", tone = if shown then "accent" else "muted" },
 				},
-				ui.text { title, truncate = true },
-				ui.spacer(),
-				working and ui.icon { name = "loader-circle", size = "small", spin = true },
-				ui.text { kind, size = "small", tone = "muted" },
-				star(chat.chat, index <= marked),
-				icon_button { icon = "trash-2", size = "small", tooltip = "Delete this chat", msg = { forget = chat.chat } },
+				ui.column {
+					grow = true,
+					gap = "none",
+					ui.row {
+						height = 24,
+						align = "center",
+						ui.text { title, truncate = true },
+						ui.spacer(),
+						working and ui.icon { name = "loader-circle", size = "small", spin = true },
+						ui.text { kind, size = "small", tone = "muted" },
+						star(chat.chat, index <= marked),
+						icon_button { icon = "trash-2", size = "small", tooltip = "Delete this chat", msg = { forget = chat.chat } },
+					},
+					reply and ui.text { reply, class = "past-reply", size = "small", tone = "muted", lines = 2 },
+				},
 			})
 		end
 	end
@@ -325,14 +378,16 @@ end
 
 -- The chat `n`, and its window `number` where its `place` puts it. The chat is
 -- always the same pane of the same splits, with room for the window on each
--- side of it, so the window slides in and the chat only moves over.
-local function beside_chat(app: any, n: number, room: number, number: number?, talk: any, there: boolean, shown: boolean, place: any, sidebar: number): any
+-- side of it, so the window slides in and the chat only moves over. What
+-- packages show around them is `taken` from the app's window; `wanted` is the
+-- width of it all, once there is room.
+local function beside_chat(app: any, n: number, room: number, number: number?, talk: any, there: boolean, shown: boolean, place: any, taken: { width: number, height: number, wanted: number }): any
 	local side = place.chat or "right"
 	local width = math.clamp(tonumber(place.width) or 360, 280, 640)
 	local height = math.clamp(tonumber(place.height) or 260, 160, 600)
 	-- Its own id, so each chat's window asks for room once, and again each time
 	-- its chat is opened without it.
-	local content = there and window_frame { id = `w{n}-{room}`, mod = `window-{number}`, width = ROOM.width + sidebar, height = ROOM.height, small = place.small == true }
+	local content = there and window_frame { id = `w{n}-{room}`, mod = `window-{number}`, width = ROOM.width + taken.wanted, height = ROOM.height + taken.height, small = place.small == true }
 	if side == "float" and shown then
 		return ui.column {
 			grow = true,
@@ -342,8 +397,8 @@ local function beside_chat(app: any, n: number, room: number, number: number?, t
 		}
 	end
 	-- How far it slides: what the chat leaves once the app's window has grown.
-	local wide = (app.window.width or ROOM.width + sidebar) - sidebar
-	local high = (app.window.height or ROOM.height) - 40
+	local wide = (app.window.width or ROOM.width + taken.width) - taken.width
+	local high = (app.window.height or ROOM.height + taken.height) - 40 - taken.height
 	if not place.small then
 		wide = math.max(wide, ROOM.width)
 		high = math.max(high, ROOM.height - 40)
@@ -366,7 +421,7 @@ local function beside_chat(app: any, n: number, room: number, number: number?, t
 		ui.pane {
 			size = if shown and side == "bottom" then height else nil,
 			-- A launcher has less than a chat needs.
-			min = math.clamp((app.window.height or CHAT.height) - 40, 60, 140),
+			min = math.clamp((app.window.height or CHAT.height) - 40 - taken.height, 60, 140),
 			fixed = shown and side == "bottom",
 			gap = "none",
 			ui.hsplit {
@@ -389,6 +444,19 @@ local function current(state: State): Chat?
 	return nil
 end
 
+-- Leaves Earlier Chats; a launcher that grew to show them gives the room
+-- back, unless the user resized it since (`app:grow` keeps that).
+local function close_history(state: State): { any }?
+	if not state.history then
+		return nil
+	end
+	state.history = false
+	if state.roomy or state.current ~= nil then
+		return nil
+	end
+	return { { to = "app:grow", msg = "back" } }
+end
+
 -- Shows a chat, taking one that another window of the app started into this
 -- one's list, and asks for all of it: its view may be one already there, which
 -- another chat was in, and that asks only as it starts. `tight` says there is
@@ -409,6 +477,8 @@ local function open(state: State, chat: any, tight: boolean?): { any }
 	end
 	state.current = chat.n
 	state.history = false
+	-- It shows in the room Earlier Chats made, or makes some.
+	state.roomy = true
 	return { { to = "provider:chat", msg = { focus = chat.chat } }, { to = "app:grow", msg = CHAT } }
 end
 
@@ -476,12 +546,16 @@ end
 local function step(state: State, msg: any): (State?, { any }?)
 	if msg == "new" then
 		state.current = nil
-		state.history = false
+		return state, close_history(state)
 	elseif msg == "history" then
-		state.history = not state.history
 		state.query = ""
+		if state.history then
+			return state, close_history(state)
+		end
+		state.history = true
 		return state, { { to = "app:grow", msg = CHAT } }
 	elseif msg == "room" then
+		state.roomy = true
 		return state, { { to = "app:grow", msg = CHAT } }
 	elseif msg == "alone" then
 		state.alone = not state.alone
@@ -493,7 +567,10 @@ local function step(state: State, msg: any): (State?, { any }?)
 		state.alone = msg == "hide-window"
 		state.history = false
 	elseif msg == "make-room" then
-		return state, { { to = "app:grow", msg = ROOM } }
+		state.roomy = true
+		-- The view knows how much what packages show takes.
+		state.room = (state.room or 0) + 1
+		return state, nil
 	elseif msg == "share-chat" then
 		local shown = current(state)
 		if shown then
@@ -504,12 +581,21 @@ local function step(state: State, msg: any): (State?, { any }?)
 		return nil, nil
 	elseif type(msg.msg) == "string" and string.match(msg.msg, "^%l+%-%l+$") then
 		return run(state, msg.msg, msg.value or "")
+	elseif msg.ideas then
+		state.ideas = msg.ideas
 	elseif msg.topic == "simple/open" then
 		return state, asked(state, msg.value)
 	elseif msg.sidebar ~= nil then
 		state.sidebar = msg.sidebar == true
 		if state.sidebar then
+			state.roomy = true
 			return state, { { to = "app:grow", msg = { width = CHAT.width + SIDEBAR, height = CHAT.height } } }
+		end
+	elseif msg.panel ~= nil then
+		state.panel = msg.panel == true
+		if state.panel then
+			state.roomy = true
+			return state, { { to = "app:grow", msg = { width = msg.width, height = CHAT.height } } }
 		end
 	elseif msg.msg == "query" then
 		state.query = msg.value or ""
@@ -529,6 +615,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 			state.last = math.max(state.last, msg.started)
 			table.insert(state.chats, 1, { n = msg.started, window = number, chat = msg.chat, title = first_line(msg.prompt or "") })
 		end
+		state.roomy = true
 		return state, { { to = "app:grow", msg = CHAT } }
 	elseif msg.msg == "link" then
 		if string.match(msg.url or "", "^https?://") then
@@ -567,6 +654,7 @@ return mod<<State>> {
 			state.current = nil
 			state.last += 1
 			state.history = false
+			state.roomy = false
 		end
 		state.reopens = true
 		state.chats = state.chats or {}
@@ -578,6 +666,7 @@ return mod<<State>> {
 		state.alone = state.alone == true
 		state.sidebar = state.sidebar ~= false
 		state.heard = state.heard or 0
+		state.roomy = state.roomy == true
 		local sends: { any } = { shared(state) }
 		local left = restored and current(state)
 		if left then
@@ -603,29 +692,58 @@ return mod<<State>> {
 				chat = kept
 			end
 		end
-		local there = chat ~= nil and has_window(app, chat.window)
-		local beside = there and not state.alone and not state.history
 		local shown = chat and window_of(app, chat.window)
 		local place = (shown and shown.props) or {}
-		-- Only a package adds one; without it nothing of it shows.
+		-- An agent may show only tabs, and no window of the chat's own.
+		local written = chat ~= nil and has_window(app, chat.window)
+		local there = written and place.window ~= false
+		local beside = there and not state.alone and not state.history
+		-- Only packages add these; without one nothing of them shows.
 		local regions: any = app.regions or {}
-		local has_sidebar = #(regions.sidebar or {}) > 0
+		local function filled(region: string): boolean
+			return #(regions[region] or {}) > 0
+		end
+		local has_sidebar = filled "sidebar"
+		local agent_tabs = written and type(place.tabs) == "table" and #place.tabs > 0
+		local has_tabs = filled "right" or agent_tabs
+		-- A chat's agent can be asked for one.
+		local has_panel = has_tabs or chat ~= nil
+		local wanted = state.panel == true or (has_tabs and state.panel == nil)
+		local has_status = filled "status" or filled "status-right"
 		-- A launcher has no room for it; its button makes some.
 		local launcher = chat == nil and (app.window.height or CHAT.height) < 300
 		local sidebar = has_sidebar and state.sidebar and not launcher
+		local status = has_status and not launcher
+		-- In a window too narrow for it too, its button makes room.
+		local beside_panel = (if sidebar then SIDEBAR else 0) + (if beside then BOTH_BESIDE_PANEL else BESIDE_PANEL)
+		local panel = has_panel and wanted and not launcher and (app.window.width or CHAT.width) >= beside_panel + PANEL
+		local live = chat and record(app, chat.chat)
+		-- What packages show takes, once there is room.
+		local around = (if has_sidebar and state.sidebar then SIDEBAR else 0) + (if has_panel and wanted then PANEL else 0)
+		local plugin_titles: { [string]: string } = {}
+		for _, kind in app.kinds do
+			local name = string.match(kind.kind, "^mod:(.+)$")
+			if name and table.find(regions.right or {}, name) then
+				plugin_titles[name] = kind.title
+			end
+		end
 		local mac = app.window.platform == "macos" and not app.window.fullscreen
 		local title = if state.history then "Earlier chats" elseif chat then title_of(app, chat) else nil
 
-		local talk = simple_chat { app = app, launcher = launcher, room = "room", seat = n, window = chat and chat.window, locates = app.location ~= nil and app.location.available == true, chat = chat and chat.chat, started = { started = n }, link = "link" }
+		local talk = simple_chat { app = app, launcher = launcher, room = "room", seat = n, window = chat and chat.window, locates = app.location ~= nil and app.location.available == true, chat = chat and chat.chat, started = { started = n }, link = "link", ideas = state.ideas }
 		local body: any
 		if state.history then
 			body = past(state, app)
 		else
-			body = beside_chat(app, n, (chat and chat.room) or 0, chat and chat.window, talk, there, beside, place, if sidebar then SIDEBAR else 0)
+			body = beside_chat(app, n, (chat and chat.room) or 0, chat and chat.window, talk, there, beside, place, {
+				width = (if sidebar then SIDEBAR else 0) + (if panel then PANEL else 0),
+				height = if status then STATUS else 0,
+				wanted = around,
+			})
 		end
-		local pinned = chat and record(app, chat.chat)
 		local lights = ui.row { width = if mac then 76 else 0, shrink = false }
 		local toggle = has_sidebar and icon_button { icon = "panel-left", size = "small", tooltip = if sidebar then "Hide the sidebar" else "Show the sidebar", msg = { sidebar = not sidebar } }
+		local with_panel = math.max(beside_panel, (if sidebar then SIDEBAR else 0) + CHAT.width) + PANEL
 		local main = ui.column {
 			grow = true,
 			gap = "none",
@@ -643,17 +761,38 @@ return mod<<State>> {
 				title and ui.text { title, size = "small", tone = "muted", truncate = true },
 				ui.spacer(),
 				there and state.alone and icon_button { icon = "app-window", size = "small", tooltip = "Show the window again (⌘\\)", msg = "alone" },
-				pinned and not state.history and star(pinned.id, pinned.favorite == true),
+				live and not state.history and star(live.id, live.favorite == true),
+				simple_ideas { id = "ideas", app = app, found = "ideas", topics = state.chats },
 				-- Drawn in Earlier Chats too, to hear an agent open it from there.
 				chat and chat_export { id = `export-{chat.n}`, hidden = state.history, chat = chat.chat, title = title_of(app, chat), mac = app.window.platform == "macos" },
 				icon_button { icon = "history", size = "small", tooltip = "Earlier chats (⌘Y)", active = state.history, msg = "history" },
 				icon_button { icon = "square-pen", size = "small", tooltip = "New chat (⌘N)", msg = "new" },
+				has_panel and not panel and icon_button {
+					icon = "panel-right",
+					size = "small",
+					tooltip = "Show the panel",
+					-- Lit when an agent's tabs are behind it.
+					active = agent_tabs,
+					msg = { panel = true, width = with_panel },
+				},
 			},
 			body,
+			state.room and make_room { id = `asked-{state.room}`, width = ROOM.width + around, height = ROOM.height + (if has_status then STATUS else 0) },
+			-- As a chat's first tab shows; its window asks for more itself.
+			chat and agent_tabs and wanted and not there and make_room { id = `room-{n}-{chat.room or 0}`, width = with_panel, height = CHAT.height },
+			status and ui.row {
+				class = "simple-status",
+				-- Set, so the regions hide the mods that don't fit.
+				height = STATUS,
+				shrink = false,
+				align = "center",
+				justify = "between",
+				gap = "large",
+				ui.region { name = "status", direction = "row", gap = "large" },
+				ui.region { name = "status-right", direction = "row", gap = "large", justify = "end" },
+			},
 		}
-		if not has_sidebar then
-			return main
-		end
+		-- Always the same split, so the chat stays where it is as they come.
 		return ui.hsplit {
 			id = "sidebar",
 			ui.pane {
@@ -670,6 +809,29 @@ return mod<<State>> {
 				ui.region { name = "sidebar" },
 			},
 			ui.pane { min = 280, gap = "none", main },
+			ui.pane {
+				class = "simple-panel",
+				size = PANEL,
+				reset = PANEL,
+				min = 240,
+				max = 640,
+				fixed = true,
+				visible = panel,
+				lazy = true,
+				gap = "none",
+				side_panel {
+					id = "side",
+					plugins = regions.right or {},
+					titles = plugin_titles,
+					chat = chat and chat.chat,
+					live = live ~= nil and live.status == "live",
+					prompts = prompts(live and live.view),
+					newest = live and live.view and live.view.newest,
+					mod = if written and chat then `window-{chat.window}` else nil,
+					listed = place.tabs,
+					hide = { panel = false },
+				},
+			},
 		}
 	end,
 }
