@@ -28,6 +28,22 @@ question comes from the files being installed, not from the list.
 `moonframe mod update` fetches the latest of a plugin added without a commit.
 An app built sealed has no Plugins… item.
 
+## Where it shows
+
+A mod says where it goes with `region`. An app offers the places it has:
+
+| `region` | In the starter app | In Simple |
+|---|---|---|
+| `status`, `status-right` | the status bar's left or right end | the same, in a line under the chat |
+| `right` | the right sidebar | a tab of the panel on the right |
+| `left`, `bottom`, `main` | the left sidebar, the bottom panel, the middle | |
+| `sidebar` | | a sidebar on the left |
+
+One that uses only `status`, `status-right` and `right` can list both apps:
+`"apps": ["moonframe", "simple"]`. A mod in a region an app lacks does not show
+there. See [Simple's README](../examples/simple/README.md#plugins) for what it
+shares with plugins.
+
 ## Getting yours listed
 
 1. Make it with `moonframe mod new`, try it in the app with `moonframe

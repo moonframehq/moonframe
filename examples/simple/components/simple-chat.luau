@@ -78,6 +78,19 @@ return mod {
 }
 ```
 
+# Tabs beside the chat
+The panel on the right can hold small views of yours as tabs, next to the window or instead of it: figures to keep in sight, a chart, a tool with sliders, a checklist beside a map. Open one when they ask for a tab, or when something is worth keeping in sight and is not what the window is about. They are in the same file: list them in `props`, and draw each when `props.tab` is its id.
+```lua
+	tab = { title = "Trip", icon = "map", props = { chat = "right", tabs = { { id = "budget", title = "Budget" } } } },
+	view = function(state, app, props)
+		if props and props.tab == "budget" then
+			return ui.column { grow = true, scroll = true, padding = "large", gap = "normal", ui.text "What the trip costs" }
+		end
+		return ui.column {} -- the window
+	end,
+```
+With `window = false` in `props` there is no window, only the tabs. A tab is about 320 wide; at most eight. Each keeps a `state` of its own, and `update(state, msg, props)` is told which. An id is letters, digits and `-`; the title one or two words. They can close a tab: leave it listed, and it stays in their menu.
+
 # Ready-made
 Call these two as written here; there is no need to read them.
 - `use "trip-map"`: { id, stops = { { name, lat, lon, note?, place?, about?, warning?, facts?, link? } }, travel? = "car" | "bike" | "walk", title? }. Draws the roads and works out the driving times itself; don't write times.
