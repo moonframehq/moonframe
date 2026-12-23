@@ -184,6 +184,7 @@ mod tests {
                 MAX_NODES, ReadView, read_list_row, read_view,
                 reuse::{MAX_ROWS, Pass},
             },
+            received::Origin,
         },
         mlua::{Lua, Value},
         std::collections::BTreeMap,
@@ -199,7 +200,7 @@ mod tests {
             &Stylesheet::default(),
             windows,
             false,
-            false,
+            Origin::App,
             previous.map(|old| (&mut old.node, std::mem::take(&mut old.checked))),
         )
     }
@@ -355,7 +356,7 @@ mod tests {
             &Stylesheet::default(),
             &windows,
             false,
-            false,
+            Origin::App,
             &mut old.total_nodes,
         )?;
         assert!(problems.is_empty());
@@ -499,7 +500,7 @@ mod tests {
                 &Stylesheet::default(),
                 &BTreeMap::new(),
                 false,
-                false,
+                Origin::App,
                 None,
             )
         };
@@ -556,7 +557,7 @@ mod tests {
             .eval()?;
         let sheet = Stylesheet::default();
         let windows = BTreeMap::new();
-        let mut first = read_view(&root, &sheet, &windows, false, false, None)?;
+        let mut first = read_view(&root, &sheet, &windows, false, Origin::App, None)?;
         assert_eq!(first.checked.count, 1);
         assert_eq!(advance.call::<i32>(())?, 3);
         let mut next = read_view(
@@ -564,11 +565,11 @@ mod tests {
             &sheet,
             &windows,
             false,
-            false,
+            Origin::App,
             Some((&mut first.node, first.checked)),
         )?;
         assert_eq!(advance.call::<i32>(())?, 6);
-        let fresh = read_view(&root, &sheet, &windows, false, false, None)?;
+        let fresh = read_view(&root, &sheet, &windows, false, Origin::App, None)?;
         assert_eq!(next.node, fresh.node);
         assert_eq!(next.total_nodes, fresh.total_nodes);
         let Some(problem) = next.lists["list"].row_problems[&1][0].detail() else {
@@ -581,7 +582,7 @@ mod tests {
             &sheet,
             &windows,
             true,
-            false,
+            Origin::App,
             Some((&mut next.node, next.checked)),
         )?;
         assert!(strict.lists["list"].row_problems.contains_key(&0));
@@ -609,7 +610,7 @@ mod tests {
             &Stylesheet::default(),
             &BTreeMap::new(),
             false,
-            false,
+            Origin::App,
             None,
         )?;
         assert!(view.total_nodes > MAX_ROWS);

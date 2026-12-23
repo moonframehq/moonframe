@@ -30,12 +30,14 @@ mod tokens;
 mod component;
 mod data;
 mod diagnostic;
+mod disk;
 pub mod entries;
 mod error;
 mod file_drag;
 mod keys;
 pub mod luau_mount;
 mod menus;
+mod miniature;
 mod module;
 mod node;
 mod peaks;
@@ -43,6 +45,7 @@ pub mod perf;
 mod persist;
 mod pick_report;
 mod read;
+mod received;
 mod request;
 mod roots;
 mod schema;
@@ -66,7 +69,8 @@ pub use {
     file_drag::file_drag_paths,
     keys::{Chord, KeyAnswer, Keys, Once, Pressed},
     menus::{About, AppMenu, MenuCommand, MenuEntry},
-    module::Meta,
+    miniature::{Card, Ink, Miniature, Piece},
+    module::{Meta, agents::AgentCommand},
     node::*,
     persist::Persist,
     pick_report::{PickReport, Sends},
@@ -78,9 +82,9 @@ pub use {
         EditChange, FrontApp, FrontSelection, Guard, Hotkey, ICON_TYPES, MAX_DROPPED,
         MAX_SELECTION, MAX_SOURCE, MAX_ZOOM, MIN_ZOOM, Notification, NowPlaying, Paper, Pdf,
         PdfSource, Pick, PickBlock, PickKind, PickedBlock, PrivacyPane, PrivacyRequest, Request,
-        SOUND_TYPES, ScratchWindow, Selected, SelectionRequest, Share, Sound, Splice, StatusEntry,
-        StatusIcon, StatusItem, StatusLook, TextOf, TextRequest, TryVariant, WindowRequest,
-        public_address,
+        Room, SOUND_TYPES, ScratchWindow, Selected, SelectionRequest, Share, Sound, Splice,
+        StatusEntry, StatusIcon, StatusItem, StatusLook, TextOf, TextRequest, TryVariant,
+        WindowRequest, public_address,
     },
     roots::{AppLayer, Roots, mod_name},
     schema::{
@@ -99,15 +103,15 @@ pub use {
     },
     vm::printable,
     window::{
-        Chrome, Display, Material, ModWindowSize, Platform, ScreenCorner, Titlebar, WindowPlace,
-        WindowState,
+        Chrome, Display, Material, ModWindowSize, Platform, SMALLEST_WINDOW, ScreenCorner,
+        Titlebar, WindowPlace, WindowState,
     },
     workspace::{
-        CaptureError, CaptureGrant, CapturePicker, ComponentCapture, ComponentReplay, DEMO,
-        DEVTOOLS, DEVTOOLS_ACTIVITY, EditPreview, EditUndo, FEEDBACK, FEEDBACK_WINDOW, InertView,
-        PROVIDER, PreparedCatalogue, PreparedShell, ReplayJob, ReplayResult, ReplayedEdit, SHELL,
-        ShellLoader, ShellReload, Slot, TOPIC, ViewCause, ViewContext, ViewDiagnostics, ViewSample,
-        ViewWork, Workspace, causal,
+        AgentOffer, CaptureError, CaptureGrant, CapturePicker, ComponentCapture, ComponentReplay,
+        DEMO, DEVTOOLS, DEVTOOLS_ACTIVITY, EditPreview, EditUndo, FEEDBACK, FEEDBACK_WINDOW,
+        InertView, PROVIDER, PreparedCatalogue, PreparedShell, ReadAhead, ReplayJob, ReplayResult,
+        ReplayedEdit, SHELL, ShellLoader, ShellReload, Slot, TOPIC, ViewCause, ViewContext,
+        ViewDiagnostics, ViewSample, ViewWork, Workspace, agent_mod, causal,
     },
 };
 

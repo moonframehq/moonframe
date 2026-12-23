@@ -86,6 +86,7 @@ pub(in crate::workspace) struct Session {
     keys: RandomState,
     outbox: RefCell<BTreeMap<usize, RequestCause>>,
     publication: Cell<Option<RequestCause>>,
+    frames: Cell<u64>,
 }
 
 pub(in crate::workspace) fn drained(session: &Weak<Session>) {
@@ -94,7 +95,124 @@ pub(in crate::workspace) fn drained(session: &Weak<Session>) {
     }
 }
 
+/// A provider message and its optional matching sidecar.
+pub type Outgoing = (String, String, Data, Option<RequestCause>);
+
+/// Backend that converted a checked view to elements.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Renderer {
+    // keep-sorted start
+    Gpui,
+    Rune,
+    // keep-sorted end
+}
+
+/// One native construction pass. Neither layout nor presentation.
+pub struct Frame<'a> {
+    session: &'a Weak<Session>,
+    renderer: Renderer,
+    pass: u64,
+}
+
+impl crate::Slot {
+    /// Called after converting this exact slot's checked view to elements.
+    pub fn record_frame(&self, frame: &Frame<'_>) {
+        let Some(history) = &self.history else {
+            return;
+        };
+        let chain = &history.chain;
+        if self.dirty.is_none()
+            && self.drawn.is_some()
+            && Weak::ptr_eq(&Rc::downgrade(&chain.session), frame.session)
+            && chain
+                .frame
+                .get()
+                .is_none_or(|(_, _, pass)| pass < frame.pass)
+        {
+            chain
+                .frame
+                .set(Some(((self.loads, self.draws), frame.renderer, frame.pass)));
+        }
+    }
+}
+
 impl Workspace {
+    /// No ID, allocation or clock read outside a trace.
+    pub fn causal_frame(&self, renderer: Renderer) -> Option<Frame<'_>> {
+        let session = self.trace.upgrade()?;
+        let pass = session.frames.get().checked_add(1)?;
+        session.frames.set(pass);
+        Some(Frame {
+            session: &self.trace,
+            renderer,
+            pass,
+        })
+    }
+
+    /// Drain exactly once. Snapshot only retained indices, never zip a
+    /// sparse token list directly with messages (init may have no token).
+    pub fn take_causal_outbox(&mut self) -> impl Iterator<Item = Outgoing> + use<> {
+        let mut causes = self.trace.upgrade().map(|session| {
+            session
+                .outbox
+                .borrow()
+                .keys()
+                .filter_map(|&i| self.outbox_cause(i).map(|token| (i, token)))
+                .collect::<VecDeque<_>>()
+        });
+        self.take_outbox()
+            .into_iter()
+            .enumerate()
+            .map(move |(i, (key, owner, data))| {
+                let cause = causes.as_mut().and_then(|entries| {
+                    if entries.front()?.0 == i {
+                        entries.pop_front().map(|(_, token)| token)
+                    } else {
+                        None
+                    }
+                });
+                (key, owner, data, cause)
+            })
+    }
+
+    /// Only an observed successful draw of this revision can have a pass.
+    pub fn causal_construction(
+        &self,
+        owner: &str,
+        scope: ActionScope<'_>,
+        revision: &str,
+    ) -> Result<Option<(Renderer, u64)>, ActionError> {
+        let slot = self.causal_slot(owner, scope, revision)?;
+        let Some(history) = &slot.history else {
+            return Ok(None);
+        };
+        let chain = &history.chain;
+        Ok(chain.frame.get().and_then(|(stamp, renderer, pass)| {
+            (stamp == (slot.loads, slot.draws)
+                && chain.steps.iter().any(|(_, s)| *s == Some(stamp)))
+            .then_some((renderer, pass))
+        }))
+    }
+
+    fn causal_slot(
+        &self,
+        owner: &str,
+        scope: ActionScope<'_>,
+        revision: &str,
+    ) -> Result<&crate::Slot, ActionError> {
+        if !scope.reaches(owner) {
+            return Err(ActionError::Unauthorized);
+        }
+        let slot = self.slot(owner).ok_or(ActionError::Missing)?;
+        if slot.view().is_none() {
+            return Err(ActionError::Missing);
+        }
+        if slot.dirty.is_some() || slot.drawn.is_none() || slot.action_revision(owner) != revision {
+            return Err(ActionError::Stale);
+        }
+        Ok(slot)
+    }
+
     /// Read before take_outbox, using the exact index in that batch.
     pub fn outbox_cause(&self, index: usize) -> Option<RequestCause> {
         let (_, owner, _) = self.outbox.get(index)?;
@@ -138,16 +256,7 @@ impl Workspace {
         scope: ActionScope<'_>,
         revision: &str,
     ) -> Result<Option<Timeline>, ActionError> {
-        if !scope.reaches(owner) {
-            return Err(ActionError::Unauthorized);
-        }
-        let slot = self.slot(owner).ok_or(ActionError::Missing)?;
-        if slot.view().is_none() {
-            return Err(ActionError::Missing);
-        }
-        if slot.dirty.is_some() || slot.drawn.is_none() || slot.action_revision(owner) != revision {
-            return Err(ActionError::Stale);
-        }
+        let slot = self.causal_slot(owner, scope, revision)?;
         let Some(history) = &slot.history else {
             return Ok(None);
         };
@@ -255,6 +364,7 @@ type Stamp = (u64, u64);
 pub(in crate::workspace) struct Chain {
     session: Rc<Session>,
     steps: VecDeque<(Step, Option<Stamp>)>,
+    frame: Cell<Option<(Stamp, Renderer, u64)>>,
     truncated: bool,
     batch: Option<u64>,
     updates: u64,
@@ -273,6 +383,7 @@ impl Chain {
 
     pub(in crate::workspace) fn reset(&mut self) {
         self.steps.clear();
+        self.frame.set(None);
         self.truncated = false;
         self.batch = None;
         self.updates = 0;

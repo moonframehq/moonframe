@@ -254,20 +254,58 @@ fn note(root: &Path, index: &Index, path: &str) -> Result<Value, Error> {
         Ok(text) if text.len() > MAX_TEXT => {
             Ok(json!({ "path": path, "exists": true, "too_large": true, "hash": digest(&text) }))
         },
-        Ok(text) => Ok(json!({
-            "path": path,
-            "exists": true,
-            "title": crate::stem(path),
-            "hash": digest(&text),
-            "text": text,
-            "info": index.info(path)?,
-            "favicons": super::enhance::favicons(&text),
-        })),
+        Ok(text) => {
+            let briefing = briefing(root, path, text.len());
+            Ok(json!({
+                "path": path,
+                "exists": true,
+                "title": crate::stem(path),
+                "hash": digest(&text),
+                "text": text,
+                "info": index.info(path)?,
+                "favicons": super::enhance::favicons(&text),
+                "briefing": briefing,
+            }))
+        },
         Err(Error::NotFound(_)) => {
             Ok(json!({ "path": path, "exists": false, "title": crate::stem(path), "text": "" }))
         },
         Err(error) => Err(error),
     }
+}
+
+/// The briefing beside the companion note `path`, for `ui.html`, its
+/// `[[links]]` made `note:` links; its plain text when the two would not
+/// fit in one answer with the note's `used` bytes of text.
+fn briefing(root: &Path, path: &str, used: usize) -> Option<Value> {
+    let html = crate::briefing::read_html(root, path)?;
+    let room = MAX_TEXT.saturating_sub(used);
+    Some(match fitted(html, room) {
+        Some(html) => json!({ "html": html }),
+        None => json!({ "too_large": true }),
+    })
+}
+
+/// `html` as the note view sends it in `room` bytes: its `[[links]]`
+/// linked while that still fits and `ui.html` would still draw it (each
+/// link grows it), else as written, else its plain text; none when even
+/// that is too large.
+fn fitted(html: String, room: usize) -> Option<Value> {
+    let shown = if html.len() <= room {
+        let linked = crate::briefing::link_wikilinks(&html);
+        if linked.len() <= room && moonframe_html::check_html_limits(&linked).is_ok() {
+            linked
+        } else {
+            html
+        }
+    } else {
+        let text = moonframe_html::plain_text_document(&html);
+        if text.len() > room {
+            return None;
+        }
+        text
+    };
+    Some(Value::String(shown))
 }
 
 /// A short digest of an answer, to tell whether it changed.
@@ -400,5 +438,28 @@ mod forget_tests {
             answer["locks"]["entries"]["related"],
             json!({ "kept": ["a"] })
         );
+    }
+}
+
+#[cfg(test)]
+mod briefing_tests {
+    #![allow(clippy::unwrap_used)]
+    use {super::fitted, serde_json::Value};
+
+    #[test]
+    fn a_briefing_is_linked_only_while_that_still_fits() {
+        let html = format!("<div>{}</div>", "<p><b>[[a]]</b></p>".repeat(1000));
+        let room = html.len() + 10;
+        // Each link grows it, so past the room it goes as written.
+        assert_eq!(
+            fitted(html.clone(), room),
+            Some(Value::String(html.clone()))
+        );
+        let linked = fitted(html.clone(), room * 10).unwrap();
+        assert!(linked.as_str().unwrap().contains("href=\"note:a\""));
+        // Too large for the room as HTML: its plain text, or nothing.
+        let text = fitted(html.clone(), html.len() - 1).unwrap();
+        assert!(!text.as_str().unwrap().contains("<b>"));
+        assert_eq!(fitted(html, 3), None);
     }
 }

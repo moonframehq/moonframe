@@ -1,0 +1,134 @@
+//! The Plugins window's place in the app: opening it, and laying the app
+//! over again once a plugin came, went, or was turned on or off.
+
+use {super::*, moonframe_core::ReadAhead, moonframe_providers::Discovery};
+
+impl MoonframeApp {
+    /// Opens the app's Plugins window, or raises it, whichever main window
+    /// it was opened from.
+    pub(crate) fn show_plugins(&mut self, cx: &mut Context<Self>) {
+        self.show_plugins_in(packages::plugins::list_file(), cx);
+    }
+
+    /// [`Self::show_plugins`], on the plugins in `list` if one is named.
+    pub(crate) fn show_plugins_in(&mut self, list: Option<PathBuf>, cx: &mut Context<Self>) {
+        let (hub, folders) = (self.hub.clone(), self.folders.clone());
+        // After this update, as for the component browser.
+        windows::after_opening(cx, move |cx| {
+            let open = (hub.read(cx).plugins).filter(|plugins| windows::is_open(*plugins, cx));
+            match open {
+                Some(plugins) => {
+                    let _ = plugins.update(cx, |_, window, _| window.activate_window());
+                },
+                None => crate::plugins_window::PluginsWindow::open(
+                    folders,
+                    list,
+                    move |plugins, cx| hub.update(cx, |hub, _| hub.plugins = plugins),
+                    cx,
+                ),
+            }
+        });
+    }
+}
+
+/// Lays every main window over the layers in `folders`, once the installed
+/// packages changed. An installed app watches no files, so the Plugins
+/// window says when they did.
+pub(crate) async fn packages_changed(folders: Folders, cx: &mut AsyncApp) {
+    loop {
+        let ahead = cx.update(|cx| read_ahead(folders.clone(), cx));
+        let Some(ahead) = ahead else {
+            return;
+        };
+        let ahead = ahead.await;
+        // What a host allows, or a file, may have changed meanwhile.
+        if cx.update(|cx| lay_over_read(ahead, cx)) {
+            return;
+        }
+    }
+}
+
+/// What the app's new layers hold, read off the main thread.
+pub(crate) struct Ahead {
+    windows: Vec<(WeakEntity<MoonframeApp>, ReadAhead)>,
+    /// Every window shares the providers.
+    providers: Discovery,
+}
+
+pub(crate) fn read_ahead(folders: Folders, cx: &mut App) -> Option<Task<Ahead>> {
+    let apps = hub::every(cx);
+    let layers = apps.first().and_then(|app| app.read(cx).layers.clone());
+    let readers: Vec<_> = (apps.into_iter())
+        .map(|app| {
+            let this = app.read(cx);
+            (
+                app.downgrade(),
+                this.layers.clone(),
+                this.workspace.reader(),
+            )
+        })
+        .collect();
+    let hub = hub::hub_of(cx)?;
+    let hub = hub.read(cx);
+    let (entries, find) = (hub.entries().clone(), hub.providers.finder());
+    Some(cx.background_spawn(async move {
+        let base = folders.roots();
+        let roots = |layers: Option<Roots>| entries.apply(layers.unwrap_or_else(|| base.clone()));
+        Ahead {
+            providers: find(roots(layers)),
+            windows: readers
+                .into_iter()
+                .map(|(app, layers, read)| (app, read(roots(layers))))
+                .collect(),
+        }
+    }))
+}
+
+/// Lays the main windows and the providers over what was read for them;
+/// false, with nothing changed, if any of it is out of date.
+pub(crate) fn lay_over_read(ahead: Ahead, cx: &mut App) -> bool {
+    let Some(hub) = hub::hub_of(cx) else {
+        return true;
+    };
+    let shared = hub.read(cx);
+    let allowed = |roots: &Roots| &shared.entry_roots(roots.clone()) == roots;
+    let mut windows = Vec::new();
+    for (app, files) in ahead.windows {
+        // One may have closed.
+        let Some(app) = app.upgrade() else {
+            continue;
+        };
+        let workspace = &app.read(cx).workspace;
+        if !allowed(files.roots()) {
+            return false;
+        }
+        if files.roots() != workspace.roots() {
+            if !workspace.is_current(&files) {
+                return false;
+            }
+            windows.push((app, files));
+        }
+    }
+    if !allowed(ahead.providers.roots()) || !shared.providers.is_current(&ahead.providers) {
+        return false;
+    }
+    for (app, files) in windows {
+        let roots = files.roots().clone();
+        app.update(cx, |app, cx| {
+            app.lay(&roots, |workspace, _| workspace.set_roots_read(files), cx);
+        });
+    }
+    let (gone, shared) = hub.update(cx, |hub, _| {
+        hub.reload_providers(|providers| providers.set_discovery(ahead.providers))
+    });
+    hub::deliver(shared, cx);
+    for app in hub::every(cx) {
+        app.update(cx, |app, cx| {
+            for name in &gone {
+                app.workspace.clear_host(name, None);
+            }
+            cx.notify();
+        });
+    }
+    true
+}

@@ -72,11 +72,11 @@ impl MoonframeApp {
         &mut self,
         key: &str,
         data: Data,
-        input: Option<moonframe_core::perf::ProviderInput>,
+        source: Option<moonframe_providers::Accepted>,
         cx: &mut Context<Self>,
     ) {
         // No view read it: the window looks the same.
-        let drawn = self.workspace.set_host_input(key, data, input);
+        let drawn = moonframe_providers::Accepted::apply(source, &mut self.workspace, key, data);
         // Mods that heard it may have asked a provider.
         self.forward(key, cx);
         if drawn > 0 {
@@ -84,7 +84,7 @@ impl MoonframeApp {
             report(&self.workspace);
             cx.notify();
         }
-        if let Some(input) = input {
+        if let Some(input) = source.map(|s| s.input) {
             tracing::trace!(target: "moonframe::interaction",
                 at_us=%moonframe_core::perf::unix_micros(), renderer="gpui", stage="delivery_done",
                 window=self.main_window.as_u64(), scope=%key.escape_debug(), drawn,

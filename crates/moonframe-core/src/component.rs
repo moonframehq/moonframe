@@ -19,6 +19,7 @@ use {
     crate::{
         Data, Error, IconName, Node, Rules, Stylesheet, TabKind, node,
         read::{Cx, Fields, NO_NAMES, Read as _},
+        received::Origin,
         vm::{self, Meter},
         words::{WordSnapshot, Words},
     },
@@ -416,8 +417,10 @@ pub(crate) const COMPONENT_FIELDS: &[&str] = &[
     "build",
     "init",
     "update",
+    "leave",
     "tab",
     "subscribe",
+    "guarded",
 ];
 
 /// Loads the component `name` on its own and draws its example.
@@ -474,8 +477,9 @@ fn describe(
         .and_then(|tree| {
             // A preview shows its marked children; a problem with them still
             // counts as the component's.
-            let (node, problems) = node::read(&tree, sheet, &Default::default(), false, false)
-                .map_err(|error| error.context("build"))?;
+            let (node, problems) =
+                node::read(&tree, sheet, &Default::default(), false, Origin::App)
+                    .map_err(|error| error.context("build"))?;
             match problems.into_iter().find(Error::is_broken) {
                 Some(problem) => Err(problem.context("build")),
                 None => Ok(node),

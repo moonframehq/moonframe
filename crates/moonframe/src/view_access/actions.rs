@@ -58,42 +58,44 @@ impl View {
         if !within(namespace.as_deref(), &owner) {
             return Ok(failure("unauthorized"));
         }
-        let (result, _) = self.0.on(None, WAIT, move |app, window, cx| {
-            let scope = ActionScope {
-                namespace: namespace.as_deref(),
-                permission: ActionPermission::Operate,
-            };
-            // A different front window can have the same owner name.
-            let prefix = format!("{}.", window.window_handle().window_id().as_u64());
-            let Some((target, revision)) = request else {
-                return Ok(app
-                    .workspace
-                    .view_actions(&owner, scope)
-                    .map(|mut catalog| {
-                        catalog.revision.insert_str(0, &prefix);
-                        Some(catalog)
-                    }));
-            };
-            let result = revision
-                .strip_prefix(&prefix)
-                .ok_or(ActionError::Stale)
-                .and_then(|stamp| {
-                    app.workspace
-                        .checked_action_reference(&owner, scope, &target, stamp)
-                })
-                .and_then(|reference| {
-                    app.act_on_view(
-                        &owner,
-                        &|name| name == owner,
-                        &reference,
-                        &moonframe_core::ViewAct::Click,
-                        window,
-                        cx,
-                    )
-                    .map_err(|_| ActionError::Stale)
-                });
-            Ok(result.map(|()| None))
-        })?;
+        let (result, _) = self
+            .0
+            .on(crate::app::Which::Front, WAIT, move |app, window, cx| {
+                let scope = ActionScope {
+                    namespace: namespace.as_deref(),
+                    permission: ActionPermission::Operate,
+                };
+                // A different front window can have the same owner name.
+                let prefix = format!("{}.", window.window_handle().window_id().as_u64());
+                let Some((target, revision)) = request else {
+                    return Ok(app
+                        .workspace
+                        .view_actions(&owner, scope)
+                        .map(|mut catalog| {
+                            catalog.revision.insert_str(0, &prefix);
+                            Some(catalog)
+                        }));
+                };
+                let result = revision
+                    .strip_prefix(&prefix)
+                    .ok_or(ActionError::Stale)
+                    .and_then(|stamp| {
+                        app.workspace
+                            .checked_action_reference(&owner, scope, &target, stamp)
+                    })
+                    .and_then(|reference| {
+                        app.act_on_view(
+                            &owner,
+                            &|name| name == owner,
+                            &reference,
+                            &moonframe_core::ViewAct::Click,
+                            window,
+                            cx,
+                        )
+                        .map_err(|_| ActionError::Stale)
+                    });
+                Ok(result.map(|()| None))
+            })?;
         Ok(match result {
             Ok(Some(catalog)) => to_json(&catalog.data()).to_string(),
             Ok(None) => json!({"dispatched": true}).to_string(),

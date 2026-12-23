@@ -10,6 +10,7 @@
 mod actions;
 
 use {
+    crate::app::Which,
     moonframe_core::{ActionPermission, ActionScope, ViewAct, ViewNode, ViewTree},
     moonframe_providers::{Bounds, Caller, HostCapability},
     serde::{Deserialize, Serialize},
@@ -54,22 +55,7 @@ struct Act {
 
 impl Act {
     fn act(&self) -> Result<ViewAct, String> {
-        let value = || {
-            self.value
-                .clone()
-                .ok_or_else(|| format!("`{}` needs a `value`", self.action))
-        };
-        Ok(match self.action.as_str() {
-            "click" => ViewAct::Click,
-            "fill" => ViewAct::Fill(value()?),
-            "press" => ViewAct::Press(value()?),
-            "select" => ViewAct::Select(value()?),
-            other => {
-                return Err(format!(
-                    "`{other}` is no action; use click, fill, press or select"
-                ));
-            },
-        })
+        ViewAct::named(&self.action, self.value.clone())
     }
 }
 
@@ -175,7 +161,7 @@ impl HostCapability for View {
                 let look: Look = serde_json::from_str(args)
                     .map_err(|error| format!("tree's arguments: {error}"))?;
                 reaches(caller, &look.name)?;
-                self.read(None, look.name, namespace)?
+                self.read(Which::Front, look.name, namespace)?
             },
             "act" => {
                 let asked: Act = serde_json::from_str(args)
@@ -184,12 +170,12 @@ impl HostCapability for View {
                 let act = asked.act()?;
                 let (name, reference) = (asked.name.clone(), asked.reference);
                 let space = namespace.clone();
-                let ((), window) = self.0.on(None, WAIT, move |app, window, cx| {
+                let ((), window) = self.0.on(Which::Front, WAIT, move |app, window, cx| {
                     let reach = |name: &str| within(space.as_deref(), name);
                     app.act_on_view(&name, &reach, &reference, &act, window, cx)
                 })?;
                 // The window the act went to, whichever is in front now.
-                self.read(Some(window), asked.name, namespace)?
+                self.read(Which::At(window), asked.name, namespace)?
             },
             other => {
                 return Err(format!(
@@ -202,15 +188,14 @@ impl HostCapability for View {
 }
 
 impl View {
-    /// The mod `name`'s view in the main window `chosen`, else the front
-    /// one, as a provider of `namespace` may read it, and its problems.
+    /// The mod `name`'s view in the main window `which` says, as a provider of `namespace` may read it, and its problems.
     fn read(
         &self,
-        chosen: Option<crate::app::Chosen>,
+        which: Which,
         name: String,
         namespace: Option<String>,
     ) -> Result<Answer, String> {
-        let (answer, _) = self.0.on(chosen, WAIT, move |app, _, cx| {
+        let (answer, _) = self.0.on(which, WAIT, move |app, _, cx| {
             let reach = |name: &str| within(namespace.as_deref(), name);
             let tree = app.read_view(&name, &reach, cx)?;
             let problems = app.view_problems(&tree.owners);

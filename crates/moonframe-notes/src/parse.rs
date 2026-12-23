@@ -60,7 +60,11 @@ impl Owner {
     /// The owner a path has by its folder, before any `owner:` key.
     pub fn of_path(path: &str) -> Self {
         let lower = path.to_lowercase();
-        if lower.starts_with("wiki/") || lower == "index.md" || lower == "log.md" {
+        if lower.starts_with("wiki/")
+            || lower.starts_with("briefings/")
+            || lower == "index.md"
+            || lower == "log.md"
+        {
             Self::Llm
         } else if lower.starts_with("raw/") || lower.starts_with("sources/") {
             Self::Source
@@ -195,7 +199,7 @@ pub struct Note {
 }
 
 /// Longest line kept as a link's context.
-const CONTEXT: usize = 240;
+pub(crate) const CONTEXT: usize = 240;
 
 /// The byte where `source`'s body starts, after any frontmatter.
 #[cfg_attr(not(feature = "provider"), allow(dead_code))]

@@ -28,6 +28,8 @@ struct Queue<T> {
 
 struct Pending<T> {
     value: T,
+    ticket: crate::correlation::Ticket,
+    waiting: bool,
     request: u64,
     dispatch: Option<NonZeroU64>,
 }
@@ -36,6 +38,7 @@ struct Pending<T> {
 /// cache. Dropping the worker cancels the current revision too.
 #[derive(Clone, Debug)]
 pub struct Revision {
+    pub(crate) ticket: crate::correlation::Ticket,
     worker: thread::ThreadId,
     dispatch: Option<NonZeroU64>,
     stamp: ProviderRevision,
@@ -102,10 +105,20 @@ impl<T> Trigger<T> {
             return;
         };
         change(&mut pending.value);
+        let (sequence, ticket) = crate::native::job_dispatch();
         if new_request {
             pending.request = pending.request.wrapping_add(1);
-            pending.dispatch = crate::native::dispatch_sequence();
+            pending.dispatch = sequence;
         }
+        // Refreshes inherit the performance dispatch, never its causal
+        // token. If changes merged before the worker read them, neither
+        // request is a unique cause.
+        pending.ticket = if new_request && !pending.waiting {
+            ticket
+        } else {
+            None
+        };
+        pending.waiting = true;
         let request = pending.request;
         let dispatch = pending.dispatch;
         let generation = queue
@@ -151,6 +164,8 @@ impl<T: Clone + Send + 'static> Latest<T> {
         let queue = Arc::new(Queue {
             input: Mutex::new(Some(Pending {
                 value: initial,
+                ticket: None,
+                waiting: false,
                 request: 1,
                 dispatch: None,
             })),
@@ -166,6 +181,7 @@ impl<T: Clone + Send + 'static> Latest<T> {
             .name(name.to_owned())
             .spawn(move || {
                 let mut revision = Revision {
+                    ticket: None,
                     worker: thread::current().id(),
                     dispatch: None,
                     stamp: ProviderRevision {
@@ -177,13 +193,15 @@ impl<T: Clone + Send + 'static> Latest<T> {
                 loop {
                     let request = {
                         let input = shared.input.lock().unwrap_or_else(PoisonError::into_inner);
-                        let input = shared
+                        let mut input = shared
                             .ready
                             .wait_while(input, |item| item.is_some() && !revision.cancelled())
                             .unwrap_or_else(PoisonError::into_inner);
-                        let Some(pending) = input.as_ref() else {
+                        let Some(pending) = input.as_mut() else {
                             return;
                         };
+                        pending.waiting = false;
+                        revision.ticket = pending.ticket.take();
                         revision.dispatch = pending.dispatch;
                         revision.stamp = ProviderRevision {
                             request: pending.request,

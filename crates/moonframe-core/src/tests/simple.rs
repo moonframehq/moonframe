@@ -1,0 +1,535 @@
+//! Simple's shell (`examples/simple`): who may start its agents, which
+//! window each chat gets, and the trip its map shows.
+use {
+    super::*,
+    crate::{AppLayer, Roots, SHELL},
+};
+
+/// The chat a new one is typed in.
+const TALK: &str = "shell/agent-chat#talk-1";
+
+fn simple(files: &[(&str, &str)]) -> (tempfile::TempDir, Workspace) {
+    let user = tempfile::tempdir().unwrap();
+    for (path, text) in files {
+        write(user.path(), path, text);
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let app = AppLayer {
+        path: root.join("examples/simple"),
+        keep: Vec::new(),
+    };
+    // As it runs: without the starter's own mods.
+    let roots = Roots::profile(
+        root.join("app"),
+        [root.join("examples/projects")],
+        Some(app),
+        None,
+        user.path().to_owned(),
+    );
+    let mut ws = Workspace::open(roots, false);
+    ws.set_host("chat", service(&[]));
+    ws.take_outbox();
+    (user, ws)
+}
+
+/// What the chat provider publishes, with `chats` as `(id, folder)`.
+fn service(chats: &[(&str, &str)]) -> Data {
+    let choice = |id: &str| Data::map([("id", id.into()), ("name", id.into())]);
+    let mode = Data::map([
+        ("id", "mode".into()),
+        ("name", "Mode".into()),
+        ("send", "mode".into()),
+        ("kind", "select".into()),
+        ("current", "acceptEdits".into()),
+        ("current_name", "acceptEdits".into()),
+        (
+            "choices",
+            Data::List(vec![choice("default"), choice("acceptEdits")]),
+        ),
+    ]);
+    let claude = Data::map([("mode", mode), ("settings", Data::List(vec![]))]);
+    let chats = chats.iter().map(|(id, cwd)| {
+        Data::map([
+            ("id", (*id).into()),
+            ("owner", SHELL.into()),
+            ("cwd", (*cwd).into()),
+            ("status", "live".into()),
+        ])
+    });
+    Data::map([
+        ("available", true.into()),
+        ("default", "claude".into()),
+        ("cwd", "/mods".into()),
+        ("controls", Data::map([("claude", claude)])),
+        ("chats", Data::List(chats.collect())),
+    ])
+}
+
+fn start(ws: &mut Workspace) -> Data {
+    let send = Data::map([("msg", "send".into()), ("value", "an idea".into())]);
+    ws.send(TALK, TALK, send);
+    let mut out = ws.take_outbox().into_iter();
+    let (_, from, msg) = out.find(|(_, _, msg)| msg.get("start").is_some()).unwrap();
+    assert_eq!(from, TALK);
+    msg
+}
+
+fn started(ws: &mut Workspace, chat: &str, cwd: &str) {
+    ws.send(
+        "provider:chat",
+        TALK,
+        Data::map([
+            ("reply", "agent-chat-start".into()),
+            ("ok", true.into()),
+            ("chat", chat.into()),
+            ("cwd", cwd.into()),
+        ]),
+    );
+}
+
+fn chats(ws: &Workspace) -> Vec<Data> {
+    let state = ws.slot(SHELL).unwrap().state().unwrap().unwrap();
+    match state.get("chats") {
+        Some(Data::List(chats)) => chats.to_vec(),
+        _ => Vec::new(),
+    }
+}
+
+#[test]
+fn a_new_chat_asks_first_and_writes_the_window_the_provider_numbers() {
+    let (_user, mut ws) = simple(&[]);
+    let msg = start(&mut ws);
+    // Even where the agent's own settings let edits through.
+    assert_eq!(msg.get("mode"), Some(&"default".into()));
+    assert_eq!(msg.get("start"), Some(&"claude".into()));
+    assert_eq!(msg.get("auto_accept"), None);
+    assert_eq!(msg.get("cwd"), Some(&"user:mods/window-*".into()));
+    let Some(Data::String(brief)) = msg.get("context") else {
+        panic!("no brief");
+    };
+    // The provider puts the number in; what the brief leaves open is filled.
+    assert!(brief.contains("/mods/window-*/main.luau"));
+    for left in ["{dir}", "{name}", "{check}", "{parts}", "{location}"] {
+        assert!(!brief.contains(left), "{left}");
+    }
+    started(&mut ws, "c1", "/mods/window-7");
+    let chats = chats(&ws);
+    assert_eq!(chats.len(), 1);
+    assert_eq!(chats[0].get("window"), Some(&Data::Integer(7)));
+}
+
+#[test]
+fn a_window_an_agent_wrote_can_neither_start_an_agent_nor_drive_the_chat() {
+    let (_user, mut ws) = simple(&[(
+        "mods/window-7/main.luau",
+        r#"return mod {
+            tab = { title = "Map", icon = "map", props = {} },
+            update = function(state, msg) return state, { { to = msg.to, msg = msg.msg } } end,
+            view = function() return ui.text "hello" end,
+        }"#,
+    )]);
+    start(&mut ws);
+    started(&mut ws, "c1", "/mods/window-7");
+    ws.set_host("chat", service(&[("c1", "/mods/window-7")]));
+    ws.take_outbox();
+    let window = "window-7#shown";
+    assert!(ws.slot(window).is_some(), "the window shows");
+    for (to, msg) in [
+        (TALK, Data::map([("suggest", "rm -rf".into())])),
+        (SHELL, Data::map([("forget", "c1".into())])),
+        ("parent", Data::map([("suggest", "rm -rf".into())])),
+    ] {
+        let tell = Data::map([("to", to.into()), ("msg", msg)]);
+        ws.send(window, window, tell);
+        assert!(ws.take_outbox().is_empty(), "{to}");
+    }
+    assert_eq!(chats(&ws).len(), 1);
+}
+
+#[test]
+fn a_chat_another_window_started_opens_from_the_earlier_ones() {
+    let (_user, mut ws) = simple(&[]);
+    ws.set_host("chat", service(&[("c9", "/mods/window-3")]));
+    let open = Data::map([("window", Data::Integer(3)), ("chat", "c9".into())]);
+    ws.send(SHELL, SHELL, "history".into());
+    ws.send(SHELL, SHELL, Data::map([("open", open)]));
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    // It is on this window's own list from here on.
+    let chats = chats(&ws);
+    assert_eq!(chats.len(), 1);
+    assert_eq!(chats[0].get("window"), Some(&Data::Integer(3)));
+    assert_eq!(chats[0].get("n"), Some(&Data::Integer(1)));
+}
+
+#[test]
+fn a_picked_stop_stays_picked_as_the_trip_changes() {
+    let (_user, mut ws) = simple(&[(
+        "main.luau",
+        r#"
+local trip_map = use "trip-map"
+local A, B = { name = "A", lat = 1, lon = 1 }, { name = "B", lat = 2, lon = 2 }
+local TRIPS = { { A, B }, { B, A }, { A } }
+return mod {
+    init = function() return { trip = 1 } end,
+    update = function(state, msg) state.trip = msg return state end,
+    view = function(state) return trip_map { id = "t", stops = TRIPS[state.trip] } end,
+}"#,
+    )]);
+    let map = "shell/trip-map#t";
+    let picked = |ws: &Workspace| {
+        let mut picked = Vec::new();
+        fn rows(node: &Node, at: &mut Vec<Data>) {
+            if let Node::Stack(stack) = node {
+                if stack.selected
+                    && let Some(Action::Send { msg, .. }) = &stack.action
+                {
+                    at.extend(msg.get("stop").cloned());
+                }
+                stack.children.iter().for_each(|child| rows(child, at));
+            }
+        }
+        rows(ws.slot(map).unwrap().view().unwrap(), &mut picked);
+        picked
+    };
+    ws.send(map, map, Data::map([("stop", "B:2,2".into())]));
+    assert_eq!(picked(&ws), [Data::from("B:2,2")]);
+    ws.send(SHELL, SHELL, Data::Integer(2));
+    assert_eq!(picked(&ws), [Data::from("B:2,2")]);
+    // A pin says its place in the list; clicked again, it lets go.
+    for picks in [Vec::new(), vec![Data::from("B:2,2")]] {
+        ws.send(map, map, Data::map([("stop", Data::Integer(1))]));
+        assert_eq!(picked(&ws), picks);
+    }
+    // Gone from the trip, and not picked by itself if it comes back.
+    ws.send(SHELL, SHELL, Data::Integer(3));
+    assert!(picked(&ws).is_empty());
+}
+
+#[test]
+fn a_place_on_the_trip_shows_its_card_until_it_is_closed() {
+    let (_user, mut ws) = simple(&[(
+        "main.luau",
+        r#"
+local trip_map = use "trip-map"
+local HOME = { name = "Home", lat = 1, lon = 1, note = "You are here" }
+local PARK = { name = "Park", place = "A Park", lat = 2, lon = 2, facts = { { label = "Parking", value = "$10" } } }
+local BEACH = { name = "Beach", place = "A Beach", lat = 3, lon = 3 }
+local OTHER = { name = "Beach", place = "Another Beach", lat = 3, lon = 3 }
+local TRIPS = { { HOME, PARK }, { HOME, PARK, BEACH }, { HOME, OTHER } }
+return mod {
+    init = function() return { trip = 1 } end,
+    update = function(state, msg) state.trip = msg return state end,
+    view = function(state) return trip_map { id = "t", stops = TRIPS[state.trip] } end,
+}"#,
+    )]);
+    let map = "shell/trip-map#t";
+    let looked = |ws: &mut Workspace| -> Vec<Data> {
+        let sent = ws.take_outbox().into_iter();
+        sent.filter_map(|(to, _, msg)| {
+            let look = msg.get("look")?;
+            assert_eq!(to, "places");
+            look.get("place").cloned()
+        })
+        .collect()
+    };
+    let cards = |ws: &Workspace| {
+        let mut ids = Vec::new();
+        ws.slot(map).unwrap().view().unwrap().mounts(&mut |node| {
+            if let Node::Instance(instance) = node {
+                ids.push(instance.id.clone());
+            }
+        });
+        ids
+    };
+    // The place, not where the user is, is looked up and shown.
+    let open = cards(&ws);
+    assert_eq!(open.len(), 1, "{open:?}");
+    assert!(open[0].contains("Park"), "{open:?}");
+    ws.send(map, map, Data::map([("close", true.into())]));
+    assert!(cards(&ws).is_empty());
+    // A place that is new shows by itself; the closed one waits for a click.
+    ws.take_outbox();
+    ws.send(SHELL, SHELL, Data::Integer(2));
+    assert!(cards(&ws)[0].contains("Beach"));
+    assert_eq!(looked(&mut ws), [Data::from("A Beach")]);
+    ws.send(map, map, Data::map([("stop", Data::Integer(2))]));
+    assert!(cards(&ws)[0].contains("Park"));
+    // Clicked again, it closes, and no other opens in its place.
+    ws.send(map, map, Data::map([("stop", Data::Integer(2))]));
+    assert!(cards(&ws).is_empty());
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    // One corrected in place is looked up again.
+    ws.send(map, map, Data::map([("stop", Data::Integer(3))]));
+    ws.take_outbox();
+    ws.send(SHELL, SHELL, Data::Integer(3));
+    assert_eq!(looked(&mut ws), [Data::from("Another Beach")]);
+}
+
+#[test]
+fn projects_whose_paths_read_alike_have_their_own_editors() {
+    let (_user, ws) = simple(&[(
+        "main.luau",
+        r#"
+local project = use "project-window"
+local function shown(path) return project { path = path, terminal = false } end
+return mod { view = function()
+    return ui.column { shown("/code/my-app"), shown("/code/my_app"), shown("/code/my-app") }
+end }"#,
+    )]);
+    let mut ids = Vec::new();
+    ws.slot(SHELL).unwrap().view().unwrap().mounts(&mut |node| {
+        if let Node::Instance(instance) = node {
+            ids.push(instance.id.clone());
+        }
+    });
+    assert_eq!(ids.len(), 3);
+    assert_eq!(ids[0], ids[2]);
+    assert_ne!(ids[0], ids[1]);
+}
+
+#[test]
+fn an_agent_manages_the_chats_but_never_what_it_may_do() {
+    let (_user, mut ws) = simple(&[]);
+    ws.set_host(
+        "chat",
+        service(&[("a", "/mods/window-1"), ("b", "/mods/window-2")]),
+    );
+    let told = |ws: &Workspace| {
+        let shell = ws.agent_offers().remove(0);
+        assert_eq!((shell.name.as_str(), shell.view), (SHELL, false));
+        shell.tells.unwrap()
+    };
+    let listed = |ws: &Workspace| match told(ws).get("chats") {
+        Some(Data::List(chats)) => chats.to_vec(),
+        other => panic!("{other:?}"),
+    };
+    let shown = |ws: &Workspace| {
+        let chats = listed(ws);
+        let mut shown = chats
+            .iter()
+            .filter(|chat| chat.get("shown") == Some(&true.into()))
+            .map(|chat| chat.get("id").unwrap().clone());
+        shown.next()
+    };
+    let run = |ws: &mut Workspace, command: &str, value: Option<&str>, asked: bool| {
+        let (to, msg) = ws.agent_command(SHELL, command, value, asked)?;
+        ws.send(&to, &to, msg);
+        Ok::<_, String>(ws.take_outbox())
+    };
+    assert_eq!(shown(&ws), None);
+    run(&mut ws, "show_chat", Some("2:b"), false).unwrap();
+    assert_eq!(shown(&ws), Some("2:b".into()));
+    // Once more is the same chat, not another row for it.
+    run(&mut ws, "show_chat", Some("2:b"), false).unwrap();
+    assert_eq!(listed(&ws).len(), 2);
+    let sent = run(&mut ws, "set_model", Some("2:b opus"), true).unwrap();
+    assert_eq!(sent[0].2.get("value"), Some(&"opus".into()));
+    assert_eq!(sent[0].2.get("chat"), Some(&"b".into()));
+    assert_eq!(sent[0].2.get("setting"), Some(&"model".into()));
+    // What ends a chat, or spends more, waits for the user.
+    for command in ["delete_chat", "set_model", "set_effort"] {
+        assert!(
+            run(&mut ws, command, Some("2:b"), false).is_err(),
+            "{command}"
+        );
+    }
+    let sent = run(&mut ws, "delete_chat", Some("2:b"), true).unwrap();
+    assert_eq!(sent[0].2.get("close"), Some(&"b".into()));
+    assert_eq!(shown(&ws), None);
+    // Nothing answers its questions or changes how much it may do.
+    for command in ["answer", "mode", "set_mode", "auto_accept"] {
+        assert!(run(&mut ws, command, Some("x"), true).is_err(), "{command}");
+    }
+    assert!(ws.agent_view(SHELL).is_err());
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
+fn an_agent_opens_the_export_panel_even_from_earlier_chats() {
+    let (_user, mut ws) = simple(&[]);
+    ws.set_host("chat", service(&[("a", "/mods/window-1")]));
+    let run = |ws: &mut Workspace, command: &str, value: Option<&str>| {
+        let (to, msg) = ws.agent_command(SHELL, command, value, false).unwrap();
+        ws.send(&to, &to, msg);
+    };
+    let open = |ws: &Workspace| {
+        let panel = ws.slot("shell/chat-export#export-1").unwrap();
+        matches!(panel.view(), Some(Node::Popover(popover)) if popover.open)
+    };
+    run(&mut ws, "show_chat", Some("1:a"));
+    assert!(!open(&ws));
+    ws.send(SHELL, SHELL, "history".into());
+    run(&mut ws, "share_chat", None);
+    assert!(open(&ws));
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
+fn earlier_chats_give_the_launcher_its_room_back_as_they_close() {
+    let (_user, mut ws) = simple(&[]);
+    let grown = |ws: &mut Workspace| -> Vec<crate::Room> {
+        ws.take_requests()
+            .into_iter()
+            .filter_map(|(_, asked)| match asked {
+                crate::Request::Grow(room) => Some(room),
+                _ => None,
+            })
+            .collect()
+    };
+    ws.take_requests();
+    ws.send(SHELL, SHELL, "history".into());
+    assert!(matches!(grown(&mut ws)[..], [crate::Room::AtLeast { .. }]));
+    ws.send(SHELL, SHELL, "history".into());
+    assert_eq!(grown(&mut ws), [crate::Room::Back]);
+    // Once a chat has made the window larger, closing them leaves it so.
+    ws.send(SHELL, SHELL, "room".into());
+    ws.send(SHELL, SHELL, "history".into());
+    ws.send(SHELL, SHELL, "history".into());
+    assert!(!grown(&mut ws).contains(&crate::Room::Back));
+}
+
+/// What Earlier Chats costs to draw as the chats' views change, `count` of
+/// them, each with a title and the opening of its last answer:
+/// `cargo test --release -p moonframe-core earlier_chats_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "a timing, run by hand"]
+fn earlier_chats_cost() {
+    const ROUNDS: usize = 300;
+    let reply = "Here is the plan for the day: start early on the bluffs, ".repeat(6);
+    for count in [10, 100] {
+        let (_user, mut ws) = simple(&[]);
+        ws.send(SHELL, SHELL, "history".into());
+        let mut took = Vec::new();
+        for round in 0..ROUNDS + 50 {
+            let chats = (0..count).map(|n| {
+                let doing = if n == 0 && round % 2 == 0 {
+                    "working"
+                } else {
+                    "idle"
+                };
+                let view = Data::map([
+                    ("status", doing.into()),
+                    ("title", format!("Chat number {n}").as_str().into()),
+                    ("last", "Done.".into()),
+                    ("reply", reply[..300].into()),
+                ]);
+                Data::map([
+                    ("id", format!("c{n}").as_str().into()),
+                    ("owner", SHELL.into()),
+                    ("cwd", format!("/mods/window-{}", n + 1).as_str().into()),
+                    ("status", "live".into()),
+                    ("view", view),
+                ])
+            });
+            let service = Data::map([
+                ("available", true.into()),
+                ("default", "claude".into()),
+                ("cwd", "/mods".into()),
+                ("chats", Data::List(chats.collect())),
+            ]);
+            let started = std::time::Instant::now();
+            ws.set_host("chat", service);
+            ws.take_outbox();
+            if round >= 50 {
+                took.push(started.elapsed());
+            }
+        }
+        took.sort();
+        println!(
+            "Earlier Chats, {count} chats: p50 {:?}, p95 {:?}",
+            took[ROUNDS / 2],
+            took[ROUNDS * 95 / 100]
+        );
+    }
+}
+
+#[test]
+fn a_chat_opened_asks_for_all_of_it_even_in_a_view_already_there() {
+    let (_user, mut ws) = simple(&[]);
+    ws.set_host(
+        "chat",
+        service(&[("a", "/mods/window-1"), ("b", "/mods/window-2")]),
+    );
+    ws.take_outbox();
+    // The first takes the place of the empty chat; later ones start views.
+    for (chat, id) in [("1:a", "a"), ("2:b", "b"), ("1:a", "a")] {
+        let (to, msg) = ws
+            .agent_command(SHELL, "show_chat", Some(chat), false)
+            .unwrap();
+        ws.send(&to, &to, msg);
+        let sent = ws.take_outbox();
+        assert!(
+            sent.iter()
+                .any(|(to, _, msg)| to == "chat" && msg.get("focus") == Some(&id.into())),
+            "{chat}: {sent:?}"
+        );
+    }
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
+fn an_empty_chat_has_started_ahead_just_what_its_first_prompt_asks_for() {
+    let (_user, mut ws) = simple(&[]);
+    let warmed = |ws: &mut Workspace| -> Vec<Data> {
+        ws.take_outbox()
+            .into_iter()
+            .filter(|(to, _, msg)| to == "chat" && msg.get("warm").is_some())
+            .map(|(_, from, msg)| {
+                assert!(from.starts_with("shell/"), "{from} is the shell's");
+                msg
+            })
+            .collect()
+    };
+    // Not before the agents are known: what they offer is part of a start.
+    assert!(warmed(&mut ws).is_empty());
+    let Data::Map(mut known) = service(&[]) else {
+        panic!("a map");
+    };
+    known.insert("agents".into(), Data::List(vec!["claude".into()]));
+    ws.set_host("chat", Data::Map(known));
+    let asked = warmed(&mut ws);
+    assert_eq!(asked.len(), 1, "{asked:?}");
+
+    // As the user begins to write, once: it may have been ended since.
+    let draft = |text: &str| Data::map([("msg", "draft".into()), ("value", text.into())]);
+    ws.send(TALK, TALK, draft("a"));
+    assert_eq!(warmed(&mut ws), asked);
+    ws.send(TALK, TALK, draft("an"));
+    assert!(warmed(&mut ws).is_empty());
+
+    let msg = start(&mut ws);
+    assert_eq!(asked[0].get("warm"), msg.get("start"));
+    for part in ["cwd", "mode", "settings", "auto_accept"] {
+        assert_eq!(asked[0].get(part), msg.get(part), "{part}");
+    }
+    assert_eq!(asked[0].get("context"), None);
+    started(&mut ws, "c1", "/mods/window-7");
+    assert!(warmed(&mut ws).is_empty(), "a started chat needs none");
+}
+
+/// Agents copy the windows in their brief, so each has to be right.
+#[test]
+fn the_windows_the_brief_shows_draw_with_no_problem() {
+    let (_user, mut ws) = simple(&[]);
+    let msg = start(&mut ws);
+    let Some(Data::String(brief)) = msg.get("context") else {
+        panic!("no brief");
+    };
+    let windows: Vec<&str> = brief
+        .split("```lua\n")
+        .skip(1)
+        .map(|rest| rest.split_once("```").unwrap().0)
+        .collect();
+    assert!(windows.len() > 1);
+    for (at, window) in windows.iter().enumerate() {
+        let (_user, mut ws) = simple(&[("mods/window-7/main.luau", window)]);
+        ws.set_host("chat", service(&[("a", "/mods/window-7")]));
+        let (to, msg) = ws
+            .agent_command(SHELL, "show_chat", Some("7:a"), false)
+            .unwrap();
+        ws.send(&to, &to, msg);
+        assert!(ws.problems().is_empty(), "{at}: {:?}", ws.problems());
+        let drawn = ws.slot("window-7").and_then(|slot| slot.view());
+        assert!(drawn.is_some(), "{at} did not draw");
+    }
+}

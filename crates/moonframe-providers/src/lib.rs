@@ -51,8 +51,10 @@ mod builtin;
 mod capability;
 pub mod collection;
 mod consent;
+mod correlation;
 #[cfg(feature = "desktop")]
 pub mod desktop;
+mod discovery;
 mod editable;
 #[cfg(feature = "exec")]
 mod exec;
@@ -123,14 +125,19 @@ pub use {
     native::{Handle, Native, Natives, Origin},
     options::{ProviderOptions, check_entry},
     portable::Portable,
+    publication::Accepted,
     tcp_access::{TCP, TcpAccess},
 };
 
 #[cfg(feature = "tokio")]
 pub use capability::AsyncHostCapability;
-pub use run_state::{RunState, State as RunStage, Why as RunEnd};
+pub use {
+    discovery::Discovery,
+    run_state::{RunState, State as RunStage, Why as RunEnd},
+};
 
 use {
+    discovery::discover_with,
     fingerprint::Fingerprint,
     kept::Kept,
     moonframe_core::{Data, Error, Roots},
@@ -344,7 +351,9 @@ pub struct Providers {
     /// The native providers built into the app, by name.
     natives: Natives,
     /// Every provider in the roots, as last found.
-    found: BTreeMap<String, (PathBuf, Result<Manifest, Error>)>,
+    found: discovery::Found,
+    /// How often they were looked over: see [`Providers::is_current`].
+    synced: u64,
     /// Which of them run, besides those that always do.
     wanted: Wanted,
     /// State wasm providers hand to their next build.
@@ -511,6 +520,7 @@ impl Providers {
             running: BTreeMap::new(),
             natives,
             found: BTreeMap::new(),
+            synced: 0,
             wanted: wanted.map_or(Wanted::All, Wanted::Names),
             kept: Kept::default(),
             options,
@@ -531,7 +541,7 @@ impl Providers {
             (Wanted::Names(names), Some(more)) => names.extend(more),
         }
         if self.wanted != before {
-            self.sync();
+            self.sync(Default::default());
         }
     }
 
@@ -551,12 +561,13 @@ impl Providers {
     pub fn reload(&mut self) {
         self.found = discover_with(&self.roots, &self.options.capabilities);
         self.write_roots.refresh(&self.found);
-        self.sync();
+        self.sync(Default::default());
     }
 
     /// Runs the providers found that are wanted, or always run, each from
-    /// its folder as it is now.
-    fn sync(&mut self) {
+    /// its folder as it is now, or as `ahead` says it is.
+    fn sync(&mut self, mut ahead: discovery::Fingerprints) {
+        self.synced += 1;
         let found = &self.found;
         self.running.retain(|name, _| found.contains_key(name));
         let found: Vec<(String, PathBuf, Result<Manifest, Error>)> = self
@@ -582,7 +593,7 @@ impl Providers {
             }) {
                 self.running.remove(&name);
             }
-            let fingerprint = Fingerprint::of(&dir);
+            let fingerprint = ahead.remove(&name).unwrap_or_else(|| Fingerprint::of(&dir));
             if self.running.get(&name).is_some_and(|running| {
                 running.fingerprint == Some(fingerprint) && running.entry == entry
             }) {
@@ -769,6 +780,7 @@ impl Providers {
             match spawned {
                 Ok(_) => {
                     self.running.insert(name, Running {
+                        proof: None,
                         fallback,
                         entry,
                         messages: sender,
@@ -835,14 +847,14 @@ impl Providers {
             running.fingerprint = None;
         }
         self.want(Some(BTreeSet::from([name.to_owned()])));
-        self.sync();
+        self.sync(Default::default());
         Ok(())
     }
 
     /// Hands `message`, from the mod `from`, to the provider `name`,
     /// starting it first if it is not running yet.
     pub fn send(&mut self, name: &str, from: &str, message: Data) -> Result<(), Error> {
-        self.send_message(name, from, None, message)
+        self.send_causal(name, from, None, message, None)
     }
 
     /// The same, from the mod `from` in the app's window `origin`: what a
@@ -856,26 +868,29 @@ impl Providers {
         origin: u64,
         message: Data,
     ) -> Result<(), Error> {
-        self.send_message(name, from, Some(origin), message)
+        self.send_causal(name, from, Some(origin), message, None)
     }
 
-    fn send_message(
+    /// Carry the matching outbox token as host metadata only.
+    pub fn send_causal(
         &mut self,
         name: &str,
         from: &str,
         origin: Option<u64>,
         message: Data,
+        cause: Option<moonframe_core::causal::RequestCause>,
     ) -> Result<(), Error> {
         if !self.running.contains_key(name) && self.found.contains_key(name) {
             self.want(Some(BTreeSet::from([name.to_owned()])));
         }
         let running = self
             .running
-            .get(name)
+            .get_mut(name)
             .ok_or_else(|| Error::new(format!("no provider named `{name}`")))?;
         moonframe_core::perf::mark("enqueue", name);
         self.last_dispatch = self.last_dispatch.wrapping_add(1);
         let dispatch = native::Dispatch {
+            ticket: None,
             window: origin,
             sequence: std::num::NonZeroU64::new(self.last_dispatch),
         };
@@ -883,12 +898,15 @@ impl Providers {
             at_us=%moonframe_core::perf::unix_micros(), provider=%name.escape_debug(),
             owner=%from.escape_debug(), window=?origin, dispatch=?dispatch.sequence, "provider dispatch");
         running
-            .send(Message {
-                from: from.to_owned(),
-                data: message,
-                origin: Some(dispatch),
-                desktop_event: None,
-            })
+            .send(
+                Message {
+                    from: from.to_owned(),
+                    data: message,
+                    origin: Some(dispatch),
+                    desktop_event: None,
+                },
+                cause,
+            )
             .map_err(|_| Error::new(format!("provider `{name}` has stopped")))
     }
 }
@@ -941,25 +959,6 @@ pub fn names(roots: &Roots) -> Vec<String> {
 /// name; a higher layer's folder replaces a lower one's.
 fn discover(roots: &Roots) -> BTreeMap<String, (PathBuf, Result<Manifest, Error>)> {
     discover_with(roots, &Capabilities::default())
-}
-
-fn discover_with(
-    roots: &Roots,
-    capabilities: &Capabilities,
-) -> BTreeMap<String, (PathBuf, Result<Manifest, Error>)> {
-    roots
-        .folders("providers", "provider.toml")
-        .into_iter()
-        .map(|(name, dir)| {
-            let manifest = Manifest::load_with(&name, &dir, capabilities).and_then(|manifest| {
-                if let Some(entry) = roots.external_entries().get(&name) {
-                    options::check_policy(&manifest, &dir, &entry.policy)?;
-                }
-                Ok(manifest)
-            });
-            (name, (dir, manifest))
-        })
-        .collect()
 }
 
 #[cfg(test)]

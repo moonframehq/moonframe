@@ -14,14 +14,14 @@ fn no(_: &Contents) -> Result<(), String> {
     Err("declined".to_owned())
 }
 
-fn write(root: &Path, relative: &str, text: &str) {
+pub(super) fn write(root: &Path, relative: &str, text: &str) {
     let path = root.join(relative);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, text).unwrap();
 }
 
 /// Runs git in `dir` as a test author.
-fn run_git(dir: &Path, args: &[&str]) {
+pub(super) fn run_git(dir: &Path, args: &[&str]) {
     let status = Command::new("git")
         .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
         .args([
@@ -44,7 +44,7 @@ fn run_git(dir: &Path, args: &[&str]) {
 }
 
 /// A repository named `name` in `parent`, with `files` committed.
-fn repo(parent: &Path, name: &str, files: &[(&str, &str)]) -> PathBuf {
+pub(super) fn repo(parent: &Path, name: &str, files: &[(&str, &str)]) -> PathBuf {
     let dir = parent.join(name);
     fs::create_dir_all(&dir).unwrap();
     run_git(&dir, &["init", "--quiet"]);
@@ -937,4 +937,41 @@ fn mods_an_edit_or_words_provider_trusts_are_named() {
     for name in ["bin", "player", "timeline"] {
         assert!(trusted.contains(&name.to_owned()), "{name}: {trusted:?}");
     }
+}
+
+/// The location provider tells a position to the components it names: a
+/// package's own component of that name is named in the prompt.
+#[test]
+fn a_component_that_shadows_a_trusted_one_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let user = dir.path().join("user");
+    write(
+        &user,
+        "providers/location/provider.toml",
+        "kind = \"native\"\n[settings]\ncomponents = [\"window-*/trip-map\"]\n",
+    );
+    let remote = repo(dir.path(), "maps", &[
+        ("components/trip-map.luau", "return component {}"),
+        ("components/pill.luau", "return component {}"),
+        // A mod of that name takes no component's place.
+        ("mods/trip-map/main.luau", &counter("t")),
+        // One of a window's name would draw the trusted component as its own.
+        ("mods/window-7/main.luau", &counter("w")),
+        ("mods/window-frame/main.luau", &counter("f")),
+    ]);
+    let (_, contents) = install(&user, remote.to_str().unwrap(), &yes).unwrap();
+    let trusted = writers(&user);
+    assert_eq!(contents.writers(&trusted).collect::<Vec<_>>(), [
+        "window-7",
+        "components/trip-map",
+    ]);
+    // The Plugins window says so too, and what for.
+    let asked = plugins::asks(&contents, &trusted);
+    assert!(
+        asked
+            .iter()
+            .any(|line| line.starts_with("components/trip-map:")
+                && line.ends_with("know where you are")),
+        "{asked:?}"
+    );
 }

@@ -14,7 +14,7 @@ mod transport;
 // keep-sorted end
 
 pub use {
-    actions::{PrefixMode, SiteMode, projection_description},
+    actions::{PrefixMode, SiteMode, attach_timeline, projection_description},
     edit::EditPermission,
     outcome::Loaded,
     transport::AgentClient,

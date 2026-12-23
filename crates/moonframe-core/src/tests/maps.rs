@@ -83,7 +83,7 @@ fn a_map_refuses_what_it_cannot_show() {
         assert!(error.contains(expected), "{props}: {error}");
     }
     let routed = map_of(
-        r#"routes = { { via = { 37.78, -122.40, 37.79, -122.39 }, mode = "bike" } }, routed = "done",
+        r#"routes = { { via = { 37.78, -122.40, 37.79, -122.39 }, mode = "bike" } }, routed = "done", locate = "me",
            pins = { { lat = 1, lon = 2, icon = "coffee", shape = "balloon", selected = true } }"#,
     )
     .unwrap();
@@ -92,6 +92,7 @@ fn a_map_refuses_what_it_cannot_show() {
     assert_eq!(route.mode, crate::TravelMode::Bike);
     assert_eq!(route.places(), &route.via[..]);
     assert!(routed.routed.is_some());
+    assert!(routed.locate.is_some());
     let pin = &routed.pins[0];
     assert_eq!(pin.shape, Some(crate::PinShape::Balloon));
     assert!(pin.selected && pin.icon.is_some());

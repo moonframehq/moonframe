@@ -408,6 +408,8 @@ export type StackProps = {
 	-- Names it among its siblings (1 to 64 of a-z, 0-9, - and _), so it stays
 	-- itself as they come and go: with a `transition` rule it grows in when
 	-- it appears and shrinks away when it goes, as tabs open and close.
+	-- A `ui.list` row with one eases to its new place when the rows change
+	-- order.
 	key: string?,
 	-- Keys it takes while focus is inside it (a click in it gives it focus)
 	-- and no text field has it, ahead of the mod's own `keys`.
@@ -3559,6 +3561,10 @@ export type MapProps = {
 	-- Sent once a `via` route's way along streets is known, with `route`
 	-- (its index, from 1), `seconds` and `meters` added.
 	routed: any?,
+	-- Draws a "Go to My Location" button under the zoom buttons, sent with
+	-- the map's `zoom` added on a click. The mod finds the place (a provider
+	-- does) and answers with `center`.
+	locate: any?,
 	to: string?,
 	width: number?,
 	height: number?,
@@ -4656,6 +4662,17 @@ export type ZoomMsg = {
 	scale: number,
 }
 
+-- What `{ to = "app:grow", msg = ... }` makes room for: the window becomes
+-- at least this wide and high, in points and within its screen, and never
+-- smaller than it is, easing there. On macOS it moves up and left as far
+-- as it takes to stay on its screen. `"back"` gives the room back once
+-- what needed it is gone: the window eases to its size before the grows
+-- that made it larger, unless the user has resized it since.
+export type GrowMsg = {
+	width: number,
+	height: number,
+} | "back"
+
 -- What `{ to = "app:web-window", msg = ... }` opens: an https address in a
 -- window of its own sharing the app's browsers' sign-ins (macOS; elsewhere
 -- the system's browser).
@@ -4867,7 +4884,7 @@ export type DevtoolsMsg =
 -- `"app:notify"` (`msg` a `NotifyMsg`), `"app:pick"` (`msg` a `PickMsg`),
 -- `"app:desktop"` (`msg` a `DesktopMsg`),
 -- `"app:pick-block"` (`msg` a `PickBlockMsg`),
--- `"app:zoom"` (`msg` a `ZoomMsg`), `"app:allow-http"` (`msg` an `AllowHttpMsg`), `"app:allow-files"` (`msg` an `AllowFilesMsg`),
+-- `"app:zoom"` (`msg` a `ZoomMsg`), `"app:grow"` (`msg` a `GrowMsg`), `"app:allow-http"` (`msg` an `AllowHttpMsg`), `"app:allow-files"` (`msg` an `AllowFilesMsg`),
 -- `"app:edit"` (`msg` an `EditMsg`), `"app:window"` (`msg` a `WindowMsg`),
 -- `"app:devtools"` (`msg` a `DevtoolsMsg`), `"app:capture"` (`msg` a `CaptureMsg`), `"app:share"` (`msg` a `ShareMsg`), `"app:selection"` (`msg` a `SelectionMsg`), `"app:accessibility"` (`msg` an `AccessibilityMsg`), `"app:status-item"` (`msg` a
 -- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
@@ -5180,8 +5197,12 @@ export type Window = {
 	traffic_lights: { x: number?, y: number? }?,
 	-- The size the window opens at, before the user resizes it.
 	size: { width: number?, height: number? }?,
+	-- The smallest the user can make it, 640x400 when unset: say so to open
+	-- it smaller than that, as a launcher, at least 320x100.
+	min_size: { width: number, height: number }?,
 	-- Reopen where and as large as the window last was (the default), kept
-	-- within the screen; false opens it at `size`, centered, every launch.
+	-- within the screen; false opens it at `size`, centered, every launch,
+	-- and each new window at `size` too.
 	remember: boolean?,
 }
 
@@ -5276,6 +5297,31 @@ export type TabKind = {
 	report: string?,
 }
 
+-- One thing an agent working in the app may ask of a mod. `msg` arrives in
+-- `update`; with `value` (what to pass, in words) the agent's text comes with
+-- it as a field's `change` does: `{ msg = msg, value = text }`, or `value`
+-- set in a table `msg`. With `asks = true` the app asks the user each time, in
+-- a dialog of its own: for what deletes, sends, or spends.
+export type AgentCommand = {
+	-- a-z, 0-9 and _.
+	name: string,
+	about: string,
+	msg: Data,
+	value: string?,
+	asks: boolean?,
+}
+
+-- What agents may do with a mod, through the app's own tools (`look`, `act`,
+-- `run`). `view`: read and use what it draws, as a person would. `tells`
+-- returns what they should know, as data. `question` words what the user is
+-- asked before a command that asks ("Delete the chat …?"); nil says it plainly.
+export type AgentAccess<State> = {
+	view: boolean?,
+	commands: { AgentCommand }?,
+	tells: ((state: State, app: App) -> any)?,
+	question: ((state: State, app: App, command: string, value: string?) -> string?)?,
+}
+
 export type Mod<State> = {
 	-- `props` is what an instance was mounted with (`ui.mount { "name",
 	-- id = ..., props = ... }`), nil for a mod in its own place. `restored`
@@ -5288,6 +5334,16 @@ export type Mod<State> = {
 	-- subscribed topic arrives as `{ topic = "<name>", value = ... }`.
 	update: ((state: State, msg: any, props: any?) -> ...any)?,
 	view: (state: State, app: App, props: any?) -> Child,
+	-- No other mod may message it, nor the components it draws: only their
+	-- own controls, each other, the app, providers and topics reach them.
+	-- For a mod trusted with more than the ones beside it, such as one a
+	-- provider's settings name: what drives it would borrow its rights.
+	guarded: boolean?,
+	-- What agents may do with it: `true` for its view, or commands and
+	-- what to tell them. Unset, nothing: leave it so for a mod with the
+	-- buttons that answer an agent's questions. A `guarded` one offers
+	-- commands only.
+	agents: (boolean | AgentAccess<State>)?,
 	-- Topics it hears in `update`: names, or prefixes ending in `*`.
 	-- `provider/<name>` carries a provider's data as it changes.
 	subscribe: { string }?,
@@ -5391,7 +5447,13 @@ export type Component<Props> = {
 	init: ((previous: any?, props: Props, restored: boolean) -> any)?,
 	-- Sends `to = "parent"` reach the module that drew it.
 	update: ((state: any, msg: any, props: Props) -> ...any)?,
+	-- Its last sends, as the instance is no longer drawn and is dropped.
+	leave: ((state: any, props: Props) -> { Send }?)?,
 	subscribe: { string }?,
+	-- With `update`: only its own controls, the module that draws it, what
+	-- it draws, the app, providers and topics may message it. For one a
+	-- provider trusts, as what drives it would borrow its rights.
+	guarded: boolean?,
 	tab: TabEntry?,
 }
 
@@ -5477,6 +5539,11 @@ type UseAgentChatProps = {
 	read agent: string?,
 	read cwd: string?,
 	read context: string?,
+	read brief: string?,
+	read modes: { [string]: string }?,
+	read compact: boolean?,
+	read room: any?,
+	read warm: boolean?,
 	read placeholder: string?,
 	read suggestions: { any }?,
 	read title: string?,
@@ -5843,6 +5910,14 @@ type UseChannelRowProps = {
 	read to: string?,
 	read tooltip: string?,
 }
+type UseChatBoxProps = {
+	read field: any,
+	read settings: { any }?,
+	read typed: boolean?,
+	read working: boolean?,
+	read accepts: boolean?,
+	read usage: any,
+}
 type UseChatComposerReplyContext = any
 type UseChatComposerEditContext = any
 type UseChatComposerPerson = any
@@ -5912,6 +5987,15 @@ type UseChatControlsProps = {
 	read picks: any,
 	read agent: string?,
 	read open: string?,
+	read compact: boolean?,
+}
+type UseChatEmptySuggestion = any
+type UseChatEmptyProps = {
+	read title: string?,
+	read icon: IconName?,
+	read reason: string?,
+	read suggestions: { UseChatEmptySuggestion }?,
+	read compact: boolean?,
 }
 type UseChatMarkdownProps = {
 	read text: string?,
@@ -5920,6 +6004,7 @@ type UseChatMarkdownProps = {
 	read to: string?,
 	read tooltips: { [string]: string }?,
 }
+type UseChatMarkdownSpan = any
 type UseChatMessageProps = {
 	read from: string?,
 	read author: string?,
@@ -5927,17 +6012,47 @@ type UseChatMessageProps = {
 	read text: string?,
 	read [number]: any,
 }
+type UseChatNextProps = {
+	read id: string?,
+	read suggestions: any,
+	read auto: any,
+	read shown: any?,
+}
+type UseChatNoticeProps = {
+	read key: string?,
+	read row: any,
+	read icon: any,
+	read open: boolean?,
+}
+type UseChatPromptProps = {
+	read key: string?,
+	read text: string,
+	read files: { string }?,
+	read guest: string?,
+	read context: boolean?,
+	read auto: boolean?,
+}
+type UseChatPullsProps = {
+	read pulls: { any }?,
+}
 type UseChatQuestionProps = {
 	read id: string?,
 	read permission: any,
 }
 type UseChatQuestionState = any
+type UseChatStatusProps = {
+	read chat: any,
+	read open: boolean?,
+	read toggle: any,
+}
 type UseChatWaitingProps = {
 	read view: any,
 	read chat: string?,
 	read plan_open: boolean?,
 	read plan_toggle: any,
+	read whole: { [string]: boolean }?,
 }
+type UseChatWarmProps = { read id: string, read agent: string?, read start: any, read to: string? }
 type UseChatWorkingProps = {
 	read working: boolean?,
 	read waiting: boolean?,
@@ -6426,6 +6541,7 @@ type UseDropdownProps = {
 	read chevron: string?,
 	read trigger_width: number?,
 	read max_height: number?,
+	read plain: boolean?,
 }
 type UseDropzoneProps = {
 	read title: string?,
@@ -7817,6 +7933,7 @@ type UseRouteMapProps = {
 	read travel: string?,
 	read marker: string?,
 	read selected: number?,
+	read zoom: number?,
 	read event: string?,
 	read routed: any,
 	read height: number?,
@@ -8863,12 +8980,20 @@ type UseProps = {
 	["channel-details"]: UseChannelDetailsProps,
 	["channel-header"]: UseChannelHeaderProps,
 	["channel-row"]: UseChannelRowProps,
+	["chat-box"]: UseChatBoxProps,
 	["chat-composer"]: UseChatComposerProps,
 	["chat-controls"]: UseChatControlsProps,
+	["chat-empty"]: UseChatEmptyProps,
 	["chat-markdown"]: UseChatMarkdownProps,
 	["chat-message"]: UseChatMessageProps,
+	["chat-next"]: UseChatNextProps,
+	["chat-notice"]: UseChatNoticeProps,
+	["chat-prompt"]: UseChatPromptProps,
+	["chat-pulls"]: UseChatPullsProps,
 	["chat-question"]: UseChatQuestionProps,
+	["chat-status"]: UseChatStatusProps,
 	["chat-waiting"]: UseChatWaitingProps,
+	["chat-warm"]: UseChatWarmProps,
 	["chat-working"]: UseChatWorkingProps,
 	["checkbox"]: UseCheckboxProps,
 	["checks"]: UseChecksProps,

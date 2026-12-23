@@ -18,10 +18,13 @@
 //! and the built-in app under it is only a toolbox of providers,
 //! components, and styles, with none of its mods unless the app keeps them.
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fmt, fs,
-    path::{Path, PathBuf},
+use {
+    crate::disk,
+    std::{
+        collections::{BTreeMap, BTreeSet},
+        fmt,
+        path::{Path, PathBuf},
+    },
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,7 +76,7 @@ impl Layer {
 
     /// A package that is one mod rather than an app folder.
     fn single_mod(&self) -> bool {
-        self.role == Role::Package && self.path.join("main.luau").is_file()
+        self.role == Role::Package && disk::is_file(&self.path.join("main.luau"))
     }
 
     /// Whether it brings anything under `dir`: `mods`, `providers`,
@@ -271,7 +274,7 @@ impl Roots {
             .rev()
             .filter(|layer| layer.role == Role::App)
             .map(|layer| layer.path.join(relative))
-            .filter(|path| path.is_file())
+            .filter(|path| disk::is_file(path))
             .collect()
     }
 
@@ -297,7 +300,7 @@ impl Roots {
                 } else {
                     layer.path.join(&relative)
                 };
-                path.is_file().then_some(path)
+                disk::is_file(&path).then_some(path)
             })
             .collect()
     }
@@ -310,7 +313,7 @@ impl Roots {
             .unwrap_or_default();
         self.folder_layers(dir)
             .map(|layer| layer.join(relative))
-            .filter(|path| path.is_file())
+            .filter(|path| disk::is_file(path))
             .collect()
     }
 
@@ -325,19 +328,19 @@ impl Roots {
             }
             if layer.single_mod() {
                 if dir == "mods"
-                    && layer.path.join(marker).is_file()
+                    && disk::is_file(&layer.path.join(marker))
                     && let Some(name) = layer.path.file_name().and_then(|name| name.to_str())
                 {
                     found.insert(mod_name(name), layer.path.clone());
                 }
                 continue;
             }
-            let Ok(entries) = fs::read_dir(layer.path.join(dir)) else {
+            let Ok(entries) = disk::list(&layer.path.join(dir)) else {
                 continue;
             };
-            for path in entries.flatten().map(|entry| entry.path()) {
+            for path in entries {
                 // A folder being created has no marker yet.
-                if !path.join(marker).is_file() {
+                if !disk::is_file(&path.join(marker)) {
                     continue;
                 }
                 if let Some(name) = path.file_name().and_then(|name| name.to_str())
@@ -350,13 +353,20 @@ impl Roots {
         for (name, entry) in &self.entries {
             let path = match dir {
                 "mods" => entry.path.clone(),
-                // A scratch window runs the folder's mod alone: never a
-                // provider it ships, which nothing reviewed.
-                "providers" if entry.namespace == crate::entries::SCRATCH => continue,
+                // A scratch or received window runs the folder's mod alone:
+                // never a provider it ships, which nothing reviewed.
+                "providers"
+                    if matches!(
+                        entry.namespace.as_str(),
+                        crate::entries::RECEIVED | crate::entries::SCRATCH
+                    ) =>
+                {
+                    continue;
+                },
                 "providers" => entry.provider_dir(),
                 _ => continue,
             };
-            if path.join(marker).is_file() {
+            if disk::is_file(&path.join(marker)) {
                 found.insert(name.clone(), path);
             }
         }
@@ -397,7 +407,7 @@ impl Roots {
     pub(crate) fn dirs(&self, dir: &str) -> Vec<PathBuf> {
         self.folder_layers(dir)
             .map(|layer| layer.join(dir))
-            .filter(|path| path.is_dir())
+            .filter(|path| disk::is_dir(path))
             .collect()
     }
 
@@ -455,11 +465,11 @@ fn files_in<'a>(
 ) -> BTreeMap<String, PathBuf> {
     let mut found = BTreeMap::new();
     for layer in layers {
-        let Ok(entries) = fs::read_dir(layer.join(dir)) else {
+        let Ok(entries) = disk::list(&layer.join(dir)) else {
             continue;
         };
-        for path in entries.flatten().map(|entry| entry.path()) {
-            if !path.is_file() || path.extension().is_none_or(|found| found != extension) {
+        for path in entries {
+            if !disk::is_file(&path) || path.extension().is_none_or(|found| found != extension) {
                 continue;
             }
             if let Some(name) = path.file_stem().and_then(|name| name.to_str()) {

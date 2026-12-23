@@ -217,12 +217,19 @@ impl Contents {
     /// Its mods named in `writers`, the mods built-in providers trust with
     /// privileged messages (acp's agent starts, git's commit and push, docs'
     /// saves, usage's Keychain and SSH): a package's mod of that name takes the place of
-    /// the user's, and with it that right.
+    /// the user's, and with it that right. So does a component, listed as
+    /// `components/<name>` (location's), and a mod whose name one like
+    /// `window-*` covers.
     pub(crate) fn writers<'a>(&'a self, writers: &'a [String]) -> impl Iterator<Item = &'a str> {
         self.mods
             .iter()
-            .filter(|name| writers.contains(name))
+            .filter(|name| writers.iter().any(|trusted| covers(trusted, name)))
             .map(String::as_str)
+            .chain(writers.iter().map(String::as_str).filter(|trusted| {
+                trusted
+                    .strip_prefix("components/")
+                    .is_some_and(|name| self.components.iter().any(|own| own == name))
+            }))
     }
 
     /// The providers that would run code with the user's access.
@@ -239,6 +246,26 @@ impl Contents {
                 )
             })
             .map(|(name, how)| (name.as_str(), how))
+    }
+
+    /// What needs a yes before it is installed, over every part, safe to
+    /// show: the providers that run code as the user, each with how, and
+    /// the mods and components named in `writers` that it replaces.
+    pub(super) fn privileged(&self, writers: &[String]) -> (Vec<String>, Vec<String>) {
+        let mut runs = Vec::new();
+        let mut replaces = Vec::new();
+        for (from, part) in self.parts() {
+            let name = |name: &str| match from {
+                Some(from) => format!("{} (in {})", printable(name), printable(from)),
+                None => printable(name),
+            };
+            runs.extend(
+                part.trusted()
+                    .map(|(provider, how)| format!("{}: {how}", name(provider))),
+            );
+            replaces.extend(part.writers(writers).map(name));
+        }
+        (runs, replaces)
     }
 
     /// This package, then each one it ships beside it, with the requirement
@@ -462,4 +489,16 @@ impl fmt::Display for Provider {
             Self::Broken(problem) => write!(f, "broken: {}", printable(problem)),
         }
     }
+}
+
+/// Whether `trusted` is `name`, or ends in a `*` that stands for the number
+/// `name` ends in.
+fn covers(trusted: &str, name: &str) -> bool {
+    trusted == name
+        || trusted
+            .strip_suffix('*')
+            .and_then(|start| name.strip_prefix(start))
+            .is_some_and(|number| {
+                !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+            })
 }

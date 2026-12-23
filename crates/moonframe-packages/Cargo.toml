@@ -21,8 +21,10 @@ updates = ["dep:sha2", "dep:ureq"]
 wasm = []
 
 [dependencies]
+base64.workspace              = true
 moonframe-core.workspace      = true
 moonframe-providers.workspace = true
+roxmltree.workspace           = true
 serde.workspace               = true
 serde_json.workspace          = true
 sha2                          = { optional = true, workspace = true }
