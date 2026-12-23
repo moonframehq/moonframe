@@ -310,7 +310,12 @@ fn a_review_queue_lists_what_was_asked_of_you_then_yours() {
 }
 
 fn file(ws: &mut Workspace, path: &str, text: &str) {
-    let answer = json!({ "reply": path, "action": "read", "ok": true, "path": path, "text": text });
+    file_of(ws, "/code/one", path, text);
+}
+
+/// The answer to a read asked for the project `root`.
+fn file_of(ws: &mut Workspace, root: &str, path: &str, text: &str) {
+    let answer = json!({ "reply": root, "action": "read", "ok": true, "path": path, "text": text });
     tell(ws, "provider:docs", "tasks", answer);
 }
 
@@ -410,6 +415,16 @@ fn tasks_reads_a_projects_commands_and_runs_only_those() {
         json!({ "available": true, "root": "/code/two" }),
     );
     assert!(words(&ws, "tasks").contains("No tasks"));
+    let asked = sent(&mut ws, "docs");
+    assert!(!asked.is_empty());
+    for msg in asked {
+        assert_eq!(msg.get("root"), Some(&"/code/two".into()), "{msg:?}");
+    }
+    // An answer still on its way from the first is not the second's.
+    file(&mut ws, "justfile", JUSTFILE);
+    assert!(words(&ws, "tasks").contains("No tasks"));
+    file_of(&mut ws, "/code/two", "justfile", "deploy:\n");
+    assert!(words(&ws, "tasks").contains("deploy"));
 }
 
 #[test]

@@ -69,12 +69,26 @@ fn a_failed_read_keeps_the_forecast_before_it() {
     place["days"] = days;
     let mut weather = Weather {
         places: vec![place],
+        asked: BTreeMap::from([(2267057, 1)]),
         ..Weather::default()
     };
-    weather.answered(&json!({ "tag": "place:2267057", "error": "timed out" }));
+    weather.answered(&json!({ "tag": "place:2267057:1", "error": "timed out" }));
     let shown = &weather.published()["places"][0];
     assert_eq!(shown["error"], "Open-Meteo could not be reached.");
     assert_eq!(shown["days"][0]["high"], 17.2);
+}
+
+#[test]
+fn an_answer_to_an_earlier_refresh_is_dropped() {
+    let mut weather = Weather {
+        places: places(&found()),
+        asked: BTreeMap::from([(2267057, 2)]),
+        ..Weather::default()
+    };
+    weather.answered(&json!({ "tag": "place:2267057:1", "error": "timed out" }));
+    assert!(weather.published()["places"][0].get("error").is_none());
+    weather.answered(&json!({ "tag": "place:2267057:2", "error": "timed out" }));
+    assert!(weather.published()["places"][0]["error"].is_string());
 }
 
 #[test]

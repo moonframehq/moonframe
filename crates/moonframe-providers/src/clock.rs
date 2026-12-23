@@ -19,12 +19,14 @@
 //! slept, and `{ clock = "<id>", stopped = true, left }` for a stop, `left`
 //! then to the second. A refused message is answered `{ clock, error }`.
 //!
-//! One thread sleeps until the next of these, at most a minute, as a
-//! sleeping machine's own clock stands still: nothing else runs.
+//! One thread sleeps until the next of these. While a timer runs it sleeps a
+//! minute at most, as its sleep stands still while the machine's does; with
+//! none it sleeps until midnight, which the system's alarm tells ([`alarm`]).
 
 use {
     crate::{Handle, Native, from_json, native::Origin, to_json},
-    chrono::{Local, NaiveDate},
+    alarm::Alarm,
+    chrono::{DateTime, Local, NaiveDate, NaiveTime, TimeDelta, TimeZone},
     moonframe_core::Data,
     serde_json::{Value, json},
     std::{
@@ -33,13 +35,16 @@ use {
     },
 };
 
-/// Timers at once, over every mod.
-const MAX_TIMERS: usize = 64;
+mod alarm;
+
+/// Timers a mod runs at once, over its instances and windows. There is no
+/// limit over all mods, which one of them could use up for the others.
+const MAX_TIMERS: usize = 16;
 /// The longest name of a timer.
 const MAX_ID: usize = 64;
 /// The longest timer, a week.
 const MAX_SECONDS: f64 = 7.0 * 24.0 * 3600.0;
-/// The longest sleep: a machine that slept is noticed within it.
+/// The longest sleep with a timer: a machine that slept is noticed within it.
 const LONGEST: f64 = 60.0;
 /// Late by less than this is on time.
 const LATE: f64 = 5.0;
@@ -63,6 +68,8 @@ struct Shared {
 #[derive(Default)]
 struct State {
     timers: Vec<Timer>,
+    /// The alarm rang, or a message came, since the thread last looked.
+    changed: bool,
     closed: bool,
 }
 
@@ -86,6 +93,14 @@ impl Timer {
 impl Shared {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Has the thread look at the time; whether there still is one.
+    fn ring(&self) -> bool {
+        let mut state = self.lock();
+        state.changed = true;
+        self.changed.notify_all();
+        !state.closed
     }
 }
 
@@ -123,6 +138,7 @@ impl Native for Clock {
         } else {
             None
         };
+        state.changed = true;
         drop(state);
         self.shared.changed.notify_all();
         if let Some(answer) = answer {
@@ -157,8 +173,12 @@ fn start(
         return refused("a timer lasts a week at most");
     }
     timers.retain(|timer| !timer.is(origin, owner, id));
-    if timers.len() >= MAX_TIMERS {
-        return refused("too many timers run");
+    let running = timers
+        .iter()
+        .filter(|timer| module(&timer.owner) == module(owner))
+        .count();
+    if running >= MAX_TIMERS {
+        return refused("this mod runs too many timers");
     }
     timers.push(Timer {
         origin,
@@ -168,6 +188,12 @@ fn start(
         told: None,
     });
     None
+}
+
+/// The mod an instance is of: `focus` for `focus#tea` and for
+/// `focus/dial#tea`, a component it draws.
+fn module(owner: &str) -> &str {
+    owner.split(['#', '/']).next().unwrap_or(owner)
 }
 
 /// Stops a timer; says how long it had left.
@@ -190,8 +216,8 @@ fn shown(left: f64) -> f64 {
 }
 
 /// What the timers have to say at `now`, the ones that ended dropped, and
-/// the seconds until one has more to say.
-fn due(timers: &mut Vec<Timer>, now: f64) -> (Vec<(Origin, String, Value)>, f64) {
+/// the seconds until one has more to say: none when none runs.
+fn due(timers: &mut Vec<Timer>, now: f64) -> (Vec<(Origin, String, Value)>, Option<f64>) {
     let mut news = Vec::new();
     let mut next = LONGEST;
     timers.retain_mut(|timer| {
@@ -218,16 +244,17 @@ fn due(timers: &mut Vec<Timer>, now: f64) -> (Vec<(Origin, String, Value)>, f64)
         next = next.min(left - (shown - step));
         true
     });
-    (news, next)
+    (news, (!timers.is_empty()).then_some(next))
 }
 
-fn run(shared: &Shared, host: &Handle) {
-    let mut published = None;
+fn run(shared: &Arc<Shared>, host: &Handle) {
+    let (mut published, mut alarm) = (None, Alarm::default());
     loop {
         let mut state = shared.lock();
         if state.closed {
             return;
         }
+        state.changed = false;
         let (news, next) = due(&mut state.timers, now());
         drop(state);
         for (origin, owner, value) in news {
@@ -239,11 +266,14 @@ fn run(shared: &Shared, host: &Handle) {
             host.publish_json(&date(today));
             published = Some(today);
         }
+        let (midnight, now) = (midnight(&local), now());
+        let longest = alarm.set(shared, midnight, now);
+        #[allow(clippy::cast_precision_loss)]
+        let left = midnight as f64 - now;
         // Never a busy loop: a timer's next moment may be a rounding away.
-        let wait = next.min(until_midnight(local.time())).max(0.01);
+        let wait = next.unwrap_or(longest).min(left).max(0.01);
         let state = shared.lock();
-        // A message since the lock was let go has a timer not told yet.
-        if state.closed || state.timers.iter().any(|timer| timer.told.is_none()) {
+        if state.closed || state.changed {
             continue;
         }
         drop(
@@ -259,9 +289,20 @@ fn date(today: NaiveDate) -> Value {
     json!({ "today": today.format("%Y-%m-%d").to_string(), "day": day })
 }
 
-fn until_midnight(time: chrono::NaiveTime) -> f64 {
-    let gone = time.signed_duration_since(chrono::NaiveTime::MIN);
-    24.0 * 3600.0 - gone.as_seconds_f64()
+/// When the day after `now`'s starts, in unix seconds. Where the clocks go
+/// forward at midnight itself, it starts later.
+fn midnight<Z: TimeZone>(now: &DateTime<Z>) -> i64 {
+    let zone = now.timezone();
+    now.date_naive()
+        .succ_opt()
+        .map(|day| day.and_time(NaiveTime::MIN))
+        .and_then(|start| {
+            (0..4).find_map(|half| {
+                let start = start + TimeDelta::minutes(30 * half);
+                zone.from_local_datetime(&start).earliest()
+            })
+        })
+        .map_or_else(|| now.timestamp() + 3600, |start| start.timestamp())
 }
 
 fn now() -> f64 {

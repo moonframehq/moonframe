@@ -3,11 +3,12 @@
 //! hears.
 //!
 //! Requests are `send`s, so a slow answer holds nothing up: each comes back
-//! to `receive` with its tag, `search:<n>` or `place:<id>`. The places are
+//! to `receive` with its tag, `search:<n>` or `place:<id>:<n>`. The places are
 //! kept in `storage` with their last forecast, shown until the next.
 use {
     moonframe_provider::{Provider, host_call},
     serde_json::{Value, json},
+    std::collections::BTreeMap,
 };
 
 /// Places at once: one request each, and the host takes eight.
@@ -24,6 +25,10 @@ pub struct Weather {
     /// Counts searches: an answer to an earlier one is dropped.
     search: u64,
     searching: bool,
+    /// Counts forecasts asked for, and the last one of each place: an answer
+    /// to an earlier one is dropped.
+    asks: u64,
+    asked: BTreeMap<u64, u64>,
     error: Option<String>,
 }
 
@@ -50,6 +55,7 @@ impl Provider for Weather {
             self.add(id);
         } else if let Some(id) = message["remove"].as_u64() {
             self.places.retain(|place| place["id"] != id);
+            self.asked.remove(&id);
             self.keep();
         } else if message["refresh"] == true {
             self.refresh();
@@ -114,13 +120,26 @@ impl Weather {
         }
         self.places.push(place);
         self.keep();
-        if let Some(place) = self.places.last_mut() {
-            ask(place);
-        }
+        self.ask(self.places.len() - 1);
     }
 
     fn refresh(&mut self) {
-        self.places.iter_mut().for_each(ask);
+        (0..self.places.len()).for_each(|index| self.ask(index));
+    }
+
+    /// Asks for a place's forecast. Its answer comes to `receive`.
+    fn ask(&mut self, index: usize) {
+        let place = &mut self.places[index];
+        let (Some(id), Some(url)) = (place["id"].as_u64(), forecast_url(place)) else {
+            return;
+        };
+        self.asks += 1;
+        match send(&url, &format!("place:{id}:{}", self.asks)) {
+            Ok(()) => {
+                self.asked.insert(id, self.asks);
+            },
+            Err(error) => place["error"] = json!(error),
+        }
     }
 
     fn answered(&mut self, answer: &Value) {
@@ -135,10 +154,14 @@ impl Weather {
                 Ok(body) => self.found = Some(places(&body)),
                 Err(error) => self.error = Some(error),
             }
-        } else if let Some(id) = tag
+        } else if let Some((id, ask)) = tag
             .strip_prefix("place:")
-            .and_then(|id| id.parse::<u64>().ok())
+            .and_then(|tag| tag.split_once(':'))
+            .and_then(|(id, ask)| Some((id.parse::<u64>().ok()?, ask.parse::<u64>().ok()?)))
         {
+            if self.asked.get(&id) != Some(&ask) {
+                return;
+            }
             let place = self.places.iter_mut().find(|place| place["id"] == id);
             let Some(place) = place else {
                 return;
@@ -167,19 +190,13 @@ impl Weather {
     }
 }
 
-/// Asks for a place's forecast. Its answer comes to `receive`.
-fn ask(place: &mut Value) {
-    let (Some(lat), Some(lon)) = (place["lat"].as_f64(), place["lon"].as_f64()) else {
-        return;
-    };
-    let url = format!(
+fn forecast_url(place: &Value) -> Option<String> {
+    let (lat, lon) = (place["lat"].as_f64()?, place["lon"].as_f64()?);
+    Some(format!(
         "https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&timezone=auto\
          &forecast_days=7&current=temperature_2m,weather_code,is_day\
          &daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"
-    );
-    if let Err(error) = send(&url, &format!("place:{}", place["id"])) {
-        place["error"] = json!(error);
-    }
+    ))
 }
 
 fn send(url: &str, tag: &str) -> Result<(), String> {

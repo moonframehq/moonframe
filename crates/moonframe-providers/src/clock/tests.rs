@@ -30,7 +30,7 @@ fn a_timer_speaks_each_minute_then_each_second() {
     while !timers.is_empty() {
         let (news, next) = due(&mut timers, at);
         left.extend(said(news).iter().filter_map(|value| value["left"].as_f64()));
-        at += next.max(0.01);
+        at += next.unwrap_or(0.0).max(0.01);
     }
     assert_eq!(left[..4], [180.0, 120.0, 60.0, 59.0]);
     assert_eq!(left.last(), Some(&1.0));
@@ -84,6 +84,26 @@ fn a_bad_start_is_refused() {
 }
 
 #[test]
+fn a_mod_cannot_use_up_the_timers_of_others() {
+    let mut timers = Vec::new();
+    let mut ask = |owner: &str, id: &str| {
+        let message = json!({ "start": id, "seconds": 60 });
+        start(&mut timers, origin(), owner, &json!(id), &message, NOW)
+    };
+    // Its instances and their components count as the mod.
+    for index in 0..MAX_TIMERS {
+        let owner = ["greedy", "greedy#a", "greedy/dial#b"][index % 3];
+        assert_eq!(ask(owner, &format!("t{index}")), None);
+    }
+    assert!(ask("greedy", "more").unwrap()["error"].is_string());
+    assert!(ask("greedy#c", "more").unwrap()["error"].is_string());
+    // One it runs already can start over, and others still start theirs.
+    assert_eq!(ask("greedy", "t0"), None);
+    assert_eq!(ask("focus", "work"), None);
+    assert_eq!(ask("acme:greedy", "work"), None);
+}
+
+#[test]
 fn the_date_counts_days_from_1970() {
     let day = |y, m, d| date(NaiveDate::from_ymd_opt(y, m, d).unwrap());
     assert_eq!(day(1970, 1, 2), json!({ "today": "1970-01-02", "day": 1 }));
@@ -91,6 +111,38 @@ fn the_date_counts_days_from_1970() {
         day(2026, 12, 24),
         json!({ "today": "2026-12-24", "day": 20811 })
     );
+}
+
+#[test]
+fn it_sleeps_to_midnight_with_no_timer() {
+    assert_eq!(due(&mut Vec::new(), NOW).1, None);
+    let zone = chrono::FixedOffset::east_opt(2 * 3600).unwrap();
+    let evening = zone.with_ymd_and_hms(2026, 12, 23, 22, 30, 0).unwrap();
+    assert_eq!(midnight(&evening) - evening.timestamp(), 90 * 60);
+    let start = zone.with_ymd_and_hms(2026, 12, 23, 0, 0, 0).unwrap();
+    assert_eq!(midnight(&start) - start.timestamp(), 24 * 3600);
+}
+
+#[test]
+fn the_alarm_rings_at_its_time() {
+    let shared = Arc::new(Shared::default());
+    let mut alarm = Alarm::default();
+    #[allow(clippy::cast_possible_truncation)]
+    let at = now() as i64 + 2;
+    let longest = alarm.set(&shared, at, now());
+    if longest.is_finite() {
+        return; // No alarm on this system: it looks each hour.
+    }
+    let (state, waited) = shared
+        .changed
+        .wait_timeout_while(shared.lock(), Duration::from_secs(20), |state| {
+            !state.changed
+        })
+        .unwrap();
+    assert!(!waited.timed_out() && state.changed, "it never rang");
+    #[allow(clippy::cast_precision_loss)]
+    let early = at as f64 - now();
+    assert!(early < 0.1, "{early} s early");
 }
 
 #[test]

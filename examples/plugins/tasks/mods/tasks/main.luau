@@ -171,13 +171,14 @@ local function command(state: State, kind: string, name: string): string
 	return if kind == "package" then `{runs} run {name}` else `{runs} {name}`
 end
 
--- Asks for each file, or only those of `one` kind.
-local function ask(one: string?): { Send }
+-- Asks for each file of the project, or only those of `one` kind. Without
+-- `root`, `docs` would read a file it read before in the project before.
+local function ask(root: string, one: string?): { Send }
 	local out: { Send } = {}
 	for _, kind in KINDS do
 		if one == nil or one == kind.id then
 			for _, path in kind.files do
-				table.insert(out, { to = "provider:docs", msg = { read = path, id = `{kind.id}:{path}` } })
+				table.insert(out, { to = "provider:docs", msg = { read = path, root = root, id = root } })
 			end
 		end
 	end
@@ -288,15 +289,19 @@ return mod<<State>> {
 			state.paths = {}
 			state.open = nil
 			state.error = nil
-			return state, if root then ask() else {}
+			return state, if root then ask(root) else {}
 		elseif msg.changed then
 			local kind = kind_of(msg.changed)
-			if kind and state.paths[kind.id] == msg.changed then
+			if state.root and kind and state.paths[kind.id] == msg.changed then
 				state.tasks[kind.id] = nil
 				state.paths[kind.id] = nil
-				return state, ask(kind.id)
+				return state, ask(state.root, kind.id)
 			end
 		elseif msg.action == "read" then
+			-- Asked for the project before this one.
+			if msg.reply ~= state.root then
+				return
+			end
 			local kind = kind_of(msg.path or "")
 			if not (kind and msg.ok and type(msg.text) == "string") then
 				return

@@ -59,6 +59,8 @@ no permission for it:
   `{ stop = "tea" }` stops it.
 - Timers end with the app. Keep `ends` and send `{ start = "tea", ends = ends }`
   from `init`: it goes on, or is done at once with `late`, the seconds since.
+- A mod runs 16 timers at once, each a week at most. One more is answered
+  `{ clock = "tea", error }`.
 
 `app.clock` is nil in Moonframe 1.11.0 and older.
 [Focus Timer](../examples/plugins/focus-timer) and

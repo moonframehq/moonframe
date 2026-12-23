@@ -144,7 +144,13 @@ fn response(mut answer: Value) -> Result<Value, Failure> {
         }) {
             return Err(Failure::RateLimited);
         }
-        if let Some(error) = errors.first() {
+        // A team asked to review may be hidden from the token: that reviewer
+        // is null, and the rest of the answer stands.
+        let hidden = |error: &&Value| {
+            let path = error["path"].as_array();
+            path.is_some_and(|path| path.iter().any(|step| step == "reviewRequests"))
+        };
+        if let Some(error) = errors.iter().find(|error| !hidden(error)) {
             return Err(Failure::Status(200, http::message(error)));
         }
     }
