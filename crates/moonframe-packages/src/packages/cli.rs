@@ -34,7 +34,8 @@ NAME is a package's id, as `list` shows it, or its last part.
 
 Options:
   --yes                   install providers, and allow the capabilities
-                          they list, without asking
+                          they list and the permissions the package
+                          declares, without asking
 
 Packages are cloned into packages/ in the user's folder and listed in its
 packages.toml. Each is laid between the built-in app and the user's own
@@ -44,7 +45,9 @@ mods/, providers/, components/, style.luau. Packages ship source only,
 never provider.wasm or other binaries, so all they run can be reviewed
 first: a wasm provider ships its crate, which the app builds. Each
 capability a wasm provider lists (http, moonframe.view, ...) is asked about
-once, and the answers kept in capabilities.toml, where false turns one off.
+once, and so is each permission the package declares in its moonframe.toml
+(chats.read, chats.suggest); the answers are kept in capabilities.toml, where
+false turns one off.
 The window picks up every change as it happens.
 
 To publish a package, push its repository anywhere git can clone from and
@@ -200,8 +203,8 @@ pub fn update(user: &Path, name: Option<&str>, approve: super::Approve) -> Resul
 /// Keychain, SSH); other mods,
 /// components, and styles are Luau the app runs sandboxed. An app's
 /// approval covers the packages it ships beside it, which its updates
-/// change with it. Then asks which capabilities its wasm providers may use
-/// (`http`, ...), keeping the answers in `user`, the folder it goes in.
+/// change with it. Then asks which permissions it gets (`chats.read`, ...)
+/// and which capabilities its wasm providers may use (`http`, ...), keeping the answers in `user`, the folder it goes in.
 pub fn approve(
     contents: &Contents,
     writers: &[String],

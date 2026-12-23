@@ -62,11 +62,12 @@
 //! - Anything else looks for agents again and publishes.
 //!
 //! `app.chat` is `{ available, reason?, warning?, program, agents, default,
-//! cwd, chats, controls }`, where `controls[agent]` is `{ name, mode?, model?,
-//! effort?, settings }`, the pickers of a chat not started yet, in the shape
-//! of a chat's `view` (none before the agent first ran); a chat is `{ id, owner, agent, cwd, created, status,
-//! error?, session?, favorite, view? }` with `status` `"starting" "live"
-//! "reconnecting" "ended" "failed"` and `view` what a view draws (see
+//! cwd, chats, controls, list_only? }`, where `controls[agent]` is `{ name,
+//! mode?, model?, effort?, settings }`, the pickers of a chat not started yet, in the shape
+//! of a chat's `view` (none before the agent first ran); a chat is `{ id,
+//! owner, agent, cwd, created, status, error?, session?, favorite, waiting,
+//! view? }`, with `status` `"starting" "live" "reconnecting" "ended"
+//! "failed"`, `waiting` while its agent asks something, and `view` what a view draws (see
 //! moonframe-chat-view's `ChatView`): whole for the chats shown, its last
 //! rows for the others. With `[settings] raw = true` a chat also carries
 //! herdr's own `transcript` (see `project`). `default` is the agent a new
@@ -75,6 +76,12 @@
 //! chats are remembered (24, at most 200) before the oldest ended ones go.
 //! When all of them are more than one publish holds, those not shown
 //! last share less, the oldest first: a `view` without `rows`, at worst none.
+//!
+//! That is what the app's own mods get. The app gives a mod of an installed
+//! package the list of chats alone, unless the user allowed it to read them,
+//! and so it does those `[settings] list_only` names, a name ending in `*`
+//! standing for all that start so (moonframe-core's `chats`): no row, question
+//! or queued prompt, and `list_only = true`.
 //!
 //! A starter can read a page of its own chat’s tool result with
 //! `{ tool_output = output_key, chat, page = 0 }`. The reply carries
@@ -329,6 +336,9 @@ pub struct Chats {
     isolated: bool,
     /// Share herdr's own transcript beside the view.
     raw: bool,
+    /// Mods that get only the list of chats (`list_only`): the app keeps the
+    /// rest from them.
+    list_only: Vec<Value>,
     /// Chats start asking when no mode was picked (`asks`).
     asks: bool,
     /// A chat that ended while the app was closed resumes as it shows.
@@ -349,6 +359,9 @@ impl Native for Chats {
         let settings = to_json(host.settings());
         self.starters = Mods::from_settings(host.settings(), "starters");
         self.keep = keep::from_settings(&settings);
+        self.list_only = (settings.get("list_only").and_then(Value::as_array))
+            .cloned()
+            .unwrap_or_default();
         let home = std::env::var_os("HOME").map(PathBuf::from);
         self.path = if self.isolated {
             OsString::new()
@@ -847,6 +860,9 @@ impl Chats {
             "chats": [],
             "auto": auto::shared(&state),
         });
+        if !self.list_only.is_empty() {
+            published["list_only"] = json!(self.list_only);
+        }
         if self.program.is_none() {
             published["reason"] = json!(
                 "sheprd-acp was not found: install Sheprd, or set `program` in \

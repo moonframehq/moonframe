@@ -38,6 +38,28 @@ pub struct Roots {
 struct Layer {
     path: PathBuf,
     role: Role,
+    /// What the user allows a package they installed; none for a layer of
+    /// the app's own, such as a package it requires.
+    plugin: Option<Grants>,
+}
+
+/// What an installed package may do beyond drawing, by its mods and the
+/// components they draw. Nothing, unless the user said so.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Grants {
+    /// Reads the conversations in `app.chat`, not only the list of chats.
+    pub read_chats: bool,
+    /// Puts text in the message box, with `app:suggest`.
+    pub suggest: bool,
+}
+
+/// The installed package a module came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Plugin<'a> {
+    pub(crate) folder: &'a Path,
+    /// Its folder's name, as the Plugins window shows it.
+    pub(crate) name: &'a str,
+    pub(crate) grants: Grants,
 }
 
 /// What a layer may bring.
@@ -70,6 +92,7 @@ impl Layer {
     fn new(path: PathBuf, role: Role) -> Self {
         Self {
             path: std::path::absolute(&path).unwrap_or(path),
+            plugin: (role == Role::Package).then(Grants::default),
             role,
         }
     }
@@ -124,6 +147,11 @@ impl Roots {
                     .map(|path| Layer::new(path, Role::Package)),
             )
             .chain([Layer::new(app.path, Role::App)])
+            // All of it was sealed in with the app.
+            .map(|layer| Layer {
+                plugin: None,
+                ..layer
+            })
             .collect();
         Self::from_layers(layers)
     }
@@ -212,6 +240,30 @@ impl Roots {
         Self::from_layers(layers)
     }
 
+    /// These roots with what the user allows the package laid from `folder`;
+    /// one never named here may do nothing that is asked about.
+    #[must_use]
+    pub fn granting(self, folder: &Path, grants: Grants) -> Self {
+        self.with_plugin(folder, Some(grants))
+    }
+
+    /// These roots with the package laid from `folder` as a part of the app:
+    /// one it requires, or ships.
+    #[must_use]
+    pub fn trusting(self, folder: &Path) -> Self {
+        self.with_plugin(folder, None)
+    }
+
+    fn with_plugin(mut self, folder: &Path, plugin: Option<Grants>) -> Self {
+        let folder = std::path::absolute(folder).unwrap_or_else(|_| folder.to_owned());
+        for layer in &mut self.layers {
+            if layer.role == Role::Package && layer.path == folder {
+                layer.plugin = plugin;
+            }
+        }
+        self
+    }
+
     /// These roots with `top` laid over every layer as an app folder: its
     /// mods, components and providers replace theirs by name, its
     /// `main.luau` replaces the shell and its `style.luau` merges over
@@ -249,11 +301,44 @@ impl Roots {
     /// deepest layer holding it decides, so a package installed inside the
     /// user's folder (`packages/<name>`) is still a package.
     pub fn in_app_layer(&self, source: &Path) -> bool {
+        self.layer_of(source)
+            .is_some_and(|layer| matches!(layer.role, Role::App | Role::Toolbox(_)))
+    }
+
+    /// The deepest layer holding `source`.
+    fn layer_of(&self, source: &Path) -> Option<&Layer> {
         self.layers
             .iter()
             .filter(|layer| source.starts_with(&layer.path))
             .max_by_key(|layer| layer.path.components().count())
-            .is_some_and(|layer| matches!(layer.role, Role::App | Role::Toolbox(_)))
+    }
+
+    /// Whether what is at `source` may read the conversations in
+    /// `app.chat`: the app's own may, a package only as the user allows,
+    /// and what no layer holds (a folder a host or a scratch window added)
+    /// never.
+    pub(crate) fn reads_chats(&self, source: &Path) -> bool {
+        self.layer_of(source)
+            .is_some_and(|layer| layer.plugin.is_none_or(|grants| grants.read_chats))
+    }
+
+    /// The installed package `source` is in, if it is in one.
+    pub(crate) fn plugin(&self, source: &Path) -> Option<Plugin<'_>> {
+        let layer = self.layer_of(source)?;
+        Some(Plugin {
+            folder: &layer.path,
+            name: layer.path.file_name()?.to_str()?,
+            grants: layer.plugin?,
+        })
+    }
+
+    /// Whether the app has the `chat` provider: then packages may do with
+    /// chats only what the user allows.
+    pub(crate) fn has_chats(&self) -> bool {
+        self.layers
+            .iter()
+            .filter(|layer| layer.plugin.is_none() && layer.brings("providers"))
+            .any(|layer| disk::is_file(&layer.path.join("providers/chat/provider.toml")))
     }
 
     /// Every folder, lowest first.
@@ -388,8 +473,21 @@ impl Roots {
 
     /// Each file `dir/<name>.<extension>`, by name; a higher layer's file
     /// replaces a lower one's.
+    ///
+    /// Except an installed package's component in an app with chats: it adds
+    /// only names nothing below has. One that took the place of, say,
+    /// `agent-chat` would run as a part of the app's shell, which reads the
+    /// chats, sends to them and answers what their agents ask.
     pub fn entries(&self, dir: &str, extension: &str) -> BTreeMap<String, PathBuf> {
-        files_in(self.folder_layers(dir), dir, extension)
+        let adds_only = dir.split('/').next() == Some("components")
+            && self.layers.iter().any(|layer| layer.plugin.is_some())
+            && self.has_chats();
+        let layers = self
+            .layers
+            .iter()
+            .filter(|layer| !layer.single_mod() && layer.brings(dir))
+            .map(|layer| (layer.path.as_path(), !adds_only || layer.plugin.is_none()));
+        files_in(layers, dir, extension)
     }
 
     /// The same, in single-mod packages too: what such a package ships
@@ -399,7 +497,7 @@ impl Roots {
             .layers
             .iter()
             .filter(move |layer| layer.brings(dir))
-            .map(|layer| layer.path.as_path());
+            .map(|layer| (layer.path.as_path(), true));
         files_in(layers, dir, extension)
     }
 
@@ -457,14 +555,15 @@ impl fmt::Display for Roots {
 }
 
 /// Each file `dir/<name>.<extension>` in `layers`, lowest first, by name: a
-/// higher layer's replaces a lower one's.
+/// higher layer's replaces a lower one's, unless the layer comes with false:
+/// it adds only names not found yet.
 fn files_in<'a>(
-    layers: impl Iterator<Item = &'a Path>,
+    layers: impl Iterator<Item = (&'a Path, bool)>,
     dir: &str,
     extension: &str,
 ) -> BTreeMap<String, PathBuf> {
     let mut found = BTreeMap::new();
-    for layer in layers {
+    for (layer, replaces) in layers {
         let Ok(entries) = disk::list(&layer.join(dir)) else {
             continue;
         };
@@ -472,9 +571,17 @@ fn files_in<'a>(
             if !disk::is_file(&path) || path.extension().is_none_or(|found| found != extension) {
                 continue;
             }
-            if let Some(name) = path.file_stem().and_then(|name| name.to_str()) {
-                found.insert(name.to_owned(), path.clone());
+            let Some(name) = path.file_stem().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            if !replaces && found.contains_key(name) {
+                tracing::warn!(
+                    "{} is left out: the app has one of that name",
+                    path.display()
+                );
+                continue;
             }
+            found.insert(name.to_owned(), path.clone());
         }
     }
     found

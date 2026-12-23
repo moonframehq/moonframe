@@ -3,6 +3,7 @@
 use {
     crate::app::*,
     moonframe_core::{PreparedCatalogue, PreparedShell, ShellLoader, ShellReload},
+    moonframe_providers::CAPABILITIES_FILE,
     std::sync::Mutex,
 };
 
@@ -273,7 +274,11 @@ fn watch(
         .collect();
     let resolved = |folder: &Path| folder.canonicalize().unwrap_or_else(|_| folder.to_owned());
     let own = folders.own().map(|own| resolved(&own));
-    let list = own.as_ref().map(|own| own.join(packages::FILE));
+    // Which packages there are, and what the user allowed each.
+    let lists: Vec<PathBuf> = own
+        .iter()
+        .flat_map(|own| [packages::FILE, CAPABILITIES_FILE].map(|file| own.join(file)))
+        .collect();
     let others = folders
         .user
         .as_deref()
@@ -315,7 +320,12 @@ fn watch(
             if path.components().any(|part| part.as_os_str() == ".git") {
                 continue;
             }
-            if list.as_deref() == Some(path.as_path()) {
+            // A package's manifest says what it asks for.
+            if lists.contains(path)
+                || path
+                    .file_name()
+                    .is_some_and(|name| name == packages::MANIFEST)
+            {
                 found.packages = true;
             } else if providers
                 .iter()

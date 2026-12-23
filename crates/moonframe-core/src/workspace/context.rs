@@ -52,7 +52,7 @@ impl Workspace {
                                     .get_or_insert_with(|| self.app())
                                     .get(key)
                                     .map(|value| (**value).clone()),
-                                _ => self.host.get(key).map(|value| (**value).clone()),
+                                _ => self.host_seen_by(name, key),
                             };
                             (key.clone(), value.unwrap_or_default())
                         })

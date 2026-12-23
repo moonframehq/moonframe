@@ -11,7 +11,7 @@ use {
 };
 
 /// Tests that change packages take turns: a second change is refused.
-fn turn() -> MutexGuard<'static, ()> {
+pub(in crate::packages) fn turn() -> MutexGuard<'static, ()> {
     static TURN: Mutex<()> = Mutex::new(());
     TURN.lock().unwrap_or_else(PoisonError::into_inner)
 }

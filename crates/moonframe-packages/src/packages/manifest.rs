@@ -1,5 +1,5 @@
-//! An app package's `moonframe.toml`: its `[app]`, and what each field may
-//! hold.
+//! A package's `moonframe.toml`: an app's `[app]`, and what each field may
+//! hold, or a plugin's `[plugin]`.
 
 use {
     super::{MANIFEST, printable},
@@ -11,13 +11,58 @@ use {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ManifestFile {
-    app: App,
+    #[serde(default)]
+    app: Option<App>,
+    #[serde(default)]
+    plugin: Option<Plugin>,
     /// Build-time dependency hints, interpreted by scripts/bundle_sealed.py.
     #[serde(default, rename = "bundle")]
     _bundle: Option<toml::Table>,
     /// That Moonframe's releases ship it, read by scripts/release/apps.py.
     #[serde(default)]
     release: Option<toml::Table>,
+}
+
+/// The `[plugin]` of a package that is no app.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Plugin {
+    /// What it asks to do with the app's chats (see [`super::permissions`]).
+    #[serde(default)]
+    permissions: Vec<String>,
+}
+
+impl ManifestFile {
+    /// The one in `folder`, if there is one: an app's or a plugin's.
+    fn read(folder: &Path) -> Result<Option<Self>, String> {
+        let path = folder.join(MANIFEST);
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(format!("cannot read {}: {error}", path.display())),
+        };
+        let file = toml::from_str::<Self>(&text)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        match (&file.app, &file.plugin) {
+            (Some(_), Some(_)) => Err(format!(
+                "{}: a package is an [app] or a [plugin], not both",
+                path.display()
+            )),
+            (None, None) => Err(format!(
+                "{}: missing [app], or a plugin's [plugin]",
+                path.display()
+            )),
+            _ => Ok(Some(file)),
+        }
+    }
+}
+
+/// The permissions the plugin in `folder` names, as written.
+pub(super) fn permissions(folder: &Path) -> Result<Vec<String>, String> {
+    Ok(ManifestFile::read(folder)?
+        .and_then(|file| file.plugin)
+        .unwrap_or_default()
+        .permissions)
 }
 
 /// An app package's `[app]`.
@@ -63,14 +108,12 @@ impl App {
     /// The `[app]` of the package in `folder`, if it is an app.
     pub fn read(folder: &Path) -> Result<Option<Self>, String> {
         let path = folder.join(MANIFEST);
-        let text = match fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(format!("cannot read {}: {error}", path.display())),
+        let Some(file) = ManifestFile::read(folder)? else {
+            return Ok(None);
         };
-        let file = toml::from_str::<ManifestFile>(&text)
-            .map_err(|error| format!("{}: {error}", path.display()))?;
-        let mut app = file.app;
+        let Some(mut app) = file.app else {
+            return Ok(None);
+        };
         app.shipped = file.release.is_some();
         if !valid_name(&app.name) {
             return Err(format!(

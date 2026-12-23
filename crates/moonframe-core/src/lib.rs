@@ -27,6 +27,7 @@
 mod tokens;
 
 // keep-sorted start
+mod chats;
 mod component;
 mod data;
 mod diagnostic;
@@ -80,13 +81,13 @@ pub use {
         Captured, CornerAt, CornerRequest, DesktopCommand, DesktopComponent, DesktopComponentSize,
         DesktopRequest, DesktopScope, DesktopStateSchema, Devtools, DevtoolsPlace, Dock, Edit,
         EditChange, FrontApp, FrontSelection, Guard, Hotkey, ICON_TYPES, MAX_DROPPED,
-        MAX_SELECTION, MAX_SOURCE, MAX_ZOOM, MIN_ZOOM, Notification, NowPlaying, Paper, Pdf,
-        PdfSource, Pick, PickBlock, PickKind, PickedBlock, PrivacyPane, PrivacyRequest, Request,
-        Room, SOUND_TYPES, ScratchWindow, Selected, SelectionRequest, Share, Sound, Splice,
-        StatusEntry, StatusIcon, StatusItem, StatusLook, TextOf, TextRequest, TryVariant,
-        WindowRequest, public_address,
+        MAX_SELECTION, MAX_SOURCE, MAX_SUGGESTED, MAX_SUGGESTED_LINES, MAX_ZOOM, MIN_ZOOM,
+        Notification, NowPlaying, Paper, Pdf, PdfSource, Pick, PickBlock, PickKind, PickedBlock,
+        PrivacyPane, PrivacyRequest, Request, Room, SOUND_TYPES, ScratchWindow, Selected,
+        SelectionRequest, Share, Sound, Splice, StatusEntry, StatusIcon, StatusItem, StatusLook,
+        Suggestion, TextOf, TextRequest, TryVariant, WindowRequest, public_address,
     },
-    roots::{AppLayer, Roots, mod_name},
+    roots::{AppLayer, Grants, Roots, mod_name},
     schema::{
         ElementSchema, KeySchema, KeyType, SCHEMA_VERSION, Schema, StyleSchema, TokenSet, schema,
     },

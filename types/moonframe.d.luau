@@ -4797,6 +4797,17 @@ export type TextMsg = {
 	reply: Data,
 }
 
+-- What `{ to = "app:suggest", msg = ... }` puts in the box of the chat the
+-- user is in, for them to send: `text`, up to 500 characters on 8 lines. Only
+-- a mod of an installed package the user gave `chats.suggest` may (its
+-- moonframe.toml asks for it); the app's shell hears `{ text, by }` on
+-- `app/suggested`, `by` being the package's name. `reply` comes back with
+-- `ok`, and `error` when it was refused.
+export type SuggestMsg = {
+	text: string,
+	reply: Data?,
+}
+
 -- What `{ to = "app:edit", msg = ... }` does to the sending mod's input
 -- with `id = field`, around its selection, keeping undo and focus; the
 -- field then sends its `change`. `wrap` puts `{ before, after }` around the
@@ -4887,7 +4898,7 @@ export type DevtoolsMsg =
 -- `"app:zoom"` (`msg` a `ZoomMsg`), `"app:grow"` (`msg` a `GrowMsg`), `"app:allow-http"` (`msg` an `AllowHttpMsg`), `"app:allow-files"` (`msg` an `AllowFilesMsg`),
 -- `"app:edit"` (`msg` an `EditMsg`), `"app:window"` (`msg` a `WindowMsg`),
 -- `"app:devtools"` (`msg` a `DevtoolsMsg`), `"app:capture"` (`msg` a `CaptureMsg`), `"app:share"` (`msg` a `ShareMsg`), `"app:selection"` (`msg` a `SelectionMsg`), `"app:accessibility"` (`msg` an `AccessibilityMsg`), `"app:status-item"` (`msg` a
--- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
+-- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:suggest"` (`msg` a `SuggestMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
 export type Send = {
 	to: string,
 	msg: Data,
@@ -5544,9 +5555,11 @@ type UseAgentChatProps = {
 	read modes: { [string]: string }?,
 	read compact: boolean?,
 	read room: any?,
+	read continued: boolean?,
 	read warm: boolean?,
 	read placeholder: string?,
 	read suggestions: { any }?,
+	read suggested: any,
 	read title: string?,
 	read started: any,
 	read link: any,
@@ -5998,6 +6011,7 @@ type UseChatEmptyProps = {
 	read suggestions: { UseChatEmptySuggestion }?,
 	read compact: boolean?,
 }
+type UseChatMarkProps = { read row: any }
 type UseChatMarkdownProps = {
 	read text: string?,
 	read cursor: boolean?,
@@ -6045,6 +6059,12 @@ type UseChatStatusProps = {
 	read chat: any,
 	read open: boolean?,
 	read toggle: any,
+}
+type UseChatSuggestedProps = {
+	read id: string?,
+	read suggestion: any,
+	read from: string?,
+	read offer: any,
 }
 type UseChatWaitingProps = {
 	read view: any,
@@ -8985,6 +9005,7 @@ type UseProps = {
 	["chat-composer"]: UseChatComposerProps,
 	["chat-controls"]: UseChatControlsProps,
 	["chat-empty"]: UseChatEmptyProps,
+	["chat-mark"]: UseChatMarkProps,
 	["chat-markdown"]: UseChatMarkdownProps,
 	["chat-message"]: UseChatMessageProps,
 	["chat-next"]: UseChatNextProps,
@@ -8993,6 +9014,7 @@ type UseProps = {
 	["chat-pulls"]: UseChatPullsProps,
 	["chat-question"]: UseChatQuestionProps,
 	["chat-status"]: UseChatStatusProps,
+	["chat-suggested"]: UseChatSuggestedProps,
 	["chat-waiting"]: UseChatWaitingProps,
 	["chat-warm"]: UseChatWarmProps,
 	["chat-working"]: UseChatWorkingProps,

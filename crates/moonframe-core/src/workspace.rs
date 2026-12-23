@@ -20,6 +20,7 @@ mod diagnose;
 mod explain;
 mod history;
 mod incremental;
+mod limited;
 mod load;
 mod look;
 mod luau_mount;
@@ -29,6 +30,7 @@ mod preview;
 mod render;
 mod scope;
 mod slot;
+mod suggest;
 mod text;
 mod windows;
 // keep-sorted end
@@ -183,6 +185,8 @@ pub struct Workspace {
     /// When each key of `app` last changed, for views to tell whether
     /// what they read is still current.
     versions: Versions,
+    /// The same, for modules that may not read the user's chats.
+    limited: limited::Limited,
     /// Counts stylesheet loads: every view draws again after one.
     style_generation: u64,
     /// Counts the views run, so a caller can tell whether any was.
@@ -334,6 +338,8 @@ pub struct Slot {
     module: Option<Module>,
     /// The file it was last loaded from.
     source: Option<PathBuf>,
+    /// Whether `source` may read the user's chats, once asked.
+    limited: std::cell::OnceCell<bool>,
     view: Option<Node>,
     /// The mod's own `styles`, which apply only to what it draws, over
     /// `scoped`.
@@ -490,6 +496,7 @@ impl Workspace {
             persist,
             app: Rc::new(AppData::new()),
             versions: Versions::default(),
+            limited: limited::Limited::default(),
             style_generation: 0,
             views_run: 0,
             // Headless checks see every demo; a window has them off until

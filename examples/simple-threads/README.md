@@ -18,8 +18,9 @@ moonframe --profile simple mod remove simple-threads
 - Point at a chat and click the check to settle it. It comes back by itself
   when its agent works or asks again.
 - The pull requests a chat's agent worked on are under its name.
-- It has no provider and runs nothing: it reads the chats, and asks Simple to
-  show one. Only Simple starts, prompts or deletes chats.
+- It has no provider, runs nothing and asks for no permission: it sees the list
+  of chats, not what is said in them, and asks Simple to show one. Only Simple
+  starts, prompts or deletes chats.
 
 ## Make your own
 

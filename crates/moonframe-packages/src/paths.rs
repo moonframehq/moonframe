@@ -435,6 +435,7 @@ impl Folders {
             (Some(user), Some(name)) => {
                 let own = profile(user, name);
                 let (mut packages, mut app) = packages::enabled_layers(&own, true);
+                let shipped: &[PathBuf] = (self.bundled.as_ref()).map_or(&[], |b| &b.packages);
                 // A bundle brings its app and what it requires; the user's
                 // own packages in its profile go over them.
                 if let Some(bundled) = &self.bundled {
@@ -443,18 +444,31 @@ impl Folders {
                 }
                 // A profile with no app of its own runs the host's.
                 let app = app.or_else(|| self.host.clone());
-                Roots::profile(self.builtin.clone(), packages, app, Some(user.clone()), own)
+                let roots = Roots::profile(
+                    self.builtin.clone(),
+                    packages,
+                    app,
+                    Some(user.clone()),
+                    own.clone(),
+                );
+                // What a bundle brings is part of its app.
+                let roots = (shipped.iter()).fold(roots, |roots, folder| roots.trusting(folder));
+                packages::permissions::granted(roots, &own)
             },
             (user, _) => {
                 let packages = user
                     .as_deref()
                     .map(|user| packages::enabled_layers(user, false).0)
                     .unwrap_or_default();
-                match &self.host {
+                let roots = match &self.host {
                     Some(host) => {
                         Roots::hosted(self.builtin.clone(), host.clone(), packages, user.clone())
                     },
                     None => Roots::with_packages(self.builtin.clone(), packages, user.clone()),
+                };
+                match user {
+                    Some(user) => packages::permissions::granted(roots, user),
+                    None => roots,
                 }
             },
         }

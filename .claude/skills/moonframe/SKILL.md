@@ -1518,7 +1518,17 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
   assistant sends both with a question:
   `{ to = "app:text", msg = { region = "main", reply = { ask = question } } }`,
   then in `update`, `msg.ask` comes back with `msg.text` and
-  `msg.selection`. Rune answers `text` only.
+  `msg.selection`. Rune answers `text` only. In an app with chats, a mod of an
+  installed package without `chats.read` hears nothing of what the app's own
+  mods draw.
+- `app:suggest`, `msg` `{ text, reply? }`: a message for the user to send, put
+  in the box of the chat they are in (`text` up to 500 characters on 8 lines, or
+  it is refused). Only a mod of an installed package may, and only one that
+  declares `chats.suggest` and was allowed it (docs/plugins.md, "Your chats").
+  The app's shell hears `app/suggested` with `{ text, by }`, `by` the
+  package's name as the app knows it, and passes `{ n, text, by }` to its
+  `agent-chat` as `suggested` (examples/simple/main.luau): it fills an empty
+  box, or waits above one the user writes in. It never sends.
 - `app:pdf`, `msg` `{ html | html_file | url, pdf, paper?, reply? }`: a page
   made into a PDF file, as a reader saves an article (macOS, with the
   `browser` feature). The page is `html` (text, up to 1 MiB), `html_file`
@@ -3324,12 +3334,20 @@ program, agents, default, cwd, chats, controls }`, `controls[agent]` being
 the pickers of a chat not started yet, `{ name, mode?, model?, effort?,
 settings }` as in `view` (none before that agent first ran here), a chat
 being `{ id, owner, agent, cwd, created, status ("starting" "live" "reconnecting" "ended" "failed"),
-error?, session?, view? }`, `view` what a view draws (`ChatView` in
+error?, session?, waiting, view? }`, `waiting` while its agent asks the user
+something, `view` what a view draws (`ChatView` in
 crates/moonframe-chat-view: `rows` (`user`, `answer`, `thought`, `tools`,
 `image`, `notice`, `handoff`, `turn`), `permissions` (with `question` or
 `guest`), `queue` (`held`, `steered`), `plan`, `mode`, `model`, `effort`,
 `settings`, `usage`, `commands`, `activities` (`stoppable`), `agents`,
 `pull_requests`, `clients`, `continued`, `can_steer`, `title`, `last`).
+A mod of an installed package gets less unless it declares `chats.read` in its
+moonframe.toml (`[plugin] permissions = ["chats.read"]`) and the user allowed
+it: `list_only = true`, no `controls`, and of each chat only `id`, `owner`,
+`agent`, `cwd`, `created`, `status`, `favorite`, `waiting` and a `view` of
+`title`, `status`, `newest`, `since_ms`, `pull_requests`. So does a mod
+`[settings] list_only` names (`"window-*"` in Simple: the windows agents
+write). The app withholds the rest, on the provider's topic too.
 `[settings] raw = true` adds the protocol's own `transcript` beside it
 (see crates/moonframe-chat/src/project.rs). The `agent-chat` component
 draws a view whole, and `chat-controls` the pickers alone;

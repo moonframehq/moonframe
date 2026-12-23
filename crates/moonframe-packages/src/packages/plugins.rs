@@ -314,13 +314,22 @@ pub const DECLINED: &str = "declined";
 /// What `contents` asks to do, a line each, safe to show.
 pub(super) fn asks(contents: &Contents, writers: &[String]) -> Vec<String> {
     let (runs, replaces) = contents.privileged(writers);
+    // In words of their own, first: they are what most plugins that ask for
+    // anything ask for.
+    let permissions = contents.parts().flat_map(|(from, part)| {
+        part.permissions.iter().map(move |(_, what)| match from {
+            Some(from) => format!("{}: {what}", printable(from)),
+            None => what.clone(),
+        })
+    });
     let capabilities = contents.parts().flat_map(|(_, part)| {
         part.asks.iter().flat_map(|(provider, asks)| {
             asks.iter()
                 .map(move |(_, what)| format!("{}: {}", printable(provider), printable(what)))
         })
     });
-    runs.into_iter()
+    permissions
+        .chain(runs)
         .chain(replaces.into_iter().map(|name| {
             if name.starts_with("components/") {
                 return format!(
@@ -358,4 +367,4 @@ pub fn set_enabled(own: &Path, id: &str, enabled: bool) -> Result<(), String> {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
-mod tests;
+pub(super) mod tests;

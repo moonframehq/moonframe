@@ -24,6 +24,9 @@ program, builds a provider, uses a capability such as web requests, or takes
 the place of a mod the app trusts asks first, listing each of those. The
 question comes from the files being installed, not from the list.
 
+Reading what is said in your chats, and putting a message in the chat's box, are
+asked about too (see [Your chats](#your-chats)).
+
 `moonframe mod install owner/repo` does the same from a terminal, and
 `moonframe mod update` fetches the latest of a plugin added without a commit.
 An app built sealed has no Plugins… item.
@@ -43,6 +46,62 @@ One that uses only `status`, `status-right` and `right` can list both apps:
 `"apps": ["moonframe", "simple"]`. A mod in a region an app lacks does not show
 there. See [Simple's README](../examples/simple/README.md#plugins) for what it
 shares with plugins.
+
+## Your chats
+
+In an app with chats, such as Simple, a plugin sees the list of them: titles,
+which are at work or wait for you, links of their pull requests. It sees nothing
+said in them, unless you allow it as you install it:
+
+| Permission | You are asked | It allows |
+|---|---|---|
+| `chats.read` | Read your chats: what you and your agents write, and what their tools do. It could send them to a website. | `app.chat` whole |
+| `chats.suggest` | Put messages in the chat's box for you to send. It cannot send them. | `app:suggest` |
+
+An update that asks for one more asks you about that one. To take one back, set
+its `on` to `false` in `capabilities.toml`, in the app's folder in
+`~/.config/moonframe` (`profiles/simple` for Simple). It counts at once.
+
+No plugin can send a message, answer an agent's question, change a chat's mode
+or hide text in a message. Its components can't take the place of the app's
+either: one with the name of a component the app has is left out.
+
+A plugin can still restyle the app, and one with a program or a provider of its
+own may do what you allowed that program or provider.
+
+### Asking for them
+
+Put a `moonframe.toml` at the root of the package:
+
+```toml
+[plugin]
+permissions = ["chats.read", "chats.suggest"]
+```
+
+Ask for what you use: most plugins need neither. Work without them too, as the
+user may turn one off:
+
+- `app.chat.list_only` is `true` while the mod gets only the list. Each chat has
+  `id`, `owner`, `agent`, `cwd`, `created`, `status`, `favorite` and `waiting`,
+  and a `view` with `title`, `status`, `newest`, `since_ms` and `pull_requests`.
+- With `chats.read`, set `guarded = true` on your mod, so no other mod can ask it
+  for what it read.
+
+To suggest a message, send this from `update`:
+
+```lua
+return state, { { to = "app:suggest", msg = {
+	text = "Review pull request 12",
+	reply = { msg = "suggested" }, -- optional
+} } }
+```
+
+- It goes in the box of the chat shown, with your package's name on it. If the
+  user is writing, it waits above the box with **Add to message**.
+- `text` is up to 500 characters on 8 lines, so all of it shows. A longer one, or
+  one with characters that can't be seen, is refused, not cut.
+- `reply` comes back with `ok`, and `error` when it was refused. Without
+  `reply`, a refusal is your mod's error.
 
 ## Getting yours listed
 
