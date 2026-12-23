@@ -15,7 +15,11 @@ use {
     serde::Deserialize,
     std::{
         collections::VecDeque,
-        sync::{Arc, mpsc},
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+            mpsc,
+        },
         thread,
         time::Duration,
     },
@@ -36,7 +40,8 @@ pub(crate) const ICON: &str = "calendar-days";
 pub(crate) const COLOR: &str = "#ef4444";
 
 type Told = Result<String, String>;
-pub(crate) type AskUser = Arc<dyn Fn(&Who) -> Result<bool, String> + Send + Sync>;
+/// Asks about a reader, unless that was settled before the user sees it.
+pub(crate) type AskUser = Arc<dyn Fn(&Who, &AtomicBool) -> Result<bool, String> + Send + Sync>;
 /// Takes back what the user is asked about a reader, or about all.
 pub(crate) type Withdraw = Box<dyn Fn(Option<&Who>) + Send>;
 /// Wakes what shows who may read.
@@ -96,6 +101,16 @@ struct Asked {
     who: Who,
     /// Which reader it was as the user was asked.
     which: Option<String>,
+    /// A yes no longer counts. The question may still be on the screen, and
+    /// keeps its place in the queue until it is not: else a window that asks
+    /// and stops in turn would stack dialogs.
+    settled: Arc<AtomicBool>,
+}
+
+impl Asked {
+    fn open(&self, who: &Who) -> bool {
+        self.who == *who && !self.settled.load(Ordering::SeqCst)
+    }
 }
 
 pub(crate) struct Worker {
@@ -209,8 +224,15 @@ impl Worker {
     /// user was still asked no longer counts: a late yes must not undo it.
     fn settle(&mut self, who: Option<&Who>) {
         let about = |asked: &Who| who.is_none_or(|who| who == asked);
-        let first = self.asking.front().map(|asked| asked.number);
-        self.asking.retain(|asked| !about(&asked.who));
+        // The first is being asked; the others are not yet.
+        let mut first = true;
+        self.asking.retain(|asked| {
+            let keep = std::mem::take(&mut first) || !about(&asked.who);
+            if about(&asked.who) {
+                asked.settled.store(true, Ordering::SeqCst);
+            }
+            keep
+        });
         (self.withdraw)(who);
         if about(&Who::Agents) {
             let allowed = self.consent.allows(&Who::Agents);
@@ -224,9 +246,6 @@ impl Worker {
                     )
                 });
             }
-        }
-        if self.asking.front().map(|asked| asked.number) != first {
-            self.ask_next();
         }
     }
 
@@ -341,7 +360,7 @@ impl Worker {
 
     /// Asks the user about `who`, after those already being asked about.
     fn ask_about(&mut self, who: Who) {
-        if self.asking.iter().any(|asked| asked.who == who) {
+        if self.asking.iter().any(|asked| asked.open(&who)) {
             return;
         }
         self.asked += 1;
@@ -350,6 +369,7 @@ impl Worker {
             number: self.asked,
             who,
             which,
+            settled: Arc::default(),
         });
         if self.asking.len() == 1 {
             self.ask_next();
@@ -357,18 +377,23 @@ impl Worker {
     }
 
     fn ask_next(&mut self) {
-        let Some((number, who)) = self
-            .asking
-            .front()
-            .map(|next| (next.number, next.who.clone()))
-        else {
+        // One told no since it was queued waits like any other.
+        while let Some(next) = self.asking.front()
+            && !self.consent.may_ask(&next.who)
+        {
+            if let Some(Asked { who, .. }) = self.asking.pop_front() {
+                self.hear(&who, &Ok(false));
+            }
+        }
+        let Some(next) = self.asking.front() else {
             return;
         };
+        let (number, who, settled) = (next.number, next.who.clone(), Arc::clone(&next.settled));
         let (jobs, ask) = (self.jobs.clone(), Arc::clone(&self.ask_user));
         let spawned = thread::Builder::new()
             .name("calendars-ask".to_owned())
             .spawn(move || {
-                let answer = ask(&who);
+                let answer = ask(&who, &settled);
                 let _ = jobs.send(Job::Answered(number, answer));
             });
         if let Err(error) = spawned {
@@ -379,49 +404,59 @@ impl Worker {
     }
 
     fn answered(&mut self, number: u64, answer: Result<bool, String>) {
-        // One settled meanwhile is no longer asked.
         let Some(at) = self.asking.iter().position(|asked| asked.number == number) else {
             return;
         };
-        let Some(Asked { who, which, .. }) = self.asking.remove(at) else {
+        let Some(asked) = self.asking.remove(at) else {
             return;
         };
-        let who = &who;
+        let who = &asked.who;
+        if asked.settled.load(Ordering::SeqCst) {
+            // Too late to allow anything, but a no still counts as one.
+            if answer == Ok(false) && !self.consent.allows(who) {
+                let _ = self.consent.answered(who, false);
+            }
+            self.ask_next();
+            return;
+        }
         // The yes was for the window the user saw, not for one that took its
         // name since.
-        let same = which.is_some() && which == self.consent.identity(who);
-        let answer = answer.and_then(|yes| {
-            if yes && !same {
-                return Err("this window changed while you were asked".to_owned());
-            }
-            Ok(yes)
-        });
-        let kept = answer.and_then(|yes| self.consent.answered(who, yes).map(|()| yes));
+        let same = asked.which.is_some() && asked.which == self.consent.identity(who);
+        let kept = match answer {
+            Ok(true) if !same => Err("this window changed while you were asked".to_owned()),
+            Ok(yes) => self.consent.answered(who, yes).map(|()| yes),
+            Err(error) => Err(error),
+        };
         if let Err(error) = &kept {
             tracing::warn!("asking about the calendars: {error}");
         }
+        self.hear(who, &kept);
+        if kept == Ok(true) {
+            (self.tell)();
+        }
+        self.ask_next();
+    }
+
+    /// Tells `who` what became of its question.
+    fn hear(&mut self, who: &Who, kept: &Result<bool, String>) {
         if *who == Who::Agents {
             for (search, reply) in std::mem::take(&mut self.waiting) {
-                let _ = reply.send(match &kept {
+                let _ = reply.send(match kept {
                     Ok(true) => self.find(&search),
                     Ok(false) => Err("the user said no: ask them what you need to know".to_owned()),
                     Err(error) => Err(error.clone()),
                 });
             }
-        } else {
-            for at in 0..self.readers.len() {
-                if Who::sender(&self.readers[at].from) == *who {
-                    match &kept {
-                        Err(error) => self.say(at, state("unavailable", Some(error))),
-                        Ok(_) => self.tell(at),
-                    }
+            return;
+        }
+        for at in 0..self.readers.len() {
+            if Who::sender(&self.readers[at].from) == *who {
+                match kept {
+                    Err(error) => self.say(at, state("unavailable", Some(error))),
+                    Ok(_) => self.tell(at),
                 }
             }
         }
-        if kept == Ok(true) {
-            (self.tell)();
-        }
-        self.ask_next();
     }
 
     fn refresh(&mut self) {
@@ -438,7 +473,7 @@ impl Worker {
         let now = if self.consent.allows(&who) {
             self.look(&reader.ask)
                 .unwrap_or_else(|error| state("unavailable", Some(&error)))
-        } else if self.asking.iter().any(|asked| asked.who == who) {
+        } else if self.asking.iter().any(|asked| asked.open(&who)) {
             state("asking", None)
         } else if self.consent.is_off(&who) {
             state("off", None)

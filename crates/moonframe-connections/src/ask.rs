@@ -6,7 +6,11 @@ use {
         service::{Inner, lock},
     },
     serde::{Deserialize, Serialize},
-    std::sync::{Arc, Weak, mpsc},
+    std::sync::{
+        Arc, Weak,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
 };
 
 /// Whether `who` may read a connection.
@@ -58,8 +62,19 @@ impl Connections {
     /// are asked about on a card if anything shows those, as the user is
     /// talking with them there; a part of the app always in the dialog.
     pub fn ask(&self, question: &Question) -> Result<bool, String> {
+        self.ask_unless(question, &AtomicBool::new(false))
+    }
+
+    /// [`Self::ask`], unless `settled` is set by the time the user would see
+    /// the question. A service that may take one back sets it, then calls
+    /// [`Self::withdraw`]: the card is then gone, or never comes.
+    pub fn ask_unless(&self, question: &Question, settled: &AtomicBool) -> Result<bool, String> {
         let told = {
             let mut asking = lock(&self.0.asking);
+            // Under the lock `withdraw` takes, so one of the two sees it.
+            if settled.load(Ordering::SeqCst) {
+                return Err("this is not asked any more".to_owned());
+            }
             if question.who == Who::Agents && asking.cards > 0 {
                 let (answer, told) = mpsc::channel();
                 let open = Open {
@@ -217,6 +232,10 @@ mod tests {
         connections.withdraw("mail", Some(&Who::Agents));
         assert!(!connections.answer(number, true));
         assert!(waits.join().unwrap().is_err());
+        // Taken back before it came, it never does.
+        let settled = AtomicBool::new(true);
+        let late = connections.ask_unless(&question(Who::Agents), &settled);
+        assert!(late.is_err() && connections.open().is_empty());
     }
 
     #[test]

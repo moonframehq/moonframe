@@ -41,7 +41,7 @@ fn desk(source: Box<dyn Source>, yes: bool) -> Desk {
     );
     let asked = Arc::new(Mutex::new(Vec::new()));
     let questions = Arc::clone(&asked);
-    let ask: AskUser = Arc::new(move |who| {
+    let ask: AskUser = Arc::new(move |who, _| {
         questions.lock().unwrap().push(who.clone());
         Ok(yes)
     });
@@ -289,7 +289,32 @@ fn a_yes_that_comes_after_settings_said_otherwise_counts_for_nothing() {
     };
     settle(&mut desk, on);
     assert_eq!(desk.states(WINDOW).last().unwrap(), "ready");
+    desk.answer();
+    assert!(desk.worker.asking.is_empty() && desk.worker.consent.allows(&Who::sender(WINDOW)));
+}
+
+#[test]
+fn a_window_that_asks_and_stops_in_turn_gets_one_question_and_its_no_counts() {
+    let mut desk = desk(Box::new(Sample), false);
+    for _ in 0..5 {
+        desk.show(WINDOW);
+        desk.hear(WINDOW, Message {
+            stop: true,
+            ..Message::default()
+        });
+    }
+    desk.show(WINDOW);
+    assert!(desk.worker.asking.len() <= 2, "one shown, one that waits");
+    // The no to the one on the screen, though the window took it back.
+    desk.answer();
+    assert_eq!(desk.asked.lock().unwrap().len(), 1);
     assert!(desk.worker.asking.is_empty());
+    assert_eq!(desk.states(WINDOW).last().unwrap(), "refused");
+    desk.hear(WINDOW, Message {
+        again: true,
+        ..Message::default()
+    });
+    assert_eq!(desk.asked.lock().unwrap().len(), 1, "not again at once");
 }
 
 /// One more event each time it is told of a change.

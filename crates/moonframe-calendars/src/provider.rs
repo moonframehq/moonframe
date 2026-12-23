@@ -16,7 +16,7 @@ use {
     serde_json::json,
     std::{
         path::{Path, PathBuf},
-        sync::{Arc, Mutex, mpsc},
+        sync::{Arc, Mutex, atomic::AtomicBool, mpsc},
         thread,
         time::Duration,
     },
@@ -121,7 +121,9 @@ impl Calendars {
             .name("calendars".to_owned())
             .spawn(move || {
                 let source = source(sample, own.clone());
-                let ask = Arc::new(|who: &Who| shared().ask(&question(who)));
+                let ask = Arc::new(|who: &Who, settled: &AtomicBool| {
+                    shared().ask_unless(&question(who), settled)
+                });
                 let consent = Consent::read(file, Box::new(|name| shared().identity(name)));
                 let withdraw = Box::new(|who: Option<&Who>| {
                     shared().withdraw(SERVICE, who.cloned().map(Into::into).as_ref());
