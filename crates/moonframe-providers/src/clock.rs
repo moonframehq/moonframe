@@ -97,6 +97,7 @@ impl Shared {
     }
 
     /// Has the thread look at the time; whether there still is one.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     fn ring(&self) -> bool {
         let mut state = self.lock();
         state.changed = true;
