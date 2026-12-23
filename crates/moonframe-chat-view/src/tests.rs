@@ -631,6 +631,10 @@ fn a_chat_list_reads_the_opening_of_the_last_answer() {
         view.reply.as_deref(),
         Some("3.14 is pi #tag at C:\\new\\table and \\d, \\")
     );
+    // What it suggests sending next is not part of what it said.
+    let next = agent("Two days it is.\n::next Add stops\n::next Book it");
+    let view = prepare(&transcript(vec![next]), &Limits::FULL);
+    assert_eq!(view.reply.as_deref(), Some("Two days it is."));
     // The newest answer, even when only code is in it: never an older one.
     let code = prepare(
         &transcript(vec![agent("Older prose."), agent("```\nls\n```")]),

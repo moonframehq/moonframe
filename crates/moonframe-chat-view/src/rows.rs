@@ -576,13 +576,16 @@ pub(crate) fn last_line(rows: &[Row]) -> Option<String> {
 /// The opening of the agent's last answer, as plain text for a list of
 /// chats; `None` before it has answered, or when that answer is only code.
 pub(crate) fn reply(transcript: &Transcript) -> Option<String> {
+    let running = transcript.status != herdr_chat_protocol::Status::Idle;
     let text = transcript
         .entries
         .iter()
         .rev()
         .find_map(|entry| match &entry.kind {
-            EntryKind::Agent { text } if !text.trim().is_empty() => Some(text),
+            EntryKind::Agent { text } => {
+                Some(suggest::without(text, running)).filter(|text| !text.trim().is_empty())
+            },
             _ => None,
         })?;
-    text::plain(text, 300)
+    text::plain(&text, 300)
 }

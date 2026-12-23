@@ -178,6 +178,44 @@ return mod {
 }
 
 #[test]
+fn chips_put_away_in_one_chat_show_in_another() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = app(dir.path());
+    write(
+        dir.path(),
+        "main.luau",
+        r#"
+local chat = use "agent-chat"
+return mod {
+	init = function() return { chat = "c" } end,
+	update = function(state, msg) return { chat = msg } end,
+	view = function(state) return chat { id = "test", chat = state.chat } end,
+}
+"#,
+    );
+    ws.reload();
+    let Data::Map(mut both) = service(Data::Nil) else {
+        panic!("a map")
+    };
+    let Some(Data::List(chats)) = both.get_mut("chats") else {
+        panic!("chats")
+    };
+    let Data::Map(mut other) = chats[0].clone() else {
+        panic!("a chat")
+    };
+    other.insert("id".to_owned(), "d".into());
+    chats.push(Data::Map(other));
+    ws.set_host("chat", Data::Map(both));
+    ws.send(NEXT, CHAT, Data::map([("put_away", "e2".into())]));
+    assert_eq!(said(&ws), "", "put away");
+    // The answers of two chats have the same keys.
+    ws.send("shell", "shell", "d".into());
+    let shown = ws.slot("shell/agent-chat#test/chat-next#next-d");
+    let shown = format!("{:?}", shown.and_then(|slot| slot.view()));
+    assert!(shown.contains("Add stops"), "{shown}");
+}
+
+#[test]
 fn a_view_that_goes_away_with_its_draft_holds_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let mut ws = app(dir.path());

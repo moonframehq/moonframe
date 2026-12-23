@@ -53,7 +53,7 @@ type State = {
 	pick: number,
 	seq: number,
 	error: string?,
-	-- The answer whose suggestions were sent or put away.
+	-- The answer whose suggestions were sent or put away, with its chat.
 	put_away: string?,
 	-- The chat whose Auto was told a draft is being written here.
 	held: string?,
@@ -720,13 +720,13 @@ end
 			table.remove(state.files, msg.unfile)
 		elseif type(msg) == "table" and msg.suggest then
 			-- Gone at once, so a second click sends nothing.
-			state.put_away = msg.entry or state.put_away
+			state.put_away = if msg.entry then `{id}/{msg.entry}` else state.put_away
 			sends = send_prompt(props, state, msg.suggest)
 		elseif type(msg) == "table" and msg.edit_next then
 			state.draft = msg.edit_next
 			state.seq += 1
 		elseif type(msg) == "table" and msg.put_away then
-			state.put_away = msg.put_away
+			state.put_away = `{id}/{msg.put_away}`
 		elseif type(msg) == "table" and msg.auto ~= nil then
 			state.held = if composing(state) then id else nil
 			chat_msg({ auto = msg.auto, held = state.held ~= nil, id = "agent-chat" })
@@ -948,7 +948,7 @@ end
 		end
 		local auto = auto_of(props, state, service)
 		local offer = view and not composing(state) and view.suggestions or nil
-		if offer and offer.entry == state.put_away then
+		if offer and `{chat_id(props, state)}/{offer.entry}` == state.put_away then
 			offer = nil
 		end
 		-- By chat, so it says when another takes this one's place, for `hold`.
