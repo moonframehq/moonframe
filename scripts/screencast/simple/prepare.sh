@@ -7,7 +7,16 @@ here=$(cd "$(dirname "$0")" && pwd)
 skill=$1 machine=$2 app=$3
 sheprd=${SHEPRD:-/Applications/Sheprd.app/Contents/MacOS/sheprd}
 host=192.168.64.1 # this Mac, on the virtual Macs' network
+
+# What a build says when a script is to answer in its chats and it can't.
+if grep -rq "requires a Moonframe chat-recording build" "$app/Contents/MacOS"; then
+	echo "$app was built without the chat-recording feature: see README.md" >&2
+	exit 1
+fi
+
+server=
 stage=$(mktemp -d)
+trap '[ -z "$server" ] || kill "$server"; rm -rf "$stage"' EXIT
 
 python3 "$skill/scripts/guest/prepare.py" --machine "$machine"
 
@@ -22,7 +31,6 @@ gzip -c "$(dirname "$sheprd")/sheprd-acp" >"$stage/serve/acp.gz"
 
 python3 -m http.server 8931 --bind "$host" -d "$stage/serve" >/dev/null 2>&1 &
 server=$!
-trap 'kill $server' EXIT
 sleep 1
 "$sheprd" machine exec "$machine" --timeout 300 -- sh -c '
 set -eu

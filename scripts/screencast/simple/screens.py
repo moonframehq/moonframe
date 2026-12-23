@@ -41,7 +41,8 @@ RESTS = 1.6  # the closing screen, after its voice
 FADES = 0.8  # to black
 SAME = "fps=60,format=yuv420p,setsar=1,settb=1/60"
 
-work = Path(tempfile.mkdtemp())
+folder = tempfile.TemporaryDirectory()  # removed as this ends, or fails
+work = Path(folder.name)
 
 
 def ffmpeg(*args):

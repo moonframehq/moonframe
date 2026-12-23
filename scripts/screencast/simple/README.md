@@ -22,8 +22,14 @@ It needs the `feature-screencast` skill, `ffmpeg`, `magick`, and
 1. Make a virtual Mac in Sheprd with a 3200x1800 display, and reserve it:
    `sheprd machine claim NAME`. In its System Settings, choose Appearance >
    Dark. Allow Sheprd Agent to record the screen when macOS asks.
-2. Build Simple with `scripts/bundle-app.sh target/film simple`, then
-   `scripts/screencast/simple/prepare.sh SKILL_DIR NAME target/film/Simple.app`.
+2. Build Simple with the `chat-recording` feature, as only that build lets a
+   script answer in its chats, and put it in the virtual Mac:
+
+   ```sh
+   cargo build --release --locked -p moonframe-app --features chat-recording --target-dir target/rec
+   MOONFRAME_BINARY=target/rec/release/moonframe scripts/bundle-app.sh target/film simple
+   scripts/screencast/simple/prepare.sh SKILL_DIR NAME target/film/Simple.app
+   ```
 3. `scripts/screencast/simple/make.sh SKILL_DIR NAME`
 
 Changed only the words? `make.sh SKILL_DIR NAME --skip-record` voices the last
