@@ -1,0 +1,202 @@
+//! The `mcp` native provider: the user's own MCP servers (Linear, Notion,
+//! Playwright, a command, any Streamable HTTP server), as Sheprd keeps them
+//! in its `mcp.toml`. Every chat Sheprd's `sheprd-acp` runs, an app's chats
+//! too, gets them through one gateway server, `sheprd-gateway`, so there is
+//! one list for Sheprd and every app here.
+//!
+//! What needs no credential this provider writes itself: adding a server
+//! (a preset, one found in Claude's or Codex's settings, or one by hand),
+//! turning one on or off, removing one that has no sign-in. What touches a
+//! credential (signing in or out, removing a signed-in server) it hands to
+//! Sheprd's own `sheprd mcp servers`, which keeps them in the Keychain under
+//! its name: an app here reading them would make macOS ask the user.
+//!
+//! Messages (only from mods in provider.toml's `[settings] managers`), each
+//! answered `{ reply = id, action, ok, error? }` when it carries an `id`:
+//! - `{ add = "<preset id>" }`, or `{ add = { name?, url } }`, `{ add = {
+//!   name?, command, args? } }`; `{ import = "<name>" }` adds one `imports`
+//!   lists.
+//! - `{ enable = "<name>" }`, `{ disable = "<name>" }`, `{ remove = "<name>" }`.
+//! - `{ sign_in = "<name>" }`, `{ sign_out = "<name>" }`: Sheprd's.
+//! - `{ look = true }`: everything again, with what Sheprd says of each
+//!   server's sign-in and tools, and the servers found in other agents'
+//!   settings (`imports`). A view sends it as it opens.
+//! - Anything else publishes the list again.
+//!
+//! `app.mcp` is `{ available, error?, sheprd, active, servers, presets,
+//! imports? }`; see [`view`].
+
+mod edit;
+mod sheprd;
+#[cfg(test)]
+mod tests;
+mod view;
+
+use {
+    herdr_mcp::gateway::{Config, Server},
+    moonframe_core::Data,
+    moonframe_providers::{Handle, Mods, Native, from_json, to_json},
+    serde_json::{Value, json},
+    std::path::PathBuf,
+};
+
+pub fn native() -> Box<dyn Native> {
+    Box::new(Provider::new(Config::local().ok(), sheprd::find()))
+}
+
+/// What one message asks.
+const ACTIONS: &[&str] = &[
+    // keep-sorted start
+    "add", "disable", "enable", "import", "remove", "sign_in", "sign_out",
+    // keep-sorted end
+];
+
+struct Provider {
+    /// Sheprd's settings, or `None` where its folder is unknown.
+    config: Option<Config>,
+    /// Sheprd's command, when it is installed.
+    sheprd: Option<PathBuf>,
+    managers: Mods,
+    /// What Sheprd last said of each server, by name.
+    status: Option<sheprd::Status>,
+    /// What other agents' settings have, once a view looked.
+    imports: Option<Vec<(&'static str, Server)>>,
+}
+
+impl Provider {
+    fn new(config: Option<Config>, sheprd: Option<PathBuf>) -> Self {
+        Self {
+            config,
+            sheprd,
+            managers: Mods::default(),
+            status: None,
+            imports: None,
+        }
+    }
+
+    fn publish(&self, host: &Handle) {
+        host.publish_json(&view::view(
+            self.config.as_ref(),
+            self.sheprd.is_some(),
+            self.status.as_ref(),
+            self.imports.as_deref(),
+        ));
+    }
+
+    fn look(&mut self) {
+        self.refresh();
+        self.imports = herdr_mcp::gateway::sourced_candidates().ok();
+    }
+
+    /// Asks Sheprd again what it says of each server: a change to the list
+    /// (on, off, added, signed in) changes it, and a status kept from before
+    /// would show a server's old state.
+    fn refresh(&mut self) {
+        self.status = self.sheprd.as_ref().and_then(|program| {
+            sheprd::status(program)
+                .inspect_err(|error| tracing::debug!("mcp: sheprd status: {error}"))
+                .ok()
+        });
+    }
+
+    fn act(&mut self, action: &str, message: &Value) -> Result<(), String> {
+        let config = self
+            .config
+            .as_ref()
+            .ok_or("Sheprd's settings folder is unknown here")?;
+        let name = || {
+            message
+                .get(action)
+                .and_then(Value::as_str)
+                .ok_or(format!("`{action}` takes a server's name"))
+        };
+        match action {
+            "add" => edit::add(config, message.get("add").unwrap_or(&Value::Null)),
+            "import" => {
+                let name = name()?;
+                let found = self
+                    .imports
+                    .iter()
+                    .flatten()
+                    .find(|(_, server)| server.name == name)
+                    .map(|(_, server)| server.clone())
+                    .ok_or(format!("no server `{name}` to import"))?;
+                edit::put_new(config, found)
+            },
+            "enable" | "disable" => edit::enable(config, name()?, action == "enable"),
+            "remove" => match edit::remove(config, name()?)? {
+                edit::Removed::Done => Ok(()),
+                edit::Removed::SignedIn => self.with_sheprd("remove", name()?),
+            },
+            "sign_in" => self.with_sheprd("sign-in", name()?),
+            "sign_out" => self.with_sheprd("sign-out", name()?),
+            _ => Err(format!("unknown action `{action}`")),
+        }
+    }
+
+    /// Hands `operation` on server `name` to Sheprd, which shows it in its
+    /// Settings > MCP and keeps the credentials.
+    fn with_sheprd(&mut self, operation: &str, name: &str) -> Result<(), String> {
+        let program = self
+            .sheprd
+            .as_ref()
+            .ok_or("Sheprd keeps MCP sign-ins: install it, then try again")?;
+        sheprd::review(program, operation, name)
+    }
+}
+
+impl Native for Provider {
+    fn start(&mut self, host: &Handle) -> Result<(), String> {
+        self.managers = Mods::from_settings(host.settings(), "managers");
+        self.publish(host);
+        Ok(())
+    }
+
+    fn needs_tick(&self) -> bool {
+        false
+    }
+
+    fn tick(&mut self, _host: &Handle) {}
+
+    fn receive(&mut self, host: &Handle, from: &str, message: Data) {
+        let message = to_json(&message);
+        if message.get("look").is_some() {
+            // Reading other agents' settings is for the managers to ask.
+            if self.managers.allows(from) {
+                self.look();
+            }
+            self.publish(host);
+            return;
+        }
+        let Some(action) = ACTIONS
+            .iter()
+            .copied()
+            .find(|key| message.get(*key).is_some())
+        else {
+            self.publish(host);
+            return;
+        };
+        let result = if self.managers.allows(from) {
+            let result = self.act(action, &message);
+            self.refresh();
+            result
+        } else {
+            Err(format!(
+                "`{from}` may not change MCP servers: only the mods in providers/mcp's `managers` may"
+            ))
+        };
+        if let Err(error) = &result {
+            tracing::info!("mcp: {action} from {from}: {error}");
+        }
+        self.publish(host);
+        if let Some(id) = message.get("id").filter(|id| !id.is_null()) {
+            let mut answer = json!({ "reply": id, "action": action, "ok": result.is_ok() });
+            if let Err(error) = result {
+                answer["error"] = error.into();
+            }
+            if let Ok(data) = from_json(&answer) {
+                host.send(from, data);
+            }
+        }
+    }
+}

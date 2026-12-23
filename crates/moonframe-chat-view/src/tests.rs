@@ -64,6 +64,7 @@ fn turn(ms: u64, end: TurnEnd, total: Option<u64>) -> EntryKind {
         duration_ms: ms,
         ended_ms: None,
         end,
+        patch: None,
         tokens: total.map(|total| Tokens {
             total,
             ..Tokens::default()
@@ -319,6 +320,7 @@ fn the_queue_keeps_ids_to_unqueue_without_context_frames() {
         attachments: vec![Attachment {
             path: "/tmp/notes.md".to_owned(),
         }],
+        edit_token: None,
         id,
         text: frame("context", "and then this"),
         guest: None,
@@ -560,6 +562,7 @@ fn failed_and_read_only_chats_take_no_prompts() {
     let mut chat = transcript(vec![]);
     chat.status = Status::Failed {
         message: "agent crashed".to_owned(),
+        restarts: false,
     };
     let view = prepare(&chat, &Limits::FULL);
     assert_eq!((view.status, view.accepts), ("failed", false));
@@ -742,4 +745,20 @@ fn an_mcp_tool_reads_in_plain_words_but_not_in_a_command() {
     ] {
         assert_eq!(called(same), same);
     }
+}
+
+#[test]
+fn a_call_to_the_user_s_own_server_is_named_by_server_and_tool() {
+    use crate::tool::gateway_call;
+    assert_eq!(
+        gateway_call("mcp__sheprd-gateway__linear__create_issue").as_deref(),
+        Some("Linear · create issue")
+    );
+    assert_eq!(
+        gateway_call("sheprd-gateway__notion__search (query: x)").as_deref(),
+        Some("Notion · search")
+    );
+    assert_eq!(gateway_call("mcp__moonframe-diagrams__diagram_show"), None);
+    assert_eq!(gateway_call("mcp__sheprd-gateway__linear"), None);
+    assert_eq!(gateway_call("Read file.rs"), None);
 }

@@ -219,8 +219,8 @@ pub fn prepare(transcript: &Transcript, limits: &Limits) -> ChatView {
         Status::Starting => ("starting", None),
         Status::Idle => ("idle", None),
         Status::Working => ("working", None),
-        Status::Failed { message } => ("failed", Some(text::head(message, limits.text))),
-        Status::Exited { message } => ("exited", Some(text::head(message, limits.text))),
+        Status::Failed { message, .. } => ("failed", Some(text::head(message, limits.text))),
+        Status::Exited { message, .. } => ("exited", Some(text::head(message, limits.text))),
     };
     let working = transcript.status == Status::Working;
     let mut all = rows::rows(transcript, working, limits);
