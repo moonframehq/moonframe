@@ -97,9 +97,29 @@ impl<'a> Reader<'a> {
 
 /// The signature, then chunks: a length, a name, the data, and a checksum.
 fn png(from: &mut Reader<'_>, out: &mut Vec<u8>) -> Option<()> {
+    // One to a line, for the sorting check.
+    #[rustfmt::skip]
     const DRAWN: &[&[u8; 4]] = &[
-        b"IDAT", b"IEND", b"IHDR", b"PLTE", b"acTL", b"bKGD", b"cHRM", b"cICP", b"cLLI", b"fcTL",
-        b"fdAT", b"gAMA", b"iCCP", b"mDCV", b"pHYs", b"sBIT", b"sRGB", b"tRNS",
+        // keep-sorted start
+        b"acTL",
+        b"bKGD",
+        b"cHRM",
+        b"cICP",
+        b"cLLI",
+        b"fcTL",
+        b"fdAT",
+        b"gAMA",
+        b"iCCP",
+        b"IDAT",
+        b"IEND",
+        b"IHDR",
+        b"mDCV",
+        b"pHYs",
+        b"PLTE",
+        b"sBIT",
+        b"sRGB",
+        b"tRNS",
+        // keep-sorted end
     ];
     out.extend(from.take(PNG.len())?);
     loop {
