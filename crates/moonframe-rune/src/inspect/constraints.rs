@@ -335,6 +335,58 @@ mod tests {
     }
 
     #[test]
+    fn inspector_preview_shows_both_decisions_and_sleeps_when_idle() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("main.luau"),
+            include_str!("../../../../examples/property-inspector/main.luau"),
+        )
+        .unwrap();
+        let ui = Ui::open(dir.path().to_owned(), None);
+        let data = serde_json::json!({
+            "screen":7, "sheet":{
+                "owner":"card","action":"card.open","id":"heading",
+                "measured":{"renderer":"rune","bounds":[10,30,120,40],"visible":[10,30,120,40]},
+                "declared":{"kind":"row","grow":false,"label_weight":"normal","padding":"small"}
+            },
+            "preview":{"property":"padding","detail":"Small → Large",
+                "sample":{"label_weight":"normal","padding":"large"}}
+        });
+        ui.workspace_mut()
+            .set_host("reviewer", moonframe_providers::from_json(&data).unwrap());
+        let mut window = Runtime::new(ui, view, (640., 720.), Env::new(true, 1.));
+        window.poll = Some(crate::poll);
+        for _ in 0..30 {
+            window.frame(FRAME);
+        }
+        let elements = window.elements();
+        for title in [
+            "Measured hit · rune",
+            "Current",
+            "Checked",
+            "Reject",
+            "Approve change",
+        ] {
+            assert!(
+                elements.iter().any(|el| el.text.as_deref() == Some(title)
+                    && el.visible == el.rect
+                    && el.opacity > 0.
+                    && el.rect[2] > 0.),
+                "missing {title}"
+            );
+        }
+        let commits = window.stats.commits;
+        let builds = window.state.workspace().views_run();
+        for _ in 0..8 {
+            assert!(!window.update_if(|ui, tx| crate::poll(ui, 0.125, tx)));
+            window.frame(FRAME);
+        }
+        assert_eq!(window.stats.commits, commits);
+        assert_eq!(window.state.workspace().views_run(), builds);
+        assert_eq!(window.wake_deadline(), None);
+    }
+
+    #[test]
     fn rune_interactive_pick_forwards_target_and_bounds_to_active_agent() {
         let (_dir, mut window) = open_rune(
             r#"return mod {
@@ -352,9 +404,10 @@ mod tests {
                         ui.row {
                             width = 200,
                             height = 28,
+                            padding = "small",
                             msg = "second",
                             semantic = { action = "row.pick", id = "second" },
-                            ui.text "Second",
+                            ui.text { weight = "normal", "Second" },
                         },
                     }
                 end,
@@ -406,10 +459,11 @@ mod tests {
                 "id": "second",
                 "revision": rev,
             }));
-            let _ = res_tx.send((picked_reply, explain));
+            let sheet = b.handle_review_command(&serde_json::json!({"review":"properties"}));
+            let _ = res_tx.send((picked_reply, explain, sheet));
         });
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        let (picked_reply, explain) = loop {
+        let (picked_reply, explain, sheet) = loop {
             while rx.try_recv().is_ok() {
                 window.update(|ui, _| {
                     if let Some(mut agent) = ui.window_agent.take() {
@@ -450,5 +504,9 @@ mod tests {
             "expected forwarded Rune bounds in explain: {explain}"
         );
         assert_eq!(explain["observed"]["allocated_bounds"]["renderer"], "rune");
+        assert_eq!(sheet["measured"]["renderer"], "rune", "{sheet}");
+        assert_eq!(sheet["declared"]["padding"], "small", "{sheet}");
+        assert_eq!(sheet["declared"]["label_weight"], "normal");
+        assert_eq!(sheet["choices"], serde_json::json!([]));
     }
 }
