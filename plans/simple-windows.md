@@ -1,6 +1,7 @@
 # Simple on Windows
 
-Status (2026-12-23): planned, nothing built. Findings come from reading the code
+Status (2026-12-23): step 2 is under way in #634; the rest is not built. Findings
+come from reading the code
 and the released files on a Mac. Nothing here has been run on Windows yet.
 
 Ship Simple for Windows as a real Windows app: it installs, looks, chats,
@@ -59,12 +60,17 @@ started from Explorer. Fix and check these first, whatever happens to Simple.
 
 ### 2. Chats over a named pipe
 
-- New `moonframe-chat/src/connection.rs` with `connection/{unix,windows}.rs`:
-  connect, clone a writer, shut down. `link.rs` and `Chat::writer` use it and
+- The transport is `private_endpoint` in Sheprd's `sheprd-client`, already in
+  the lockfile: a socket on Unix, a named pipe on Windows. It both connects and
+  listens, and refuses a pipe another user owns. It sits below both
+  `moonframe-chat` and `moonframe-providers`, so step 3 uses it too, and
+  neither crate has to depend on the other for it.
+- `moonframe-chat/src/connection.rs` keeps only what a chat adds: writing from
+  a thread of its own, and closing. `link.rs` and `Chat::writer` use it and
   lose their `cfg(unix)`.
-- On Windows use overlapped reads, which sleep until data comes. Sheprd's own
-  client peeks up to every 25 ms; an idle window here must not poll. Refuse a
-  pipe another user owns.
+- On Windows its idle read peeks up to every 25 ms, on a background thread that
+  draws nothing. Overlapped reads, which sleep until data comes, belong in
+  `sheprd-client`, where Sheprd gains them as well.
 - Pick the endpoint before starting the program, on every system. Keep the
   `lsof` search on Unix only for a Sheprd too old to take one.
 - `Process::of` reads the start time from Windows, not `ps`, so a reused
@@ -77,8 +83,12 @@ started from Explorer. Fix and check these first, whatever happens to Simple.
 
 ### 3. The agent's tools
 
-- The same pipe code serves `mcp/socket.rs`, which brings back `look`, `act`,
+- `mcp/socket.rs` in `moonframe-providers` listens with
+  `private_endpoint::Listener` instead of `UnixListener`, and the app's own MCP
+  program connects with its `Connection`. That brings back `look`, `act`,
   `run`, diagrams and edits.
+- Test it from both ends on Windows: a call answered, several at once, and a
+  name already taken refused.
 - Write the check command with forward slashes and no `\\?\`, and test it in
   Git Bash, PowerShell and `cmd`.
 - `add_mcp_server` and the plug button find Sheprd's `sheprd.exe`.
@@ -103,16 +113,25 @@ started from Explorer. Fix and check these first, whatever happens to Simple.
 - `sheprd-acp.sh`, `bundle-app.sh` and `package-apps.sh` carry the Windows
   program and run it, as on macOS and Linux. Ask Sheprd for a
   `sheprd-acp-<v>-windows.zip`: today it is 34 MB inside a 237 MB zip.
+- **Uninstalling ends this app's chats.** They outlive the app on purpose, and
+  the installer has no step for them. Add `--end-chats` to the app: it reads its
+  own saved chats and the one started ahead, ends each program still the one it
+  started (its pipe is there, or its start time matches) with the agent under it, waits until they
+  are gone, and removes the copies of `sheprd-acp.exe`. The uninstaller runs it
+  before deleting files (`[UninstallRun]`). Chats of other apps and of Sheprd
+  are left alone, and so are the saved conversations. An update doesn't run it:
+  chats go on through one.
 - Remove `windows = false`. **Only this line ships it, so it goes last.**
 - Correct `website/apps.json`, Simple's README and `docs/releasing.md`.
 - Publish to winget, the counterpart of the Homebrew cask.
 
 ## Order
 
-1 stands alone and helps every app, so it goes first. 3 needs 2's pipe code. 4 can
-be done beside 2. 5 is last. Open pull requests #623 and #629 edit
-`moonframe-chat/src/lib.rs`, `own.rs` and Simple's `main.luau`: put new code in
-new files, and rebase on them if they land first.
+1 stands alone and helps every app, so it goes first. 2 is under way in #634. 3
+shares its transport but not its code, so it can follow or go beside it. 4 can
+be done beside 2. 5 is last, and ending chats on uninstall needs 2. Open pull
+requests #623 and #629 edit `moonframe-chat/src/lib.rs`, `own.rs` and Simple's
+`main.luau`: put new code in new files, and rebase on them if they land first.
 
 Don't hold 1.11.0 for this. Simple can come to Windows in the next release.
 
@@ -123,6 +142,8 @@ In CI, on `windows-2025`:
 - The chat tests run on Windows, against the pinned `sheprd-acp.exe` playing a
   recorded chat (`mockup --headless`): start, prompt, answer, cancel, drop and
   reattach, resume, end.
+- The installer's uninstall, run silently with a chat going, ends that chat's
+  program and agent and leaves another app's running.
 - The packaged app starts with `HOME` unset, keeps its state over two launches,
   and has the right subsystem, icon and version.
 
@@ -133,7 +154,7 @@ Moonframe or Sheprd:
 - Claude Code answers, asks before a command, builds a window and changes it.
 - The trip map, the project window with its editor and shell, export, a tab.
 - Quit mid-answer and reopen: the chat is still there and went on.
-- Update with a chat running, then uninstall: nothing left running.
+- Update with a chat running: it goes on. Then uninstall: nothing left running.
 - 100%, 150% and mixed-scale displays, light and dark, snapping, an IME.
 - Frame times while an answer streams, against 8.33 ms, and no frames when idle.
 
