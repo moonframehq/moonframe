@@ -1,0 +1,18 @@
+#!/bin/sh
+# Makes the film, from the repository's root with ELEVENLABS_API_KEY set:
+#   make.sh SKILL_DIR MACHINE                 records it and voices it
+#   make.sh SKILL_DIR MACHINE --skip-record   voices the last take again
+# SKILL_DIR is the feature-screencast skill. README.md says how to prepare
+# MACHINE.
+set -eu
+here=$(dirname "$0")
+skill=$1 machine=$2
+shift 2
+python3 "$here/film.py" "$skill" "$here/features/simple-tour.json" --machine "$machine" \
+	--tts elevenlabs:eric --langs en "$@"
+out=target/screencasts/default/elevenlabs-eric/simple-tour
+sh "$here/close.sh" "$out.en.mp4" "$out.mp4" examples/simple/icon.png
+mv "$out.en.srt" "$out.srt"
+rm "$out.en.mp4"
+ffmpeg -v error -y -ss 124 -i "$out.mp4" -frames:v 1 -q:v 3 "$out.jpg"
+echo "$out.mp4"

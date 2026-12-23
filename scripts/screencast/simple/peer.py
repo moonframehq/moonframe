@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+"""The scripted agent of the Simple film: an ACP peer on stdin and stdout.
+
+Sheprd's own Mockup agent only plays text. This one also shows tool calls,
+asks for permission and writes the chat's window, so the film needs no model
+and takes the same time each run. The windows in windows/ are from real chats
+in Simple, or edited from one. Nothing here is the product: the app, its map,
+the editors and the permission request are the real ones.
+"""
+import json, os, pathlib, shutil, subprocess, sys, threading, time, queue
+
+HERE = pathlib.Path(__file__).resolve().parent
+HOME = str(pathlib.Path.home())
+SESSION = "film"
+CWD = os.getcwd()
+inbox, answers, cancelled = queue.Queue(), queue.Queue(), threading.Event()
+calls = 0
+
+
+def send(message):
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
+    sys.stdout.flush()
+
+
+def update(**fields):
+    send({"method": "session/update", "params": {"sessionId": SESSION, "update": fields}})
+
+
+def say(text, speed=1.0):
+    """Streams `text` a few letters at a time."""
+    for i in range(0, len(text), 9):
+        if cancelled.is_set():
+            return
+        update(sessionUpdate="agent_message_chunk", content={"type": "text", "text": text[i:i + 9]})
+        time.sleep(0.028 / speed)
+
+
+def tool(title, kind, seconds, path=None, content=None, raw=None):
+    global calls
+    calls += 1
+    call = {"toolCallId": f"call-{os.getpid()}-{calls}", "title": title, "kind": kind}
+    if path:
+        call["locations"] = [{"path": path}]
+    if raw:
+        call["rawInput"] = raw
+    update(sessionUpdate="tool_call", status="in_progress", **call)
+    time.sleep(seconds)
+    update(sessionUpdate="tool_call_update", toolCallId=call["toolCallId"], status="completed",
+           **({"content": content} if content else {}))
+
+
+def window(name, seconds):
+    """Writes windows/NAME.luau as this chat's window."""
+    text = (HERE / "windows" / f"{name}.luau").read_text().replace("{home}", HOME)
+    path = os.path.join(CWD, "main.luau")
+    old = pathlib.Path(path).read_text() if os.path.exists(path) else None
+    diff = [{"type": "diff", "path": path, "oldText": old, "newText": text}]
+    threading.Timer(max(0, seconds - 0.4), lambda: pathlib.Path(path).write_text(text)).start()
+    tool("Write main.luau", "edit", seconds, path, diff)
+
+
+def ask(title, command):
+    """Asks the user to allow `command`; whether they did."""
+    global calls
+    calls += 1
+    call = {"toolCallId": f"call-{os.getpid()}-{calls}", "title": title, "kind": "execute",
+            "status": "pending", "rawInput": {"command": command}}
+    update(sessionUpdate="tool_call", **call)
+    send({"id": f"ask-{calls}", "method": "session/request_permission", "params": {
+        "sessionId": SESSION, "toolCall": call, "options": [
+            {"optionId": "yes", "name": "Yes", "kind": "allow_once"},
+            {"optionId": "no", "name": "No", "kind": "reject_once"}]}})
+    outcome = (answers.get().get("result") or {}).get("outcome") or {}
+    allowed = outcome.get("optionId") == "yes"
+    update(sessionUpdate="tool_call_update", toolCallId=call["toolCallId"],
+           status="completed" if allowed else "failed")
+    return allowed
+
+
+# The scenes, by words in the prompt ---------------------------------------
+def ideas():
+    say("IDEA: Weekend in Big Sur | Plan a weekend trip from San Francisco to Big Sur, with the stops on a map.\n"
+        "IDEA: Rent or buy? | Should I rent or buy a home?\n"
+        "IDEA: A wedding toast | Help me write a toast for my sister Maya's wedding to Tom.\n"
+        "IDEA: A bakery website | Build a small website for my bakery, Crumb.", 9)
+
+
+def sky():
+    time.sleep(0.7)
+    say("Sunlight is a mix of every color. As it crosses the air, tiny molecules scatter **blue light** "
+        "far more than red, so blue reaches your eyes from every direction.\n\nAt sunset the light crosses "
+        "much more air. Most of the blue is scattered away before it gets to you, and the reds are left.")
+
+
+def trip():
+    time.sleep(0.5)
+    say("I'll put it on a map.\n\n")
+    window("trip", 1.6)
+    say("I opened a map from **San Francisco to Big Sur**, down Highway 1.\n\n"
+        "- **Saturday:** lunch in Monterey, a cliff walk at Point Lobos, then Bixby Bridge.\n"
+        "- **Sunday:** a slow morning in Big Sur, and home.\n\n"
+        "Click a stop for photos. Do you want one night there, or two?\n\n"
+        "::next Add a budget in a tab beside the map\n::next Make it two nights")
+
+
+def budget():
+    time.sleep(0.4)
+    window("trip-budget", 1.5)
+    say("The budget is in a tab beside the map. Drag **Nights** and **People**, and it adds up again.\n\n"
+        "The prices are examples, so tell me yours.\n\n::next Add a packing list")
+
+
+def packing():
+    time.sleep(0.5)
+    window("trip-packing", 1.6)
+    say("There's a packing list in its own tab. It's often foggy on that coast, so I put the warm things first.")
+
+
+def rent():
+    time.sleep(0.5)
+    say("I'll set up a calculator you can put your own numbers into.\n\n")
+    tool("Read slider.luau", "read", 0.4, HOME + "/slider.luau")
+    tool("Read line-chart.luau", "read", 0.4, HOME + "/line-chart.luau")
+    window("rent", 1.6)
+    say("It mostly depends on how long you'll stay. **If you might move within about five years, rent.** "
+        "If you'll stay longer and can afford it, buying often wins.\n\nThe figures are examples, "
+        "so drag the sliders to match your situation.")
+
+
+def room():
+    time.sleep(0.4)
+    window("rent-room", 1.5)
+    say("The room has its own slider and its own line on the chart, and your other numbers are as you left them.")
+
+
+def homes():
+    time.sleep(0.4)
+    window("rent-homes", 1.7)
+    say("Each home has a card with its own price, and the chart shows both. I hid the other settings, "
+        "and still use their values.\n\nChange a price to see which one comes out ahead.")
+
+
+def toast():
+    time.sleep(0.5)
+    window("toast", 1.6)
+    say("I put a first draft beside our chat, and you can type straight into it. The brackets mark "
+        "what only you can fill in.\n\nIf you tell me one thing, make it a story: when did she show up for you?")
+
+
+def story():
+    time.sleep(0.6)
+    window("toast-story", 1.5)
+    say("That's the heart of it. I built the toast around the soup, and dropped the brackets.\n\n"
+        "Read it aloud once: it should take about a minute.")
+
+
+def bakery():
+    root = pathlib.Path(HOME, "Projects", "crumb")
+    time.sleep(0.5)
+    say("I'll make a project for it first.\n\n")
+    if not ask("Create the project", "mkdir -p ~/Projects/crumb && git init ~/Projects/crumb"):
+        return say("Then I'll leave your files alone.")
+    root.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "init", "-q", str(root)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for name in ("index.html", "style.css"):
+        text = (HERE / "site" / name).read_text()
+        (root / name).write_text(text)
+        tool(f"Write {name}", "edit", 0.7, str(root / name),
+             [{"type": "diff", "path": str(root / name), "oldText": None, "newText": text}])
+    subprocess.Popen(["/usr/bin/python3", "-m", "http.server", "8123", "--bind", "127.0.0.1", "-d", str(root)],
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    time.sleep(0.6)
+    window("bakery", 1.2)
+    say("Your bakery has a page. The files are on the left, with an editor and a shell, and the page is beside them.\n\n"
+        "Change the code yourself, or tell me what to change.")
+
+
+SCENES = [("IDEA:", ideas), ("spare room", room), ("two homes", homes), ("sky blue", sky), ("budget", budget), ("packing", packing), ("Big Sur", trip), ("rent or buy", rent),
+          ("six hours", story), ("toast", toast), ("bakery", bakery)]
+
+
+def turn(request):
+    cancelled.clear()
+    prompt = "\n".join(b.get("text", "") for b in request["params"]["prompt"])
+    for words, scene in SCENES:
+        if words in prompt:
+            scene()
+            break
+    else:
+        say("I only know the prompts of the film.")
+    send({"id": request["id"], "result": {"stopReason": "cancelled" if cancelled.is_set() else "end_turn"}})
+
+
+def read():
+    global CWD
+    for line in sys.stdin:
+        message = json.loads(line)
+        method = message.get("method")
+        if method is None:
+            answers.put(message)
+        elif method == "initialize":
+            send({"id": message["id"], "result": {"protocolVersion": 1, "agentCapabilities": {}, "authMethods": []}})
+        elif method == "session/new":
+            CWD = message["params"].get("cwd") or CWD
+            send({"id": message["id"], "result": {"sessionId": SESSION, "modes": {
+                "currentModeId": "default", "availableModes": [
+                    {"id": "default", "name": "Ask First"}, {"id": "acceptEdits", "name": "Accept Edits"},
+                    {"id": "plan", "name": "Plan"}]}}})
+        elif method == "session/prompt":
+            inbox.put(message)
+        elif method == "session/set_mode":
+            send({"id": message["id"], "result": {}})
+            update(sessionUpdate="current_mode_update", currentModeId=message["params"]["modeId"])
+        elif method == "session/cancel":
+            cancelled.set()
+        elif "id" in message:
+            send({"id": message["id"], "error": {"code": -32601, "message": "not in the film"}})
+    inbox.put(None)
+
+
+threading.Thread(target=read, daemon=True).start()
+while (request := inbox.get()) is not None:
+    turn(request)

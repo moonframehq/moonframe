@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Runs the feature-screencast skill's recorder for this film:
+
+  film.py SKILL_DIR FEATURE.json --machine NAME [screencast.py's options]
+
+Two things differ: no title card, and the take is copied over the virtual
+Mac's own network, in a second where the skill's chunks take many minutes.
+"""
+import re
+import subprocess
+import sys
+import time
+from pathlib import PurePosixPath
+
+sys.path.insert(0, sys.argv.pop(1) + "/scripts")
+import screencast  # noqa: E402
+
+PORT = "8765"
+
+
+def no_title(_text, _lang, path):
+    subprocess.run(["magick", "-size", "2x2", "xc:none", f"PNG32:{path}"], check=True)
+
+
+def pull(name, remote, local):
+    movie = PurePosixPath(remote)
+    address = screencast.machine(name, "exec", "--", "ipconfig", "getifaddr", "en0").strip()
+    # Only the movie is served, from a folder of its own, while it is copied.
+    server = screencast.sh(
+        name, 'd=$(mktemp -d) && ln "$1" "$d/" && cd "$d" && '
+              '{ nohup python3 -m http.server "$3" --bind "$2" >/dev/null 2>&1 & echo $!; }',
+        remote, address, PORT)
+    pid = re.search(r"\d+", server).group()
+    try:
+        time.sleep(1)
+        subprocess.run(["curl", "-sSf", "--retry", "5", "--retry-connrefused", "-o", str(local),
+                        f"http://{address}:{PORT}/{movie.name}"], check=True)
+    finally:
+        screencast.machine(name, "exec", "--", "kill", pid)
+    theirs = screencast.sh(name, 'shasum -a 256 "$1"', remote).split()[0]
+    if theirs != screencast.run("shasum", "-a", "256", str(local)).split()[0]:
+        sys.exit("the copied movie does not match the guest's SHA-256")
+
+
+if __name__ == "__main__":
+    screencast.title_card = no_title
+    screencast.pull = pull
+    screencast.main()
