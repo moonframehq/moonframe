@@ -1,0 +1,14 @@
+[app]
+# A small chat for a quick idea, whose agent builds the window it needs: a map
+# for a trip, files and a terminal for a project.
+# `moonframe --profile simple` opens it.
+keep     = []
+name     = "simple"
+requires = ["../projects"]
+title    = "Simple"
+
+[release]
+cask        = "moonframe-simple"
+description = "Small chat whose agent builds the window you need beside it"
+# Chats need a Unix system for now.
+windows = false

@@ -21,7 +21,7 @@ fn read_text(name: &str, path: &Path) -> Result<Arc<str>, Error> {
             path.display()
         )));
     }
-    std::fs::read_to_string(path)
+    crate::disk::read_to_string(path)
         .map(Arc::from)
         .map_err(|error| Error::new(format!("cannot read {}: {error}", path.display())))
 }
@@ -50,6 +50,9 @@ fn fill(batch: &mut [Job]) {
 pub(super) fn read(files: BTreeMap<String, PathBuf>) -> Sources {
     #[cfg(test)]
     if super::startup::baseline() {
+        return serial(files).collect();
+    }
+    if crate::disk::on_this_thread() {
         return serial(files).collect();
     }
     // Match the catalogue budget, including the caller. Avoid the system

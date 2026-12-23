@@ -15,9 +15,11 @@
 //!
 //! Messages, only from `[settings] editors`, each answered `{ reply, action
 //! = "wiki", ok, ... | error }`:
-//! - `wiki = { begin = { op, title } }`: `op` is `ingest`, `query` or
-//!   `lint`; answered with `run` and `drafts`, the folder (from the vault)
-//!   the agent drafts changes to a person's pages in, under their own paths.
+//! - `wiki = { begin = { op, title } }`: `op` is `ingest`, `query`, `lint`
+//!   or `brief` (a briefing on the topic `title`); answered with `run` and
+//!   `drafts`, the folder (from the vault) the agent drafts changes to a
+//!   person's pages in, under their own paths, and for `brief` and `lint`
+//!   `briefing`, the path without extension its briefing goes to.
 //! - `wiki = { finish = run, abandon? }`: the run's record as `record`; a
 //!   query, or an abandoned run, that changed nothing leaves no trace
 //!   (`dropped = true`).
@@ -37,7 +39,7 @@
 use {
     super::session::VaultSession,
     crate::{
-        Actor, Error, History, Saved, proposals,
+        Actor, Error, History, Saved, briefing, proposals,
         wiki::{self, Touched},
     },
     serde::{Deserialize, Serialize},
@@ -49,10 +51,16 @@ use {
     },
 };
 
+// keep-sorted start
+mod brief;
+mod file_back;
+mod spelling;
+mod view;
+// keep-sorted end
+
 pub(super) mod held;
 #[cfg(test)]
 mod tests;
-mod view;
 
 pub(super) use view::view;
 
@@ -226,7 +234,7 @@ pub(super) fn act(vault: &VaultSession, message: &Value, today: &str) -> Result<
         let _ = vault.absorb_external();
         finished
     } else if let Some(back) = message.get("file_back") {
-        file_back(
+        file_back::file_back(
             vault,
             &mut runs,
             text(back, "question"),
@@ -258,7 +266,7 @@ fn begin(
     title: &str,
     today: &str,
 ) -> Result<Value, Error> {
-    if !matches!(op, "ingest" | "query" | "lint") {
+    if !matches!(op, "brief" | "ingest" | "lint" | "query") {
         return Err(Error::Invalid(format!("no wiki operation {op:?}")));
     }
     if title.is_empty() || title.len() > 400 {
@@ -301,7 +309,8 @@ fn begin(
         start: history(vault)?.head_oid()?,
         ..Run::default()
     });
-    Ok(json!({ "run": id, "drafts": drafts }))
+    let briefing = brief::place(vault, op, title, today);
+    Ok(json!({ "run": id, "drafts": drafts, "briefing": briefing }))
 }
 
 /// The folder run `id` drafts changes to a person's pages in.
@@ -339,18 +348,50 @@ fn settle(
 ) -> Result<Vec<Touched>, Error> {
     let history = history(vault)?;
     let mut pages = Vec::new();
-    for path in history.dirty_paths()? {
-        if !wiki::agent_writes(&path) || !crate::is_note(&path) {
-            continue;
-        }
+    let dirty = history
+        .dirty_paths()?
+        .into_iter()
+        .filter(|path| {
+            wiki::agent_writes(path) && (crate::is_note(path) || briefing::is_html_any(path))
+        })
+        .collect();
+    let spellings = spelling::Spellings::new(vault.root(), history, head)?;
+    let dirty = match &spellings {
+        Some(spellings) => spellings.recorded(dirty)?,
+        None => dirty,
+    };
+    for path in dirty {
         let before = match head {
             Some(head) => history.read(head, &path)?,
             None => None,
         };
         let after = read(vault, &path)?;
+        if after == before {
+            // Put back as it was by an earlier page's take-back.
+            continue;
+        }
+        // A briefing's HTML is its companion's: a person's when that is.
+        let theirs = briefing::is_html_any(&path)
+            && brief::theirs(history, head, spellings.as_ref(), &path)?;
+        // A new HTML spelt otherwise than `.html` may open a person's
+        // companion's pair on some disk: never taken as the agent's.
+        let misnamed = briefing::is_html_any(&path) && !briefing::is_html(&path);
+        if (theirs || misnamed) && before.is_none() {
+            if let Some(after) = &after {
+                let why = if theirs {
+                    "its companion is the person's"
+                } else {
+                    "a briefing's HTML is named `.html`"
+                };
+                brief::keep_aside(vault, id, &path, after, why, warnings)?;
+            }
+            continue;
+        }
         if let Some(before) = &before {
             let refused = if wiki::owned_by_human(before) {
                 Some("it is marked `owner: human`".to_string())
+            } else if theirs {
+                Some("its companion is marked `owner: human`".to_string())
             } else {
                 let after = after.as_deref().unwrap_or("");
                 match history.locks(&path) {
@@ -390,6 +431,12 @@ fn settle(
         };
         if let Some(after) = &after {
             warnings.extend(wiki::provenance_problems(&path, after));
+            // Both files of a pair may report the same companion.
+            for problem in briefing::problems(vault.root(), &path, after) {
+                if !warnings.contains(&problem) {
+                    warnings.push(problem);
+                }
+            }
         }
         pages.push(Touched {
             path,
@@ -648,101 +695,6 @@ fn propose_drafts(
     Ok(())
 }
 
-fn file_back(
-    vault: &VaultSession,
-    runs: &mut Vec<Run>,
-    question: &str,
-    answer: &str,
-    today: &str,
-) -> Result<Value, Error> {
-    if question.is_empty() || answer.is_empty() {
-        return Err(Error::Invalid("nothing to file back".to_string()));
-    }
-    if vault.wiki_held() {
-        return Err(Error::Invalid(
-            "a wiki run is going; file it back once it ends".to_string(),
-        ));
-    }
-    vault.absorb_external()?;
-    let title = wiki::title_for(question);
-    let mut path = format!("wiki/{title}.md");
-    let mut n = 2;
-    while vault.root().join(&path).exists() {
-        path = format!("wiki/{title} {n}.md");
-        n += 1;
-    }
-    let page = wiki::answer_page(question, answer, today);
-    vault.write_unrecorded(&path, &page, None)?;
-    let plain = wiki::summary_of(answer);
-    let first_line = if plain.is_empty() {
-        question
-    } else {
-        plain.as_str()
-    };
-    let index = read(vault, "index.md")?;
-    // Listed by the name it got, `Question 2` when the first is taken.
-    let name = path
-        .strip_prefix("wiki/")
-        .and_then(|rest| rest.strip_suffix(".md"))
-        .unwrap_or(&title);
-    let listed = wiki::index_with(index.as_deref().unwrap_or(""), "Answers", name, first_line);
-    vault.write_unrecorded("index.md", &listed, None)?;
-    let mut pages = vec![
-        Touched {
-            path: path.clone(),
-            change: "added".to_string(),
-        },
-        Touched {
-            path: "index.md".to_string(),
-            change: if index.is_some() {
-                "modified"
-            } else {
-                "added"
-            }
-            .to_string(),
-        },
-    ];
-    let entry = wiki::log_entry(today, "query", question, &pages, &[]);
-    let log = read(vault, "log.md")?;
-    vault.write_unrecorded(
-        "log.md",
-        &wiki::append_log(log.as_deref().unwrap_or(""), &entry),
-        None,
-    )?;
-    pages.push(Touched {
-        path: "log.md".to_string(),
-        change: if log.is_some() {
-            "modified"
-        } else {
-            "added"
-        }
-        .to_string(),
-    });
-    let parent = history(vault)?.head_oid()?;
-    let paths: Vec<&str> = pages.iter().map(|page| page.path.as_str()).collect();
-    let commit = vault.commit_run(
-        &paths,
-        Actor::Assistant,
-        &wiki::commit_message("query", question),
-    )?;
-    let run = Run {
-        id: format!("w{}", now_ms()),
-        op: "query".to_string(),
-        title: question.to_string(),
-        day: today.to_string(),
-        started_ms: now_ms(),
-        status: "accepted".to_string(),
-        parent,
-        commit,
-        pages,
-        entry,
-        ..Run::default()
-    };
-    let answer = json!({ "record": summary(&run), "path": path });
-    runs.push(run);
-    Ok(answer)
-}
-
 /// Applies the proposals of run `id` that are in `reviewed` (those the
 /// person saw), oldest first, each as their edit merged with what changed in
 /// the page since. The first that fails stops it, and the run stays for
@@ -777,6 +729,7 @@ fn accept(
             continue;
         }
         let done = match &proposal.base {
+            _ if let Err(error) = proposals::check_fits(vault.root(), &proposal) => Err(error),
             None if vault.root().join(&proposal.path).exists() => {
                 Err(Error::Exists(proposal.path.clone()))
             },

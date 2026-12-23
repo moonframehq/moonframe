@@ -3,14 +3,14 @@
 //! the cursor it reached, so only what it missed is sent again.
 
 use {
-    crate::{Phase, Shared, lock, send},
+    crate::{Chat, Phase, Shared, lock, own, program, send},
     herdr_chat_protocol::{
-        ClientKind, ClientMessage, Command, CommandId, EndpointId, REVISION, ServerMessage,
-        VERSION, read_frame, write_frame,
+        ClientKind, ClientMessage, Command, CommandId, EndpointId, PermissionId, REVISION,
+        ServerMessage, VERSION, read_frame, write_frame,
     },
     moonframe_providers::Handle,
     serde_json::json,
-    std::{os::unix::net::UnixStream, thread, time::Duration},
+    std::{os::unix::net::UnixStream, path::Path, thread, time::Duration},
 };
 
 /// How long a chat that dropped is tried again before it counts as ended.
@@ -28,7 +28,7 @@ pub(crate) fn attach(shared: Shared, host: Handle, id: String, endpoint: Endpoin
 }
 
 fn run(shared: &Shared, host: &Handle, id: &str, endpoint: &EndpointId) {
-    let Some(address) = herdr_chat_protocol::endpoint_address(endpoint) else {
+    let Some(address) = program::endpoint::address(endpoint) else {
         return;
     };
     let mut failures = 0;
@@ -63,11 +63,11 @@ fn run(shared: &Shared, host: &Handle, id: &str, endpoint: &EndpointId) {
             chat.phase = Phase::Ended("the chat program ended".to_owned());
             chat.held.clear();
             state.unsaved |= chat.agent != crate::recording::AGENT;
-            state.dirty = true;
+            state.touch(id);
             return;
         }
         chat.phase = Phase::Reconnecting;
-        state.dirty = true;
+        state.touch(id);
         drop(state);
         thread::sleep(RETRY);
     }
@@ -80,7 +80,10 @@ fn closing(shared: &Shared, id: &str) -> bool {
 
 /// One connection, until it drops; true when the program said it exits.
 fn session(shared: &Shared, host: &Handle, id: &str, mut stream: UnixStream) -> bool {
-    let since = lock(shared).chat(id).and_then(|chat| chat.cursor);
+    let (since, suggests) = {
+        let state = lock(shared);
+        (state.chat(id).and_then(|chat| chat.cursor), state.suggests)
+    };
     let hello = ClientMessage::Hello {
         client: ClientKind::Gui,
         revision: REVISION,
@@ -102,7 +105,7 @@ fn session(shared: &Shared, host: &Handle, id: &str, mut stream: UnixStream) -> 
                 // What was sent while it started goes first.
                 let mut writer = writer;
                 for (command_id, held) in std::mem::take(&mut chat.held) {
-                    if !command(&mut writer, command_id, held) {
+                    if !command(&mut writer, command_id, held, suggests) {
                         return false;
                     }
                 }
@@ -111,6 +114,8 @@ fn session(shared: &Shared, host: &Handle, id: &str, mut stream: UnixStream) -> 
         },
         Err(_) => return false,
     }
+    // Requests answered here, while the program still shows them as open.
+    let mut answered = Vec::new();
     loop {
         let message = match read_frame::<_, ServerMessage>(&mut stream) {
             Ok(Some(message)) => message,
@@ -169,6 +174,12 @@ fn session(shared: &Shared, host: &Handle, id: &str, mut stream: UnixStream) -> 
             },
             ServerMessage::Bye { .. } => return true,
         }
+        let builds = state.builds;
+        if let Some(chat) = state.chat_mut(id)
+            && !answer_own(chat, builds, &mut answered)
+        {
+            return false;
+        }
         if let Some(session) = state
             .chat(id)
             .and_then(|chat| chat.transcript.as_ref())
@@ -193,13 +204,73 @@ fn session(shared: &Shared, host: &Handle, id: &str, mut stream: UnixStream) -> 
             agent.clone_into(&mut chat.agent);
             state.unsaved = true;
         }
-        state.dirty = true;
+        state.touch(id);
     }
 }
 
+/// Answers what the chat's agent needs no user for (see `own`), once each:
+/// all it asks in a mode that never asks, else, where it `builds`, what
+/// changes its window; false when the connection dropped. `answered` holds those still open.
+fn answer_own(chat: &mut Chat, builds: bool, answered: &mut Vec<PermissionId>) -> bool {
+    let (Some(transcript), Some(writer)) = (&chat.transcript, &mut chat.writer) else {
+        return true;
+    };
+    answered.retain(|id| transcript.permissions.iter().any(|asked| asked.id == *id));
+    if transcript.permissions.len() == answered.len() {
+        return true;
+    }
+    let cwd = Path::new(&chat.cwd);
+    let mut answers = own::freely(transcript);
+    if builds {
+        answers.extend(own::answers(
+            transcript,
+            cwd,
+            moonframe_providers::editable(),
+        ));
+    }
+    for answer in answers {
+        let Command::Answer { permission, .. } = &answer else {
+            continue;
+        };
+        if answered.contains(permission) {
+            continue;
+        }
+        answered.push(*permission);
+        if !command(writer, CommandId::random(), answer, false) {
+            return false;
+        }
+    }
+    true
+}
+
 /// Sends `command` to the chat's program; false when it is not attached.
-pub(crate) fn command(writer: &mut UnixStream, id: CommandId, command: Command) -> bool {
-    write_frame(writer, &ClientMessage::Command { command, id }).is_ok()
+/// With `suggests`, a prompt asks the agent for the messages it suggests
+/// next (moonframe-chat-view's `Suggestions`).
+pub(crate) fn command(
+    writer: &mut UnixStream,
+    id: CommandId,
+    command: Command,
+    suggests: bool,
+) -> bool {
+    let asks = suggests && matches!(command, Command::Prompt { .. });
+    let message = ClientMessage::Command { command, id };
+    if !asks {
+        return write_frame(writer, &message).is_ok();
+    }
+    asking(&message).is_some_and(|message| write_frame(writer, &message).is_ok())
+}
+
+/// A prompt whose origin says suggestions show as buttons. The pinned
+/// protocol predates `Origin::suggests`, which Sheprd's chat program reads
+/// (an older one ignores it): once the pin has it, set it in `commands`.
+fn asking(message: &ClientMessage) -> Option<serde_json::Value> {
+    let mut message = serde_json::to_value(message).ok()?;
+    if let Some(origin) = message.pointer_mut("/command/origin")
+        && origin.is_object()
+    {
+        origin["suggests"] = json!(true);
+    }
+    Some(message)
 }
 
 #[cfg(test)]

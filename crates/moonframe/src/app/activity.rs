@@ -46,7 +46,10 @@ impl MoonframeApp {
         let started = std::time::Instant::now();
         // A `ui.luau` component's controls only message it: the workspace
         // refuses the rest, and no window or page is the component's to drive.
-        if moonframe_core::luau_mount::is_key(from) && !matches!(action, Action::Send { .. }) {
+        // Nor is one a mod someone sent may drive.
+        if (moonframe_core::luau_mount::is_key(from) || moonframe_core::entries::is_received(from))
+            && !matches!(action, Action::Send { .. })
+        {
             return;
         }
         if let Action::Browser { to, id, command } = action {

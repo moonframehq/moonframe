@@ -1,9 +1,6 @@
 //! Loading a module into its [`Slot`] and drawing its view.
 
-use {
-    crate::workspace::*,
-    std::{fs, hash::BuildHasher},
-};
+use {crate::workspace::*, std::hash::BuildHasher};
 
 // keep-sorted start
 #[cfg(test)]
@@ -143,7 +140,7 @@ impl Slot {
     }
 
     fn load(&mut self, name: &str, path: &Path, library: &Library) {
-        match fs::read_to_string(path) {
+        match crate::disk::read_to_string(path) {
             Ok(source) => self.load_source(name, &source, Some(path), library),
             Err(error) => {
                 if self.module.is_none() {

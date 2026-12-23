@@ -17,6 +17,7 @@ mod desktop;
 mod devtools;
 mod dock;
 mod edit;
+mod grow;
 mod guard;
 mod hotkey;
 mod icon;
@@ -50,6 +51,7 @@ pub use {
     devtools::{Devtools, DevtoolsPlace, MAX_SOURCE},
     dock::Dock,
     edit::{Edit, EditChange, Splice},
+    grow::Room,
     guard::Guard,
     hotkey::Hotkey,
     icon::{AppIcon, ICON_TYPES},
@@ -171,6 +173,9 @@ pub enum Request {
     /// `app:zoom`: the page zoom of every window, 0.8 to 2 (1 is 100%);
     /// kept across launches and shared as `app.zoom`.
     Zoom(f32),
+    /// `app:grow`: makes the window at least this wide and high, within its
+    /// screen, never smaller than it is; or gives that room back.
+    Grow(Room),
     /// `app:web-window`: an https address opened in a window of its own
     /// that shares the app's browsers' sign-ins.
     WebWindow(String),
@@ -306,6 +311,7 @@ requests! {
     "pdf" => |msg| pdf::pdf(msg).map(Request::Pdf),
     "privacy" => |msg| privacy::privacy(msg).map(Request::Privacy),
     "text" => |msg| text::text(msg).map(Request::Text),
+    "grow" => |msg| grow::grow(msg).map(Request::Grow),
     "zoom" => |msg| zoom::zoom(msg).map(Request::Zoom),
     "variants" => |msg| variants::variants(msg).map(Request::Variants),
     "web-window" => |msg| web_window::web_window(msg).map(Request::WebWindow),

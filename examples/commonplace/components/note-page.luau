@@ -4,6 +4,11 @@
 -- its markdown to edit, styled as typed; Escape or a click elsewhere puts
 -- the page back. Each edit sends the note's whole text to the drawing mod.
 -- Links with a cached favicon (the notes provider's `favicons`) get it.
+-- With `live`, a ```commonplace fence runs as a live block: a `ui.luau`
+-- component reading the vault through the notes provider (`live` queries,
+-- answered as it changes), its writes sent to the drawing mod as
+-- `live_write`. Blocks the provider lists in the note's `live` run; others
+-- show as code with Run, which the provider keeps by hash.
 
 -- Where the body starts: after the frontmatter, if any.
 local function body_start(text: string): number
@@ -37,7 +42,9 @@ local function split(text: string): { Part }
 		local fence = string.match(line, "^%s*```") ~= nil or string.match(line, "^%s*~~~") ~= nil
 		if fenced then
 			last = stop
-			fenced = not fence
+			-- Closed by a fence alone, as in CommonMark: a ```commonplace
+			-- line inside another fence is its text.
+			fenced = string.match(line, "^%s*```+%s*$") == nil and string.match(line, "^%s*~~~+%s*$") == nil
 		elseif fence then
 			from = from or pos
 			last = stop
@@ -87,6 +94,10 @@ type State = {
 	-- A link was just clicked: the click on the block around it is not an
 	-- edit.
 	linked: boolean,
+	-- The notes each live block's latest answers name, by block id and
+	-- answer: the only ones it may change. Each answer holds at most a
+	-- page of rows, and a block at most eight answers.
+	seen: { [string]: { [string]: { [string]: boolean } } },
 }
 
 -- The note's whole text with `draft` as the block. A new block left empty
@@ -259,11 +270,166 @@ local function field(state: State)
 	}
 end
 
+-- A live block's source: the lines between its fences, each with its line
+-- break (as the notes provider hashes it); nil when `text` is not a closed
+-- ```commonplace fence.
+local function live_source(text: string): string?
+	local lines = string.split(text, "\n")
+	if #lines < 2 or not string.match(lines[1], "^ ? ? ?```commonplace%s*$") then
+		return nil
+	end
+	if not string.match(lines[#lines], "^%s*```+%s*$") then
+		return nil
+	end
+	local body = {}
+	for at = 2, #lines - 1 do
+		table.insert(body, (string.gsub(lines[at], "%s+$", "")) .. "\n")
+	end
+	return table.concat(body)
+end
+
+-- A short key for the note at `path`, so a block's id (and its worker and
+-- queries) belongs to one note: the first block of another note with the
+-- same source is another block, started over.
+local function note_key(path: string?): string
+	local hash = 5381
+	for at = 1, #(path or "") do
+		hash = (hash * 33 + string.byte(path :: string, at)) % 4294967296
+	end
+	return string.format("%08x", hash)
+end
+
+-- A live block: its component, and a button to edit its source.
+local function live_view(index: number?, nth: number, source: string, note: any)
+	local id = `live-{nth}-{note_key(note.path)}`
+	return ui.column {
+		class = "note-live",
+		ui.row {
+			class = "note-live-head",
+			align = "center",
+			ui.icon { "blocks", class = "note-live-icon" },
+			ui.spacer(),
+			index and ui.row { class = "note-live-edit", msg = { block = index }, tooltip = "Edit the block's source", ui.icon { "code", size = "small" } },
+		},
+		ui.luau {
+			id = id,
+			source = source,
+			approved = note.live or {},
+			run = { live_run = id },
+			send = { live = id },
+		},
+	}
+end
+
 -- The block `index`, as the page shows it: clickable to edit.
 local function block_view(index: number, text: string, favicons: { [string]: string })
 	local body = linked_lines(text, favicons, "link")
 		or ui.markdown { wikify(text), link = "link", images = true }
 	return ui.column { class = "note-block", msg = { block = index }, body }
+end
+
+-- What a live block may change, through the drawing mod: one per send.
+local WRITES = { "set_prop", "task", "link", "unlink" }
+
+-- Keeps the notes the answer `view` names (`data.path`, each row's
+-- `path`) as the ones that answer lets the block change, in place of what
+-- its last one named.
+local function remember(state: State, id: string, view: string, data: any)
+	local named: { [string]: boolean } = {}
+	if type(data) == "table" then
+		if type(data.path) == "string" then
+			named[data.path] = true
+		end
+		if type(data.rows) == "table" then
+			for _, row in data.rows do
+				if type(row) == "table" and type(row.path) == "string" then
+					named[row.path] = true
+				end
+			end
+		end
+	end
+	state.seen = state.seen or {}
+	local answers = state.seen[id] or {}
+	answers[view] = named
+	state.seen[id] = answers
+end
+
+-- Whether one of block `id`'s latest answers names `path`.
+local function answered(state: State, id: string, path: string): boolean
+	for _, named in (state.seen or {})[id] or {} do
+		if named[path] then
+			return true
+		end
+	end
+	return false
+end
+
+-- Whether the notes provider takes `watch` in place of a block's queries,
+-- as its limits say: a table of at most `MAX_QUERIES` queries once names
+-- past `MAX_NAME` bytes (which it drops) are left out, or nothing.
+local MAX_QUERIES = 8
+local MAX_NAME = 64
+local function takes(watch: any): boolean
+	if watch == nil then
+		return true
+	elseif type(watch) ~= "table" then
+		return false
+	end
+	local count = 0
+	for name in watch do
+		if type(name) == "string" and #name <= MAX_NAME then
+			count += 1
+		end
+	end
+	return count <= MAX_QUERIES
+end
+
+-- A live block's message, or the notes provider's answer to one: queries
+-- go to the provider, answers back to the block. Opening a note and
+-- changing one only follow a control the person used in the block
+-- (`person`), and a change only reaches a note the block's own answers
+-- named, so a block that runs can show the vault but never edits it on
+-- its own.
+local function live_message(state: State, msg: any, note: any): { any }?
+	local id = msg.live
+	-- A block of the note this page showed before is not answered or heard.
+	if type(id) ~= "string" or string.sub(id, -8) ~= note_key(note.path) then
+		return nil
+	end
+	if msg.view ~= nil or msg.error ~= nil then
+		if type(msg.view) == "string" then
+			remember(state, id, msg.view, msg.data)
+		end
+		local answer = if msg.view ~= nil then { view = msg.view, data = msg.data } else { error = msg.error }
+		return { { to = `luau:{id}`, msg = answer } }
+	end
+	local data = msg.data
+	if type(data) ~= "table" then
+		return nil
+	elseif data.watch ~= nil then
+		-- Its queries are these now: answers to any others are forgotten,
+		-- once the provider would take them (else it keeps the old ones).
+		local answers: { [string]: { [string]: boolean } }? = if state.seen then state.seen[id] else nil
+		if answers and takes(data.watch) then
+			for view in answers do
+				if type(data.watch) ~= "table" or data.watch[view] == nil then
+					answers[view] = nil
+				end
+			end
+		end
+		return { { to = "provider:notes", msg = { live = { block = id, note = note.path, watch = data.watch } } } }
+	elseif msg.person ~= true then
+		return nil
+	elseif type(data.open) == "string" then
+		return { { to = "parent", msg = { open = data.open } } }
+	end
+	for _, key in WRITES do
+		local write = data[key]
+		if type(write) == "table" and type(write.path) == "string" and answered(state, id, write.path) then
+			return { { to = "parent", msg = { live_write = { [key] = write } } } }
+		end
+	end
+	return nil
 end
 
 return component {
@@ -276,6 +442,7 @@ return component {
 		id = "keeps the editing state; one per place the page shows",
 		note = "the notes provider's `note` view: { path, title, text, info = { props }, favicons }",
 		width = "max text width in pixels (default 680)",
+		live = "true runs ```commonplace fences as live blocks (the drawing mod relays their `live_write`s to the notes provider)",
 	},
 	styles = {
 		[".note-page"] = { padding = { 28, 40, 40, 40 }, gap = 14 },
@@ -295,6 +462,11 @@ return component {
 		[".note-favicon"] = { radius = 3 },
 		[".note-favicon-none"] = { color = "muted-foreground", size = "small" },
 		[".note-more"] = { height = 120 },
+		[".note-live"] = { gap = 4, padding = { 8, 10 }, radius = 8, border = "all", border_color = "border", margin = { 4, 0 } },
+		[".note-live-head"] = { gap = 6 },
+		[".note-live-icon"] = { color = "muted-foreground", size = "small" },
+		[".note-live-edit"] = { padding = 2, radius = 4, color = "muted-foreground" },
+		[".note-live-edit:hover"] = { background = "list-hover" },
 	},
 	example = {
 		id = "example",
@@ -309,7 +481,7 @@ return component {
 	init = function(previous: any): State
 		local state = previous or {}
 		-- An edit doesn't outlive the app: the text is saved as it is typed.
-		return { editing = nil, before = "", after = "", draft = "", base = "", shown = "", created = false, linked = false, path = state.path }
+		return { editing = nil, before = "", after = "", draft = "", base = "", shown = "", created = false, linked = false, path = state.path, seen = {} }
 	end,
 
 	update = function(state: State, msg: any, props: any)
@@ -318,7 +490,16 @@ return component {
 		end
 		local note: any = props.note or {}
 		local text: string = note.text or ""
-		if msg.msg == "link" then
+		if msg.live ~= nil then
+			local sends = live_message(state, msg, note)
+			if sends then
+				return state, sends
+			end
+			return
+		elseif msg.live_run then
+			-- Run pressed: the provider keeps it by hash, outside the note.
+			return state, { { to = "provider:notes", msg = { live_approve = msg.hash } } }
+		elseif msg.msg == "link" then
 			-- The block around the link hears the same click next.
 			state.linked = true
 			return state, { { to = "parent", msg = msg } }
@@ -383,24 +564,38 @@ return component {
 			end
 		end
 		local body: { Element } = {}
+		-- Live blocks are numbered in the note's order, so each keeps its
+		-- place (and state) while blocks around it change.
+		local nth = 0
+		local function place(index: number?, chunk: string): Element
+			local source = if props.live then live_source(chunk) else nil
+			if source then
+				nth += 1
+				return live_view(index, nth, source, note)
+			end
+			if index then
+				return block_view(index, chunk, favicons)
+			end
+			return linked_lines(chunk, favicons, "link") or ui.markdown { wikify(chunk), link = "link", images = true }
+		end
 		if editing then
 			for index, part in split(around.before) do
-				table.insert(body, block_view(index, string.sub(around.before, part.from, part.to), favicons))
+				table.insert(body, place(index, string.sub(around.before, part.from, part.to)))
 			end
 			table.insert(body, field(state))
+			-- The block being edited keeps its number, so the blocks after it
+			-- keep theirs (and their state) while it is edited.
+			if props.live and live_source(state.shown) then
+				nth += 1
+			end
 			-- `after` has no frontmatter of its own: split it as a body.
 			local rest = "---\n---\n" .. around.after
 			for _, part in split(rest) do
-				local chunk = string.sub(rest, part.from, part.to)
-				table.insert(
-					body,
-					linked_lines(chunk, favicons, "link")
-						or ui.markdown { wikify(chunk), link = "link", images = true }
-				)
+				table.insert(body, place(nil, string.sub(rest, part.from, part.to)))
 			end
 		else
 			for index, part in split(text) do
-				table.insert(body, block_view(index, string.sub(text, part.from, part.to), favicons))
+				table.insert(body, place(index, string.sub(text, part.from, part.to)))
 			end
 		end
 		local page: { any } = {}

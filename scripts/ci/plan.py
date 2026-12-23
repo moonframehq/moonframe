@@ -127,6 +127,7 @@ TOOLING_GLOBS = (
     "scripts/test_sealed_bundle.py",
     "scripts/thumbbench/*",
     "scripts/update-usage-messages.py",
+    "scripts/viewbench.py",
     "scripts/window-shot.*",
     "specs/tla/*",
     # keep-sorted end

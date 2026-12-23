@@ -27,6 +27,7 @@ type Props = {
 	travel: string?,
 	marker: string?,
 	selected: number?,
+	zoom: number?,
 	event: string?,
 	routed: any,
 	height: number?,
@@ -63,6 +64,7 @@ return component {
 		["provider"] = "where the tiles come from (default \"openstreetmap\"); see `MapProvider` in types/moonframe.d.luau",
 		["key"] = "the provider's API key, for those that need one",
 		["selected"] = "index of the stop drawn in the accent colour",
+		["zoom"] = "with a single stop, how close to show it (11 is a town, 14 a neighbourhood); without it, as close as the map goes",
 		["event"] = "key of the message a click on a stop sends, default \"stop\": { stop = index }",
 		["height"] = "pixels (default: fill the parent)",
 		["grow"] = "take the free space along the parent's axis",
@@ -101,13 +103,16 @@ return component {
 			end
 			legs = routed
 		end
+		local only = if props.zoom and #props.stops == 1 then props.stops[1] else nil
 		return ui.map {
 			class = "route-map",
 			provider = props.provider :: any,
 			key = props.key,
-			pins = pins,
+			pins = pins :: any,
 			routes = legs :: any,
 			routed = props.routed,
+			center = if only then { only.lat, only.lon } else nil,
+			zoom = if only then props.zoom else nil,
 			to = props.to,
 			height = props.height,
 			grow = props.grow,

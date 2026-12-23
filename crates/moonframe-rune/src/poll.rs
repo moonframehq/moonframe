@@ -53,7 +53,7 @@ impl Ui {
                 tracing::trace!(target: "moonframe::interaction",
                     at_us=%moonframe_core::perf::unix_micros(), renderer="rune",
                     stage="mailbox_drain", provider=%provider.escape_debug());
-                let Some((data, input)) = newest.take_with_input() else {
+                let Some((data, input)) = newest.take_causal() else {
                     return false;
                 };
                 if !*captured && matches!(data, Data::VirtualList(_)) {
@@ -63,7 +63,12 @@ impl Ui {
                     }
                     *captured = true;
                 }
-                self.workspace_mut().set_host_input(&provider, data, input);
+                moonframe_providers::Accepted::apply(
+                    input,
+                    &mut self.workspace_mut(),
+                    &provider,
+                    data,
+                );
             },
             Event::Link { provider, link } => {
                 self.links.insert(provider, link.data());

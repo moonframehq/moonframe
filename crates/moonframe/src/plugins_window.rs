@@ -1,0 +1,458 @@
+//! The app menu's Plugins…: the reviewed plugins made for this app, and the
+//! ones installed, to install, remove, and turn on or off. The host owns
+//! this window, not a mod, so a plugin cannot install another. What needs a
+//! yes in the terminal (`moonframe mod install`) needs one here too.
+
+use {
+    crate::{actions::Dismiss, packages::plugins, paths::Folders},
+    futures::{
+        StreamExt as _,
+        channel::{mpsc, oneshot},
+    },
+    gpui_kit::{
+        component::{
+            ActiveTheme as _, Disableable as _, Icon, Root, Sizable as _,
+            button::{Button, ButtonCustomVariant, ButtonVariants as _},
+            input::{Input, InputEvent, InputState},
+            menu::{DropdownMenu as _, PopupMenuItem},
+            spinner::Spinner,
+            switch::Switch,
+            tooltip::Tooltip,
+        },
+        prelude::FluentBuilder as _,
+        *,
+    },
+    plugins::{Listing, Plugin},
+    std::path::PathBuf,
+};
+
+mod tile;
+mod view;
+
+const WIDTH: f32 = 720.;
+const HEIGHT: f32 = 560.;
+
+/// The reviewed list, as far as it has arrived.
+enum Listed {
+    Loading,
+    Ready(Vec<Listing>),
+    Failed(String),
+}
+
+/// What waits for the user's yes, over the list.
+enum Question {
+    /// A plugin asks to do these; `answer` lets its install go on, and
+    /// dropped, declines.
+    Install {
+        title: String,
+        /// Where it comes from, if it is not from the reviewed list.
+        unreviewed: Option<String>,
+        asks: Vec<String>,
+        answer: std::sync::mpsc::Sender<bool>,
+    },
+    /// The address of a repository to install from, being typed.
+    Add,
+    Remove {
+        id: String,
+        title: String,
+        link: bool,
+    },
+}
+
+/// A plugin being changed.
+struct Busy {
+    id: String,
+    title: String,
+}
+
+/// What a plugin's install asks from its thread.
+type Asked = (Vec<String>, std::sync::mpsc::Sender<bool>);
+/// What is installed, and the pictures it brings.
+type Read = (Vec<Plugin>, tile::Named);
+
+pub(crate) struct PluginsWindow {
+    folders: Folders,
+    /// A list to read instead of the published one.
+    list: Option<PathBuf>,
+    /// The folder plugins go in; none with `--no-user`.
+    own: Option<PathBuf>,
+    listed: Listed,
+    installed: Vec<Plugin>,
+    /// Whether that was read once. Nothing changes before: a read started
+    /// before a change must not show after it.
+    read: bool,
+    pictures: tile::Pictures,
+    /// Hears the app draw, while a running plugin has no picture yet.
+    waiting: Option<Subscription>,
+    /// The plugin being changed: one at a time.
+    busy: Option<Busy>,
+    question: Option<Question>,
+    /// Why the last change failed.
+    problem: Option<String>,
+    search: Entity<InputState>,
+    /// The repository typed in [`Question::Add`], and the text refused last,
+    /// with why: shown until the field holds another.
+    address: Entity<InputState>,
+    refused: Option<(String, String)>,
+    focus: FocusHandle,
+    _heard: [Subscription; 3],
+}
+
+impl PluginsWindow {
+    /// Opens the window, on the plugins in `list` if one is named; `then` gets the handle to raise it.
+    pub(crate) fn open(
+        folders: Folders,
+        list: Option<PathBuf>,
+        then: impl FnOnce(Option<WindowHandle<Root>>, &mut App) + 'static,
+        cx: &mut App,
+    ) {
+        let bounds = Bounds::centered(None, size(px(WIDTH), px(HEIGHT)), cx);
+        let options = WindowOptions {
+            focus: !crate::background(),
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(px(480.), px(360.))),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Plugins".into()),
+                ..Default::default()
+            }),
+            app_id: Some(crate::app_id()),
+            ..Default::default()
+        };
+        crate::opening::window(
+            options,
+            |window, cx| {
+                let view = cx.new(|cx| Self::new(folders, list, window, cx));
+                cx.new(|cx| Root::new(view, window, cx))
+            },
+            |opened, cx| {
+                let opened = opened
+                    .inspect_err(|error| tracing::warn!("cannot open the plugins window: {error}"));
+                then(opened.ok(), cx);
+            },
+            cx,
+        );
+    }
+
+    fn new(
+        folders: Folders,
+        list: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search plugins"));
+        search.update(cx, |search, cx| search.focus(window, cx));
+        let changes = cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
+        let address =
+            cx.new(|cx| InputState::new(window, cx).placeholder("owner/repo or a git URL"));
+        let entered = cx.subscribe(&address, |this, _, event: &InputEvent, cx| match event {
+            // Only the address: the field may still hold the keys when the
+            // question whether to trust it opens, which takes a click.
+            InputEvent::PressEnter { .. } if matches!(this.question, Some(Question::Add)) => {
+                this.answer(true, cx);
+            },
+            InputEvent::Change => cx.notify(),
+            _ => {},
+        });
+        // What a plugin draws may have changed behind this window.
+        let raised = cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                this.draw_pictures(cx);
+            }
+        });
+        let mut this = Self {
+            own: folders.own(),
+            folders,
+            list,
+            listed: Listed::Loading,
+            installed: Vec::new(),
+            read: false,
+            pictures: tile::Pictures::default(),
+            waiting: None,
+            busy: None,
+            question: None,
+            problem: None,
+            search,
+            address,
+            refused: None,
+            focus: cx.focus_handle(),
+            _heard: [changes, entered, raised],
+        };
+        this.load(cx);
+        this.read_installed(cx);
+        this
+    }
+
+    /// Fetches the reviewed list.
+    fn load(&mut self, cx: &mut Context<Self>) {
+        self.listed = Listed::Loading;
+        cx.notify();
+        let (folders, list) = (self.folders.clone(), self.list.clone());
+        let listed = cx.background_executor().spawn(async move {
+            let listed = plugins::listed(&folders.app_name(), list.as_deref())?;
+            let pictures = tile::listed(&listed);
+            Ok((listed, pictures))
+        });
+        cx.spawn(async move |this, cx| {
+            let listed = listed.await;
+            let _ = this.update(cx, |this, cx| {
+                this.listed = match listed {
+                    Ok((listed, pictures)) => {
+                        this.pictures.listed = pictures;
+                        Listed::Ready(listed)
+                    },
+                    Err(problem) => Listed::Failed(problem),
+                };
+                this.draw_pictures(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Reads what is installed, from the disk.
+    fn read_installed(&mut self, cx: &mut Context<Self>) {
+        let Some(own) = self.own.clone() else {
+            return;
+        };
+        let installed = cx
+            .background_executor()
+            .spawn(async move { read_installed(&own) });
+        cx.spawn(async move |this, cx| {
+            let installed = installed.await;
+            let _ = this.update(cx, |this, cx| {
+                this.read = true;
+                match installed {
+                    Ok(installed) => this.show_installed(installed, cx),
+                    Err(problem) => this.problem = Some(problem),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn show_installed(&mut self, (installed, pictures): Read, cx: &mut Context<Self>) {
+        self.installed = installed;
+        self.pictures.own = pictures;
+        self.draw_pictures(cx);
+        cx.notify();
+    }
+
+    fn install(&mut self, listing: Listing, cx: &mut Context<Self>) {
+        let title = listing.title.clone();
+        let shipped = self.folders.shipped();
+        self.change(listing.id(), title, None, cx, move |own, asked| {
+            plugins::install(own, &shipped, &listing, &|asks| {
+                wait_for_answer(asked, asks)
+            })
+        });
+    }
+
+    /// Opens the question for a repository's address.
+    fn ask_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.refused = None;
+        self.question = Some(Question::Add);
+        self.address.update(cx, |address, cx| {
+            address.set_value("", window, cx);
+            address.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    /// Installs from the repository typed, or says why it is not one.
+    fn add(&mut self, cx: &mut Context<Self>) {
+        let address = self.address.read(cx).value().trim().to_owned();
+        let id = match crate::packages::source_id(&address) {
+            Ok(id) => id,
+            Err(problem) => {
+                self.refused = Some((address, problem));
+                self.question = Some(Question::Add);
+                return;
+            },
+        };
+        let name = id.rsplit('/').next().unwrap_or(&id).to_owned();
+        let shipped = self.folders.shipped();
+        self.change(id, name, Some(address.clone()), cx, move |own, asked| {
+            plugins::install_address(own, &shipped, &address, &|asks| {
+                wait_for_answer(asked, asks)
+            })
+        });
+    }
+
+    fn remove(&mut self, id: String, title: String, cx: &mut Context<Self>) {
+        self.change(id.clone(), title, None, cx, move |own, _| {
+            plugins::remove(own, &id)
+        });
+    }
+
+    fn turn(&mut self, id: String, title: String, on: bool, cx: &mut Context<Self>) {
+        self.change(id.clone(), title, None, cx, move |own, _| {
+            plugins::set_enabled(own, &id, on)
+        });
+    }
+
+    /// Runs `change` on the plugin `id`, showing it busy, then lays the app
+    /// over again. A thread of its own, since it may wait on git, or on the
+    /// user, for minutes. It goes on if this window closes, except that a
+    /// question left open is then answered no.
+    fn change(
+        &mut self,
+        id: String,
+        title: String,
+        unreviewed: Option<String>,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&std::path::Path, &mpsc::UnboundedSender<Asked>) -> Result<(), String>
+        + Send
+        + 'static,
+    ) {
+        let Some(own) = self.own.clone().filter(|_| self.can_change()) else {
+            return;
+        };
+        self.busy = Some(Busy {
+            id,
+            title: title.clone(),
+        });
+        self.problem = None;
+        cx.notify();
+        let folders = self.folders.clone();
+        let (ask, mut asked) = mpsc::unbounded::<Asked>();
+        let (finish, finished) = oneshot::channel();
+        let started = std::thread::Builder::new()
+            .name("plugins".to_owned())
+            .spawn(move || {
+                let done = change(&own, &ask);
+                drop(ask);
+                let _ = finish.send((done, read_installed(&own)));
+            });
+        if let Err(error) = started {
+            tracing::warn!("cannot start changing a plugin: {error}");
+        }
+        cx.spawn(async move |this, cx| {
+            while let Some((asks, answer)) = asked.next().await {
+                let (title, unreviewed) = (title.clone(), unreviewed.clone());
+                let _ = this.update(cx, |this, cx| {
+                    this.question = Some(Question::Install {
+                        title,
+                        unreviewed,
+                        asks,
+                        answer,
+                    });
+                    cx.notify();
+                });
+            }
+            let (done, installed) = finished.await.unwrap_or_else(|_| {
+                let problem = "it stopped before it was done".to_owned();
+                (Err(problem.clone()), Err(problem))
+            });
+            if done.is_ok() {
+                crate::app::plugins::packages_changed(folders, cx).await;
+            }
+            let _ = this.update(cx, |this, cx| {
+                // With the change done, so no row can be clicked as it was.
+                this.busy = None;
+                this.question = None;
+                if let Ok(installed) = installed {
+                    this.show_installed(installed, cx);
+                }
+                this.problem = done
+                    .err()
+                    .filter(|problem| problem != plugins::DECLINED)
+                    .map(|problem| {
+                        tracing::warn!("{title}: {problem}");
+                        let first = in_short(&problem);
+                        format!("{title}: {first}")
+                    });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Answers the open question.
+    fn answer(&mut self, yes: bool, cx: &mut Context<Self>) {
+        match self.question.take() {
+            Some(Question::Install { answer, .. }) => {
+                let _ = answer.send(yes);
+            },
+            Some(Question::Add) if yes => self.add(cx),
+            Some(Question::Remove { id, title, .. }) if yes => self.remove(id, title, cx),
+            _ => {},
+        }
+        cx.notify();
+    }
+
+    /// Escape or ⌘W: says no to an open question, else closes the window.
+    fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.question.is_some() {
+            self.answer(false, cx);
+        } else {
+            window.remove_window();
+        }
+    }
+
+    fn is_installed(&self, id: &str) -> bool {
+        self.installed
+            .iter()
+            .any(|plugin| plugin.id.eq_ignore_ascii_case(id))
+    }
+
+    fn can_change(&self) -> bool {
+        self.read && self.busy.is_none() && self.own.is_some()
+    }
+
+    fn is_busy(&self, id: &str) -> bool {
+        self.busy.as_ref().is_some_and(|busy| busy.id == id)
+    }
+
+    /// The reviewed entry the installed `plugin` came from, if it is listed.
+    fn listing(&self, plugin: &Plugin) -> Option<&Listing> {
+        self.listing_of(&plugin.id)
+    }
+
+    fn listing_of(&self, id: &str) -> Option<&Listing> {
+        let Listed::Ready(listed) = &self.listed else {
+            return None;
+        };
+        listed
+            .iter()
+            .find(|listing| listing.id().eq_ignore_ascii_case(id))
+    }
+}
+
+fn read_installed(own: &std::path::Path) -> Result<Read, String> {
+    let installed = plugins::installed(own)?;
+    let pictures = tile::own(&installed);
+    Ok((installed, pictures))
+}
+
+/// Shows what a plugin asks and waits, on its install's thread, for the
+/// user's answer; no, once the window is gone.
+fn wait_for_answer(asked: &mpsc::UnboundedSender<Asked>, asks: Vec<String>) -> bool {
+    let (answer, answered) = std::sync::mpsc::channel();
+    asked.unbounded_send((asks, answer)).is_ok() && answered.recv().unwrap_or(false)
+}
+
+/// One line of `problem`: our own hint in brackets if it ends with one, else
+/// the first, as git explains itself over several.
+fn in_short(problem: &str) -> &str {
+    let hint = problem.lines().last().and_then(|line| {
+        line.strip_prefix('(')
+            .and_then(|line| line.strip_suffix(')'))
+    });
+    hint.or_else(|| problem.lines().next()).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_problem_shows_its_hint_or_its_first_line() {
+        let short = super::in_short;
+        assert_eq!(short("git clone: no\n(check the name)"), "check the name");
+        assert_eq!(short("git clone: no\n\nPlease make sure"), "git clone: no");
+        assert_eq!(short(""), "");
+    }
+}

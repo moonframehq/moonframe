@@ -179,6 +179,9 @@ impl RenderOnce for Field {
         let body = if self.input.multiline && self.input.grow {
             frame = frame.min_h_0();
             body.flex_1().min_h(line * rows as f32)
+        } else if self.input.multiline && self.input.max_rows.is_some() && editor.is_some() {
+            // The engine takes the height of its wrapped lines, up to `max_rows`.
+            body.min_h(line * self.input.rows as f32)
         } else {
             body.h(line * rows as f32)
         };

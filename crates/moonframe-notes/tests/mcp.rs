@@ -499,17 +499,24 @@ fn proposes_edits_to_the_persons_notes() {
     );
     assert_eq!(pending[0].base.as_deref(), Some(original.as_str()));
 
-    // Proposing for the agent's own page, or the same text, is refused.
+    // A new page of the agent's own is made with write, and an existing
+    // note needs the hash it was read at.
     let own = call(
         &mut server,
         "propose_edit",
-        json!({ "path": "wiki/Duplicate.md", "text": "x", "reason": "r" }),
+        json!({ "path": "wiki/Brand new.md", "text": "x", "reason": "r" }),
     );
     assert!(own.unwrap_err().contains("write"));
+    let blind = call(
+        &mut server,
+        "propose_edit",
+        json!({ "path": note, "text": "x", "reason": "r" }),
+    );
+    assert!(blind.unwrap_err().contains("hash"));
     let same = call(
         &mut server,
         "propose_edit",
-        json!({ "path": note, "text": original, "reason": "r" }),
+        json!({ "path": note, "text": original, "reason": "r", "hash": seen["hash"] }),
     );
     assert!(same.is_err());
     // A new note of the person's can be proposed too.
@@ -693,4 +700,248 @@ fn refuses_paths_and_messages_that_would_slip_past_the_rules() {
     let message = entry["message"].as_str().unwrap();
     assert!(!message.trim_end().contains('\n'), "{message:?}");
     assert_eq!(entry["moved"], false);
+}
+
+#[test]
+fn proposes_what_write_refuses_in_the_agents_own_pages() {
+    let (temp, mut server) = server();
+    // The page's lines predate history, so they are the person's.
+    let page = "wiki/Desirable difficulties.md";
+    let seen = call(&mut server, "read", json!({ "path": page })).unwrap();
+    let args =
+        json!({ "path": page, "text": "Rewritten.\n", "hash": seen["hash"], "reason": "tighten" });
+    assert!(
+        call(&mut server, "write", args.clone())
+            .unwrap_err()
+            .contains("propose_edit")
+    );
+    let proposed = call(&mut server, "propose_edit", args).unwrap();
+    assert!(proposed["id"].is_string());
+    assert_ne!(read(&temp, page), "Rewritten.\n");
+}
+
+#[test]
+fn a_new_note_keeps_its_message_and_size_limit() {
+    let (_temp, mut server) = server();
+    let page = "wiki/Interleaving.md";
+    call(
+        &mut server,
+        "write",
+        json!({ "path": page, "text": "Mix topics.\n", "message": "ingest: Make It Stick" }),
+    )
+    .unwrap();
+    let history = server.vault().node_history(page, 1, None).unwrap();
+    assert!(
+        history[0].message.starts_with("ingest: Make It Stick"),
+        "{:?}",
+        history[0].message
+    );
+    // Text at the limit would pass it once its id is added: refused.
+    let big = "a".repeat(moonframe_notes::MAX_FILE as usize - 1) + "\n";
+    let refused = call(
+        &mut server,
+        "write",
+        json!({ "path": "wiki/Huge.md", "text": big }),
+    );
+    assert!(refused.is_err());
+    assert!(call(&mut server, "read", json!({ "path": "wiki/Huge.md" })).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn links_never_lead_writes_or_proposals_out_of_the_vault() {
+    let (temp, mut server) = server();
+    let outside = tempfile::tempdir().unwrap();
+    // A new note under a linked folder.
+    std::os::unix::fs::symlink(outside.path(), temp.path().join("wiki/out")).unwrap();
+    let made = call(
+        &mut server,
+        "write",
+        json!({ "path": "wiki/out/New.md", "text": "x\n" }),
+    );
+    assert!(made.is_err());
+    assert!(!outside.path().join("New.md").exists());
+    // A run folder that is a link.
+    let proposals = temp.path().join(".commonplace/proposals");
+    fs::create_dir_all(&proposals).unwrap();
+    std::os::unix::fs::symlink(outside.path(), proposals.join("leak")).unwrap();
+    let seen = call(&mut server, "read", json!({ "path": "inbox.md" })).unwrap();
+    let leaked = call(
+        &mut server,
+        "propose_edit",
+        json!({ "path": "inbox.md", "text": "x\n", "reason": "r", "hash": seen["hash"], "run": "leak" }),
+    );
+    assert!(leaked.is_err());
+    assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+    assert!(server.vault().proposals(Some("leak")).is_err());
+}
+
+#[test]
+fn a_note_history_leaves_out_is_not_judged() {
+    let (temp, mut server) = server();
+    // An ignored page is never in history: whose words it holds is unknown.
+    fs::write(temp.path().join(".gitignore"), "wiki/Private.md\n").unwrap();
+    fs::write(temp.path().join("wiki/Private.md"), "Someone's words.\n").unwrap();
+    let seen = call(&mut server, "read", json!({ "path": "wiki/Private.md" })).unwrap();
+    let refused = call(
+        &mut server,
+        "write",
+        json!({ "path": "wiki/Private.md", "text": "Gone.\n", "hash": seen["hash"] }),
+    );
+    assert!(refused.unwrap_err().contains("history"));
+    assert_eq!(read(&temp, "wiki/Private.md"), "Someone's words.\n");
+}
+
+#[test]
+fn a_proposal_made_from_an_old_read_keeps_the_persons_later_edit() {
+    let (temp, mut server) = server();
+    let note = "notes/Spaced repetition.md";
+    let seen = call(&mut server, "read", json!({ "path": note })).unwrap();
+    let original = seen["text"].as_str().unwrap().to_string();
+    // The person edits the note between the agent's read and its proposal.
+    let theirs = original.replace("beats cramming", "beats cramming (mostly)");
+    fs::write(temp.path().join(note), &theirs).unwrap();
+    let proposed = original.replace(
+        "- cards from every book",
+        "- cards from every book\n- one per idea",
+    );
+    let answer = call(
+        &mut server,
+        "propose_edit",
+        json!({ "path": note, "text": proposed, "reason": "r", "hash": seen["hash"] }),
+    )
+    .unwrap();
+    let pending = server.vault().proposals(None).unwrap();
+    assert_eq!(pending[0].base.as_deref(), Some(original.as_str()));
+    let mut vault =
+        Vault::open_with_index(temp.path(), &temp.path().with_extension("index.sqlite")).unwrap();
+    vault
+        .accept_proposal(answer["id"].as_str().unwrap(), "test")
+        .unwrap();
+    let now = read(&temp, note);
+    assert!(
+        now.contains("(mostly)") && now.contains("- one per idea"),
+        "{now}"
+    );
+}
+
+#[test]
+fn proposals_are_bounded_like_notes() {
+    let (temp, mut server) = server();
+    let seen = call(&mut server, "read", json!({ "path": "inbox.md" })).unwrap();
+    let huge = "a".repeat(moonframe_notes::MAX_FILE as usize + 1);
+    let refused = call(
+        &mut server,
+        "propose_edit",
+        json!({ "path": "inbox.md", "text": huge, "reason": "r", "hash": seen["hash"] }),
+    );
+    assert!(refused.unwrap_err().contains("larger"));
+    // A long reason is cut short, never a reason to lose the proposal.
+    let long_reason = call(
+        &mut server,
+        "propose_edit",
+        json!({ "path": "inbox.md", "text": "x\n", "reason": "r".repeat(5000), "hash": seen["hash"] }),
+    )
+    .unwrap();
+    let kept = server.vault().proposals(None).unwrap();
+    assert_eq!(kept.len(), 1);
+    assert!(kept[0].reason.len() <= 4096 && kept[0].reason.ends_with('…'));
+    // Accepting refuses a note the merge would push past the limit.
+    let original = seen["text"].as_str().unwrap().to_string();
+    let near = moonframe_notes::MAX_FILE as usize - original.len() - 16;
+    let grown = format!("{original}{}\n", "b".repeat(near));
+    let mine = call(
+        &mut server,
+        "propose_edit",
+        json!({ "path": "inbox.md", "text": grown, "reason": "grow", "hash": seen["hash"] }),
+    )
+    .unwrap();
+    fs::write(
+        temp.path().join("inbox.md"),
+        format!("{}{original}", "c\n".repeat(64)),
+    )
+    .unwrap();
+    let mut vault =
+        Vault::open_with_index(temp.path(), &temp.path().with_extension("index.sqlite")).unwrap();
+    let refused = vault.accept_proposal(mine["id"].as_str().unwrap(), "t");
+    assert!(refused.unwrap_err().to_string().contains("larger"));
+    assert!(read(&temp, "inbox.md").len() < 1024);
+    vault
+        .reject_proposal(long_reason["id"].as_str().unwrap())
+        .unwrap();
+    vault.reject_proposal(mine["id"].as_str().unwrap()).unwrap();
+    // One planted on disk past the limit is never listed, so never applied.
+    let dir = temp.path().join(".commonplace/proposals/planted");
+    fs::create_dir_all(&dir).unwrap();
+    let planted = json!({
+        "id": "01PLANTED", "run": "planted", "path": "inbox.md", "reason": "r", "by": "assistant",
+        "created": "2026-12-22T00:00:00Z", "base": null,
+        "text": "a".repeat(moonframe_notes::MAX_FILE as usize + 1),
+    });
+    fs::write(dir.join("01PLANTED.json"), planted.to_string()).unwrap();
+    assert!(
+        server
+            .vault()
+            .proposals(Some("planted"))
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn the_journal_skips_only_the_snapshot_history_began_with() {
+    let (temp, mut server) = server();
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    // An agent's commit through the engine itself, borrowing the snapshot's
+    // message, is still that day's work.
+    let mut vault =
+        Vault::open_with_index(temp.path(), &temp.path().with_extension("index.sqlite")).unwrap();
+    vault
+        .create_as(
+            "wiki/Spacing.md",
+            "Space it out.\n",
+            moonframe_notes::Actor::Assistant,
+        )
+        .unwrap();
+    let text = vault.read("wiki/Spacing.md").unwrap();
+    vault
+        .write_as(
+            "wiki/Spacing.md",
+            &format!("{text}More.\n"),
+            Some(&text),
+            "t",
+            moonframe_notes::Actor::Assistant,
+            "Initialize vault history",
+        )
+        .unwrap();
+    // And through the MCP server, which never passes that message on.
+    call(
+        &mut server,
+        "write",
+        json!({ "path": "wiki/Masked too.md", "text": "x\n", "message": "Initialize vault history" }),
+    )
+    .unwrap();
+    let points = vault.day_summary(&today).unwrap().points.join("\n");
+    assert!(
+        points.contains("[[Spacing]]") && points.contains("[[Masked too]]"),
+        "{points}"
+    );
+    // The fixture's notes came in with the snapshot: not that day's work.
+    assert!(!points.contains("[[Forgetting curve]]"), "{points}");
+}
+
+#[test]
+fn writes_notes_only_never_a_briefings_html() {
+    let (temp, mut server) = server();
+    for tool in ["write", "propose_edit"] {
+        let refused = call(
+            &mut server,
+            tool,
+            json!({ "path": "briefings/b.html", "text": "<p>x</p>", "reason": "r" }),
+        )
+        .unwrap_err();
+        assert!(refused.contains("not a note"), "{tool}: {refused}");
+    }
+    assert!(!temp.path().join("vault/briefings/b.html").exists());
+    assert!(!temp.path().join("briefings/b.html").exists());
 }

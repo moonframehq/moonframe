@@ -475,7 +475,17 @@ fn handle_public_explain(ws: &Workspace, state: &HostState, fields: &Map<String,
         false,
         obs.as_ref(),
     )
-    .map(|exp| to_json(&exp.data()))
+    .and_then(|exp| {
+        let mut report = to_json(&exp.data());
+        moonframe_providers::window_agent::attach_timeline(
+            &mut report,
+            ws,
+            &owner,
+            READ_SCOPE,
+            revision,
+        )?;
+        Ok(report)
+    })
     .unwrap_or_else(|e| error_json(e.code()))
 }
 

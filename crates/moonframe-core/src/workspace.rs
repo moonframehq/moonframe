@@ -10,6 +10,8 @@
 //! ```
 
 // keep-sorted start
+mod agents;
+mod ahead;
 mod capture;
 mod cause;
 mod commands;
@@ -32,6 +34,8 @@ mod windows;
 
 pub(crate) use scope::read_style;
 pub use {
+    agents::{AgentOffer, agent_mod},
+    ahead::ReadAhead,
     capture::{
         CaptureError, CaptureGrant, CapturePicker, ComponentCapture, ComponentReplay, EditPreview,
         EditUndo, InteractionPreview, InteractionReplay, ReplayJob, ReplayResult, ReplayedEdit,
@@ -163,6 +167,8 @@ pub struct Workspace {
     trace: std::rc::Weak<causal::Session>,
     /// Messages for providers that the app forwards outside this workspace.
     outbox: Vec<(String, String, Data)>,
+    /// What instances no longer drawn sent as they left, to deliver next.
+    left: Vec<(String, String, Data)>,
     /// What modules asked of the app itself (`to = "app:<what>"`), with
     /// who asked, for the app to carry out.
     requests: Vec<(String, Request)>,
@@ -470,6 +476,7 @@ impl Workspace {
             host_problems: BTreeMap::new(),
             trace: Default::default(),
             outbox: Vec::new(),
+            left: Vec::new(),
             requests: Vec::new(),
             appearance: (Appearance::System, BTreeMap::new()),
             topics: persist
@@ -553,6 +560,14 @@ impl Workspace {
     /// installed, keeping the state of mods that stay.
     /// Static preview workspaces never accept source roots.
     pub fn set_roots(&mut self, roots: Roots) {
+        self.set_roots_using(roots, |_| None);
+    }
+
+    fn set_roots_using(
+        &mut self,
+        roots: Roots,
+        prepared: impl FnOnce(&Self) -> Option<Vec<Component>>,
+    ) {
         if self.inert {
             return;
         }
@@ -560,7 +575,7 @@ impl Workspace {
             self.shell_generation = Default::default();
         }
         self.roots = roots;
-        self.reload();
+        self.reload_using(prepared, |_| {});
     }
 
     /// Shares `value` with every view as `app.<key>`, and draws again the

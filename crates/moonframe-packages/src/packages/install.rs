@@ -2,7 +2,7 @@
 
 use {
     super::{
-        Contents, DIR, Entry, List,
+        App, Contents, DIR, Entry, List,
         git::{checkout, git, head, resolve, short},
         source::{Source, expand_home, package_name},
     },
@@ -230,7 +230,13 @@ fn update_one(
         .and_then(|mut contents| {
             contents.add_links(&incoming, links)?;
             contents.placed(folder);
-            Ok(contents)
+            // An app is asked about once, as a whole, and brings what it
+            // requires: a plugin must not turn into one behind an update.
+            match (App::read(folder)?.is_some(), contents.app.is_some()) {
+                (false, true) => Err(format!("{name} is now an app; install it as one")),
+                (true, false) => Err(format!("{name} is no longer an app; remove it first")),
+                _ => Ok(contents),
+            }
         })
         .and_then(|contents| approve(&contents));
     let _ = git(folder, &["worktree", "remove", "--force", &shown]);
@@ -297,6 +303,7 @@ pub struct Installed {
     /// The checked-out commit, abbreviated.
     pub commit: Option<String>,
     pub contents: Result<Contents, String>,
+    pub folder: PathBuf,
 }
 
 pub fn installed(user: &Path) -> Result<Vec<Installed>, String> {
@@ -317,6 +324,7 @@ pub fn installed(user: &Path) -> Result<Vec<Installed>, String> {
                 enabled: entry.enabled,
                 link: entry.link,
                 reference: entry.reference,
+                folder,
             }
         })
         .collect())

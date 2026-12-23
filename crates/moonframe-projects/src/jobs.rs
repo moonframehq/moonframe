@@ -2,7 +2,12 @@
 //! each on a thread; what they found is picked up at the next tick.
 
 use {
-    crate::{git::run, last_name, tilde},
+    crate::{
+        git::run,
+        last_name,
+        scan::{Found, Summaries},
+        tilde,
+    },
     chrono::NaiveDateTime,
     serde_json::{Value, json},
     std::{
@@ -22,6 +27,11 @@ pub(crate) enum Done {
     },
     /// What `gh` said of the open project.
     Forge(Value),
+    /// A look through every project, and which one it was.
+    Scan {
+        number: u64,
+        rows: (Vec<Found>, Summaries),
+    },
 }
 
 /// Finished jobs, waiting for the next tick.
@@ -33,13 +43,21 @@ impl Finished {
         std::mem::take(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
-    /// Runs `work` on a thread of its own.
-    pub(crate) fn start(&self, work: impl FnOnce() -> Done + Send + 'static) {
+    /// Runs `work` on a thread of its own, then `after` once it can be taken.
+    pub(crate) fn start(
+        &self,
+        work: impl FnOnce() -> Done + Send + 'static,
+        after: impl FnOnce() + Send + 'static,
+    ) {
         let finished = self.clone();
         thread::spawn(move || {
             let done = work();
-            let mut list = finished.0.lock().unwrap_or_else(PoisonError::into_inner);
-            list.push(done);
+            finished
+                .0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(done);
+            after();
         });
     }
 }

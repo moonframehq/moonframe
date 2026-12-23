@@ -46,6 +46,8 @@ mod list_rows;
 mod list_scroll;
 mod list_scrollbar;
 pub(crate) mod list_viewport;
+#[cfg(feature = "map")]
+mod map_frame_bench;
 mod markdown_frame_bench;
 mod markdown_link_held;
 mod markdown_scroll;
@@ -63,8 +65,11 @@ mod page_width_bench;
 mod panel_window;
 mod paste;
 mod pick_block;
+mod plugins;
+mod project_editor;
 mod reach_end;
 mod reach_end_bench;
+mod received_window;
 mod regressions;
 #[cfg(all(
     feature = "messaging",
@@ -97,6 +102,8 @@ mod window_agent;
 mod window_closed;
 mod window_size;
 mod windows;
+mod wrapped_rows;
+mod wrapped_rows_bench;
 mod zoom;
 // keep-sorted end
 

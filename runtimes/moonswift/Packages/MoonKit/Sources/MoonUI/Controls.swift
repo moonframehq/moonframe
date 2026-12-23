@@ -183,17 +183,29 @@ private struct InputNode: View {
             .onChange(of: workspace.settled) {
                 // It has heard everything typed: another value is its own
                 // choice, as when it refuses an edit or clears the field.
+                // A key pressed since it settled is unheard, and stays.
+                guard !workspace.isAnswering else { return }
                 let value = node.string("value") ?? ""
                 if value != text { text = value }
-            }
-            .onChange(of: text) { _, value in
-                if value != node.string("value") ?? "" {
-                    event(node.props["change"], value: .string(value)).map(send)
-                }
             }
             .onSubmit {
                 event(node.props["submit"], value: .string(text)).map(send)
             }
+    }
+
+    /// Sends an edit as it is made, not in a later view update: an answer to
+    /// an earlier key arriving between the two would find nothing waiting,
+    /// and put back the text from before this one.
+    private var typed: Binding<String> {
+        Binding {
+            text
+        } set: { value in
+            guard value != text else { return }
+            text = value
+            if value != node.string("value") ?? "" {
+                event(node.props["change"], value: .string(value)).map(send)
+            }
+        }
     }
 
     @ViewBuilder
@@ -201,13 +213,13 @@ private struct InputNode: View {
         let placeholder = node.string("placeholder") ?? ""
         switch node.kind {
         case .input where node.flag("secret"), .secure:
-            bordered(SecureField(placeholder, text: $text))
+            bordered(SecureField(placeholder, text: typed))
         case .editor:
-            TextEditor(text: $text)
+            TextEditor(text: typed)
                 .frame(minHeight: node.number("minHeight").map { CGFloat($0) } ?? 80)
         default:
             bordered(
-                TextField(placeholder, text: $text, axis: node.flag("multiline") ? .vertical : .horizontal)
+                TextField(placeholder, text: typed, axis: node.flag("multiline") ? .vertical : .horizontal)
                     .lineLimit(node.flag("multiline") ? 1...(node.integer("lines", in: 1...10_000) ?? 6) : 1...1)
             )
         }

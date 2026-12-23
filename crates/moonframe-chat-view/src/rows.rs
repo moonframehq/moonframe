@@ -3,7 +3,11 @@
 //! and a prompt loses its context frame and its file lines.
 
 use {
-    crate::{Limits, text, tool, unframe},
+    crate::{
+        Limits,
+        auto::{Sender, told},
+        suggest, text, tool, unframe,
+    },
     herdr_chat_protocol::{
         ATTACHED, Agent, Author, Entry, EntryKind, Guest, HandedOver, NoticeLevel, Tool,
         Transcript, TurnEnd,
@@ -30,6 +34,9 @@ pub enum Row {
         /// than typing it: `Bob via tma`.
         #[serde(skip_serializing_if = "Option::is_none")]
         guest: Option<String>,
+        /// Auto sent it, not the user.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        auto: bool,
     },
     /// The agent's answer, Markdown.
     Answer {
@@ -237,7 +244,11 @@ pub(crate) fn rows(transcript: &Transcript, working: bool, limits: &Limits) -> V
             EntryKind::Tool(_) | EntryKind::Thought { .. } => run.push(entry),
             other => {
                 flush(&mut rows, &mut run, &steps, false, limits);
-                rows.push(row(key, other, streaming, limits));
+                let row = row(key, other, streaming, limits);
+                // An answer may hold nothing but suggestions.
+                if !matches!(&row, Row::Answer { text, .. } if text.is_empty()) {
+                    rows.push(row);
+                }
             },
         }
     }
@@ -245,7 +256,7 @@ pub(crate) fn rows(transcript: &Transcript, working: bool, limits: &Limits) -> V
     rows
 }
 
-fn key(entry: &Entry) -> String {
+pub(crate) fn key(entry: &Entry) -> String {
     format!("e{}", entry.id.0)
 }
 
@@ -258,7 +269,7 @@ fn row(key: String, kind: &EntryKind, streaming: bool, limits: &Limits) -> Row {
         EntryKind::Handoff(handed) => handoff(key, handed),
         EntryKind::Agent { text } => Row::Answer {
             key,
-            text: text::tail(text, limits.answer),
+            text: text::tail(&suggest::without(text, streaming), limits.answer),
             streaming,
         },
         EntryKind::Image { author, .. } => Row::Image {
@@ -391,6 +402,7 @@ fn user(key: String, text: &str, files: usize, guest: Option<&Guest>, limits: &L
         files: names,
         context: context.is_some(),
         guest: guest.map(guest_name),
+        auto: told(text).0 == Some(Sender::Auto),
     }
 }
 
@@ -468,7 +480,7 @@ fn flush(
         .iter()
         .rev()
         .find(|tool| tool::running(tool.status))
-        .and_then(|tool| text::first_line(&tool.title, 300));
+        .and_then(|tool| text::first_line(&text::called(&tool.title), 300));
     let files = totals(&items);
     let mut diagrams: Vec<DiagramRef> = Vec::new();
     for tool in &tools {
@@ -559,4 +571,21 @@ pub(crate) fn last_line(rows: &[Row]) -> Option<String> {
         Row::User { text, .. } => text::first_line(text, 200),
         _ => None,
     })
+}
+
+/// The opening of the agent's last answer, as plain text for a list of
+/// chats; `None` before it has answered, or when that answer is only code.
+pub(crate) fn reply(transcript: &Transcript) -> Option<String> {
+    let running = transcript.status != herdr_chat_protocol::Status::Idle;
+    let text = transcript
+        .entries
+        .iter()
+        .rev()
+        .find_map(|entry| match &entry.kind {
+            EntryKind::Agent { text } => {
+                Some(suggest::without(text, running)).filter(|text| !text.trim().is_empty())
+            },
+            _ => None,
+        })?;
+    text::plain(&text, 300)
 }

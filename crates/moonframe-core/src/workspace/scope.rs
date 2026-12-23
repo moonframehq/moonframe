@@ -5,11 +5,11 @@
 use {
     super::*,
     crate::{
+        disk,
         read::{Cx, Read as _},
         vm::{self, Meter},
     },
     mlua::Value,
-    std::fs,
 };
 
 /// How far up an instance's owners a scope is looked for.
@@ -204,7 +204,7 @@ impl Workspace {
 }
 
 /// A hash of every file the entry's mod is made of.
-fn revision(entry: &crate::entries::Entry) -> u64 {
+pub(super) fn revision(entry: &crate::entries::Entry) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     let files = [entry.mod_file(), entry.style_file()]
@@ -212,7 +212,7 @@ fn revision(entry: &crate::entries::Entry) -> u64 {
         .chain(entry.components().into_values());
     for path in files {
         path.hash(&mut hash);
-        fs::read(&path).unwrap_or_default().hash(&mut hash);
+        disk::read(&path).unwrap_or_default().hash(&mut hash);
     }
     hash.finish()
 }
@@ -221,7 +221,7 @@ fn revision(entry: &crate::entries::Entry) -> u64 {
 /// none without the file.
 pub(crate) fn read_style(path: &Path, sheet: &Stylesheet) -> Result<Rules, Error> {
     let within = |error: Error| Error::new(format!("{}: {error}", path.display()));
-    let source = match fs::read_to_string(path) {
+    let source = match disk::read_to_string(path) {
         Ok(source) => source,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Ok(Rules::default());
