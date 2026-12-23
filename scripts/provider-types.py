@@ -86,9 +86,37 @@ def rename_references(body: str, aliases, prefix: str, generics: str) -> str:
     return "".join(tokens)
 
 
+# luau-lsp gives up on a function of more signatures ("Code is too complex
+# to typecheck"), and with it on the whole definitions file.
+MAX_OVERLOADS = 8
+BUILT_IN = pathlib.Path("app")
+
+
+def send_overloads(messages):
+    """`send`'s signatures for `messages`, each (provider, type, folder). One
+    each, and when there are too many, the last built-in providers share one:
+    their messages are still checked, though against each other's types too,
+    and an app's own providers stay exact."""
+    own = [entry for entry in messages if BUILT_IN not in entry[2].parents]
+    built_in = [entry for entry in messages if BUILT_IN in entry[2].parents]
+    # The last signature is the one for any other name.
+    room = MAX_OVERLOADS - 1
+    ranked = own + built_in
+    shared = ranked[room - 1 :] if len(ranked) > room else []
+    groups = [[entry] for entry in messages if entry not in shared]
+    if shared:
+        groups.append(sorted(shared))
+    signatures = []
+    for group in groups:
+        to = " | ".join(f'"provider:{name}"' for name, _, _ in group)
+        msg = " | ".join(kind for _, kind, _ in group)
+        signatures.append(f"((to: {to}) -> (msg: {msg}) -> Send)")
+    return [*signatures, "((to: string) -> (msg: Data) -> Send)"]
+
+
 def generate(found):
     """The aliases section and the fields section."""
-    types, fields, overloads = [], [], []
+    types, fields, messages = [], [], []
     for name, folder in found.items():
         aliases = declared(folder)
         if "Published" not in aliases:
@@ -102,8 +130,8 @@ def generate(found):
         key = name if re.fullmatch(r"[A-Za-z_]\w*", name) else f'["{name}"]'
         fields.append(f"\t{key}: {prefix}Published?,\n")
         if "Message" in aliases:
-            overloads.append(f'((to: "provider:{name}") -> (msg: {prefix}Message) -> Send)')
-    overloads.append("((to: string) -> (msg: Data) -> Send)")
+            messages.append((name, prefix + "Message", folder))
+    overloads = send_overloads(messages)
     aliases_text = (
         "".join(types)
         + "\n-- A message for `update` to return: `send \"provider:desk\" { watch = id }`\n"
