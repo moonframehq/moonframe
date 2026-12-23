@@ -20,7 +20,14 @@ use {
     },
     moonframe_packages::paths::Folders,
     moonframe_providers::Natives,
-    std::{cell::RefCell, fs, path::Path, rc::Rc, sync::Arc, time::Duration},
+    std::{
+        cell::RefCell,
+        fs,
+        path::Path,
+        rc::Rc,
+        sync::Arc,
+        time::{Duration, Instant},
+    },
 };
 
 const SHELL: &str = r#"
@@ -53,9 +60,11 @@ fn click(cx: &mut VisualTestContext, selector: &'static str) {
     cx.run_until_parked();
 }
 
-/// Waits for a change made on the window's own thread.
+/// Waits for a change made on the window's own thread. It reads files on
+/// another first, which can take many seconds beside the rest of the suite.
 fn until(cx: &mut VisualTestContext, what: &str, done: impl Fn(&mut VisualTestContext) -> bool) {
-    for _ in 0..500 {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while Instant::now() < deadline {
         cx.run_until_parked();
         if done(cx) {
             return;
