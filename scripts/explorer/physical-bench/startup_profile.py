@@ -237,7 +237,9 @@ def budget_sample(backend, parsed, timeline, origin, idle):
     shown = parsed["frames"][present["seq"]]
     if not origin <= shown["acquire_ns"] <= shown["commit_before_ns"] <= shown["commit_after_ns"]:
         raise ValueError("inconsistent drawable lifetime")
-    submission = (shown["commit_after_ns"] - origin) / 1e6
+    # Metal can finish while the submitting thread is still in commit or
+    # descheduled before recording its return. Only entry bounds GPU end.
+    commit_start = (shown["commit_before_ns"] - origin) / 1e6
     ready = ms("startup_button_ready")
     cal = parsed["calibrate"]
     offset = cal["mono_mid_ns"] - cal["media_ns"]
@@ -246,7 +248,7 @@ def budget_sample(backend, parsed, timeline, origin, idle):
     if shown.get("status") != 4 or shown.get("gpu_end_media_ns", 0) <= 0:
         raise ValueError("no successful GPU completion for the first positive drawable")
     usable = (shown["gpu_end_media_ns"] + offset - origin) / 1e6
-    if not (ms(f"{backend}_first_view_done") <= ready <= submission <= usable
+    if not (ms(f"{backend}_first_view_done") <= ready <= commit_start <= usable
             <= ms("first_positive_present")):
         raise ValueError("cannot link first positive drawable to a ready view")
     idle_seqs = set()
@@ -263,7 +265,7 @@ def budget_sample(backend, parsed, timeline, origin, idle):
         "control_ready_ms": ready,
         "first_usable_frame_ms": usable,
         "first_gpu_commit_ms": ms("first_commit"),
-        "shown_commit_ms": submission,
+        "shown_commit_ms": (shown["commit_after_ns"] - origin) / 1e6,
         "first_positive_present_ms": ms("first_positive_present"),
         "idle_start_ms": (begin - origin) / 1e6,
         "idle_duration_ms": (end - begin) / 1e6,

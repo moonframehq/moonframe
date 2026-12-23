@@ -166,6 +166,21 @@ class MetalTests(unittest.TestCase):
                 report["gpui"]["pairs"] = pairs({**sample, field: sample["shown_commit_ms"] + 1})
                 budget.evaluate(report)
 
+    def test_gpu_can_finish_before_commit_return_is_recorded(self):
+        frame = self.probe["frames"][3]
+        frame["commit_after_ns"] = 18_000_000
+        sample = self.sample()
+        self.assertEqual(sample["shown_commit_ms"], 18)
+        self.assertEqual(sample["first_usable_frame_ms"], 15)
+        report = native()
+        report["gpui"]["pairs"] = pairs(sample)
+        self.assertEqual(budget.evaluate(report)["failures"], [])
+
+        # GPU completion must still follow the start of commit at 9 ms.
+        frame["gpu_end_media_ns"] = 7_000_000
+        with self.assertRaises(ValueError):
+            self.sample()
+
     def test_first_positive_is_by_time_and_idle_is_deduplicated(self):
         self.probe["events"].extend([
             ("acquire", 4, 4_000_000_000, 10, 1),

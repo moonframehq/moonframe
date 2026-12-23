@@ -78,9 +78,11 @@ includes logging and Metal interposition. Times start at spawn.
   additionally requires a clean, untruncated shell with an enabled local
   button of that name. The check dispatches nothing.
 - `first_gpu_commit_ms` measures first drawable commit return, even before
-  mapping. `shown_commit_ms` is the commit for the earliest positive
-  presentedTime. `first_usable_frame_ms` uses that drawable's successful
-  GPU end after control readiness. This is a single-window rendering proxy.
+  mapping. `shown_commit_ms` measures commit return for the first drawable
+  with positive presentation time. The CPU can record that return after GPU
+  completion or even presentation. The probe checks that commit **began**
+  after control readiness and before the drawable's successful GPU end,
+  which defines `first_usable_frame_ms`. This is a single-window rendering proxy.
   `first_positive_present_ms` uses calibrated Metal presentation time.
   Verify real input and visibility separately on both hosts.
 - After three seconds to settle, count distinct idle drawable sequences

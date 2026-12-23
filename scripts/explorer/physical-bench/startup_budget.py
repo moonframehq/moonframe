@@ -52,7 +52,12 @@ def check_pairs(name, hashes, pairs, native, failures):
                 # Only the first presented drawable must follow readiness.
                 require(sample["first_gpu_commit_ms"] <= sample["shown_commit_ms"],
                         f"{where}: first commit after shown commit")
-                stamps = [sample[k] for k in NATIVE if k != "first_gpu_commit_ms"]
+                # The probe checks commit entry against GPU end. CPU return
+                # timestamps can lag even presentation, so order them separately.
+                require(sample["control_ready_ms"] <= sample["shown_commit_ms"],
+                        f"{where}: shown commit before readiness")
+                stamps = [sample[k] for k in NATIVE
+                          if k not in ("first_gpu_commit_ms", "shown_commit_ms")]
                 require(stamps == sorted(stamps), f"{where}: inconsistent frame order")
                 presented = sample["first_positive_present_ms"]
                 start, duration = sample["idle_start_ms"], sample["idle_duration_ms"]
