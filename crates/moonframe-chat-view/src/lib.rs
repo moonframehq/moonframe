@@ -42,6 +42,7 @@ pub use {
     controls::{
         ActivityView, ChoiceView, CommandView, Controls, PermissionChoice, PermissionView, Picker,
         PlanItem, PlanView, QuestionAsked, QuestionChoice, QueuedView, UsageView, controls,
+        never_asks,
     },
     rows::{DiagramRef, FileChange, QuestionView, Row, ToolGroup, ToolItem, ToolView},
     session::{AgentChoice, PullRequestView},

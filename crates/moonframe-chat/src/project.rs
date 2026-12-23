@@ -1,6 +1,6 @@
 //! A chat as `app.chat` shares it: its record, and what a view draws of its
-//! transcript (moonframe-chat-view's `ChatView`), whole for the chat in
-//! focus and its last rows for the others, or less (see `room`).
+//! transcript (moonframe-chat-view's `ChatView`), whole for the chats
+//! shown and its last rows for the others, or less (see `room`).
 //!
 //! With `raw`, herdr's own transcript (see herdr-chat-protocol's
 //! `Transcript`) comes too, trimmed to what a view can hold.

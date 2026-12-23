@@ -480,7 +480,7 @@ fn flush(
         .iter()
         .rev()
         .find(|tool| tool::running(tool.status))
-        .and_then(|tool| text::first_line(&tool.title, 300));
+        .and_then(|tool| text::first_line(&text::called(&tool.title), 300));
     let files = totals(&items);
     let mut diagrams: Vec<DiagramRef> = Vec::new();
     for tool in &tools {

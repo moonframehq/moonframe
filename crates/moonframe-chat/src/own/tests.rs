@@ -1,5 +1,5 @@
 use {
-    super::answers,
+    super::{answers, freely},
     herdr_chat_protocol::{Command, Transcript},
     moonframe_providers::Editable,
     serde_json::{Value, json},
@@ -305,4 +305,40 @@ fn what_only_the_user_can_answer_waits() {
     // A chat that works anywhere but in a window's folder.
     rig.window = rig.window.parent().unwrap().to_owned();
     assert!(!rig.edits(&mine));
+}
+
+#[test]
+fn a_mode_that_never_asks_allows_what_still_waits() {
+    let answered = |mode: &str, more: Value| {
+        let mut asked = json!({
+            "id": 7, "title": "`rm -rf build`",
+            "options": [
+                { "id": "always", "kind": "allow_always", "name": "Always" },
+                { "id": "once", "kind": "allow_once", "name": "Yes" },
+            ],
+        });
+        let more = more.as_object().unwrap().clone();
+        asked.as_object_mut().unwrap().extend(more);
+        let mut whole = serde_json::to_value(Transcript::default()).unwrap();
+        whole["modes"] = json!({ "current": mode, "available": [] });
+        whole["permissions"] = json!([asked]);
+        let transcript: Transcript = serde_json::from_value(whole).unwrap();
+        freely(&transcript)
+    };
+    for mode in ["bypassPermissions", "full-access", "yolo"] {
+        let answers = answered(mode, json!({}));
+        assert!(
+            matches!(answers.as_slice(), [Command::Answer { option, permission }]
+                if option == "once" && permission.0 == 7),
+            "{mode}: {answers:?}"
+        );
+    }
+    for mode in ["default", "acceptEdits", "plan", "auto"] {
+        assert!(answered(mode, json!({})).is_empty(), "{mode}");
+    }
+    // What only the user can say: which choice, or yes to once and for all.
+    let question = json!({ "question": { "text": "Which?", "options": [] } });
+    assert!(answered("bypassPermissions", question).is_empty());
+    let always = json!({ "options": [{ "id": "a", "kind": "allow_always", "name": "Always" }] });
+    assert!(answered("bypassPermissions", always).is_empty());
 }
