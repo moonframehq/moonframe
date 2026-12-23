@@ -364,6 +364,33 @@ impl Roots {
             .collect()
     }
 
+    /// Whether a package the user installed draws a component in place of
+    /// another layer's, as they agreed ([`Replaces`]): every mod that uses
+    /// that name, the shell too, then runs the package's code as its own.
+    /// One only a package has is there for whoever asks for it.
+    pub fn package_replaces_component(&self) -> bool {
+        let mut seen = BTreeMap::<String, usize>::new();
+        let mut brought = Vec::new();
+        for layer in &self.layers {
+            if layer.single_mod() || !layer.brings("components") {
+                continue;
+            }
+            let installed = layer.role == Role::Package && layer.replaces != Replaces::Any;
+            for (name, path) in
+                files_in(std::iter::once(layer.path.as_path()), "components", "luau")
+            {
+                *seen.entry(name.clone()).or_default() += 1;
+                if installed {
+                    brought.push((name, path));
+                }
+            }
+        }
+        let used = self.components("luau");
+        brought
+            .iter()
+            .any(|(name, path)| seen.get(name) > Some(&1) && used.get(name) == Some(path))
+    }
+
     /// Each folder under `dir` holding `marker`, by name; a higher layer's
     /// folder replaces a lower one's of the same name. A single-mod package
     /// is a folder under `mods`.

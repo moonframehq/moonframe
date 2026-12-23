@@ -48,6 +48,8 @@ mod capture;
 mod checkout;
 mod cli;
 mod color;
+#[cfg(feature = "connections")]
+mod connection_access;
 mod crash;
 #[cfg(feature = "studio")]
 mod demos;
@@ -116,6 +118,8 @@ mod render_entry;
 mod review_controller;
 mod screen_capture;
 mod settings;
+#[cfg(feature = "connections")]
+mod settings_window;
 mod share;
 mod status_item;
 #[cfg(all(
@@ -152,6 +156,10 @@ mod zoom;
 ))]
 use studio_window::{edit, journey, review};
 
+/// What an app is connected to, for Settings and its chat's card
+/// ([`Moonframe::connections`]).
+#[cfg(feature = "connections")]
+pub use moonframe_connections as connections;
 #[cfg(feature = "tokio")]
 pub use moonframe_providers::AsyncHostCapability;
 #[cfg(feature = "desktop")]

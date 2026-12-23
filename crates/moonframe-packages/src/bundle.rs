@@ -136,6 +136,7 @@ fn bundle(folders: &Folders, out: &Path) -> Result<PathBuf, String> {
                 &exe_name,
                 &identity.version,
                 &folders.schemes(),
+                &usages(&title, &[resources.join("app"), resources.join("toolbox")]),
             ),
         )
         .map_err(text)?;
@@ -446,12 +447,60 @@ fn icns(png: &[u8], out: &Path) -> Result<(), String> {
     }
 }
 
-fn info_plist(title: &str, id: &str, exe: &str, version: &str, schemes: &[String]) -> String {
-    let escape = |text: &str| {
-        text.replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;")
+/// The providers macOS asks the user about before they read anything: the
+/// keys it wants, the older one for macOS 13, and what it says after the
+/// app's title. Without them it refuses and asks nothing. The same words as
+/// in `scripts/bundle-app.sh`.
+const USAGES: &[(&str, &[&str], &str)] = &[
+    (
+        "calendars",
+        &[
+            "NSCalendarsFullAccessUsageDescription",
+            "NSCalendarsUsageDescription",
+        ],
+        "shows your events in the windows you allow, and tells them to its agent when you allow that.",
+    ),
+    (
+        "location",
+        &[
+            "NSLocationUsageDescription",
+            "NSLocationWhenInUseUsageDescription",
+        ],
+        "uses where you are when its agent needs it, such as to start a trip from here.",
+    ),
+];
+
+/// The plist's keys for the [`USAGES`] of the providers in `folders`.
+fn usages(title: &str, folders: &[PathBuf]) -> String {
+    let title = escape(title);
+    let ships = |name: &str| {
+        let manifest = Path::new("providers").join(name).join("provider.toml");
+        folders
+            .iter()
+            .any(|folder| folder.join(&manifest).is_file())
     };
+    USAGES
+        .iter()
+        .filter(|(provider, ..)| ships(provider))
+        .flat_map(|(_, keys, why)| keys.iter().map(move |key| (key, why)))
+        .map(|(key, why)| format!("\n    <key>{key}</key><string>{title} {why}</string>"))
+        .collect()
+}
+
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+fn info_plist(
+    title: &str,
+    id: &str,
+    exe: &str,
+    version: &str,
+    schemes: &[String],
+    usages: &str,
+) -> String {
     let urls = url_types(id, schemes);
     let (title, id, exe, version) = (escape(title), escape(id), escape(exe), escape(version));
     format!(
@@ -470,7 +519,7 @@ fn info_plist(title: &str, id: &str, exe: &str, version: &str, schemes: &[String
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSMicrophoneUsageDescription</key><string>{title} listens only while you dictate.</string>
-    <key>NSSpeechRecognitionUsageDescription</key><string>{title} turns what you dictate into text on this Mac.</string>{urls}
+    <key>NSSpeechRecognitionUsageDescription</key><string>{title} turns what you dictate into text on this Mac.</string>{usages}{urls}
 </dict>
 </plist>
 "#
@@ -487,10 +536,7 @@ fn url_types(id: &str, schemes: &[String]) -> String {
     if schemes.is_empty() {
         return String::new();
     }
-    let id = id
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;");
+    let id = escape(id);
     let list: String = schemes
         .iter()
         .map(|scheme| format!("<string>{scheme}</string>"))
@@ -510,19 +556,46 @@ mod tests {
 
     #[test]
     fn a_bundle_claims_the_apps_schemes() {
-        let plist = info_plist("Notes", "dev.example.notes", "notes", "1.0.0", &[]);
+        let plist = info_plist("Notes", "dev.example.notes", "notes", "1.0.0", &[], "");
         assert!(!plist.contains("CFBundleURLTypes"));
         let schemes = ["notes".to_owned(), "notes-beta".to_owned()];
-        let plist = info_plist("Notes", "dev.example.notes", "notes", "1.0.0", &schemes);
+        let plist = info_plist("Notes", "dev.example.notes", "notes", "1.0.0", &schemes, "");
         assert!(plist.contains(
             "<key>CFBundleURLName</key><string>dev.example.notes</string>\
              <key>CFBundleURLSchemes</key><array><string>notes</string>\
              <string>notes-beta</string></array>"
         ));
         // One the app may not claim never reaches the plist.
-        let plist = info_plist("Notes", "dev.example.notes", "notes", "1.0.0", &[
-            "https".to_owned()
-        ]);
+        let schemes = ["https".to_owned()];
+        let plist = info_plist("Notes", "dev.example.notes", "notes", "1.0.0", &schemes, "");
         assert!(!plist.contains("CFBundleURLTypes"));
+    }
+
+    #[test]
+    fn a_bundle_says_why_it_reads_calendars_only_when_it_does() {
+        let (app, toolbox) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let folders = [app.path().to_owned(), toolbox.path().to_owned()];
+        assert_eq!(usages("Notes", &folders), "");
+        let provider = app.path().join("providers/calendars");
+        fs::create_dir_all(&provider).unwrap();
+        fs::write(provider.join("provider.toml"), "").unwrap();
+        let usages = usages("Notes & Days", &folders);
+        let plist = info_plist("Notes", "dev.example.notes", "notes", "1.0.0", &[], &usages);
+        for key in [
+            "NSCalendarsFullAccessUsageDescription",
+            "NSCalendarsUsageDescription",
+        ] {
+            let says = format!("<key>{key}</key><string>Notes &amp; Days shows your events");
+            assert!(plist.contains(&says), "{key}");
+        }
+        assert!(!plist.contains("NSLocation"));
+        // Both bundlers say the same.
+        let script = include_str!("../../../scripts/bundle-app.sh");
+        for (_, keys, why) in USAGES {
+            for key in *keys {
+                let says = format!("<key>{key}</key><string>$title {why}</string>");
+                assert!(script.contains(&says), "{key}");
+            }
+        }
     }
 }

@@ -19,6 +19,8 @@ not installed, with the first agent that is.
   were writing, where and as large as it was. An agent that ended meanwhile, as
   when the computer restarted, starts again for the chat you see (`wakes` in
   `providers/chat`); it is sent nothing. A new window opens as the launcher.
+- On macOS, closing its last window leaves it open, its agents working: click
+  its Dock icon to have the window back as it was. Cmd-Q quits.
 - The star over a chat makes it a favorite: a click away over each new chat,
   first in Earlier Chats, and never dropped for being old.
 - An empty chat has its agent started ahead, so the first prompt does not wait
@@ -76,7 +78,8 @@ not installed, with the first agent that is.
   The photos and words come from Wikimedia Commons and Wikipedia, which are
   sent the place's name (or where it is, when they don't know the name), never
   where you are (`providers/places`). Each photo names who took it.
-- Ready-made windows: `trip-map` (stops, cards, routes, times) and `project-window`
+- Ready-made windows: `trip-map` (stops, cards, routes, times), `calendar-window`
+  (your own day, week or month) and `project-window`
   (files, a code editor that saves as you leave a file, a shell). For anything
   else the agent uses the catalogue.
 - The map's "Go to My Location" button, under its zoom buttons, asks macOS
@@ -87,6 +90,16 @@ not installed, with the first agent that is.
   you the first time. macOS answers only an app bundle: `just bundle-app
   simple`, then open `target/bundle/Simple.app`. From a terminal the agent
   guesses from the time zone, and says so.
+- It can show your own calendars, the ones the Mac's Calendar app has
+  (iCloud, Google, Exchange), and the agent can look at your schedule with
+  the tool `calendar_events`. The app asks you for each window that wants to
+  read them, in a dialog, and once for the agents, on a card in the chat;
+  macOS asks once for the app. What the agent reads goes to the company that
+  runs its model. Nobody can add or change an event. Like where you are, it
+  needs the app's bundle (`providers/calendars`).
+- **Settings…** (⌘,) lists what Simple is connected to and who may read it,
+  with a switch for the agents and for each window, and Disconnect. Its other
+  page is the plugins. The app draws it, so no agent can change it.
 
 ## Accounts
 

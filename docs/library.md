@@ -146,6 +146,7 @@ ship only their selected components.
 | `chat-ui-people` | People, presence and profile chat components (`presence-dot`, `member-row`, `member-list`, `profile-card`, `self-dock`, `status-editor`, `people-picker`) and their demos in the embedded toolbox. Off by default; enabled by `chat-ui`. |
 | `chat-ui-primitives` | Compatibility feature kept alongside `chat-ui` (Moonframe now bundles the full Lucide icon catalog directly). Off by default; enabled by `chat-ui`. |
 | `chat-ui-voice` | Voice channel, huddle bar and call stage components (`voice-channel-item`, `huddle-bar`, `call-stage`) and their demos in the embedded toolbox. Off by default; enabled by `chat-ui`. |
+| `connections` | **Settings…**: what the app is connected to, who may read it, and its plugins; the `connections` provider and `Moonframe::connections`. Off by default. See [Connections](#connections). |
 | `crash` | A panic leaves a report in the state folder, and the next launch offers it as `app.crash`. Off by default. |
 | `desktop` | Optional session-scoped desktop commands (`Moonframe::desktop`) and Wasm capabilities `desktop.objects` / `desktop.actions` (`Moonframe::desktop_capabilities`) on GPUI and Rune. Off by default. |
 | `displays` | `app.displays`, and a mod's window placed with `display` and `fullscreen`. Off by default; without it such a window opens where it would have, and the mod hears why. |
@@ -421,6 +422,67 @@ runs the very crate its `kind = "wasm"` folder builds, for a folder with
 app](wasm-providers.md#compile-it-into-the-app)). `Handle::host_call` and
 `Handle::system_load` give any native provider the capabilities its
 provider.toml declares.
+
+### Connections
+
+With the `connections` feature the app has **Settings…** (⌘,): what it is
+connected to, who may read each connection (its agents, each of its mods),
+and its plugins. The host draws that window, so nothing an agent wrote can
+let itself in. `calendars` adds this Mac's calendars to it; an app adds its
+own, such as the accounts its server keeps, with a
+`moonframe::connections::Service`:
+
+```rust
+use moonframe::connections::{Act, Connection, Service, State};
+
+struct Accounts(Client);
+
+impl Service for Accounts {
+    // Called on a thread of its own, so it may wait for the server.
+    fn connections(&self) -> Result<Vec<Connection>, String> {
+        Ok(self.0.accounts()?.into_iter().map(|account| Connection {
+            account: Some(account.address),
+            state: if account.expired { State::SignIn } else { State::Connected },
+            ..Connection::new(account.id, "mail", account.name)
+        }).collect())
+    }
+
+    // A switch, Connect, Sign In or Disconnect in Settings.
+    fn act(&self, id: &str, act: Act) -> Result<(), String> {
+        self.0.change(id, act)
+    }
+}
+
+Moonframe::new("my-app").connections("accounts", Accounts(client))
+```
+
+The service keeps its data, its sign-ins and its users' answers: this only
+shows and changes them. Call `connections::shared().changed()` when one
+changes, and Settings reads the list again. Before the app's agents read an
+account, `connections::shared().ask(&question)` asks the user and waits, so
+call it on a thread that may.
+
+It asks in a dialog, or on a card in the chat (`connect-card`, which
+`agent-chat` has) once the app runs the `connections` provider and names the
+mods whose card may answer:
+
+```toml
+# app/providers/connections/provider.toml
+interval = 60.0
+kind     = "native"
+start    = "always"
+
+[settings]
+askers = ["shell"]     # never a mod an agent can write
+```
+
+A card counts only while this manifest and the mod it names come with the app
+or are the user's own, and no installed package replaces one of the app's
+components: a package's button inside the shell would answer as the shell. The
+app asks in its dialog otherwise.
+
+The types and the asking are a crate of their own, `moonframe-connections`,
+which needs no window: a server or another toolkit can use it alone.
 
 ### Speech engines
 

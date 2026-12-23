@@ -331,6 +331,8 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   reopens where and as large as it last was, kept within the screen;
   `window = { remember = false }` opens it at its `size`, centered, instead,
   and `remember = "first"` only each new window (`new-window`).
+  `stay_open = true` keeps the app open when its last window closes, on
+  macOS: a click on its Dock icon brings the window back as it was.
 - **A mod's own window** takes `titlebar = "hidden"` and `traffic_lights`
   in its `window` too, beside `size` and `min_size`, with `drag = true` on
   what moves it. `material = "sidebar"` shows macOS's translucent sidebar
@@ -414,6 +416,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`account-row`](#account-row) | Accounts | A settings page or panel listing what the app can connect to (mail, model providers, forges), one row each. The mod keeps which is open and draws that service's `sign-in` as the child. For any other setting use `settings-row`. |
 | [`sign-in`](#sign-in) | Accounts | Connecting an account: a mail server, a model provider, a forge. Put it in a `dialog`, a settings page, or under an `account-row`. The provider at `to` keeps the sign-in and publishes `auth`; the mod drawing this must be one it takes sign-ins from. For GitHub and GitLab use `forge-sign-in`. |
 | [`agent-run`](#agent-run) | Agents | Show what an agent started through `app.acp` is doing or did, with Stop and the answers to its permission questions. For the Send feedback dialog, which lists runs with this, use `feedback`; for a chat transcript use `chat-message`. |
+| [`connect-card`](#connect-card) | Agents | In a chat of your own that shows `app.connections.asks`; `agent-chat` has it already. The mod that draws it must be in the `connections` provider's `askers`. |
 | [`diagram-card`](#diagram-card) | Agents | In a chat or an agent run, for the `app.diagrams` entry its `diagram_*` tool calls showed (`tool-group` and `agent-run` draw it from their `diagrams` prop). For a diagram the mod owns use `ui.diagram`; for Mermaid in an answer a ```mermaid fence draws by itself. |
 | [`feedback`](#feedback) | Agents | Let the user ask for a change to the app itself, from inside it, and follow what the agent does (`app.acp`). For one run on its own use `agent-run`; for a plain form use `dialog`; for chatting with an agent use `composer`. |
 | [`accordion`](#accordion) | Containers | A stack of foldable sections of the same kind: a merge request's checks, files and activity, or groups of settings. The mod decides whether opening one closes the others. For one foldable block use `collapsible`; for sidebar groups use `sidebar-section`; for switching between views use `tabs`. |
@@ -777,6 +780,25 @@ A whole mod using it, with state: `app/components/demos/sign-in.luau`.
 local agent_run = use "agent-run"
 
 agent_run { request = true, run = { agent = "claude", agent_title = "Claude", id = "1", message = "The status bar is the row at the bottom of app/main.luau; I'll raise its height.", plan = { { content = "Find the status bar's row", status = "completed" }, { content = "Make it 36px tall", status = "in_progress" }, { content = "Run just check", status = "pending" } }, question = { options = { { id = "allow", kind = "allow_once", name = "Allow" }, { id = "always", kind = "allow_always", name = "Always allow" }, { id = "reject", kind = "reject_once", name = "Reject" } }, title = "Edit app/main.luau" }, started = 0, status = "waiting", text = "Make the status bar taller", tool_count = 3, tools = { { id = "a", kind = "read", status = "completed", title = "Read app/main.luau" }, { id = "b", kind = "edit", status = "pending", title = "Edit app/main.luau" } } } }
+```
+
+#### `connect-card`
+
+**Connect Card.** Asks whether the app's agents may read one of the user's accounts: what it is, what happens to what they read, Not Now and Connect.
+
+**When:** In a chat of your own that shows `app.connections.asks`; `agent-chat` has it already. The mod that draws it must be in the `connections` provider's `askers`.
+
+| Prop | Meaning |
+| --- | --- |
+| `asks` | `app.connections.asks`, of { id, title, icon?, color?, promise?, others? }: the first shows, and nothing without one |
+| `to` | where the answer goes (default "provider:connections") |
+
+**Styles:** `.connect-card` `.connect-card-icon`
+
+```lua
+local connect_card = use "connect-card"
+
+connect_card { asks = { { color = "#ef4444", icon = "calendar-days", id = 1, others = true, promise = "It can't change your events.", title = "This Mac's calendars" } }, to = "demo" }
 ```
 
 #### `diagram-card`
@@ -1974,6 +1996,7 @@ A whole mod using it, with state: `app/components/demos/transport-bar.luau`.
 | Prop | Meaning |
 | --- | --- |
 | `agent` | the agent a new chat starts (default `app.chat.default`); the composer offers the others |
+| `asks` | false where there is no room for a `connect-card`, what the app asks before its agents read an account (default true) |
 | `brief` | text for the agent before the first prompt of a chat it starts, once: what the app is and what it may do; needs no `context`, which goes with every prompt instead |
 | `chat` | the `app.chat` chat to draw; without it the first prompt starts one, and `started` says which |
 | `compact` | a small window's look: the field on one line with its buttons, and under it one quiet line with the model, the effort and what the chat used |

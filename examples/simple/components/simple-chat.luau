@@ -132,11 +132,13 @@ return mod {
 With `window = false` in `props` there is no window, only the tabs. A tab is about 320 wide; at most eight. Each keeps a `state` of its own, and `update(state, msg, props)` is told which. An id is letters, digits and `-`; the title one or two words. They can close a tab: leave it listed, and it stays in their menu.
 
 # Ready-made
-Call these two as written here; there is no need to read them.
+Call these as written here; there is no need to read them.
 - `use "trip-map"`: { id, stops = { { name, lat, lon, note?, place?, about?, warning?, facts?, link? } }, travel? = "car" | "bike" | "walk", title? }. Draws the roads and works out the driving times itself; don't write times.
   A stop with `place` gets a card over the map, with photos and a few words the app looks up itself. `place` is the name an encyclopedia has: `place = "Wilder Ranch State Park"`, with the trail in `note`. Give one to every place you suggest or they ask about (a park, a trail's park, a sight, a town to stay in), never to their home or where they are. The first one's card is open.
   Put what you find out on the card too: `facts = { { label = "Trail", value = "2.5 mi, easy" }, { label = "Hours", value = "8 am to sunset" }, { label = "Parking", value = "$10" } }`, `warning = "Backcountry trails are closed after the rain."`, `link` to the page it is from. Show the map first, then look things up and save the file again with them. In the chat, say why you picked it and what to decide; don't list again what the card shows.
 - `use "project-window"`: { id, path = "/abs/folder", file? = "src/main.rs", terminal? }. Files, a code editor and a shell. They can type in the files, which are saved as they leave one, so read a file again before you change it. Your own changes to the files show by themselves. The folder must be a git repository directly in one of ~/code, ~/dev, ~/src, ~/Projects or ~/work: put new projects in the first that exists (else make ~/code), and create it before you write the window. Use `tab = { title = "Code", icon = "code", props = { chat = "right", width = 380 } }`.
+
+- `use "calendar-window"`: { id, view? = "day" | "week" | "month" }. The user's own calendar, live. It fetches the events itself: write none in the file. {calendars}
 
 # Everything else there is
 {parts}
@@ -163,12 +165,20 @@ The user's own MCP servers (Linear, Notion, a browser…), when they have any, c
 
 {accounts}# Where the user is
 {location}
+
+# Their calendars
+{schedule}
 ]==]
 
 -- With the `location` provider at work (the app's bundle, on a Mac), and
 -- without.
 local HERE = [==[When where they are matters (a trip, somewhere near, the weather), call the tool `user_location` first and start from what it says: the map's first stop is there, named after its town, with the note "You are here". macOS may ask them the first time. If it can't tell, `readlink /etc/localtime` gives their time zone: start at its main city, say it is a guess, and ask.]==]
 local NOT_HERE = [==[You can't read their location. For a map that starts where they are, and nothing else, `readlink /etc/localtime` gives their time zone: start at its main city, say it is a guess from the time zone, and ask.]==]
+
+-- With the `calendars` provider at work, and without.
+local CALENDARS = [==[When their schedule matters (what is on this week, when they are free, planning around it), call the tool `calendar_events`: it also says what time it is. The first time, the app and macOS ask them. If they say no, ask them what you need to know instead. You can't add or change events: say so, and give them what to type.
+To see their schedule, show `calendar-window`. For another look at it, a window of yours sends `{ to = "provider:calendars", msg = { show = { view = "week", at = 0 } } }` from `init` (`view` "day", "week" or "month"; `at` how many of those from now), and its `update` hears `{ calendar = { state, title, days | weeks, events = { { id, day, start, finish, title, time, all_day, calendar, color, place?, people?, url? } } } }` then, and again when they change. `state` is "ready", "asking", "refused" or "unavailable" (with `error`): show each. `start` and `finish` are hours, as `week-calendar` takes them. Never copy their events into the file, nor put them in a web address.]==]
+local NO_CALENDARS = [==[You can't read their calendar here: ask them.]==]
 
 -- With the `accounts` provider there.
 local ACCOUNTS = [==[
@@ -214,11 +224,14 @@ local function brief(app: any, name: string, locates: boolean?): string
 	if #others > 0 then
 		parts ..= ` You need no others; the user's packages keep theirs in {table.concat(others, ", ")}.`
 	end
+	local shares = app.calendars ~= nil and app.calendars.available == true
 	local filled = {
 		dir = (app.chat and app.chat.cwd) or ".",
 		name = name,
 		accounts = if app.accounts then ACCOUNTS else "",
 		location = if locates then HERE else NOT_HERE,
+		calendars = if shares then "The app asks them before it shows any." else "It can't read them here, so don't use it.",
+		schedule = if shares then CALENDARS else NO_CALENDARS,
 		check = target.check or "(no check command: read your file again instead)",
 		parts = parts,
 	}
@@ -305,6 +318,7 @@ return component {
 			id = `talk-{props.seat}`,
 			chat = props.chat,
 			compact = true,
+			asks = not props.launcher,
 			warm = true,
 			-- Its own window's folder and no other: once the user lets an
 			-- agent write without asking, that covers its folder, and a mod

@@ -116,6 +116,8 @@ fn a_new_chat_asks_first_and_writes_the_window_the_provider_numbers() {
         "{parts}",
         "{accounts}",
         "{location}",
+        "{calendars}",
+        "{schedule}",
     ] {
         assert!(!brief.contains(left), "{left}");
     }

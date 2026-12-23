@@ -19,8 +19,10 @@ members = [
   "crates/moonframe-activity",
   "crates/moonframe-app",
   "crates/moonframe-audio",
+  "crates/moonframe-calendars",
   "crates/moonframe-chat",
   "crates/moonframe-chat-view",
+  "crates/moonframe-connections",
   "crates/moonframe-core",
   "crates/moonframe-desktop",
   "crates/moonframe-diagram",
@@ -166,8 +168,10 @@ moonframe-accounts    = { path = "crates/moonframe-accounts" }
 moonframe-acp         = { path = "crates/moonframe-acp" }
 moonframe-activity    = { path = "crates/moonframe-activity" }
 moonframe-audio       = { path = "crates/moonframe-audio" }
+moonframe-calendars   = { path = "crates/moonframe-calendars" }
 moonframe-chat        = { path = "crates/moonframe-chat" }
 moonframe-chat-view   = { path = "crates/moonframe-chat-view" }
+moonframe-connections = { path = "crates/moonframe-connections" }
 moonframe-core        = { path = "crates/moonframe-core" }
 moonframe-desktop     = { path = "crates/moonframe-desktop" }
 moonframe-diagram     = { default-features = false, path = "crates/moonframe-diagram" }
@@ -216,6 +220,7 @@ objc2-app-kit              = { default-features = false, features = ["NSApplicat
 objc2-application-services = { default-features = false, features = ["AXError", "AXUIElement", "HIServices", "libc", "std"], version = "0.3" }
 objc2-core-foundation      = { default-features = false, features = ["CFArray", "CFBase", "CFData", "CFDictionary", "CFNumber", "CFString", "CFURL", "std"], version = "0.3" }
 objc2-core-graphics        = { default-features = false, features = ["CGEvent", "CGEventSource", "CGEventTypes", "CGRemoteOperation", "CGWindow", "libc", "std"], version = "0.3" }
+objc2-event-kit            = { default-features = false, features = ["EKCalendar", "EKCalendarItem", "EKEvent", "EKEventStore", "EKObject", "EKParticipant", "EKTypes", "block2", "objc2-core-graphics", "std"], version = "0.3" }
 objc2-foundation           = { default-features = false, features = ["NSArray", "NSAttributedString", "NSBundle", "NSData", "NSDictionary", "NSProcessInfo", "NSString", "std"], version = "0.3" }
 objc2-speech               = { default-features = false, version = "0.3" }
 objc2-user-notifications   = { default-features = false, features = ["UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSettings", "UNUserNotificationCenter", "block2", "std"], version = "0.3" }
