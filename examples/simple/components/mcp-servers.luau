@@ -161,9 +161,9 @@ return component {
 			sheprd = true,
 			active = 2,
 			servers = {
-				{ name = "linear", kind = "http", target = "https://mcp.linear.app/mcp", enabled = true, state = "ready", tools = 23 },
-				{ name = "notion", kind = "http", target = "https://mcp.notion.com/mcp", enabled = true, state = "sign_in" },
-				{ name = "playwright", kind = "command", target = "npx -y @playwright/mcp@0.0.87", enabled = false, state = "off" },
+				{ name = "linear", kind = "http", target = "https://mcp.linear.app", enabled = true, state = "ready", tools = 23 },
+				{ name = "notion", kind = "http", target = "https://mcp.notion.com", enabled = true, state = "sign_in" },
+				{ name = "playwright", kind = "command", target = "npx @playwright/mcp@0.0.87", enabled = false, state = "off" },
 			},
 			presets = {
 				{ id = "browsermcp", name = "Browser MCP", kind = "command", target = "npx -y @browsermcp/mcp@2.5.0", added = false },

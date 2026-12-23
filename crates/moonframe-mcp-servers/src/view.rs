@@ -127,98 +127,75 @@ fn kind(server: &Server) -> &'static str {
     }
 }
 
-/// Where it is, as the user would type it, less what could be a secret:
-/// `app.mcp` is read by every mod, the windows agents write too. A URL
-/// keeps its scheme, host, port and path. A command's words show only when
-/// they are plainly harmless (flags, paths, package names, plain words);
-/// any other value is masked, as is whatever follows `=`.
+/// Where it is, enough to tell servers apart and nothing that could be a
+/// secret: `app.mcp` is read by every mod, the windows agents write too.
+/// A URL gives its scheme, host and port (`https://mcp.linear.app`); a
+/// command its program's file name and the package it runs, when one of its
+/// words has exactly a package's shape (`npx @playwright/mcp@0.0.87`).
 pub(crate) fn target(server: &Server) -> String {
     match (&server.url, &server.command) {
-        (Some(url), _) => bare_url(url),
+        (Some(url), _) => origin(url),
         (None, Some(command)) => {
-            let mut words = vec![command.clone()];
-            let mut after_secret = false;
-            for arg in &server.args {
-                words.push(if after_secret {
-                    MASK.to_owned()
-                } else {
-                    safe_arg(arg)
-                });
-                after_secret = arg.starts_with('-') && !arg.contains('=') && secret_flag(arg);
+            let program = command.rsplit(['/', '\\']).next().unwrap_or(command);
+            match server.args.iter().find(|arg| package(arg)) {
+                Some(package) => format!("{program} {package}"),
+                None => program.to_owned(),
             }
-            words.join(" ")
         },
         (None, None) => String::new(),
     }
 }
 
-const MASK: &str = "•••";
-
-fn safe_arg(arg: &str) -> String {
-    if arg.contains("://") {
-        return bare_url(arg);
-    }
-    // `--token=x`, `-e KEY=x`'s `KEY=x`.
-    if let Some((name, _)) = arg.split_once('=') {
-        return format!("{name}={MASK}");
-    }
-    if let Some(flag) = arg.strip_prefix('-') {
-        // `-psecret`: a short flag with its value attached.
-        let attached = !flag.starts_with('-') && flag.chars().count() > 1;
-        return if attached || !plain(flag.trim_start_matches('-')) {
-            MASK.to_owned()
-        } else {
-            arg.to_owned()
-        };
-    }
-    let path = arg.starts_with('/') || arg.starts_with("~/") || arg.starts_with("./");
-    // `@scope/name@1.2`, `name@1.2`: a package and its version.
-    let package = arg.contains('@')
-        && arg
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "@/._-".contains(c));
-    if path || package || plain(arg) {
-        arg.to_owned()
-    } else {
-        MASK.to_owned()
-    }
-}
-
-/// `--api-key`, `--token`: a flag whose value is a secret, whatever it looks like.
-fn secret_flag(flag: &str) -> bool {
-    let flag = flag.to_ascii_lowercase();
-    [
-        "key",
-        "token",
-        "secret",
-        "password",
-        "auth",
-        "credential",
-        "header",
-    ]
-    .iter()
-    .any(|word| flag.contains(word))
-}
-
-/// A short word of letters and hyphens: `stdio`, `serve`, `headless`.
-fn plain(word: &str) -> bool {
-    !word.is_empty()
-        && word.len() <= 32
-        && word.chars().all(|c| c.is_ascii_alphabetic() || c == '-')
-}
-
-/// `https://user:pw@host:8080/mcp?key=x#y` → `https://host:8080/mcp`.
-fn bare_url(url: &str) -> String {
+/// `https://user:pw@host:8080/mcp/key?x#y` → `https://host:8080`.
+fn origin(url: &str) -> String {
     let (scheme, rest) = url.split_once("://").unwrap_or(("", url));
-    let rest = rest.split(['?', '#']).next().unwrap_or(rest);
-    let (authority, path) = rest.find('/').map_or((rest, ""), |at| rest.split_at(at));
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
     let host = authority
         .rsplit_once('@')
         .map_or(authority, |(_, host)| host);
-    if scheme.is_empty() {
-        format!("{host}{path}")
+    let scheme_ok = scheme
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c));
+    if scheme.is_empty() || !scheme_ok {
+        host.to_owned()
     } else {
-        format!("{scheme}://{host}{path}")
+        format!("{scheme}://{host}")
+    }
+}
+
+/// `@scope/name`, `@scope/name@1.2.3`, `name@1.2` or `name@latest`.
+fn package(arg: &str) -> bool {
+    let word = |part: &str| {
+        !part.is_empty()
+            && part.len() <= 64
+            && part
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c))
+    };
+    let version = |v: &str| {
+        v == "latest"
+            || (v.starts_with(|c: char| c.is_ascii_digit())
+                && v.len() <= 32
+                && v.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || ".-".contains(c)))
+    };
+    let (name, version_ok) = match arg.strip_prefix('@') {
+        Some(scoped) => match scoped.split_once('@') {
+            Some((name, v)) => (name, version(v)),
+            None => (scoped, true),
+        },
+        None => match arg.split_once('@') {
+            Some((name, v)) => (name, version(v) && word(name)),
+            None => return false,
+        },
+    };
+    if !version_ok {
+        return false;
+    }
+    if arg.starts_with('@') {
+        matches!(name.split_once('/'), Some((scope, pkg)) if word(scope) && word(pkg))
+    } else {
+        true
     }
 }
 

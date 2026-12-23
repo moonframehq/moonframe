@@ -122,14 +122,14 @@ fn a_server_by_hand_is_named_from_where_it_is_and_kept_unique() {
     assert_eq!(first["state"], "unknown");
     assert_eq!(
         server(&view, "example-2")["target"],
-        "https://mcp.example.com/other"
+        "https://mcp.example.com"
     );
 
     let view = harness.send(
         "shell",
         json!({ "add": { "name": "files", "command": "/bin/echo", "args": ["a", "b"] } }),
     );
-    assert_eq!(server(&view, "files")["target"], "/bin/echo a b");
+    assert_eq!(server(&view, "files")["target"], "echo");
 }
 
 #[test]
@@ -264,43 +264,45 @@ fn what_could_be_a_secret_is_never_published() {
         url: Some(url.to_owned()),
         ..Server::default()
     };
-    let command = |args: &[&str]| Server {
-        command: Some("/bin/tool".to_owned()),
+    let command = |command: &str, args: &[&str]| Server {
+        command: Some(command.to_owned()),
         args: args.iter().map(|arg| (*arg).to_owned()).collect(),
         ..Server::default()
     };
+    let target = crate::view::target;
     assert_eq!(
-        crate::view::target(&url("https://me:pw@mcp.example.com:8080/mcp?key=abc#x")),
-        "https://mcp.example.com:8080/mcp"
+        target(&url(
+            "https://me:pw@mcp.example.com:8080/mcp/sk-1/sse?key=a#x"
+        )),
+        "https://mcp.example.com:8080"
     );
     assert_eq!(
-        crate::view::target(&command(&[
-            "--api-key",
-            "abc",
-            "--token=xyz",
-            "--root",
-            "/srv"
+        target(&command("npx", &[
+            "-y",
+            "@playwright/mcp@0.0.87",
+            "--headless"
         ])),
-        "/bin/tool --api-key ••• --token=••• --root /srv"
+        "npx @playwright/mcp@0.0.87"
     );
     assert_eq!(
-        crate::view::target(&command(&[
-            "-e",
-            "GITHUB_TOKEN=ghp_1",
-            "-psecret",
-            "sk_live_9"
+        target(&command("npx", &[
+            "mcp-remote@latest",
+            "https://x.dev/sse?token=1"
         ])),
-        "/bin/tool -e GITHUB_TOKEN=••• ••• •••"
+        "npx mcp-remote@latest"
     );
-    assert_eq!(
-        crate::view::target(&command(&[
-            "postgres://me:pw@db.local:5432/app?ssl=1",
-            "serve"
-        ])),
-        "/bin/tool postgres://db.local:5432/app serve"
-    );
-    assert_eq!(
-        crate::view::target(&command(&["-y", "@playwright/mcp@0.0.87", "--headless"])),
-        "/bin/tool -y @playwright/mcp@0.0.87 --headless"
-    );
+    for args in [
+        &["--api-key", "abc"][..],
+        &["-e", "GITHUB_TOKEN=ghp_1"],
+        &["postgres://me:pw@db.local/app"],
+        &["user@secret-host"],
+        &["@scope/name@not-a-version"],
+        &["-psecret", "sk_live_9"],
+    ] {
+        assert_eq!(
+            target(&command("/usr/local/bin/tool", args)),
+            "tool",
+            "{args:?}"
+        );
+    }
 }
