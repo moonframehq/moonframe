@@ -328,6 +328,7 @@ const GATE_KEYS: &[&str] = &[
     "accounts",
     "allow",
     "askers",
+    "components",
     "editors",
     "files",
     "folders",
@@ -338,6 +339,10 @@ const GATE_KEYS: &[&str] = &[
     "writers",
     // keep-sorted end
 ];
+
+/// The key that names components, not mods (location's): a trusted one is
+/// listed as `components/<name>`.
+const COMPONENTS: &str = "components";
 
 const GATED: &[(&str, &str, &[&str])] = &[
     // keep-sorted start
@@ -442,12 +447,16 @@ pub fn writers(user: &Path) -> Vec<String> {
             });
             Some(
                 keys.iter()
-                    .filter_map(move |key| settings.get(*key).cloned())
-                    .chain(grants),
+                    .filter_map(move |key| Some((*key, settings.get(*key).cloned()?)))
+                    .chain(grants.map(|grants| ("grants", grants))),
             )
         })
         .flatten()
-        .flat_map(|value| match value {
+        .flat_map(|(key, value)| match value {
+            toml::Value::Array(names) if key == COMPONENTS => names
+                .iter()
+                .filter_map(|name| Some(format!("{COMPONENTS}/{}", name.as_str()?)))
+                .collect(),
             // A list of mod names, or a table keyed by them (acp's `allow`).
             toml::Value::Array(names) => names
                 .iter()

@@ -1,7 +1,10 @@
 -- A trip over the whole space: the stops on a street map joined by road, and
 -- a list of them with the real driving time of each leg, as the map finds it.
 -- Under the list, a card on one of them: photos, words and what to know.
+-- The map's own button goes to where the user is, which the `location`
+-- provider finds on each click.
 
+local icon_button = use "icon-button"
 local place_card = use "place-card"
 local route_map = use "route-map"
 
@@ -18,6 +21,21 @@ type Stop = {
 }
 type Props = { id: string?, stops: { Stop }, travel: string?, title: string? }
 
+-- As close as the map goes to the user: a neighbourhood. It stays closer
+-- if it already is.
+local NEAR = 14
+
+-- Where the user is, once they asked, and how the map shows it. Locals, as
+-- what is in the state is saved, and where they are is not to be kept.
+local me: { lat: number, lon: number }? = nil
+local center: { number }? = nil
+local zoom = NEAR
+-- The map's zoom at the click being answered, while one is.
+local asked: number? = nil
+local problem: string? = nil
+-- The stops the map was last moved over.
+local over = ""
+
 -- Which leg a time is for: the places it joins and how, so a changed stop
 -- does not keep the time of the one before.
 local function leg_key(props: Props, index: number): string
@@ -31,6 +49,36 @@ end
 -- A stop by what it is, not where it is in the list, which the agent changes.
 local function stop_key(stop: Stop): string
 	return `{stop.name}:{stop.lat},{stop.lon}`
+end
+
+local function places(props: Props): string
+	local all = {}
+	for index, stop in props.stops do
+		all[index] = `{stop.lat},{stop.lon}`
+	end
+	return table.concat(all, ";")
+end
+
+-- What the provider answered.
+local function located(msg: any, props: Props)
+	local at = asked
+	asked = nil
+	if not at then
+		return
+	elseif not msg.ok then
+		problem = msg.error
+		return
+	end
+	me = { lat = msg.lat, lon = msg.lon }
+	-- The map moves for a new `center` only, and the user may have dragged it
+	-- away from this very place: a hair to the side makes it new.
+	local lat = msg.lat
+	if center and center[1] == lat then
+		lat += if lat > 0 then -1e-7 else 1e-7
+	end
+	center = { lat, msg.lon }
+	zoom = math.max(at, NEAR)
+	over = places(props)
 end
 
 -- An id for a stop's card: its name's letters, and a number for the stop and what is looked up about
@@ -86,6 +134,7 @@ return component {
 	},
 	styles = {
 		[".trip-card"] = { background = "card", border = "all", border_color = "border", radius = 12, padding = 8, shadow = "0 4px 16px #0000001f" },
+		[".trip-notice"] = { background = "card", border = "all", border_color = "border", radius = 8, padding = { 6, 10 }, shadow = "0 4px 16px #0000001f" },
 		[".trip-place"] = { radius = 12, shadow = "0 4px 16px #0000001f" },
 		[".trip-stop"] = { padding = { 5, 8 }, radius = 7 },
 		[".trip-stop:hover"] = { background = "list-hover" },
@@ -113,6 +162,19 @@ return component {
 	update = function(state: any, msg: any, props: Props)
 		if type(msg) ~= "table" then
 			return
+		elseif msg.locate then
+			if asked then
+				return
+			end
+			asked = msg.zoom
+			problem = nil
+			return state, { { to = "provider:location", msg = { find = true, id = "located" } } }
+		elseif msg.reply == "located" then
+			located(msg, props)
+			return state
+		elseif msg.dismiss then
+			problem = nil
+			return state
 		end
 		-- One that left the trip is not picked again if it comes back.
 		local there = false
@@ -145,7 +207,13 @@ return component {
 		return state
 	end,
 
-	build = function(props: Props, state: any)
+	build = function(props: Props, state: any, app: any)
+		-- Other stops: the map frames them again, without the user's place,
+		-- which may be far from them and is old by now.
+		if center and over ~= places(props) then
+			me, center = nil, nil
+		end
+		local can_locate = app and app.location ~= nil and app.location.available == true
 		local rows: { any } = {}
 		local total: number, known = 0, true
 		-- Where the stop shown is now; nowhere once it left the trip.
@@ -182,8 +250,21 @@ return component {
 				travel = if #props.stops > 1 then props.travel or "car" else nil,
 				selected = picked,
 				routed = { leg = true },
-				zoom = 11,
+				zoom = if center then zoom else 11,
+				center = center,
+				me = me,
+				locate = can_locate and { locate = true } or nil,
 				grow = true,
+			},
+			-- Beside the map's buttons, which take 38 pixels of the corner.
+			(asked or problem) and ui.row {
+				class = "trip-notice",
+				float = { top = 8, right = 46 },
+				max_width = 280,
+				gap = "small",
+				align = "center",
+				ui.text { problem or "Finding where you are…", size = "small", wrap = true },
+				problem and icon_button { icon = "close", size = "small", tooltip = "Close", msg = { dismiss = true } },
 			},
 			#rows > 0 and ui.column {
 				class = "trip-side",

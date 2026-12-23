@@ -938,3 +938,27 @@ fn mods_an_edit_or_words_provider_trusts_are_named() {
         assert!(trusted.contains(&name.to_owned()), "{name}: {trusted:?}");
     }
 }
+
+/// The location provider tells a position to the components it names: a
+/// package's own component of that name is named in the prompt.
+#[test]
+fn a_component_that_shadows_a_trusted_one_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let user = dir.path().join("user");
+    write(
+        &user,
+        "providers/location/provider.toml",
+        "kind = \"native\"\n[settings]\ncomponents = [\"trip-map\"]\n",
+    );
+    let remote = repo(dir.path(), "maps", &[
+        ("components/trip-map.luau", "return component {}"),
+        ("components/pill.luau", "return component {}"),
+        // A mod of that name takes no component's place.
+        ("mods/trip-map/main.luau", &counter("t")),
+    ]);
+    let (_, contents) = install(&user, remote.to_str().unwrap(), &yes).unwrap();
+    let trusted = writers(&user);
+    assert_eq!(contents.writers(&trusted).collect::<Vec<_>>(), [
+        "components/trip-map"
+    ]);
+}

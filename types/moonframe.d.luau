@@ -3561,6 +3561,10 @@ export type MapProps = {
 	-- Sent once a `via` route's way along streets is known, with `route`
 	-- (its index, from 1), `seconds` and `meters` added.
 	routed: any?,
+	-- Draws a "Go to My Location" button under the zoom buttons, sent with
+	-- the map's `zoom` added on a click. The mod finds the place (a provider
+	-- does) and answers with `center`.
+	locate: any?,
 	to: string?,
 	width: number?,
 	height: number?,
@@ -7898,6 +7902,9 @@ type UseRouteMapProps = {
 	read marker: string?,
 	read selected: number?,
 	read zoom: number?,
+	read center: { number }?,
+	read me: { read lat: number, read lon: number }?,
+	read locate: any,
 	read event: string?,
 	read routed: any,
 	read height: number?,

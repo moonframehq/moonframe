@@ -4,7 +4,7 @@
 #![allow(unsafe_code)] // CoreLocation is only reachable through Objective-C messages.
 
 use {
-    crate::Fix,
+    crate::{Fix, Problem},
     dispatch2::DispatchQueue,
     objc2::rc::Retained,
     objc2_core_location::{
@@ -13,7 +13,7 @@ use {
     objc2_foundation::NSBundle,
     std::{
         cell::RefCell,
-        sync::mpsc,
+        sync::{Mutex, PoisonError, mpsc},
         time::{Duration, Instant},
     },
 };
@@ -51,8 +51,11 @@ pub(crate) fn bundled() -> bool {
 }
 
 /// One position, asking the user first when they never answered. Waits, so
-/// never call it on the main thread.
-pub(crate) fn find() -> Result<Fix, String> {
+/// never call it on the main thread. One at a time: an agent and a map may
+/// ask at once, and the first to end stops the manager they share.
+pub(crate) fn find() -> Result<Fix, Problem> {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     let found = wait();
     DispatchQueue::main().exec_async(|| {
         MANAGER.with_borrow_mut(|manager| {
@@ -65,7 +68,7 @@ pub(crate) fn find() -> Result<Fix, String> {
     found
 }
 
-fn wait() -> Result<Fix, String> {
+fn wait() -> Result<Fix, Problem> {
     let started = Instant::now();
     let mut allowed: Option<Instant> = None;
     loop {
@@ -73,26 +76,16 @@ fn wait() -> Result<Fix, String> {
         DispatchQueue::main().exec_async(move || {
             let _ = seen.send(look());
         });
-        let seen = answer
-            .recv_timeout(FIND)
-            .map_err(|_| "the app is busy".to_owned())?;
+        let seen = answer.recv_timeout(FIND).map_err(|_| Problem::Busy)?;
         match seen {
-            Seen::Refused => {
-                return Err("the user does not share their location with this app (System Settings, Privacy & Security, Location Services); ask them where they are".to_owned());
-            },
-            Seen::Undecided if started.elapsed() > DECIDE => {
-                return Err("the user has not answered macOS's question about sharing their location; ask them where they are".to_owned());
-            },
+            Seen::Refused => return Err(Problem::Refused),
+            Seen::Undecided if started.elapsed() > DECIDE => return Err(Problem::Undecided),
             Seen::Undecided => {},
             Seen::Allowed(fix) => {
                 let since = allowed.get_or_insert_with(Instant::now).elapsed();
                 match fix {
                     Some(fix) if fix.meters <= NEAR_METERS || since > SETTLE => return Ok(fix),
-                    _ if since > FIND => {
-                        return Err(
-                            "macOS found no position; ask the user where they are".to_owned()
-                        );
-                    },
+                    _ if since > FIND => return Err(Problem::NotFound),
                     _ => {},
                 }
             },

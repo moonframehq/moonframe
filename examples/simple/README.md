@@ -45,6 +45,10 @@ Claude Code, signed in.
 - Ready-made windows: `trip-map` (stops, cards, routes, times) and `project-window`
   (files, a code editor that saves as you leave a file, a shell). For anything
   else the agent uses the catalogue.
+- The map's "Go to My Location" button, under its zoom buttons, asks macOS
+  where you are on each click, and marks it on the map. The position is not
+  saved, and only the map hears it (`providers/location`). The button shows
+  where macOS answers: in the app bundle, as below.
 - When where you are matters, the agent calls `user_location` and macOS asks
   you the first time. macOS answers only an app bundle: `just bundle-app
   simple`, then open `target/bundle/Simple.app`. From a terminal the agent

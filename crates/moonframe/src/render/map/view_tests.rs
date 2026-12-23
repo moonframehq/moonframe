@@ -22,6 +22,7 @@ fn following(center: [f64; 2], at: f32) -> Map {
         moved: None,
         select: None,
         routed: None,
+        locate: None,
         to: None,
         width: None,
         height: None,
