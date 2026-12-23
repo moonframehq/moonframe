@@ -13,6 +13,11 @@ Claude Code, signed in.
 
 - It opens as a launcher, on a new chat, and grows as you send, open a menu
   or write more than a line. Earlier chats are under Cmd-Y.
+- A new chat offers ideas to start from: simple starters at first, then a
+  few the agent picked for you. At each launch it asks one, in a chat no list
+  shows (`~/.config/moonframe/profiles/simple/ideas`), using the date, your
+  recent chats and what it already knows of you; it uses no tools, and the
+  chat ends once it answered (`components/simple-ideas.luau`).
 - Each chat has a number, and its window is the mod `window-<number>` its
   agent writes in `~/.config/moonframe/profiles/simple/mods`. It reloads as it
   is saved. The chat is the shell's own, so a window that breaks never takes
