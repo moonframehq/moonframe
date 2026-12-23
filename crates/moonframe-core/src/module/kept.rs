@@ -5,54 +5,124 @@
 use {
     super::Module,
     crate::{Data, Error},
+    mlua::Value,
 };
 
-/// Runs `init` twice and answers whether either run used `previous`: first
-/// with a stand-in that notices being read, then with a plain copy holding
-/// one field more, for an `init` that copies it over in a way the stand-in
-/// can't notice (`pairs`). An `init` that fails on one of them did look.
+/// Runs `init` on state it kept and answers whether any run used it:
+///
+/// 1. a stand-in that notices being read, for the usual `previous or {}`;
+/// 2. plain copies whose values differ, for a read the stand-in can't notice
+///    (`rawget`, `pairs`, `next`): what `init` makes of them differs too.
+///
+/// An `init` that fails on one of them did look.
 const USES: &str = r#"
 local init, kept, props = ...
 local MARK = "\0kept"
-local used = false
-local watch = {
-	__index = function(_, key)
-		used = true
-		return kept[key]
-	end,
-	__iter = function()
-		used = true
-		return next, kept
-	end,
-	__len = function()
-		used = true
-		return #kept
-	end,
-}
-local watched = setmetatable({}, watch)
-local ran, state = pcall(init, watched, props, true)
-if not ran or used or state == watched or (type(state) == "table" and getmetatable(state) == watch) then
+
+-- `value` again; with `by`, each value in it changed.
+local function copy(value: any, by: number?): any
+	if type(value) == "table" then
+		local new = {}
+		for key, item in next, value do
+			new[key] = copy(item, by)
+		end
+		if by then
+			new[MARK] = by
+		end
+		return new
+	elseif not by then
+		return value
+	elseif type(value) == "number" then
+		return value + by
+	elseif type(value) == "boolean" then
+		return not value
+	end
+	return value .. MARK
+end
+
+local function same(a: any, b: any): boolean
+	if type(a) ~= "table" or type(b) ~= "table" then
+		return a == b or (a ~= a and b ~= b)
+	end
+	for key, item in next, a do
+		if not same(item, rawget(b, key)) then
+			return false
+		end
+	end
+	for key in next, b do
+		if rawget(a, key) == nil then
+			return false
+		end
+	end
 	return true
 end
-local copy = table.clone(kept)
-copy[MARK] = true
-ran, state = pcall(init, copy, props, true)
-return not ran or (type(state) == "table" and state[MARK] == true)
+
+if type(kept) == "table" then
+	local used = false
+	local seen = copy(kept)
+	local watch = {
+		__index = function(_, key)
+			used = true
+			return seen[key]
+		end,
+		__iter = function()
+			used = true
+			return next, seen
+		end,
+		__len = function()
+			used = true
+			return #seen
+		end,
+	}
+	local ran, state = pcall(init, setmetatable({}, watch), props, true)
+	if not ran or used or (type(state) == "table" and getmetatable(state) == watch) then
+		return true
+	end
+end
+
+local ran, before = pcall(init, copy(kept), props, true)
+if not ran then
+	return true
+end
+for _, by in { 1, -1 } do
+	local worked, after = pcall(init, copy(kept, by), props, true)
+	if not worked or not same(before, after) then
+		return true
+	end
+end
+return false
 "#;
 
 impl Module {
     /// Whether it keeps state that its `init` then ignores, so each launch
     /// and each edit loses it. It runs `init`, so call it on a module made
-    /// for this ([`Module::stage`]). False without an `update` (nothing the
-    /// user does changes it) or without an `init` (the state is handed back
-    /// as it was).
+    /// for this ([`Module::stage`]).
+    ///
+    /// False when it can't be sure, as a window that works must never fail:
+    ///
+    /// - without an `update` (nothing the user does changes the state), an
+    ///   `init` (the state is handed back as it was) or a first state;
+    /// - with `rawget`, which could read a field the first state lacks;
+    /// - for a number or text that `init` takes but makes nothing of: it may
+    ///   only accept some (`if previous == "week"`).
     pub(crate) fn forgets(&self, first: &Data) -> Result<bool, Error> {
         let (Some(init), Some(_)) = (&self.definition.init, &self.definition.update) else {
             return Ok(false);
         };
-        let mlua::Value::Table(kept) = first.to_lua(&self.lua)? else {
+        let source = self.capture_source.as_deref().unwrap_or_default();
+        if *first == Data::Nil || source.contains("rawget") {
             return Ok(false);
-        };
+        }
+        let kept = first.to_lua(&self.lua)?;
+        if matches!(
+            kept,
+            Value::Integer(_) | Value::Number(_) | Value::String(_)
+        ) {
+            let info = init.info();
+            if info.num_params > 0 || info.is_vararg {
+                return Ok(false);
+            }
+        }
         self.meter.reset();
         let used = self.lua.load(USES).set_name("=kept").call::<bool>((
             init.clone(),
@@ -88,6 +158,10 @@ mod tests {
             "function(previous) return { done = {} } end",
             "function(previous) local state = { done = {}, week = 1 } return state end",
             "function() return {} end",
+            "function() return 0 end",
+            "function() return 'week' end",
+            "function() return false end",
+            "function(previous) return false end",
         ] {
             assert!(
                 forgets(&format!("init = {init}, update = function() end")),
@@ -105,6 +179,13 @@ mod tests {
             "function(previous) return table.clone(previous or { done = {} }) end",
             "function(previous) local s = { done = {} } for k, v in previous or {} do s[k] = v end return s end",
             "function(previous) local s = { done = {} } for k, v in pairs(previous or {}) do s[k] = v end return s end",
+            "function(previous) return { done = previous and rawget(previous, 'done') or {} } end",
+            "function(previous) return { open = previous and rawget(previous, 'open') } end",
+            "function(previous) local s = { done = {} } for k, v in next, previous or {} do s[k] = v end return s end",
+            "function(previous) return previous or 0 end",
+            "function(previous) return math.clamp(previous or 3, 1, 3) end",
+            "function(previous) return if previous == 'month' then previous else 'week' end",
+            "function(previous) return previous == true end",
         ] {
             assert!(
                 !forgets(&format!("init = {init}, update = function() end")),

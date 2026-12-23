@@ -1,7 +1,10 @@
 //! What `--check` says of a window an agent wrote (Simple's) that would lose
 //! what the user ticks or types in it.
 
-use moonframe_core::{Roots, Workspace};
+use {
+    moonframe_core::{Roots, Workspace},
+    moonframe_providers::Capabilities,
+};
 
 const PROBLEM: &str = "`init` ignores `previous`, so what the user ticks or types here is lost at \
                        the next launch and at your next edit. Start it with `local state = \
@@ -10,8 +13,12 @@ const PROBLEM: &str = "`init` ignores `previous`, so what the user ticks or type
 
 /// The mods in the user's own folder that forget, where agents write them.
 /// Elsewhere a mod may well mean to start over.
-pub(crate) fn forgetful(workspace: &Workspace, roots: &Roots) -> Vec<(String, String)> {
-    if !moonframe_providers::agents_build(roots) {
+pub(crate) fn forgetful(
+    workspace: &Workspace,
+    roots: &Roots,
+    capabilities: &Capabilities,
+) -> Vec<(String, String)> {
+    if !moonframe_providers::agents_build(roots, capabilities) {
         return Vec::new();
     }
     let Some(own) = roots.app_layers().last() else {
@@ -61,7 +68,7 @@ mod tests {
             user.path().to_owned(),
         );
         let workspace = Workspace::open(roots.clone(), false);
-        forgetful(&workspace, &roots)
+        forgetful(&workspace, &roots, &Capabilities::default())
             .into_iter()
             .map(|(name, _)| name)
             .collect()
