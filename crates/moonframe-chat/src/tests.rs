@@ -73,13 +73,19 @@ fn only_starters_drive_chats() {
     assert_eq!(answer["ok"], false);
     assert_eq!(answer["reply"], "a");
     assert!(answer["error"].as_str().unwrap().contains("starters"));
+    // Nor may it show a chat: the chats shown are shared whole.
+    chats.receive(&host, "other", message(r#"{ "focus": "7", "id": "f" }"#));
+    assert_eq!(replies(&seen)[1]["ok"], false);
+    assert_eq!(lock(&chats.state).shown.rank("7"), None);
+    chats.receive(&host, "chat", message(r#"{ "focus": "7" }"#));
+    assert!(lock(&chats.state).shown.rank("7").is_some());
     // A starter gets a chat, which fails without the program.
     chats.receive(
         &host,
         "chat/composer#main",
         message(r#"{ "start": "claude" }"#),
     );
-    let answer = &replies(&seen)[1];
+    let answer = &replies(&seen)[2];
     assert_eq!(answer["ok"], true, "{answer}");
     let shared = published(&seen);
     assert_eq!(shared["available"], false);
@@ -198,7 +204,7 @@ fn chats_shown_in_two_windows_both_keep_what_their_menus_offer() {
     };
     for id in &ids[..2] {
         let focus = json!({ "focus": id }).to_string();
-        chats.receive(&host, "a view", message(&focus));
+        chats.receive(&host, "chat/agent-chat#main", message(&focus));
     }
     let offered = |id: &str| {
         let shared = published(&seen);
@@ -338,15 +344,23 @@ fn a_program_setting_naming_no_file_falls_back_to_the_search() {
     std::fs::write(&installed, "").unwrap();
     let bundled = [dir.path().join("Herdr.app/herdr-acp"), installed.clone()];
     let missing = Path::new("/nowhere/herdr-acp");
-    let found = program::find(Some(missing), std::ffi::OsStr::new(""), &bundled);
+    let found = program::find(Some(missing), &[], std::ffi::OsStr::new(""), &bundled);
     assert_eq!(found.program.as_deref(), Some(installed.as_path()));
     assert_eq!(found.missing.as_deref(), Some(missing));
     // A setting naming a file wins, and nothing is missing.
-    let found = program::find(Some(&installed), std::ffi::OsStr::new(""), &[]);
+    let found = program::find(Some(&installed), &[], std::ffi::OsStr::new(""), &[]);
     assert_eq!(found, program::Found {
         program: Some(installed.clone()),
         missing: None
     });
+    // The one an app ships beside its executable comes before any other.
+    let own = dir.path().join("Simple.app/Contents/MacOS");
+    std::fs::create_dir_all(&own).unwrap();
+    let shipped = program::shipped(Some(&own.join("moonframe")));
+    assert_eq!(found_none(&shipped, &bundled), Some(installed.clone()));
+    let beside = own.join(format!("sheprd-acp{}", std::env::consts::EXE_SUFFIX));
+    std::fs::write(&beside, "").unwrap();
+    assert_eq!(found_none(&shipped, &bundled), Some(beside));
     // An app's newest name for the program comes before its old one.
     let bundled = program::bundled(Some(Path::new("/Users/me")));
     let at = |name: &str| {
@@ -371,6 +385,11 @@ fn a_program_setting_naming_no_file_falls_back_to_the_search() {
             .unwrap()
             .contains("/nowhere/herdr-acp")
     );
+}
+
+/// The program found with no setting and nothing on the search path.
+fn found_none(shipped: &[PathBuf], bundled: &[PathBuf]) -> Option<PathBuf> {
+    program::find(None, shipped, std::ffi::OsStr::new(""), bundled).program
 }
 
 #[test]

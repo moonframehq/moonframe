@@ -52,8 +52,8 @@
 //! - `{ resume = chat }` starts an ended chat again on its agent session;
 //!   `{ close = chat }` ends its program and forgets it.
 //! - `{ export = chat, note?, title?, to?, show? }` zips all of it (see `export`).
-//! - `{ focus = chat }` (anyone): a chat a view shows. The last four shown,
-//!   in any window, are shared whole; the others share their last few entries.
+//! - `{ focus = chat }`: a chat a view shows. The last four shown, in any
+//!   window, are shared whole; the others share their last few entries.
 //! - Anything else looks for agents again and publishes.
 //!
 //! `app.chat` is `{ available, reason?, warning?, program, agents, default,
@@ -342,12 +342,16 @@ impl Native for Chats {
             .and_then(Value::as_str)
             .filter(|path| !path.is_empty())
             .map(|path| expand(path, home.as_deref()));
-        let bundled = if self.isolated {
-            Vec::new()
+        let (shipped, bundled) = if self.isolated {
+            (Vec::new(), Vec::new())
         } else {
-            program::bundled(home.as_deref())
+            let executable = std::env::current_exe().ok();
+            (
+                program::shipped(executable.as_deref()),
+                program::bundled(home.as_deref()),
+            )
         };
-        let found = program::find(setting.as_deref(), &self.path, &bundled);
+        let found = program::find(setting.as_deref(), &shipped, &self.path, &bundled);
         if let Some(missing) = &found.missing {
             tracing::warn!(
                 "chat: `program` {} is not a file; looking for sheprd-acp instead",
@@ -458,23 +462,26 @@ type Handled = Option<(&'static str, Result<Option<Value>, String>)>;
 impl Chats {
     fn handle(&mut self, host: &Handle, from: &str, message: &Value) -> Handled {
         let text = |key: &str| message.get(key).and_then(Value::as_str);
-        if let Some(chat) = text("focus") {
-            lock(&self.state).shown.show(chat);
-            return None;
-        }
-        let action = commands::ACTIONS
+        let action = ["focus"]
             .iter()
+            .chain(commands::ACTIONS)
             .copied()
             .find(|key| message.get(*key).is_some());
         let Some(action) = action else {
             self.look_for_agents();
             return None;
         };
+        // Focus too: the chats shown are shared whole, so a mod that could
+        // show one could read any chat.
         if !self.starters.allows(from) {
             let why = format!(
                 "`{from}` may not drive chats: only the mods in providers/chat's `starters` may"
             );
             return Some((action, Err(why)));
+        }
+        if let Some(chat) = text("focus") {
+            lock(&self.state).shown.show(chat);
+            return None;
         }
         let owner = owner(from);
         let refused = text("agent").filter(|_| action == "agent");
