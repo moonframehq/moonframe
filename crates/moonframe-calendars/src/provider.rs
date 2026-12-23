@@ -121,13 +121,11 @@ impl Calendars {
             .name("calendars".to_owned())
             .spawn(move || {
                 let source = source(sample, own.clone());
-                let ask = Arc::new(|who: &Who, settled: &AtomicBool| {
+                let ask = Arc::new(|who: &Who, settled: &Arc<AtomicBool>| {
                     shared().ask_unless(&question(who), settled)
                 });
                 let consent = Consent::read(file, Box::new(|name| shared().identity(name)));
-                let withdraw = Box::new(|who: Option<&Who>| {
-                    shared().withdraw(SERVICE, who.cloned().map(Into::into).as_ref());
-                });
+                let withdraw = Box::new(|| shared().withdraw());
                 let tell = Box::new(|| shared().changed());
                 Worker::new(on, own, source, consent, ask, withdraw, tell).run(&inbox);
             })

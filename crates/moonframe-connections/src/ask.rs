@@ -45,7 +45,14 @@ pub(crate) struct Asking {
     dialog: Option<Arc<Dialog>>,
     /// How many show cards.
     cards: usize,
-    open: Vec<(Open, mpsc::Sender<bool>)>,
+    open: Vec<Waits>,
+}
+
+struct Waits {
+    open: Open,
+    answer: mpsc::Sender<bool>,
+    /// Set once whoever asked takes it back.
+    settled: Arc<AtomicBool>,
 }
 
 impl Connections {
@@ -62,13 +69,17 @@ impl Connections {
     /// are asked about on a card if anything shows those, as the user is
     /// talking with them there; a part of the app always in the dialog.
     pub fn ask(&self, question: &Question) -> Result<bool, String> {
-        self.ask_unless(question, &AtomicBool::new(false))
+        self.ask_unless(question, &Arc::default())
     }
 
     /// [`Self::ask`], unless `settled` is set by the time the user would see
     /// the question. A service that may take one back sets it, then calls
     /// [`Self::withdraw`]: the card is then gone, or never comes.
-    pub fn ask_unless(&self, question: &Question, settled: &AtomicBool) -> Result<bool, String> {
+    pub fn ask_unless(
+        &self,
+        question: &Question,
+        settled: &Arc<AtomicBool>,
+    ) -> Result<bool, String> {
         let told = {
             let mut asking = lock(&self.0.asking);
             // Under the lock `withdraw` takes, so one of the two sees it.
@@ -81,7 +92,11 @@ impl Connections {
                     number: self.0.number(),
                     question: question.clone(),
                 };
-                asking.open.push((open, answer));
+                asking.open.push(Waits {
+                    open,
+                    answer,
+                    settled: Arc::clone(settled),
+                });
                 Ok(told)
             } else {
                 Err(asking.dialog.clone())
@@ -111,18 +126,17 @@ impl Connections {
         lock(&self.0.asking)
             .open
             .iter()
-            .map(|(open, _)| open.clone())
+            .map(|waits| waits.open.clone())
             .collect()
     }
 
-    /// Takes back the cards of `service` about `who`, or about anyone, once
-    /// their answer would no longer count: each [`Self::ask`] fails.
-    pub fn withdraw(&self, service: &str, who: Option<&Who>) {
+    /// Takes back the cards whose `settled` is set, as their answer would no
+    /// longer count: each [`Self::ask_unless`] fails. Only those: a service
+    /// that starts again may already ask anew while the old one stops.
+    pub fn withdraw(&self) {
         let gone: Vec<_> = lock(&self.0.asking)
             .open
-            .extract_if(.., |(open, _)| {
-                open.question.service == service && who.is_none_or(|who| open.question.who == *who)
-            })
+            .extract_if(.., |waits| waits.settled.load(Ordering::SeqCst))
             .collect();
         if !gone.is_empty() {
             self.0.changed();
@@ -136,8 +150,8 @@ impl Connections {
             let at = asking
                 .open
                 .iter()
-                .position(|(open, _)| open.number == number);
-            at.map(|at| asking.open.remove(at).1)
+                .position(|waits| waits.open.number == number);
+            at.map(|at| asking.open.remove(at).answer)
         };
         let Some(answer) = answered else {
             return false;
@@ -191,11 +205,13 @@ mod tests {
     fn asked(
         connections: &Connections,
         who: Who,
+        settled: &Arc<AtomicBool>,
     ) -> (thread::JoinHandle<Result<bool, String>>, u64) {
-        let own = connections.clone();
-        let waits = thread::spawn(move || own.ask(&question(who)));
+        let (own, settled) = (connections.clone(), Arc::clone(settled));
+        let before = connections.open().len();
+        let waits = thread::spawn(move || own.ask_unless(&question(who), &settled));
         for _ in 0..500 {
-            if let Some(open) = connections.open().first() {
+            if let Some(open) = connections.open().get(before) {
                 return (waits, open.number);
             }
             thread::sleep(Duration::from_millis(5));
@@ -212,7 +228,7 @@ mod tests {
 
         let _cards = connections.cards();
         for yes in [true, false] {
-            let (waits, number) = asked(&connections, Who::Agents);
+            let (waits, number) = asked(&connections, Who::Agents, &Arc::default());
             assert!(connections.answer(number, yes));
             assert_eq!(waits.join().unwrap(), Ok(yes));
             assert!(!connections.answer(number, true), "answered once");
@@ -225,15 +241,19 @@ mod tests {
     fn a_card_taken_back_can_not_be_answered() {
         let connections = Connections::default();
         let _cards = connections.cards();
-        let (waits, number) = asked(&connections, Who::Agents);
-        connections.withdraw("calendars", None);
-        connections.withdraw("mail", Some(&Who::Part("window-7".to_owned())));
-        assert_eq!(connections.open().len(), 1, "neither is this one");
-        connections.withdraw("mail", Some(&Who::Agents));
+        let settled = Arc::default();
+        let (waits, number) = asked(&connections, Who::Agents, &settled);
+        // The same question, asked by the service that took over.
+        let (later, kept) = asked(&connections, Who::Agents, &Arc::default());
+        connections.withdraw();
+        assert_eq!(connections.open().len(), 2, "neither was taken back");
+        settled.store(true, Ordering::SeqCst);
+        connections.withdraw();
         assert!(!connections.answer(number, true));
         assert!(waits.join().unwrap().is_err());
+        assert!(connections.answer(kept, true));
+        assert_eq!(later.join().unwrap(), Ok(true));
         // Taken back before it came, it never does.
-        let settled = AtomicBool::new(true);
         let late = connections.ask_unless(&question(Who::Agents), &settled);
         assert!(late.is_err() && connections.open().is_empty());
     }
@@ -242,7 +262,7 @@ mod tests {
     fn a_question_does_not_wait_for_a_card_that_is_gone() {
         let connections = Connections::default();
         let cards = connections.cards();
-        let (waits, _) = asked(&connections, Who::Agents);
+        let (waits, _) = asked(&connections, Who::Agents, &Arc::default());
         drop(cards);
         assert!(waits.join().unwrap().is_err());
         assert!(connections.open().is_empty());

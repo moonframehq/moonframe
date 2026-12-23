@@ -19,8 +19,8 @@ struct Desk {
     asked: Arc<Mutex<Vec<Who>>>,
     /// How often Settings was told to look again.
     told: Arc<AtomicU32>,
-    /// About whom questions were taken back.
-    taken: Arc<Mutex<Vec<Option<Who>>>>,
+    /// How often settled questions were taken back.
+    taken: Arc<AtomicU32>,
     _dir: tempfile::TempDir,
 }
 
@@ -55,9 +55,11 @@ fn desk(source: Box<dyn Source>, yes: bool) -> Desk {
         dir.path().join("calendars.json"),
         Box::new(|name| Some(name.to_owned())),
     );
-    let taken = Arc::new(Mutex::new(Vec::new()));
+    let taken = Arc::new(AtomicU32::new(0));
     let takes = Arc::clone(&taken);
-    let withdraw = Box::new(move |who: Option<&Who>| takes.lock().unwrap().push(who.cloned()));
+    let withdraw = Box::new(move || {
+        takes.fetch_add(1, Ordering::SeqCst);
+    });
     Desk {
         worker: Worker::new(host, jobs, source, consent, ask, withdraw, tell),
         taken,
@@ -277,8 +279,7 @@ fn a_yes_that_comes_after_settings_said_otherwise_counts_for_nothing() {
         desk.answer();
         assert!(!desk.worker.consent.allows(&Who::Agents));
     }
-    let taken = desk.taken.lock().unwrap().clone();
-    assert_eq!(taken, [Some(window), None, Some(Who::Agents)]);
+    assert_eq!(desk.taken.load(Ordering::SeqCst), 3, "at each change");
 
     // A window that asked before Settings turned it on is not asked about.
     settle(&mut desk, Act::Disconnect);
@@ -319,10 +320,6 @@ fn a_window_that_asks_and_stops_in_turn_gets_one_question_and_its_no_counts() {
 
 #[test]
 fn a_provider_that_stops_takes_its_questions_with_it() {
-    let mut idle = desk(Box::new(Sample), true);
-    idle.worker.take(Job::Quit);
-    assert!(idle.taken.lock().unwrap().is_empty(), "it asked nothing");
-
     let mut desk = desk(Box::new(Sample), true);
     let (reply, told) = mpsc::channel();
     let tool = Tool::CalendarEvents(Search::default());
@@ -332,7 +329,7 @@ fn a_provider_that_stops_takes_its_questions_with_it() {
     jobs.send(Job::Quit).unwrap();
     desk.worker.run(&inbox);
     assert!(settled.load(Ordering::SeqCst));
-    assert_eq!(*desk.taken.lock().unwrap(), [None]);
+    assert_eq!(desk.taken.load(Ordering::SeqCst), 1);
     assert!(told.recv().unwrap().is_err());
 }
 

@@ -41,9 +41,9 @@ pub(crate) const COLOR: &str = "#ef4444";
 
 type Told = Result<String, String>;
 /// Asks about a reader, unless that was settled before the user sees it.
-pub(crate) type AskUser = Arc<dyn Fn(&Who, &AtomicBool) -> Result<bool, String> + Send + Sync>;
-/// Takes back what the user is asked about a reader, or about all.
-pub(crate) type Withdraw = Box<dyn Fn(Option<&Who>) + Send>;
+pub(crate) type AskUser = Arc<dyn Fn(&Who, &Arc<AtomicBool>) -> Result<bool, String> + Send + Sync>;
+/// Takes back the questions that are settled.
+pub(crate) type Withdraw = Box<dyn Fn() + Send>;
 /// Wakes what shows who may read.
 pub(crate) type Tell = Box<dyn Fn() + Send>;
 
@@ -220,13 +220,10 @@ impl Worker {
     /// The provider is gone, so nobody hears an answer: what the user is
     /// asked goes too, and the agents that wait are told.
     fn stop(&mut self) {
-        // Else a card of the worker that came after this one would go.
-        if !self.asking.is_empty() {
-            for asked in self.asking.drain(..) {
-                asked.settled.store(true, Ordering::SeqCst);
-            }
-            (self.withdraw)(None);
+        for asked in self.asking.drain(..) {
+            asked.settled.store(true, Ordering::SeqCst);
         }
+        (self.withdraw)();
         for (_, reply) in self.waiting.drain(..) {
             let _ = reply.send(Err("the calendars were just stopped: try again".to_owned()));
         }
@@ -251,7 +248,7 @@ impl Worker {
             }
             keep
         });
-        (self.withdraw)(who);
+        (self.withdraw)();
         if about(&Who::Agents) {
             let allowed = self.consent.allows(&Who::Agents);
             for (search, reply) in std::mem::take(&mut self.waiting) {
