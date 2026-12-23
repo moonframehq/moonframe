@@ -12,6 +12,8 @@ type Props = {
 	mod: string?,
 	talk: any,
 	there: boolean,
+	main: boolean?,
+	panes: { any }?,
 	shown: boolean,
 	place: any,
 	taken: { width: number, height: number, wanted: number },
@@ -32,6 +34,8 @@ return component {
 		["mod"] = "the window's mod",
 		["talk"] = "the chat",
 		["there"] = "its window is written",
+		["main"] = "false while its own view shows elsewhere (components/window-places)",
+		["panes"] = "its panes that show here: { key, title, min }",
 		["shown"] = "and shows",
 		["place"] = "the window's `tab.props`: { chat, width, height, small }",
 		["taken"] = "what packages show around them takes from the app's window; `wanted` is the width of it all, once there is room",
@@ -48,7 +52,7 @@ return component {
 		local height = math.clamp(tonumber(place.height) or 260, 160, 600)
 		-- Its own id, so each chat's window asks for room once, and again each time
 		-- its chat is opened without it.
-		local content = props.there and props.mod and window_frame { id = `w{n}-{props.room or 0}`, mod = props.mod, width = props.roomy.width + taken.wanted, height = props.roomy.height + taken.height, small = place.small == true }
+		local content = props.there and props.mod and window_frame { id = `w{n}-{props.room or 0}`, mod = props.mod, width = props.roomy.width + taken.wanted, height = props.roomy.height + taken.height, small = place.small == true, main = props.main, panes = props.panes }
 		if side == "float" and shown then
 			return ui.column {
 				grow = true,

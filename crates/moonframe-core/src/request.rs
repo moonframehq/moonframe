@@ -68,7 +68,7 @@ pub use {
     suggest::{MAX_SUGGESTED, MAX_SUGGESTED_LINES, Suggestion},
     text::{Selected, TextOf, TextRequest},
     variants::TryVariant,
-    window::{ScratchWindow, WindowRequest},
+    window::{PaneWindow, ScratchWindow, WindowRequest},
     window_state::{WindowRestoreRequest, WindowStateRequest},
     zoom::{MAX_ZOOM, MIN_ZOOM},
 };

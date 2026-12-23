@@ -5,7 +5,7 @@
 use {
     super::{Browsers, Page},
     crate::app::MoonframeApp,
-    gpui_kit::{Context, Task, Window},
+    gpui_kit::{Context, Task, Window, WindowId},
     std::{
         collections::{HashMap, HashSet, VecDeque},
         rc::Rc,
@@ -40,12 +40,26 @@ pub(crate) enum Retry {
     At(Instant),
 }
 
+/// When an element asked for a page: in which window's which draw, and in
+/// which draw of them all.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Asked {
+    pub(super) window: Option<WindowId>,
+    frame: u64,
+    draw: u64,
+}
+
 /// Per-frame page accounting, retry tracking and creation rate limiting.
 #[derive(Default)]
 pub(super) struct Room {
-    /// Counts the window's draws: each one asks for every page it shows,
+    /// Counts each window's draws: each one asks for every page it shows,
     /// then takes them all (`Browsers::pages`).
-    frame: u64,
+    frames: HashMap<Option<WindowId>, u64>,
+    /// The window being drawn; `None` for a test with none.
+    drawing: Option<WindowId>,
+    /// Counts the draws of every window, to tell which page was asked for
+    /// longest ago.
+    draws: u64,
     /// Owners refused at [`PER_MOD`] during this draw (may clear next draw if
     /// one of their pages was not drawn this frame).
     refused_mod: HashSet<String>,
@@ -54,8 +68,9 @@ pub(super) struct Room {
     refused_total: HashSet<String>,
     /// Earliest instant a rate-limited refusal from this draw can clear.
     rate_wake: Option<Instant>,
-    /// Single scheduled timer waiting for a rate-limit window to expire.
-    wake: Option<(Instant, Task<()>)>,
+    /// Single scheduled timer waiting for a rate-limit window to expire, and
+    /// the window whose refused page it is for.
+    wake: Option<(Option<WindowId>, Instant, Task<()>)>,
     /// Recent page creations per mod within [`CREATE_WINDOW`], oldest first.
     creates_by_mod: HashMap<String, VecDeque<Instant>>,
     /// Recent page creations app-wide within [`CREATE_WINDOW`], oldest first.
@@ -65,8 +80,27 @@ pub(super) struct Room {
 }
 
 impl Room {
-    pub(super) fn frame(&self) -> u64 {
-        self.frame
+    /// The draw under way, for the pages asked for in it.
+    pub(super) fn asked(&self) -> Asked {
+        Asked {
+            window: self.drawing,
+            frame: self.frame(self.drawing).unwrap_or_default(),
+            draw: self.draws,
+        }
+    }
+
+    /// The draws `window` has done; `None` once it closed.
+    fn frame(&self, window: Option<WindowId>) -> Option<u64> {
+        let done = self.frames.get(&window).copied();
+        done.or((window == self.drawing).then_some(0))
+    }
+
+    /// Whether a page last asked for then is still on screen: an element
+    /// asked for it in its window's draw under way or the one before,
+    /// whichever comes first in the tree.
+    fn shows(&self, asked: Asked) -> bool {
+        self.frame(asked.window)
+            .is_some_and(|frame| asked.frame.saturating_add(1) >= frame)
     }
 
     fn now(&self) -> Instant {
@@ -159,15 +193,41 @@ impl Room {
 }
 
 impl Browsers {
+    /// The window about to be drawn: the pages asked for until
+    /// [`Self::pages`] are its.
+    pub(crate) fn draw_in(&mut self, window: WindowId) {
+        self.room.drawing = Some(window);
+    }
+
+    /// Lets go of what windows no longer `open` showed, unless another
+    /// window asked for it since. Returns whether one on screen has to be
+    /// made again, as its view was still being built in one that closed.
+    pub(crate) fn windows_closed(&mut self, open: &[WindowId]) -> bool {
+        let gone = |window: Option<WindowId>| window.is_some_and(|id| !open.contains(&id));
+        self.room.frames.retain(|window, _| !gone(*window));
+        let mut again = false;
+        let mut left = Vec::new();
+        for (key, page) in &self.pages {
+            let unseen = gone(page.asked.get().window);
+            let stuck = page.building() && gone(page.window.get().map(|of| of.window_id()));
+            again |= stuck && !unseen;
+            if unseen || stuck {
+                left.push(key.clone());
+            }
+        }
+        for key in left {
+            self.close(&key);
+        }
+        again
+    }
+
     /// The page that was asked for longest ago among those `mine` picks,
-    /// if no element asked for it in this draw or the one before: a page
-    /// on screen was asked for in one of the two, whichever comes first in
-    /// the tree.
+    /// if no window shows it any more.
     fn idle(&self, mine: impl Fn(&Page) -> bool) -> Option<String> {
         self.pages
             .iter()
-            .filter(|(_, page)| mine(page) && page.asked.get().saturating_add(1) < self.room.frame)
-            .min_by_key(|(_, page)| page.asked.get())
+            .filter(|(_, page)| mine(page) && !self.room.shows(page.asked.get()))
+            .min_by_key(|(_, page)| page.asked.get().draw)
             .map(|(key, _)| key.clone())
     }
 
@@ -203,12 +263,15 @@ impl Browsers {
         Ok(())
     }
 
-    /// Every page, for [`presenter`], and when to draw again if a refusal this
+    /// The pages in the window being drawn, for [`presenter`], and when to draw again if a refusal this
     /// draw can clear on its own (next frame for a newly-idle slot, or at the
     /// end of a creation-rate window). The window calls it once a draw, after
     /// its elements asked for theirs.
     pub(crate) fn pages(&mut self) -> (Vec<Rc<Page>>, Retry) {
-        self.room.frame = self.room.frame.saturating_add(1);
+        let drawing = self.room.drawing;
+        let frame = self.room.frames.entry(drawing).or_default();
+        *frame = frame.saturating_add(1);
+        self.room.draws = self.room.draws.saturating_add(1);
         let refused_mod: Vec<_> = self.room.refused_mod.drain().collect();
         let refused_total: Vec<_> = self.room.refused_total.drain().collect();
         let mut rate_wake = self.room.rate_wake.take();
@@ -236,7 +299,8 @@ impl Browsers {
         } else {
             Retry::None
         };
-        (self.pages.values().cloned().collect(), retry)
+        let here = |page: &&Rc<Page>| page.is_in(drawing);
+        (self.pages.values().filter(here).cloned().collect(), retry)
     }
 
     /// Schedules or cancels a redraw for `retry` so refused pages recover once
@@ -248,8 +312,12 @@ impl Browsers {
         cx: &mut Context<MoonframeApp>,
     ) {
         match retry {
+            // Another window's refused page still waits.
             Retry::None => {
-                self.room.wake = None;
+                let mine = |(of, ..): &(Option<WindowId>, _, _)| *of == self.room.drawing;
+                if self.room.wake.as_ref().is_some_and(mine) {
+                    self.room.wake = None;
+                }
             },
             Retry::NextFrame => {
                 self.room.wake = None;
@@ -260,7 +328,7 @@ impl Browsers {
                     .room
                     .wake
                     .as_ref()
-                    .is_some_and(|(scheduled, _)| *scheduled == at)
+                    .is_some_and(|(_, scheduled, _)| *scheduled == at)
                 {
                     return;
                 }
@@ -274,7 +342,7 @@ impl Browsers {
                         cx.notify();
                     });
                 });
-                self.room.wake = Some((at, task));
+                self.room.wake = Some((self.room.drawing, at, task));
             },
         }
     }

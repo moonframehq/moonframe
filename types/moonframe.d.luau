@@ -4878,6 +4878,15 @@ export type EditMsg = {
 -- another window takes the keyboard (a capture card a shortcut brings up).
 -- `on_top = true` keeps it above every other app's windows, and
 -- `private = true` leaves it out of screen captures and sharing (macOS).
+--
+-- `{ open = "<mod>", id = "<id>", props? }` opens a copy of the mod in a
+-- window of its own: the one `ui.mount { "<mod>", id = "<id>" }` draws, so
+-- what a view mounted moves there as it is, and back once the view mounts
+-- it again and `{ close = "<mod>", id = "<id>" }` closes the window. It
+-- opens beside the main window and closes with it, `closed` unheard then;
+-- `focus = false` leaves the keyboard where it is. At most 12 at once, and
+-- none on Rune: one refused sends `closed` at once, with `refused` saying
+-- why.
 export type WindowMsg =
 	string
 	| {
@@ -4897,7 +4906,16 @@ export type WindowMsg =
 		send: Data?,
 		size: { width: number, height: number }?,
 	}
-	| { close: string }
+	| {
+		open: string,
+		id: string,
+		props: Data?,
+		title: string?,
+		size: { width: number, height: number }?,
+		focus: boolean?,
+		closed: Data?,
+	}
+	| { close: string, id: string? }
 
 -- What the Developer tools (mods/devtools, and only it) ask with
 -- `{ to = "app:devtools", msg = ... }`: where they show; a Luau file of the

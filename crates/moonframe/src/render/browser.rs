@@ -47,7 +47,9 @@ impl<'w> Draw<'w> for Browser {
         match browsers.open(place.owner, self) {
             Ok(page) => match page.failed() {
                 Some(error) => problem(format!("browser `{}`: {error}", self.id), cx),
-                None => frame.child(page_element(page)).into_any_element(),
+                None => frame
+                    .child(page_element(page, painter.window))
+                    .into_any_element(),
             },
             Err(error) => problem(format!("browser `{}`: {error}", self.id), cx),
         }
@@ -88,9 +90,10 @@ fn placeholder(frame: Stateful<Div>, address: String, open: bool, cx: Cx) -> Any
 }
 
 /// The element showing `page`: GPUI's `NativeView` once built on platforms
-/// that composite native views beneath GPUI's content, else [`PageElement`].
-pub(super) fn page_element(page: Rc<Page>) -> AnyElement {
-    if let Some(view) = page.native_view() {
+/// that composite native views beneath GPUI's content, else [`PageElement`],
+/// which also brings a page still in another window to this one, `window`.
+pub(super) fn page_element(page: Rc<Page>, window: Option<WindowId>) -> AnyElement {
+    if let Some(view) = page.native_view().filter(|_| page.is_in(window)) {
         return div()
             .relative()
             .flex()

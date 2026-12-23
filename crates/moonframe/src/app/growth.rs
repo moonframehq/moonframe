@@ -8,7 +8,7 @@ mod place;
 
 use {
     crate::motion,
-    gpui_kit::{App, Window, WindowId, px, size},
+    gpui_kit::{App, Bounds, Pixels, Window, WindowId, point, px, size},
     moonframe_core::{Curve, Room},
     std::{
         cell::{Cell, RefCell},
@@ -93,6 +93,33 @@ fn under_way(window: WindowId) -> Option<(f32, f32)> {
             .find(|(id, (_, finished))| *id == window && !finished.get())
             .map(|(_, (to, _))| *to)
     })
+}
+
+/// Where the window `id` is, or will be once it has grown.
+pub(super) fn settles_at(id: WindowId, cx: &mut App) -> Option<Bounds<Pixels>> {
+    let handle = cx.windows().into_iter().find(|of| of.window_id() == id)?;
+    handle
+        .update(cx, |_, window, _| {
+            // Beside one that fills its screen there is no room to look for.
+            if window.is_fullscreen() {
+                return None;
+            }
+            let now = window.bounds();
+            let Some(to) = under_way(id) else {
+                return Some(now);
+            };
+            let from = window.viewport_size();
+            // By how far it moves, as AppKit counts from elsewhere.
+            let moved = place::moves(window, to).map_or((0., 0.), |place::Move { from, to }| {
+                (to.0 - from.0, to.1 - from.1)
+            });
+            Some(Bounds {
+                origin: now.origin + point(px(moved.0), px(moved.1)),
+                size: now.size + size(px(to.0), px(to.1)) - from,
+            })
+        })
+        .ok()
+        .flatten()
 }
 
 /// Takes `window`'s growth over: the size to grow to for `to`, or None when
