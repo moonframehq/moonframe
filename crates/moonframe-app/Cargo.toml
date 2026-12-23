@@ -75,6 +75,7 @@ default = [
   "media",
   "messaging",
   "notes",
+  "past",
   "pi",
   "planner",
   "procs",
@@ -167,6 +168,7 @@ media          = ["moonframe/media"]
 messaging      = ["moonframe/messaging"]
 moondata       = ["moonframe-rune?/moondata", "moonframe/moondata"]
 notes          = ["moonframe/notes"]
+past           = ["moonframe/past"]
 pi             = ["moonframe/pi"]
 planner        = ["moonframe/planner"]
 procs          = ["moonframe/procs"]

@@ -109,6 +109,9 @@ diskmap = ["dep:moonframe-diskmap"]
 # The `location` native provider and `moonframe mcp location`: where the Mac
 # is, for an agent that asks (macOS, from an app bundle).
 location = ["dep:moonframe-location"]
+# The `past` native provider: the chats the user had with coding agents in
+# other apps, for an app that offers to carry one on (examples/simple).
+past = ["dep:moonframe-past"]
 # The `mcp` native provider: the user's own MCP servers, which Sheprd's gateway
 # gives every chat, listed and changed by an app (examples/simple).
 mcp-servers = ["dep:moonframe-mcp-servers"]
@@ -357,6 +360,7 @@ moonframe-media               = { optional = true, workspace = true }
 moonframe-mux                 = { optional = true, workspace = true }
 moonframe-notes               = { optional = true, workspace = true }
 moonframe-packages            = { default-features = false, path = "../moonframe-packages" }
+moonframe-past                = { optional = true, workspace = true }
 moonframe-pi                  = { optional = true, workspace = true }
 moonframe-planner             = { optional = true, workspace = true }
 moonframe-procs               = { optional = true, workspace = true }
