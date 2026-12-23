@@ -20,6 +20,10 @@
 //! at a view that shows: so what one party asks for and draws is open to the
 //! others, but none can make it ask for something its own code does not.
 //!
+//! The mods that sign in and answer for the user include the components they
+//! draw. A package that would replace one of those is asked about as it is
+//! installed (moonframe-packages), as is one with a provider of this name.
+//!
 //! What is taken back ends at once: answers still on their way are not told.
 //!
 //! Requests wait while the user signs in or decides, for ten minutes a

@@ -2,10 +2,12 @@
 //! requests wait on the user, and what goes out as `app.accounts`. The
 //! network is a thread per request, whose answer wakes this one.
 
+// keep-sorted start
 mod agents;
 mod show;
 mod sign;
 mod work;
+// keep-sorted end
 
 pub use agents::servers;
 #[cfg(test)]

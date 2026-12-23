@@ -3798,6 +3798,8 @@ of that name with its own `[settings]`: a `providers/git` widening git's
 `writers` lets that package's mods commit and push, so read those too.
 Likewise a package's mod named like a writer (`mods/status`) takes the
 user's place and its right to commit and push; install names it and asks.
+So does a component named like one the app draws (`components/dialog`): it
+runs as the mod that draws it, the shell included, with all it may do.
 Remote URLs reach mods without the credentials they may carry. To publish, push the
 repository anywhere git can clone from and share the install line. When
 the user asks to share something they built in `~/.config/moonframe`,

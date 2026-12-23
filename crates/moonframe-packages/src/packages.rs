@@ -349,6 +349,23 @@ const GATE_KEYS: &[&str] = &[
 /// in `*`, and as `components/<component>`.
 const COMPONENTS: &str = "components";
 
+/// How [`writers_over`] lists a component the app draws, by name. Its mods,
+/// the shell first, run what it says as their own, so a package's component
+/// of that name has every right they have.
+const DRAWN: &str = "drawn/";
+
+/// The components in the app folder `app`, as [`DRAWN`].
+fn drawn(app: &Path) -> Vec<String> {
+    let files = fs::read_dir(app.join("components")).into_iter().flatten();
+    files
+        .flatten()
+        .filter_map(|file| {
+            let name = file.file_name();
+            Some(format!("{DRAWN}{}", name.to_str()?.strip_suffix(".luau")?))
+        })
+        .collect()
+}
+
 const GATED: &[(&str, &str, &[&str])] = &[
     // keep-sorted start
     (
@@ -418,7 +435,7 @@ const GATED: &[(&str, &str, &[&str])] = &[
 /// `shipped` are the folders of the app that packages in `user` go over, not
 /// in `user` themselves ([`shipped`](crate::paths::Folders::shipped)): their
 /// providers trust mods too, and leaving them out lets a package take one's
-/// place unasked.
+/// place unasked. The components of that app count as well ([`DRAWN`]).
 pub fn writers_over(user: &Path, shipped: &[PathBuf]) -> Vec<String> {
     let mut manifests: Vec<(String, &[&str])> = GATED
         .iter()
@@ -426,12 +443,18 @@ pub fn writers_over(user: &Path, shipped: &[PathBuf]) -> Vec<String> {
         .collect();
     let mut folders = vec![user.to_owned()];
     folders.extend_from_slice(shipped);
+    let mut apps = shipped.to_vec();
     if let Ok(list) = List::read(user) {
-        folders.extend(
-            list.package
-                .iter()
-                .map(|(id, entry)| entry.folder(user, id)),
-        );
+        let packages = list
+            .package
+            .iter()
+            .map(|(id, entry)| entry.folder(user, id));
+        for folder in packages {
+            if matches!(App::read(&folder), Ok(Some(_))) {
+                apps.push(folder.clone());
+            }
+            folders.push(folder);
+        }
     }
     for folder in &folders {
         let Ok(entries) = fs::read_dir(folder.join("providers")) else {
@@ -483,6 +506,7 @@ pub fn writers_over(user: &Path, shipped: &[PathBuf]) -> Vec<String> {
             _ => Vec::new(),
         })
         .collect();
+    writers.extend(apps.iter().flat_map(|app| drawn(app)));
     writers.sort();
     writers.dedup();
     writers

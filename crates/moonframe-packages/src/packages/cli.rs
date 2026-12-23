@@ -68,7 +68,7 @@ pub fn run(user: &Path, shipped: Option<&[PathBuf]>, args: &[String]) -> ExitCod
         let any = all_mods(contents);
         if !any.is_empty() {
             println!(
-                "The app of this profile is not here, so which mods it trusts is not known; \
+                "The app of this profile is not here, so which mods and components it trusts is not known; \
                  its own Plugins window knows."
             );
         }
@@ -141,7 +141,13 @@ pub fn run(user: &Path, shipped: Option<&[PathBuf]>, args: &[String]) -> ExitCod
 pub fn all_mods(contents: &Contents) -> Vec<String> {
     let parts = contents.parts();
     parts
-        .flat_map(|(_, part)| part.mods.iter().cloned())
+        .flat_map(|(_, part)| {
+            let mods = part.mods.iter().cloned();
+            mods.chain(
+                part.components()
+                    .map(|name| format!("{}{name}", super::DRAWN)),
+            )
+        })
         .collect()
 }
 
@@ -230,7 +236,12 @@ fn trust(contents: &Contents, writers: &[String], yes: bool) -> Result<(), Strin
             "This package replaces mods or components that providers trust (to start coding agents, commit and push, save files, read Keychain sign-ins, connect over SSH, grant web hosts, or know where you are):"
         );
         for name in &writing {
-            println!("  {name}");
+            match name.strip_prefix(super::DRAWN) {
+                Some(name) => println!(
+                    "  components/{name}, which the app draws: it can do all the app itself can"
+                ),
+                None => println!("  {name}"),
+            }
         }
     }
     if !io::stdin().is_terminal() {

@@ -378,7 +378,9 @@ Lowest first:
    style: `DIR` on the command line if given, else the bundle's
    `Resources/app`, else `.app_dir` or `.embedded_app`.
 3. **Packages** the user installed (`<app> mod install`). They can replace
-   the app's mods by name, but never its shell.
+   the app's mods and components by name, but never its shell. A component
+   runs as the mod that draws it, so one that replaces the app's is asked
+   about as it is installed, as is a mod the app's providers trust.
 4. **The user's folder**, `~/.config/<name>`, on top.
 
 Terminals are the app's own: a tmux server named after it (`tmux -L
