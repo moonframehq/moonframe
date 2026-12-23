@@ -16,6 +16,8 @@ impl Definition {
             init: self.init,
             update: self.update,
             view: self.view,
+            // Runs as an instance goes, and sends only as `update` does.
+            leave: self.leave,
             component: self.component,
             styles: self.styles,
             guarded: self.guarded,
