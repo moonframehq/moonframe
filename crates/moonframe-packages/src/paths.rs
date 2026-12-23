@@ -7,6 +7,7 @@
 //! or compiled in (the moonframe crate's `embed` and `launch` find it).
 
 mod editable;
+mod plugin;
 mod variant;
 
 pub use variant::{Variant, set_variant, variant};
@@ -538,6 +539,16 @@ impl Folders {
             .and_then(|app| app.title.or(Some(app.name)))
             .or_else(|| self.profile.clone())
             .unwrap_or_else(|| crate::identity().title.clone())
+    }
+
+    /// The name plugins know the app by: its manifest's, else the
+    /// profile's, else the one it was launched with (`moonframe`, the
+    /// starter).
+    pub fn app_name(&self) -> String {
+        self.manifest()
+            .map(|app| app.name)
+            .or_else(|| self.profile.clone())
+            .unwrap_or_else(|| crate::identity().name.clone())
     }
 
     /// The app's own icon, for the Dock, if it has one: the one its

@@ -73,13 +73,19 @@ fn only_starters_drive_chats() {
     assert_eq!(answer["ok"], false);
     assert_eq!(answer["reply"], "a");
     assert!(answer["error"].as_str().unwrap().contains("starters"));
+    // Nor may it show a chat: the chats shown are shared whole.
+    chats.receive(&host, "other", message(r#"{ "focus": "7", "id": "f" }"#));
+    assert_eq!(replies(&seen)[1]["ok"], false);
+    assert_eq!(lock(&chats.state).shown.rank("7"), None);
+    chats.receive(&host, "chat", message(r#"{ "focus": "7" }"#));
+    assert!(lock(&chats.state).shown.rank("7").is_some());
     // A starter gets a chat, which fails without the program.
     chats.receive(
         &host,
         "chat/composer#main",
         message(r#"{ "start": "claude" }"#),
     );
-    let answer = &replies(&seen)[1];
+    let answer = &replies(&seen)[2];
     assert_eq!(answer["ok"], true, "{answer}");
     let shared = published(&seen);
     assert_eq!(shared["available"], false);
@@ -95,6 +101,24 @@ fn only_starters_drive_chats() {
     assert_eq!(published(&seen)["chats"].as_array().unwrap().len(), 1);
     chats.receive(&host, "chat", message(&format!(r#"{{ "close": "{id}" }}"#)));
     assert_eq!(published(&seen)["chats"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn an_app_may_keep_more_chats_than_the_default() {
+    for (keep, kept) in [("", 24), (r#""keep": 30,"#, 30)] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut chats, host, seen) = chats(
+            dir.path(),
+            &format!(
+                r#"{{ {keep} "starters": ["chat"], "store": "STORE", "program": "/nowhere/herdr-acp" }}"#
+            ),
+        );
+        // Without the program each fails at once, so may be dropped.
+        for _ in 0..32 {
+            chats.receive(&host, "chat", message(r#"{ "start": "claude" }"#));
+        }
+        assert_eq!(published(&seen)["chats"].as_array().unwrap().len(), kept);
+    }
 }
 
 #[test]
@@ -154,6 +178,42 @@ fn the_chat_in_view_shares_more_of_its_transcript() {
     assert!(text.len() <= 256 * 1024 + 3 && text.starts_with('…'));
     let full = project::transcript(&transcript, project::FULL_ENTRIES);
     assert_eq!(full["entries"].as_array().unwrap().len(), 20);
+}
+
+#[test]
+fn chats_shown_in_two_windows_both_keep_what_their_menus_offer() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = r#"{ "starters": ["chat"], "program": "/nowhere/herdr-acp" }"#;
+    let (mut chats, host, seen) = chats(dir.path(), settings);
+    for _ in 0..3 {
+        chats.receive(&host, "chat", message(r#"{ "start": "claude" }"#));
+    }
+    let ids: Vec<String> = {
+        let mut state = lock(&chats.state);
+        state.shown = shown::Shown::default();
+        for chat in &mut state.chats {
+            let mut transcript = Transcript::new("Claude");
+            transcript.modes = serde_json::from_value(json!({
+                "current": "default",
+                "available": [{ "id": "default", "name": "Ask First" }],
+            }))
+            .unwrap();
+            chat.transcript = Some(transcript);
+        }
+        state.chats.iter().map(|chat| chat.id.clone()).collect()
+    };
+    for id in &ids[..2] {
+        let focus = json!({ "focus": id }).to_string();
+        chats.receive(&host, "chat/agent-chat#main", message(&focus));
+    }
+    let offered = |id: &str| {
+        let shared = published(&seen);
+        let all = shared["chats"].as_array().unwrap();
+        let chat = all.iter().find(|chat| chat["id"] == id).unwrap();
+        chat["view"]["mode"]["choices"].is_array()
+    };
+    assert!(offered(&ids[0]) && offered(&ids[1]));
+    assert!(!offered(&ids[2]), "one no view shows is short");
 }
 
 /// Against the installed herdr-acp and Claude: starts a chat, attaches,

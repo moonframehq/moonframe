@@ -20,7 +20,7 @@ mod reduce;
 mod slow;
 
 pub(crate) use {
-    lists::{Leaves, ListRow, ListRows, Lists},
+    lists::{Leaves, ListRow, ListRows, Lists, Moving},
     reduce::{is_reduced, set_reduced},
     slow::{is_slow, now, scale, set_slow},
 };
@@ -303,6 +303,24 @@ pub(crate) struct Kept {
 struct Track {
     visible: bool,
     started: Option<Instant>,
+    /// When the frame that began the move was drawn, until the next one.
+    first: Option<Instant>,
+}
+
+/// A first frame longer than this held the move up.
+const HELD_UP: Duration = Duration::from_millis(60);
+
+/// How much later a move that began in the frame at `first` really starts,
+/// as the next frame comes at `now`. The first one also builds and lays out
+/// what the move reveals; when that takes long, the time it took is not the
+/// move's, or it would open half done.
+pub(crate) fn held_up(first: Instant, now: Instant) -> Duration {
+    let took = now.saturating_duration_since(first);
+    if took > HELD_UP {
+        took
+    } else {
+        Duration::ZERO
+    }
 }
 
 /// How much of a pane shows.
@@ -385,6 +403,7 @@ impl Motion {
             Track {
                 visible: false,
                 started: None,
+                first: None,
             },
             Instant::now(),
         );
@@ -472,6 +491,7 @@ impl Motion {
         let track = self.panes.get_or(key, now, || Track {
             visible,
             started: None,
+            first: None,
         });
         let Some(transition) = transition
             .filter(|transition| transition.kind != TransitionKind::None)
@@ -481,6 +501,7 @@ impl Motion {
             *track = Track {
                 visible,
                 started: None,
+                first: None,
             };
             return Shown::Settled(visible);
         };
@@ -496,6 +517,10 @@ impl Motion {
                 .mul_f32(time_at(&transition.curve, shown_from_far_end));
             track.visible = visible;
             track.started = Some(now.checked_sub(head_start).unwrap_or(now));
+            track.first = Some(now);
+        } else if let Some(first) = track.first.take() {
+            let late = held_up(first, now);
+            track.started = track.started.map(|started| started + late);
         }
         match track.progress(now, transition.duration) {
             Some(time) => {
@@ -608,6 +633,26 @@ mod tests {
         moving(pane(false, 10), 1.0);
         moving(pane(false, 60), 0.5);
         assert_eq!(pane(false, 110), Shown::Settled(false));
+    }
+
+    #[test]
+    fn a_slow_first_frame_does_not_eat_the_move() {
+        let mut motion = Motion::default();
+        let start = Instant::now();
+        let mut pane = |visible, ms| {
+            motion.pane(
+                "p",
+                visible,
+                Some(&SLIDE),
+                start + Duration::from_millis(ms),
+            )
+        };
+        pane(false, 0);
+        moving(pane(true, 10), 0.0);
+        // Building what the pane shows took 80 of its 100 ms.
+        moving(pane(true, 90), 0.0);
+        moving(pane(true, 140), 0.5);
+        assert_eq!(pane(true, 190), Shown::Settled(true));
     }
 
     #[test]

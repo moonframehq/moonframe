@@ -67,6 +67,7 @@ default = [
   "hotkey",
   "html",
   "http",
+  "location",
   "map",
   "markdown",
   "math",
@@ -144,6 +145,7 @@ forge = ["moonframe/forge"]
 fs = ["moonframe/fs"]
 ghostty = ["moonframe/ghostty"]
 git = ["moonframe/git"]
+location = ["moonframe/location"]
 # What draws the window: the same Luau on either, and a build names one. `gpui`
 # is the whole app, which any capability above brings in by itself. `rune` is
 # moonframe-rune, a smaller renderer (see the README), and wins if both are on:

@@ -437,7 +437,7 @@ fn watch(
                     }
                 }
                 if burst.providers {
-                    this.reload_providers(None, cx);
+                    this.reload_providers(Providers::reload, cx);
                 }
             });
             if reloaded.is_err() {

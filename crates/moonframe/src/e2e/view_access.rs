@@ -135,3 +135,38 @@ fn reads_list_coverage_without_drawing_more_rows(cx: &mut TestAppContext) {
         assert_eq!(app.workspace.views_run(), before);
     });
 }
+
+#[gpui_kit::test]
+fn an_agent_uses_the_view_and_commands_a_mod_offers(cx: &mut TestAppContext) {
+    let mut window = open(
+        cx,
+        r#"
+        return mod {
+            agents = {
+                view = true,
+                commands = { { name = "say", about = "Says it.", msg = "say", value = "what" } },
+            },
+            init = function() return {log=""} end,
+            update = function(state,msg)
+                logged(state, if type(msg) == "table" then `{msg.msg}:{msg.value}` else msg)
+            end,
+            view = function(state) return shell(state,ui.button {"Go",msg="go"}) end,
+        }
+    "#,
+    );
+    let go = window.reference("button", "Go");
+    let app = window.app.clone();
+    window.cx.update(|window, cx| {
+        app.update(cx, |app, cx| {
+            let (name, may) = app.agent_view(SHELL).unwrap();
+            let reach = |owner: &str| may.contains(moonframe_core::agent_mod(owner));
+            app.act_on_view(&name, &reach, &go, &ViewAct::Click, window, cx)
+                .unwrap();
+            app.run_for_agent(SHELL, "say", Some("hi"), false, cx)
+                .unwrap();
+            assert!(app.run_for_agent(SHELL, "quit", None, true, cx).is_err());
+        })
+    });
+    window.settle();
+    assert_eq!(window.log(), "|go|say:hi");
+}

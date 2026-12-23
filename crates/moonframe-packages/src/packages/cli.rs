@@ -27,6 +27,8 @@ Commands:
   link <DIR>              use a folder in place as a package, to develop it
   new <DIR>               start a package to publish: a git repository with
                           one mod
+  icon <DIR>              print the icon the Plugins window shows for the
+                          plugin in DIR, for its entry in the reviewed list
 
 NAME is a package's id, as `list` shows it, or its last part.
 
@@ -194,19 +196,7 @@ pub fn approve(
 }
 
 fn trust(contents: &Contents, writers: &[String], yes: bool) -> Result<(), String> {
-    let mut trusted = Vec::new();
-    let mut writing = Vec::new();
-    for (from, part) in contents.parts() {
-        let name = |name: &str| match from {
-            Some(from) => format!("{} (in {})", super::printable(name), super::printable(from)),
-            None => super::printable(name),
-        };
-        trusted.extend(
-            part.trusted()
-                .map(|(provider, how)| format!("{}: {how}", name(provider))),
-        );
-        writing.extend(part.writers(writers).map(name));
-    }
+    let (trusted, writing) = contents.privileged(writers);
     if (trusted.is_empty() && writing.is_empty()) || yes {
         return Ok(());
     }

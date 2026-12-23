@@ -11,6 +11,7 @@ gpui_kit::actions!(moonframe, [
     Dismiss,
     BrowseComponents,
     ShowThemes,
+    ShowPlugins,
     AboutApp,
     BuildApp,
     CheckForUpdates,
@@ -115,6 +116,8 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", Dismiss, Some("Gallery")),
         KeyBinding::new("cmd-w", Dismiss, Some("Gallery")),
         KeyBinding::new("cmd-w", Dismiss, Some("ThemePicker")),
+        KeyBinding::new("escape", Dismiss, Some("Plugins")),
+        KeyBinding::new("cmd-w", Dismiss, Some("Plugins")),
     ]);
     cx.bind_keys(
         CLOSES_MOD_WINDOW
@@ -143,6 +146,10 @@ pub(crate) fn menus(shell: &[AppMenu]) -> Vec<Menu> {
         MenuItem::separator(),
         MenuItem::action("New Window", NewWindow),
     ];
+    // A sealed app keeps what it was built with.
+    if !cfg!(feature = "sealed") {
+        app_items.push(MenuItem::action("Plugins…", ShowPlugins));
+    }
     // An app that names the GitHub repository it is released from.
     #[cfg(feature = "updates")]
     if crate::update::source().is_some() {
@@ -415,5 +422,15 @@ mod tests {
         assert!(actions(&bar).iter().all(|(_, action)| !browses(*action)));
 
         crate::RELEASE.store(was, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn plugins_is_in_the_app_menu_of_every_app_but_a_sealed_one() {
+        let bar = menus(&[]);
+        let offered = actions(&bar[..1])
+            .iter()
+            .filter(|(_, action)| action.as_any().is::<ShowPlugins>())
+            .count();
+        assert_eq!(offered, usize::from(!cfg!(feature = "sealed")));
     }
 }

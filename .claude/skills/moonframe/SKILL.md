@@ -1067,6 +1067,14 @@ end
 return ui.row { table.unpack(buttons) }
 ```
 
+- `app:grow`, `msg` `{ width = 1180, height = 760 }`: room for what is about
+  to show: the window becomes at least that large, in points and within its
+  screen, and never smaller than it is, easing there in 320ms (before
+  `animation_speed`); a pane with a `transition` of that length and
+  `cubic-bezier(0.2, 0, 0, 1)` slides in with it. On macOS it moves up and
+  left as far as it takes to stay on its screen. A full-screen or maximized
+  window stays as it is. Ask once as the content first shows, not at each view, so
+  a window the user made smaller stays so.
 - `app:zoom`, `msg` `{ scale = 1.25 }`: the page zoom of every window, 0.8
   to 2 (1 is 100%), as a settings page's "Page size" sets it. It is kept
   across launches (`zoom` in `settings.toml`) and views read it as
@@ -1841,7 +1849,8 @@ Rules that trip agents up:
   `just check` names them.
 - The keys allowed on the `mod { }` table are only `init`, `update`, `view`,
   `region`, `order`, `title`, `styles`, `subscribe` (see "Topics"), `tab`
-  (see "Tabs") and `window`, plus `menus` and `about` in `main.luau` only
+  (see "Tabs"), `guarded` (no other mod may message it, nor the
+  components it draws), `agents` (see "Agents that manage the app") and `window`, plus `menus` and `about` in `main.luau` only
   (see "Menus and About"). In `main.luau`, `window` is the main window's
   frame (see "Window and title bar"); in another mod it is the size of the
   mod's own window, `window = { size = { width, height }, min_size = {
@@ -2389,13 +2398,17 @@ return mod {
 
 - `size = { width = 1500, height = 960 }`: the size the window opens at
   (kept within the screen), for apps whose layout needs room.
+- `min_size = { width = 640, height = 136 }`: the smallest the user can make
+  it (640×400 when unset). A `size` under 640×400 needs it: a launcher that
+  opens small and asks `app:grow` for room once it has something to show.
 - The window reopens where it last was: its place, size, screen, and
   whether it was maximized or fullscreen are kept per app (and profile) in
   the app's state folder (`window.json` beside `state.sqlite`). It is never
   dropped: when its screen is gone it opens on the screen it overlaps most
   (else the primary one), and a frame moved off its screen comes back onto
-  it, sized between the window's smallest (640×400) and the screen.
-  `remember = false` opens at `size`, centered, every launch. `--no-user`
+  it, sized between the window's smallest (`min_size`) and the screen.
+  `remember = false` opens at `size`, centered, every launch, and each new
+  window at `size` too. `--no-user`
   runs keep nothing, as for state.
 - `titlebar = "hidden"`: on macOS the layout runs under a transparent title
   bar and the traffic lights stay, at `traffic_lights` (the first button's
@@ -2516,6 +2529,41 @@ return mod {
   elsewhere.
 - The app's name in the menu bar is its title (`title` in moonframe.toml);
   menus and keys change when the shell reloads.
+
+## Agents that manage the app
+
+An agent the app runs (`app.acp`, `app.chat`) can do what the user can, where
+a mod says so with `agents`. It gets three tools: `look`, `act` and
+`run`. Give every mod that shows or does something this field, so "hide
+the sidebar" or "tick the first one" works by asking:
+
+```lua
+return mod {
+	agents = {
+		view = true,     -- it reads what the mod shows, and clicks and fills it
+		commands = {     -- each sends `msg` to this mod's `update`
+			{ name = "new_note", about = "Start an empty note.", msg = "new" },
+			-- `value` says what to pass; it arrives as `{ msg = "open", value = text }`
+			{ name = "open_note", about = "Show a note.", msg = "open", value = "a note's `id` in `notes`" },
+			{ name = "delete_note", about = "Delete a note for good.", msg = "delete", value = "a note's `id`", asks = true },
+		},
+		-- What it should know to choose: plain data, with the ids commands take.
+		tells = function(state, app) return { notes = state.titles } end,
+		-- What the user is asked before a command with `asks`.
+		question = function(state, app, command, id) return `Delete "{state.titles[id]}"?` end,
+	},
+	...
+}
+```
+
+- `agents = true` alone is `{ view = true }`: enough for a mod whose controls
+  have labels. Commands are for what takes several clicks or has no control.
+- `asks = true` for what deletes, sends or spends: the app shows the user a
+  dialog first, whatever the agent may do unasked.
+- Unset, agents can't touch the mod. Leave it unset for one that shows an
+  agent's questions or sets how much it may do, or it would answer itself; such
+  a mod is `guarded`, and may offer commands but not its view.
+- What another mod draws inside this one is that mod's to offer.
 
 ## Words in the user's language
 
@@ -3246,7 +3294,9 @@ bundled as `herdr-acp`) with no view of its own (found on PATH or in
 Sheprd.app; `[settings] program`) and attached over its chat protocol, so
 Sheprd's agents, memory, pull request tracking and handoffs come with it.
 A chat takes prompt after prompt and outlives the app: the next launch
-attaches again. Only `[settings] starters` drive chats, each obeying the
+attaches again. It remembers 24 chats, or `[settings] keep` (at most 200),
+then drops the oldest ended ones; with too much to share at once, those not
+in focus come without `rows`, or without `view`. Only `[settings] starters` drive chats, each obeying the
 mod that started it: `{ start = "<agent>", cwd?, load?, context?, mode?,
 settings? = { [id] = value }, auto_accept? }` (the model, effort and mode
 it opens with, ids from `controls`; the rest stays as last picked), `{
