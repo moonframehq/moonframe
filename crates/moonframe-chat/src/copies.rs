@@ -186,6 +186,25 @@ impl Copies {
         }
     }
 
+    /// The window `origin` closed: what was said in the copy it showed is let
+    /// go, unless another window shows it. Whether that changed what is shared.
+    pub(crate) fn closed(&mut self, origin: Option<u64>) -> bool {
+        let Some(at) = self
+            .windows
+            .iter()
+            .position(|(seen, _)| Some(*seen) == origin)
+        else {
+            return false;
+        };
+        let (_, id) = self.windows.remove(at);
+        if self.windows.iter().any(|(_, shown)| *shown == id) {
+            return false;
+        }
+        self.shown.retain(|shown| shown.id != id);
+        self.cached = None;
+        true
+    }
+
     fn show(&mut self, id: &str, origin: Option<u64>) -> Result<Option<Value>, String> {
         if id.is_empty() {
             self.unpin(origin);
@@ -347,7 +366,7 @@ impl Sent {
             Some(to) if !to.is_absolute() => return Err("`to` is a whole path".to_owned()),
             Some(to) => {
                 if !moonframe_providers::take_save(from, &to) {
-                    return Err("pick a place to save first".to_owned());
+                    return Err(export::NOT_PICKED.to_owned());
                 }
                 // Without it the file would not open in the app. When we append
                 // `.simple`, the Save dialog did not confirm replacing that
