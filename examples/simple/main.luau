@@ -822,7 +822,8 @@ return mod<<State>> {
 		local written = chat ~= nil and has_window(app, chat.window)
 		local window_mod = if copy and copy.window and table.find(app.mods, `received:{copy.id}`) ~= nil then `received:{copy.id}` elseif written and chat then `window-{chat.window}` else nil
 		local shown = chat and window_of(app, chat.window)
-		local place = if copy and window_mod then (app.received and app.received[window_mod]) or {} else (shown and shown.props) or {}
+		local raw_place = if copy and window_mod then app.received and app.received[window_mod] else shown and shown.props
+		local place = if type(raw_place) == "table" then raw_place else {}
 		-- An agent may show only tabs, and no window of the chat's own.
 		local there = window_mod ~= nil and place.window ~= false
 		local beside = there and not state.alone and not state.history

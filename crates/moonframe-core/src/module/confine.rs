@@ -23,7 +23,10 @@ impl Definition {
             guarded: self.guarded,
             meta: Meta {
                 title: self.meta.title,
-                received_props: self.meta.tab.map(|tab| tab.props),
+                received_props: self.meta.tab.and_then(|tab| match tab.props {
+                    map @ Data::Map(_) => Some(map),
+                    _ => None,
+                }),
                 window: self.meta.window,
                 ..Meta::default()
             },

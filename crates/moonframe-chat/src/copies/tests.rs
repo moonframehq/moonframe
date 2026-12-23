@@ -414,3 +414,35 @@ fn a_debug_export_is_written_only_where_the_user_picked() {
     // Once: the next is asked again.
     assert!(ask().is_err());
 }
+
+#[test]
+fn a_message_larger_than_max_text_is_clipped_without_hiding_earlier_messages() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("kept/c1");
+    fs::create_dir_all(&folder).unwrap();
+    let huge = "é".repeat(MAX_TEXT);
+    fs::write(
+        folder.join("chat.json"),
+        serde_json::to_vec(&json!([
+            { "who": "user", "text": "Plan a trip" },
+            { "who": "agent", "text": huge },
+        ]))
+        .unwrap(),
+    )
+    .unwrap();
+    fs::write(
+        folder.join(RECORD),
+        r#"{"title":"Long","created":1,"opened":2,"window":false}"#,
+    )
+    .unwrap();
+    let mut copies = Copies::restore(Some(dir.path().join("kept")), None);
+    copies.show("c1", Some(1)).unwrap();
+    let shared = copies.shared();
+    let messages = shared[0]["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 2, "{shared}");
+    assert_eq!(messages[0]["text"], json!("Plan a trip"));
+    let reply = messages[1]["text"].as_str().unwrap();
+    assert!(reply.len() <= MAX_MESSAGE_TEXT);
+    assert!(reply.ends_with('…'));
+    assert_eq!(shared[0]["earlier"], json!(0));
+}

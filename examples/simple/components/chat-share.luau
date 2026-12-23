@@ -30,13 +30,10 @@ local function file_name(title: string?): string
 	return `{if name == "" then "Chat" else name}.simple`
 end
 
-local function clear(state: State)
+local function clear_results(state: State)
 	state.saved = nil
 	state.left_out = {}
 	state.problem = nil
-	state.pending_to = nil
-	state.waiting_pick = false
-	state.waiting_state = false
 end
 
 -- Writes the copy, once what its window keeps is known: `to` a file the user
@@ -54,7 +51,10 @@ local function send(props: Props, state: State, to: string?, kept: any): { any }
 end
 
 local function make(props: Props, state: State, to: string?): { any }
-	clear(state)
+	clear_results(state)
+	state.pending_to = nil
+	state.waiting_pick = false
+	state.waiting_state = false
 	state.busy = true
 	if props.mod then
 		state.pending_to = to
@@ -96,15 +96,21 @@ return component {
 	update = function(state: State, msg: any, props: Props): (State?, { any }?)
 		if msg == "toggle" or msg == "open" then
 			state.open = msg == "open" or not state.open
-			clear(state)
+			clear_results(state)
 		elseif msg == "close" then
 			state.open = false
 		elseif msg == "debug" then
 			state.open = false
 			return state, { { to = "parent", msg = "export-debug" } }
 		elseif msg == "share" then
+			if state.busy then
+				return nil, nil
+			end
 			return state, make(props, state, nil)
 		elseif msg == "save" then
+			if state.busy then
+				return nil, nil
+			end
 			state.waiting_pick = true
 			return state, { { to = "app:pick", msg = { kind = "save", name = file_name(props.title), prompt = "Save", reply = { picked = true } } } }
 		elseif type(msg) ~= "table" then
