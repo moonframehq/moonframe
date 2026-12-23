@@ -13,9 +13,9 @@ use {
         layout::Layout,
         model::{Diagram, EdgeKind, Head, MessageKind, NodeKind},
     },
-    gpui_kit::*,
+    gpui_kit::{component::ActiveTheme as _, *},
     shapes::{Stroke, bounds_of},
-    std::{collections::HashSet, sync::Arc},
+    std::{cell::RefCell, collections::HashSet, rc::Rc, sync::Arc},
 };
 
 /// What a frame needs from the view besides its scene, owned so the paint
@@ -30,6 +30,8 @@ pub(crate) struct Shown {
     handles: Option<String>,
     editing: Option<String>,
     font: f32,
+    /// The labels as fitted in earlier frames.
+    kept: Rc<RefCell<label::Kept>>,
 }
 
 impl Shown {
@@ -44,6 +46,7 @@ impl Shown {
             handles: None,
             editing: None,
             font: 14.0,
+            kept: Rc::default(),
         }
     }
 
@@ -61,6 +64,7 @@ impl Shown {
             handles,
             editing: view.editing.as_ref().map(|(id, ..)| id.clone()),
             font: 14.0,
+            kept: view.labels.clone(),
         }
     }
 }
@@ -79,6 +83,8 @@ pub(crate) fn paint(
     let screen = Rect::new(0.0, 0.0, w, h);
     let zoom = camera.zoom;
     let font = shown.font * zoom;
+    let mut kept = shown.kept.borrow_mut();
+    kept.frame(&cx.theme().font_family, shown.diagram.nodes.len());
     let on_screen = |r: Rect| camera.rect_to_screen(r);
     window.with_content_mask(Some(ContentMask { bounds: b }), |window| {
         // Groups, under everything.
@@ -274,6 +280,8 @@ pub(crate) fn paint(
                 );
             } else {
                 shapes::paragraph(
+                    &mut kept,
+                    &node.id,
                     &node.label,
                     middle,
                     note,

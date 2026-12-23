@@ -424,19 +424,7 @@ pub(super) fn text(
     };
     let mut line = shape(text, window);
     if f32::from(line.width) > room {
-        // Cut at characters, by halves, to the longest start that fits.
-        let chars: Vec<char> = text.chars().collect();
-        let (mut lo, mut hi) = (0, chars.len());
-        while lo < hi {
-            let mid = (lo + hi).div_ceil(2);
-            let cut: String = chars[..mid].iter().collect::<String>() + "…";
-            if f32::from(shape(&cut, window).width) <= room {
-                lo = mid;
-            } else {
-                hi = mid - 1;
-            }
-        }
-        let cut: String = chars[..lo].iter().collect::<String>() + "…";
+        let cut = label::cut(text, room, &mut |cut| f32::from(shape(cut, window).width));
         line = shape(&cut, window);
     }
     let height = size * 1.3;
@@ -452,10 +440,13 @@ pub(super) fn text(
     );
 }
 
-/// `words` in `room` by `height` pixels, as [`label::fit`] breaks them,
-/// centred on `center`, or hanging from it with `top`.
+/// Node `id`'s `words` in `room` by `height` pixels, as [`label::fit`]
+/// breaks them (or as `kept` from an earlier frame), centred on `center`,
+/// or hanging from it with `top`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paragraph(
+    kept: &mut label::Kept,
+    id: &str,
     words: &str,
     center: Point,
     top: bool,
@@ -471,9 +462,20 @@ pub(super) fn paragraph(
     if words.is_empty() || size < 4.0 {
         return;
     }
-    let label::Fitted { size, lines } = label::fit(words, size, room, height, &mut |line, size| {
-        text_width(line, size, window, cx)
+    let fitted = kept.get(id, words, [size, room, height], || {
+        let mut fitted = label::fit(words, size, room, height, &mut |line, size| {
+            text_width(line, size, window, cx)
+        });
+        let size = fitted.size;
+        for line in &mut fitted.lines {
+            if text_width(line, size, window, cx) > room {
+                *line = label::cut(line, room, &mut |cut| text_width(cut, size, window, cx));
+            }
+        }
+        fitted
     });
+    let label::Fitted { size, lines } = &*fitted;
+    let size = *size;
     let line = size * label::LINE;
     let total = line * lines.len() as f32;
     let start = if top {

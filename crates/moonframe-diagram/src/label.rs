@@ -2,7 +2,10 @@
 //! is what it takes, and cut only when even that is too long. The view and
 //! the exports share it, so both break a label at the same words.
 
-use crate::{NodeKind, Rect};
+use {
+    crate::{NodeKind, Rect},
+    std::{collections::HashMap, rc::Rc},
+};
 
 /// A line's height, by its text's size.
 pub(crate) const LINE: f32 = 1.3;
@@ -12,6 +15,74 @@ const SIZES: [f32; 3] = [1.0, 0.92, 0.84];
 pub(crate) struct Fitted {
     pub size: f32,
     pub lines: Vec<String>,
+}
+
+/// Labels as last fitted, by node, so a frame that changes neither a label
+/// nor its room (a drag, a hover, a pan) measures nothing again.
+#[derive(Default)]
+pub(crate) struct Kept {
+    font: String,
+    labels: HashMap<String, KeptLabel>,
+}
+
+struct KeptLabel {
+    words: String,
+    /// The size asked for, and the width and height given.
+    room: [f32; 3],
+    fitted: Rc<Fitted>,
+}
+
+impl Kept {
+    /// Starts a frame of `nodes` nodes in `font`: another font measures
+    /// everything again, and nodes long gone are let go.
+    pub fn frame(&mut self, font: &str, nodes: usize) {
+        if self.font != font {
+            font.clone_into(&mut self.font);
+            self.labels.clear();
+        } else if self.labels.len() > nodes {
+            self.labels.clear();
+        }
+    }
+
+    /// Node `id`'s label in `room` (size, width, height), from `fit` when
+    /// it isn't the one kept.
+    pub fn get(
+        &mut self,
+        id: &str,
+        words: &str,
+        room: [f32; 3],
+        fit: impl FnOnce() -> Fitted,
+    ) -> Rc<Fitted> {
+        if let Some(kept) = self.labels.get(id)
+            && kept.room == room
+            && kept.words == words
+        {
+            return kept.fitted.clone();
+        }
+        let fitted = Rc::new(fit());
+        self.labels.insert(id.to_owned(), KeptLabel {
+            words: words.to_owned(),
+            room,
+            fitted: fitted.clone(),
+        });
+        fitted
+    }
+}
+
+/// The longest start of `text` that fits `width`, ending in an ellipsis.
+pub(crate) fn cut(text: &str, width: f32, measure: &mut dyn FnMut(&str) -> f32) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let start = |n: usize| chars[..n].iter().collect::<String>() + "…";
+    let (mut lo, mut hi) = (0, chars.len());
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        if measure(&start(mid)) <= width {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    start(lo)
 }
 
 /// The width and height a node of `kind` leaves its label in `r`, at `zoom`.
@@ -122,6 +193,32 @@ mod tests {
             "Status line, left and right ends of it"
         );
         assert!(label.lines.len() as f32 * label.size * LINE <= 48.0);
+    }
+
+    #[test]
+    fn a_label_is_fitted_again_only_when_it_or_its_room_changes() {
+        let mut kept = Kept::default();
+        let mut fits = 0;
+        let mut show = |font: &str, words: &str, width: f32| {
+            kept.frame(font, 1);
+            let label = kept.get("a", words, [14.0, width, 40.0], || {
+                fits += 1;
+                fit(words, 14.0, width, 40.0, &mut measure)
+            });
+            (label.lines.join("|"), fits)
+        };
+        assert_eq!(show("Inter", "one two", 200.0), ("one two".into(), 1));
+        assert_eq!(show("Inter", "one two", 200.0), ("one two".into(), 1));
+        assert_eq!(show("Inter", "one two", 30.0), ("one|two".into(), 2));
+        assert_eq!(show("Inter", "one six", 30.0), ("one|six".into(), 3));
+        assert_eq!(show("Menlo", "one six", 30.0), ("one|six".into(), 4));
+    }
+
+    #[test]
+    fn a_cut_line_is_the_longest_that_fits() {
+        let mut wide = |text: &str| measure(text, 10.0);
+        assert_eq!(cut("abcdefgh", 25.0, &mut wide), "abcd…");
+        assert_eq!(cut("abcdefgh", 1.0, &mut wide), "…");
     }
 
     #[test]
