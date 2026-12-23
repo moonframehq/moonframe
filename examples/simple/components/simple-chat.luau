@@ -206,6 +206,7 @@ return component {
 			id = `talk-{props.seat}`,
 			chat = props.chat,
 			compact = true,
+			warm = true,
 			-- Its own window's folder and no other: once the user lets an
 			-- agent write without asking, that covers its folder, and a mod
 			-- under another name could get the rights a provider grants it.

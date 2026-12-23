@@ -63,11 +63,11 @@ fn run(shared: &Shared, host: &Handle, id: &str, endpoint: &EndpointId) {
             chat.phase = Phase::Ended("the chat program ended".to_owned());
             chat.held.clear();
             state.unsaved |= chat.agent != crate::recording::AGENT;
-            state.dirty = true;
+            state.touch(id);
             return;
         }
         chat.phase = Phase::Reconnecting;
-        state.dirty = true;
+        state.touch(id);
         drop(state);
         thread::sleep(RETRY);
     }
@@ -171,9 +171,9 @@ fn session(shared: &Shared, host: &Handle, id: &str, mut stream: UnixStream) -> 
             },
             ServerMessage::Bye { .. } => return true,
         }
-        if state.builds
-            && let Some(chat) = state.chat_mut(id)
-            && !answer_own(chat, &mut answered)
+        let builds = state.builds;
+        if let Some(chat) = state.chat_mut(id)
+            && !answer_own(chat, builds, &mut answered)
         {
             return false;
         }
@@ -201,13 +201,14 @@ fn session(shared: &Shared, host: &Handle, id: &str, mut stream: UnixStream) -> 
             agent.clone_into(&mut chat.agent);
             state.unsaved = true;
         }
-        state.dirty = true;
+        state.touch(id);
     }
 }
 
-/// Answers what the chat's agent needs no user for (see `own`), once each;
-/// false when the connection dropped. `answered` holds those still open.
-fn answer_own(chat: &mut Chat, answered: &mut Vec<PermissionId>) -> bool {
+/// Answers what the chat's agent needs no user for (see `own`), once each:
+/// all it asks in a mode that never asks, else, where it `builds`, what
+/// changes its window; false when the connection dropped. `answered` holds those still open.
+fn answer_own(chat: &mut Chat, builds: bool, answered: &mut Vec<PermissionId>) -> bool {
     let (Some(transcript), Some(writer)) = (&chat.transcript, &mut chat.writer) else {
         return true;
     };
@@ -216,7 +217,15 @@ fn answer_own(chat: &mut Chat, answered: &mut Vec<PermissionId>) -> bool {
         return true;
     }
     let cwd = Path::new(&chat.cwd);
-    for answer in own::answers(transcript, cwd, moonframe_providers::editable()) {
+    let mut answers = own::freely(transcript);
+    if builds {
+        answers.extend(own::answers(
+            transcript,
+            cwd,
+            moonframe_providers::editable(),
+        ));
+    }
+    for answer in answers {
         let Command::Answer { permission, .. } = &answer else {
             continue;
         };

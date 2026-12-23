@@ -8,11 +8,14 @@ moonframe app link examples/simple
 moonframe --profile simple
 ```
 
-It needs Sheprd (its `sheprd-acp` runs the chats) and an agent, such as
-Claude Code, signed in.
+Its chats run in Sheprd's `sheprd-acp`, which a released Simple carries
+inside it; a linked one uses the one Sheprd installed. It needs an agent,
+such as Claude Code, signed in.
 
 - It opens as a launcher, on a new chat, and grows as you send, open a menu
   or write more than a line. Earlier chats are under Cmd-Y.
+- An empty chat has its agent started ahead, so the first prompt does not wait
+  for it. One not used within ten minutes is ended, and typing starts another.
 - A new chat offers ideas to start from: simple starters at first, then a
   few the agent picked for you. At each launch it asks one, in a chat no list
   shows (`~/.config/moonframe/profiles/simple/ideas`), using the date, your
@@ -27,7 +30,8 @@ Claude Code, signed in.
 - A new chat starts in the agent's mode that asks before it acts; Claude's
   do whatever its own settings say (`asks` in `providers/chat`). Pick
   another in the line under the box; the shield beside it says whether
-  requests are asked or allowed without asking.
+  requests are asked or allowed without asking. In a mode that never asks,
+  such as Bypass Permissions, what was already waiting goes ahead too.
   Its own window an agent changes without asking (`builds` there): Luau
   files in that window's folder, and the command that checks them. The
   components that came with the app it reads without asking too. A window

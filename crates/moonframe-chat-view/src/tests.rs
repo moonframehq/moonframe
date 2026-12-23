@@ -511,6 +511,7 @@ fn modes_models_and_effort_are_pickers_and_the_rest_settings() {
     let view = prepare(&chat, &Limits::FULL);
     let mode = view.mode.unwrap();
     assert_eq!((mode.send, mode.current_name.as_str()), ("mode", "Plan"));
+    assert!(!mode.free && !never_asks(&chat));
     let model = view.model.unwrap();
     assert_eq!(
         (model.send, model.current_name.as_str()),
@@ -598,3 +599,67 @@ fn output_key_is_exposed_only_after_a_tool_finishes() {
 }
 
 mod session;
+
+#[test]
+fn a_mode_that_never_asks_says_so_wherever_it_comes_from() {
+    let mode = |id: &str| Mode {
+        description: None,
+        id: id.to_owned(),
+        name: id.to_owned(),
+    };
+    let mut chat = transcript(vec![]);
+    chat.modes = Some(Modes {
+        available: vec![mode("default"), mode("bypassPermissions")],
+        current: "bypassPermissions".to_owned(),
+    });
+    let free = |chat: &Transcript, limits: &Limits| {
+        let mode = prepare(chat, limits).mode.unwrap();
+        let choices: Vec<bool> = mode.choices.iter().map(|choice| choice.free).collect();
+        (mode.free, choices)
+    };
+    assert!(never_asks(&chat));
+    assert_eq!(free(&chat, &Limits::FULL), (true, vec![false, true]));
+    // A chat in a list has no choices, and still says it.
+    assert_eq!(free(&chat, &Limits::SHORT), (true, vec![]));
+    // As a setting; one of another kind with that value is no mode.
+    let setting = |category| ConfigOption {
+        category,
+        description: None,
+        id: "permission".to_owned(),
+        kind: OptionKind::Select {
+            choices: vec![Choice {
+                description: None,
+                group: None,
+                id: "full-access".to_owned(),
+                name: "Full access".to_owned(),
+            }],
+            current: "full-access".to_owned(),
+        },
+        name: "Permission".to_owned(),
+    };
+    chat.modes = None;
+    chat.options = vec![setting(OptionCategory::Mode)];
+    assert!(never_asks(&chat));
+    assert_eq!(free(&chat, &Limits::FULL), (true, vec![true]));
+    chat.options = vec![setting(OptionCategory::Model)];
+    assert!(!never_asks(&chat));
+    assert!(!prepare(&chat, &Limits::FULL).model.unwrap().free);
+}
+
+#[test]
+fn an_mcp_tool_reads_in_plain_words_but_not_in_a_command() {
+    let called = |text: &str| text::called(text).into_owned();
+    assert_eq!(called("mcp__maps__find_place"), "maps: find place");
+    assert_eq!(
+        called("Yes, and don't ask again for mcp__my-maps__find_place here"),
+        "Yes, and don't ask again for my-maps: find place here"
+    );
+    for same in [
+        "`echo mcp__maps__find`",
+        "mcp__maps",
+        "/a/mcp__b__c",
+        "plain",
+    ] {
+        assert_eq!(called(same), same);
+    }
+}

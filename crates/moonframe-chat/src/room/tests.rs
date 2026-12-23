@@ -65,10 +65,13 @@ fn ended() -> Phase {
     Phase::Ended("gone".to_owned())
 }
 
-/// What is shared, once a provider took it.
-fn taken(chats: &[Chat], focus: Option<&str>, raw: bool) -> Vec<Value> {
+/// What is shared with those of `ids` shown, the last one last, once a
+/// provider took it.
+fn taken(chats: &[Chat], ids: &[&str], raw: bool) -> Vec<Value> {
+    let mut shown = Shown::default();
+    ids.iter().for_each(|id| shown.show(id));
     let mut whole = json!({ "agents": ["claude"], "chats": [] });
-    whole["chats"] = json!(share(chats, focus, raw, 0, &whole));
+    whole["chats"] = json!(share(chats, &shown, raw, 0, &whole));
     assert!(values(&whole) <= MAX_ENTRIES);
     moonframe_providers::from_json(&whole).unwrap();
     whole["chats"].as_array().unwrap().clone()
@@ -81,7 +84,7 @@ fn rows(chat: &Value) -> usize {
 #[test]
 fn a_few_chats_share_their_last_rows_and_the_one_in_focus_all() {
     let chats: Vec<Chat> = (0..24).map(|id| busy(id, 5, Phase::Live)).collect();
-    let shared = taken(&chats, Some("c3"), false);
+    let shared = taken(&chats, &["c3"], false);
     assert_eq!(rows(&shared[3]), 15);
     assert!(
         shared
@@ -98,7 +101,7 @@ fn many_chats_share_less_and_are_never_refused() {
         let mut chats: Vec<Chat> = (0..198).map(|id| busy(id, 5, ended())).collect();
         chats.push(busy(198, 5, Phase::Live));
         chats.push(busy(199, 5, ended()));
-        let shared = taken(&chats, Some("c199"), raw);
+        let shared = taken(&chats, &["c199"], raw);
         assert_eq!(shared.len(), 200);
         assert_eq!(rows(&shared[199]), 15);
         assert_eq!(rows(&shared[198]), 4);
@@ -113,7 +116,7 @@ fn many_chats_share_less_and_are_never_refused() {
 #[test]
 fn every_chat_says_how_it_stands_before_any_shares_rows() {
     let chats: Vec<Chat> = (0..200).map(|id| busy(id, 5, Phase::Live)).collect();
-    let shared = taken(&chats, None, false);
+    let shared = taken(&chats, &[], false);
     assert_eq!(rows(&shared[0]), 4);
     assert_eq!(rows(&shared[199]), 0);
     for chat in &shared {
@@ -125,6 +128,21 @@ fn every_chat_says_how_it_stands_before_any_shares_rows() {
 
 #[test]
 fn a_chat_in_focus_too_long_for_a_publish_shares_its_end() {
-    let shared = taken(&[busy(0, 400, Phase::Live)], Some("c0"), true);
+    let shared = taken(&[busy(0, 400, Phase::Live)], &["c0"], true);
     assert!(rows(&shared[0]) > 0);
+}
+
+#[test]
+fn each_chat_shown_is_whole_even_where_the_others_lose_their_rows() {
+    let mut chats: Vec<Chat> = (0..200).map(|id| busy(id, 5, ended())).collect();
+    let shared = taken(&chats, &["c198", "c199"], false);
+    assert_eq!((rows(&shared[198]), rows(&shared[199])), (15, 15));
+    assert!((0..198).any(|at| rows(&shared[at]) == 0));
+    // One too long to be whole beside the other keeps its last rows, and
+    // every chat still says how it stands.
+    chats[198] = busy(198, 400, ended());
+    chats[199] = busy(199, 400, ended());
+    let shared = taken(&chats, &["c198", "c199"], false);
+    assert!(rows(&shared[198]) >= 4 && rows(&shared[199]) >= 4);
+    assert!(shared.iter().all(|chat| chat["view"]["status"] == "idle"));
 }

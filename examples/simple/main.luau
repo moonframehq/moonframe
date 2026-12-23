@@ -313,8 +313,9 @@ local function current(state: State): Chat?
 end
 
 -- Shows a chat, taking one that another window of the app started into this
--- one's list.
-local function open(state: State, chat: any)
+-- one's list, and asks for all of it: its view may be one already there, which
+-- another chat was in, and that asks only as it starts.
+local function open(state: State, chat: any): { any }
 	for _, kept in state.chats do
 		if kept.chat == chat.chat then
 			chat = kept
@@ -327,6 +328,7 @@ local function open(state: State, chat: any)
 	end
 	state.current = chat.n
 	state.history = false
+	return { { to = "provider:chat", msg = { focus = chat.chat } } }
 end
 
 -- Takes a chat off the list, and ends it.
@@ -350,7 +352,7 @@ local function run(state: State, command: string, value: string): (State, { any 
 		return state, nil
 	end
 	if command == "show-chat" then
-		open(state, { window = tonumber(number), chat = id })
+		return state, open(state, { window = tonumber(number), chat = id })
 	elseif command == "delete-chat" then
 		return forget(state, id)
 	elseif command == "set-model" or command == "set-effort" then
@@ -360,17 +362,18 @@ local function run(state: State, command: string, value: string): (State, { any 
 end
 
 -- What a sidebar asks for: `{ n, new = true }` or `{ n, chat, window }`.
-local function asked(state: State, ask: any)
+local function asked(state: State, ask: any): { any }?
 	if type(ask) ~= "table" or type(ask.n) ~= "number" or ask.n == state.heard then
-		return
+		return nil
 	end
 	state.heard = ask.n
 	if ask.new then
 		state.current = nil
 		state.history = false
 	elseif type(ask.chat) == "string" and type(ask.window) == "number" then
-		open(state, { window = ask.window, chat = ask.chat })
+		return open(state, { window = ask.window, chat = ask.chat })
 	end
+	return nil
 end
 
 -- What a sidebar needs to know of the shell: the chat shown, how each of
@@ -421,7 +424,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg.ideas then
 		state.ideas = msg.ideas
 	elseif msg.topic == "simple/open" then
-		asked(state, msg.value)
+		return state, asked(state, msg.value)
 	elseif msg.sidebar ~= nil then
 		state.sidebar = msg.sidebar == true
 		if state.sidebar then
@@ -430,7 +433,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg.msg == "query" then
 		state.query = msg.value or ""
 	elseif msg.open then
-		open(state, msg.open)
+		return state, open(state, msg.open)
 	elseif msg.started then
 		-- The first prompt of the chat of that number started its session.
 		local number = window_number(msg.cwd)

@@ -3,7 +3,7 @@
 //! that keeps many share less of themselves rather than none of them.
 
 use {
-    crate::{Chat, Phase, project},
+    crate::{Chat, Phase, project, shown::Shown},
     moonframe_chat_view::Limits,
     moonframe_providers::MAX_ENTRIES,
     serde_json::Value,
@@ -27,13 +27,14 @@ struct Part {
 }
 
 /// `chats` as `app.chat.chats` shares them, in what `rest`, the other values
-/// of the publish, leaves: the one in `focus` whole and the others' last rows
-/// where all fit. Where they don't, the one in focus is served first, then
-/// each other gets a [`LINE`], and what is left goes to their rows: those
-/// attached first, then the others, each newest first.
+/// of the publish, leaves: those in `shown` whole and the others' last rows
+/// where all fit. Where they don't, the one shown last is served first, then
+/// each other gets a [`LINE`], and what is left goes to the others shown, whole
+/// or else their last rows, then to the rest's rows: those attached first,
+/// then the others, each newest first.
 pub(crate) fn share(
     chats: &[Chat],
-    focus: Option<&str>,
+    shown: &Shown,
     raw: bool,
     now_ms: u64,
     rest: &Value,
@@ -49,11 +50,11 @@ pub(crate) fn share(
     let whole = |at| part(at, &Limits::FULL, Some(project::FULL_ENTRIES));
     let short = |at| part(at, &Limits::SHORT, Some(project::SHORT_ENTRIES));
     let line = |at| part(at, &LINE, None);
-    let in_focus = |at: usize| focus == Some(&chats[at].id);
+    let rank = |at: usize| shown.rank(&chats[at].id);
 
     let mut best: Vec<Part> = (0..chats.len())
         .map(|at| {
-            if in_focus(at) {
+            if rank(at).is_some() {
                 whole(at)
             } else {
                 short(at)
@@ -62,11 +63,18 @@ pub(crate) fn share(
         .collect();
     if best.iter().map(|part| part.size).sum::<usize>() > left {
         let mut order: Vec<usize> = (0..chats.len()).collect();
-        order.sort_by_key(|at| (!in_focus(*at), chats[*at].phase != Phase::Live));
+        // One no view shows comes after those any does.
+        order.sort_by_key(|at| {
+            (
+                rank(*at).unwrap_or(usize::MAX),
+                chats[*at].phase != Phase::Live,
+            )
+        });
+        let last = |at: usize| rank(at) == Some(0);
         let mut kept: Vec<Part> = chats.iter().map(|_| Part::default()).collect();
         for at in &order {
             let less: [&dyn Fn(usize) -> Part; 2] = [&short, &line];
-            let from = usize::from(!in_focus(*at));
+            let from = usize::from(!last(*at));
             let whole = (from == 0).then(|| std::mem::take(&mut best[*at]));
             let mut parts = whole
                 .into_iter()
@@ -76,8 +84,11 @@ pub(crate) fn share(
                 kept[*at] = part;
             }
         }
-        for at in order.into_iter().filter(|at| !in_focus(*at)) {
+        for at in order.into_iter().filter(|at| !last(*at)) {
             let room = left + kept[at].size;
+            if best[at].size > room && rank(at).is_some() {
+                best[at] = short(at);
+            }
             if best[at].size > room {
                 break;
             }

@@ -195,7 +195,7 @@ pub struct Note {
 }
 
 /// Longest line kept as a link's context.
-const CONTEXT: usize = 240;
+pub(crate) const CONTEXT: usize = 240;
 
 /// The byte where `source`'s body starts, after any frontmatter.
 #[cfg_attr(not(feature = "provider"), allow(dead_code))]
