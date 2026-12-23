@@ -344,7 +344,8 @@ local function row_element(row: any, state: State, props: Props, diagrams: { any
 	elseif kind == "tools" then
 		local open = state.folds[row.key]
 		if open == nil then
-			open = row.live
+			-- A small chat keeps what the agent does to its one line.
+			open = row.live and props.compact ~= true
 		end
 		return ui.column {
 			key = row.key,
@@ -504,7 +505,7 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 		})
 	end
 	-- Before the first prompt, which agent it starts; after, the agent the
-	-- conversation is handed to, while the agent is idle.
+	-- conversation is handed to, once its turn has ended.
 	local agents: { any } = {}
 	local agent = state.agent or props.agent or (service and service.default) or "claude"
 	local agent_event = "pick_agent"
@@ -520,8 +521,9 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 		agent_name = offered and offered.name
 	elseif view and #(view.agents or {}) > 1 then
 		agent_event = "switch_agent"
+		agents = (if working then { { heading = "Once this turn ends" } } else {}) :: { any }
 		for _, choice in view.agents do
-			table.insert(agents, { id = choice.id, label = choice.name, icon = agent_icon(choice.id) })
+			table.insert(agents, { id = choice.id, label = choice.name, icon = agent_icon(choice.id), disabled = working })
 			if choice.current then
 				agent, agent_name = choice.id, choice.name
 			end
@@ -560,7 +562,6 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 		toggle = { open = if state.open == "agent" then "" else "agent" },
 		dismiss = { open = "" },
 		event = agent_event,
-		disabled = agent_event == "switch_agent" and working,
 		plain = compact,
 		side = "top",
 	}
@@ -977,6 +978,7 @@ end
 					chat = chat_id(props, state),
 					plan_open = state.folds["plan"] == true,
 					plan_toggle = { fold = "plan" },
+					whole = state.folds,
 				}
 				if waiting then
 					table.insert(bottom, waiting)
