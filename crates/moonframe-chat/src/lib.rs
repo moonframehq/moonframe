@@ -617,6 +617,10 @@ impl Chats {
         let spawned = thread::Builder::new()
             .name("chat-start".to_owned())
             .spawn(move || {
+                let cancelled = || {
+                    let state = lock(&shared);
+                    state.chat(&id).is_none() || (scripted && state.detached)
+                };
                 let started = program::spawn(
                     &program::Spawn {
                         program: &program,
@@ -645,17 +649,14 @@ impl Chats {
                             host.wake();
                         }
                     },
-                    || {
-                        let state = lock(&shared);
-                        state.chat(&id).is_none() || (scripted && state.detached)
-                    },
+                    cancelled,
                 );
                 // Asked before the lock is taken, as it runs the program.
                 let started = started.map_err(|error| {
                     if scripted {
                         return error;
                     }
-                    missing::why(error, &agent, &program, &path, log.as_deref())
+                    missing::why(error, &agent, &program, &path, log.as_deref(), &cancelled)
                 });
                 let mut state = lock(&shared);
                 // Closed meanwhile, or the provider is gone: nothing would

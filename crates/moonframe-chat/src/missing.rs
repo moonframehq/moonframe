@@ -4,11 +4,18 @@
 use {
     crate::{offers::Offer, program, recording},
     herdr_chat_protocol::Agent,
-    std::{ffi::OsStr, path::Path},
+    std::{
+        ffi::OsStr,
+        fs::File,
+        io::{self, Read as _, Seek as _, SeekFrom},
+        path::Path,
+    },
 };
 
 /// The most of the program's own words shown.
 const WORDS: usize = 300;
+/// How much of the end of a log its last words are looked for in.
+const LOG_TAIL: u64 = 64 << 10;
 
 /// The agent new chats start with: `chosen`, the app's setting, unless it is
 /// not among the `installed` and another is. With none installed, or none
@@ -26,17 +33,19 @@ pub(crate) fn default<'a>(chosen: &'a str, installed: &'a [String]) -> &'a str {
 
 /// Why `agent`'s chat did not start, for the user: that it is not installed,
 /// else what the program last wrote to its `log`, else `error`. It runs the
-/// program, so never on the main thread.
+/// program, for a few seconds at most and only while not `cancelled`, so never
+/// on the main thread.
 pub(crate) fn why(
     error: String,
     agent: &str,
     program: &Path,
     path: &OsStr,
     log: Option<&Path>,
+    cancelled: &dyn Fn() -> bool,
 ) -> String {
-    program::installed(program, path)
+    program::installed(program, path, cancelled)
         .and_then(|installed| not_installed(agent, &installed))
-        .or_else(|| last_words(&std::fs::read_to_string(log?).ok()?))
+        .or_else(|| last_words(&tail(log?).ok()?))
         .unwrap_or(error)
 }
 
@@ -55,6 +64,17 @@ fn not_installed(agent: &str, installed: &[Offer]) -> Option<String> {
             format!("{agent} is not installed here. Install it and sign in, then start a new chat.")
         },
     })
+}
+
+/// The end of the file at `path`, however long it is.
+fn tail(path: &Path) -> io::Result<String> {
+    let mut file = File::open(path)?;
+    let start = file.metadata()?.len().saturating_sub(LOG_TAIL);
+    file.seek(SeekFrom::Start(start))?;
+    let mut end = Vec::new();
+    // It may still be written to.
+    file.take(LOG_TAIL).read_to_end(&mut end)?;
+    Ok(String::from_utf8_lossy(&end).into_owned())
 }
 
 /// The last line the program itself wrote (`sheprd-acp: …`), without its name.

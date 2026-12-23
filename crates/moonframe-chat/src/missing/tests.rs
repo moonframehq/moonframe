@@ -40,6 +40,19 @@ fn the_program_s_own_words_are_found_among_its_agent_s() {
     assert_eq!(last_words(&long).unwrap().chars().count(), WORDS);
 }
 
+#[test]
+fn only_the_end_of_a_long_log_is_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("chat.log");
+    let noise = "agent: é noise\n".repeat(20_000);
+    std::fs::write(&log, format!("{noise}sheprd-acp: sign in first\n")).unwrap();
+    let end = tail(&log).unwrap();
+    assert!(end.len() < noise.len() / 2);
+    assert_eq!(last_words(&end).unwrap(), "sign in first");
+    std::fs::write(&log, "sheprd-acp: short\n").unwrap();
+    assert_eq!(last_words(&tail(&log).unwrap()).unwrap(), "short");
+}
+
 /// The whole way: a chat with an agent that is not installed says so, one
 /// that is but does not start says why, and new chats use the one there is.
 #[cfg(unix)]
