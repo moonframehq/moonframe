@@ -2,19 +2,24 @@
 //! chats, and shows one through the topic Simple's guarded shell hears.
 use {
     super::*,
-    crate::{ListWindow, Request, Roots, SHELL, WindowState},
+    crate::{AppLayer, ListWindow, Request, Roots, SHELL, WindowState},
 };
 
 const THREADS: &str = "threads";
 
 fn simple(package: bool, user: &Path) -> Workspace {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut layers = vec![root.join("app"), root.join("examples/projects")];
+    let mut packages = vec![root.join("examples/projects")];
     if package {
-        layers.push(root.join("examples/simple-threads"));
+        packages.push(root.join("examples/simple-threads"));
     }
-    layers.extend([root.join("examples/simple"), user.to_owned()]);
-    let mut ws = Workspace::open(Roots::new(layers), false);
+    let app = AppLayer {
+        path: root.join("examples/simple"),
+        keep: Vec::new(),
+    };
+    // As it runs: without the starter's own mods.
+    let roots = Roots::profile(root.join("app"), packages, Some(app), None, user.to_owned());
+    let mut ws = Workspace::open(roots, false);
     ws.take_outbox();
     ws
 }

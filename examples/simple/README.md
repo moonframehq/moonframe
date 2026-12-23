@@ -50,7 +50,30 @@ Claude Code, signed in.
   simple`, then open `target/bundle/Simple.app`. From a terminal the agent
   guesses from the time zone, and says so.
 
-## A sidebar
+## Plugins
+
+A package can add to Simple in three places, without changing it. A mod names
+its own with `region`:
+
+| `region` | Where it shows |
+| --- | --- |
+| `sidebar` | on the left, 240 wide |
+| `right` | a panel on the right, 280 wide |
+| `status`, `status-right` | a line under the chat, at its left or right end |
+
+- Nothing of a place shows until a mod asks for it.
+- The launcher has none of them; they come once the window grows. A panel
+  hides in a window too narrow for it and the chat. Its button, at the right of
+  the bar, makes room.
+- `right`, `status` and `status-right` are the starter app's names too, so one
+  plugin can go in both.
+- `Plugins…` in the app menu installs them. To try one you write:
+  `moonframe --profile simple mod link <folder>`.
+
+A plugin reads what Simple's providers share, as any mod, and can hear which
+chat is shown on `simple/chats` (below). It can't message the shell or a chat.
+
+### A sidebar
 
 Simple has none, and a package can add one without changing Simple. Try
 [Simple Threads](../simple-threads), an inbox of your chats:
@@ -64,6 +87,8 @@ To write another, declare a mod with `region = "sidebar"`. Read the chats from
 show a chat, publish `{ n = heard + 1, chat = <id>, window = <number> }` on
 `simple/open`, or `{ n = heard + 1, new = true }` for a new one. That is all it
 can ask: only the shell starts, prompts or deletes chats.
+
+## Keys
 
 | Keys | |
 | --- | --- |

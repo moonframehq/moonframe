@@ -2,7 +2,7 @@
 //! window each chat gets, and the trip its map shows.
 use {
     super::*,
-    crate::{Roots, SHELL},
+    crate::{AppLayer, Roots, SHELL},
 };
 
 /// The chat a new one is typed in.
@@ -14,12 +14,18 @@ fn simple(files: &[(&str, &str)]) -> (tempfile::TempDir, Workspace) {
         write(user.path(), path, text);
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let roots = Roots::new([
+    let app = AppLayer {
+        path: root.join("examples/simple"),
+        keep: Vec::new(),
+    };
+    // As it runs: without the starter's own mods.
+    let roots = Roots::profile(
         root.join("app"),
-        root.join("examples/projects"),
-        root.join("examples/simple"),
+        [root.join("examples/projects")],
+        Some(app),
+        None,
         user.path().to_owned(),
-    ]);
+    );
     let mut ws = Workspace::open(roots, false);
     ws.set_host("chat", service(&[]));
     ws.take_outbox();

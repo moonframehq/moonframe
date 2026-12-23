@@ -6,10 +6,13 @@
 -- `tab.props` says. The chat is the shell's, not the window's, so a window
 -- that breaks never takes away the means to mend it.
 --
--- A package may add a sidebar: a mod with `region = "sidebar"`, such as
--- examples/simple-threads. The shell is `guarded`, so that mod can't message
--- it; it asks on the topic `simple/open`, which can only show a chat or an
--- empty new one, and hears what is shown on `simple/chats`.
+-- A package may add a mod to three places, by its `region`: a `sidebar`, such
+-- as examples/simple-threads, a panel on the `right`, and the `status` line
+-- under the chat, or its right end, `status-right`. The last three are named
+-- as the starter app's, so one plugin fits both. The shell is `guarded`, so
+-- those mods can't message it; they ask on the topic `simple/open`, which can
+-- only show a chat or an empty new one, and hear what is shown on
+-- `simple/chats`.
 
 local chat_export = use "chat-export"
 local icon_button = use "icon-button"
@@ -34,6 +37,8 @@ type State = {
 	alone: boolean,
 	-- A package's sidebar shows, where there is one.
 	sidebar: boolean,
+	-- The packages' panel shows, where there is one and room for it.
+	panel: boolean,
 	-- The `n` of the last `simple/open` acted on: a topic keeps its last
 	-- value, so a reload or the next launch hears it again.
 	heard: number,
@@ -43,6 +48,12 @@ type State = {
 local ROOM = { width = 1180, height = 760 }
 -- How wide a package's sidebar starts.
 local SIDEBAR = 240
+-- How wide the packages' panel starts, and the least it leaves the chat, and
+-- the chat with a window beside it.
+local PANEL = 280
+local BESIDE_PANEL, BOTH_BESIDE_PANEL = 380, 640
+-- How high the packages' status line is.
+local STATUS = 28
 
 -- It opens as a launcher, only as high as the field to write in, and grows
 -- to a chat once there is more to show.
@@ -245,13 +256,15 @@ end
 
 -- The chat `n`, and its window `number` where its `place` puts it. The chat is
 -- always the same pane of the same splits, with room for the window on each
--- side of it, so the window slides in and the chat only moves over.
-local function beside_chat(app: any, n: number, number: number?, talk: any, there: boolean, shown: boolean, place: any, sidebar: number): any
+-- side of it, so the window slides in and the chat only moves over. What
+-- packages show around them is `taken` from the app's window; `wanted` is the
+-- width of it all, once there is room.
+local function beside_chat(app: any, n: number, number: number?, talk: any, there: boolean, shown: boolean, place: any, taken: { width: number, height: number, wanted: number }): any
 	local side = place.chat or "right"
 	local width = math.clamp(tonumber(place.width) or 360, 280, 640)
 	local height = math.clamp(tonumber(place.height) or 260, 160, 600)
 	-- Its own id, so each chat's window keeps its state and asks once for room.
-	local content = there and window_frame { id = `w{n}`, mod = `window-{number}`, width = ROOM.width + sidebar, height = ROOM.height, small = place.small == true }
+	local content = there and window_frame { id = `w{n}`, mod = `window-{number}`, width = ROOM.width + taken.wanted, height = ROOM.height + taken.height, small = place.small == true }
 	if side == "float" and shown then
 		return ui.column {
 			grow = true,
@@ -261,8 +274,8 @@ local function beside_chat(app: any, n: number, number: number?, talk: any, ther
 		}
 	end
 	-- How far it slides: what the chat leaves once the app's window has grown.
-	local wide = (app.window.width or ROOM.width + sidebar) - sidebar
-	local high = (app.window.height or ROOM.height) - 40
+	local wide = (app.window.width or ROOM.width + taken.width) - taken.width
+	local high = (app.window.height or ROOM.height + taken.height) - 40 - taken.height
 	if not place.small then
 		wide = math.max(wide, ROOM.width)
 		high = math.max(high, ROOM.height - 40)
@@ -285,7 +298,7 @@ local function beside_chat(app: any, n: number, number: number?, talk: any, ther
 		ui.pane {
 			size = if shown and side == "bottom" then height else nil,
 			-- A launcher has less than a chat needs.
-			min = math.clamp((app.window.height or CHAT.height) - 40, 60, 140),
+			min = math.clamp((app.window.height or CHAT.height) - 40 - taken.height, 60, 140),
 			fixed = shown and side == "bottom",
 			gap = "none",
 			ui.hsplit {
@@ -421,6 +434,11 @@ local function step(state: State, msg: any): (State?, { any }?)
 		if state.sidebar then
 			return state, { { to = "app:grow", msg = { width = CHAT.width + SIDEBAR, height = CHAT.height } } }
 		end
+	elseif msg.panel ~= nil then
+		state.panel = msg.panel == true
+		if state.panel then
+			return state, { { to = "app:grow", msg = { width = msg.width, height = CHAT.height } } }
+		end
 	elseif msg.msg == "query" then
 		state.query = msg.value or ""
 	elseif msg.open then
@@ -479,6 +497,7 @@ return mod<<State>> {
 		state.history = false
 		state.alone = state.alone == true
 		state.sidebar = state.sidebar ~= false
+		state.panel = state.panel ~= false
 		state.heard = state.heard or 0
 		return state, { shared(state) }
 	end,
@@ -504,12 +523,20 @@ return mod<<State>> {
 		local beside = there and not state.alone and not state.history
 		local shown = chat and window_of(app, chat.window)
 		local place = (shown and shown.props) or {}
-		-- Only a package adds one; without it nothing of it shows.
+		-- Only packages add these; without one nothing of them shows.
 		local regions: any = app.regions or {}
-		local has_sidebar = #(regions.sidebar or {}) > 0
+		local function filled(region: string): boolean
+			return #(regions[region] or {}) > 0
+		end
+		local has_sidebar, has_panel = filled "sidebar", filled "right"
+		local has_status = filled "status" or filled "status-right"
 		-- A launcher has no room for it; its button makes some.
 		local launcher = chat == nil and (app.window.height or CHAT.height) < 300
 		local sidebar = has_sidebar and state.sidebar and not launcher
+		local status = has_status and not launcher
+		-- In a window too narrow for it too, its button makes room.
+		local beside_panel = (if sidebar then SIDEBAR else 0) + (if beside then BOTH_BESIDE_PANEL else BESIDE_PANEL)
+		local panel = has_panel and state.panel and not launcher and (app.window.width or CHAT.width) >= beside_panel + PANEL
 		local mac = app.window.platform == "macos" and not app.window.fullscreen
 		local title = if state.history then "Earlier chats" elseif chat then title_of(app, chat) else nil
 
@@ -518,10 +545,21 @@ return mod<<State>> {
 		if state.history then
 			body = past(state, app)
 		else
-			body = beside_chat(app, n, chat and chat.window, talk, there, beside, place, if sidebar then SIDEBAR else 0)
+			body = beside_chat(app, n, chat and chat.window, talk, there, beside, place, {
+				width = (if sidebar then SIDEBAR else 0) + (if panel then PANEL else 0),
+				height = if status then STATUS else 0,
+				wanted = (if sidebar then SIDEBAR else 0) + (if has_panel and state.panel then PANEL else 0),
+			})
 		end
 		local lights = ui.row { width = if mac then 76 else 0, shrink = false }
 		local toggle = has_sidebar and icon_button { icon = "panel-left", size = "small", tooltip = if sidebar then "Hide the sidebar" else "Show the sidebar", msg = { sidebar = not sidebar } }
+		local panel_toggle = has_panel
+			and icon_button {
+				icon = "panel-right",
+				size = "small",
+				tooltip = if panel then "Hide the panel" else "Show the panel",
+				msg = { panel = not panel, width = math.max(beside_panel, (if sidebar then SIDEBAR else 0) + CHAT.width) + PANEL },
+			}
 		local main = ui.column {
 			grow = true,
 			gap = "none",
@@ -542,10 +580,22 @@ return mod<<State>> {
 				chat and chat_export { id = `export-{chat.n}`, hidden = state.history, chat = chat.chat, title = title_of(app, chat), mac = app.window.platform == "macos" },
 				icon_button { icon = "history", size = "small", tooltip = "Earlier chats (⌘Y)", active = state.history, msg = "history" },
 				icon_button { icon = "square-pen", size = "small", tooltip = "New chat (⌘N)", msg = "new" },
+				not panel and panel_toggle,
 			},
 			body,
+			status and ui.row {
+				class = "simple-status",
+				-- Set, so the regions hide the mods that don't fit.
+				height = STATUS,
+				shrink = false,
+				align = "center",
+				justify = "between",
+				gap = "large",
+				ui.region { name = "status", direction = "row", gap = "large" },
+				ui.region { name = "status-right", direction = "row", gap = "large", justify = "end" },
+			},
 		}
-		if not has_sidebar then
+		if not has_sidebar and not has_panel then
 			return main
 		end
 		return ui.hsplit {
@@ -564,6 +614,19 @@ return mod<<State>> {
 				ui.region { name = "sidebar" },
 			},
 			ui.pane { min = 280, gap = "none", main },
+			ui.pane {
+				class = "simple-panel",
+				size = PANEL,
+				reset = PANEL,
+				min = 200,
+				max = 480,
+				fixed = true,
+				visible = panel,
+				lazy = true,
+				gap = "none",
+				ui.row { class = "simple-bar", drag = true, height = 40, shrink = false, align = "center", ui.spacer(), panel_toggle },
+				ui.region { name = "right" },
+			},
 		}
 	end,
 }
