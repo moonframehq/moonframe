@@ -63,7 +63,7 @@
 //! herdr's own `transcript` (see `project`). `[settings] keep` is how many
 //! chats are remembered (24, at most 200) before the oldest ended ones go.
 //! When all of them are more than one publish holds, those not in focus
-//! share less, the oldest first: a `view` without `rows`, then no `view`.
+//! share less, the oldest first: a `view` without `rows`, at worst none.
 //!
 //! A starter can read a page of its own chat’s tool result with
 //! `{ tool_output = output_key, chat, page = 0 }`. The reply carries

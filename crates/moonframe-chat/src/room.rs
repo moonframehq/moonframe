@@ -19,10 +19,18 @@ const LINE: Limits = Limits {
     ..Limits::SHORT
 };
 
+/// What a chat shares beside its record, and the values that counts for.
+#[derive(Default)]
+struct Part {
+    fields: Vec<(&'static str, Value)>,
+    size: usize,
+}
+
 /// `chats` as `app.chat.chats` shares them, in what `rest`, the other values
-/// of the publish, leaves. The chat in `focus` is served first, then those
-/// attached, then the others, each newest first. Once one had to share less,
-/// those after it do too, so none is prepared over and over.
+/// of the publish, leaves: the one in `focus` whole and the others' last rows
+/// where all fit. Where they don't, the one in focus is served first, then
+/// each other gets a [`LINE`], and what is left goes to their rows: those
+/// attached first, then the others, each newest first.
 pub(crate) fn share(
     chats: &[Chat],
     focus: Option<&str>,
@@ -33,39 +41,54 @@ pub(crate) fn share(
     let mut shared: Vec<Value> = chats.iter().map(project::record).collect();
     let taken = values(rest) + shared.iter().map(values).sum::<usize>();
     let mut left = MAX_ENTRIES.saturating_sub(taken);
-    let mut order: Vec<usize> = (0..chats.len()).collect();
-    order.sort_by_key(|at| {
-        let chat = &chats[*at];
-        (focus != Some(&chat.id), chat.phase != Phase::Live)
-    });
-    // From all of a chat to a line of it, with how many raw entries.
-    let levels = [
-        (Limits::FULL, project::FULL_ENTRIES),
-        (Limits::SHORT, project::SHORT_ENTRIES),
-        (LINE, 0),
-    ];
-    let mut others = 1;
-    for at in order {
-        let chat = &chats[at];
-        let in_focus = focus == Some(&chat.id);
-        let first = if in_focus {
-            0
-        } else {
-            others
-        };
-        for (level, (limits, entries)) in levels.iter().enumerate().skip(first) {
-            let fields = project::shown(chat, limits, raw.then_some(*entries), now_ms);
-            let size = fields.iter().map(|(_, value)| values(value)).sum();
-            if let Some(rest) = left.checked_sub(size) {
-                left = rest;
-                for (key, value) in fields {
-                    shared[at][key] = value;
-                }
+    let part = |at: usize, limits: &Limits, entries: Option<usize>| {
+        let fields = project::shown(&chats[at], limits, entries.filter(|_| raw), now_ms);
+        let size = fields.iter().map(|(_, value)| values(value)).sum();
+        Part { fields, size }
+    };
+    let whole = |at| part(at, &Limits::FULL, Some(project::FULL_ENTRIES));
+    let short = |at| part(at, &Limits::SHORT, Some(project::SHORT_ENTRIES));
+    let line = |at| part(at, &LINE, None);
+    let in_focus = |at: usize| focus == Some(&chats[at].id);
+
+    let mut best: Vec<Part> = (0..chats.len())
+        .map(|at| {
+            if in_focus(at) {
+                whole(at)
+            } else {
+                short(at)
+            }
+        })
+        .collect();
+    if best.iter().map(|part| part.size).sum::<usize>() > left {
+        let mut order: Vec<usize> = (0..chats.len()).collect();
+        order.sort_by_key(|at| (!in_focus(*at), chats[*at].phase != Phase::Live));
+        let mut kept: Vec<Part> = chats.iter().map(|_| Part::default()).collect();
+        for at in &order {
+            let less: [&dyn Fn(usize) -> Part; 2] = [&short, &line];
+            let from = usize::from(!in_focus(*at));
+            let whole = (from == 0).then(|| std::mem::take(&mut best[*at]));
+            let mut parts = whole
+                .into_iter()
+                .chain(less[from..].iter().map(|part| part(*at)));
+            if let Some(part) = parts.find(|part| part.size <= left) {
+                left -= part.size;
+                kept[*at] = part;
+            }
+        }
+        for at in order.into_iter().filter(|at| !in_focus(*at)) {
+            let room = left + kept[at].size;
+            if best[at].size > room {
                 break;
             }
-            if !in_focus {
-                others = level + 1;
-            }
+            left = room - best[at].size;
+            kept[at] = std::mem::take(&mut best[at]);
+        }
+        best = kept;
+    }
+    for (chat, part) in shared.iter_mut().zip(best) {
+        for (key, value) in part.fields {
+            chat[key] = value;
         }
     }
     shared

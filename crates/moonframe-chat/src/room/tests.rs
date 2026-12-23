@@ -111,13 +111,16 @@ fn many_chats_share_less_and_are_never_refused() {
 }
 
 #[test]
-fn a_chat_without_rows_still_says_how_it_stands() {
-    let chats: Vec<Chat> = (0..100).map(|id| busy(id, 5, Phase::Live)).collect();
+fn every_chat_says_how_it_stands_before_any_shares_rows() {
+    let chats: Vec<Chat> = (0..200).map(|id| busy(id, 5, Phase::Live)).collect();
     let shared = taken(&chats, None, false);
-    let line = shared.iter().find(|chat| rows(chat) == 0).unwrap();
-    assert_eq!(line["view"]["status"], "idle");
-    assert_eq!(line["view"]["last"], "Done.");
-    assert_eq!(line["view"]["newest"], "e29");
+    assert_eq!(rows(&shared[0]), 4);
+    assert_eq!(rows(&shared[199]), 0);
+    for chat in &shared {
+        assert_eq!(chat["view"]["status"], "idle");
+        assert_eq!(chat["view"]["last"], "Done.");
+        assert_eq!(chat["view"]["newest"], "e29");
+    }
 }
 
 #[test]
