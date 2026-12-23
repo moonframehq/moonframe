@@ -15,6 +15,7 @@ impl Definition {
             // What it draws with, and what it is called.
             init: self.init,
             update: self.update,
+            leave: self.leave,
             view: self.view,
             component: self.component,
             styles: self.styles,
