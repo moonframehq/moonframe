@@ -82,6 +82,9 @@ the release workflow.
 - Supply `site/img/<id>.webp` for the directory. A screen lists its label,
   image path and alt text. Paths start at the app folder or at the site
   root. The first screen is the default unless `cover` names another.
+- `live` (a note) runs the app on its page in place of the pictures, which
+  move below it: `site/<id>/live/`. Only Simple has one, from
+  [tools/simple](tools/simple/README.md).
 - List three features, setup requirements and a first-use or data note.
   A captioned MP4 and its displayed length go in `video` and `duration`.
   Without a movie, the tour steps through the screenshots.

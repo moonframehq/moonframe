@@ -67,6 +67,10 @@ figcaption .label { margin-right:auto }
 #features div:last-child { padding-right:0 }
 #features h3 { margin:12px 0 10px }
 
+/* Pictures below an app that runs on the page */
+.shots { padding:clamp(48px,5vw,84px) 0; border-top:1px solid }
+.shots figure { width:min(100%,1000px); margin:auto }
+
 /* Installation */
 #install { display:grid; grid-template-columns:39% 58%; gap:3%; padding:48px 0; border-block:1px solid }
 #install p { margin:12px 0; max-width:43ch }
