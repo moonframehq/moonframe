@@ -143,7 +143,7 @@ return component<<Props>> {
 		},
 	},
 
-	init = function(previous: any): (State, { any }?)
+	init = function(previous: any, _: Props, _: boolean)
 		local kept = previous or {}
 		local state: State = {
 			allowed = kept.allowed == true,
@@ -152,7 +152,10 @@ return component<<Props>> {
 			seq = kept.seq or 0,
 			limit = PAGE,
 		}
-		return state, if state.allowed then ask(state) else nil
+		if state.allowed then
+			return state, ask(state)
+		end
+		return state
 	end,
 
 	update = function(state: State, msg: any): (State?, { any }?)
@@ -169,7 +172,7 @@ return component<<Props>> {
 			state.allowed = true
 			return state, ask(state)
 		elseif not state.allowed then
-			return state
+			return state, nil
 		elseif type(msg) == "table" and msg.select then
 			state.app = msg.select
 			state.limit = PAGE
@@ -186,7 +189,7 @@ return component<<Props>> {
 		elseif type(msg) == "table" and msg.open then
 			return state, { { to = "parent", msg = { carry_on = msg.open } } }
 		end
-		return state
+		return state, nil
 	end,
 
 	build = function(props: Props, state: State)
