@@ -19,6 +19,8 @@ struct Desk {
     asked: Arc<Mutex<Vec<Who>>>,
     /// How often Settings was told to look again.
     told: Arc<AtomicU32>,
+    /// About whom questions were taken back.
+    taken: Arc<Mutex<Vec<Option<Who>>>>,
     _dir: tempfile::TempDir,
 }
 
@@ -49,9 +51,16 @@ fn desk(source: Box<dyn Source>, yes: bool) -> Desk {
         tells.fetch_add(1, Ordering::SeqCst);
     });
     let (jobs, inbox) = mpsc::channel();
-    let consent = Consent::read(dir.path().join("calendars.json"));
+    let consent = Consent::read(
+        dir.path().join("calendars.json"),
+        Box::new(|name| Some(name.to_owned())),
+    );
+    let taken = Arc::new(Mutex::new(Vec::new()));
+    let takes = Arc::clone(&taken);
+    let withdraw = Box::new(move |who: Option<&Who>| takes.lock().unwrap().push(who.cloned()));
     Desk {
-        worker: Worker::new(host, jobs, source, consent, ask, tell),
+        worker: Worker::new(host, jobs, source, consent, ask, withdraw, tell),
+        taken,
         told,
         inbox,
         said,
@@ -236,6 +245,51 @@ fn settings_turns_readers_off_and_on_and_disconnects() {
     act(&mut desk, Act::Disconnect);
     assert_eq!(desk.worker.connection().state, State::Available);
     assert_eq!(desk.states(WINDOW), ["refused"]);
+}
+
+#[test]
+fn a_yes_that_comes_after_settings_said_otherwise_counts_for_nothing() {
+    let settle = |desk: &mut Desk, act: Act| {
+        let (reply, done) = mpsc::channel();
+        desk.worker.take(Job::Act(act, reply));
+        done.recv().unwrap().unwrap();
+    };
+    let off = |who: Who| Act::Allow {
+        who: who.into(),
+        allowed: false,
+    };
+    // The window: its question is open while the user turns it off.
+    let mut desk = desk(Box::new(Sample), true);
+    desk.show(WINDOW);
+    let window = Who::sender(WINDOW);
+    settle(&mut desk, off(window.clone()));
+    desk.answer();
+    assert!(!desk.worker.consent.allows(&window) && desk.worker.consent.is_off(&window));
+    assert_eq!(desk.states(WINDOW), ["asking", "off"]);
+
+    // The agents: the card goes, and the one that waits hears no.
+    for act in [Act::Disconnect, off(Who::Agents)] {
+        let (reply, told) = mpsc::channel();
+        let tool = Tool::CalendarEvents(Search::default());
+        desk.worker.take(Job::Tool(tool, reply));
+        settle(&mut desk, act);
+        assert!(told.recv().unwrap().is_err());
+        desk.answer();
+        assert!(!desk.worker.consent.allows(&Who::Agents));
+    }
+    let taken = desk.taken.lock().unwrap().clone();
+    assert_eq!(taken, [Some(window), None, Some(Who::Agents)]);
+
+    // A window that asked before Settings turned it on is not asked about.
+    settle(&mut desk, Act::Disconnect);
+    desk.show(WINDOW);
+    let on = Act::Allow {
+        who: Who::sender(WINDOW).into(),
+        allowed: true,
+    };
+    settle(&mut desk, on);
+    assert_eq!(desk.states(WINDOW).last().unwrap(), "ready");
+    assert!(desk.worker.asking.is_empty());
 }
 
 /// One more event each time it is told of a change.

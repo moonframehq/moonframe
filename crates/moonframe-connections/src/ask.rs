@@ -100,6 +100,20 @@ impl Connections {
             .collect()
     }
 
+    /// Takes back the cards of `service` about `who`, or about anyone, once
+    /// their answer would no longer count: each [`Self::ask`] fails.
+    pub fn withdraw(&self, service: &str, who: Option<&Who>) {
+        let gone: Vec<_> = lock(&self.0.asking)
+            .open
+            .extract_if(.., |(open, _)| {
+                open.question.service == service && who.is_none_or(|who| open.question.who == *who)
+            })
+            .collect();
+        if !gone.is_empty() {
+            self.0.changed();
+        }
+    }
+
     /// Answers one of [`Self::open`]; false if it no longer waits.
     pub fn answer(&self, number: u64, yes: bool) -> bool {
         let answered = {
@@ -190,6 +204,19 @@ mod tests {
         }
         let part = Who::Part("window-7".to_owned());
         assert_eq!(connections.ask(&question(part)), Ok(true));
+    }
+
+    #[test]
+    fn a_card_taken_back_can_not_be_answered() {
+        let connections = Connections::default();
+        let _cards = connections.cards();
+        let (waits, number) = asked(&connections, Who::Agents);
+        connections.withdraw("calendars", None);
+        connections.withdraw("mail", Some(&Who::Part("window-7".to_owned())));
+        assert_eq!(connections.open().len(), 1, "neither is this one");
+        connections.withdraw("mail", Some(&Who::Agents));
+        assert!(!connections.answer(number, true));
+        assert!(waits.join().unwrap().is_err());
     }
 
     #[test]

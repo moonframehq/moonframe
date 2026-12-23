@@ -15,7 +15,7 @@ use {
     },
     serde_json::json,
     std::{
-        path::PathBuf,
+        path::{Path, PathBuf},
         sync::{Arc, Mutex, mpsc},
         thread,
         time::Duration,
@@ -114,25 +114,26 @@ impl Native for Calendars {
 impl Calendars {
     fn serve(&mut self, host: &Handle, sample: bool) -> Result<(), String> {
         let (jobs, inbox) = mpsc::channel();
-        let file =
-            moonframe_packages::paths::state_dir().join(match moonframe_providers::profile() {
-                Some(profile) => format!("calendars-{profile}.json"),
-                None => "calendars.json".to_owned(),
-            });
+        let file = answers_file();
+        let address = address(host.dir(), &file);
         let (own, on) = (jobs.clone(), host.clone());
         thread::Builder::new()
             .name("calendars".to_owned())
             .spawn(move || {
                 let source = source(sample, own.clone());
                 let ask = Arc::new(|who: &Who| shared().ask(&question(who)));
+                let consent = Consent::read(file, Box::new(|name| shared().identity(name)));
+                let withdraw = Box::new(|who: Option<&Who>| {
+                    shared().withdraw(SERVICE, who.cloned().map(Into::into).as_ref());
+                });
                 let tell = Box::new(|| shared().changed());
-                Worker::new(on, own, source, Consent::read(file), ask, tell).run(&inbox);
+                Worker::new(on, own, source, consent, ask, withdraw, tell).run(&inbox);
             })
             .map_err(|error| format!("cannot read calendars: {error}"))?;
         self.jobs = Some(jobs.clone());
         self.added = Some(shared().add(SERVICE, Calendar(Mutex::new(jobs.clone()))));
         // Agents go without it where they can't ask, but mods do not.
-        match listen(host, jobs) {
+        match listen(&address, jobs) {
             Ok(listening) => {
                 if let Ok(mut socket) = SOCKET.lock() {
                     *socket = Some((listening.path().to_owned(), listening.own().to_owned()));
@@ -221,15 +222,29 @@ fn source(sample: bool, jobs: mpsc::Sender<Job>) -> Box<dyn Source> {
     Box::new(Sample)
 }
 
-/// Answers agents at a name that stays the same across launches, as chats,
-/// and the tools in them, outlive the app.
-fn listen(host: &Handle, jobs: mpsc::Sender<Job>) -> Result<Listening, String> {
+/// Where the app's answers are kept: each app has a state folder of its own,
+/// and each of its profiles a file there.
+fn answers_file() -> PathBuf {
+    moonframe_packages::paths::state_dir().join(match moonframe_providers::profile() {
+        Some(profile) => format!("calendars-{profile}.json"),
+        None => "calendars.json".to_owned(),
+    })
+}
+
+/// Where agents ask: a name that stays the same across launches, as chats,
+/// and the tools in them, outlive the app. Two apps or profiles may run the
+/// provider of one folder, so the name has whose answers count in it: an
+/// agent of one never reaches the other.
+fn address(provider: &Path, answers: &Path) -> PathBuf {
     use std::hash::{DefaultHasher, Hash as _, Hasher as _};
     let mut hasher = DefaultHasher::new();
-    host.dir().hash(&mut hasher);
-    let path = socket::address(&format!("calendars-{:016x}.sock", hasher.finish()));
+    (provider, answers).hash(&mut hasher);
+    socket::address(&format!("calendars-{:016x}.sock", hasher.finish()))
+}
+
+fn listen(path: &Path, jobs: mpsc::Sender<Job>) -> Result<Listening, String> {
     let jobs = Mutex::new(jobs);
-    socket::serve(&path, "calendars", move |line| {
+    socket::serve(path, "calendars", move |line| {
         let told = serde_json::from_str::<Tool>(line)
             .map_err(|error| error.to_string())
             .and_then(|tool| {
@@ -245,4 +260,21 @@ fn listen(host: &Handle, jobs: mpsc::Sender<Job>) -> Result<Listening, String> {
         }
         .to_string()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profiles_that_share_a_provider_folder_have_their_own_address() {
+        let provider = Path::new("/app/providers/calendars");
+        let at = |answers: &str| address(provider, Path::new(answers));
+        assert_ne!(
+            at("/state/calendars.json"),
+            at("/state/calendars-simple.json")
+        );
+        assert_ne!(at("/state/calendars.json"), at("/other/calendars.json"));
+        assert_eq!(at("/state/calendars.json"), at("/state/calendars.json"));
+    }
 }

@@ -17,6 +17,10 @@ use {
     },
 };
 
+mod parts;
+
+pub(crate) use parts::tell_parts_apart;
+
 /// How long a window has to show the dialog, at a slow launch too, and the
 /// user to answer.
 const WAIT: Duration = Duration::from_secs(30);

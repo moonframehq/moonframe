@@ -166,6 +166,15 @@ return component {
 		return ui.column {
 			grow = true,
 			gap = "none",
+			-- Days with events left out must not pass for free.
+			(now.more or 0) > 0 and ui.row {
+				align = "center",
+				gap = "small",
+				shrink = false,
+				style = { padding = { 10, 16, 0, 16 } },
+				ui.icon { name = "triangle-alert", size = "small", tone = "warning" },
+				ui.text { `{now.more} more events are not shown: too many for one view.`, size = "small", tone = "warning" },
+			},
 			#chips > 0 and ui.row { shrink = false, scroll = "x", gap = "small", style = { padding = { 10, 16, 0, 16 } }, table.unpack(chips) },
 			week_calendar {
 				view = state.view,

@@ -1,5 +1,7 @@
 //! Who the user lets read their calendars: each mod by name, and the app's
-//! agents as one. Kept in the app's state folder, one file per app.
+//! agents as one. Kept in the app's state folder, one file per app. A mod's
+//! name can be used again (`window-7`, once its folder is gone), so a yes is
+//! kept with which mod had the name.
 
 use {
     moonframe_connections::{Reader, Who as Reads},
@@ -55,8 +57,9 @@ impl From<Who> for Reads {
 struct Kept {
     #[serde(default)]
     agents: bool,
+    /// By name, which mod it was: [`Identify`].
     #[serde(default)]
-    mods: BTreeSet<String>,
+    mods: BTreeMap<String, String>,
     /// Turned off by the user in Settings, which stands across launches.
     #[serde(default)]
     agents_off: bool,
@@ -64,15 +67,19 @@ struct Kept {
     mods_off: BTreeSet<String>,
 }
 
+/// Which mod has a name now, if one does.
+pub(crate) type Identify = Box<dyn Fn(&str) -> Option<String> + Send>;
+
 pub(crate) struct Consent {
     file: PathBuf,
+    identify: Identify,
     kept: Kept,
     /// Who was told no in this run: how often, and when last.
     refused: BTreeMap<Who, (u32, Instant)>,
 }
 
 impl Consent {
-    pub fn read(file: PathBuf) -> Self {
+    pub fn read(file: PathBuf, identify: Identify) -> Self {
         // One that cannot be read allows nobody: the user is asked again.
         let kept = fs::read_to_string(&file)
             .ok()
@@ -80,6 +87,7 @@ impl Consent {
             .unwrap_or_default();
         Self {
             file,
+            identify,
             kept,
             refused: BTreeMap::new(),
         }
@@ -88,7 +96,16 @@ impl Consent {
     pub fn allows(&self, who: &Who) -> bool {
         match who {
             Who::Agents => self.kept.agents,
-            Who::Mod(name) => self.kept.mods.contains(name),
+            Who::Mod(name) => (self.kept.mods.get(name))
+                .is_some_and(|which| (self.identify)(name).as_ref() == Some(which)),
+        }
+    }
+
+    /// Which reader `who` is now: nothing if it is gone.
+    pub fn identity(&self, who: &Who) -> Option<String> {
+        match who {
+            Who::Agents => Some(String::new()),
+            Who::Mod(name) => (self.identify)(name),
         }
     }
 
@@ -108,7 +125,10 @@ impl Consent {
     pub fn readers(&self) -> Vec<Reader> {
         let agents =
             (self.kept.agents || self.kept.agents_off).then_some((Who::Agents, self.kept.agents));
-        let on = self.kept.mods.iter().map(|name| (name, true));
+        // Not one whose mod is gone: another may have its name by now.
+        let on = (self.kept.mods.iter())
+            .filter(|(name, which)| (self.identify)(name).as_ref() == Some(*which))
+            .map(|(name, _)| (name, true));
         let off = self.kept.mods_off.iter().map(|name| (name, false));
         let mut mods: Vec<_> = on.chain(off).collect();
         mods.sort();
@@ -127,19 +147,19 @@ impl Consent {
 
     /// The user turns `who` on or off in Settings.
     pub fn turn(&mut self, who: &Who, on: bool) -> Result<(), String> {
-        self.refused.remove(who);
         match who {
             Who::Agents => (self.kept.agents, self.kept.agents_off) = (on, !on),
+            Who::Mod(name) if on => {
+                let which = (self.identify)(name).ok_or("this window is not here any more")?;
+                self.kept.mods_off.remove(name);
+                self.kept.mods.insert(name.clone(), which);
+            },
             Who::Mod(name) => {
-                let (to, from) = if on {
-                    (&mut self.kept.mods, &mut self.kept.mods_off)
-                } else {
-                    (&mut self.kept.mods_off, &mut self.kept.mods)
-                };
-                from.remove(name);
-                to.insert(name.clone());
+                self.kept.mods.remove(name);
+                self.kept.mods_off.insert(name.clone());
             },
         }
+        self.refused.remove(who);
         self.write()
     }
 
@@ -202,24 +222,45 @@ impl Consent {
 mod tests {
     use super::*;
 
+    fn read(file: PathBuf) -> Consent {
+        Consent::read(file, Box::new(|name| Some(format!("the first {name}"))))
+    }
+
+    #[test]
+    fn a_later_window_of_the_same_name_is_a_stranger() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("calendars.json");
+        let window = Who::sender("window-7");
+        read(file.clone()).answered(&window, true).unwrap();
+        let mut later = Consent::read(file.clone(), Box::new(|_| Some("the second".to_owned())));
+        assert!(!later.allows(&window) && !later.refused(&window) && later.may_ask(&window));
+        assert!(
+            later.readers().is_empty(),
+            "nor does Settings show it as allowed"
+        );
+        later.answered(&window, true).unwrap();
+        assert!(later.allows(&window));
+        let mut gone = Consent::read(file, Box::new(|_| None));
+        assert!(!gone.allows(&window));
+        assert!(gone.turn(&window, true).is_err());
+    }
+
     #[test]
     fn a_yes_is_kept_for_that_reader_alone() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("state/calendars.json");
         let planner = Who::sender("window-7#shown/week-calendar#c");
         assert_eq!(planner, Who::Mod("window-7".to_owned()));
-        Consent::read(file.clone())
-            .answered(&planner, true)
-            .unwrap();
-        let mut again = Consent::read(file.clone());
+        read(file.clone()).answered(&planner, true).unwrap();
+        let mut again = read(file.clone());
         assert!(again.allows(&planner));
         assert!(!again.allows(&Who::Agents));
         // A mod of that name is not the agents.
         assert!(!again.allows(&Who::sender("agents")));
         again.revoke(None).unwrap();
-        assert!(!Consent::read(file.clone()).allows(&planner));
+        assert!(!read(file.clone()).allows(&planner));
         fs::write(&file, "{").unwrap();
-        assert!(!Consent::read(file).allows(&planner));
+        assert!(!read(file).allows(&planner));
     }
 
     #[test]
@@ -227,12 +268,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("calendars.json");
         let planner = Who::sender("window-7");
-        let mut consent = Consent::read(file.clone());
+        let mut consent = read(file.clone());
         assert!(consent.readers().is_empty());
         consent.answered(&Who::Agents, true).unwrap();
         consent.answered(&planner, true).unwrap();
         consent.turn(&planner, false).unwrap();
-        let mut again = Consent::read(file);
+        let mut again = read(file);
         assert!(!again.allows(&planner) && again.refused(&planner));
         let reader = |who, allowed| Reader { who, allowed };
         assert_eq!(again.readers(), [
@@ -253,7 +294,7 @@ mod tests {
     #[test]
     fn a_no_is_not_asked_about_again_at_once() {
         let dir = tempfile::tempdir().unwrap();
-        let mut consent = Consent::read(dir.path().join("calendars.json"));
+        let mut consent = read(dir.path().join("calendars.json"));
         assert!(consent.may_ask(&Who::Agents));
         consent.answered(&Who::Agents, false).unwrap();
         assert!(consent.refused(&Who::Agents) && !consent.may_ask(&Who::Agents));

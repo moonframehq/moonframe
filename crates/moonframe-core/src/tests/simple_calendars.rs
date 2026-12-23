@@ -145,6 +145,19 @@ fn it_says_so_when_it_may_not_and_asks_again_only_when_told() {
 }
 
 #[test]
+fn it_says_when_events_are_left_out() {
+    let (_user, mut ws) = open();
+    hear(&mut ws, week());
+    assert!(!shown(&ws).contains("not shown"));
+    let Data::Map(mut busy) = week() else {
+        panic!("a week is a map");
+    };
+    busy.insert("more".to_owned(), 5.into());
+    hear(&mut ws, Data::Map(busy));
+    assert!(shown(&ws).contains("5 more events are not shown"));
+}
+
+#[test]
 fn its_events_are_not_in_the_state_kept_on_disk() {
     let (_user, mut ws) = open();
     hear(&mut ws, week());

@@ -24,6 +24,7 @@ pub struct Listed {
 }
 
 type Heard = Arc<dyn Fn() + Send + Sync>;
+type Identify = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 struct Entry {
     number: u64,
@@ -36,6 +37,7 @@ pub(crate) struct Inner {
     services: Mutex<Vec<Entry>>,
     watchers: Mutex<Vec<(u64, Heard)>>,
     next: AtomicU64,
+    identify: Mutex<Option<Identify>>,
     pub asking: Mutex<Asking>,
 }
 
@@ -89,6 +91,27 @@ impl Connections {
         Added {
             number,
             inner: Arc::downgrade(&self.0),
+        }
+    }
+
+    /// How the app tells its parts apart when a name can be used again: what
+    /// `identify` returns must differ for a later part of the same name, and
+    /// is nothing for a name that has no part. It may read the disk.
+    pub fn identify_parts(
+        &self,
+        identify: impl Fn(&str) -> Option<String> + Send + Sync + 'static,
+    ) {
+        *lock(&self.0.identify) = Some(Arc::new(identify));
+    }
+
+    /// Which part has `name` now. A service keeps this with the user's yes,
+    /// and asks again once it differs. In an app that never said
+    /// ([`Self::identify_parts`]) it is the name.
+    pub fn identity(&self, name: &str) -> Option<String> {
+        let identify = lock(&self.0.identify).clone();
+        match identify {
+            Some(identify) => identify(name),
+            None => Some(name.to_owned()),
         }
     }
 
@@ -187,6 +210,15 @@ impl Drop for Watching {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use {super::*, crate::State};
+
+    #[test]
+    fn a_part_is_its_name_until_the_app_tells_them_apart() {
+        let connections = Connections::default();
+        assert_eq!(connections.identity("a").as_deref(), Some("a"));
+        connections.identify_parts(|name| (name == "a").then(|| "a, the second".to_owned()));
+        assert_eq!(connections.identity("a").as_deref(), Some("a, the second"));
+        assert_eq!(connections.identity("b"), None);
+    }
 
     /// One connection, whose state the user's acts change.
     struct One(Mutex<State>);
