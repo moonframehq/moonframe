@@ -4,6 +4,9 @@
 -- The choice is kept across launches. Each layout is a mod of its own. The
 -- agent chat (mods/chat) opens beside whichever is shown, with ⌘J.
 
+local empty_state = use "empty-state"
+local notice = use "notice"
+
 local LAYOUTS = {
 	{ id = "library", label = "Library Layout", shortcut = "secondary-alt-1" },
 	{ id = "journal", label = "Journal Layout", shortcut = "secondary-alt-2" },
@@ -30,6 +33,8 @@ local MENUS: { { title: string, items: { any } } } = {
 	{ title = "File", items = {
 		{ label = "New Note", msg = "new", to = "library", shortcut = "secondary-n" },
 		"-",
+		{ label = "Choose Vault Folder…", msg = "choose-vault" },
+		"-",
 		{ label = "Import from Notes.app…", msg = "import", to = "library" },
 		{ label = "Import from Notes.app with Its Markdown Export…", msg = "import-export", to = "library" },
 	} },
@@ -40,7 +45,8 @@ local MENUS: { { title: string, items: { any } } } = {
 	} },
 }
 
-type State = { layout: string, chat: boolean }
+-- `problem`: why the folder last chosen is not the vault.
+type State = { layout: string, chat: boolean, problem: string? }
 
 local CHAT_WIDTH = 380
 
@@ -57,6 +63,24 @@ local function known(id: any): boolean
 		end
 	end
 	return false
+end
+
+-- In place of a layout while the chosen vault's folder is not there. It
+-- opens by itself once it is.
+local function no_vault(path: string): any
+	return ui.column {
+		grow = true,
+		align = "center",
+		justify = "center",
+		drag = true,
+		empty_state {
+			icon = "folder-x",
+			title = "Your vault isn't there",
+			message = `Nothing at {path}. It opens by itself once the folder is back.`,
+			action = "Choose Vault Folder…",
+			msg = "choose-vault",
+		},
+	}
 end
 
 return mod {
@@ -77,6 +101,7 @@ return mod {
 			state = previous
 			state.chat = previous.chat == true
 		end
+		state.problem = nil
 		return state, beside(state)
 	end,
 
@@ -84,8 +109,22 @@ return mod {
 		if msg == "chat" then
 			state.chat = not state.chat
 			return state, beside(state)
+		elseif msg == "choose-vault" then
+			state.problem = nil
+			return state, { { to = "app:pick", msg = { kind = "folder", prompt = "Use as Vault", reply = { picked_vault = true } } } }
+		elseif msg == "dismiss" then
+			state.problem = nil
+			return state
 		elseif type(msg) ~= "table" then
 			return
+		elseif msg.picked_vault then
+			if msg.paths and msg.paths[1] then
+				return state, { { to = "provider:notes", msg = { open_vault = msg.paths[1], id = "vault" } } }
+			end
+			return
+		elseif msg.action == "open_vault" then
+			state.problem = if msg.ok then nil else msg.error or "it did not open"
+			return state
 		elseif known(msg.layout) then
 			state.layout = msg.layout
 			return state, beside(state)
@@ -99,6 +138,7 @@ return mod {
 	end,
 
 	view = function(state: State, app)
+		local missing = app.notes and app.notes.missing
 		return ui.column {
 			grow = true,
 			gap = "none",
@@ -106,7 +146,16 @@ return mod {
 			ui.row {
 				grow = true,
 				gap = "none",
-				ui.column { grow = true, ui.mount(state.layout) },
+				ui.column {
+					grow = true,
+					gap = "none",
+					state.problem and ui.column {
+						shrink = false,
+						style = { padding = { 40, 20, 8, 20 } },
+						notice { id = "vault-problem", tone = "danger", title = "Vault folder", text = state.problem, dismiss = "dismiss" },
+					},
+					if missing then no_vault(missing) else ui.mount(state.layout),
+				},
 				state.chat and ui.column { width = CHAT_WIDTH, shrink = false, ui.mount "chat" },
 			},
 			ui.row {
