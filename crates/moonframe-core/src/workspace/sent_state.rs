@@ -3,7 +3,11 @@
 //! `#shown/trip-map#trip`; empty for the mod itself) to its state, the same
 //! on both sides whatever the mod is called.
 
-use {super::*, crate::entries::RECEIVED, std::io::Read as _};
+use {
+    super::*,
+    crate::{entries::RECEIVED, sketch::sketch},
+    std::io::Read as _,
+};
 
 /// The file beside a received mod's folder that holds it.
 const FILE: &str = "state.json";
@@ -37,6 +41,51 @@ impl Workspace {
         }
         states.retain(|_, state| *state != Data::Nil);
         (!states.is_empty()).then_some(Data::Map(states))
+    }
+
+    /// The copy `id` of `name`, or the mod itself when that is not drawn, as
+    /// a small picture: its icons and colors, with text as bars.
+    pub fn window_sketch(&self, name: &str, id: Option<&str>) -> Option<Data> {
+        let copy = id.and_then(|id| sketch(self, &format!("{name}#{id}")));
+        copy.or_else(|| sketch(self, name)).map(data)
+    }
+
+    /// Starts the copy `id` of `name` again from `states`, what
+    /// [`Self::window_state`] said of it, with the files as they are now. A
+    /// part that `states` lacks starts as new, and one not drawn starts from
+    /// there as it is.
+    pub fn restore_window(&mut self, name: &str, id: &str, states: BTreeMap<String, Data>) {
+        let copy = format!("{name}#{id}");
+        let inside = |key: &str| {
+            key.strip_prefix(&copy)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        };
+        // Those drawn now keep their state as they are dropped, unless what
+        // they start from is known.
+        let drawn: Vec<String> = self
+            .instances
+            .keys()
+            .filter(|key| inside(key))
+            .cloned()
+            .collect();
+        for key in drawn {
+            self.instances.remove(&key);
+            self.returned.insert(key, Data::Nil);
+        }
+        self.returned.insert(copy.clone(), Data::Nil);
+        for (part, state) in states {
+            let key = format!("{name}{part}");
+            if inside(&key) {
+                self.returned.insert(key, state);
+            }
+        }
+        if let Some(persist) = &self.persist {
+            for (key, state) in self.returned.iter().filter(|(key, _)| inside(key)) {
+                persist.save_state(&state_key(key), state);
+            }
+        }
+        // Its own files may have changed with it, before the app hears so.
+        self.settle();
     }
 
     /// The state the received `module` was sent with.

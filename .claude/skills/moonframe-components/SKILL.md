@@ -1892,6 +1892,7 @@ A whole mod using it, with state: `app/components/demos/transport-bar.luau`.
 | `agent` | the agent a new chat starts (default `app.chat.default`); the composer offers the others |
 | `brief` | text for the agent before the first prompt of a chat it starts, once: what the app is and what it may do; needs no `context`, which goes with every prompt instead |
 | `chat` | the `app.chat` chat to draw; without it the first prompt starts one, and `started` says which |
+| `chip` | what a new chat starts from, over the field like a file: { icon?, label, msg }, `msg` sent to the mod by its × |
 | `compact` | a small window's look: the field on one line with its buttons, and under it one quiet line with the model, the effort and what the chat used |
 | `context` | text put before every prompt for the agent (what the user is looking at); never shown in the user's bubble |
 | `continued` | show a resumed session's conversation from before right away, not behind a button |
@@ -1901,8 +1902,9 @@ A whole mod using it, with state: `app/components/demos/transport-bar.luau`.
 | `modes` | by agent, the mode a new chat starts in unless the user picks another (ids from `app.chat.controls`) |
 | `placeholder` | the composer's grey text |
 | `room` | sent when more shows than the empty field on its line (a menu, files, a longer prompt, the chat starting), for a window that opens only as high as that |
-| `started` | sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, and `prompt` to its first words |
-| `suggestions` | chips on the empty chat: strings, or { label, prompt } |
+| `start` | more for the `start` a first prompt sends (such as `seed`), but not for `warm` |
+| `started` | sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, `prompt` to its first words and `state` to what a `seed` keeps |
+| `suggestions` | chips on the empty chat: strings, or { label, prompt }; { label, icon?, msg, to = "parent" } sends the mod `msg` instead |
 | `title` | the empty chat's heading (default "Ask the agent") |
 | `to` | where its commands go (default "provider:chat"; "parent" sends them to the mod, as a demo does) |
 | `view` | stands in for the `app.chat` chat { id, status, error?, session?, view }, for a preview or demo |
@@ -2156,7 +2158,7 @@ chat_controls { controls = { effort = { choices = { { id = "auto", name = "Auto"
 | `compact` | at the bottom left, for a small window |
 | `icon` | over the heading, unless `compact` |
 | `reason` | why no chat can start |
-| `suggestions` | prompts as buttons, each sending { suggest = prompt }: a string or { label, prompt? } |
+| `suggestions` | prompts as buttons, each sending { suggest = prompt }: a string or { label, prompt?, icon? }; one with a `msg` (and `to`) sends that instead |
 | `title` | the heading (default "Ask the agent"); "" for none |
 
 **Styles:** `.chat-empty-compact` `.chat-empty-icon`

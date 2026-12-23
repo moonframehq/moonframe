@@ -61,6 +61,7 @@
 //!   window, are shared whole; the others share their last few entries. With
 //!   `[settings] wakes = true`, `wake = true` resumes one whose program ended
 //!   while the app was closed (see `wake`): only for what the user asked.
+//! - What `versions` lists: a window's versions, and the UIs saved from them.
 //! - Anything else looks for agents again and publishes.
 //!
 //! `app.chat` is `{ available, reason?, warning?, program, agents, default,
@@ -103,6 +104,7 @@ mod room;
 mod shown;
 mod start;
 mod store;
+mod versions;
 mod wake;
 mod warm;
 // keep-sorted end
@@ -246,6 +248,8 @@ pub(crate) struct State {
     pub(crate) suggests: bool,
     /// Chats someone sent.
     pub(crate) copies: copies::Copies,
+    /// Versions of the chats' windows, and the UIs saved from them.
+    pub(crate) versions: versions::Versions,
     /// Auto, by chat.
     pub(crate) autos: auto::Autos,
 }
@@ -421,6 +425,12 @@ impl Native for Chats {
             .as_ref()
             .map(|store| store.with_extension("copies"));
         lock(&self.state).copies = copies::Copies::restore(kept, moonframe_providers::entries());
+        if on("versions") {
+            let kept = self.store.as_deref().map(versions::folder);
+            let mut state = lock(&self.state);
+            state.versions =
+                versions::Versions::restore(kept, moonframe_providers::editable(), &state.chats);
+        }
         self.look_for_agents();
         lock(&self.state).dirty = true;
         self.publish(host);
@@ -428,6 +438,8 @@ impl Native for Chats {
     }
 
     fn tick(&mut self, host: &Handle) {
+        // Before Auto starts the next turn.
+        versions::watch(&self.state, host);
         self.drive_autos();
         {
             let mut state = lock(&self.state);
@@ -503,6 +515,7 @@ impl Chats {
         let action = ["focus"]
             .iter()
             .chain(commands::ACTIONS)
+            .chain(versions::ACTIONS)
             .copied()
             .find(|key| message.get(*key).is_some());
         let Some(action) = action else {
@@ -542,9 +555,7 @@ impl Chats {
                 )
                 .map(Some)
             },
-            "start" => self
-                .start_chat(host, owner, message)
-                .map(|(chat, cwd)| Some(json!({ "chat": chat, "cwd": cwd }))),
+            "start" => self.start_chat(host, owner, message).map(Some),
             "warm" => {
                 // Nothing waits on it: a chat it can't start ahead says why
                 // as it starts.
@@ -563,6 +574,9 @@ impl Chats {
             ),
             "send_copy" | "read_copy" | "open_copy" | "show_copy" | "delete_copy" => {
                 copies::handle(&self.state, host, (from, owner), action, message)
+            },
+            action if versions::ACTIONS.contains(&action) => {
+                versions::handle(&self.state, host, (from, owner), action, message)
             },
             "favorite" => keep::favorite(&self.state, owner, message),
             "close" => self.close(host, owner, text("close").unwrap_or_default()),
@@ -761,6 +775,7 @@ impl Chats {
         let mut chat = state.chats.remove(at);
         chat.closing = true;
         end_chat(&mut chat);
+        state.versions.closed(&chat);
         state.settle(host, id, "the chat was closed");
         state.unsaved |= chat.agent != recording::AGENT;
         if self
@@ -859,6 +874,8 @@ impl Chats {
             "cwd": self.cwd.display().to_string(),
             "chats": [],
             "copies": state.copies.shared(),
+            "saved": state.versions.shared(),
+            "versions": versions::shared(&state),
             "auto": auto::shared(&state),
         });
         if self.program.is_none() {

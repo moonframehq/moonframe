@@ -1,7 +1,7 @@
 //! What a window keeps goes along with a copy of it (`app:window-state`),
 //! and the one received starts from there.
 
-use {super::*, crate::entries::Entries};
+use {super::*, crate::entries::Entries, std::collections::BTreeMap};
 
 const LIST: &str = r#"
 local tally = use "tally"
@@ -120,4 +120,54 @@ fn a_window_someone_sent_draws_a_map_that_needs_no_key() {
         "{:?}",
         slot.view()
     );
+}
+
+#[test]
+fn a_window_goes_back_to_what_it_kept_and_the_files_it_had() {
+    let dir = app(&[("list", LIST), ("host", &host("list"))]);
+    write(dir.path(), "components/tally.luau", TALLY);
+    let memory = Memory::default();
+    let open = || Workspace::open_with(dir.path(), false, Some(Box::new(memory.clone())));
+    let mut ws = open();
+    ws.send("list#shown", "list#shown", "tick".into());
+    ws.send("list#shown/tally#t", "list#shown/tally#t", "add".into());
+    let Some(Data::Map(kept)) = ws.window_state("list", Some("shown")) else {
+        panic!("nothing kept")
+    };
+    ws.send("list#shown", "list#shown", "tick".into());
+    ws.send("list#shown/tally#t", "list#shown/tally#t", "add".into());
+    // The file is back before the app hears of it.
+    write(
+        dir.path(),
+        "mods/list/main.luau",
+        &LIST.replace("done {", "back {"),
+    );
+    ws.restore_window("list", "shown", kept);
+    assert!(text(&ws, "list#shown").contains("back 1"));
+    assert!(text(&ws, "list#shown/tally#t").contains("count 1"));
+    ws.flush();
+    assert!(text(&open(), "list#shown").contains("back 1"));
+    // With nothing to go back to, it starts as new.
+    ws.restore_window("list", "shown", BTreeMap::new());
+    assert!(text(&ws, "list#shown").contains("back 0"));
+    assert!(text(&ws, "list#shown/tally#t").contains("count 0"));
+}
+
+#[test]
+fn a_window_not_shown_yet_starts_from_what_it_is_given() {
+    let dir = app(&[("list", LIST)]);
+    write(dir.path(), "components/tally.luau", TALLY);
+    let mut ws = Workspace::open(dir.path(), false);
+    let kept = Data::map([("done", Data::Integer(7))]);
+    ws.restore_window(
+        "list",
+        "shown",
+        BTreeMap::from([("#shown".to_owned(), kept)]),
+    );
+    write(dir.path(), "mods/host/main.luau", &host("list"));
+    ws.reload();
+    assert!(text(&ws, "list#shown").contains("done 7"));
+    // As a picture, for a list of versions.
+    let sketch = format!("{:?}", ws.window_sketch("list", Some("shown")).unwrap());
+    assert!(sketch.contains("marks"), "{sketch}");
 }

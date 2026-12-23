@@ -50,6 +50,7 @@ mod request;
 mod roots;
 mod schema;
 mod scroll_follow;
+mod sketch;
 mod style;
 #[cfg(feature = "moondata")]
 pub mod transform;
@@ -84,7 +85,7 @@ pub use {
         PdfSource, Pick, PickBlock, PickKind, PickedBlock, PrivacyPane, PrivacyRequest, Request,
         Room, SOUND_TYPES, ScratchWindow, Selected, SelectionRequest, Share, Sound, Splice,
         StatusEntry, StatusIcon, StatusItem, StatusLook, TextOf, TextRequest, TryVariant,
-        WindowRequest, WindowStateRequest, public_address,
+        WindowRequest, WindowRestoreRequest, WindowStateRequest, public_address,
     },
     roots::{AppLayer, Roots, mod_name},
     schema::{

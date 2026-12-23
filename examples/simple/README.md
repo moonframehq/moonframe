@@ -28,6 +28,20 @@ not installed, with the first agent that is.
   shows (`~/.config/moonframe/profiles/simple/ideas`), using the date, your
   recent chats and what it already knows of you; it uses no tools, and the
   chat ends once it answered (`components/simple-ideas.luau`).
+- The bookmark over a chat's window saves that UI under a name, and goes back
+  to how the window was: each turn that changed it is kept as a version, named
+  by what you asked, with what was ticked in it then. Going back needs no
+  confirmation, as the window it replaces is a version too, and **Undo** brings
+  it back. The newest 30 are kept, and go with their chat.
+- A saved UI stays as you saved it. When the window changes after that, the
+  bookmark has a dot: update the saved UI, save another, or go back to it.
+- **Saved UIs**, beside Chats under Earlier Chats (Shift-Cmd-Y), shows them all.
+  A click opens one beside a new chat, where changes can be saved back to it;
+  **Use in a New Chat**, or its button over a new chat's box, starts from a copy.
+  Deleting a chat leaves the UIs saved from it. Each is a mod, `saved-<number>`,
+  in the profile's `mods`.
+- **When Simple opens**, there too, picks what it starts with: where you left
+  off, a new chat, or a saved UI.
 - Each chat has a number, and its window is the mod `window-<number>` its
   agent writes in `~/.config/moonframe/profiles/simple/mods`. It reloads as it
   is saved. The chat is the shell's own, so a window that breaks never takes
@@ -150,5 +164,6 @@ can ask: only the shell starts, prompts or deletes chats.
 | --- | --- |
 | Cmd-N | New chat |
 | Cmd-Y | Earlier chats, each with the icon of its window |
+| Shift-Cmd-Y | Saved UIs |
 | Cmd-\ | Only the chat |
 | Shift-Cmd-N | New window |

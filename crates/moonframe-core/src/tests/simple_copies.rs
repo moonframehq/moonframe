@@ -92,7 +92,7 @@ fn a_copy_is_sent_with_what_its_window_keeps() {
     };
     assert_eq!(from, SHARE);
     let state = ws.window_state(&asked.of, asked.id.as_deref());
-    ws.send(SHARE, SHARE, asked.answer(state));
+    ws.send(SHARE, SHARE, asked.answer(state, None));
     let copy = sent(&mut ws, "send_copy");
     assert_eq!(copy.get("send_copy"), Some(&"a".into()));
     assert_eq!(copy.get("from"), Some(&"Ana".into()));

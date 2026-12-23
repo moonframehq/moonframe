@@ -136,6 +136,7 @@ impl MoonframeApp {
             Request::Pdf(request) => self.pdf_request(from, request, cx),
             Request::Privacy(request) => self.privacy_request(from, request, cx),
             Request::Text(request) => self.text_request(from, request, cx),
+            Request::WindowRestore(request) => self.window_restore(from, request, cx),
             Request::WindowState(request) => self.window_state(from, request, cx),
             Request::Grow(room) => {
                 let style = self.workspace.stylesheet();

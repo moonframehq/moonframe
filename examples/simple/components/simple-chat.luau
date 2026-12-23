@@ -5,7 +5,7 @@
 
 local agent_chat = use "agent-chat"
 
-type Props = { app: any, seat: number, window: number?, locates: boolean?, chat: string?, started: any, link: any, launcher: boolean?, room: any?, ideas: { any }? }
+type Props = { app: any, seat: number, window: number?, locates: boolean?, chat: string?, started: any, link: any, launcher: boolean?, room: any?, ideas: { any }?, saved: { any }?, seed: any }
 
 -- What the agent is told. {dir} is its working folder, {name} its window's
 -- mod, {check} the command that checks the app, {parts} where the
@@ -27,7 +27,7 @@ Don't run shell commands to look around, to find a component, or to learn the da
 Say what you show in plain words ("I opened a map from San Francisco"). Don't mention files, Luau or components unless they ask.
 
 # The window
-It is one file: {dir}/{name}/main.luau. It isn't there yet, and its folder is empty: write it straight away. While it is missing, only the chat shows. Saving it shows it at once, and every save reloads it. {dir}/{name} is your working folder; write in no other folder of {dir}.
+It is one file: {dir}/{name}/main.luau. {there} Saving it shows it at once, and every save reloads it. {dir}/{name} is your working folder; write in no other folder of {dir}.
 
 ```lua
 local trip_map = use "trip-map"
@@ -137,7 +137,12 @@ The user's own MCP servers (Linear, Notion, a browser…), when they have any, c
 local HERE = [==[When where they are matters (a trip, somewhere near, the weather), call the tool `user_location` first and start from what it says: the map's first stop is there, named after its town, with the note "You are here". macOS may ask them the first time. If it can't tell, `readlink /etc/localtime` gives their time zone: start at its main city, say it is a guess, and ask.]==]
 local NOT_HERE = [==[You can't read their location. For a map that starts where they are, and nothing else, `readlink /etc/localtime` gives their time zone: start at its main city, say it is a guess from the time zone, and ask.]==]
 
-local function brief(app: any, name: string, locates: boolean?): string
+-- Whether the window is there yet: a chat may start on a copy of a saved UI.
+local EMPTY = "It isn't there yet, and its folder is empty: write it straight away. While it is missing, only the chat shows."
+local SEEDED = [[It is there already: a copy of a window they saved earlier, "{saved}", with what they ticked and typed in it. Read it first. Then fit it to what they ask here: keep its layout and how it works, and change what it is about. The saved one stays as it is.]]
+local OPENED = [[It is there already: a window they saved earlier, "{saved}", as they left it. They see it beside this chat and ask about it. Read it first, and go on from it: change only what they ask for.]]
+
+local function brief(app: any, name: string, locates: boolean?, seed: any): string
 	local acp = app.acp or {}
 	local target = acp.target or {}
 	-- Which folder holds what, as an agent left to guess looks around in a
@@ -160,7 +165,12 @@ local function brief(app: any, name: string, locates: boolean?): string
 		location = if locates then HERE else NOT_HERE,
 		check = target.check or "(no check command: read your file again instead)",
 		parts = parts,
+		there = EMPTY,
 	}
+	if seed then
+		local quoted = string.gsub(seed.name, '["%%]', "")
+		filled.there = (string.gsub(if seed.linked then OPENED else SEEDED, "{saved}", quoted))
+	end
 	return (string.gsub(BRIEF, "{(%a+)}", filled :: any))
 end
 
@@ -174,6 +184,26 @@ local STARTERS = {
 	{ label = "Compare two options", prompt = "Help me compare two options side by side. Ask me what they are." },
 }
 
+-- How many saved UIs are offered before the ideas; all are in Earlier Chats.
+local OFFERED = 3
+
+-- What a new chat offers: the saved UIs used last, then prompts.
+local function offered(props: Props): { any }
+	if props.seed then
+		-- Its place in a launcher goes to the chip that names it.
+		return {}
+	end
+	local out: { any } = {}
+	local saved = props.saved or {}
+	for index = #saved, math.max(#saved - OFFERED + 1, 1), -1 do
+		table.insert(out, { label = saved[index].name, icon = "bookmark", msg = { seed = saved[index].id }, to = "parent" })
+	end
+	for _, idea in if props.ideas and #props.ideas > 0 then props.ideas else STARTERS do
+		table.insert(out, idea)
+	end
+	return out
+end
+
 -- As many of `ideas` as fit on one line over the field, `width` wide: a
 -- launcher has room for no more.
 local function fitting(ideas: { any }, width: number): { any }
@@ -181,7 +211,7 @@ local function fitting(ideas: { any }, width: number): { any }
 	local used = 0
 	for _, idea in ideas do
 		-- A small button: its padding and the gap, and about 6.6 px a letter.
-		used += (utf8.len(idea.label or "") or 0) * 6.6 + 32
+		used += (utf8.len(idea.label or "") or 0) * 6.6 + (if idea.icon then 52 else 32)
 		if used > width and #kept > 0 then
 			break
 		end
@@ -224,6 +254,8 @@ return component {
 		["launcher"] = "the window is only as high as the field: no title over it",
 		["room"] = "sent when the chat needs more than that",
 		["link"] = "sent with `url` when a link in an answer is clicked",
+		["saved"] = "`app.chat.saved`: UIs to start from, sent as `{ seed = id }`",
+		["seed"] = "the one a new chat starts from, { id, name, linked }: `linked` when it shows beside the chat already",
 		["ideas"] = "prompts to start from, { label, prompt }; simple starters without them",
 	},
 	example = { seat = 1 },
@@ -254,12 +286,14 @@ return component {
 			room = props.room,
 			-- One whose agent was started again is still the same chat.
 			continued = true,
-			brief = brief(app, window, props.locates),
+			brief = brief(app, window, props.locates, props.seed),
+			start = props.seed and { seed = props.seed.id, linked = props.seed.linked },
+			chip = props.seed and not props.seed.linked and { icon = "bookmark", label = props.seed.name, msg = { seed = false } } or nil,
 			agent = service and service.default,
 			modes = modes_of(app),
 			started = props.started,
 			link = props.link,
-			suggestions = fitting(if props.ideas and #props.ideas > 0 then props.ideas else STARTERS, ((app.window and app.window.width) or 680) - 40),
+			suggestions = fitting(offered(props), ((app.window and app.window.width) or 680) - 40),
 		}
 	end,
 }

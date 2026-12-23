@@ -1,0 +1,418 @@
+//! Versions of a chat's window in Simple, and the UIs saved from them: the
+//! shell hands the chat provider what the window keeps, gives it back as an
+//! earlier version returns, and starts new chats on a saved one.
+
+use {
+    super::*,
+    crate::{AppLayer, Request, Roots, SHELL},
+};
+
+const BOOKMARK: &str = "shell/ui-bookmark#versions-1";
+const SAVED: &str = "shell/saved-uis#saved";
+
+const TICKS: &str = r#"return mod {
+  tab = { title = "List", icon = "list", props = { chat = "left" } },
+  init = function(previous) return previous or { ticked = 0 } end,
+  update = function(state) state.ticked += 1 end,
+  view = function(state) return ui.text(`NAME ticked {state.ticked}`) end,
+}"#;
+
+fn map<const N: usize>(fields: [(&'static str, Data); N]) -> Data {
+    Data::map(fields)
+}
+
+fn roots(user: &Path) -> Roots {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let app = AppLayer {
+        path: root.join("examples/simple"),
+        keep: Vec::new(),
+    };
+    Roots::profile(
+        root.join("app"),
+        [root.join("examples/projects")],
+        Some(app),
+        None,
+        user.to_owned(),
+    )
+}
+
+/// The user's folder, with the windows of a chat and of a saved UI.
+fn folder() -> tempfile::TempDir {
+    let user = tempfile::tempdir().unwrap();
+    for name in ["window-1", "window-2", "saved-1"] {
+        let source = TICKS.replace("NAME", name);
+        write(user.path(), &format!("mods/{name}/main.luau"), &source);
+    }
+    user
+}
+
+fn launch(user: &Path, memory: &Memory) -> Workspace {
+    let mut ws = Workspace::open_with(roots(user), false, Some(Box::new(memory.clone())));
+    publish(&mut ws, "v2", "idle");
+    ws.take_outbox();
+    ws.take_requests();
+    ws
+}
+
+/// One chat, whose window is at `current`, and one saved UI.
+fn publish(ws: &mut Workspace, current: &str, status: &str) {
+    let chat = map([
+        ("id", "a".into()),
+        ("owner", SHELL.into()),
+        ("cwd", "/mods/window-1".into()),
+        ("status", "live".into()),
+        (
+            "view",
+            map([("title", "Runs".into()), ("status", status.into())]),
+        ),
+    ]);
+    let listed = ["v2", "v1"].map(|id| map([("id", id.into()), ("title", id.into())]));
+    let window = map([
+        ("current", current.into()),
+        ("count", Data::Integer(2)),
+        ("saved", "saved-1".into()),
+        ("changed", true.into()),
+        ("list", Data::List(listed.to_vec())),
+    ]);
+    let saved = map([("id", "saved-1".into()), ("name", "My day".into())]);
+    ws.set_host(
+        "chat",
+        map([
+            ("available", true.into()),
+            ("default", "claude".into()),
+            ("agents", Data::List(vec!["claude".into()])),
+            ("cwd", "/mods".into()),
+            ("chats", Data::List(vec![chat])),
+            ("versions", map([("window-1", window)])),
+            ("saved", Data::List(vec![saved])),
+        ]),
+    );
+}
+
+fn show(ws: &mut Workspace) {
+    let (to, msg) = ws
+        .agent_command(SHELL, "show_chat", Some("1:a"), false)
+        .unwrap();
+    ws.send(&to, &to, msg);
+}
+
+fn text(ws: &Workspace, key: &str) -> String {
+    let slot = ws.slot(key).unwrap_or_else(|| panic!("no {key}"));
+    format!("{:?}", slot.view().unwrap())
+}
+
+/// Answers each `app:window-state`, does each `app:window-restore`, as the
+/// app does, and returns what the providers were sent.
+fn settle(ws: &mut Workspace) -> Vec<Data> {
+    let mut sent = Vec::new();
+    loop {
+        sent.extend(ws.take_outbox().into_iter().map(|(_, _, msg)| msg));
+        let requests = ws.take_requests();
+        if requests.is_empty() {
+            assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+            return sent;
+        }
+        for (from, request) in requests {
+            match request {
+                Request::WindowState(asked) => {
+                    let state = ws.window_state(&asked.of, asked.id.as_deref());
+                    let sketch = ws.window_sketch(&asked.of, asked.id.as_deref());
+                    ws.send(&from, &from, asked.answer(state, sketch));
+                },
+                Request::WindowRestore(asked) => {
+                    ws.restore_window(&asked.of, &asked.id, asked.state);
+                },
+                _ => {},
+            }
+        }
+    }
+}
+
+fn find<'a>(sent: &'a [Data], key: &str) -> &'a Data {
+    sent.iter()
+        .find(|msg| msg.get(key).is_some())
+        .unwrap_or_else(|| panic!("no {key} in {sent:?}"))
+}
+
+fn ticked(count: i64) -> Data {
+    map([("#shown", map([("ticked", Data::Integer(count))]))])
+}
+
+fn ticks(msg: &Data) -> Option<Data> {
+    msg.get("state")?.get("#shown")?.get("ticked").cloned()
+}
+
+#[test]
+fn what_a_window_holds_is_kept_with_its_version_as_the_agent_starts_on_the_next() {
+    let user = folder();
+    let mut ws = launch(user.path(), &Memory::default());
+    show(&mut ws);
+    let sent = settle(&mut ws);
+    let kept = find(&sent, "keep_state");
+    assert_eq!(kept.get("version"), Some(&"v2".into()));
+    assert!(kept.get("sketch").is_some());
+    ws.send("window-1#shown", "window-1#shown", "tick".into());
+    // Nothing is asked while nothing happens.
+    publish(&mut ws, "v2", "idle");
+    assert!(
+        settle(&mut ws)
+            .iter()
+            .all(|msg| msg.get("keep_state").is_none())
+    );
+    publish(&mut ws, "v2", "working");
+    let sent = settle(&mut ws);
+    assert_eq!(ticks(find(&sent, "keep_state")), Some(Data::Integer(1)));
+}
+
+#[test]
+fn going_back_ticks_what_was_ticked_then_and_undo_goes_forward() {
+    let user = folder();
+    let mut ws = launch(user.path(), &Memory::default());
+    show(&mut ws);
+    settle(&mut ws);
+    ws.send("window-1#shown", "window-1#shown", "tick".into());
+    ws.send(BOOKMARK, BOOKMARK, "toggle".into());
+    assert_eq!(
+        find(&settle(&mut ws), "versions_of").get("versions_of"),
+        Some(&"a".into())
+    );
+    ws.send(BOOKMARK, BOOKMARK, map([("use", "v1".into())]));
+    let sent = settle(&mut ws);
+    let ask = find(&sent, "use_version");
+    assert_eq!(ask.get("version"), Some(&"v1".into()));
+    assert_eq!(ticks(ask), Some(Data::Integer(1)));
+
+    let done = |ticks, reply: &str| {
+        map([
+            ("version", "v1".into()),
+            ("action", "use_version".into()),
+            ("reply", reply.into()),
+            ("ok", true.into()),
+            ("mod", "window-1".into()),
+            ("title", "Plan my runs".into()),
+            ("replaced", "v2".into()),
+            ("state", ticked(ticks)),
+        ])
+    };
+    publish(&mut ws, "v1", "idle");
+    ws.send(BOOKMARK, BOOKMARK, done(5, "use_version"));
+    settle(&mut ws);
+    assert!(text(&ws, "window-1#shown").contains("ticked 5"));
+    assert!(text(&ws, SHELL).contains("Back to “Plan my runs”"));
+
+    ws.send(SHELL, SHELL, map([("undo", "v2".into())]));
+    let sent = settle(&mut ws);
+    let undo = find(&sent, "use_version");
+    assert_eq!(undo.get("version"), Some(&"v2".into()));
+    ws.send(BOOKMARK, BOOKMARK, done(1, "undo"));
+    settle(&mut ws);
+    assert!(text(&ws, "window-1#shown").contains("ticked 1"));
+    assert!(!text(&ws, SHELL).contains("Back to"));
+
+    // Nor once the agent made it another.
+    ws.send(BOOKMARK, BOOKMARK, done(5, "use_version"));
+    settle(&mut ws);
+    assert!(text(&ws, SHELL).contains("Back to"));
+    publish(&mut ws, "v3", "idle");
+    assert!(!text(&ws, SHELL).contains("Back to"));
+}
+
+#[test]
+fn a_window_that_moved_on_offers_to_update_what_it_is_saved_as() {
+    let user = folder();
+    let mut ws = launch(user.path(), &Memory::default());
+    show(&mut ws);
+    ws.send(BOOKMARK, BOOKMARK, "toggle".into());
+    settle(&mut ws);
+    let saved = map([
+        ("id", "saved-1".into()),
+        ("name", "My day".into()),
+        ("ago", Data::Integer(90_000)),
+        ("changed", true.into()),
+    ]);
+    let version = |id: &str, current: bool| {
+        map([
+            ("id", id.into()),
+            ("title", id.into()),
+            ("ago", Data::Integer(60)),
+            ("current", current.into()),
+        ])
+    };
+    let list = Data::List(vec![version("v2", true), version("v1", false)]);
+    let answer = map([
+        ("action", "versions_of".into()),
+        ("ok", true.into()),
+        ("list", list),
+        ("saved", saved),
+    ]);
+    ws.send(BOOKMARK, BOOKMARK, answer);
+    let panel = text(&ws, BOOKMARK);
+    assert!(panel.contains("My day has changed") && panel.contains("Update Saved UI"));
+    ws.send("window-1#shown", "window-1#shown", "tick".into());
+    ws.send(BOOKMARK, BOOKMARK, "update".into());
+    let sent = settle(&mut ws);
+    assert_eq!(ticks(find(&sent, "update_ui")), Some(Data::Integer(1)));
+    let done = map([
+        ("action", "update_ui".into()),
+        ("ok", true.into()),
+        ("saved", "saved-1".into()),
+        ("state", ticked(1)),
+    ]);
+    ws.send(BOOKMARK, BOOKMARK, done);
+    settle(&mut ws);
+    // Opened, the saved one has the tick too.
+    ws.send(SHELL, SHELL, map([("open_ui", "saved-1".into())]));
+    settle(&mut ws);
+    assert!(text(&ws, "saved-1#shown").contains("saved-1 ticked 1"));
+}
+
+#[test]
+fn simple_opens_with_the_saved_ui_picked_and_its_first_prompt_starts_a_chat_on_it() {
+    let user = folder();
+    let memory = Memory::default();
+    let mut ws = launch(user.path(), &memory);
+    show(&mut ws);
+    ws.send(SHELL, SHELL, "show-saved".into());
+    let sent = settle(&mut ws);
+    assert!(find(&sent, "list_ui").get("list_ui").is_some());
+    ws.send(SAVED, SAVED, map([("starts", "saved-1".into())]));
+    settle(&mut ws);
+    ws.flush();
+
+    let mut ws = launch(user.path(), &memory);
+    assert!(text(&ws, "saved-1#shown").contains("ticked 0"));
+    assert!(ws.slot("window-1#shown").is_none());
+    ws.send("saved-1#shown", "saved-1#shown", "tick".into());
+    let seat = "shell/agent-chat#talk-3".to_owned();
+    ws.send(&seat, &seat, map([("suggest", "Plan tomorrow".into())]));
+    let sent = settle(&mut ws);
+    let start = find(&sent, "start");
+    assert_eq!(start.get("seed"), Some(&"saved-1".into()));
+    assert_eq!(start.get("linked"), Some(&true.into()));
+    let brief = format!("{:?}", start.get("context"));
+    assert!(brief.contains("My day") && !brief.contains("It isn't there yet"));
+
+    let started = map([
+        ("reply", "agent-chat-start".into()),
+        ("ok", true.into()),
+        ("chat", "b".into()),
+        ("cwd", "/mods/window-2".into()),
+        ("state", ticked(0)),
+    ]);
+    ws.send(&seat, &seat, started);
+    settle(&mut ws);
+    // What was ticked before the chat began goes on in its own window.
+    assert!(text(&ws, "window-2#shown").contains("window-2 ticked 1"));
+}
+
+#[test]
+fn a_saved_ui_offered_over_the_box_is_copied_for_the_new_chat() {
+    let user = folder();
+    let mut ws = launch(user.path(), &Memory::default());
+    let seat = "shell/agent-chat#talk-1".to_owned();
+    assert!(text(&ws, &seat).contains("My day"));
+    ws.send(SHELL, SHELL, map([("seed", "saved-1".into())]));
+    settle(&mut ws);
+    // It shows as a chip, and nothing beside the box.
+    assert!(ws.slot("saved-1#shown").is_none());
+    ws.send(&seat, &seat, map([("suggest", "For our wedding".into())]));
+    let sent = settle(&mut ws);
+    let start = find(&sent, "start");
+    assert_eq!(start.get("seed"), Some(&"saved-1".into()));
+    assert_eq!(start.get("linked"), Some(&false.into()));
+    // Put away, it starts from nothing again.
+    ws.send(SHELL, SHELL, map([("seed", false.into())]));
+    assert!(text(&ws, SHELL).contains("simple-bar"));
+}
+
+#[test]
+fn an_agent_saves_the_window_and_goes_back_only_after_the_user_says_so() {
+    let user = folder();
+    let mut ws = launch(user.path(), &Memory::default());
+    show(&mut ws);
+    settle(&mut ws);
+    let (to, msg) = ws
+        .agent_command(SHELL, "save_ui", Some("Runs"), false)
+        .unwrap();
+    ws.send(&to, &to, msg);
+    assert_eq!(
+        find(&settle(&mut ws), "save_ui").get("name"),
+        Some(&"Runs".into())
+    );
+    assert!(
+        ws.agent_command(SHELL, "use_version", Some("v1"), false)
+            .is_err()
+    );
+    let (to, msg) = ws
+        .agent_command(SHELL, "use_version", Some("v1"), true)
+        .unwrap();
+    ws.send(&to, &to, msg);
+    assert_eq!(
+        find(&settle(&mut ws), "use_version").get("version"),
+        Some(&"v1".into())
+    );
+}
+
+/// A month, about as many boxes as a picture holds.
+const MONTH: &str = r#"return mod { view = function()
+  local weeks = {}
+  for week = 0, 4 do
+    local days = {}
+    for day = 1, 7 do
+      table.insert(days, ui.column { grow = true, height = 104, style = { background = "accent/16", padding = 8 }, ui.text(`{day}`), ui.text "6 x 400" })
+    end
+    table.insert(weeks, ui.row(days))
+  end
+  return ui.column { grow = true, padding = "large", ui.text { "April", size = "title" }, table.unpack(weeks) }
+end }"#;
+
+#[test]
+#[ignore = "a timing, run by hand: cargo test --release -p moonframe-core pictures_cost -- --ignored --nocapture"]
+fn pictures_cost() {
+    let user = folder();
+    write(user.path(), "mods/window-1/main.luau", MONTH);
+    let mut ws = launch(user.path(), &Memory::default());
+    show(&mut ws);
+    ws.send(BOOKMARK, BOOKMARK, "toggle".into());
+    settle(&mut ws);
+    let time = |what: &str, done: &mut dyn FnMut()| {
+        let mut runs: Vec<_> = (0..9)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                done();
+                start.elapsed()
+            })
+            .collect();
+        runs.sort();
+        println!("{what}: {:?}", runs[runs.len() / 2]);
+    };
+    time("read one", &mut || {
+        std::hint::black_box(ws.window_sketch("window-1", Some("shown")));
+    });
+    let sketch = ws.window_sketch("window-1", Some("shown")).unwrap();
+    for count in [2, 30] {
+        let list = (0..count)
+            .map(|id| {
+                map([
+                    ("id", format!("{id}").into()),
+                    ("title", "Make it a calendar".into()),
+                    ("ago", Data::Integer(60)),
+                    ("sketch", sketch.clone()),
+                ])
+            })
+            .collect();
+        let answer = map([
+            ("action", "versions_of".into()),
+            ("ok", true.into()),
+            ("list", Data::List(list)),
+        ]);
+        time(&format!("list {count}"), &mut || {
+            ws.send(BOOKMARK, BOOKMARK, answer.clone());
+        });
+        assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+        assert!(
+            text(&ws, BOOKMARK).matches("ui-version").count() >= count,
+            "a row for each"
+        );
+    }
+}

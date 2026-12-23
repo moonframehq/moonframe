@@ -67,7 +67,7 @@ pub use {
     text::{Selected, TextOf, TextRequest},
     variants::TryVariant,
     window::{ScratchWindow, WindowRequest},
-    window_state::WindowStateRequest,
+    window_state::{WindowRestoreRequest, WindowStateRequest},
     zoom::{MAX_ZOOM, MIN_ZOOM},
 };
 
@@ -172,6 +172,9 @@ pub enum Request {
     /// `app:text`: the text a mod or a region draws, and the window's most
     /// recent text selection, back to the mod that asked.
     Text(TextRequest),
+    /// `app:window-restore`: a window starts again from what it kept, for the
+    /// shell that asked.
+    WindowRestore(WindowRestoreRequest),
     /// `app:window-state`: what a mod and what it draws keep, back to the
     /// shell that asked, to send with a copy of the window.
     WindowState(WindowStateRequest),
@@ -295,6 +298,7 @@ requests! {
     "pick-block" => |msg| pick_block::pick_block(msg).map(Request::PickBlock),
     "edit" => |msg| edit::edit(msg).map(Request::Edit),
     "window" => |msg| window::window(msg).map(Request::Window),
+    "window-restore" => |msg| window_state::window_restore(msg).map(Request::WindowRestore),
     "window-state" => |msg| window_state::window_state(msg).map(Request::WindowState),
     "guard" => |msg| guard::guard(msg).map(Request::Guard),
     "awake" => |msg| awake::awake(msg).map(Request::Awake),
