@@ -58,10 +58,12 @@ its own with `region`:
 | `region` | Where it shows |
 | --- | --- |
 | `sidebar` | on the left, 240 wide |
-| `right` | a panel on the right, 280 wide |
+| `right` | a tab of the panel on the right, 320 wide |
 | `status`, `status-right` | a line under the chat, at its left or right end |
 
 - Nothing of a place shows until a mod asks for it.
+- A plugin's tab is named by its own `tab = { title = "Notes" }`, else after
+  its mod.
 - The launcher has none of them; they come once the window grows. A panel
   hides in a window too narrow for it and the chat. Its button, at the right of
   the bar, makes room.
@@ -72,6 +74,20 @@ its own with `region`:
 
 A plugin reads what Simple's providers share, as any mod, and can hear which
 chat is shown on `simple/chats` (below). It can't message the shell or a chat.
+
+### Tabs from the chat
+
+The chat's agent can open tabs in the panel too, after the plugins': ask for one
+("keep the budget in a tab"), or press `+` in the panel and it picks what to
+show from the chat.
+
+- They are part of the one file the agent writes, the chat's window, so they
+  need no other permission. The window lists them in `tab.props.tabs` and draws
+  each when its `view` is given `props.tab`; with `window = false` the chat has
+  only tabs.
+- Each chat has its own. A new one comes to the front until you pick a tab
+  yourself; then it gets a dot.
+- A closed one stays in the panel's menu, with the tabs that don't fit.
 
 ### A sidebar
 

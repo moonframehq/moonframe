@@ -1,12 +1,13 @@
 //! Where a plugin shows in Simple (`examples/simple`): the panel on the right
-//! and the status line under the chat, by the starter app's region names.
+//! and the status line under the chat, by the starter app's region names. The
+//! panel's tabs are in `simple_tabs`.
 use {
     super::*,
     crate::{AppLayer, Request, Roots, SHELL, WindowState},
 };
 
 /// Simple with a plugin of one mod for each of `regions`.
-fn simple(regions: &[&str]) -> (tempfile::TempDir, Workspace) {
+pub(super) fn simple(regions: &[&str]) -> (tempfile::TempDir, Workspace) {
     let dir = tempfile::tempdir().unwrap();
     let plugin = dir.path().join("plugin");
     for region in regions {
@@ -36,7 +37,7 @@ fn simple(regions: &[&str]) -> (tempfile::TempDir, Workspace) {
     (dir, ws)
 }
 
-fn sized(ws: &mut Workspace, width: u32, height: u32) {
+pub(super) fn sized(ws: &mut Workspace, width: u32, height: u32) {
     ws.set_window(WindowState {
         size: Some((width, height)),
         ..WindowState::default()
@@ -45,10 +46,11 @@ fn sized(ws: &mut Workspace, width: u32, height: u32) {
 }
 
 /// The regions the shell shows, in order.
-fn shown(ws: &Workspace) -> Vec<String> {
+pub(super) fn shown(ws: &Workspace) -> Vec<String> {
     fn walk(node: &Node, out: &mut Vec<String>) {
         match node {
             Node::Region(region) => out.push(region.name.to_string()),
+            Node::Instance(instance) if instance.id == "side" => out.push("right".to_owned()),
             Node::Stack(stack) => stack.children.iter().for_each(|child| walk(child, out)),
             Node::Split(split) => (split.panes.iter())
                 .filter(|pane| pane.visible)
@@ -73,8 +75,6 @@ fn without_a_plugin_nothing_is_added() {
     let (_dir, ws) = simple(&[]);
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
     assert_eq!(shown(&ws), Vec::<String>::new());
-    let whole = matches!(ws.slot(SHELL).unwrap().view().unwrap(), Node::Stack(_));
-    assert!(whole);
 }
 
 #[test]
@@ -132,8 +132,8 @@ fn a_chat_s_window_asks_for_room_beside_the_panel() {
         .map(|(_, request)| request)
         .collect();
     // The room a window gets alone, and what the plugins take.
-    let whole = |request: &Request| matches!(request, Request::Grow(1460.0, 788.0));
+    let whole = |request: &Request| matches!(request, Request::Grow(1500.0, 788.0));
     assert!(asked.iter().any(whole), "{asked:?}");
-    sized(&mut ws, 1460, 788);
+    sized(&mut ws, 1500, 788);
     assert_eq!(shown(&ws), ["status", "status-right", "right"]);
 }

@@ -35,7 +35,7 @@ A mod says where it goes with `region`. An app offers the places it has:
 | `region` | In the starter app | In Simple |
 |---|---|---|
 | `status`, `status-right` | the status bar's left or right end | the same, in a line under the chat |
-| `right` | the right sidebar | a panel on the right |
+| `right` | the right sidebar | a tab of the panel on the right |
 | `left`, `bottom`, `main` | the left sidebar, the bottom panel, the middle | |
 | `sidebar` | | a sidebar on the left |
 

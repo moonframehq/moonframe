@@ -94,6 +94,7 @@ mod semantic;
 mod shell;
 mod simple;
 mod simple_plugins;
+mod simple_tabs;
 mod simple_threads;
 mod split_resize;
 mod stack_measure;

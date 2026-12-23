@@ -123,8 +123,7 @@ fn simple_has_no_sidebar_until_the_package_adds_one() {
         let ws = simple(package, user.path());
         assert!(ws.problems().is_empty(), "{:?}", ws.problems());
         assert_eq!(ws.slot(THREADS).is_some(), package);
-        let split = matches!(ws.slot(SHELL).unwrap().view().unwrap(), Node::Split(_));
-        assert_eq!(split, package);
+        assert_eq!(sidebar_shows(&ws), package);
     }
 }
 
