@@ -36,18 +36,23 @@ impl Workspace {
     }
 
     /// The module a send from `from` to `to` reaches, as delivering it
-    /// would resolve it, or `None` when a preview may not send there: what
-    /// the app grants files to before sending them.
+    /// would resolve it, or `None` when a preview or a received mod may not
+    /// send there: what the app grants files to before sending them.
     pub fn recipient(&self, from: &str, to: &str) -> Option<String> {
         let to = self.resolve(from, to);
-        (!self.kept_in_preview(from, &to)).then_some(to)
+        (!self.kept_to_itself(from, &to)).then_some(to)
     }
 
     /// Whether a send from `from` to `to`, already resolved, stays unheard:
     /// a preview, and every instance it drew at any depth, keeps to itself,
     /// so no other mod, provider or topic hears it. `app:edit` touches only
-    /// the sender's own fields, so a demo may edit them.
-    fn kept_in_preview(&self, from: &str, to: &str) -> bool {
+    /// the sender's own fields, so a demo may edit them. A received mod
+    /// ([`crate::received`]) keeps to itself too, and edits nothing: a paste
+    /// it asked for would show it the clipboard.
+    fn kept_to_itself(&self, from: &str, to: &str) -> bool {
+        if let Some(home) = crate::received::home(from) {
+            return !crate::received::reaches(home, to);
+        }
         let root = self.root_owner(from);
         root.starts_with(DEMO)
             && to != from
@@ -64,8 +69,10 @@ impl Workspace {
             return None;
         }
         match action {
-            // A preview never quits or closes the app.
-            Action::Command(_) if from.starts_with(DEMO) => None,
+            // Neither a preview nor a received mod quits or closes the app.
+            Action::Command(_) if from.starts_with(DEMO) || crate::entries::is_received(from) => {
+                None
+            },
             Action::Command(command) => Some(*command),
             // The app runs these on the browser it keeps, and opens windows.
             Action::Browser { .. } | Action::Window(_) => None,
@@ -156,7 +163,7 @@ impl Workspace {
                 self.luau_message(&from, &to, msg);
                 continue;
             }
-            if self.kept_in_preview(&from, &to) {
+            if self.kept_to_itself(&from, &to) {
                 continue;
             }
             if let Some(provider) = to.strip_prefix(PROVIDER) {

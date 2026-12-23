@@ -120,7 +120,7 @@ impl Module {
             return Ok(Data::Nil);
         };
         self.meter.reset();
-        let app = Lens::new(&self.lua, None)?.open(&self.lua, app)?;
+        let app = Lens::new(&self.lua, None, self.origin)?.open(&self.lua, app)?;
         let told = tells
             .call::<Value>((self.state.clone(), app))
             .inspect(|_| self.read_peaks())
@@ -139,7 +139,7 @@ impl Module {
             return Ok(None);
         };
         self.meter.reset();
-        let app = Lens::new(&self.lua, None)?.open(&self.lua, app)?;
+        let app = Lens::new(&self.lua, None, self.origin)?.open(&self.lua, app)?;
         question
             .call((self.state.clone(), app, command, value))
             .inspect(|_| self.read_peaks())
