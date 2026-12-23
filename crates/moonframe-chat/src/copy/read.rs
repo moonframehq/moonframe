@@ -27,6 +27,7 @@ const END: usize = 22;
 const LARGE: usize = 20;
 
 const BROKEN: &str = "this copy is damaged, or is not one";
+const TOO_MANY: &str = "this copy has too many files to open";
 
 impl Copy {
     /// Reads the copy at `path`; the error is for the user to read.
@@ -54,6 +55,9 @@ impl Copy {
             archive_offset: ArchiveOffset::Known(0),
         };
         let mut zip = Zip::with_config(config, Cursor::new(bytes)).map_err(broken)?;
+        if zip.len() > MAX_FILES {
+            return Err(TOO_MANY.to_owned());
+        }
         // First, as a newer version may hold what is refused below.
         let manifest = manifest(&mut zip)?;
         // No name twice, none that differs between the zip's two lists of
@@ -104,6 +108,9 @@ impl Copy {
 /// Refuses a zip that lists too many files before the list is read, which
 /// takes far more memory than the list does. One of the larger kind counts
 /// them elsewhere, and no copy needs it.
+///
+/// The list must end where this last record starts. Otherwise the zip library
+/// may take an earlier record in its place, whose count is not checked here.
 fn count(bytes: &[u8]) -> Result<(), String> {
     let at = bytes.len().checked_sub(END).ok_or(BROKEN)?;
     let (before, end) = bytes.split_at(at);
@@ -115,11 +122,18 @@ fn count(bytes: &[u8]) -> Result<(), String> {
         return Err(BROKEN.to_owned());
     }
     let number = |at: usize| usize::from(u16::from_le_bytes([end[at], end[at + 1]]));
-    if number(8) != number(10) {
+    let long = |at: usize| u32::from_le_bytes([end[at], end[at + 1], end[at + 2], end[at + 3]]);
+    let (size, start) = (u64::from(long(12)), u64::from(long(16)));
+    let listed = usize::try_from(start)
+        .ok()
+        .and_then(|start| before.get(start..))
+        .is_some_and(|list| list.starts_with(b"PK\x01\x02") && list.len() as u64 == size);
+    // Neither spread over several disks nor counted two ways.
+    if !listed || number(4) != 0 || number(6) != 0 || number(8) != number(10) {
         return Err(BROKEN.to_owned());
     }
     if number(10) > MAX_FILES {
-        return Err("this copy has too many files to open".to_owned());
+        return Err(TOO_MANY.to_owned());
     }
     Ok(())
 }
@@ -139,9 +153,6 @@ fn manifest(zip: &mut Zip<'_>) -> Result<Manifest, String> {
 
 /// Every file in `zip`, each one that a copy may hold.
 fn files(zip: &mut Zip<'_>) -> Result<BTreeMap<String, Vec<u8>>, String> {
-    if zip.len() > MAX_FILES {
-        return Err("this copy has too many files to open".to_owned());
-    }
     let mut files = BTreeMap::new();
     let mut names = HashSet::new();
     let mut left = MAX_ALL;

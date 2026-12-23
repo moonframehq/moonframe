@@ -310,6 +310,40 @@ fn too_many_files_are_refused() {
 }
 
 #[test]
+fn a_second_end_does_not_hide_how_many_files_there_are() {
+    let mut files = good();
+    for at in 0..=MAX_FILES {
+        files.insert(format!("window/components/c{at}.luau"), Vec::new());
+    }
+    let zip = zipped(&files);
+    let end = zip.len() - 22;
+    let list = &zip[end + 16..end + 20];
+    let one = |size: u32, start: &[u8]| {
+        let mut end = b"PK\x05\x06\0\0\0\0\x01\0\x01\0".to_vec();
+        end.extend(size.to_le_bytes());
+        end.extend(start);
+        end.extend([0, 0]);
+        end
+    };
+    let from = u32::from_le_bytes(list.try_into().unwrap());
+    let whole = u32::try_from(zip.len()).unwrap();
+    for decoy in [
+        // A list that is not there, is empty, or ends before the record.
+        one(46, &[0xff; 4]),
+        one(46, &0_u32.to_le_bytes()),
+        one(0, &whole.to_le_bytes()),
+        one(46, list),
+    ] {
+        let error = Copy::from_bytes(&[zip.as_slice(), &decoy].concat()).unwrap_err();
+        assert!(error.contains("damaged"), "{error}");
+    }
+    // One that takes the first record along in its list is read by itself:
+    // the list holds one file, and so no manifest.
+    let decoy = one(whole - from, list);
+    assert!(Copy::from_bytes(&[zip.as_slice(), &decoy].concat()).is_err());
+}
+
+#[test]
 fn a_zip_made_to_be_read_two_ways_is_refused() {
     let mut files = good();
     files.insert("images/1.png".to_owned(), PNG.to_vec());
