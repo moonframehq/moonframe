@@ -293,7 +293,10 @@ async fn what_was_read_for_a_change_outlives_a_window_but_not_a_permission(
 
     // The host changes what it allows while they are read: what was read
     // under the old terms changes nothing.
+    let list = user.path().join(packages::FILE);
+    let on = fs::read(&list).unwrap();
     packages::plugins::set_enabled(user.path(), "local/sample", false).unwrap();
+    let off = fs::read(&list).unwrap();
     let ahead = cx.update(|cx| read_ahead(folders.clone(), cx));
     let ahead = ahead.unwrap().await;
     let outside = tempfile::tempdir().unwrap();
@@ -307,11 +310,12 @@ async fn what_was_read_for_a_change_outlives_a_window_but_not_a_permission(
     assert_eq!(runs(cx), (true, true));
 
     // A slow read, such as the watcher's, ends after the package was turned
-    // off: it does not start it again.
-    packages::plugins::set_enabled(user.path(), "local/sample", true).unwrap();
+    // off: it does not start it again. Written here, as one plugin changes
+    // at a time in the whole process, other tests' included.
+    fs::write(&list, on).unwrap();
     let older = cx.update(|cx| read_ahead(folders.clone(), cx)).unwrap();
     let older = older.await;
-    packages::plugins::set_enabled(user.path(), "local/sample", false).unwrap();
+    fs::write(&list, off).unwrap();
     packages_changed(folders, &mut cx.to_async()).await;
     assert_eq!(runs(cx), (false, false));
     assert!(!cx.update(|cx| lay_over_read(older, cx)));
