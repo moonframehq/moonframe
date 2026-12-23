@@ -138,7 +138,7 @@ pub fn run(user: &Path, shipped: Option<&[PathBuf]>, args: &[String]) -> ExitCod
 }
 
 /// Every mod `contents` brings, in all its parts.
-fn all_mods(contents: &Contents) -> Vec<String> {
+pub fn all_mods(contents: &Contents) -> Vec<String> {
     let parts = contents.parts();
     parts
         .flat_map(|(_, part)| part.mods.iter().cloned())

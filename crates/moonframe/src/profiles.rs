@@ -388,11 +388,15 @@ fn list(user: &Path) -> Result<(), String> {
 fn update(user: &Path, shipped: &[PathBuf], name: &str, yes: bool) -> Result<(), String> {
     let profile = existing(user, name)?;
     let writers = packages::writers_over(&profile, shipped);
+    // With no app installed, the profile is of one bundled elsewhere: which
+    // mods it trusts is not known here, so every mod is asked about.
+    let known = packages::enabled_layers(&profile, true).1.is_some();
     let updated = packages::print_update(&profile, None, &|contents| {
         // The app may change its requirements; its kind may not change.
         match contents.app {
             Some(_) => packages::approve(contents, &writers, yes, &profile),
-            None => approve_mod(contents, &writers, yes, &profile),
+            None if known => approve_mod(contents, &writers, yes, &profile),
+            None => approve_mod(contents, &packages::all_mods(contents), yes, &profile),
         }
     });
     // What the app requires now, which may be new.
@@ -679,5 +683,45 @@ mod tests {
         assert!(link(&user, &bundled, evil, None, false).is_err());
         assert!(!paths::profile(&user, "evil").join("packages.toml").exists());
         assert_eq!(link(&user, &[], evil, None, false), Ok(()));
+    }
+    /// The starter's `app update` on the profile of an app bundled elsewhere,
+    /// which holds only what was added to it: which mods that app trusts is
+    /// not known here, so a new version that brings a mod asks.
+    #[test]
+    fn an_update_in_the_profile_of_an_unknown_app_asks_about_its_mods() {
+        let dir = tempfile::tempdir().unwrap();
+        let remote = dir.path().join("kit");
+        let commit = |path: &str| {
+            let file = remote.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, "return mod {}").unwrap();
+            for args in [&["init", "--quiet"][..], &["add", "-A"], &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "--quiet",
+                "-m",
+                "x",
+            ]] {
+                let git = std::process::Command::new("git")
+                    .current_dir(&remote)
+                    .args(args)
+                    .status();
+                assert!(git.unwrap().success());
+            }
+        };
+        commit("components/dot.luau");
+        let user = dir.path().join("user");
+        let profile = paths::profile(&user, "simple");
+        fs::create_dir_all(&profile).unwrap();
+        packages::install(&profile, remote.to_str().unwrap(), &|_| Ok(())).unwrap();
+        commit("mods/project-editor/main.luau");
+        // Asking fails here, where no one can answer.
+        assert!(update(&user, &[], "simple", false).is_err());
+        assert_eq!(update(&user, &[], "simple", true), Ok(()));
     }
 }

@@ -30,7 +30,7 @@ mod source;
 // keep-sorted end
 
 pub use {
-    cli::{approve, run, update as print_update},
+    cli::{all_mods, approve, run, update as print_update},
     contents::Contents,
     create::git_init,
     install::{install, installed, link, link_shipped},
