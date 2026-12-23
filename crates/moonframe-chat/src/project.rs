@@ -33,6 +33,7 @@ pub(crate) fn record(chat: &Chat) -> Value {
         "status": status,
         "error": error,
         "session": chat.session,
+        "favorite": chat.favorite,
         "view": null,
     })
 }

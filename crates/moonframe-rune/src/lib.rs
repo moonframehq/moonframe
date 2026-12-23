@@ -756,8 +756,6 @@ fn capture_delay() -> Option<Duration> {
 
 fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     static FIRST_VIEW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    static FIRST_VIEW_DONE: std::sync::atomic::AtomicBool =
-        std::sync::atomic::AtomicBool::new(false);
     if ui.is_main() {
         moonframe_core::perf::startup::mark_once(&FIRST_VIEW, "rune_first_view_start");
         moonframe_core::perf::mark("build", "rune");
@@ -773,7 +771,7 @@ fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
         ui.shared.drew(name, began.elapsed());
     } else {
         moonframe_core::perf::mark("built", "rune");
-        moonframe_core::perf::startup::mark_once(&FIRST_VIEW_DONE, "rune_first_view_done");
+        moonframe_core::perf::startup::first_view("rune_first_view_done", || ui.workspace());
     }
     window
 }

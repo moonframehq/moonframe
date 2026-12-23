@@ -78,7 +78,7 @@ impl Platform {
 
 /// What the shell asks of the window. The host opens the window with it,
 /// so a change takes effect when the app next starts.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Chrome {
     pub titlebar: Titlebar,
     /// Where macOS puts its traffic lights under a hidden title bar: the
@@ -89,20 +89,39 @@ pub struct Chrome {
     pub size: Option<(f32, f32)>,
     /// The smallest the user can make it; the host's when unset.
     pub min_size: Option<(f32, f32)>,
-    /// Whether the window opens where and as large as it last was, rather
-    /// than at `size` in the middle of the screen (`remember = false`).
-    pub remember: bool,
+    /// Which windows open as large as one was, rather than at `size`.
+    pub remember: Remember,
 }
 
-impl Default for Chrome {
-    fn default() -> Self {
-        Self {
-            titlebar: Titlebar::default(),
-            traffic_lights: None,
-            size: None,
-            min_size: None,
-            remember: true,
+/// Which of the app's windows open where and as large as one was
+/// (`remember`), rather than at the shell's `size`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Remember {
+    /// The first as it last was, another as large as the one in front (`true`).
+    #[default]
+    Every,
+    /// The first as it last was, another at `size` (`"first"`).
+    First,
+    /// Each at `size`, the first in the middle of the screen (`false`).
+    Never,
+}
+
+impl Read for Remember {
+    fn read(value: &mlua::Value, cx: &Cx) -> Result<Self, Error> {
+        match value {
+            mlua::Value::Boolean(true) => Ok(Self::Every),
+            mlua::Value::Boolean(false) => Ok(Self::Never),
+            mlua::Value::String(which) if which.as_bytes() == b"first" => Ok(Self::First),
+            _ => Err(cx.fail("is true, false or \"first\"")),
         }
+    }
+}
+
+impl Chrome {
+    /// The size another main window opens at; `None` for that of the one in
+    /// front.
+    pub fn new_window_size(&self) -> Option<(f32, f32)> {
+        self.size.filter(|_| self.remember != Remember::Every)
     }
 }
 
@@ -151,7 +170,7 @@ impl Read for Chrome {
             traffic_lights: traffic_lights(&fields, cx)?,
             size,
             min_size,
-            remember: fields.get("remember")?.unwrap_or(true),
+            remember: fields.get("remember")?.unwrap_or_default(),
         })
     }
 }

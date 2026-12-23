@@ -74,7 +74,7 @@ def is_screen_locked() -> bool | None:
             "swift",
             "-e",
             'import CoreGraphics; let d = CGSessionCopyCurrentDictionary() as? [String: Any]; '
-            'print(d?["CGSSessionScreenIsLocked"] ?? 0)',
+            'if let d = d { print(d["CGSSessionScreenIsLocked"] ?? 0) }',
         ],
         capture_output=True,
         text=True,
@@ -94,6 +94,7 @@ def run_trial(
     trial_dir: Path,
     enable_startup_log: bool = True,
     screen_locked: bool | None = None,
+    observe_idle: bool = False,
 ) -> dict:
     trial_dir.mkdir(parents=True, exist_ok=True)
     user_dir = trial_dir / "user"
@@ -102,6 +103,17 @@ def run_trial(
     app_log = trial_dir / "app.log"
 
     env = dict(os.environ)
+    if observe_idle:
+        env = {k: v for k, v in env.items() if not k.startswith("MOONFRAME_")}
+        env.update(MOONFRAME_STARTUP_BUTTON="Tick 0", MOONFRAME_LANG="en-US")
+    env.update(
+        HOME=str(user_dir),
+        CFFIXED_USER_HOME=str(user_dir),
+        XDG_CONFIG_HOME=str(user_dir / "config"),
+        XDG_DATA_HOME=str(user_dir / "data"),
+        XDG_CACHE_HOME=str(user_dir / "cache"),
+        XDG_STATE_HOME=str(user_dir / "state"),
+    )
     env["DYLD_INSERT_LIBRARIES"] = str(dylib)
     env["MF_PRESENT_LOG"] = str(probe_log)
     if enable_startup_log:
@@ -110,14 +122,15 @@ def run_trial(
         env.pop("MOONFRAME_STARTUP_LOG", None)
 
     if backend == "rune":
-        cmd = [str(binary), "--no-user"]
+        cmd = [str(binary), "--no-user", str(app_dir)]
         cwd = app_dir.parent
     else:
-        cmd = [str(binary), "--user", str(user_dir), "--no-user", "--release", str(app_dir)]
+        cmd = [str(binary), "--no-user", "--release", str(app_dir)]
         cwd = app_dir.parent
 
-    t0_ns = bench.mach_now_ns()
+    idle = None
     with open(app_log, "w") as log:
+        t0_ns = bench.mach_now_ns()
         proc = subprocess.Popen(cmd, env=env, stdout=log, stderr=subprocess.STDOUT, cwd=cwd)
         try:
             deadline = time.monotonic() + 5.0
@@ -127,7 +140,17 @@ def run_trial(
                     break
                 parsed = bench.parse_probe_log(probe_log)
                 if any(f.get("presented_media_ns", 0) > 0 for f in parsed["frames"].values()):
-                    time.sleep(0.15)
+                    if observe_idle:
+                        # Let the window settle, then take an undisturbed sample.
+                        time.sleep(3)
+                        start = bench.mach_now_ns()
+                        time.sleep(6)
+                        end = bench.mach_now_ns()
+                        if proc.poll() is not None:
+                            raise RuntimeError("window process exited during observation")
+                        idle = (start, end)
+                    else:
+                        time.sleep(0.15)
                     break
                 if screen_locked and 1 in parsed["frames"] and "commit_after_ns" in parsed["frames"][1]:
                     if commit_seen_at is None:
@@ -142,6 +165,7 @@ def run_trial(
                     proc.wait(timeout=3)
                 except subprocess.TimeoutExpired:
                     proc.kill()
+                    proc.wait()
 
     parsed = bench.parse_probe_log(probe_log)
     cal = parsed["calibrate"]
@@ -171,35 +195,81 @@ def run_trial(
                 "rust_ms": s["rust_ms"],
             })
 
-    f1 = parsed["frames"].get(1, {})
-    if "acquire_ns" in f1:
-        timeline.append({
-            "stage": "first_acquire",
-            "since_spawn_ms": round((f1["acquire_ns"] - t0_ns) / 1e6, 3),
-        })
-    if "commit_after_ns" in f1:
-        timeline.append({
-            "stage": "first_commit",
-            "since_spawn_ms": round((f1["commit_after_ns"] - t0_ns) / 1e6, 3),
-        })
-
-    offset_ns = (cal["mono_mid_ns"] - cal["media_ns"]) if cal else 0
-    first_pos_seq = next(
-        (seq for seq in sorted(parsed["frames"]) if parsed["frames"][seq].get("presented_media_ns", 0) > 0),
-        None,
-    )
-    if first_pos_seq is not None and cal:
-        pres_mono = parsed["frames"][first_pos_seq]["presented_media_ns"] + offset_ns
-        timeline.append({
-            "stage": "first_positive_present",
-            "since_spawn_ms": round((pres_mono - t0_ns) / 1e6, 3),
-            "seq": first_pos_seq,
-        })
-
+    timeline.extend(metal_stages(parsed, t0_ns))
     timeline.sort(key=lambda item: item["since_spawn_ms"])
+    if observe_idle:
+        if not idle or not cal or not wall:
+            raise ValueError("missing calibrated presentation or idle interval")
+        return budget_sample(backend, parsed, timeline, t0_ns, idle)
     return {
         "frames": len(parsed["frames"]),
         "timeline": timeline,
+    }
+
+
+def metal_stages(parsed, origin):
+    cal = parsed["calibrate"]
+    for stage, key in (("first_acquire", "acquire_ns"), ("first_commit", "commit_after_ns"),
+                       ("first_positive_present", "presented_media_ns")):
+        offset = 0
+        if key == "presented_media_ns":
+            if not cal:
+                continue
+            offset = cal["mono_mid_ns"] - cal["media_ns"]
+        stamps = [(f[key], seq) for seq, f in parsed["frames"].items() if f.get(key, 0) > 0]
+        if stamps:
+            stamp, seq = min(stamps)
+            yield {"stage": stage, "since_spawn_ms": (stamp + offset - origin) / 1e6, "seq": seq}
+
+
+def budget_sample(backend, parsed, timeline, origin, idle):
+    """Single-window fixture only. An initial unmapped drawable is common."""
+    begin, end = idle
+    layers = {b for kind, _, t, _, b in parsed["events"] if kind == "acquire" and t < end}
+    if len(layers) != 1 or 0 in layers:
+        raise ValueError("ambiguous or missing drawable layer")
+    marks = {s["stage"]: s for s in timeline}
+
+    def ms(key):
+        return marks[key]["since_spawn_ms"]
+
+    present = marks["first_positive_present"]
+    shown = parsed["frames"][present["seq"]]
+    if not origin <= shown["acquire_ns"] <= shown["commit_before_ns"] <= shown["commit_after_ns"]:
+        raise ValueError("inconsistent drawable lifetime")
+    # Metal can finish while the submitting thread is still in commit or
+    # descheduled before recording its return. Only entry bounds GPU end.
+    commit_start = (shown["commit_before_ns"] - origin) / 1e6
+    ready = ms("startup_button_ready")
+    cal = parsed["calibrate"]
+    offset = cal["mono_mid_ns"] - cal["media_ns"]
+    # GPU end of the first frame known to have reached the display. Exclude
+    # pre-map drawables and require a successful command buffer (Completed).
+    if shown.get("status") != 4 or shown.get("gpu_end_media_ns", 0) <= 0:
+        raise ValueError("no successful GPU completion for the first positive drawable")
+    usable = (shown["gpu_end_media_ns"] + offset - origin) / 1e6
+    if not (ms(f"{backend}_first_view_done") <= ready <= commit_start <= usable
+            <= ms("first_positive_present")):
+        raise ValueError("cannot link first positive drawable to a ready view")
+    idle_seqs = set()
+    for kind, seq, stamp, after, media in parsed["events"]:
+        if kind in ("acquire", "empty", "commit") and begin <= stamp < end:
+            idle_seqs.add(seq)
+        if kind == "commit" and begin <= after < end:
+            idle_seqs.add(seq)
+        if kind == "presented" and media > 0 and begin <= media + offset < end:
+            idle_seqs.add(seq)
+    return {
+        "workspace_loaded_ms": ms("workspace_load_done"),
+        "first_view_built_ms": ms(f"{backend}_first_view_done"),
+        "control_ready_ms": ready,
+        "first_usable_frame_ms": usable,
+        "first_gpu_commit_ms": ms("first_commit"),
+        "shown_commit_ms": (shown["commit_after_ns"] - origin) / 1e6,
+        "first_positive_present_ms": ms("first_positive_present"),
+        "idle_start_ms": (begin - origin) / 1e6,
+        "idle_duration_ms": (end - begin) / 1e6,
+        "idle_frames": len(idle_seqs),
     }
 
 
@@ -360,8 +430,6 @@ def main() -> None:
         app_dir = REPO / "app"
 
     locked = is_screen_locked()
-    awake = subprocess.Popen(["caffeinate", "-d", "-u", "-t", "300"])
-    time.sleep(0.5)
     report = {
         "out": str(out_dir),
         "app": args.app,
@@ -369,50 +437,47 @@ def main() -> None:
         "screen_locked": locked,
         "load_avg_start": [round(x, 2) for x in os.getloadavg()],
     }
-    try:
-        for backend, bin_arg, base_arg in [
-            ("gpui", args.gpui, args.baseline_gpui),
-            ("rune", args.rune, args.baseline_rune),
-        ]:
-            if not bin_arg:
-                continue
-            binary = Path(bin_arg).resolve()
-            trial_results = []
-            for i in range(args.trials):
-                res = run_trial(
-                    backend, binary, dylib, app_dir, out_dir / f"{backend}-{i}", screen_locked=locked
-                )
-                trial_results.append(res)
-            summary = summarize_trials(trial_results)
-            summary["binary"] = str(binary)
-            summary["sha256"] = bench.sha256_file(binary)
-            report[backend] = summary
+    for backend, bin_arg, base_arg in [
+        ("gpui", args.gpui, args.baseline_gpui),
+        ("rune", args.rune, args.baseline_rune),
+    ]:
+        if not bin_arg:
+            continue
+        binary = Path(bin_arg).resolve()
+        trial_results = []
+        for i in range(args.trials):
+            res = run_trial(
+                backend, binary, dylib, app_dir, out_dir / f"{backend}-{i}", screen_locked=locked
+            )
+            trial_results.append(res)
+        summary = summarize_trials(trial_results)
+        summary["binary"] = str(binary)
+        summary["sha256"] = bench.sha256_file(binary)
+        report[backend] = summary
+        if not args.json:
+            print_waterfall(f"{backend.upper()} ({args.app}, n={args.trials})", summary)
+        if base_arg:
+            cmp_res = run_interleaved_compare(
+                backend,
+                Path(base_arg).resolve(),
+                binary,
+                dylib,
+                app_dir,
+                out_dir,
+                args.trials,
+                locked,
+            )
+            report[f"{backend}_compare"] = cmp_res
             if not args.json:
-                print_waterfall(f"{backend.upper()} ({args.app}, n={args.trials})", summary)
-            if base_arg:
-                cmp_res = run_interleaved_compare(
-                    backend,
-                    Path(base_arg).resolve(),
-                    binary,
-                    dylib,
-                    app_dir,
-                    out_dir,
-                    args.trials,
-                    locked,
-                )
-                report[f"{backend}_compare"] = cmp_res
-                if not args.json:
-                    print(f"\n=== {backend.upper()} INTERLEAVED COMPARE ({args.app}, n={args.trials}, STARTUP_LOG unset) ===")
-                    for stage, m in cmp_res["metrics"].items():
-                        b50 = m["baseline"]["p50"]
-                        o50 = m["optimized"]["p50"]
-                        if b50 is not None and o50 is not None:
-                            print(
-                                f"  {stage:<24} base p50={b50:>8.3f} ms  opt p50={o50:>8.3f} ms  "
-                                f"delta={m['delta_p50_ms']:>+8.3f} ms ({m['delta_p50_pct']:>+6.2f}%)"
-                            )
-    finally:
-        awake.terminate()
+                print(f"\n=== {backend.upper()} INTERLEAVED COMPARE ({args.app}, n={args.trials}, STARTUP_LOG unset) ===")
+                for stage, m in cmp_res["metrics"].items():
+                    b50 = m["baseline"]["p50"]
+                    o50 = m["optimized"]["p50"]
+                    if b50 is not None and o50 is not None:
+                        print(
+                            f"  {stage:<24} base p50={b50:>8.3f} ms  opt p50={o50:>8.3f} ms  "
+                            f"delta={m['delta_p50_ms']:>+8.3f} ms ({m['delta_p50_pct']:>+6.2f}%)"
+                        )
 
     report["load_avg_end"] = [round(x, 2) for x in os.getloadavg()]
     (out_dir / "startup_profile.json").write_text(json.dumps(report, indent=2) + "\n")

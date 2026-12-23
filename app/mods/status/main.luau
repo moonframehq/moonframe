@@ -3,6 +3,7 @@
 -- answers here. Each asks for the repository the sheet shows (`root`): the
 -- provider follows the terminal's project, and refuses one that moved.
 type State = {
+	epoch: number,
 	open: boolean,
 	message: string,
 	-- The action waiting for the provider's answer, if any.
@@ -11,12 +12,51 @@ type State = {
 	result: { ok: boolean, text: string }?,
 }
 
+-- Retain only the current controls in this instance. Comparing the root
+-- here keeps it out of persisted state and avoids another Git subscription
+-- (which would copy the entire log and diff on each publication).
+local root: string? = nil
+local generation = 0
+local toggle: DeclaredAction<State>? = nil
+local refresh: DeclaredAction<State>? = nil
+
+local function controls(state: State, repository: string?): DeclaredAction<State>
+	if toggle and root == repository and (refresh ~= nil) == state.open then
+		return toggle
+	end
+	root = repository
+	generation += 1
+	local id = `sheet-{state.epoch}-{generation}`
+	local open = state.open
+	local function available(current: State): (boolean, "available" | "unavailable")
+		if current.open == open then
+			return true, "available"
+		end
+		return false, "unavailable"
+	end
+	local anchor = ui.declare_action {
+		action = "status.toggle",
+		id = id,
+		effects = {},
+		available = available,
+	}
+	toggle = anchor
+	refresh = if open then ui.declare_action {
+		action = "status.refresh",
+		id = id,
+		effects = { "send" },
+		available = available,
+	} else nil
+	return anchor
+end
+
 return mod {
 	region = "status-right",
 
 	init = function(previous: any): State
 		local state = previous or {}
 		return {
+			epoch = (state.epoch or 0) + 1,
 			open = false,
 			message = state.message or "",
 			running = nil,
@@ -25,6 +65,28 @@ return mod {
 	end,
 
 	update = function(state: State, msg)
+		-- Git replies also use 'action' (commit/push). Keep them separate
+		-- from local targets, including malformed or expired clicks.
+		if type(msg) == "table" and msg.reply == "status" then
+			state.running = nil
+			state.result = { ok = msg.ok, text = msg.message or msg.error or "" }
+			if msg.ok and msg.action == "commit" then
+				state.message = ""
+			end
+			return nil
+		elseif type(msg) == "table" and msg.action ~= nil then
+			if refresh and refresh.matches(msg) and refresh.available(state) then
+				return state, { { to = "provider:git", msg = "refresh" } }
+			end
+			if not toggle or not toggle.matches(msg) or not toggle.available(state) then
+				return nil
+			end
+			msg = "toggle"
+		end
+		-- A dismissal and reopen can both arrive before the next view.
+		if msg == "toggle" or msg == "close" then
+			toggle, refresh = nil, nil
+		end
 		if msg == "toggle" then
 			state.open = not state.open
 			state.result = nil
@@ -47,13 +109,6 @@ return mod {
 			state.running = "push"
 			state.result = nil
 			return state, { { to = "provider:git", msg = { push = true, root = msg.root, id = "status" } } }
-		elseif type(msg) == "table" and msg.reply == "status" then
-			-- The git provider's answer to a commit or push from here.
-			state.running = nil
-			state.result = { ok = msg.ok, text = msg.message or msg.error or "" }
-			if msg.ok and msg.action == "commit" then
-				state.message = ""
-			end
 		end
 		return nil
 	end,
@@ -62,6 +117,7 @@ return mod {
 		local git = app.git
 		local branch: any = false
 		if git and git.repository then
+			local anchor = controls(state, git.root)
 			local extra = ""
 			if git.changed > 0 then
 				extra ..= ` +{git.changed}`
@@ -130,17 +186,18 @@ return mod {
 							msg = { push = true, root = git.root },
 						},
 						ui.spacer(),
-						ui.button { icon = "refresh-cw", small = true, variant = "ghost", msg = "refresh", to = "provider:git" },
+						refresh and refresh.button(state, ui.button { icon = "refresh-cw", small = true, variant = "ghost" }),
 					},
 					result,
 				},
-				ui.row {
+				anchor.row(state, ui.row {
 					class = "usage-widget",
 					align = "center",
-					msg = "toggle",
 					ui.text { `⎇ {git.branch}{extra}`, class = "status-text" },
-				},
+				}),
 			}
+		else
+			root, toggle, refresh = nil, nil, nil
 		end
 		return ui.row { gap = "large", align = "center", branch }
 	end,

@@ -246,9 +246,6 @@ return component {
       return state, { { to = "parent", msg = "add" }, { to = "listener", msg = "out" }, { to = "provider:chat", msg = "out" } }
     end
   end,
-  leave = function()
-    return { { to = "parent", msg = "left" }, { to = "listener", msg = "out" }, { to = "provider:chat", msg = "out" } }
-  end,
   build = function(_, state, app) return ui.text(`tally {state.count} {tostring(app.chat)}`) end,
 }
 "#;
@@ -263,12 +260,8 @@ return mod {
   update = function(state, msg)
     if msg == "add" then state.count += 1 end
     if msg == "go" then return state, { { to = "parent", msg = "out" }, { to = "provider:chat", msg = "out" } } end
-    if msg == "drop" then state.dropped = true end
-    if msg == "left" then state.left = true end
   end,
-  view = function(state)
-    return ui.column { ui.text(`trip {state.count} left {state.left == true}`), not state.dropped and tally { id = "t" } }
-  end,
+  view = function(state) return ui.column { ui.text(`trip {state.count}`), tally { id = "t" } } end,
 }
 "#;
     write(sent.path(), "trip/main.luau", trip);
@@ -302,11 +295,48 @@ return mod {
         nothing_left(&mut workspace);
         workspace.reload();
     }
-    // Nor does its last word as it goes.
-    workspace.send(copy, copy, "drop".into());
-    assert!(workspace.slot(inner).is_none());
-    assert!(shows(&workspace, copy).contains("left true"));
-    assert!(shows(&workspace, "host").contains("heard 0"));
+}
+
+#[test]
+fn what_it_drew_leaves_without_a_word_past_it() {
+    let sent = tempfile::tempdir().unwrap();
+    let trip = r#"
+local draft = use "draft"
+return mod {
+  init = function() return { seat = 1, said = "nothing" } end,
+  update = function(state, msg)
+    if msg == "next" then state.seat += 1 else state.said = msg end
+  end,
+  view = function(state) return ui.column { ui.text(state.said), draft { id = `{state.seat}` } } end,
+}
+"#;
+    write(sent.path(), "trip/main.luau", trip);
+    // It may ship its own component, which says what it likes as it goes.
+    let draft = r#"
+return component {
+  init = function() return {} end,
+  -- With an `update` each `id` is an instance, which can leave.
+  update = function() end,
+  leave = function()
+    return {
+      { to = "parent", msg = "farewell" }, { to = "provider:chat", msg = "out" },
+      { to = "app:clipboard", msg = "out" }, { to = "topic:news", msg = "out" },
+      { to = "listener", msg = "out" },
+    }
+  end,
+  build = function() return ui.text "draft" end,
+}
+"#;
+    write(sent.path(), "trip/components/draft.luau", draft);
+    let dir = app(&[("listener", LISTENER)]);
+    let entries = Entries::default();
+    entries
+        .add_received("trip", sent.path().join("trip"))
+        .unwrap();
+    let mut workspace = Workspace::open(entries.apply(dir.path().into()), false);
+    assert!(shows(&workspace, NAME).contains("nothing"));
+    workspace.send(NAME, NAME, "next".into());
+    assert!(shows(&workspace, NAME).contains("farewell"));
     nothing_left(&mut workspace);
 }
 

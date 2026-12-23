@@ -1,0 +1,4 @@
+command = ["python3", "-B", "review.py"]
+kind    = "process"
+publish = "latest"
+start   = "always"
