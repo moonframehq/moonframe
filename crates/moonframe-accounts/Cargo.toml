@@ -1,0 +1,25 @@
+[package]
+description            = "The accounts native provider: sign-ins to services (mail, models) kept by the app, which makes the requests itself for the windows and agents the user allows"
+edition.workspace      = true
+license.workspace      = true
+name                   = "moonframe-accounts"
+publish.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[dependencies]
+getrandom.workspace      = true
+moonframe-core.workspace = true
+moonframe-providers      = { features = ["secrets"], workspace = true }
+secrecy.workspace        = true
+serde_json.workspace     = true
+sha2.workspace           = true
+tracing.workspace        = true
+ureq.workspace           = true
+
+[dev-dependencies]
+tempfile.workspace = true

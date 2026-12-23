@@ -27,13 +27,17 @@ impl Folders {
             layers.splice(0..0, bundled.packages.iter().cloned());
             app = Some(bundled.app.clone());
         }
-        layers.extend(packages::enabled_layers(own, false).0);
-        Roots::profile(
+        let needed = layers.clone();
+        let picked = packages::enabled_layers(own, false).0;
+        layers.extend(picked.iter().cloned());
+        let roots = Roots::profile(
             self.builtin.clone(),
             layers,
             app.or_else(|| self.host.clone()),
             None,
             own.to_owned(),
-        )
+        );
+        let roots = packages::allow_replacing(roots, &theirs, &needed);
+        self.with_shipped(packages::allow_replacing(roots, own, &picked))
     }
 }

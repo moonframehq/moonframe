@@ -16,6 +16,10 @@ pub(super) struct Access {
     caller: Caller,
     dispatch: DispatchContext,
     busy: Arc<AtomicBool>,
+    /// Those of provider.toml's the user turned off.
+    refused: Vec<String>,
+    #[cfg(feature = "secrets")]
+    secrets: std::sync::Mutex<crate::secrets::Secrets>,
     #[cfg(feature = "system")]
     system: std::sync::Mutex<Option<crate::system::SystemLoad>>,
 }
@@ -39,6 +43,16 @@ impl Access {
                 inbox: context.inbox.clone(),
             },
             busy: Arc::default(),
+            refused: context.builtin.refused.clone(),
+            #[cfg(feature = "secrets")]
+            secrets: std::sync::Mutex::new(crate::secrets::Secrets::new(
+                &crate::builtin::slot(&context.name, &context.dir),
+                context
+                    .builtin
+                    .data_dir
+                    .as_ref()
+                    .map(|dir| dir.join("secrets")),
+            )),
             #[cfg(feature = "system")]
             system: std::sync::Mutex::default(),
         }
@@ -58,6 +72,9 @@ impl Access {
         if !self.dispatch.is_active() {
             return Err("provider is stopping".into());
         }
+        if capability == Capability::Secrets.name() {
+            return self.secrets(method, args);
+        }
         self.host.call_with_context(
             &self.caller,
             Some(&self.dispatch),
@@ -66,6 +83,29 @@ impl Access {
             method,
             args,
         )
+    }
+
+    /// The `secrets` capability, as a wasm provider has it.
+    fn secrets(&self, method: &str, args: &str) -> Result<String, String> {
+        let name = Capability::Secrets.name();
+        if !self.declared.contains(&Capability::Secrets) || self.refused.iter().any(|no| no == name)
+        {
+            return Err(
+                "needs `capabilities = [\"secrets\"]` in provider.toml, allowed".to_owned(),
+            );
+        }
+        #[cfg(feature = "secrets")]
+        {
+            self.secrets
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .call(method, args)
+        }
+        #[cfg(not(feature = "secrets"))]
+        {
+            let _ = (method, args);
+            Err("this build leaves out the `secrets` capability; enable its feature".to_owned())
+        }
     }
 
     pub(super) fn system_load(&self) -> Result<serde_json::Value, String> {

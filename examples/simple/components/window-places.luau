@@ -17,8 +17,8 @@ local simple_once = use "simple-once"
 type At = "beside" | "window" | "hidden"
 
 -- `where` is what the agent asked for as it was placed; `fits` whether there
--- was room beside the window then.
-type Placed = { at: At, title: string, where: string?, fits: boolean }
+-- was room beside the window then; `min` and `order` are as listed.
+type Placed = { at: At, title: string, where: string?, fits: boolean, min: number, order: number }
 
 type State = {
 	-- By chat, then by view: `main`, `pane-<id>`, `tab-<id>`.
@@ -43,7 +43,7 @@ type Props = {
 	hidden: boolean?,
 }
 
-type View = { key: string, title: string, where: string?, min: number, width: number, height: number, props: any }
+type View = { key: string, title: string, where: string?, min: number, order: number, width: number, height: number, props: any }
 
 -- Panes and tabs an agent may list.
 local MOST = 8
@@ -71,7 +71,7 @@ local function views_of(props: Props): { View }
 		return out
 	end
 	if place.window ~= false then
-		table.insert(out, { key = "main", title = props.title or "Window", min = 0, width = SIZE.width, height = SIZE.height, props = { shown = true } })
+		table.insert(out, { key = "main", title = props.title or "Window", min = 0, order = 0, width = SIZE.width, height = SIZE.height, props = { shown = true } })
 	end
 	for _, kind in { "pane", "tab" } do
 		local listed = place[kind .. "s"]
@@ -89,6 +89,7 @@ local function views_of(props: Props): { View }
 					title = if type(one.title) == "string" and one.title ~= "" then string.sub(one.title, 1, 80) else id,
 					where = if pane and (one.where == "window" or one.where == "beside") then one.where else nil,
 					min = if pane then min else 0,
+					order = count,
 					width = number(one.width, if pane then math.max(min, SIZE.width) else 420, 240, 2400),
 					height = number(one.height, SIZE.height, 200, 1600),
 					props = if pane then { pane = id } else { tab = id },
@@ -118,14 +119,29 @@ local function close(state: State, chat: string, key: string): any
 	return { to = "app:window", msg = { close = state.mods[chat], id = copy_of(key) } }
 end
 
--- What the shell lays out, and tells the agent.
+-- What the shell lays out (`panes` beside the chat, and what is `out`), and
+-- tells the agent (`views`), by chat.
 local function placed(state: State): any
-	local chats: { [string]: { [string]: any } } = {}
-	for chat, views in state.chats do
-		chats[chat] = {}
-		for key, view in views do
-			chats[chat][key] = { at = view.at, title = view.title }
+	local chats: { [string]: any } = {}
+	for chat, kept in state.chats do
+		local views: { { id: string, title: string, at: string } } = {}
+		local panes: { { key: string, title: string, min: number, order: number } } = {}
+		local out: { [string]: boolean } = {}
+		for key, view in kept do
+			table.insert(views, { id = key, title = view.title, at = view.at })
+			if view.at ~= "beside" then
+				out[key] = true
+			elseif string.sub(key, 1, 5) == "pane-" then
+				table.insert(panes, { key = key, title = view.title, min = view.min or PANE_MIN, order = view.order or 0 })
+			end
 		end
+		table.sort(views, function(a: { id: string }, b: { id: string })
+			return a.id < b.id
+		end)
+		table.sort(panes, function(a: { order: number }, b: { order: number })
+			return a.order < b.order
+		end)
+		chats[chat] = { views = views, panes = panes, out = out }
 	end
 	return { to = "parent", msg = { placed = chats } }
 end
@@ -291,7 +307,7 @@ return component {
 				local now = views[change.key]
 				local view = find(props, change.key)
 				if view then
-					views[change.key] = { at = change.at, title = view.title, where = view.where, fits = change.fits }
+					views[change.key] = { at = change.at, title = view.title, where = view.where, fits = change.fits, min = view.min, order = view.order }
 					if change.at == "window" then
 						-- It comes by itself: the user goes on typing.
 						table.insert(sends, open(state, props.chat, view, false))
