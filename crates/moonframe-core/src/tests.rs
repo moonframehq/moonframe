@@ -103,6 +103,7 @@ mod simple;
 mod simple_accounts;
 mod simple_calendars;
 mod simple_panes;
+mod simple_past;
 mod simple_plugins;
 mod simple_reopen;
 mod simple_tabs;
