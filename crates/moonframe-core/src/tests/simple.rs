@@ -357,3 +357,27 @@ fn an_agent_opens_the_export_panel_even_from_earlier_chats() {
     assert!(open(&ws));
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
+
+#[test]
+fn a_chat_opened_asks_for_all_of_it_even_in_a_view_already_there() {
+    let (_user, mut ws) = simple(&[]);
+    ws.set_host(
+        "chat",
+        service(&[("a", "/mods/window-1"), ("b", "/mods/window-2")]),
+    );
+    ws.take_outbox();
+    // The first takes the place of the empty chat; later ones start views.
+    for (chat, id) in [("1:a", "a"), ("2:b", "b"), ("1:a", "a")] {
+        let (to, msg) = ws
+            .agent_command(SHELL, "show_chat", Some(chat), false)
+            .unwrap();
+        ws.send(&to, &to, msg);
+        let sent = ws.take_outbox();
+        assert!(
+            sent.iter()
+                .any(|(to, _, msg)| to == "chat" && msg.get("focus") == Some(&id.into())),
+            "{chat}: {sent:?}"
+        );
+    }
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}

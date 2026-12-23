@@ -73,12 +73,12 @@ fn only_starters_drive_chats() {
     assert_eq!(answer["ok"], false);
     assert_eq!(answer["reply"], "a");
     assert!(answer["error"].as_str().unwrap().contains("starters"));
-    // Nor may it move the focus: the chat in focus is shared whole.
+    // Nor may it show a chat: the chats shown are shared whole.
     chats.receive(&host, "other", message(r#"{ "focus": "7", "id": "f" }"#));
     assert_eq!(replies(&seen)[1]["ok"], false);
-    assert_eq!(lock(&chats.state).focus, None);
+    assert_eq!(lock(&chats.state).shown.rank("7"), None);
     chats.receive(&host, "chat", message(r#"{ "focus": "7" }"#));
-    assert_eq!(lock(&chats.state).focus.as_deref(), Some("7"));
+    assert!(lock(&chats.state).shown.rank("7").is_some());
     // A starter gets a chat, which fails without the program.
     chats.receive(
         &host,
@@ -178,6 +178,42 @@ fn the_chat_in_view_shares_more_of_its_transcript() {
     assert!(text.len() <= 256 * 1024 + 3 && text.starts_with('…'));
     let full = project::transcript(&transcript, project::FULL_ENTRIES);
     assert_eq!(full["entries"].as_array().unwrap().len(), 20);
+}
+
+#[test]
+fn chats_shown_in_two_windows_both_keep_what_their_menus_offer() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = r#"{ "starters": ["chat"], "program": "/nowhere/herdr-acp" }"#;
+    let (mut chats, host, seen) = chats(dir.path(), settings);
+    for _ in 0..3 {
+        chats.receive(&host, "chat", message(r#"{ "start": "claude" }"#));
+    }
+    let ids: Vec<String> = {
+        let mut state = lock(&chats.state);
+        state.shown = shown::Shown::default();
+        for chat in &mut state.chats {
+            let mut transcript = Transcript::new("Claude");
+            transcript.modes = serde_json::from_value(json!({
+                "current": "default",
+                "available": [{ "id": "default", "name": "Ask First" }],
+            }))
+            .unwrap();
+            chat.transcript = Some(transcript);
+        }
+        state.chats.iter().map(|chat| chat.id.clone()).collect()
+    };
+    for id in &ids[..2] {
+        let focus = json!({ "focus": id }).to_string();
+        chats.receive(&host, "chat/agent-chat#main", message(&focus));
+    }
+    let offered = |id: &str| {
+        let shared = published(&seen);
+        let all = shared["chats"].as_array().unwrap();
+        let chat = all.iter().find(|chat| chat["id"] == id).unwrap();
+        chat["view"]["mode"]["choices"].is_array()
+    };
+    assert!(offered(&ids[0]) && offered(&ids[1]));
+    assert!(!offered(&ids[2]), "one no view shows is short");
 }
 
 /// Against the installed herdr-acp and Claude: starts a chat, attaches,

@@ -1,5 +1,36 @@
 //! Cutting text to a size, and writing durations and token counts.
 
+use std::borrow::Cow;
+
+/// `text` with each MCP tool in it as a person reads it: agents name one
+/// `mcp__maps__find_place`, which is `maps: find place`.
+pub(crate) fn called(text: &str) -> Cow<'_, str> {
+    const MARK: &str = "mcp__";
+    // A command, in backticks, stays as it runs.
+    if !text.contains(MARK) || text.contains('`') {
+        return Cow::Borrowed(text);
+    }
+    let words = text.split(' ').map(|word| {
+        let name = word
+            .strip_prefix(MARK)
+            .and_then(|name| name.split_once("__"))
+            .filter(|(server, tool)| {
+                let plain = |part: &str| {
+                    !part.is_empty()
+                        && part
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
+                };
+                plain(server) && plain(tool)
+            });
+        match name {
+            Some((server, tool)) => Cow::Owned(format!("{server}: {}", tool.replace('_', " "))),
+            None => Cow::Borrowed(word),
+        }
+    });
+    Cow::Owned(words.collect::<Vec<_>>().join(" "))
+}
+
 /// `text`'s first `max` bytes, ending with `…` when cut.
 pub(crate) fn head(text: &str, max: usize) -> String {
     if text.len() <= max {

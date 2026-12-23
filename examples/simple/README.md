@@ -22,7 +22,8 @@ Claude Code, signed in.
 - A new chat starts in the agent's mode that asks before it acts; Claude's
   do whatever its own settings say (`asks` in `providers/chat`). Pick
   another in the line under the box; the shield beside it says whether
-  requests are asked or allowed without asking.
+  requests are asked or allowed without asking. In a mode that never asks,
+  such as Bypass Permissions, what was already waiting goes ahead too.
   Its own window an agent changes without asking (`builds` there): Luau
   files in that window's folder, and the command that checks them. The
   components that came with the app it reads without asking too. A window
