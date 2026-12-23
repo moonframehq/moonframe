@@ -13,6 +13,7 @@
 
 local chat_export = use "chat-export"
 local icon_button = use "icon-button"
+local mcp_servers = use "mcp-servers"
 local simple_chat = use "simple-chat"
 local window_frame = use "window-frame"
 
@@ -137,6 +138,8 @@ local COMMANDS: { AgentCommand } = {
 	{ name = "delete_chat", about = "End a chat and take it off the list, for good.", msg = "delete-chat", value = "a chat's `id` in `chats`", asks = true },
 	{ name = "set_model", about = "Change the model a chat runs on.", msg = "set-model", value = "a chat's `id`, a space, and a choice's `id` in `model.choices`", asks = true },
 	{ name = "set_effort", about = "Change how hard a chat's model thinks.", msg = "set-effort", value = "a chat's `id`, a space, and a choice's `id` in `effort.choices`", asks = true },
+	{ name = "show_tools", about = "Open the panel of the user's MCP servers, to add one, sign in or turn one off.", msg = "show-tools" },
+	{ name = "add_mcp_server", about = "Add an MCP server that every chat gets from now on (chats started before may need starting again). Never one the user did not ask for.", msg = "add-mcp", value = "a preset's `id` in `mcp.presets`, or the server's https URL", asks = true },
 }
 
 -- What an agent is told of the app as it shows.
@@ -153,6 +156,19 @@ local function tells(state: State, app: any): any
 		})
 	end
 	local told: { [string]: any } = { chats = chats, list_open = state.history, window_hidden = state.alone }
+	if app.mcp and app.mcp.available then
+		local servers: { any } = {}
+		for _, server in app.mcp.servers or {} do
+			table.insert(servers, { name = server.name, state = server.state, tools = server.tools })
+		end
+		local presets: { any } = {}
+		for _, preset in app.mcp.presets or {} do
+			if not preset.added then
+				table.insert(presets, { id = preset.id, name = preset.name })
+			end
+		end
+		told.mcp = { servers = servers, presets = presets }
+	end
 	for _, chat in state.chats do
 		if chat.n == state.current then
 			local live = record(app, chat.chat)
@@ -173,6 +189,15 @@ end
 
 -- What the user is asked before an agent does one of those that ask.
 local function question(state: State, app: any, command: string, value: string?): string?
+	if command == "add_mcp_server" then
+		local target = value or ""
+		for _, preset in (app.mcp and app.mcp.presets) or {} do
+			if preset.id == target then
+				target = `{preset.name} ({preset.target})`
+			end
+		end
+		return `Add the MCP server {target} for every chat, here and in Sheprd?`
+	end
 	local id, choice = string.match(value or "", "^(%S+)%s*(.*)$")
 	for _, chat in all_chats(state, app) do
 		if `{chat.window}:{chat.chat}` == id then
@@ -402,6 +427,9 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg == "hide-window" or msg == "show-window" then
 		state.alone = msg == "hide-window"
 		state.history = false
+	elseif msg == "show-tools" then
+		state.history = false
+		return state, { { to = "mcp-servers#tools", msg = "open" } }
 	elseif msg == "make-room" then
 		return state, { { to = "app:grow", msg = ROOM } }
 	elseif msg == "share-chat" then
@@ -412,6 +440,10 @@ local function step(state: State, msg: any): (State?, { any }?)
 		end
 	elseif type(msg) ~= "table" then
 		return nil, nil
+	elseif msg.msg == "add-mcp" then
+		local value = msg.value or ""
+		local add = if string.match(value, "^https://") then { url = value } else value
+		return state, { { to = "provider:mcp", msg = { add = add } } }
 	elseif type(msg.msg) == "string" and string.match(msg.msg, "^%l+%-%l+$") then
 		return run(state, msg.msg, msg.value or "")
 	elseif msg.topic == "simple/open" then
@@ -540,6 +572,7 @@ return mod<<State>> {
 				there and state.alone and icon_button { icon = "app-window", size = "small", tooltip = "Show the window again (⌘\\)", msg = "alone" },
 				-- Drawn in Earlier Chats too, to hear an agent open it from there.
 				chat and chat_export { id = `export-{chat.n}`, hidden = state.history, chat = chat.chat, title = title_of(app, chat), mac = app.window.platform == "macos" },
+				mcp_servers { id = "tools", mcp = app.mcp },
 				icon_button { icon = "history", size = "small", tooltip = "Earlier chats (⌘Y)", active = state.history, msg = "history" },
 				icon_button { icon = "square-pen", size = "small", tooltip = "New chat (⌘N)", msg = "new" },
 			},

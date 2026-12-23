@@ -5,8 +5,8 @@
 use {
     crate::{Chat, Phase, Shared, lock, own, program, send},
     herdr_chat_protocol::{
-        ClientKind, ClientMessage, Command, CommandId, EndpointId, PermissionId, REVISION,
-        ServerMessage, VERSION, read_frame, write_frame,
+        ClientKind, ClientMessage, Command, CommandId, EndpointId, PermissionId, ServerMessage,
+        VERSION, read_frame, write_frame,
     },
     moonframe_providers::Handle,
     serde_json::json,
@@ -73,6 +73,11 @@ fn run(shared: &Shared, host: &Handle, id: &str, endpoint: &EndpointId) {
     }
 }
 
+/// The protocol revision this client reads: what came after it (delta
+/// snapshots, lazy media, history pages) it never asks for, so a newer
+/// program keeps sending it whole snapshots and changes.
+const READS: u32 = 6;
+
 fn closing(shared: &Shared, id: &str) -> bool {
     let state = lock(shared);
     state.detached || state.chat(id).is_none_or(|chat| chat.closing)
@@ -83,9 +88,14 @@ fn session(shared: &Shared, host: &Handle, id: &str, mut stream: UnixStream) -> 
     let since = lock(shared).chat(id).and_then(|chat| chat.cursor);
     let hello = ClientMessage::Hello {
         client: ClientKind::Gui,
-        revision: REVISION,
+        revision: READS,
         since,
         version: VERSION,
+        auth: false,
+        drafts: false,
+        initial_tail: 0,
+        lazy_media: false,
+        viewed: false,
     };
     if write_frame(&mut stream, &hello).is_err() {
         return false;
@@ -170,6 +180,12 @@ fn session(shared: &Shared, host: &Handle, id: &str, mut stream: UnixStream) -> 
                 }
             },
             ServerMessage::Bye { .. } => return true,
+            // Answers to commands, or a revision, this client never asks for.
+            ServerMessage::DeltaSnapshot(_)
+            | ServerMessage::History { .. }
+            | ServerMessage::RailTabSource { .. }
+            | ServerMessage::Media { .. }
+            | ServerMessage::Outline { .. } => {},
         }
         if state.builds
             && let Some(chat) = state.chat_mut(id)

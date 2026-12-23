@@ -1,0 +1,22 @@
+[package]
+description            = "The user's own MCP servers, the ones Sheprd's gateway gives every chat: the `mcp` native provider"
+edition.workspace      = true
+license.workspace      = true
+name                   = "moonframe-mcp-servers"
+publish.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[dependencies]
+herdr-mcp.workspace           = true
+moonframe-core.workspace      = true
+moonframe-providers.workspace = true
+serde_json.workspace          = true
+tracing.workspace             = true
+
+[dev-dependencies]
+tempfile.workspace = true

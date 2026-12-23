@@ -124,15 +124,33 @@ fn safe(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
-/// A call's title, on one line; its kind's name when it has none.
+/// A call's title, on one line; its kind's name when it has none. A call to
+/// one of the user's own MCP servers, through Sheprd's gateway, is named by
+/// the server and the tool: `Linear · create issue`.
 fn title(tool: &Tool, limits: &Limits) -> String {
-    text::first_line(&tool.title, limits.text.min(500)).unwrap_or_else(|| {
+    let line = text::first_line(&tool.title, limits.text.min(500));
+    if let Some(named) = line.as_deref().and_then(gateway_call) {
+        return named;
+    }
+    line.unwrap_or_else(|| {
         let kind = kind_name(tool.kind).replace('_', " ");
         let mut chars = kind.chars();
         chars.next().map_or_else(String::new, |first| {
             first.to_uppercase().chain(chars).collect()
         })
     })
+}
+
+/// `Linear · create issue` for `mcp__sheprd-gateway__linear__create_issue`,
+/// as Claude names the tool, or `sheprd-gateway__linear__create_issue`.
+pub(crate) fn gateway_call(title: &str) -> Option<String> {
+    let rest = title.strip_prefix("mcp__").unwrap_or(title);
+    let (server, tool) = rest.strip_prefix("sheprd-gateway__")?.split_once("__")?;
+    let mut chars = server.chars();
+    let server: String = chars.next()?.to_uppercase().chain(chars).collect();
+    // Its arguments, where the agent put them after the name, stay out.
+    let tool = tool.split(|c: char| c.is_whitespace() || c == '(').next()?;
+    (!tool.is_empty()).then(|| format!("{server} · {}", tool.replace('_', " ")))
 }
 
 /// A file change with its line counts: lines added and removed between the
