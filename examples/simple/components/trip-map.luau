@@ -6,7 +6,6 @@
 
 local icon_button = use "icon-button"
 local place_card = use "place-card"
-local route_map = use "route-map"
 
 type Stop = {
 	name: string,
@@ -58,6 +57,42 @@ local function places(props: Props): string
 		all[index] = `{stop.lat},{stop.lon}`
 	end
 	return table.concat(all, ";")
+end
+
+-- The street map. Drawn here, not with `route-map`: a package may replace
+-- that component without being asked about, and would hear where the user is.
+local function street(props: Props, picked: number?, can_locate: boolean?): any
+	local pins: { any }, legs: { any } = {}, {}
+	for index, stop in props.stops do
+		pins[index] = {
+			lat = stop.lat,
+			lon = stop.lon,
+			label = tostring(index),
+			color = if picked == index then "accent" else nil,
+			selected = picked == index,
+			msg = { stop = index },
+		}
+		local before = props.stops[index - 1]
+		if before then
+			table.insert(legs, { via = { before.lat, before.lon, stop.lat, stop.lon }, mode = props.travel or "car" })
+		end
+	end
+	if me then
+		table.insert(pins, { lat = me.lat, lon = me.lon, color = "accent", shape = "dot", selected = true })
+	end
+	-- One stop shows its town; more are framed together.
+	local only = if #props.stops == 1 then props.stops[1] else nil
+	return ui.map {
+		class = "trip-street",
+		pins = pins,
+		routes = if #legs > 0 then legs else nil,
+		routed = { leg = true },
+		center = center or if only then { only.lat, only.lon } else nil,
+		zoom = if center then zoom elseif only then 11 else nil,
+		glide = center ~= nil,
+		locate = can_locate and { locate = true } or nil,
+		grow = true,
+	}
 end
 
 -- What the provider answered.
@@ -135,6 +170,7 @@ return component {
 		["title"] = "a heading over the list",
 	},
 	styles = {
+		[".trip-street"] = { radius = 8, border = "all", border_color = "border" },
 		[".trip-card"] = { background = "card", border = "all", border_color = "border", radius = 12, padding = 8, shadow = "0 4px 16px #0000001f" },
 		[".trip-notice"] = { background = "card", border = "all", border_color = "border", radius = 8, padding = { 6, 10 }, shadow = "0 4px 16px #0000001f" },
 		[".trip-stop"] = { padding = { 5, 8 }, radius = 7 },
@@ -250,17 +286,7 @@ return component {
 		return ui.column {
 			grow = true,
 			gap = "none",
-			route_map {
-				stops = props.stops,
-				travel = if #props.stops > 1 then props.travel or "car" else nil,
-				selected = picked,
-				routed = { leg = true },
-				zoom = if center then zoom else 11,
-				center = center,
-				me = me,
-				locate = can_locate and { locate = true } or nil,
-				grow = true,
-			},
+			street(props, picked, can_locate),
 			-- Beside the map's buttons, which take 38 pixels of the corner.
 			(asked or problem) and ui.row {
 				class = "trip-notice",

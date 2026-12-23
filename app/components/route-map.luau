@@ -28,9 +28,6 @@ type Props = {
 	marker: string?,
 	selected: number?,
 	zoom: number?,
-	center: { number }?,
-	me: { lat: number, lon: number }?,
-	locate: any,
 	event: string?,
 	routed: any,
 	height: number?,
@@ -67,10 +64,7 @@ return component {
 		["provider"] = "where the tiles come from (default \"openstreetmap\"); see `MapProvider` in types/moonframe.d.luau",
 		["key"] = "the provider's API key, for those that need one",
 		["selected"] = "index of the stop drawn in the accent colour",
-		["zoom"] = "with a single stop, how close to show it (11 is a town, 14 a neighbourhood); without it, as close as the map goes; with `center`, how close to show that",
-		["center"] = "{ lat, lon } to go to instead of framing the stops; a new one moves the map there",
-		["me"] = "{ lat, lon } of the user, drawn as a dot",
-		["locate"] = "draws a \"Go to My Location\" button, sent with the map's `zoom` added on a click: find the place, then give it as `me` and `center`",
+		["zoom"] = "with a single stop, how close to show it (11 is a town, 14 a neighbourhood); without it, as close as the map goes",
 		["event"] = "key of the message a click on a stop sends, default \"stop\": { stop = index }",
 		["height"] = "pixels (default: fill the parent)",
 		["grow"] = "take the free space along the parent's axis",
@@ -100,9 +94,6 @@ return component {
 				msg = { [props.event or "stop"] = index },
 			}
 		end
-		if props.me then
-			table.insert(pins, { lat = props.me.lat, lon = props.me.lon, color = "accent", shape = "dot", selected = true } :: any)
-		end
 		local legs: { any }? = props.legs
 		if not legs and props.travel then
 			local routed = {}
@@ -120,10 +111,8 @@ return component {
 			pins = pins :: any,
 			routes = legs :: any,
 			routed = props.routed,
-			center = props.center or if only then { only.lat, only.lon } else nil,
-			zoom = if only or props.center then props.zoom else nil,
-			glide = props.center ~= nil,
-			locate = props.locate,
+			center = if only then { only.lat, only.lon } else nil,
+			zoom = if only then props.zoom else nil,
 			to = props.to,
 			height = props.height,
 			grow = props.grow,

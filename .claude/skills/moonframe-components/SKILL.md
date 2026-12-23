@@ -3613,22 +3613,19 @@ rich_text { parts = {
 
 | Prop | Meaning |
 | --- | --- |
-| `center` | { lat, lon } to go to instead of framing the stops; a new one moves the map there |
 | `event` | key of the message a click on a stop sends, default "stop": { stop = index } |
 | `grow` | take the free space along the parent's axis |
 | `height` | pixels (default: fill the parent) |
 | `key` | the provider's API key, for those that need one |
 | `legs` | list of { points = { lat1, lon1, ... } (drawn as they are) or via = { lat1, lon1, ... } and mode ("walk", "bike", "car", routed along streets), color?, dashed? } |
-| `locate` | draws a "Go to My Location" button, sent with the map's `zoom` added on a click: find the place, then give it as `me` and `center` |
 | `marker` | how stops are drawn: "disc" (default) or "balloon" (a pin above the place) |
-| `me` | { lat, lon } of the user, drawn as a dot |
 | `provider` | where the tiles come from (default "openstreetmap"); see `MapProvider` in types/moonframe.d.luau |
 | `routed` | sent once each routed leg's way is known, with `route` (the leg, from 1), `seconds` and `meters` added |
 | `selected` | index of the stop drawn in the accent colour |
 | `stops` | list of { lat, lon, label? (default its number), icon? (instead of the label), color? } |
 | `to` | mod to send messages to, if not the drawing one |
 | `travel` | without `legs`: join each stop to the next along streets, "walk", "bike" or "car" |
-| `zoom` | with a single stop, how close to show it (11 is a town, 14 a neighbourhood); without it, as close as the map goes; with `center`, how close to show that |
+| `zoom` | with a single stop, how close to show it (11 is a town, 14 a neighbourhood); without it, as close as the map goes |
 
 **Styles:** `.route-map`
 
