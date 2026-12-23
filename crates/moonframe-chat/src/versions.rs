@@ -330,8 +330,8 @@ impl Versions {
     }
 
     /// Whether the window `chat` writes is not kept yet as its last turn left
-    /// it, so that Auto starts no other. [`watch`] wakes the provider once it
-    /// is.
+    /// it, so that no other starts and changes the files being read. [`watch`]
+    /// wakes the provider once it is.
     pub(crate) fn waits(&self, chat: &Chat) -> bool {
         if self.places.is_none() {
             return false;
@@ -437,11 +437,7 @@ pub(crate) fn watch(shared: &Shared, host: &Handle) {
         let spawned = thread::Builder::new()
             .name("chat-versions".to_owned())
             .spawn(move || {
-                // Read before waiting for any other work, as the user may
-                // already have asked for more.
-                let kept = files::read(&job.folder())
-                    .and_then(|files| files.ok_or_else(|| "no window yet".to_owned()))
-                    .and_then(|files| keep_turn(&keeping.shared, &job, &files));
+                let kept = change(&keeping.shared, &job, &Now::default(), |_, _, _| Ok(()));
                 if let Err(error) = kept {
                     tracing::debug!("chat: no version kept: {error}");
                 }
@@ -472,29 +468,6 @@ impl Drop for Keeping {
     }
 }
 
-/// Keeps `files`, those of the window of `job` as a turn ended. They may have
-/// changed since.
-fn keep_turn(shared: &Shared, job: &Job, files: &Files) -> Result<(), String> {
-    let work = Arc::clone(&lock(shared).versions.work);
-    let _work = work.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut window = window(shared, job);
-    let since = !matches!(files::read(&job.folder()), Ok(Some(now)) if now == *files);
-    // The user went back to another version, which kept this one first.
-    let listed = |version: &Version| job.files_of(&version.id).is_ok_and(|kept| kept == *files);
-    if since && window.list.iter().any(listed) {
-        return Ok(());
-    }
-    job.keep(&mut window, files, &Now::default())?;
-    list_window(shared, job, window, files)
-}
-
-/// What is known of the window of `job`.
-fn window(shared: &Shared, job: &Job) -> Window {
-    let state = lock(shared);
-    let window = state.versions.windows.get(&job.window);
-    window.cloned().unwrap_or_default()
-}
-
 /// Keeps the window of `job` as it is, then does `then` with it and its files,
 /// and lists what came of it.
 fn change<T>(
@@ -506,27 +479,25 @@ fn change<T>(
     let work = Arc::clone(&lock(shared).versions.work);
     let _work = work.lock().unwrap_or_else(PoisonError::into_inner);
     let files = files::read(&job.folder())?.ok_or("this chat has no window yet")?;
-    let mut window = window(shared, job);
+    let mut window = {
+        let state = lock(shared);
+        state
+            .versions
+            .windows
+            .get(&job.window)
+            .cloned()
+            .unwrap_or_default()
+    };
     job.keep(&mut window, &files, now)?;
     let done = then(job, &mut window, &files);
-    let files = files::read(&job.folder())?.ok_or("this chat has no window yet")?;
-    list_window(shared, job, window, &files)?;
-    done
-}
-
-/// Writes and lists `window`, whose files are `files`.
-fn list_window(
-    shared: &Shared,
-    job: &Job,
-    mut window: Window,
-    files: &Files,
-) -> Result<(), String> {
     let saved = window
         .saved
         .as_ref()
         .and_then(|id| lock(shared).versions.saved(id).ok().cloned());
     window.changed = match &saved {
-        Some(saved) => *files != saved.files(&job.places.mods)?,
+        Some(saved) => {
+            files::read(&job.folder())?.as_ref() != Some(&saved.files(&job.places.mods)?)
+        },
         None => {
             window.saved = None;
             false
@@ -546,7 +517,7 @@ fn list_window(
         let _ = fs::remove_dir_all(job.kept());
     }
     state.dirty = true;
-    Ok(())
+    done
 }
 
 /// Does the `action` of `message`, sent by `from` of the mod `owner`, on a

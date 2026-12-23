@@ -426,15 +426,12 @@ fn a_saved_ui_renamed_or_deleted_during_an_update_loses_nothing() {
 }
 
 #[test]
-fn a_version_is_what_its_turn_left_though_the_next_one_started() {
+fn a_chat_waits_until_its_window_is_kept_as_the_turn_left_it() {
     let app = App::new();
     plan(&app);
-    let (job, waits) = {
+    let waits = || {
         let state = lock(&app.shared);
-        (state.versions.job(&state.chats[0]).unwrap(), || {
-            let state = lock(&app.shared);
-            state.versions.waits(&state.chats[0])
-        })
+        state.versions.waits(&state.chats[0])
     };
     let until = Instant::now() + Duration::from_secs(20);
     while waits() {
@@ -455,18 +452,4 @@ fn a_version_is_what_its_turn_left_though_the_next_one_started() {
         assert!(Instant::now() < until, "the calendar is still being kept");
         thread::sleep(Duration::from_millis(5));
     }
-
-    // A turn the user started at once: its half written files are no version.
-    app.file("window-1/main.luau", "a map");
-    let ended = files::read(&job.folder()).unwrap().unwrap();
-    app.file("window-1/main.luau", "half written");
-    keep_turn(&app.shared, &job, &ended).unwrap();
-    let list = app.versions();
-    assert_eq!(list.len(), 3);
-    let newest = job.files_of(list[0]["id"].as_str().unwrap()).unwrap();
-    assert!(newest == ended);
-    assert_eq!(app.text("window-1/main.luau"), "half written");
-    // Nor is one the user went back from a second one.
-    keep_turn(&app.shared, &job, &ended).unwrap();
-    assert_eq!(app.versions().len(), 3);
 }
