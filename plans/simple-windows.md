@@ -1,8 +1,8 @@
 # Simple on Windows
 
-Status (2026-12-23): step 2 is under way in #634; the rest is not built. Findings
-come from reading the code
-and the released files on a Mac. Nothing here has been run on Windows yet.
+Status (2026-12-23): step 2 is under way in #634; the rest is not built.
+Findings come from reading the code and the released files on a Mac. Nothing
+here has been run on a real Windows computer yet.
 
 Ship Simple for Windows as a real Windows app: it installs, looks, chats,
 updates and uninstalls as people there expect, with no feature quietly missing.
