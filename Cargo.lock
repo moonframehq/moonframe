@@ -9005,6 +9005,7 @@ name = "moonframe-providers"
 version = "1.11.0"
 dependencies = [
  "base64 0.23.1",
+ "chrono",
  "futures",
  "libc",
  "moonframe-core",

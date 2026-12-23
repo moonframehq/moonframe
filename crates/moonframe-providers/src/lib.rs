@@ -49,6 +49,7 @@ mod asynchronous;
 mod builtin;
 #[cfg_attr(not(feature = "wasm"), allow(dead_code))]
 mod capability;
+pub mod clock;
 pub mod collection;
 mod consent;
 mod correlation;
