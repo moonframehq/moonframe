@@ -919,7 +919,9 @@ must stay plain data (see the rules above): a function in it is not saved.
 
 **A mod mounted with an id** is an instance with its own state:
 `ui.mount { "explorer", id = "files-2", props = { root = "app" } }`. Its key
-is `explorer#files-2`, the same wherever it is mounted. It runs the mod's
+is `explorer#files-2`, the same wherever it is mounted (a chat's window,
+`window-<number>`, only where the shell mounts it: any other mod's mount is
+kept under that mod and has none of the chat's permissions). It runs the mod's
 file in a Luau state of its own; `init`, `update` and `view` get `props`
 last. Without an id, `ui.mount "explorer"` draws the mod itself, as before.
 
@@ -3214,8 +3216,7 @@ it stands, and a mod in the provider's `[settings] accounts` (`forge` as
 shipped) sends it `{ sign_in = true }` (a device code: `auth.code` and
 `auth.url` to show, answered once the user approved it), `{ token =
 "<pasted token>" }` (or `{ token = true, value }`, as an input's `submit`
-sends it; `ui.input` shows what is typed, so `forge-sign-in` offers no
-such field and a token pasted into one stays on screen), `{ use_cli = true }` (gh's or glab's own sign-in, read from it
+sends it), `{ use_cli = true }` (gh's or glab's own sign-in, read from it
 each time), `{ cancel = true }` or `{ sign_out = true }`, each answered
 `{ reply, action, ok, login | message | error }`. A device sign-in goes
 through Moonframe's own OAuth apps on github.com and gitlab.com, whose
@@ -3235,8 +3236,40 @@ requires signing in again.
 Components: `forge-pr` (a branch's request: number by tone, checks dot,
 +/− lines, opens on click; `branch = worktree.branch` beside worktrees),
 `forge-account` (the title bar's account button), `forge-sign-in` (a
-ready-made body for the app's own dialog); `mods/forge` puts them in the
+ready-made body for the app's own dialog; its `done` tells the mod drawing
+it that someone signed in); `mods/forge` puts them in the
 starter's title bar. `{ to = "app:open", msg = url }` opens a web page.
+
+**Any other service signs in the same way**: a mail server, a model
+provider. Its provider keeps the secret (`herdr-credentials` in a native
+one, or as in a wasm one the `secrets` capability: `host.host_call("secrets",
+"get" | "set" | "delete", args)`, with `capabilities = ["secrets"]`), publishes `auth` as above and
+takes the same messages, only from the mods its `accounts` name; a form
+comes as `{ sign_in = true, method, fields = { [id] = text } }`. The
+component `sign-in` draws it from a list of `methods` (`browser`, `device`,
+`token`, `fields`, `cli`), and `account-row` lists services with a
+`sign-in` under the open one. Two more things `auth` may say: `status =
+"expired"`, and `detail`, a line on how it is signed in. Never publish the
+secret, not even in part you would not print, and don't keep one in a
+mod's state, which is saved to disk: `sign-in` holds what is typed in
+memory until it is sent. An agent reading a mod's view sees `(hidden)` for a
+`secret` field.
+
+`app.accounts` (accounts; the `accounts` feature, on in the starter's binary,
+with a provider.toml as in `examples/simple/providers/accounts`): services a
+window and its agent use without ever holding a token. The provider signs in,
+and makes each request itself, only to the paths its table lists
+(`crates/moonframe-accounts/src/service.rs`; a new service is an entry there).
+Any mod sends `{ id, request = { account = "fastmail", path =
+"/jmap/session", method?, body? } }` and hears `{ reply = id, ok, status, body
+| error }`, maybe minutes later: the user is asked once for each mod, and for
+every request that changes something. Only the mods in `[settings] accounts`
+sign in (`{ account, token }`, `sign_out`; `sign-in` with `account = <id>`
+sends them) and answer (`{ answer = <ask id>, allow }`, `{ allow = <mod>,
+account }`, `{ revoke = <mod>, account? }`). They also hear `{ ask, what,
+text }`, all a change would send: show it whole, and keep it out of state.
+Agents that write a mod get the tools `accounts` and `account_request` in its
+name. `examples/simple/components/simple-accounts.luau` is the whole UI.
 
 | field | shape |
 |---|---|
@@ -3778,6 +3811,10 @@ of that name with its own `[settings]`: a `providers/git` widening git's
 `writers` lets that package's mods commit and push, so read those too.
 Likewise a package's mod named like a writer (`mods/status`) takes the
 user's place and its right to commit and push; install names it and asks.
+So does a component named like one the app draws (`components/dialog`): it
+runs as the mod that draws it, the shell included, with all it may do. The
+yes is kept in `replaces.toml`; without one the app's own component is used,
+also when the app brings that name later (`mod update` then asks).
 Remote URLs reach mods without the credentials they may carry. To publish, push the
 repository anywhere git can clone from and share the install line. When
 the user asks to share something they built in `~/.config/moonframe`,

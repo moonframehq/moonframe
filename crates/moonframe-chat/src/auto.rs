@@ -297,8 +297,9 @@ pub(crate) fn mark(state: &State, id: &str, mut command: Command) -> (Command, O
 }
 
 impl Chats {
-    /// Takes what a view says of its draft, and a window's closing: news
-    /// that is shared with no one, so it is neither answered nor published.
+    /// Takes what a view says of its draft, and a window's closing: news that
+    /// is not answered. Only a closing may change what is shared, as the copy
+    /// the window showed goes with it.
     pub(crate) fn heard_hold(&self, view: View, message: &Value) -> bool {
         // The app itself, which no mod can pass for: its names are not empty.
         if view.1.is_empty() && message.get("closed").is_some() {
@@ -308,6 +309,9 @@ impl Chats {
                 .holds
                 .retain(|(_, (origin, _))| *origin != view.0);
             state.history.closed(view.0);
+            if state.copies.closed(view.0.window()) {
+                state.dirty = true;
+            }
             return true;
         }
         let Some(held) = message.get("auto_hold").and_then(Value::as_bool) else {

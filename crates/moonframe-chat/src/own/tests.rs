@@ -287,7 +287,13 @@ fn an_agent_manages_the_app_with_the_apps_own_tools_only() {
             "{name}"
         );
     }
+    for name in ["accounts", "account_request"] {
+        let name = format!("mcp__moonframe-accounts__{name}");
+        assert!(tool(&name, json!({})), "{name}");
+    }
     for name in [
+        "mcp__moonframe-accounts__answer",
+        "mcp__moonframe-app__accounts__accounts",
         "mcp__moonframe-app__other",
         "mcp__moonframe-app__look; rm -rf ~",
         "mcp__moonframe-apps__look",

@@ -456,6 +456,9 @@ impl Native for Chats {
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
         let message = to_json(&message);
         if self.heard_hold((host.origin(), from.to_owned()), &message) {
+            if message.get("closed").is_some() {
+                self.publish(host);
+            }
             return;
         }
         let reply = message.get("id").cloned();

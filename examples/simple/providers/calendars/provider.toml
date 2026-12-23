@@ -1,0 +1,18 @@
+# The user's own calendars, as the Mac's Calendar app has them (iCloud,
+# Google, Exchange), for the windows and agents the user lets read them: the
+# app asks before each window's first look and before the agents', then macOS
+# asks once for the app. Read-only, and only from the app's bundle (`just
+# bundle-app`), as macOS lets no bare executable ask.
+#
+# `app.calendars = { available, error? }` says whether it can, and nothing
+# more, as every mod reads `app`. A window sends it `{ show = { view, at } }`
+# and hears `{ calendar = { state, title, days, events, ... } }`, again when
+# they change (components/calendar-window). A native provider: Rust built into
+# the app (crates/moonframe-calendars, the `calendars` feature).
+interval = 60.0
+kind     = "native"
+start    = "always"
+
+[settings]
+# True shows made-up events instead, to try a window without anyone's.
+sample = false

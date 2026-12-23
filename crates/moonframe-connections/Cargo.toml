@@ -1,0 +1,18 @@
+[package]
+description            = "The accounts and data an app is connected to, who in it may read them, and how its user is asked: for any app, with no window toolkit"
+edition.workspace      = true
+license.workspace      = true
+name                   = "moonframe-connections"
+publish.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

@@ -15,9 +15,9 @@
 -- only show a chat or an empty new one, and hear what is shown on
 -- `simple/chats`.
 
+local beside_chat = use "beside-chat"
 local chat_history = use "chat-history"
 local chat_settings = use "chat-settings"
-local chat_stage = use "chat-stage"
 local example_chat = use "example-chat"
 local favorite_pills = use "favorite-pills"
 local history_watch = use "history-watch"
@@ -73,6 +73,8 @@ type State = {
 	-- The window has grown past the launcher, so closing Earlier Chats
 	-- leaves it as it is rather than giving the room back.
 	roomy: boolean,
+	-- The Accounts panel shows.
+	accounts: boolean?,
 	-- The Tools panel is open, so closing Earlier Chats keeps the room it
 	-- needs (components/mcp-servers).
 	tools: boolean,
@@ -251,6 +253,7 @@ local COMMANDS: { AgentCommand } = {
 	{ name = "show_window", about = "Show the chat's window beside it again.", msg = "show-window" },
 	{ name = "make_room", about = "Make the app's window larger, if it is smaller than a chat's window needs.", msg = "make-room" },
 	{ name = "send_copy", about = "Open the panel where the user makes a copy of the chat shown, a file someone else opens in their own Simple.", msg = "send-copy" },
+	{ name = "show_accounts", about = "Open the panel where the user signs in to services, such as their mail, and sees which chats may use them.", msg = "show-accounts" },
 	{ name = "export_debug", about = "Open the panel where the user exports the chat shown for debugging: a zip with all in it, to find what went wrong. Simple cannot open it again.", msg = "export-debug" },
 	{ name = "delete_chat", about = "End a chat and take it off the list, for good.", msg = "delete-chat", value = "a chat's `id` in `chats`", asks = true },
 	{ name = "add_favorite", about = "Mark a chat as a favorite, offered with each new chat and never dropped for being old.", msg = "add-favorite", value = "a chat's `id` in `chats`" },
@@ -449,8 +452,14 @@ local function empty(state: State)
 	state.example = nil
 end
 
+-- Takes back what the window of that number may use: its chat is gone, or
+-- a new one has its number.
+local function revoke(number: number): any
+	return { to = "provider:accounts", msg = { revoke = `window-{number}` } }
+end
+
 -- Takes a chat off the list, and ends it.
-local function forget(state: State, id: string): (State, { any })
+local function forget(state: State, id: string, window: number?): (State, { any })
 	for index, row in state.favorites do
 		if row.chat == id then
 			table.remove(state.favorites, index)
@@ -466,7 +475,7 @@ local function forget(state: State, id: string): (State, { any })
 			break
 		end
 	end
-	return state, { { to = "provider:chat", msg = { close = id } } }
+	return state, { { to = "provider:chat", msg = { close = id } }, window and revoke(window) or nil }
 end
 
 -- One of `COMMANDS` with a value, as an agent ran it.
@@ -478,7 +487,7 @@ local function run(state: State, command: string, value: string): (State, { any 
 	if command == "show-chat" then
 		return state, open(state, { window = tonumber(number), chat = id })
 	elseif command == "delete-chat" then
-		return forget(state, id)
+		return forget(state, id, tonumber(number))
 	elseif command == "add-favorite" or command == "remove-favorite" then
 		return state, { { to = "provider:chat", msg = { favorite = id, on = command == "add-favorite" } } }
 	elseif command == "move-chat" and choice and choice ~= "" then
@@ -577,6 +586,10 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg == "hide-window" or msg == "show-window" then
 		state.alone = msg == "hide-window"
 		state.history = false
+	elseif msg == "accounts-open" or msg == "accounts-closed" then
+		state.accounts = msg == "accounts-open"
+	elseif msg == "show-accounts" then
+		return state, { { to = "simple-accounts#accounts", msg = "open" } }
 	elseif msg == "tools-open" then
 		state.tools = true
 	elseif msg == "tools-closed" then
@@ -600,9 +613,14 @@ local function step(state: State, msg: any): (State?, { any }?)
 		end
 	elseif type(msg) ~= "table" then
 		return nil, nil
-	elseif msg.ask then
+	elseif type(msg.ask) == "table" then
 		-- What Earlier Chats and Settings ask the provider: only the shell may.
 		return state, { { to = "provider:chat", msg = msg.ask } }
+	elseif msg.ask then
+		-- A question about an account, from the `accounts` provider, with what
+		-- a change would send.
+		state.roomy = true
+		return state, { { to = "simple-accounts#accounts", msg = msg } }
 	elseif type(msg.reply) == "string" and string.match(msg.reply, "^history:") then
 		-- One that comes after the list closed is for nobody.
 		return state, if state.history then { { to = "chat-history#list", msg = msg } } else nil
@@ -685,21 +703,22 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg.started then
 		-- The first prompt of the chat of that number started its session.
 		local number = window_number(msg.cwd)
+		state.roomy = true
 		if number then
 			state.current = msg.started
 			state.copy = nil
 			state.example = nil
 			state.last = math.max(state.last, msg.started)
 			table.insert(state.chats, 1, { n = msg.started, window = number, chat = msg.chat, title = first_line(msg.prompt or "") })
+			return state, { { to = "app:grow", msg = CHAT }, revoke(number) }
 		end
-		state.roomy = true
 		return state, { { to = "app:grow", msg = CHAT } }
 	elseif msg.msg == "link" then
 		if string.match(msg.url or "", "^https?://") then
 			return state, { { to = "app:open", msg = msg.url } }
 		end
 	elseif msg.forget then
-		return forget(state, msg.forget)
+		return forget(state, msg.forget, msg.window or window_number(msg.cwd))
 	end
 	return nil, nil
 end
@@ -857,7 +876,7 @@ return mod<<State>> {
 			wanted = around,
 		}
 		local function stage(seat: number | string, name: string?, said: any, at: any, room: number?): any
-			return chat_stage { app = app, n = seat, room = room, mod = name, talk = said, there = there, shown = beside, place = at, taken = taken, roomy = ROOM, chat = CHAT }
+			return beside_chat { window = app.window, n = seat, room = room or 0, name = name, talk = said, there = there, shown = beside, place = at, taken = taken, full = ROOM, chat_height = CHAT.height }
 		end
 		local body: any
 		if state.history then
@@ -901,6 +920,7 @@ return mod<<State>> {
 				chat = if chat then { n = chat.n, id = chat.chat, title = title_of(live, chat), mod = if written then `window-{chat.window}` else nil } else nil,
 				listed = state.history,
 				topics = state.chats,
+				accounts = state.accounts,
 				panel = if has_panel and not panel then { width = with_panel, lit = agent_tabs } else nil,
 			},
 			state.refused and ui.row { class = "simple-refused", shrink = false, justify = "center", ui.text { state.refused, size = "small", tone = "warning", wrap = true } },

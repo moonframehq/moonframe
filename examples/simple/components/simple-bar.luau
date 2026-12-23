@@ -6,6 +6,7 @@ local chat_share = use "chat-share"
 local history_button = use "history-button"
 local icon_button = use "icon-button"
 local mcp_servers = use "mcp-servers"
+local simple_accounts = use "simple-accounts"
 local simple_ideas = use "simple-ideas"
 
 type Props = {
@@ -18,8 +19,30 @@ type Props = {
 	chat: { n: number, id: string, title: string, mod: string? }?,
 	listed: boolean?,
 	topics: { any }?,
+	accounts: boolean?,
 	panel: { width: number, lit: boolean }?,
 }
+
+-- Each chat's title by its window's mod: who asks for an account. The shell
+-- draws as a chat streams, so it is one pass, and none unless they show: in
+-- a question, or in the open panel.
+local function parties(app: any, topics: { any }, open: boolean): { [string]: string }
+	local titles: { [string]: string } = {}
+	local accounts = app.accounts
+	if #accounts.asks == 0 and not (open and #accounts.grants + #accounts.denied > 0) then
+		return titles
+	end
+	for _, chat in topics do
+		titles[`window-{chat.window}`] = chat.title or "New chat"
+	end
+	for _, chat in (app.chat and app.chat.chats) or {} do
+		local party = string.match(chat.cwd or "", "window%-%d+$")
+		if party and chat.owner == "shell" then
+			titles[party] = (chat.view and chat.view.title) or titles[party] or "New chat"
+		end
+	end
+	return titles
+end
 
 return component {
 	title = "Simple Bar",
@@ -36,7 +59,8 @@ return component {
 		["star"] = "the chat to mark as a favorite, and whether it is one",
 		["chat"] = "the chat shown, to send a copy of or export",
 		["listed"] = "Earlier Chats shows",
-		["topics"] = "the user's chats, for new ideas",
+		["topics"] = "the user's chats, for new ideas and as who asks for an account",
+		["accounts"] = "the Accounts panel shows",
 		["panel"] = "the panel on the right is closed: how wide the window has to be for it, and whether an agent's tabs are in it",
 	},
 	example = { app = { window = {} }, title = "Three days in Lisbon" },
@@ -69,6 +93,7 @@ return component {
 			-- Drawn in Earlier Chats too, to hear an agent open them from there.
 			chat and chat_share { id = `share-{chat.n}`, hidden = props.listed, chat = chat.id, title = chat.title, mod = chat.mod, mac = mac },
 			chat and chat_export { id = `export-{chat.n}`, hidden = props.listed, chat = chat.id, title = chat.title, mac = mac },
+			app.accounts and simple_accounts { id = "accounts", accounts = app.accounts, chats = parties(app, props.topics or {}, props.accounts == true) },
 			mcp_servers { id = "tools", mcp = app.mcp },
 			history_button { open = props.listed, unread = history and history.unread, examples = service and service.examples },
 			icon_button { icon = "square-pen", size = "small", tooltip = "New chat (⌘N)", msg = "new" },

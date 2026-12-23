@@ -6,6 +6,15 @@ use super::*;
 pub(crate) const EDITOR: &str = "editor";
 pub(crate) const EXPLORER: &str = "explorer";
 
+/// Whether `name` is a mod an agent writes as its chat's window, which apps
+/// name `window-<number>`. Providers let one do what the user allowed that
+/// chat, so only the shell mounts it as itself ([`Instance::key`]).
+pub fn chat_window(name: &str) -> bool {
+    name.strip_prefix("window-").is_some_and(|number| {
+        !number.is_empty() && number.bytes().all(|digit| digit.is_ascii_digit())
+    })
+}
+
 /// What a component or mod offers a tab bar: the `+` menu lists it, and a
 /// new tab of it starts with `props`.
 #[derive(Clone, Debug, PartialEq)]
@@ -42,14 +51,16 @@ impl Instance {
     /// app-global only when mounted by `shell` or `editor` (or their
     /// components); any other mod's mount stays under its own owner prefix
     /// (`other/explorer#2`) so it cannot collide with a real tab or inherit
-    /// `explorer`'s `provider:files` trust. A component's belongs to the
+    /// `explorer`'s `provider:files` trust. A chat's window
+    /// ([`chat_window`]) is itself only where `shell` mounts it, so no other
+    /// mod uses what the user allowed that chat. A component's belongs to the
     /// module that drew it (`editor/tabbed#main`), so two mods' tab bars
     /// differ.
     pub fn key(&self, owner: &str) -> String {
         match &self.of {
             // A preview's or a scratch mod's instances stay inside it: never
             // a real one's state. Untrusted mounts of `explorer` stay scoped
-            // to their owner for the same reason.
+            // to their owner for the same reason, and of a chat's window.
             InstanceOf::Mod(name)
                 if owner.starts_with(crate::workspace::DEMO)
                     || crate::workspace::scratch(owner)
@@ -57,7 +68,9 @@ impl Instance {
                         && !matches!(
                             owner.split('/').next(),
                             Some(crate::workspace::SHELL | EDITOR)
-                        )) =>
+                        ))
+                    || (chat_window(name)
+                        && owner.split('/').next() != Some(crate::workspace::SHELL)) =>
             {
                 format!("{owner}/{name}#{}", self.id)
             },
@@ -70,6 +83,24 @@ impl Instance {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chats_window_is_itself_only_in_the_shell() {
+        let mount = |name: &str| Instance {
+            of: InstanceOf::Mod(name.to_owned()),
+            id: "shown".to_owned(),
+            props: Data::Nil,
+        };
+        let window = mount("window-7");
+        assert_eq!(window.key("shell"), "window-7#shown");
+        assert_eq!(window.key("shell/window-frame#w1"), "window-7#shown");
+        for other in ["evil", "editor", "window-8", "window-7#shown", "shell#x"] {
+            assert_eq!(window.key(other), format!("{other}/window-7#shown"));
+        }
+        for plain in ["window-", "window-notes", "window-7b", "my-window-7"] {
+            assert_eq!(mount(plain).key("evil"), format!("{plain}#shown"));
+        }
+    }
 
     #[test]
     fn untrusted_explorer_mounts_stay_scoped_to_their_owner() {

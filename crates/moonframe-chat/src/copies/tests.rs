@@ -382,3 +382,67 @@ fn publish_cost() {
         cached / iterations,
     );
 }
+
+#[test]
+fn a_closed_window_lets_go_of_its_copy_unless_another_shows_it() {
+    let dir = tempfile::tempdir().unwrap();
+    for id in ["c1", "c2"] {
+        let folder = dir.path().join("kept").join(id);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("chat.json"), r#"[{"who":"user","text":"hi"}]"#).unwrap();
+        fs::write(
+            folder.join(RECORD),
+            r#"{"title":"Trip","created":1,"opened":2,"window":false}"#,
+        )
+        .unwrap();
+    }
+    let mut copies = Copies::restore(Some(dir.path().join("kept")), None);
+    copies.show("c1", Some(1)).unwrap();
+    copies.show("c1", Some(2)).unwrap();
+    copies.show("c2", Some(3)).unwrap();
+    // As published, through the cache.
+    let said = |copies: &mut Copies| {
+        let (data, _) = copies.shared_data();
+        let shared = moonframe_providers::to_json(&data);
+        let mut said: Vec<String> = shared
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|copy| copy.get("messages").is_some())
+            .map(|copy| copy["id"].as_str().unwrap().to_owned())
+            .collect();
+        said.sort();
+        said
+    };
+    assert_eq!(said(&mut copies), ["c1", "c2"]);
+    // One that showed no copy, and one whose copy is still shown.
+    assert!(!copies.closed(Some(9)));
+    assert!(!copies.closed(Some(1)));
+    assert_eq!(said(&mut copies), ["c1", "c2"]);
+    assert!(copies.closed(Some(2)));
+    assert_eq!(said(&mut copies), ["c2"]);
+    assert!(copies.closed(Some(3)));
+    assert!(said(&mut copies).is_empty());
+}
+
+#[test]
+fn a_debug_export_is_written_only_where_the_user_picked() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = state(dir.path(), &Entries::default());
+    let (host, seen) = shared_tests::host("{}", dir.path());
+    let to = dir.path().join("chat.zip");
+    fs::write(&to, "keep me").unwrap();
+    let message = json!({ "export": "a", "to": to });
+    let ask = || export::start(&shared, &host, ("shell/export#1", "shell"), "a", &message);
+    assert_eq!(ask().unwrap_err(), export::NOT_PICKED);
+    // What another component picked is not this one's.
+    moonframe_providers::grant_save("shell/other#1", &to);
+    assert!(ask().is_err());
+    assert_eq!(fs::read_to_string(&to).unwrap(), "keep me");
+    moonframe_providers::grant_save("shell/export#1", &to);
+    ask().unwrap();
+    assert_eq!(answered(&seen, "export")["ok"], true);
+    assert_ne!(fs::read(&to).unwrap(), b"keep me");
+    // Once: the next is asked again.
+    assert!(ask().is_err());
+}

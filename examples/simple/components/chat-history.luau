@@ -50,7 +50,7 @@ type State = {
 	expanded: string?,
 	naming: { id: any, value: string, chat: string? }?,
 	-- What the user is asked before it is deleted.
-	asks: { chat: string?, folder: any, name: string }?,
+	asks: { chat: string?, cwd: string?, folder: any, name: string }?,
 	problem: string?,
 }
 
@@ -381,7 +381,7 @@ local function pick(state: State, id: string, props: Props): { any }
 	elseif id == "no-folder" then
 		return { file(chat, false) }
 	elseif id == "delete" then
-		state.asks = { chat = chat, name = row.title }
+		state.asks = { chat = chat, cwd = row.cwd, name = row.title }
 	elseif string.sub(id, 1, 3) == "to:" then
 		for _, each in (props.history and props.history.folders) or {} do
 			if `to:{each.id}` == id then
@@ -412,7 +412,7 @@ local function delete(state: State, props: Props): { any }
 	if not asks then
 		return {}
 	elseif asks.chat then
-		return { { to = "parent", msg = { forget = asks.chat } } }
+		return { { to = "parent", msg = { forget = asks.chat, cwd = asks.cwd } } }
 	end
 	local sends = if place_of(state, props) == asks.folder then go(state, props, "recent") else {}
 	table.insert(sends, act { delete_folder = asks.folder })
@@ -612,7 +612,7 @@ return component<<Props>> {
 	category = "Simple",
 	icon = "history",
 	description = "Earlier Chats: folders on the left, chats by date, unread ones marked, and a search in all that was said.",
-	when = "Simple's shell only. It asks the chat provider through the shell with `{ ask = <message> }`, and tells it `{ open = row }`, `{ example = id }`, `{ copy = id }`, `{ delete_copy = id }`, `{ forget = id }` and `history` to close.",
+	when = "Simple's shell only. It asks the chat provider through the shell with `{ ask = <message> }`, and tells it `{ open = row }`, `{ example = id }`, `{ copy = id }`, `{ delete_copy = id }`, `{ forget = id, cwd }` and `history` to close.",
 	props = {
 		["history"] = "`app.chat.history`: { revision, total, unread, folders, keep }",
 		["examples"] = "`app.chat.examples`",

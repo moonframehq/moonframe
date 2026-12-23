@@ -281,3 +281,28 @@ fn observation_follows_host_draws_without_scheduling_work_or_repeating_a_snapsho
     assert_eq!(watch.observe(&ws, read), Ok(None));
     assert_eq!(ws.views_run(), draws);
 }
+
+#[test]
+fn a_secret_fields_text_is_never_read() {
+    let (_dir, ws) = shell(
+        r#"
+        return mod {
+            view=function()
+                return ui.column {
+                    ui.input {id="user", change="user"},
+                    ui.input {id="password", value="given-secret", secret=true, change="password"},
+                }
+            end
+        }
+    "#,
+    );
+    // What the user typed, as the host has it for every field drawn.
+    let live = |_: &str, id: &str| Some(format!("typed-{id}"));
+    let tree = ws.view_tree(SHELL, &|_| true, &live).unwrap();
+    let values: Vec<_> = tree
+        .nodes
+        .iter()
+        .filter_map(|node| node.value.as_deref())
+        .collect();
+    assert_eq!(values, ["typed-user", "(hidden)"]);
+}
