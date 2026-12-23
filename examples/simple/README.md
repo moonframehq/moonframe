@@ -112,6 +112,9 @@ its own with `region`:
 
 A plugin reads what Simple's providers share, as any mod, and can hear which
 chat is shown on `simple/chats` (below). It can't message the shell or a chat.
+For the date and timers it has `app.clock`
+([docs/plugins.md](../../docs/plugins.md#the-time)). There are a few to try in
+[examples/plugins](../plugins).
 
 ### Tabs from the chat
 

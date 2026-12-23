@@ -1,0 +1,269 @@
+//! Times what the plugins of `examples/plugins` do again and again, each with
+//! its app loaded and full of data: a timer's minute, a provider's
+//! publication, a key typed. Each is the whole message or publication, the
+//! mod's `update` and every view that ran after it:
+//!
+//!   cargo bench --locked -p moonframe-core --bench plugins_bench
+//!
+//! A provider's publication is timed without the plugin first, which is what
+//! it costs an app before the plugin is installed.
+
+use {
+    moonframe_core::{AppLayer, Data, Roots, Workspace},
+    serde_json::{Value, json},
+    std::{
+        path::PathBuf,
+        time::{Duration, Instant},
+    },
+};
+
+type BenchResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+const ITERATIONS: usize = 1_000;
+const WARMUP: usize = 50;
+/// The project the starter app shows.
+const ROOT: &str = "/code/one";
+
+fn data(value: &Value) -> Data {
+    match value {
+        Value::Null => Data::Nil,
+        Value::Bool(value) => Data::Bool(*value),
+        Value::Number(value) => value.as_i64().map_or_else(
+            || Data::Number(value.as_f64().unwrap_or(0.0)),
+            Data::Integer,
+        ),
+        Value::String(value) => Data::from(value.as_str()),
+        Value::Array(values) => Data::List(values.iter().map(data).collect()),
+        Value::Object(fields) => Data::map(
+            fields
+                .iter()
+                .map(|(key, value)| (key.as_str(), data(value))),
+        ),
+    }
+}
+
+/// The starter app or Simple, with a plugin or none.
+fn open(simple: bool, plugin: Option<&str>) -> BenchResult<Workspace> {
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut packages: Vec<PathBuf> = plugin
+        .map(|plugin| repo.join("examples/plugins").join(plugin))
+        .into_iter()
+        .collect();
+    let layer = simple.then(|| {
+        packages.insert(0, repo.join("examples/projects"));
+        AppLayer {
+            path: repo.join("examples/simple"),
+            keep: Vec::new(),
+        }
+    });
+    let nobody = std::env::temp_dir().join("moonframe-plugins-bench-no-user");
+    let roots = Roots::profile(repo.join("app"), packages, layer, None, nobody);
+    let mut workspace = Workspace::open(roots, false);
+    workspace.set_host(
+        "clock",
+        data(&json!({ "today": "2026-12-23", "day": 20810 })),
+    );
+    workspace.set_host("docs", data(&json!({ "available": true, "root": ROOT })));
+    workspace.take_outbox();
+    Ok(workspace)
+}
+
+fn time(
+    label: &str,
+    workspace: &mut Workspace,
+    mut act: impl FnMut(&mut Workspace, usize),
+) -> BenchResult {
+    for i in 0..WARMUP {
+        act(workspace, i);
+    }
+    workspace.take_outbox();
+    let mut samples = Vec::with_capacity(ITERATIONS);
+    for i in WARMUP..WARMUP + ITERATIONS {
+        let started = Instant::now();
+        act(workspace, i);
+        samples.push(started.elapsed());
+        workspace.take_outbox();
+    }
+    if !workspace.problems().is_empty() {
+        return Err(format!("{label}: {:?}", workspace.problems()).into());
+    }
+    samples.sort_unstable();
+    let at = |q: usize| -> Duration { samples[(samples.len() * q / 100).min(samples.len() - 1)] };
+    println!(
+        "{label}: p50={:.1?}  p95={:.1?}  p99={:.1?}",
+        at(50),
+        at(95),
+        at(99)
+    );
+    Ok(())
+}
+
+/// Messages of `from` to the plugin itself.
+fn messages(
+    label: &str,
+    simple: bool,
+    (plugin, from): (&str, &str),
+    before: &[(&str, Value)],
+    message: impl Fn(usize) -> Value,
+) -> BenchResult {
+    let mut workspace = open(simple, Some(plugin))?;
+    for (from, message) in before {
+        workspace.send(from, plugin, data(message));
+    }
+    time(label, &mut workspace, |workspace, i| {
+        workspace.send(from, plugin, data(&message(i)));
+    })
+}
+
+/// A provider's publications, without the plugin and with it.
+fn publications(
+    label: &str,
+    simple: bool,
+    plugin: &str,
+    key: &str,
+    before: &[(&str, Value)],
+    value: impl Fn(usize) -> Value,
+) -> BenchResult {
+    let mut drawn = Vec::new();
+    for with in [None, Some(plugin)] {
+        let mut workspace = open(simple, with)?;
+        for (from, message) in before.iter().filter(|_| with.is_some()) {
+            workspace.send(from, plugin, data(message));
+        }
+        let label = format!(
+            "{label}, {}",
+            if with.is_some() {
+                "with it"
+            } else {
+                "without"
+            }
+        );
+        let mut views = 0;
+        time(&label, &mut workspace, |workspace, i| {
+            views += workspace.set_host(key, data(&value(i)));
+        })?;
+        drawn.push(views);
+    }
+    if drawn[1] <= drawn[0] {
+        return Err(format!("{label}: the plugin did not draw again").into());
+    }
+    Ok(())
+}
+
+fn main() -> BenchResult {
+    let chat = json!({ "topic": "simple/chats", "value": { "current": "c1" } });
+
+    messages(
+        "Focus Timer, a second of the last minute",
+        true,
+        ("focus-timer", "provider:clock"),
+        &[
+            ("focus-timer", json!("start")),
+            ("focus-timer", json!("toggle")),
+        ],
+        |i| json!({ "clock": "focus", "left": 60 - i % 60, "ends": 1_800_000_000 }),
+    )?;
+
+    let mut dates: Vec<(&str, Value)> = Vec::new();
+    for i in 0..50 {
+        dates.push((
+            "countdown",
+            json!({ "titled": true, "value": format!("Trip {i}") }),
+        ));
+        dates.push((
+            "countdown",
+            json!({ "select": (20_800 + i * 3).to_string() }),
+        ));
+        dates.push(("countdown", json!("add")));
+    }
+    dates.push(("countdown", json!("toggle")));
+    publications(
+        "Countdown, a new day, 50 dates open",
+        true,
+        "countdown",
+        "clock",
+        &dates,
+        |i| json!({ "today": "2026-12-23", "day": 20_810 + i }),
+    )?;
+
+    let mut items = vec![("topic", chat.clone())];
+    items.extend((0..100).map(|i| {
+        (
+            "checklist",
+            json!({ "add": true, "value": format!("To do {i}") }),
+        )
+    }));
+    messages(
+        "Checklist, a tick among 100",
+        true,
+        ("checklist", "checklist"),
+        &items,
+        |i| json!({ "toggle": i % 100 + 1 }),
+    )?;
+
+    let note = "Something to remember. ".repeat(900);
+    messages(
+        "Notes, a key in a note of 20 KB",
+        true,
+        ("notes", "notes"),
+        &[("topic", chat)],
+        |i| json!({ "write": "chat:c1", "value": format!("{note}{i}") }),
+    )?;
+
+    publications(
+        "Review Queue, 50 pull requests",
+        false,
+        "review-queue",
+        "github",
+        &[],
+        |i| {
+            let pulls: Vec<Value> = (0..50)
+            .map(|n| {
+                json!({
+                    "number": n, "title": format!("Change {n}"), "url": "https://github.com/a/b/pull/1",
+                    "author": { "login": if n % 2 == 0 { "me" } else { "sam" } }, "reviewers": ["me"],
+                    "checks": { "total": 9, "passed": i % 9, "failed": 0, "pending": 9 - i % 9 },
+                })
+            })
+            .collect();
+            json!({ "available": true, "auth": { "status": "signed_in" }, "viewer": { "login": "me" }, "prs": pulls })
+        },
+    )?;
+
+    let recipes: String = (0..60)
+        .map(|n| format!("# What it does\ntask-{n}:\n    true\n"))
+        .collect();
+    let tasks = [
+        (
+            "provider:docs",
+            json!({ "reply": ROOT, "action": "read", "ok": true, "path": "justfile", "text": recipes }),
+        ),
+        ("tasks", json!({ "open": "just task-1" })),
+    ];
+    publications(
+        "Tasks, output of one among 60",
+        false,
+        "tasks",
+        "shell",
+        &tasks,
+        |i| {
+            json!({ "available": true, "runs": [{
+            "id": "1", "owner": "tasks", "command": "just task-1", "cwd": ROOT,
+            "status": "running", "text": format!("line {i}\n").repeat(200),
+        }] })
+        },
+    )?;
+
+    publications("Weather, 6 places", true, "weather", "weather", &[], |i| {
+        let days: Vec<Value> = (0..7)
+            .map(|n| json!({ "date": format!("2026-12-{}", 20 + n), "code": 2, "high": i % 30, "low": 3, "rain": 20 }))
+            .collect();
+        let places: Vec<Value> = (0..6)
+            .map(|n| {
+                json!({ "id": n, "name": format!("Place {n}"), "region": "Somewhere", "days": days,
+                    "now": { "code": 1, "celsius": i % 30, "day": true } })
+            })
+            .collect();
+        json!({ "places": places, "searching": false })
+    })
+}
