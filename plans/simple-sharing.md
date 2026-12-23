@@ -136,6 +136,12 @@ mode can read no chat, open no page and send nothing out.
 - Reading is bounded: sizes, file count, no links, no paths out of the folder,
   and a newer format is refused with a clear message.
 
+The file is built, and nothing uses it yet: `crates/moonframe-chat/src/copy.rs`
+says what is in it, `Source::write` makes one and lists what stayed behind, and
+`Copy::read` opens one or refuses it whole. Pictures the user sent count as
+sent files, so only the agent's go along, without what their files say of where
+and when they were taken.
+
 Done when a trip sent from one Mac opens on another with its stops and ticks,
 and a hostile archive is refused.
 
