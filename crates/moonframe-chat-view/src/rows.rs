@@ -245,7 +245,7 @@ pub(crate) fn rows(transcript: &Transcript, working: bool, limits: &Limits) -> V
     rows
 }
 
-fn key(entry: &Entry) -> String {
+pub(crate) fn key(entry: &Entry) -> String {
     format!("e{}", entry.id.0)
 }
 

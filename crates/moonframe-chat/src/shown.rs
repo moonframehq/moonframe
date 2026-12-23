@@ -18,8 +18,9 @@ impl Shown {
         self.0.truncate(MOST);
     }
 
-    pub(crate) fn has(&self, chat: &str) -> bool {
-        self.0.iter().any(|shown| shown == chat)
+    /// Where `chat` is among the chats shown, 0 for the last one.
+    pub(crate) fn rank(&self, chat: &str) -> Option<usize> {
+        self.0.iter().position(|shown| shown == chat)
     }
 }
 
@@ -36,8 +37,8 @@ mod tests {
         // Shown again, the oldest outlives the next one.
         shown.show("0");
         shown.show("new");
-        assert!(shown.has("0") && shown.has("new"));
-        assert!(!shown.has("1"));
+        assert_eq!((shown.rank("new"), shown.rank("0")), (Some(0), Some(1)));
+        assert_eq!(shown.rank("1"), None);
         assert_eq!(shown.0.len(), MOST);
     }
 }

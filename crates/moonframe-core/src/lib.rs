@@ -30,12 +30,14 @@ mod tokens;
 mod component;
 mod data;
 mod diagnostic;
+mod disk;
 pub mod entries;
 mod error;
 mod file_drag;
 mod keys;
 pub mod luau_mount;
 mod menus;
+mod miniature;
 mod module;
 mod node;
 mod peaks;
@@ -66,6 +68,7 @@ pub use {
     file_drag::file_drag_paths,
     keys::{Chord, KeyAnswer, Keys, Once, Pressed},
     menus::{About, AppMenu, MenuCommand, MenuEntry},
+    miniature::{Card, Ink, Miniature, Piece},
     module::{Meta, agents::AgentCommand},
     node::*,
     persist::Persist,
@@ -105,7 +108,7 @@ pub use {
     workspace::{
         AgentOffer, CaptureError, CaptureGrant, CapturePicker, ComponentCapture, ComponentReplay,
         DEMO, DEVTOOLS, DEVTOOLS_ACTIVITY, EditPreview, EditUndo, FEEDBACK, FEEDBACK_WINDOW,
-        InertView, PROVIDER, PreparedCatalogue, PreparedShell, ReplayJob, ReplayResult,
+        InertView, PROVIDER, PreparedCatalogue, PreparedShell, ReadAhead, ReplayJob, ReplayResult,
         ReplayedEdit, SHELL, ShellLoader, ShellReload, Slot, TOPIC, ViewCause, ViewContext,
         ViewDiagnostics, ViewSample, ViewWork, Workspace, agent_mod, causal,
     },

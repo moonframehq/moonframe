@@ -21,3 +21,6 @@ builds = true
 # Only the shell may start agents. It is `guarded` (main.luau): a window an
 # agent wrote can neither start one nor have the shell's chat do it.
 starters = ["shell"]
+# Chats remembered before the oldest ended ones are dropped: more than the
+# default 24, for a sidebar that files them away (examples/simple-threads).
+keep = 100

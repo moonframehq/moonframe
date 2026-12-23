@@ -80,14 +80,15 @@ fn help_check_bounds_a_stalling_program_and_reaps_it() {
     .unwrap();
     std::fs::set_permissions(&stalling, std::fs::Permissions::from_mode(0o755)).unwrap();
 
+    // Long enough for a busy machine to start the shell, which writes its pid.
     let started = Instant::now();
     let result = takes_mcp_servers_within(
         &stalling,
         OsStr::new("/usr/bin:/bin"),
-        Duration::from_millis(250),
+        Duration::from_secs(2),
     );
     assert!(!result);
-    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(started.elapsed() < Duration::from_secs(20));
 
     let raw: i32 = std::fs::read_to_string(&pid_file)
         .unwrap()

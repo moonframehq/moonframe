@@ -193,6 +193,10 @@ pub struct ChatView {
     /// One line for a list of chats: what it last said or is doing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last: Option<String>,
+    /// The newest entry, whatever `rows` keeps: another one once the user or
+    /// the agent added something, so a list can tell a chat moved on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub newest: Option<String>,
 }
 
 /// Prepares `transcript` for a view, within `limits`.
@@ -253,6 +257,7 @@ pub fn prepare(transcript: &Transcript, limits: &Limits) -> ChatView {
         clients: transcript.clients,
         continued: session::continued(transcript),
         last,
+        newest: transcript.entries.last().map(rows::key),
     }
 }
 
