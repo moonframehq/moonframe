@@ -26,6 +26,7 @@ mod git;
 mod install;
 mod manifest;
 pub mod plugins;
+mod replaced;
 mod source;
 // keep-sorted end
 
@@ -35,12 +36,14 @@ pub use {
     create::git_init,
     install::{install, installed, link, link_shipped},
     manifest::{App, valid_name, valid_scheme},
+    replaced::REPLACES_FILE,
     source::beside,
 };
 pub(crate) use {
     create::create,
     install::{Approve, Updated, remove, set_enabled, update},
     manifest::valid_title,
+    replaced::allow as allow_replacing,
 };
 
 use {
@@ -349,7 +352,7 @@ const GATE_KEYS: &[&str] = &[
 /// in `*`, and as `components/<component>`.
 const COMPONENTS: &str = "components";
 
-/// How [`writers_over`] lists a component the app draws, by name. Its mods,
+/// How [`writers_over`] lists a component the app draws, by name ([`replaced`]). Its mods,
 /// the shell first, run what it says as their own, so a package's component
 /// of that name has every right they have.
 const DRAWN: &str = "drawn/";

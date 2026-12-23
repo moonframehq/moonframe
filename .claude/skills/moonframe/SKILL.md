@@ -3799,7 +3799,9 @@ of that name with its own `[settings]`: a `providers/git` widening git's
 Likewise a package's mod named like a writer (`mods/status`) takes the
 user's place and its right to commit and push; install names it and asks.
 So does a component named like one the app draws (`components/dialog`): it
-runs as the mod that draws it, the shell included, with all it may do.
+runs as the mod that draws it, the shell included, with all it may do. The
+yes is kept in `replaces.toml`; without one the app's own component is used,
+also when the app brings that name later (`mod update` then asks).
 Remote URLs reach mods without the credentials they may carry. To publish, push the
 repository anywhere git can clone from and share the install line. When
 the user asks to share something they built in `~/.config/moonframe`,

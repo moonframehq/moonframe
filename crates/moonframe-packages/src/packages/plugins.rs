@@ -303,6 +303,7 @@ fn install_from(
             if (always || !asks.is_empty()) && !ask(asks) {
                 return Err(DECLINED.to_owned());
             }
+            super::replaced::keep(contents, own, &writers)?;
             // Every capability was on the list the user just allowed.
             super::consent::choose(contents, own, true, &mut |_, _, _| Ok(true))
         })

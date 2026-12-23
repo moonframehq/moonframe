@@ -273,7 +273,10 @@ fn watch(
         .collect();
     let resolved = |folder: &Path| folder.canonicalize().unwrap_or_else(|_| folder.to_owned());
     let own = folders.own().map(|own| resolved(&own));
-    let list = own.as_ref().map(|own| own.join(packages::FILE));
+    // The packages, and which of the app's components they may replace.
+    let lists = own
+        .as_ref()
+        .map(|own| [packages::FILE, packages::REPLACES_FILE].map(|file| own.join(file)));
     let others = folders
         .user
         .as_deref()
@@ -315,7 +318,7 @@ fn watch(
             if path.components().any(|part| part.as_os_str() == ".git") {
                 continue;
             }
-            if list.as_deref() == Some(path.as_path()) {
+            if lists.as_ref().is_some_and(|lists| lists.contains(path)) {
                 found.packages = true;
             } else if providers
                 .iter()
