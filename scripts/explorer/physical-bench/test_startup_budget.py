@@ -149,6 +149,23 @@ class MetalTests(unittest.TestCase):
         return profile.budget_sample("gpui", self.probe, self.timeline, 0,
                                      (4_000_000_000, 10_000_000_000))
 
+    def test_unshown_commit_can_precede_control_readiness(self):
+        # Sequence 1 commits at 7 ms without presentation. Sequence 3
+        # commits at 10 ms and is the first drawable to reach the display.
+        for mark in self.timeline:
+            if mark["stage"] == "startup_button_ready":
+                mark["since_spawn_ms"] = 8
+        sample = self.sample()
+        self.assertLess(sample["first_gpu_commit_ms"], sample["control_ready_ms"])
+        report = native()
+        report["gpui"]["pairs"] = pairs(sample)
+        self.assertEqual(budget.evaluate(report)["failures"], [])
+
+        for field in ("first_gpu_commit_ms", "control_ready_ms"):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                report["gpui"]["pairs"] = pairs({**sample, field: sample["shown_commit_ms"] + 1})
+                budget.evaluate(report)
+
     def test_first_positive_is_by_time_and_idle_is_deduplicated(self):
         self.probe["events"].extend([
             ("acquire", 4, 4_000_000_000, 10, 1),

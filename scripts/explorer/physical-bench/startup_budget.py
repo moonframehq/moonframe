@@ -48,7 +48,11 @@ def check_pairs(name, hashes, pairs, native, failures):
             where = f"{name} pair {index} {label}"
             require(all(positive(sample[key]) for key in metrics), f"{where}: invalid timing")
             if native:
-                stamps = [sample[k] for k in NATIVE]
+                # An unshown drawable can commit before the control is ready.
+                # Only the first presented drawable must follow readiness.
+                require(sample["first_gpu_commit_ms"] <= sample["shown_commit_ms"],
+                        f"{where}: first commit after shown commit")
+                stamps = [sample[k] for k in NATIVE if k != "first_gpu_commit_ms"]
                 require(stamps == sorted(stamps), f"{where}: inconsistent frame order")
                 presented = sample["first_positive_present_ms"]
                 start, duration = sample["idle_start_ms"], sample["idle_duration_ms"]
