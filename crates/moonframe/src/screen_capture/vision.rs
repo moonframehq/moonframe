@@ -15,7 +15,16 @@ use {
 };
 
 /// The words Vision reads in the picture at `path`, a line each, top first.
+/// The accurate model does not load on every machine (a virtual Mac may lack
+/// what it needs), so the fast one reads the picture where it fails.
 pub(super) fn text(path: &Path) -> Result<String, String> {
+    text_at(path, VNRequestTextRecognitionLevel::Accurate).or_else(|error| {
+        tracing::debug!("reading the text fast instead: {error}");
+        text_at(path, VNRequestTextRecognitionLevel::Fast)
+    })
+}
+
+fn text_at(path: &Path, level: VNRequestTextRecognitionLevel) -> Result<String, String> {
     objc2::rc::autoreleasepool(|_| {
         let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
         // SAFETY: a file URL and no options, on a handler made here.
@@ -27,7 +36,7 @@ pub(super) fn text(path: &Path) -> Result<String, String> {
             )
         };
         let request = VNRecognizeTextRequest::new();
-        request.setRecognitionLevel(VNRequestTextRecognitionLevel::Accurate);
+        request.setRecognitionLevel(level);
         request.setUsesLanguageCorrection(true);
         let as_request: Retained<VNRequest> =
             Retained::into_super(Retained::into_super(request.clone()));
@@ -54,7 +63,11 @@ mod tests {
     fn the_words_in_a_picture_are_read_on_this_machine() {
         let picture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../docs/screenshots/document/light.png");
-        let text = super::text(&picture).unwrap_or_default();
-        assert!(text.contains("Acme briefing"), "{text}");
+        let text = super::text(&picture);
+        assert!(
+            text.as_ref()
+                .is_ok_and(|text| text.contains("Acme briefing")),
+            "{text:?}"
+        );
     }
 }
