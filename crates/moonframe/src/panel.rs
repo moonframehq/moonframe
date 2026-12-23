@@ -87,14 +87,16 @@ pub(crate) fn hide() {
     macos::hide();
 }
 
-/// Shows the panel when the system reopens the running app. A hidden panel is
-/// ordered out, not minimized, so AppKit has no window to bring back by
-/// itself. Call it before the application runs; it does nothing while panel
-/// mode is off.
+/// Shows the panel, or the window hidden in place of closing (`stay_open`),
+/// when the system reopens the running app. Either is ordered out, not
+/// minimized, so AppKit has no window to bring back by itself. Call it before
+/// the application runs; it does nothing while neither is hidden.
 pub(crate) fn listen(application: &Application) {
-    application.on_reopen(|_| {
+    application.on_reopen(|cx| {
         if on() {
             show();
+        } else {
+            crate::app::staying::show(cx);
         }
     });
 }

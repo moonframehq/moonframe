@@ -19,6 +19,8 @@ not installed, with the first agent that is.
   were writing, where and as large as it was. An agent that ended meanwhile, as
   when the computer restarted, starts again for the chat you see (`wakes` in
   `providers/chat`); it is sent nothing. A new window opens as the launcher.
+- On macOS, closing its last window leaves it open, its agents working: click
+  its Dock icon to have the window back as it was. Cmd-Q quits.
 - The star over a chat makes it a favorite: a click away over each new chat,
   first in Earlier Chats, and never dropped for being old.
 - An empty chat has its agent started ahead, so the first prompt does not wait
