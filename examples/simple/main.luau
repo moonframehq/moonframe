@@ -217,7 +217,7 @@ local COMMANDS: { AgentCommand } = {
 	{ name = "hide_window", about = "Show only the chat, without its window.", msg = "hide-window" },
 	{ name = "show_window", about = "Show the chat's window beside it again.", msg = "show-window" },
 	{ name = "make_room", about = "Make the app's window larger, if it is smaller than a chat's window needs.", msg = "make-room" },
-	{ name = "share_chat", about = "Open the panel where the user shares or saves the chat shown, with all in it.", msg = "share-chat" },
+	{ name = "export_debug", about = "Open the panel where the user exports the chat shown for debugging: a zip with all in it, to find what went wrong. Simple cannot open it again.", msg = "export-debug" },
 	{ name = "delete_chat", about = "End a chat and take it off the list, for good.", msg = "delete-chat", value = "a chat's `id` in `chats`", asks = true },
 	{ name = "add_favorite", about = "Mark a chat as a favorite, offered with each new chat and never dropped for being old.", msg = "add-favorite", value = "a chat's `id` in `chats`" },
 	{ name = "remove_favorite", about = "Make a chat no longer a favorite.", msg = "remove-favorite", value = "a chat's `id` in `chats`" },
@@ -628,7 +628,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 		-- The view knows how much what packages show takes.
 		state.room = (state.room or 0) + 1
 		return state, nil
-	elseif msg == "share-chat" then
+	elseif msg == "export-debug" then
 		local shown = current(state)
 		if shown then
 			state.history = false
