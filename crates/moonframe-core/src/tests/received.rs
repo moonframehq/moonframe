@@ -298,6 +298,49 @@ return mod {
 }
 
 #[test]
+fn what_it_drew_leaves_without_a_word_past_it() {
+    let sent = tempfile::tempdir().unwrap();
+    let trip = r#"
+local draft = use "draft"
+return mod {
+  init = function() return { seat = 1, said = "nothing" } end,
+  update = function(state, msg)
+    if msg == "next" then state.seat += 1 else state.said = msg end
+  end,
+  view = function(state) return ui.column { ui.text(state.said), draft { id = `{state.seat}` } } end,
+}
+"#;
+    write(sent.path(), "trip/main.luau", trip);
+    // It may ship its own component, which says what it likes as it goes.
+    let draft = r#"
+return component {
+  init = function() return {} end,
+  -- With an `update` each `id` is an instance, which can leave.
+  update = function() end,
+  leave = function()
+    return {
+      { to = "parent", msg = "farewell" }, { to = "provider:chat", msg = "out" },
+      { to = "app:clipboard", msg = "out" }, { to = "topic:news", msg = "out" },
+      { to = "listener", msg = "out" },
+    }
+  end,
+  build = function() return ui.text "draft" end,
+}
+"#;
+    write(sent.path(), "trip/components/draft.luau", draft);
+    let dir = app(&[("listener", LISTENER)]);
+    let entries = Entries::default();
+    entries
+        .add_received("trip", sent.path().join("trip"))
+        .unwrap();
+    let mut workspace = Workspace::open(entries.apply(dir.path().into()), false);
+    assert!(shows(&workspace, NAME).contains("nothing"));
+    workspace.send(NAME, NAME, "next".into());
+    assert!(shows(&workspace, NAME).contains("farewell"));
+    nothing_left(&mut workspace);
+}
+
+#[test]
 fn it_runs_and_keeps_its_state() {
     let mut f = received(&[], NOSY);
     let click = Action::Send {
