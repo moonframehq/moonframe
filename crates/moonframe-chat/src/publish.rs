@@ -34,6 +34,9 @@ impl Chats {
             "history": state.history.shared,
             "auto": auto::shared(&state),
         });
+        if !self.list_only.is_empty() {
+            published["list_only_mods"] = json!(self.list_only);
+        }
         if self.program.is_none() {
             published["reason"] = json!(
                 "sheprd-acp was not found: install Sheprd, or set `program` in \

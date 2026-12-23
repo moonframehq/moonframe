@@ -328,6 +328,8 @@ impl Ui {
                 Some((node.owner.clone(), node.picked_action.as_deref().cloned()))
             });
         }
+        // An element's name holds its text, which may be out of a chat.
+        let crumb = crumb.filter(|crumb| self.workspace().may_read_text(&asker, &crumb.owner));
         let mut fields = BTreeMap::from([
             ("asker".to_owned(), Data::String(asker.clone())),
             ("picking".to_owned(), Data::Bool(false)),

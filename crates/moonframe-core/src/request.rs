@@ -30,6 +30,7 @@ mod privacy;
 mod selection;
 mod share;
 mod status_item;
+mod suggest;
 mod text;
 mod variants;
 mod web_window;
@@ -64,6 +65,7 @@ pub use {
     selection::{AccessibilityRequest, FrontApp, FrontSelection, MAX_SELECTION, SelectionRequest},
     share::Share,
     status_item::{MAX_DROPPED, StatusEntry, StatusIcon, StatusItem, StatusLook},
+    suggest::{MAX_SUGGESTED, MAX_SUGGESTED_LINES, Suggestion},
     text::{Selected, TextOf, TextRequest},
     variants::TryVariant,
     window::{ScratchWindow, WindowRequest},
@@ -169,6 +171,9 @@ pub enum Request {
     /// `app:privacy`: whether the app is allowed what a pane of System
     /// Settings' Privacy & Security guards, or opening it there.
     Privacy(PrivacyRequest),
+    /// `app:suggest`: an installed package's words for the user's message
+    /// box, which the workspace hands to the shell itself.
+    Suggest(Suggestion),
     /// `app:text`: the text a mod or a region draws, and the window's most
     /// recent text selection, back to the mod that asked.
     Text(TextRequest),
@@ -316,6 +321,7 @@ requests! {
     "corner" => |msg| corner::corner(msg).map(Request::Corner),
     "pdf" => |msg| pdf::pdf(msg).map(Request::Pdf),
     "privacy" => |msg| privacy::privacy(msg).map(Request::Privacy),
+    "suggest" => |msg| suggest::suggest(msg).map(Request::Suggest),
     "text" => |msg| text::text(msg).map(Request::Text),
     "grow" => |msg| grow::grow(msg).map(Request::Grow),
     "zoom" => |msg| zoom::zoom(msg).map(Request::Zoom),

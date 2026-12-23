@@ -22,6 +22,10 @@ builds = true
 # Only the shell may start agents. It is `guarded` (main.luau): a window an
 # agent wrote can neither start one nor have the shell's chat do it.
 starters = ["shell"]
+# The windows agents write see the list of chats (titles, how each stands), and
+# nothing said in them: agents write them unasked, and one can show a web page.
+# So do installed plugins, unless the user allowed one to read chats.
+list_only = ["window-*"]
 # Every chat is kept with what was said in it, in a database beside the chats'
 # records, until the user deletes it or picks how long chats stay. Lists ask
 # for them in pages, and can search them.

@@ -4,7 +4,8 @@
 //! one, fills a field, presses a key or chooses an option through the
 //! element's own messages, then answers the view again with what the mod
 //! reported wrong. The app's own providers reach any mod; a miniapp's
-//! provider only its own namespace's. `actions` and `invoke` expose just
+//! provider only its own namespace's, and an installed package's, in an
+//! app with chats, nothing that may show one or send to it. `actions` and `invoke` expose just
 //! one owner's public targets and revision-checked local clicks.
 
 mod actions;
@@ -154,14 +155,14 @@ pub(crate) struct View(pub(crate) crate::app::Windows);
 
 impl HostCapability for View {
     fn call(&self, caller: &Caller, method: &str, args: &str) -> Result<String, String> {
-        let namespace = caller.namespace.clone();
+        let (namespace, folder) = (caller.namespace.clone(), caller.folder.clone());
         let answer = match method {
             "actions" | "invoke" => return self.semantic(caller, method, args),
             "tree" => {
                 let look: Look = serde_json::from_str(args)
                     .map_err(|error| format!("tree's arguments: {error}"))?;
                 reaches(caller, &look.name)?;
-                self.read(Which::Front, look.name, namespace)?
+                self.read(Which::Front, look.name, (namespace, folder))?
             },
             "act" => {
                 let asked: Act = serde_json::from_str(args)
@@ -169,13 +170,14 @@ impl HostCapability for View {
                 reaches(caller, &asked.name)?;
                 let act = asked.act()?;
                 let (name, reference) = (asked.name.clone(), asked.reference);
-                let space = namespace.clone();
+                let (space, from) = (namespace.clone(), folder.clone());
                 let ((), window) = self.0.on(Which::Front, WAIT, move |app, window, cx| {
-                    let reach = |name: &str| within(space.as_deref(), name);
+                    let kept = app.workspace.kept_from_provider(&from);
+                    let reach = |name: &str| within(space.as_deref(), name) && !kept.contains(name);
                     app.act_on_view(&name, &reach, &reference, &act, window, cx)
                 })?;
                 // The window the act went to, whichever is in front now.
-                self.read(Which::At(window), asked.name, namespace)?
+                self.read(Which::At(window), asked.name, (namespace, folder))?
             },
             other => {
                 return Err(format!(
@@ -188,15 +190,17 @@ impl HostCapability for View {
 }
 
 impl View {
-    /// The mod `name`'s view in the main window `which` says, as a provider of `namespace` may read it, and its problems.
+    /// The mod `name`'s view in the main window `which` says, as a provider of
+    /// `namespace` in `folder` may read it, and its problems.
     fn read(
         &self,
         which: Which,
         name: String,
-        namespace: Option<String>,
+        (namespace, folder): (Option<String>, std::path::PathBuf),
     ) -> Result<Answer, String> {
         let (answer, _) = self.0.on(which, WAIT, move |app, _, cx| {
-            let reach = |name: &str| within(namespace.as_deref(), name);
+            let kept = app.workspace.kept_from_provider(&folder);
+            let reach = |name: &str| within(namespace.as_deref(), name) && !kept.contains(name);
             let tree = app.read_view(&name, &reach, cx)?;
             let problems = app.view_problems(&tree.owners);
             Ok(Answer::new(name, &tree, problems))

@@ -435,6 +435,7 @@ impl Folders {
             (Some(user), Some(name)) => {
                 let own = profile(user, name);
                 let (mut packages, mut app) = packages::enabled_layers(&own, true);
+                let shipped: &[PathBuf] = (self.bundled.as_ref()).map_or(&[], |b| &b.packages);
                 // A bundle brings its app and what it requires; the user's
                 // own packages in its profile go over them.
                 if let Some(bundled) = &self.bundled {
@@ -443,6 +444,7 @@ impl Folders {
                 }
                 // A profile with no app of its own runs the host's.
                 let app = app.or_else(|| self.host.clone());
+                let running = app.as_ref().map(|app| app.path.clone());
                 let roots = Roots::profile(
                     self.builtin.clone(),
                     packages.clone(),
@@ -450,6 +452,9 @@ impl Folders {
                     Some(user.clone()),
                     own.clone(),
                 );
+                // What a bundle brings is part of its app.
+                let roots = (shipped.iter()).fold(roots, |roots, folder| roots.trusting(folder));
+                let roots = packages::permissions::granted(roots, &own, running.as_deref());
                 self.with_shipped(packages::allow_replacing(roots, &own, &packages))
             },
             (user, _) => {
@@ -463,7 +468,10 @@ impl Folders {
                     None => Roots::with_packages(builtin, over, user.clone()),
                 };
                 match user {
-                    Some(user) => packages::allow_replacing(roots, user, &packages),
+                    Some(user) => {
+                        let roots = packages::permissions::granted(roots, user, None);
+                        packages::allow_replacing(roots, user, &packages)
+                    },
                     None => roots,
                 }
             },

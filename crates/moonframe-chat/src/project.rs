@@ -34,8 +34,16 @@ pub(crate) fn record(chat: &Chat) -> Value {
         "error": error,
         "session": chat.session,
         "favorite": chat.favorite,
+        "waiting": waiting(chat),
         "view": null,
     })
+}
+
+/// Whether its agent asked something and waits for the user's answer, for a
+/// reader that may not have what it asked.
+fn waiting(chat: &Chat) -> bool {
+    chat.phase == Phase::Live
+        && (chat.transcript.as_ref()).is_some_and(|transcript| !transcript.permissions.is_empty())
 }
 
 /// What a view draws of `chat` at `now_ms`, within `limits`, and with `raw`
@@ -191,3 +199,7 @@ fn cut_strings(value: &mut Value, max: usize) {
         _ => {},
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests;

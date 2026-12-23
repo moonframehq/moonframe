@@ -5,7 +5,7 @@
 
 local agent_chat = use "agent-chat"
 
-type Props = { app: any, seat: number, window: number?, locates: boolean?, chat: string?, started: any, link: any, launcher: boolean?, loading: boolean?, room: any?, ideas: { any }? }
+type Props = { app: any, seat: number, window: number?, locates: boolean?, chat: string?, started: any, link: any, launcher: boolean?, loading: boolean?, room: any?, ideas: { any }?, suggested: any }
 
 -- What the agent is told. {dir} is its working folder, {name} its window's
 -- mod, {check} the command that checks the app, {parts} where the
@@ -306,6 +306,7 @@ return component {
 		["room"] = "sent when the chat needs more than that",
 		["link"] = "sent with `url` when a link in an answer is clicked",
 		["ideas"] = "prompts to start from, { label, prompt }; simple starters without them",
+		["suggested"] = "a package's words for the message box, as `agent-chat` takes them",
 	},
 	example = { seat = 1 },
 
@@ -341,6 +342,7 @@ return component {
 			modes = modes_of(app),
 			started = props.started,
 			link = props.link,
+			suggested = props.suggested,
 			suggestions = fitting(offered(props.ideas, service), ((app.window and app.window.width) or 680) - 40),
 		}
 	end,

@@ -21,8 +21,20 @@ const MOST: usize = 4 * 1024 * 1024;
 impl Workspace {
     /// The text `of` draws, line by line; `None` when there is no such mod.
     pub fn drawn_text(&self, of: &TextOf) -> Option<String> {
+        self.read_text(of, false)
+    }
+
+    /// The same for the module `asker`. One that may not read the user's
+    /// chats reads only what others that may not draw, as the rest may show
+    /// a chat.
+    pub fn drawn_text_for(&self, asker: &str, of: &TextOf) -> Option<String> {
+        self.read_text(of, self.list_only(asker))
+    }
+
+    fn read_text(&self, of: &TextOf, list_only: bool) -> Option<String> {
         let mut reader = Reader {
             workspace: self,
+            list_only,
             lines: Lines::default(),
             reading: Vec::new(),
             visits: 0,
@@ -36,11 +48,19 @@ impl Workspace {
         }
         Some(reader.lines.finish())
     }
+
+    /// Whether the module `asker` may have text the user selected or picked
+    /// in what `owner` draws, as [`Self::drawn_text_for`] decides.
+    pub fn may_read_text(&self, asker: &str, owner: &str) -> bool {
+        !self.list_only(asker) || self.list_only(owner)
+    }
 }
 
 /// A walk through what mods draw.
 struct Reader<'w> {
     workspace: &'w Workspace,
+    /// It reads for a module that may not read the user's chats.
+    list_only: bool,
     lines: Lines,
     /// The mods being read, outermost first: one mounted inside itself is
     /// read once.
@@ -51,7 +71,10 @@ struct Reader<'w> {
 
 impl<'w> Reader<'w> {
     fn slot(&mut self, name: &'w str, slot: &'w Slot) {
-        if self.reading.len() >= MAX_DEPTH || self.reading.contains(&name) {
+        if self.reading.len() >= MAX_DEPTH
+            || self.reading.contains(&name)
+            || (self.list_only && !self.workspace.list_only(name))
+        {
             return;
         }
         if let Some(view) = slot.view() {
