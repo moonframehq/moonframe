@@ -948,8 +948,13 @@ return component {
 - Clicks inside an instance go to its own `update`.
 - `to = "parent"` reaches the module that drew it; that module reaches it
   as `to = "<component>#<id>"` (`"tabbed#main"`).
+- `guarded = true` lets only its own controls, the module that draws it,
+  what it draws, the app, providers and topics message it: for one a
+  provider trusts, since what drives it would borrow its rights.
 - An instance not drawn (a hidden tab) is dropped from memory; its saved
-  state brings it back where it was when it is drawn again.
+  state brings it back where it was when it is drawn again. `leave =
+  function(state, props) return { { to = ..., msg = ... } } end` sends what
+  others must hear as it goes, such as taking back what it asked a provider.
 - Ids are plain (`a-z A-Z 0-9 - _`); at most 256 instances are drawn at
   once, so never make an id per row of data.
 
@@ -3330,7 +3335,10 @@ then drops the oldest ended ones; with too much to share at once, those not
 in focus come without `rows`, or without `view`. Only `[settings] starters` drive chats, each obeying the
 mod that started it: `{ start = "<agent>", cwd?, load?, context?, mode?,
 settings? = { [id] = value }, auto_accept? }` (the model, effort and mode
-it opens with, ids from `controls`; the rest stays as last picked), `{
+it opens with, ids from `controls`; the rest stays as last picked), `{ warm
+= "<agent>", .. }` (the same but `load` and `context`: starts the agent
+ahead, unseen, and the next `start` that asks for just that takes it with no
+wait; ended after ten minutes unused; `agent-chat`'s `warm = true` sends it), `{
 prompt, chat, files?, context? }`, `{ cancel = chat }`, `{ answer = chat,
 permission, option }` (or `answers = { ... }`, option labels or the user's
 own words, for a permission carrying a `question`), `{ mode, chat }`, `{

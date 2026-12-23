@@ -17,6 +17,10 @@ path = "src/bin/commonplace.rs"
 
 [[bench]]
 harness = false
+name    = "briefing_bench"
+
+[[bench]]
+harness = false
 name    = "summary_bench"
 
 [[bench]]
@@ -48,6 +52,7 @@ gix                             = { optional = true, workspace = true }
 ignore.workspace                = true
 markdown.workspace              = true
 moonframe-core                  = { optional = true, workspace = true }
+moonframe-html.workspace        = true
 moonframe-packages              = { optional = true, workspace = true }
 moonframe-providers             = { optional = true, workspace = true }
 notify                          = { optional = true, workspace = true }

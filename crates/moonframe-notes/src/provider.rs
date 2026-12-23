@@ -1,8 +1,8 @@
 //! The `notes` native provider: a Commonplace vault for the app's mods,
 //! shared as `app.notes`.
 //!
-//! Publishes a small summary: `{ available, reason?, vault = { path,
-//! name }, status ("indexing" "ready"), counts = { all, notes, wiki, raw,
+//! Publishes a small summary: `{ available, reason?, missing?, vault = { path,
+//! name }, status ("indexing" "ready"), counts = { all, notes, wiki, briefings, raw,
 //! journal }, tags, today, today_path, import?, enhancing, version }`
 //! (`enhancing`: the notes being enhanced). `version` goes
 //! up each time the index changes.
@@ -31,13 +31,16 @@
 //! `enhance`), `open_vault = path`.
 //!
 //! The vault is `[settings] vault` (`~` allowed), else the one last opened
-//! with `open_vault`, else `~/Commonplace`, made with a starting layout the
-//! first time. Its index is in the cache folder, or at `[settings] index`.
+//! with `open_vault` in any app, else `~/Commonplace`, made with a starting
+//! layout the first time. When the one last opened is not there, `available`
+//! is false and `missing` its path, until it is back (see `folder`). Its index is in the cache folder, or at `[settings] index`.
 
 // keep-sorted start
 mod actions;
 mod background;
 mod enhance;
+mod folder;
+mod live;
 mod quota;
 mod save;
 mod search;
@@ -52,15 +55,15 @@ mod wiki;
 
 use {
     background::BackgroundEvent,
+    folder::expand,
     moonframe_core::Data,
-    moonframe_providers::{Handle, Native, Origin, profile, to_json},
+    moonframe_providers::{Handle, Native, Origin, to_json},
     save::Pending,
     serde_json::{Value, json},
     session::VaultSession,
     std::{
         collections::{BTreeMap, BTreeSet, HashMap},
-        env, fs,
-        path::{Path, PathBuf},
+        path::PathBuf,
         sync::{Arc, Mutex},
         time::{Duration, Instant},
     },
@@ -109,6 +112,11 @@ pub(crate) struct Provider {
     vault: Option<VaultSession>,
     watch: Option<Watch>,
     reason: Option<String>,
+    /// The chosen vault, while its folder is not there.
+    missing: Option<folder::Missing>,
+    /// Where the choice is kept in tests, in place of the user's own file.
+    #[cfg(test)]
+    memory: Option<PathBuf>,
     indexing: bool,
     scan_pending: bool,
     scan_in_flight: bool,
@@ -136,6 +144,7 @@ pub(crate) struct Provider {
     clock: Option<String>,
     import: Arc<Mutex<ImportState>>,
     enhance: Arc<Mutex<enhance::Enhancing>>,
+    live: live::Live,
     last_import: Option<String>,
     scanned: Option<Instant>,
     published: Option<String>,
@@ -170,18 +179,16 @@ impl Provider {
     }
 
     /// Opens (and the first time, makes) the vault and starts watching it.
-    /// `keep` remembers it as the vault to open next time (one the user chose).
-    fn open(&mut self, host: &Handle, root: PathBuf, keep: bool) {
+    fn open(&mut self, host: &Handle, root: PathBuf) {
         self.vault = None;
+        self.missing = None;
         self.watch = None;
         self.views.values_mut().for_each(|view| view.sent = None);
         // Paths are the old vault's: none of it applies to another.
         self.pending.clear();
         self.written.clear();
         self.known.clear();
-        if !root.exists()
-            && let Err(problem) = actions::starter(&root)
-        {
+        if let Err(problem) = folder::prepare(&root) {
             self.reason = Some(format!("making {}: {problem}", root.display()));
             return;
         }
@@ -191,6 +198,7 @@ impl Provider {
             .map(expand);
         let canonical = root.canonicalize().unwrap_or_else(|_| root.clone());
         let index_file = index.unwrap_or_else(|| crate::default_index(&canonical));
+        self.live.open(&index_file);
         let opened = VaultSession::open(&root, &index_file);
         match opened {
             #[cfg_attr(not(feature = "history"), allow(unused_mut))]
@@ -204,9 +212,6 @@ impl Provider {
                 self.scan_pending = true;
                 self.scan_in_flight = false;
                 self.scanned = None;
-                if keep {
-                    remember(host, &root);
-                }
             },
             Err(problem) => self.reason = Some(format!("opening {}: {problem}", root.display())),
         }
@@ -214,7 +219,7 @@ impl Provider {
 
     fn summary(&self) -> Value {
         let Some(vault) = &self.vault else {
-            return json!({ "available": false, "reason": self.reason.clone().unwrap_or_else(|| "no vault".to_string()) });
+            return json!({ "available": false, "missing": self.missing_path(), "reason": self.reason.clone().unwrap_or_else(|| "no vault".to_string()) });
         };
         let Some(index) = vault.reader() else {
             return json!({ "available": false, "reason": "no index" });
@@ -231,7 +236,7 @@ impl Provider {
             "available": true,
             "vault": { "path": vault.root().display().to_string(), "name": vault.root().file_name().map(|name| name.to_string_lossy().into_owned()) },
             "status": if self.indexing { "indexing" } else { "ready" },
-            "counts": { "all": count(""), "notes": count("notes"), "wiki": count("wiki"), "raw": count("raw"), "journal": count("journal"), "files": index.file_count().unwrap_or(0) },
+            "counts": { "all": count(""), "notes": count("notes"), "wiki": count("wiki"), "briefings": count("briefings"), "raw": count("raw"), "journal": count("journal"), "files": index.file_count().unwrap_or(0) },
             "types": index.types(false).unwrap_or_default().into_iter().take(24).collect::<Vec<_>>(),
             "tags": index.tags().unwrap_or_default().into_iter().take(40).collect::<Vec<_>>(),
             "today": today,
@@ -303,6 +308,7 @@ impl Provider {
             // Links a person took out are what they removed: an agent is not
             // told of them.
             let mut answer = answer;
+            live::annotate(&mut self.live, vault, kind, &mut answer);
             if !self.editors.contains(&view.owner) {
                 views::forget_refused(&mut answer);
             }
@@ -341,6 +347,7 @@ impl Provider {
             tracing::debug!(target: "commonplace", view = %view.id, owner = %view.owner, bytes = message.to_string().len(), "sent");
             send(host, &view.owner, message);
         }
+        self.live.send_changes(host, index, only.is_none());
     }
 
     fn changed(&mut self, host: &Handle) {
@@ -362,8 +369,7 @@ impl Provider {
 impl Native for Provider {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
         self.editors = Self::mods_in(host, "editors").into_iter().collect();
-        let root = vault_folder(host);
-        self.open(host, root, false);
+        self.open_first(host);
         self.publish(host);
         Ok(())
     }
@@ -388,13 +394,14 @@ impl Native for Provider {
             .and_then(Value::as_str)
             .map(|kind| format!(" {kind}"))
             .unwrap_or_default();
-        self.receive_inner(host, from, message);
+        self.receive_live_first(host, from, message);
         slow("receive", &format!("{from}: {what}{kind}"), started);
     }
 }
 
 impl Provider {
     fn tick_inner(&mut self, host: &Handle) {
+        self.look_for_missing(host);
         let mut changed = false;
         if self.scan_pending
             && let Some(vault) = &self.vault
@@ -611,36 +618,7 @@ impl Provider {
             return;
         }
         if let Some(path) = message.get("open_vault").and_then(Value::as_str) {
-            // Which folder is the vault is a person's choice, never an agent's.
-            if self.automated(from) {
-                send(
-                    host,
-                    from,
-                    json!({ "reply": reply, "action": "open_vault", "ok": false, "error": "only [settings] editors may open a vault" }),
-                );
-                return;
-            }
-            self.flush(host, true);
-            if !self.pending.is_empty() {
-                send(
-                    host,
-                    from,
-                    json!({
-                        "reply": reply,
-                        "action": "open_vault",
-                        "ok": false,
-                        "error": "edits could not be saved yet; try again once they are",
-                    }),
-                );
-                return;
-            }
-            self.open(host, expand(path), true);
-            send(
-                host,
-                from,
-                json!({ "reply": reply, "action": "open_vault", "ok": self.vault.is_some(), "error": self.reason }),
-            );
-            self.publish(host);
+            self.open_vault(host, from, &reply, path);
             return;
         }
         if let Some(import) = message.get("import") {
@@ -791,7 +769,6 @@ impl Provider {
     /// Whether an import is writing notes, or wrote them and is not yet
     /// recorded: the external sweep waits so as not to take them as a
     /// person's edits.
-    #[cfg(feature = "history")]
     fn importing(&self) -> bool {
         self.import
             .lock()
@@ -880,65 +857,4 @@ pub(super) fn send_to_origin(host: &Handle, origin: Origin, to: &str, value: Val
 /// Today in the local time zone, `2026-11-10`.
 fn today() -> String {
     chrono::Local::now().format("%Y-%m-%d").to_string()
-}
-
-fn home() -> PathBuf {
-    PathBuf::from(
-        env::var_os("HOME")
-            .or_else(|| env::var_os("USERPROFILE"))
-            .unwrap_or_default(),
-    )
-}
-
-fn expand(path: &str) -> PathBuf {
-    match path.strip_prefix("~/") {
-        Some(rest) => home().join(rest),
-        None if path == "~" => home(),
-        None => PathBuf::from(path),
-    }
-}
-
-/// The file remembering the vault last opened, per profile.
-fn memory(host: &Handle) -> PathBuf {
-    let data = env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .unwrap_or_else(|| home().join(".local/share"));
-    let name: String = profile()
-        .unwrap_or(host.name())
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    data.join("moonframe").join(name).join("notes-vault")
-}
-
-fn remember(host: &Handle, root: &Path) {
-    let file = memory(host);
-    if let Some(folder) = file.parent() {
-        let _ = fs::create_dir_all(folder);
-    }
-    let _ = fs::write(file, root.display().to_string());
-}
-
-fn vault_folder(host: &Handle) -> PathBuf {
-    if let Some(path) = to_json(host.settings())
-        .get("vault")
-        .and_then(Value::as_str)
-        .filter(|path| !path.is_empty())
-    {
-        return expand(path);
-    }
-    if let Ok(remembered) = fs::read_to_string(memory(host)) {
-        let remembered = PathBuf::from(remembered.trim());
-        if remembered.is_dir() {
-            return remembered;
-        }
-    }
-    home().join("Commonplace")
 }

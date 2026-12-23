@@ -276,6 +276,7 @@ pub(crate) struct Finished {
 
 pub(crate) struct Painter<'w, 'm> {
     workspace: &'w Workspace,
+    causal: Option<moonframe_core::causal::Frame<'w>>,
     /// The modules being drawn, outermost first, to catch mount cycles.
     mounted: Vec<&'w str>,
     motion: &'m mut Motion,
@@ -375,6 +376,7 @@ impl<'w, 'm> Painter<'w, 'm> {
         theme: &Theme,
     ) -> Self {
         Self {
+            causal: None,
             theme: theme.clone(),
             tweening: Cell::new(false),
             list_requests: Vec::new(),
@@ -417,6 +419,9 @@ impl<'w, 'm> Painter<'w, 'm> {
     /// For the window `window`: what is kept per window stays apart.
     pub(crate) fn in_window(mut self, window: WindowId) -> Self {
         self.window = Some(window);
+        self.causal = self
+            .workspace
+            .causal_frame(moonframe_core::causal::Renderer::Gpui);
         self.frame = viewer::begin_frame(window);
         crate::gestures::begin_frame(window);
         self
@@ -540,6 +545,12 @@ impl<'w, 'm> Painter<'w, 'm> {
             root.crumb = Some(Crumb::module(name, self.outer.clone()));
         }
         let view = slot.view().map(|node| node.draw(self, &root, cx));
+        if let Some(frame) = &self.causal
+            && view.is_some()
+            && !self.preview
+        {
+            slot.record_frame(frame);
+        }
         self.mounted.pop();
         match (slot.error(), view) {
             (None, Some(view)) => view,

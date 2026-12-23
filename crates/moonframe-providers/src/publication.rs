@@ -15,6 +15,31 @@ pub(crate) struct Packet {
     revision: Option<Revision>,
 }
 
+/// Accepted versioned source and, when proven, its originating request.
+#[derive(Clone, Copy)]
+pub struct Accepted {
+    pub input: moonframe_core::perf::ProviderInput,
+    cause: Option<moonframe_core::causal::RequestCause>,
+}
+
+impl Accepted {
+    /// Preserve unversioned delivery and the existing equal-value cache.
+    pub fn apply(
+        source: Option<Self>,
+        ws: &mut moonframe_core::Workspace,
+        key: &str,
+        data: Data,
+    ) -> usize {
+        match source {
+            Some(Self {
+                input,
+                cause: Some(cause),
+            }) => ws.set_host_input_from(key, data, input, &[cause]),
+            other => ws.set_host_input(key, data, other.map(|s| s.input)),
+        }
+    }
+}
+
 impl Newest {
     /// Takes the newest value still current when the host drains the event.
     pub fn take(&self) -> Option<Data> {
@@ -32,6 +57,12 @@ impl Newest {
 
     /// Drain once, preserving worker identity across delivery and restarts.
     pub fn take_with_input(&self) -> Option<(Data, Option<moonframe_core::perf::ProviderInput>)> {
+        self.take_causal()
+            .map(|(data, source)| (data, source.map(|s| s.input)))
+    }
+
+    /// Validate worker lifetime and generation before spending the ticket.
+    pub fn take_causal(&self) -> Option<(Data, Option<Accepted>)> {
         let packet = self
             .pending
             .lock()
@@ -50,15 +81,24 @@ impl Newest {
         } else if stopped {
             return None;
         }
-        Some((packet.data, packet.revision.as_ref().map(Revision::input)))
+        Some((
+            packet.data,
+            packet.revision.map(|revision| Accepted {
+                input: revision.input(),
+                cause: crate::correlation::Proof::take(&revision.ticket, self.stopped.as_ref()),
+            }),
+        ))
     }
 
-    fn put(&self, packet: Packet) -> bool {
-        let previous = self
-            .pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .replace(packet);
+    fn put(&self, mut packet: Packet) -> bool {
+        let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+        if pending.is_some()
+            && let Some(revision) = &mut packet.revision
+        {
+            revision.ticket = None;
+        }
+        let previous = pending.replace(packet);
+        drop(pending);
         if let Some(Packet {
             revision: Some(revision),
             ..

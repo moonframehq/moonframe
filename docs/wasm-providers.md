@@ -499,6 +499,25 @@ to the app and are refused. Both reload live with the entry; a broken
 and among the workspace's problems as `<entry>/style.luau`, so `--check` fails
 on it as on the app's own stylesheet.
 
+**A mod someone else sent.** `add_received(id, path)` on the `Entries` handle
+adds the mod in `path` as `received:<id>`, for code its reader never saw. Your
+shell mounts it as any mod (`ui.mount "received:trip"`), and it runs confined:
+
+- `app` holds only `window`, `dark` and `appearance`; any other key is nil.
+- It hears no topic and no provider, and its `region`, `tab`, `keys`, `paste`
+  and `agents` are ignored.
+- What it sends reaches only itself and the components it drew. Sends to
+  `parent`, other mods, providers, topics and the app are dropped, and its
+  controls run no command.
+- It draws no browser, document, terminal, image, map, video, host view,
+  `ui.luau`, region or other mod, and nothing can be dragged out of it, or
+  from the app into it. Such an element shows as a problem in its place.
+- A provider in its folder never runs.
+
+It still runs on the window's thread under a mod's usual limits, and a click on
+an element with `copy` still puts text on the clipboard. The host adds it again
+at each start; its state is saved under its name.
+
 **Built-in miniapps.** A miniapp shipped inside the host binary needs no files
 on disk: embed its folder with `rust-embed` and select it with
 `entry_embedded`. It is written to

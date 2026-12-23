@@ -21,6 +21,8 @@
 
 // keep-sorted start
 mod budget;
+mod closing;
+mod dispatch;
 mod files;
 mod scheduler;
 // keep-sorted end
@@ -34,7 +36,7 @@ use {
         paths::{self, Folders},
     },
     gpui_kit::component::Root,
-    moonframe_providers::Event,
+    moonframe_providers::{Accepted, Event},
     std::collections::BTreeMap,
 };
 
@@ -118,7 +120,7 @@ pub(super) struct Joined {
 
 /// What a provider event does in one window.
 pub(super) enum Delivery {
-    Share(String, Data, Option<moonframe_core::perf::ProviderInput>),
+    Share(String, Data, Option<Accepted>),
     Failed(String, Error),
     Send { from: String, to: String, msg: Data },
 }
@@ -291,24 +293,7 @@ impl Hub {
         entries::listen(hub.read(cx).launch.entries.clone(), cx);
         cx.on_window_closed(|cx, id| {
             if let Some(hub) = hub_of(cx) {
-                hub.update(cx, |hub, _| {
-                    if let Some(member) = hub.windows.iter().find(|m| m.window == id) {
-                        if member.local_files {
-                            let _ =
-                                hub.providers
-                                    .send_for("fs", "@window", member.id, "close".into());
-                        }
-                        if hub.latest.contains_key("files") {
-                            let _ = hub.providers.send_for(
-                                "files",
-                                "",
-                                member.id,
-                                Data::map([("closed", Data::Bool(true))]),
-                            );
-                        }
-                    }
-                    hub.windows.retain(|member| member.window != id)
-                });
+                hub.update(cx, |hub, _| hub.window_closed(id));
             }
         })
         .detach();
@@ -374,38 +359,6 @@ impl Hub {
         if let Some(at) = self.windows.iter().position(|member| member.id == id) {
             let member = self.windows.remove(at);
             self.windows.insert(0, member);
-        }
-    }
-
-    /// Sends one host-originated message directly to `provider` (used by Tailor).
-    pub(super) fn send_provider(
-        &mut self,
-        provider: &str,
-        sender: &str,
-        message: Data,
-    ) -> Result<(), String> {
-        self.providers
-            .send_for(provider, sender, 0, message)
-            .map_err(|error| error.to_string())
-    }
-
-    /// Starts the providers `wanted` names, and hands each message the
-    /// window `origin` sent on to its provider.
-    pub(super) fn send(
-        &mut self,
-        origin: u64,
-        wanted: Option<std::collections::BTreeSet<String>>,
-        outbox: Vec<(String, String, Data)>,
-        from: &str,
-    ) {
-        self.providers.want(wanted);
-        for (provider, sender, message) in outbox {
-            if let Some(tailor) = &self.tailor {
-                tailor.observe_provider_send(&provider, &sender, &message);
-            }
-            if let Err(problem) = self.providers.send_for(&provider, &sender, origin, message) {
-                tracing::warn!("{from}: {problem}");
-            }
         }
     }
 
@@ -495,7 +448,7 @@ impl Hub {
             },
             // The newest there is by now, not what was first sent.
             Event::Newest { provider, newest } => newest
-                .take_with_input()
+                .take_causal()
                 .map(|(data, input)| {
                     self.observe_tailor_published(&provider, &data);
                     self.share_input(provider, data, input)
@@ -597,9 +550,10 @@ impl Hub {
         &mut self,
         key: String,
         data: Data,
-        input: Option<moonframe_core::perf::ProviderInput>,
+        input: Option<Accepted>,
     ) -> Vec<(WeakEntity<MoonframeApp>, Delivery)> {
-        self.latest.insert(key.clone(), (data.clone(), input));
+        self.latest
+            .insert(key.clone(), (data.clone(), input.map(|s| s.input)));
         if key == "fs" && self.local_files(&data) {
             return self
                 .windows
@@ -778,7 +732,7 @@ fn open_settled(cx: &mut App) {
 /// Where another window opens: below and right of the front main window,
 /// back at its screen's corner when that would leave the screen; at the
 /// shell's size, centered, when there is none. As large as that window, or
-/// at the shell's size when windows are to open at it (`remember = false`).
+/// at the shell's size when windows are to open at it (`remember`).
 fn cascaded(chrome: Chrome, cx: &mut App) -> Bounds<Pixels> {
     let front = front(cx).map(|app| app.read(cx).main_window);
     let placed = front
@@ -801,7 +755,7 @@ fn cascaded(chrome: Chrome, cx: &mut App) -> Bounds<Pixels> {
         let (width, height) = chrome.size.unwrap_or((1280., 820.));
         return Bounds::centered(None, size(px(width), px(height)), cx);
     };
-    let opens = match chrome.size.filter(|_| !chrome.remember) {
+    let opens = match chrome.new_window_size() {
         Some((width, height)) => size(px(width), px(height)),
         None => bounds.size,
     };

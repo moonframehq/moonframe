@@ -11,7 +11,7 @@
 use {
     crate::{Chat, Phase},
     herdr_chat_protocol::Transcript,
-    moonframe_chat_view::{Limits, clock, prepare},
+    moonframe_chat_view::{Limits, clock, prepare, without_suggestions},
     serde_json::{Map, Value, json},
 };
 
@@ -33,6 +33,7 @@ pub(crate) fn record(chat: &Chat) -> Value {
         "status": status,
         "error": error,
         "session": chat.session,
+        "favorite": chat.favorite,
         "view": null,
     })
 }
@@ -115,7 +116,13 @@ pub(crate) fn transcript(transcript: &Transcript, max_entries: usize) -> Value {
 
 fn trim_entry(kind: &mut Map<String, Value>) {
     match kind.get("type").and_then(Value::as_str) {
-        Some("agent" | "thought") => cut_field(kind, "text", MAX_ANSWER),
+        Some("agent") => {
+            if let Some(Value::String(text)) = kind.get_mut("text") {
+                *text = without_suggestions(text, false).into_owned();
+            }
+            cut_field(kind, "text", MAX_ANSWER);
+        },
+        Some("thought") => cut_field(kind, "text", MAX_ANSWER),
         Some("image") => {
             if let Some(Value::Object(image)) = kind.get_mut("image") {
                 image.remove("data");

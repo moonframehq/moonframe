@@ -8,7 +8,8 @@
 //! memory and element budgets than an installed mod. Its one way out is a
 //! send to `parent`, which reaches the mod that drew it as that mod's `send`
 //! message with `data` added. Only checked data leaves its thread: the trees
-//! it draws, its errors, and what it sends.
+//! it draws, its errors, and what it sends. Its mod answers it with a send
+//! to `luau:<id>`, which reaches its `update`.
 //!
 //! Until the mod vouches for it (`trusted`) or lists its hash in `approved`,
 //! it shows as code with a Run button; Run approves its hash for the mod
@@ -56,8 +57,12 @@ pub(crate) const MAX_DATA: usize = 8 * 1024;
 /// longest ago.
 const MAX_SLOTS: usize = 64;
 
+/// How the module that drew a component names it in a send's `to`:
+/// `luau:<id>`.
+pub(crate) const LOCAL: &str = "luau:";
+
 /// Where a component's controls send from: `<mod>/luau:<id>`.
-fn key(owner: &str, id: &str) -> String {
+pub(crate) fn key(owner: &str, id: &str) -> String {
     format!("{owner}/luau:{id}")
 }
 
@@ -335,12 +340,14 @@ impl Mounts {
         self.start(key, run, &source, sheet);
     }
 
-    /// Hands a control's message to the component at `key`.
-    pub(crate) fn message(&self, key: &str, msg: Data) {
+    /// Hands a message to the component at `key`: from one of its controls
+    /// the person used (`by_person`), or from its mod.
+    pub(crate) fn message(&self, key: &str, msg: Data, by_person: bool) {
         let _ = worker::jobs().send(Job::Message {
             group: self.group,
             key: key.to_owned(),
             msg,
+            by_person,
         });
     }
 
@@ -383,9 +390,16 @@ impl Mounts {
                     slot.state = State::Paused;
                     drawn = true;
                 },
-                Outcome::Sent { data, .. } => {
+                Outcome::Sent {
+                    data, by_person, ..
+                } => {
                     if let Some(send) = &slot.send {
-                        let fields = BTreeMap::from([("data".to_owned(), data)]);
+                        // `person`: a control the person used caused it, so
+                        // the mod may act on it as the person's.
+                        let mut fields = BTreeMap::from([("data".to_owned(), data)]);
+                        if by_person {
+                            fields.insert("person".to_owned(), Data::Bool(true));
+                        }
                         sent.push(Delivery {
                             from: slot.key.clone(),
                             to: owner.clone(),

@@ -28,6 +28,7 @@ fn cursor_reconnect_becomes_live_without_a_snapshot() {
         writer: None,
         held: Vec::new(),
         closing: false,
+        favorite: false,
     });
     let host = Handle::new("chat", Path::new("."), Data::Nil, Arc::new(|_| {}));
     let (reader, mut server) = UnixStream::pair().unwrap();
@@ -85,6 +86,7 @@ fn chat(id: &str, writer: Option<UnixStream>) -> Chat {
         writer,
         held: Vec::new(),
         closing: false,
+        favorite: false,
     }
 }
 
@@ -145,4 +147,27 @@ fn dropping_the_provider_ends_its_connections_not_its_chats() {
     // The connection is shut: the program's side reads its end.
     let mut byte = [0; 1];
     assert_eq!(std::io::Read::read(&mut program, &mut byte).unwrap(), 0);
+}
+
+#[test]
+fn a_prompt_asks_for_suggestions_and_stays_one_the_protocol_reads() {
+    for suggests in [true, false] {
+        let (mut client, mut server) = UnixStream::pair().unwrap();
+        let prompt = crate::commands::typed("Go".to_owned(), Vec::new());
+        assert!(command(
+            &mut client,
+            CommandId::random(),
+            prompt.clone(),
+            suggests
+        ));
+        let sent = read_frame::<_, serde_json::Value>(&mut server)
+            .unwrap()
+            .unwrap();
+        let asked = sent.pointer("/command/origin/suggests");
+        assert_eq!(asked, suggests.then_some(&json!(true)));
+        assert!(matches!(
+            serde_json::from_value(sent).unwrap(),
+            ClientMessage::Command { command, .. } if command == prompt
+        ));
+    }
 }

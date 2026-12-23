@@ -434,6 +434,17 @@ mod tests {
         );
         assert_eq!(reply["version"], 2, "{reply}");
 
+        let timeline = &reply["observed"]["timeline"];
+        assert_eq!(timeline["presentation"], "unknown");
+        assert!(timeline["construction"].is_null());
+        assert!(
+            timeline["steps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|step| { step["stage"] == "draw" && step["current"] == true })
+        );
+
         // Layout constraints math surfaced & removed from unknown.
         let lc = &reply["observed"]["layout_constraints"];
         assert_eq!(lc["parent_direction"], "row");
@@ -497,6 +508,7 @@ mod tests {
                 "revision": rev,
             }),
         );
+        assert!(untraced["observed"].get("timeline").is_none());
         assert!(untraced["observed"].get("redraw_summary").is_none());
         assert!(
             untraced["observed"]["cause"]

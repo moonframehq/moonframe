@@ -26,6 +26,9 @@
 //!   another agent started. With `builds = true` an agent changes the
 //!   window whose folder it works in, and reads the app's components, without
 //!   asking (see `own`).
+//! - `{ warm = "<agent>", .. }`, with what `start` takes but `load` and
+//!   `context`, starts the agent ahead: the next `start` that asks for the
+//!   same takes it, with no wait (see `warm`). Not answered.
 //! - `{ prompt = "<text>", chat, files?, context? }` sends a prompt, or
 //!   queues it behind the running turn; `files` are absolute paths sent
 //!   with it. `context`, a frame the app puts before the prompt (what the
@@ -46,18 +49,23 @@
 //!   background shell, leaving the turn running.
 //! - `{ agent = "<agent>", chat }` hands the conversation to another
 //!   installed agent while the chat is idle (a new chat offers them all).
+//! - `{ auto = bool, chat }` has it send what its agent suggests next by
+//!   itself (see `auto`, and `app.chat.auto`).
 //! - `{ resume = chat }` starts an ended chat again on its agent session;
 //!   `{ close = chat }` ends its program and forgets it.
+//! - `{ favorite = chat, on = bool }` marks it as one to keep (see `keep`).
 //! - `{ export = chat, note?, title?, to?, show? }` zips all of it (see `export`).
-//! - `{ focus = chat }`: a chat a view shows. The last four shown, in any
-//!   window, are shared whole; the others share their last few entries.
+//! - `{ focus = chat, wake? }`: a chat a view shows. The last four shown, in any
+//!   window, are shared whole; the others share their last few entries. With
+//!   `[settings] wakes = true`, `wake = true` resumes one whose program ended
+//!   while the app was closed (see `wake`): only for what the user asked.
 //! - Anything else looks for agents again and publishes.
 //!
 //! `app.chat` is `{ available, reason?, warning?, program, agents, default,
 //! cwd, chats, controls }`, where `controls[agent]` is `{ name, mode?, model?,
 //! effort?, settings }`, the pickers of a chat not started yet, in the shape
 //! of a chat's `view` (none before the agent first ran); a chat is `{ id, owner, agent, cwd, created, status,
-//! error?, session?, view? }` with `status` `"starting" "live"
+//! error?, session?, favorite, view? }` with `status` `"starting" "live"
 //! "reconnecting" "ended" "failed"` and `view` what a view draws (see
 //! moonframe-chat-view's `ChatView`): whole for the chats shown, its last
 //! rows for the others. With `[settings] raw = true` a chat also carries
@@ -72,7 +80,9 @@
 
 // keep-sorted start
 mod asks;
+mod auto;
 mod commands;
+pub mod copy;
 mod export;
 mod keep;
 mod offers;
@@ -85,6 +95,10 @@ mod project;
 mod recording;
 mod room;
 mod shown;
+mod start;
+mod store;
+mod wake;
+mod warm;
 // keep-sorted end
 
 #[cfg(unix)]
@@ -150,6 +164,36 @@ pub(crate) struct Chat {
     /// Commands sent before it attached, sent as it does.
     pub(crate) held: Vec<(CommandId, Command)>,
     pub(crate) closing: bool,
+    /// The user keeps it: never dropped for being old.
+    pub(crate) favorite: bool,
+}
+
+impl Chat {
+    /// A new chat of `owner`'s with `agent`, working in `cwd`, whose program
+    /// is not started yet.
+    pub(crate) fn starting(id: String, owner: String, agent: String, cwd: String) -> Self {
+        Self {
+            id,
+            owner,
+            agent,
+            cwd,
+            created: now_ms(),
+            pid: None,
+            endpoint: None,
+            session: None,
+            phase: Phase::Starting,
+            context: None,
+            settings: None,
+            transcript: None,
+            output_revisions: output::Revisions::default(),
+            cursor: None,
+            #[cfg(unix)]
+            writer: None,
+            held: Vec::new(),
+            closing: false,
+            favorite: false,
+        }
+    }
 }
 
 /// A command sent and not yet acknowledged: whom to answer. Commands go
@@ -167,6 +211,8 @@ pub(crate) struct Pending {
 #[derive(Default)]
 pub(crate) struct State {
     pub(crate) chats: Vec<Chat>,
+    /// The chat started ahead of its first prompt, shared with no mod.
+    pub(crate) warm: Option<warm::Warm>,
     #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) pending: HashMap<CommandId, Pending>,
     pub(crate) agents: Vec<String>,
@@ -189,12 +235,22 @@ pub(crate) struct State {
     /// Agents change their own windows without asking (`builds`).
     #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) builds: bool,
+    /// Prompts ask for suggestions (`[settings] suggests`, on unless false).
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) suggests: bool,
+    /// Auto, by chat.
+    pub(crate) autos: auto::Autos,
 }
 
 impl State {
-    #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) fn chat(&self, id: &str) -> Option<&Chat> {
-        self.chats.iter().find(|chat| chat.id == id)
+        let warm = self.warm.iter().map(|warm| &warm.chat);
+        self.chats.iter().chain(warm).find(|chat| chat.id == id)
+    }
+
+    /// Chat `id` changed, so what is shared did, unless no mod sees it yet.
+    pub(crate) fn touch(&mut self, id: &str) {
+        self.dirty |= !self.is_warm(id);
     }
 
     /// Answers, with `why`, every command `chat` never acknowledged, keeping
@@ -236,7 +292,8 @@ impl State {
     }
 
     pub(crate) fn chat_mut(&mut self, id: &str) -> Option<&mut Chat> {
-        self.chats.iter_mut().find(|chat| chat.id == id)
+        let warm = self.warm.iter_mut().map(|warm| &mut warm.chat);
+        self.chats.iter_mut().chain(warm).find(|chat| chat.id == id)
     }
 }
 
@@ -271,6 +328,8 @@ pub struct Chats {
     raw: bool,
     /// Chats start asking when no mode was picked (`asks`).
     asks: bool,
+    /// A chat that ended while the app was closed resumes as it shows.
+    wakes: bool,
     /// The folders agents are looked for in.
     path: OsString,
     /// Where a chat without `cwd` starts.
@@ -300,13 +359,17 @@ impl Native for Chats {
             .get("program")
             .and_then(Value::as_str)
             .filter(|path| !path.is_empty())
-            .map(|path| expand(path, home.as_deref()));
-        let bundled = if self.isolated {
-            Vec::new()
+            .map(|path| place::expand(path, home.as_deref()));
+        let (shipped, bundled) = if self.isolated {
+            (Vec::new(), Vec::new())
         } else {
-            program::bundled(home.as_deref())
+            let executable = std::env::current_exe().ok();
+            (
+                program::shipped(executable.as_deref()),
+                program::bundled(home.as_deref()),
+            )
         };
-        let found = program::find(setting.as_deref(), &self.path, &bundled);
+        let found = program::find(setting.as_deref(), &shipped, &self.path, &bundled);
         if let Some(missing) = &found.missing {
             tracing::warn!(
                 "chat: `program` {} is not a file; looking for sheprd-acp instead",
@@ -315,14 +378,17 @@ impl Native for Chats {
         }
         (self.program, self.missing) = (found.program, found.missing);
         let on = |name: &str| settings.get(name).and_then(Value::as_bool) == Some(true);
-        (self.raw, self.asks) = (on("raw"), on("asks"));
+        (self.raw, self.asks, self.wakes) = (on("raw"), on("asks"), on("wakes"));
         lock(&self.state).builds = on("builds");
+        lock(&self.state).suggests = settings.get("suggests") != Some(&Value::Bool(false));
         self.cwd = match settings.get("cwd").and_then(Value::as_str) {
             Some(cwd) if cwd.starts_with(place::USER) => {
                 place::own(cwd, moonframe_providers::editable())?
             },
-            Some(cwd) => expand(cwd, home.as_deref()),
-            None => repository(host.dir()).unwrap_or_else(|| home.clone().unwrap_or_default()),
+            Some(cwd) => place::expand(cwd, home.as_deref()),
+            None => {
+                place::repository(host.dir()).unwrap_or_else(|| home.clone().unwrap_or_default())
+            },
         };
         self.default_agent = settings
             .get("agent")
@@ -349,17 +415,22 @@ impl Native for Chats {
     }
 
     fn tick(&mut self, host: &Handle) {
+        self.drive_autos();
         {
             let mut state = lock(&self.state);
             if state.ticking && now_ms().saturating_sub(state.published_ms) >= 1000 {
                 state.dirty = true;
             }
         }
+        self.cool();
         self.publish(host);
     }
 
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
         let message = to_json(&message);
+        if self.heard_hold((host.origin(), from.to_owned()), &message) {
+            return;
+        }
         let reply = message.get("id").cloned();
         let result = self.handle(host, from, &message);
         let answer = result.and_then(|(action, result)| match result {
@@ -400,7 +471,11 @@ impl Drop for Chats {
                 let _ = writer.shutdown(std::net::Shutdown::Both);
             }
         }
+        let warm = state.warm.take();
         drop(state);
+        if let Some(warm) = warm {
+            warm.end();
+        }
         for starting in self.recording_starts.drain(..) {
             let _ = starting.join();
         }
@@ -431,6 +506,9 @@ impl Chats {
         }
         if let Some(chat) = text("focus") {
             lock(&self.state).shown.show(chat);
+            if message.get("wake") == Some(&Value::Bool(true)) {
+                self.wake(host, owner(from), chat);
+            }
             return None;
         }
         let owner = owner(from);
@@ -454,6 +532,14 @@ impl Chats {
             "start" => self
                 .start_chat(host, owner, message)
                 .map(|(chat, cwd)| Some(json!({ "chat": chat, "cwd": cwd }))),
+            "warm" => {
+                // Nothing waits on it: a chat it can't start ahead says why
+                // as it starts.
+                if let Err(error) = self.warm(host, owner, message) {
+                    tracing::debug!("chat: no agent started ahead: {error}");
+                }
+                return None;
+            },
             "resume" => self.resume(host, owner, text("resume").unwrap_or_default()),
             "export" => export::start(
                 &self.state,
@@ -462,7 +548,12 @@ impl Chats {
                 text("export").unwrap_or_default(),
                 message,
             ),
+            "favorite" => keep::favorite(&self.state, owner, message),
             "close" => self.close(host, owner, text("close").unwrap_or_default()),
+            "auto" => {
+                let view = (host.origin(), from.to_owned());
+                self.set_auto(view, text("chat").unwrap_or_default(), message)
+            },
             _ => {
                 let id = commands::chat_of(action, message).unwrap_or_default();
                 // A prompt without a context of its own takes its start's.
@@ -501,88 +592,6 @@ impl Chats {
         Some((action, result))
     }
 
-    fn start_chat(
-        &mut self,
-        host: &Handle,
-        owner: &str,
-        message: &Value,
-    ) -> Result<(String, String), String> {
-        let agent = message
-            .get("start")
-            .and_then(Value::as_str)
-            .filter(|agent| !agent.is_empty())
-            .unwrap_or(&self.default_agent)
-            .to_owned();
-        if agent == recording::AGENT && self.fixture.is_none() {
-            return Err(self
-                .fixture_error
-                .clone()
-                .unwrap_or_else(|| "Mockup needs a configured chat fixture".into()));
-        }
-        if !agent
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-        {
-            return Err(format!("`{agent}` is not an agent's name"));
-        }
-        let home = std::env::var_os("HOME").map(PathBuf::from);
-        let context = commands::context_of(message)?;
-        let settings = offers::settings(message, &agent, &lock(&self.state).offers)?;
-        let asked = message.get("cwd").and_then(Value::as_str);
-        let cwd = match asked {
-            Some(cwd) if cwd.starts_with(place::USER) => {
-                place::own(cwd, moonframe_providers::editable())?
-            },
-            Some(cwd) => expand(cwd, home.as_deref()),
-            None => self.cwd.clone(),
-        };
-        let context = context.map(|context| place::named(context, asked.unwrap_or(""), &cwd));
-        if !cwd.is_absolute() || !cwd.is_dir() {
-            return Err(format!("{} is not a folder", cwd.display()));
-        }
-        let load = message
-            .get("load")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        self.serial += 1;
-        let id = format!("{}-{}", now_ms(), self.serial);
-        {
-            let mut state = lock(&self.state);
-            state.chats.insert(0, Chat {
-                id: id.clone(),
-                owner: owner.to_owned(),
-                agent: agent.clone(),
-                cwd: cwd.display().to_string(),
-                created: now_ms(),
-                pid: None,
-                endpoint: None,
-                session: load.clone(),
-                phase: Phase::Starting,
-                context,
-                settings,
-                transcript: None,
-                output_revisions: output::Revisions::default(),
-                cursor: None,
-                #[cfg(unix)]
-                writer: None,
-                held: Vec::new(),
-                closing: false,
-            });
-            keep::trim(&mut state, agent == recording::AGENT, self.keep);
-            if self
-                .output_cache
-                .as_ref()
-                .is_some_and(|cached| state.chat(cached.chat_id()).is_none())
-            {
-                self.output_cache = None;
-            }
-            state.shown.show(&id);
-            state.unsaved |= agent != recording::AGENT;
-        }
-        self.launch(host, &id, &agent, &cwd, load);
-        Ok((id, cwd.display().to_string()))
-    }
-
     /// Starts the chat's program on a thread, then attaches to it.
     fn launch(&mut self, host: &Handle, id: &str, agent: &str, cwd: &Path, load: Option<String>) {
         let Some(program) = self.program.clone() else {
@@ -594,6 +603,7 @@ impl Chats {
         };
         let shared = Arc::clone(&self.state);
         let host = host.clone();
+        let launched = id;
         let (id, agent, cwd, path) = (
             id.to_owned(),
             agent.to_owned(),
@@ -639,7 +649,24 @@ impl Chats {
                             &agent,
                         ),
                     },
-                    || fixture.is_some() && lock(&shared).detached,
+                    |pid| {
+                        if !lock(&shared).is_warm(&id) {
+                            return;
+                        }
+                        let process = program::Process::of(pid);
+                        let mut state = lock(&shared);
+                        if let Some(warm) = &mut state.warm
+                            && warm.chat.id == id
+                        {
+                            warm.process = process;
+                            state.unsaved = true;
+                            host.wake();
+                        }
+                    },
+                    || {
+                        let state = lock(&shared);
+                        state.chat(&id).is_none() || (scripted && state.detached)
+                    },
                 );
                 let mut state = lock(&shared);
                 // Closed meanwhile, or the provider is gone: nothing would
@@ -657,7 +684,7 @@ impl Chats {
                         chat.endpoint = Some(endpoint.clone());
                         chat.phase = Phase::Reconnecting;
                         state.unsaved |= !scripted;
-                        state.dirty = true;
+                        state.touch(&id);
                         drop(state);
                         attach(shared, host, id, endpoint);
                     },
@@ -665,7 +692,7 @@ impl Chats {
                         chat.phase = Phase::Failed(error.clone());
                         chat.held.clear();
                         state.settle(&host, &id, &error);
-                        state.dirty = true;
+                        state.touch(&id);
                     },
                 }
             });
@@ -674,7 +701,13 @@ impl Chats {
                 self.recording_starts.retain(|thread| !thread.is_finished());
                 self.recording_starts.push(starting);
             },
-            Ok(_) => {},
+            Ok(starting) => {
+                if let Some(warm) = &mut lock(&self.state).warm
+                    && warm.chat.id == launched
+                {
+                    warm.starting = Some(starting);
+                }
+            },
             Err(error) => tracing::warn!("chat: cannot start a chat: {error}"),
         }
     }
@@ -735,6 +768,8 @@ impl Chats {
         action: &'static str,
     ) -> Result<Option<Value>, String> {
         let mut state = lock(&self.state);
+        let (command, answered) = auto::mark(&state, id, command);
+        let suggests = state.suggests;
         let chat = state
             .chat_mut(id)
             .filter(|chat| chat.owner == owner(from))
@@ -742,7 +777,7 @@ impl Chats {
         let command_id = CommandId::random();
         match chat.writer.as_mut() {
             Some(writer) => {
-                if !link::command(writer, command_id, command) {
+                if !link::command(writer, command_id, command, suggests) {
                     return Err("the chat's program did not take it".to_owned());
                 }
             },
@@ -754,6 +789,7 @@ impl Chats {
             },
             None => return Err("the chat is not running".to_owned()),
         }
+        state.autos.answered(id, answered);
         state.pending.insert(command_id, Pending {
             chat: id.to_owned(),
             to: from.to_owned(),
@@ -805,6 +841,7 @@ impl Chats {
             "default": self.default_agent,
             "cwd": self.cwd.display().to_string(),
             "chats": [],
+            "auto": auto::shared(&state),
         });
         if self.program.is_none() {
             published["reason"] = json!(
@@ -831,102 +868,6 @@ impl Chats {
             },
             Ok(data) => host.publish(data),
             Err(problem) => host.fail(problem.to_string()),
-        }
-    }
-
-    fn save(&self, state: &State) {
-        let Some(store) = &self.store else {
-            return;
-        };
-        let records: Vec<Value> = state
-            .chats
-            .iter()
-            .filter(|chat| chat.agent != recording::AGENT)
-            .map(|chat| {
-                json!({
-                    "id": chat.id, "owner": chat.owner, "agent": chat.agent, "cwd": chat.cwd,
-                    "created": chat.created, "pid": chat.pid,
-                    "endpoint": chat.endpoint.as_ref().map(EndpointId::as_str),
-                    "session": chat.session,
-                    "ended": matches!(chat.phase, Phase::Ended(_) | Phase::Failed(_)),
-                })
-            })
-            .collect();
-        if let Some(dir) = store.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let partial = store.with_extension("json.partial");
-        if std::fs::write(&partial, json!({ "chats": records }).to_string()).is_ok() {
-            let _ = std::fs::rename(&partial, store);
-        }
-    }
-
-    /// The chats saved at the last launch: attached again where their
-    /// program still runs, ended (and resumable) where it does not.
-    fn restore(&mut self, host: &Handle) {
-        let Some(saved) = self
-            .store
-            .as_ref()
-            .and_then(|store| std::fs::read_to_string(store).ok())
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        else {
-            return;
-        };
-        let records = saved
-            .get("chats")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let mut attach_to = Vec::new();
-        let mut state = lock(&self.state);
-        for record in records {
-            let text = |key: &str| record.get(key).and_then(Value::as_str).map(str::to_owned);
-            let (Some(id), Some(owner), Some(agent), Some(cwd)) =
-                (text("id"), text("owner"), text("agent"), text("cwd"))
-            else {
-                continue;
-            };
-            let endpoint =
-                text("endpoint").and_then(|endpoint| endpoint.parse::<EndpointId>().ok());
-            let running = endpoint.as_ref().is_some_and(program::alive)
-                && record.get("ended") != Some(&Value::Bool(true));
-            if running && let Some(endpoint) = &endpoint {
-                attach_to.push((id.clone(), endpoint.clone()));
-            }
-            state.chats.push(Chat {
-                id,
-                owner,
-                agent,
-                cwd,
-                created: record
-                    .get("created")
-                    .and_then(Value::as_u64)
-                    .unwrap_or_default(),
-                pid: record
-                    .get("pid")
-                    .and_then(Value::as_u64)
-                    .and_then(|pid| u32::try_from(pid).ok()),
-                endpoint,
-                session: text("session"),
-                phase: if running {
-                    Phase::Reconnecting
-                } else {
-                    Phase::Ended("the chat ended while the app was closed".to_owned())
-                },
-                context: None,
-                settings: None,
-                transcript: None,
-                output_revisions: output::Revisions::default(),
-                cursor: None,
-                #[cfg(unix)]
-                writer: None,
-                held: Vec::new(),
-                closing: false,
-            });
-        }
-        drop(state);
-        for (id, endpoint) in attach_to {
-            attach(Arc::clone(&self.state), host.clone(), id, endpoint);
         }
     }
 }
@@ -962,25 +903,6 @@ fn now_ms() -> u64 {
         .map_or(0, |since| {
             u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
         })
-}
-
-fn expand(path: &str, home: Option<&Path>) -> PathBuf {
-    match (path.strip_prefix("~/"), home) {
-        (Some(rest), Some(home)) => home.join(rest),
-        _ if path == "~" => home.map(Path::to_path_buf).unwrap_or_default(),
-        _ => PathBuf::from(path),
-    }
-}
-
-/// The git repository holding the app the provider folder `dir` is in.
-fn repository(dir: &Path) -> Option<PathBuf> {
-    let start = dir.join("..").join("..");
-    let start = std::path::absolute(&start).unwrap_or(start);
-    let start = start.canonicalize().unwrap_or(start);
-    start
-        .ancestors()
-        .find(|folder| folder.join(".git").exists())
-        .map(Path::to_path_buf)
 }
 
 #[cfg(test)]

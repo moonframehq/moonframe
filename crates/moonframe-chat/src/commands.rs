@@ -17,6 +17,7 @@ pub(crate) const MAX_CONTEXT: usize = 64 * 1024;
 pub(crate) const ACTIONS: &[&str] = &[
     "tool_output",
     "start",
+    "warm",
     "prompt",
     "cancel",
     "answer",
@@ -27,7 +28,9 @@ pub(crate) const ACTIONS: &[&str] = &[
     "stop_activity",
     "agent",
     "auto_accept",
+    "auto",
     "resume",
+    "favorite",
     "close",
     "export",
 ];
@@ -120,11 +123,16 @@ fn prompt(message: &Value, context: Option<&str>) -> Result<Command, String> {
             path: path.to_owned(),
         })
         .collect();
-    Ok(Command::Prompt {
+    Ok(typed(text, attachments))
+}
+
+/// `text` as a prompt typed in this app.
+pub(crate) fn typed(text: String, attachments: Vec<Attachment>) -> Command {
+    Command::Prompt {
         text,
         attachments,
         origin: Some(Origin::new(Device::Desktop, Via::Local)),
-    })
+    }
 }
 
 /// An answer to a permission request: one of its options, or, to a

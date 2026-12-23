@@ -6,6 +6,7 @@ use {
         Error, List, ListWindow, Node, Stylesheet,
         node::{CapturedList, MAX_NODES, read_list_row},
         read::SavedCx,
+        received::Origin,
     },
     mlua::Function,
     std::collections::{BTreeMap, HashMap, VecDeque},
@@ -180,7 +181,7 @@ impl ListRows {
         list: &mut List,
         sheet: &Stylesheet,
         strict: bool,
-        scratch: bool,
+        origin: Origin,
         prepare_lua: impl FnOnce(),
         finish_lua: impl FnOnce(),
     ) -> Option<Result<ListRefresh, Error>> {
@@ -238,7 +239,7 @@ impl ListRows {
                     sheet,
                     windows,
                     strict,
-                    scratch,
+                    origin,
                     &mut nodes_used,
                 ) {
                     Ok((node, nodes, problems)) => {

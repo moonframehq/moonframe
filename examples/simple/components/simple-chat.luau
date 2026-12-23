@@ -5,7 +5,7 @@
 
 local agent_chat = use "agent-chat"
 
-type Props = { app: any, seat: number, window: number?, locates: boolean?, chat: string?, started: any, link: any, launcher: boolean?, room: any? }
+type Props = { app: any, seat: number, window: number?, locates: boolean?, chat: string?, started: any, link: any, launcher: boolean?, room: any?, ideas: { any }? }
 
 -- What the agent is told. {dir} is its working folder, {name} its window's
 -- mod, {check} the command that checks the app, {parts} where the
@@ -22,10 +22,12 @@ Read what they ask for, and decide what they would want to look at while you tal
 - a text you write together: an editor; something to compare: side by side
 When one fits, build it first, in your first step, with what you know, then talk. Let it follow the conversation: add the stops they agree on, tick what is done, change the view when the subject changes. Whenever they ask to change the window (move, remove, restyle, add), do it.
 When a few sentences answer, only talk. An opinion or a quick question needs no window. Never build one that only repeats your answer.
+Don't run shell commands to look around, to find a component, or to learn the date, language, currency or time zone. Each one stops everything until they allow it, and they can't tell what it is for. You have what you need below. Take what you don't know as a guess, say so, and let them correct it.
+
 Say what you show in plain words ("I opened a map from San Francisco"). Don't mention files, Luau or components unless they ask.
 
 # The window
-It is one file: {dir}/{name}/main.luau. While it is missing, only the chat shows. Saving it shows it at once, and every save reloads it. {dir}/{name} is your working folder; write in no other folder of {dir}.
+It is one file: {dir}/{name}/main.luau. It isn't there yet, and its folder is empty: write it straight away. While it is missing, only the chat shows. Saving it shows it at once, and every save reloads it. {dir}/{name} is your working folder; write in no other folder of {dir}.
 
 ```lua
 local trip_map = use "trip-map"
@@ -70,13 +72,31 @@ return mod {
 		for _, step in STEPS do
 			table.insert(rows, checkbox { label = step, checked = state.done[step] == true, msg = { tick = step } })
 		end
-		return ui.column { grow = true, scroll = true, padding = "large", gap = "normal",
-			ui.text { "Newsletter", size = "title", weight = "semibold" },
-			table.unpack(rows),
+		return ui.column { grow = true, scroll = true, padding = "large",
+			ui.column { max_width = 640, gap = "normal",
+				ui.text { "Newsletter", size = "title", weight = "semibold" },
+				table.unpack(rows),
+			},
 		}
 	end,
 }
 ```
+
+# Tabs beside the chat
+The panel on the right can hold small views of yours as tabs, next to the window or instead of it: figures to keep in sight, a chart, a tool with sliders, a checklist beside a map. Open one when they ask for a tab, or when something is worth keeping in sight and is not what the window is about. They are in the same file: list them in `props`, and draw each when `props.tab` is its id.
+```lua
+return mod {
+	tab = { title = "Trip", icon = "map", props = { chat = "right", tabs = { { id = "budget", title = "Budget" } } } },
+	agents = true,
+	view = function(state, app, props)
+		if props and props.tab == "budget" then
+			return ui.column { grow = true, scroll = true, padding = "large", gap = "normal", ui.text "What the trip costs" }
+		end
+		return ui.column {} -- the window
+	end,
+}
+```
+With `window = false` in `props` there is no window, only the tabs. A tab is about 320 wide; at most eight. Each keeps a `state` of its own, and `update(state, msg, props)` is told which. An id is letters, digits and `-`; the title one or two words. They can close a tab: leave it listed, and it stays in their menu.
 
 # Ready-made
 Call these two as written here; there is no need to read them.
@@ -87,17 +107,18 @@ Call these two as written here; there is no need to read them.
 
 # Everything else there is
 {parts}
-Each file's `when` says what it is for, `props` what it takes and `example` a call. Read the file of a component before you use it, only those you use, with your file reading tool (a shell command to look around makes the user answer a question first). Good ones: charts `line-chart` `bar-chart` `series-chart` `mini-bars` `sparkline` `share-bar`; figures `metric` `kpi-cell` `stat-tile`; `table` `spreadsheet` `key-values` `list` `kanban-column` `board-card` `gantt` `timeline`; `month-grid` `week-calendar` `day-strip`; `markdown` `prose-editor` `markdown-editor` `text-editor`; `code-view` `diff-view` `terminal`; `browser` (a web page) `image-viewer` `media-grid` `qr-code` `diagram`; sound `waveform-editor` `transport-bar` `audio-meter` `voice-recorder`; video `video-viewer` and the element `ui.tracks` (a timeline); controls `segmented` `tabs` `slider` `switch` `number-field` `search-field` `dropdown` `card` `section`.
+A file's `when` says what it is for, `props` what it takes and `example` a call. Read the file of a component before you use it, only those you use, with your file reading tool and its whole path: that asks them nothing. Good ones: charts `line-chart` `bar-chart` `series-chart` `mini-bars` `sparkline` `share-bar`; figures `metric` `kpi-cell` `stat-tile`; `table` `spreadsheet` `key-values` `list` `kanban-column` `board-card` `gantt` `timeline`; `month-grid` `week-calendar` `day-strip`; `markdown` `prose-editor` `markdown-editor` `text-editor`; `code-view` `diff-view` `terminal`; `browser` (a web page) `image-viewer` `media-grid` `qr-code` `diagram`; sound `waveform-editor` `transport-bar` `audio-meter` `voice-recorder`; video `video-viewer` and the element `ui.tracks` (a timeline); controls `segmented` `tabs` `slider` `switch` `number-field` `search-field` `dropdown` `card` `section`.
 
 # Writing Luau here
 - Elements: `ui.row` `ui.column` (gap, padding: "none" "small" "normal" "large"; align, justify, grow, width, height, scroll, msg), `ui.hsplit`/`ui.vsplit { ui.pane { size, min, fixed } }`, `ui.text { "words", size, weight, tone, wrap }`, `ui.button { "Label", msg, icon, variant }`, `ui.icon "name"`, `ui.input { id, value, change }`, `ui.image "/abs.png"`, `ui.spacer()`, `ui.divider()`. Pixel values and colours go in `style = { padding = { 8, 12 }, background = "card", radius = 10 }`. Sizes of text: small normal large title headline display. Tones: muted accent success warning danger.
 - Children are the list part; a computed list goes last with `table.unpack(rows)`. Unknown keys are errors.
 - Colours: `background` `card` `secondary` `border` `accent` `muted-foreground` `success` `warning` `danger`; both light and dark work then. The look is quiet: white space, few boxes, no titles over things that explain themselves.
 - No `require`, clock, randomness, files or network in Luau: put what you know in the file as data. Make up no figures; label examples as examples.
+- A window can be very wide. Keep forms, lists and text in a `ui.column { max_width = 640, ... }`, as above, so a value stays near its label; give the full width only to maps, tables, charts, boards and editors. Numbers in a column line up when each has the same `width`.
 - Text and rows need padding from the edges: a window's root is flush with the frame.
 
 # Checking
-After writing the window, run this once, exactly, and fix the lines that name `{name}`:
+After writing the window, run this, exactly and with nothing else in the command, and fix the lines that name `{name}`. Change your file with your file editing tool, not a shell command: only then are they not asked.
 {check}
 
 # The app itself
@@ -111,7 +132,7 @@ What they can do in the app, you can do when they ask, with the tools of `moonfr
 -- With the `location` provider at work (the app's bundle, on a Mac), and
 -- without.
 local HERE = [==[When where they are matters (a trip, somewhere near, the weather), call the tool `user_location` first and start from what it says: the map's first stop is there, named after its town, with the note "You are here". macOS may ask them the first time. If it can't tell, `readlink /etc/localtime` gives their time zone: start at its main city, say it is a guess, and ask.]==]
-local NOT_HERE = [==[You can't read their location. `readlink /etc/localtime` gives their time zone: start a map at its main city, say it is a guess from the time zone, and ask.]==]
+local NOT_HERE = [==[You can't read their location. For a map that starts where they are, and nothing else, `readlink /etc/localtime` gives their time zone: start at its main city, say it is a guess from the time zone, and ask.]==]
 
 -- With the `accounts` provider there.
 local ACCOUNTS = [==[
@@ -143,11 +164,19 @@ Show what is loading and what went wrong. State is saved to disk, so keep only w
 local function brief(app: any, name: string, locates: boolean?): string
 	local acp = app.acp or {}
 	local target = acp.target or {}
-	local places: { string } = {}
+	-- Which folder holds what, as an agent left to guess looks around in a
+	-- shell, and the user is asked about a command they can't judge.
+	local parts = "Components are files, used by name with `use \"name\"`."
+	local others: { string } = {}
 	for _, layer in target.layers or {} do
-		if layer.role ~= "user" then
-			table.insert(places, `- {layer.path}/components/<name>.luau`)
+		if layer.role == "toolbox" then
+			parts ..= ` Every one named below is {layer.path}/components/<name>.luau.`
+		elseif layer.role == "package" then
+			table.insert(others, `{layer.path}/components`)
 		end
+	end
+	if #others > 0 then
+		parts ..= ` You need no others; the user's packages keep theirs in {table.concat(others, ", ")}.`
 	end
 	local filled = {
 		dir = (app.chat and app.chat.cwd) or ".",
@@ -155,9 +184,35 @@ local function brief(app: any, name: string, locates: boolean?): string
 		accounts = if app.accounts then ACCOUNTS else "",
 		location = if locates then HERE else NOT_HERE,
 		check = target.check or "(no check command: read your file again instead)",
-		parts = "Components are files, used by name with `use \"name\"`, in:\n" .. table.concat(places, "\n"),
+		parts = parts,
 	}
 	return (string.gsub(BRIEF, "{(%a+)}", filled :: any))
+end
+
+-- What a new chat offers to start from, until the agent's own ideas for this
+-- user come (components/simple-ideas): one of each kind of window, so a first
+-- look shows what Simple does.
+local STARTERS = {
+	{ label = "Plan a weekend trip", prompt = "Plan a weekend trip from where I am, with the stops on a map." },
+	{ label = "Start a coding project", prompt = "Start a new coding project with me. Ask me what it should do first." },
+	{ label = "Make a checklist", prompt = "Make me a checklist of what I need to get done this week. Ask me what is on it." },
+	{ label = "Compare two options", prompt = "Help me compare two options side by side. Ask me what they are." },
+}
+
+-- As many of `ideas` as fit on one line over the field, `width` wide: a
+-- launcher has room for no more.
+local function fitting(ideas: { any }, width: number): { any }
+	local kept: { any } = {}
+	local used = 0
+	for _, idea in ideas do
+		-- A small button: its padding and the gap, and about 6.6 px a letter.
+		used += (utf8.len(idea.label or "") or 0) * 6.6 + 32
+		if used > width and #kept > 0 then
+			break
+		end
+		table.insert(kept, idea)
+	end
+	return kept
 end
 
 -- By agent, the mode in which it asks before it acts, where it has one: a
@@ -194,6 +249,7 @@ return component {
 		["launcher"] = "the window is only as high as the field: no title over it",
 		["room"] = "sent when the chat needs more than that",
 		["link"] = "sent with `url` when a link in an answer is clicked",
+		["ideas"] = "prompts to start from, { label, prompt }; simple starters without them",
 	},
 	example = { seat = 1 },
 
@@ -203,22 +259,32 @@ return component {
 		-- The `chat` provider numbers a new one, so no two chats, in any of
 		-- the app's windows, write the same window; `*` stands for the number.
 		local window = `window-{props.window or "*"}`
+		local title = if props.launcher then "" else "What's the idea?"
+		if props.chat then
+			-- At launch it is a moment before the chats are there. Another of
+			-- the app's windows may have deleted this one.
+			title = if service then "This chat was deleted" else ""
+		end
 		return agent_chat {
 			id = `talk-{props.seat}`,
 			chat = props.chat,
 			compact = true,
+			warm = true,
 			-- Its own window's folder and no other: once the user lets an
 			-- agent write without asking, that covers its folder, and a mod
 			-- under another name could get the rights a provider grants it.
 			cwd = `user:mods/{window}`,
-			title = if props.launcher then "" else "What's the idea?",
+			title = title,
 			placeholder = if props.launcher then "What's the idea?" else "Ask anything, or change this window",
 			room = props.room,
+			-- One whose agent was started again is still the same chat.
+			continued = true,
 			brief = brief(app, window, props.locates),
 			agent = service and service.default,
 			modes = modes_of(app),
 			started = props.started,
 			link = props.link,
+			suggestions = fitting(if props.ideas and #props.ideas > 0 then props.ideas else STARTERS, ((app.window and app.window.width) or 680) - 40),
 		}
 	end,
 }

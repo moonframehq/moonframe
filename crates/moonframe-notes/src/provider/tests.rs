@@ -6,7 +6,7 @@
 use {
     super::*,
     moonframe_providers::{Event, from_json},
-    std::{sync::Mutex, thread, time::Duration},
+    std::{fs, path::Path, sync::Mutex, thread, time::Duration},
 };
 
 pub(super) type Seen = Arc<Mutex<Vec<(String, Value)>>>;
@@ -93,7 +93,14 @@ fn views_follow_saves_captures_and_edits_made_elsewhere() {
         json!({ "watch": { "id": "list", "kind": "list", "folder": "notes" } }),
     );
     let list = view(&seen, "library", "list").unwrap();
-    assert_eq!(list["rows"][0]["title"], "Welcome");
+    assert!(
+        list["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["title"] == "Welcome"),
+        "{list}"
+    );
     ask(
         &mut provider,
         &host,
@@ -200,12 +207,19 @@ fn a_missing_vault_is_made_with_the_starting_layout() {
     wait_ready(&mut provider, &host, &seen);
     assert!(root.join("AGENTS.md").is_file() && root.join("journal").is_dir());
     let summary = last(&seen, "app", |_| true).unwrap();
-    assert_eq!(summary["counts"]["notes"], 1);
+    // Welcome, the stock live blocks and the books they show: every one
+    // made, and counted as the notes folder holds them.
+    for (path, _) in live::STARTER {
+        assert!(root.join(path).is_file(), "{path}");
+    }
+    let made = fs::read_dir(root.join("notes")).unwrap().count();
+    assert!(made > live::STARTER.len());
+    assert_eq!(summary["counts"]["notes"], made);
     assert_eq!(summary["vault"]["name"], "New vault");
 }
 
 /// A provider started on a new vault, past its first scan.
-fn started(root: &Path) -> (Provider, Handle, Seen) {
+pub(super) fn started(root: &Path) -> (Provider, Handle, Seen) {
     let (host, seen) = host(root);
     let mut provider = Provider::default();
     provider.start(&host).unwrap();
@@ -214,7 +228,7 @@ fn started(root: &Path) -> (Provider, Handle, Seen) {
 }
 
 /// Ticks until edits waiting for typing to stop are due, and once more.
-fn after_typing(provider: &mut Provider, host: &Handle) {
+pub(super) fn after_typing(provider: &mut Provider, host: &Handle) {
     thread::sleep(QUIET + Duration::from_millis(50));
     provider.tick(host);
 }
