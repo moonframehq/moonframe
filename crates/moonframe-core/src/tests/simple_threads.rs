@@ -145,7 +145,13 @@ fn a_launcher_has_no_sidebar_until_asked() {
     ws.send(SHELL, SHELL, Data::map([("sidebar", true.into())]));
     let asked = ws.take_requests();
     assert!(
-        matches!(asked[..], [(_, Request::Grow(920.0, 480.0))]),
+        matches!(asked[..], [(
+            _,
+            Request::Grow(crate::Room::AtLeast {
+                width: 920.0,
+                height: 480.0
+            })
+        )]),
         "{asked:?}"
     );
     ws.set_window(sized((920, 480)));
