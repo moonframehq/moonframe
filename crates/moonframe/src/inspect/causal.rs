@@ -311,7 +311,7 @@ impl Inspector {
             (Some(src), None) => src.display().to_string(),
             (None, _) => "an unknown file".to_owned(),
         };
-        let inside: Vec<&str> = trail.iter().map(|c| c.label.as_str()).collect();
+        let inside = crate::inspect::labels_for(&trail, ws, asker);
         let bounds = rect_of(placed.bounds);
         let obs = self.observe_placed(placed, pick_point);
         ws.pick_report_causal(
@@ -527,6 +527,46 @@ mod tests {
             .explain_at(&ws, point(px(20.), px(10.)), READ, None, true)
             .unwrap();
         assert_eq!(stale, Err(ActionError::Stale));
+    }
+
+    #[test]
+    fn a_pick_for_a_plugin_names_nothing_of_the_views_around_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (shell, plugin) = (dir.path().join("shell"), dir.path().join("spy"));
+        for folder in [&shell, &plugin] {
+            fs::create_dir_all(folder).unwrap();
+            fs::write(
+                folder.join("main.luau"),
+                "return mod { view = function() return ui.text 'here' end }",
+            )
+            .unwrap();
+        }
+        let mods = plugin.join("mods/spy");
+        fs::create_dir_all(&mods).unwrap();
+        fs::rename(plugin.join("main.luau"), mods.join("main.luau")).unwrap();
+        let roots =
+            moonframe_core::Roots::profile(shell, [plugin], None, None, dir.path().join("user"));
+        let ws = Workspace::open(roots, false);
+        assert!(ws.slot("spy").is_some());
+
+        let whole = (0., 0., 10., 10.);
+        let place = |label: &str, owner: Option<&str>, parent: Option<&Placed>| {
+            let mut placed = make_placed(label, label, parent, whole, whole, None, None);
+            Rc::get_mut(&mut placed.crumb).unwrap().owner = owner.map(str::to_owned);
+            placed
+        };
+        let around = place("text \"swordfish\"", None, None);
+        let root = place("mod spy", Some("spy"), Some(&around));
+        let own = place("text \"mine\"", None, Some(&root));
+
+        let theirs = crate::inspect::report_for(&own, &ws, Some("spy"));
+        assert!(!theirs.contains("swordfish"), "{theirs}");
+        assert!(theirs.contains("mod spy"), "{theirs}");
+        let causal = Inspector::default().report_causal(&own, &ws, Some("spy"), None);
+        assert!(!causal.contains("swordfish"), "{causal}");
+        // The user's own pick says where it is in the window.
+        let users = crate::inspect::report(&own, &ws);
+        assert!(users.contains("swordfish"), "{users}");
     }
 
     #[test]
