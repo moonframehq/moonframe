@@ -15,6 +15,10 @@ name              = "moonframe-transform"
 path              = "src/bin/moonframe-transform.rs"
 required-features = ["moondata"]
 
+[[bench]]
+harness = false
+name    = "plugin_change_bench"
+
 [[example]]
 name              = "desktop_undo"
 required-features = ["desktop"]
