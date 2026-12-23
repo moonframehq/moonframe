@@ -106,3 +106,43 @@ fn a_mod_that_is_not_there_opens_no_window() {
     let problems = format!("{:?}", ws.problems());
     assert!(problems.contains("no mod named `nowhere`"), "{problems}");
 }
+
+#[test]
+fn one_too_many_is_heard_and_keeps_nothing() {
+    let dir = app(&[("site", SITE)]);
+    write(
+        dir.path(),
+        "main.luau",
+        r#"return mod {
+            init = function() return { heard = "" } end,
+            update = function(state, msg)
+                if type(msg) == "table" then
+                    state.heard = `{msg.gone} {msg.refused}`
+                    return state
+                end
+                return state, { { to = "app:window", msg = { open = "site", id = msg, closed = { gone = msg } } } }
+            end,
+            view = function(state) return ui.text(state.heard) end,
+        }"#,
+    );
+    let mut ws = Workspace::open(dir.path(), false);
+    let mut opened = 0;
+    let refused = (0..64).map(|n| format!("p{n}")).find(|id| {
+        ws.send(SHELL, SHELL, id.as_str().into());
+        let asked = ws.take_requests().len();
+        opened += asked;
+        asked == 0
+    });
+    let refused = refused.expect("there is an end to them");
+    assert_eq!(ws.window_panes().count(), opened);
+    assert!(ws.slot(&format!("site#{refused}")).is_none());
+    let heard = match ws.slot(SHELL).and_then(|slot| slot.view()) {
+        Some(Node::Text(text)) => text.text.to_string(),
+        other => panic!("{other:?}"),
+    };
+    assert!(
+        heard.starts_with(&refused) && heard.contains("open already"),
+        "{heard}"
+    );
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}

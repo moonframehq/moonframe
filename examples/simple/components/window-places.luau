@@ -17,8 +17,9 @@ local simple_once = use "simple-once"
 type At = "beside" | "window" | "hidden"
 
 -- `where` is what the agent asked for as it was placed; `fits` whether there
--- was room beside the window then; `min` and `order` are as listed.
-type Placed = { at: At, title: string, where: string?, fits: boolean, min: number, order: number }
+-- was room beside the window then; `min` and `order` are as listed;
+-- `away` that its window went with the app, to open again as its chat shows.
+type Placed = { at: At, title: string, where: string?, fits: boolean, min: number, order: number, away: boolean? }
 
 type State = {
 	-- By chat, then by view: `main`, `pane-<id>`, `tab-<id>`.
@@ -166,6 +167,7 @@ local function put(state: State, props: Props, key: string, at: At, focus: boole
 	end
 	local before = now.at
 	now.at = at
+	now.away = nil
 	local sends = { placed(state) }
 	if at == "window" then
 		-- Again raises it.
@@ -222,12 +224,15 @@ local function unplaced(state: State, props: Props, app: any): { any }?
 	for _, view in views do
 		local there = now[view.key]
 		if not there or there.where ~= view.where then
-			local fits = room >= view.min
+			-- Only a pane goes out by itself, never the window or a tab.
+			local fits = string.sub(view.key, 1, 5) ~= "pane-" or room >= view.min
 			local at = view.where or (if fits then "beside" else "window")
 			if at == "beside" then
 				room -= view.min
 			end
 			table.insert(changes, { key = view.key, at = at, fits = fits })
+		elseif there.away then
+			table.insert(changes, { key = view.key, at = "window", fits = there.fits })
 		end
 	end
 	for key in now do
@@ -270,25 +275,16 @@ return component {
 	init = function(previous: any, props: Props, restored: boolean)
 		local kept: any = previous or {}
 		local state: State = { chats = kept.chats or {}, mods = kept.mods or {}, asked = kept.asked or 0, open = false }
-		local sends: { any } = {}
 		if restored then
-			-- The windows went with the app. Those of the chat it reopens on
-			-- come back; another chat's are placed again once it shows.
-			for chat, views in state.chats do
-				for key, view in views do
-					if view.at == "window" then
-						local found = chat == props.chat and find(props, key)
-						if found then
-							table.insert(sends, open(state, chat, found, false))
-						else
-							views[key] = nil
-						end
-					end
+			-- The windows went with the app. Each chat's come back as it
+			-- shows (`unplaced`).
+			for _, views in state.chats do
+				for _, view in views do
+					view.away = if view.at == "window" then true else nil
 				end
 			end
 		end
-		table.insert(sends, placed(state))
-		return state, sends
+		return state, { placed(state) }
 	end,
 
 	update = function(state: State, msg: any, props: Props): (State?, { any }?)
@@ -330,8 +326,9 @@ return component {
 				-- Put elsewhere, which closed it.
 				return state, nil
 			end
-			-- Back beside the chat, but for a pane there is no room for.
-			view.at = if string.sub(msg.closed, 1, 5) == "pane-" and not view.fits then "hidden" else "beside"
+			-- Back beside the chat, but for a pane there is no room for. One
+			-- whose window was refused, as too many are open, shows anyway.
+			view.at = if not msg.refused and string.sub(msg.closed, 1, 5) == "pane-" and not view.fits then "hidden" else "beside"
 			return state, { placed(state) }
 		elseif msg.forget then
 			local sends: { any } = {}

@@ -4849,7 +4849,8 @@ export type EditMsg = {
 -- what a view mounted moves there as it is, and back once the view mounts
 -- it again and `{ close = "<mod>", id = "<id>" }` closes the window. It
 -- opens beside the main window and closes with it, `closed` unheard then;
--- `focus = false` leaves the keyboard where it is. At most 12 at once.
+-- `focus = false` leaves the keyboard where it is. At most 12 at once: one
+-- refused sends `closed` at once, with `refused` saying why.
 export type WindowMsg =
 	string
 	| {

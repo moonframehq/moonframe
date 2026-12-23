@@ -78,9 +78,12 @@ impl ModWindow {
         // A panel fits the screen the pointer is on; another window, the
         // one it opens on.
         let at_pointer = sizing.place.panel.then(|| panel::pointer(cx)).flatten();
-        let screen = match &at_pointer {
-            Some((_, screen)) => Some(screen.visible_bounds().size),
-            None => display
+        let beside = (pane.and_then(|(_, main)| main))
+            .and_then(|main| Some((main, beside::screen(main, cx)?)));
+        let screen = match (&at_pointer, &beside) {
+            (Some((_, screen)), _) => Some(screen.visible_bounds().size),
+            (None, Some((_, screen))) => Some(screen.visible_bounds().size),
+            (None, None) => display
                 .clone()
                 .or_else(|| cx.primary_display())
                 .map(|display| display.bounds().size),
@@ -103,14 +106,11 @@ impl ModWindow {
                 Some(screen.id()),
                 panel::below(pointer, opens, screen.visible_bounds()),
             ),
-            (None, None) => match pane.and_then(|(_, main)| main).and_then(|main| {
-                let screen = beside::screen(main, cx)?;
-                Some((
-                    screen.id(),
+            (None, None) => match beside {
+                Some((main, screen)) => (
+                    Some(screen.id()),
                     beside::place(main, opens, screen.visible_bounds()),
-                ))
-            }) {
-                Some((id, bounds)) => (Some(id), bounds),
+                ),
                 None => (display_id, Bounds::centered(display_id, opens, cx)),
             },
         };
@@ -182,8 +182,15 @@ impl ModWindow {
                         cx.on_release(move |this, cx| {
                             this.app.update(cx, |app, cx| {
                                 app.browsers.window_closing(id);
-                                app.sync_mod_window(&this.name, None, cx);
-                                app.mod_window_gone(id, pane.is_some(), cx);
+                                // A pane's copy is let go after its opener
+                                // heard, who may show it again as it is.
+                                if pane.is_some() {
+                                    app.mod_window_gone(id, true, cx);
+                                    app.sync_mod_window(&this.name, None, cx);
+                                } else {
+                                    app.sync_mod_window(&this.name, None, cx);
+                                    app.mod_window_gone(id, false, cx);
+                                }
                             });
                         }),
                     ];

@@ -75,6 +75,11 @@ impl Page {
             Err(error) => {
                 // Built again there, where it was.
                 tracing::warn!("browser {}: {error}", self.outbox.key);
+                if let Some(document) = &self.document {
+                    document.borrow_mut().lost();
+                    self.dark.set(None);
+                    return;
+                }
                 let address = view.url();
                 let mut state = self.state.borrow_mut();
                 state.pending = address.or_else(|| state.asked.clone());

@@ -210,13 +210,26 @@ impl Workspace {
                         }
                         // The copy stays mounted from here on, so moving it
                         // to its window drops nothing.
-                        if let Request::Window(WindowRequest::Pane(pane)) = &request
-                            && let Err(error) = self.keep_window_pane(&from, &pane.instance)
-                        {
-                            if let Some(slot) = self.slot_mut(&from) {
-                                slot.update_error = Some(error);
+                        if let Request::Window(WindowRequest::Pane(pane)) = &request {
+                            // A preview opens no window.
+                            if from.starts_with(DEMO) {
+                                continue;
                             }
-                            continue;
+                            if let Err(error) = self.keep_window_pane(&from, &pane.instance) {
+                                // Who asked to hear it close hears that it
+                                // never opened, to show the copy elsewhere.
+                                if let Some(closed) = &pane.closed {
+                                    let why = [("refused".to_owned(), error.to_string().into())];
+                                    let msg = crate::with_fields(closed, why.into());
+                                    if let Some(c) = &mut causes {
+                                        c.forward(queue.len(), 1);
+                                    }
+                                    queue.push_back((from.clone(), from.clone(), msg));
+                                } else if let Some(slot) = self.slot_mut(&from) {
+                                    slot.update_error = Some(error);
+                                }
+                                continue;
+                            }
                         }
                         self.requests.push((from, request));
                     },

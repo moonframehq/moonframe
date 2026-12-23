@@ -103,8 +103,9 @@ fn place(ws: &mut Workspace, view: &str, at: &str) {
 
 /// The window on `pane` goes, as by its close button.
 fn gone(ws: &mut Workspace, pane: &PaneWindow) {
-    ws.set_mod_window(&pane.instance.key(PLACES), None);
+    // Its opener hears first, as the app does it.
     ws.send(PLACES, PLACES, pane.closed.clone().unwrap());
+    ws.set_mod_window(&pane.instance.key(PLACES), None);
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
 
@@ -197,12 +198,14 @@ fn closing_a_window_puts_its_view_back_where_there_is_room() {
     assert!(windows(&mut ws).0.is_empty());
     place(&mut ws, "pane-page", "window");
     assert_eq!(windows(&mut ws).0.len(), 1);
-    // The chat's own window comes back.
+    // The chat's own window comes back, as it was.
+    ws.send("window-7#shown", "window-7#shown", "count".into());
     place(&mut ws, "main", "window");
     assert_eq!(beside(&ws), Vec::<String>::new());
     let (opened, _) = windows(&mut ws);
     gone(&mut ws, &opened[0]);
     assert_eq!(beside(&ws), ["shown"]);
+    assert_eq!(says(&ws, "window-7#shown"), "main 1");
 }
 
 #[test]
@@ -247,4 +250,44 @@ fn an_agent_sees_the_views_and_moves_them() {
     let (opened, _) = windows(&mut ws);
     assert_eq!(opened[0].instance.key(PLACES), "window-7#shown");
     assert!(!opened[0].focus);
+}
+
+#[test]
+fn only_panes_go_out_by_themselves() {
+    // A small layout has no room to spare, and keeps its window and tabs.
+    let props = "small = true, tabs = { { id = 'budget' } }";
+    let (_dir, mut ws) = on_chat(680, props);
+    assert_eq!(beside(&ws), ["shown"]);
+    assert_eq!(windows(&mut ws), (vec![], vec![]));
+}
+
+#[test]
+fn a_view_whose_window_is_refused_stays_beside() {
+    let (dir, mut ws) = on_chat(1180, "");
+    let pane = |n: usize| format!("{{ id = 'p{n}', where = 'window' }}");
+    let panes: Vec<_> = (0..8).map(pane).collect();
+    let tabs: Vec<_> = (0..8).map(|n| format!("{{ id = 't{n}' }}")).collect();
+    save(
+        &dir,
+        &mut ws,
+        &format!(
+            "panes = {{ {} }}, tabs = {{ {} }}",
+            panes.join(", "),
+            tabs.join(", ")
+        ),
+    );
+    let mut open = windows(&mut ws).0.len();
+    assert_eq!(open, panes.len());
+    let mut refused = false;
+    for n in 0..tabs.len() {
+        place(&mut ws, &format!("tab-t{n}"), "window");
+        let more = windows(&mut ws).0.len();
+        open += more;
+        refused |= more == 0;
+    }
+    assert!(refused && open > panes.len());
+    // The next is refused, and stays in sight.
+    place(&mut ws, "main", "window");
+    assert!(windows(&mut ws).0.is_empty());
+    assert_eq!(beside(&ws), ["shown"]);
 }

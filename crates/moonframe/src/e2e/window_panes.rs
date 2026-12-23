@@ -6,19 +6,29 @@ use {super::*, moonframe_core::Data};
 
 const SHELL: &str = r##"
 return mod {
-	init = function() return { log = "" } end,
+	init = function() return { log = "", here = false, again = false } end,
 	update = function(state, msg)
 		if msg == "out" then
 			return state, { { to = "app:window", msg = { open = "site", id = "page", title = "Page", closed = "page closed" } } }
 		elseif msg == "back" then
 			return state, { { to = "app:window", msg = { close = "site", id = "page" } } }
 		end
+		if msg == "loop" then
+			state.again = true
+			return
+		end
 		logged(state, msg)
+		state.here = msg == "page closed"
+		if state.again then
+			return state, { { to = "app:window", msg = { open = "site", id = "other" } } }
+		end
 	end,
 	view = function(state)
 		return shell(state, ui.column {
 			ui.row { class = "out", msg = "out", ui.text "Out" },
 			ui.row { class = "back", msg = "back", ui.text "Back" },
+			ui.row { class = "loop", msg = "loop", ui.text "Loop" },
+			state.here and ui.mount { "site", id = "page" },
 		})
 	end,
 }
@@ -26,9 +36,13 @@ return mod {
 
 const SITE: &str = r#"
 return mod {
-	init = function(previous) return previous or { n = 0 } end,
+	init = function(previous)
+		local state = previous or { n = 0, starts = 0 }
+		state.starts += 1
+		return state
+	end,
 	update = function(state) state.n += 1 end,
-	view = function(state) return ui.text(`count {state.n}`) end,
+	view = function(state) return ui.text(`count {state.n} starts {state.starts}`) end,
 }
 "#;
 
@@ -82,6 +96,8 @@ fn a_copy_runs_in_its_window_and_its_opener_hears_it_close(cx: &mut TestAppConte
     window.settle();
     assert!(page(&mut window).is_none());
     assert_eq!(window.log(), "|page closed");
+    // The view its opener put back is the same one, not started again.
+    assert!(count(&mut window).contains("count 1 starts 1"));
     window.click("out");
     assert!(page(&mut window).is_some());
     window.click("back");
@@ -120,4 +136,18 @@ fn it_closes_with_the_main_window_unheard(cx: &mut TestAppContext) {
         format!("{:?}", app.workspace.slot("shell").unwrap().view())
     });
     assert!(!kept.contains("page closed"), "{kept}");
+}
+
+#[gpui_kit::test]
+fn one_refused_as_another_closes_keeps_no_copy(cx: &mut TestAppContext) {
+    let mut window = open_with_site(cx);
+    window.click("out");
+    window.click("loop");
+    window.click("back");
+    assert_eq!(window.log(), "|page closed");
+    let app = window.app.clone();
+    app.read_with(window.cx, |app, _| {
+        assert_eq!(app.workspace.window_panes().count(), 0);
+        assert!(app.workspace.slot("site#other").is_none());
+    });
 }

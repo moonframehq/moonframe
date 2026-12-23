@@ -83,7 +83,7 @@ impl MoonframeApp {
     }
 
     /// Refuses the windows the updates that heard a close asked to open.
-    pub(super) fn refuse_reopening(&mut self, requests: &mut Vec<(String, Request)>) {
+    pub(super) fn refuse_reopening(&mut self, requests: &mut Vec<(String, Request)>, cx: &App) {
         if !self.hearing_closed {
             return;
         }
@@ -95,6 +95,14 @@ impl MoonframeApp {
                 )
             );
             if opens {
+                // The copy it was kept for, unless its window is open.
+                if let Request::Window(WindowRequest::Pane(pane)) = request {
+                    let name = pane.instance.key(asker);
+                    let open = self.mod_windows.get(&name).copied();
+                    if !open.is_some_and(|handle| windows::is_open(handle, cx)) {
+                        self.workspace.set_mod_window(&name, None);
+                    }
+                }
                 self.workspace.refuse(
                     asker,
                     Error::new("`app:window`: a window's `closed` message opens no window"),

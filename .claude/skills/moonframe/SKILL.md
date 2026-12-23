@@ -1472,7 +1472,8 @@ end,
   does, and that update opens no window. Escape does not close it. It closes
   with the main window, and `closed` is not heard then, so the state kept
   says it was open: open it again from `init` when restored. At most 12 at
-  once. GPUI only.
+  once: one refused sends `closed` at once, with `refused` (why) added, so
+  the view can be shown where it was. GPUI only.
 
   ```lua
   -- the page leaves the split for a window, live

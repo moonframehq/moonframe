@@ -801,7 +801,7 @@ impl MoonframeApp {
         self.hub
             .update(cx, |hub, _| hub.send(id, wanted, outbox, from));
         let mut requests = self.workspace.take_requests();
-        self.refuse_reopening(&mut requests);
+        self.refuse_reopening(&mut requests, cx);
         self.sweep_menu_bar(reloaded, &requests, cx);
         self.sweep_holds(cx);
         // A reload runs `init` again, as a new window does: one that
