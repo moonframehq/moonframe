@@ -50,6 +50,9 @@ type State = {
 	-- The window has grown past the launcher, so closing Earlier Chats
 	-- leaves it as it is rather than giving the room back.
 	roomy: boolean,
+	-- The Tools panel is open, so closing Earlier Chats keeps the room it
+	-- needs (components/mcp-servers).
+	tools: boolean,
 	-- The `n` of the last `simple/open` acted on: a topic keeps its last
 	-- value, so a reload or the next launch hears it again.
 	heard: number,
@@ -388,17 +391,22 @@ local function current(state: State): Chat?
 	return nil
 end
 
--- Leaves Earlier Chats; a launcher that grew to show them gives the room
--- back, unless the user resized it since (`app:grow` keeps that).
+-- The launcher gives back the room Earlier Chats or Tools grew it by, once
+-- neither shows, unless the user resized it since (`app:grow` keeps that).
+local function give_back(state: State): { any }?
+	if state.history or state.tools or state.roomy or state.current ~= nil then
+		return nil
+	end
+	return { { to = "app:grow", msg = "back" } }
+end
+
+-- Leaves Earlier Chats.
 local function close_history(state: State): { any }?
 	if not state.history then
 		return nil
 	end
 	state.history = false
-	if state.roomy or state.current ~= nil then
-		return nil
-	end
-	return { { to = "app:grow", msg = "back" } }
+	return give_back(state)
 end
 
 -- Shows a chat, taking one that another window of the app started into this
@@ -504,6 +512,11 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg == "hide-window" or msg == "show-window" then
 		state.alone = msg == "hide-window"
 		state.history = false
+	elseif msg == "tools-open" then
+		state.tools = true
+	elseif msg == "tools-closed" then
+		state.tools = false
+		return state, give_back(state)
 	elseif msg == "show-tools" then
 		state.history = false
 		return state, { { to = "mcp-servers#tools", msg = "open" } }
@@ -612,6 +625,8 @@ return mod<<State>> {
 		state.sidebar = state.sidebar ~= false
 		state.heard = state.heard or 0
 		state.roomy = state.roomy == true
+		-- The panel opens closed.
+		state.tools = false
 		return state, { shared(state) }
 	end,
 
@@ -703,7 +718,7 @@ return mod<<State>> {
 				simple_ideas { id = "ideas", app = app, found = "ideas", topics = state.chats },
 				-- Drawn in Earlier Chats too, to hear an agent open it from there.
 				chat and chat_export { id = `export-{chat.n}`, hidden = state.history, chat = chat.chat, title = title_of(app, chat), mac = app.window.platform == "macos" },
-				mcp_servers { id = "tools", mcp = app.mcp, launcher = chat == nil and not state.roomy },
+				mcp_servers { id = "tools", mcp = app.mcp },
 				icon_button { icon = "history", size = "small", tooltip = "Earlier chats (⌘Y)", active = state.history, msg = "history" },
 				icon_button { icon = "square-pen", size = "small", tooltip = "New chat (⌘N)", msg = "new" },
 				has_panel and not panel and icon_button {

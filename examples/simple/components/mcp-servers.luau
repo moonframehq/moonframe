@@ -7,9 +7,10 @@
 local icon_button = use "icon-button"
 local switch = use "switch"
 
--- `launcher`: the window is Simple's short launcher, which the panel grows
--- and gives back as it closes.
-type Props = { mcp: any?, launcher: boolean? }
+-- It grows the app's window to fit, and tells its parent as it opens and
+-- closes (`tools-open`, `tools-closed`): the shell knows what else needs the
+-- room, so it decides when the launcher gives it back.
+type Props = { mcp: any? }
 
 type State = {
 	open: boolean,
@@ -19,13 +20,21 @@ type State = {
 	problem: string?,
 	-- The server whose Remove was pressed once.
 	removing: string?,
-	-- It grew the launcher to open, so closing gives the room back.
-	grew: boolean,
 }
 
 local PROVIDER = "provider:mcp"
 -- What the app's window grows to, at least, for the panel to fit.
 local ROOM = { width = 680, height = 520 }
+
+-- As the panel opens: what Sheprd says of each server now, and what other
+-- agents have, with room for the panel (Simple opens as a short launcher).
+local function opened(): { any }
+	return {
+		{ to = PROVIDER, msg = { look = true } },
+		{ to = "app:grow", msg = ROOM },
+		{ to = "parent", msg = "tools-open" },
+	}
+end
 
 type Tone = "accent" | "danger" | "muted" | "normal" | "success" | "warning"
 
@@ -222,31 +231,22 @@ return component {
 
 	init = function(previous: any): State
 		local state = previous or {}
-		return { open = false, target = state.target or "", busy = false, problem = nil, removing = nil, grew = false }
+		return { open = false, target = state.target or "", busy = false, problem = nil, removing = nil }
 	end,
 
-	update = function(state: State, msg: any, props: Props): (State?, { any }?)
+	update = function(state: State, msg: any): (State?, { any }?)
 		local closing = msg == "close" or (msg == "toggle" and state.open)
 		if closing then
 			state.open = false
 			state.removing = nil
-			-- The launcher it grew shrinks back, unless a chat started meanwhile
-			-- or the user resized it (`app:grow` keeps that).
-			local grew = state.grew
-			state.grew = false
-			if grew and props.launcher then
-				return state, { { to = "app:grow", msg = "back" } }
-			end
+			return state, { { to = "parent", msg = "tools-closed" } }
 		elseif msg == "toggle" or msg == "open" then
 			local opening = not state.open
 			state.open = true
 			state.problem = nil
 			state.removing = nil
 			if opening then
-				state.grew = props.launcher == true
-				-- What Sheprd says of each now, and what other agents have,
-				-- with room for the panel: Simple opens as a short launcher.
-				return state, { { to = PROVIDER, msg = { look = true } }, { to = "app:grow", msg = ROOM } }
+				return state, opened()
 			end
 		elseif msg == "add" or (type(msg) == "table" and msg.msg == "add") then
 			-- The Add button, or Enter in the field.
@@ -275,11 +275,10 @@ return component {
 			return ask(state, { remove = msg.remove })
 		elseif msg.problem then
 			-- What the shell heard went wrong with a change the agent asked for.
-			state.grew = state.grew or (not state.open and props.launcher == true)
 			state.open = true
 			state.busy = false
 			state.problem = msg.problem
-			return state, { { to = PROVIDER, msg = { look = true } }, { to = "app:grow", msg = ROOM } }
+			return state, opened()
 		elseif msg.reply == "change" then
 			state.busy = false
 			if not msg.ok then
