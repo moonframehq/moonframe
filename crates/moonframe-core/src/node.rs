@@ -522,7 +522,7 @@ pub struct Polyline {
     /// Its corners in order, `{ x, y }` in pixels.
     pub points: Vec<[f32; 2]>,
     pub color: Option<crate::Color>,
-    /// The stroke's width in pixels.
+    /// The stroke's width in pixels; a straight one may be as wide as a box.
     pub stroke: f32,
     pub dashed: bool,
     /// Rounds each corner by this many pixels, as an elbow connector does.

@@ -30,6 +30,8 @@ type Props = {
 	warm: boolean?,
 	placeholder: string?,
 	suggestions: { any }?,
+	start: any,
+	chip: { icon: string?, label: string, msg: any }?,
 	suggested: any,
 	title: string?,
 	started: any,
@@ -79,6 +81,7 @@ local AGENTS = { "amp", "antigravity", "claude", "codex", "copilot", "cursor", "
 local chat_box = use "chat-box"
 local chat_controls = use "chat-controls"
 local chat_empty = use "chat-empty"
+local chat_files = use "chat-files"
 local chat_markdown = use "chat-markdown"
 local chat_mark = use "chat-mark"
 local chat_next = use "chat-next"
@@ -270,6 +273,9 @@ local function send_prompt(props: Props, state: State, text: string): { any }
 	else
 		state.waiting = { prompt = prompt, files = files }
 		local start = start_of(props, state)
+		for key, value in props.start or {} do
+			start[key] = value
+		end
 		start.start = new_agent(props, state)
 		start.context = props.brief
 		start.id = "agent-chat-start"
@@ -450,18 +456,6 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 	for _, command in found do
 		table.insert(items, { id = command.name, label = "/" .. command.name, detail = command.hint or command.description })
 	end
-	local chips: { any } = {}
-	for index, path in state.files do
-		table.insert(chips, ui.row {
-			class = "agent-chat-file",
-			gap = "small",
-			align = "center",
-			hug = true,
-			ui.icon { name = "paperclip", size = "small" },
-			ui.text { string.match(path, "[^/\\]+$") or path, size = "small" },
-			ui.button { icon = "close", small = true, variant = "ghost", msg = { unfile = index } },
-		})
-	end
 	-- Before the first prompt, which agent it starts; after, the agent the
 	-- conversation is handed to, once its turn has ended.
 	local agents: { any } = {}
@@ -552,7 +546,7 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 		content = menu { items = items, highlighted = math.clamp(state.pick, 1, math.max(#items, 1)), event = "complete_with" },
 		box,
 	}
-	local files = #chips > 0 and ui.row { gap = "small", wrap = true, table.unpack(chips) }
+	local files = (props.chip or #state.files > 0) and chat_files { files = state.files, start = props.chip }
 	if compact then
 		return ui.column { gap = "small", files, completed }
 	end
@@ -614,10 +608,12 @@ return component {
 		["warm"] = "starts the agent while the chat is still empty, so the first prompt does not wait for it; one not used within ten minutes is ended, and started again as the user types",
 		["compact"] = "a small window's look: the field on one line with its buttons, and under it one quiet line with the model, the effort and what the chat used",
 		["placeholder"] = "the composer's grey text",
-		["suggestions"] = "chips on the empty chat: strings, or { label, prompt }",
+		["suggestions"] = "chips on the empty chat: strings, or { label, prompt }; { label, icon?, msg, to = \"parent\" } sends the mod `msg` instead",
+		["start"] = "more for the `start` a first prompt sends (such as `seed`), but not for `warm`",
+		["chip"] = "what a new chat starts from, over the field like a file: { icon?, label, msg }, `msg` sent to the mod by its ×",
 		["suggested"] = "what the app's shell heard on `app/suggested`, { n, text, by }: an installed package's words for the box, which the user sends",
 		["title"] = "the empty chat's heading (default \"Ask the agent\")",
-		["started"] = "sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, and `prompt` to its first words",
+		["started"] = "sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, `prompt` to its first words and `state` to what a `seed` keeps",
 		["link"] = "sent to the mod with `url` when a link in an answer is clicked",
 		["to"] = "where its commands go (default \"provider:chat\"; \"parent\" sends them to the mod, as a demo does)",
 		["view"] = "stands in for the `app.chat` chat { id, status, error?, session?, view }, for a preview or demo",
@@ -854,6 +850,7 @@ end
 					local told = if type(props.started) == "table" then table.clone(props.started) else { msg = props.started }
 					told.chat = msg.chat
 					told.cwd = msg.cwd
+					told.state = msg.state
 					told.prompt = state.waiting and state.waiting.prompt
 					table.insert(sends, { to = "parent", msg = told })
 				end

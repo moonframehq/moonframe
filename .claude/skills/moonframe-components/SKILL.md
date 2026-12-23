@@ -458,6 +458,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`chat-box`](#chat-box) | Data | `agent-chat { compact = true }` draws it; use it for a chat of your own in a small window. For a box with the agent's name and larger controls use `composer`. |
 | [`chat-controls`](#chat-controls) | Data | Under the composer of an agent conversation from `app.chat`, or where a mod starts one with a model the user picks; `agent-chat` draws it already. For one choice of your own use `dropdown`; for a page of settings use `settings-row`. |
 | [`chat-empty`](#chat-empty) | Data | `agent-chat` draws it; use it over a composer of your own. |
+| [`chat-files`](#chat-files) | Data | Over a chat's box; `agent-chat` draws it already. Its messages go to the module that draws it. |
 | [`chat-mark`](#chat-mark) | Data | A chat of your own on the `chat` provider; `agent-chat` draws it already. For a notice with words that fold use `chat-notice`. |
 | [`chat-message`](#chat-message) | Data | Each turn of a conversation with an agent or a person, stacked in a scrolling column over a `composer`. For a comment on a pull request use `comment-card`; for a notification use `toast`. |
 | [`chat-next`](#chat-next) | Data | A chat of your own on the `chat` provider; `agent-chat` draws it already. For the ideas an empty chat starts with use `chat-empty`. |
@@ -2001,6 +2002,7 @@ A whole mod using it, with state: `app/components/demos/transport-bar.luau`.
 | `asks` | false where there is no room for a `connect-card`, what the app asks before its agents read an account (default true) |
 | `brief` | text for the agent before the first prompt of a chat it starts, once: what the app is and what it may do; needs no `context`, which goes with every prompt instead |
 | `chat` | the `app.chat` chat to draw; without it the first prompt starts one, and `started` says which |
+| `chip` | what a new chat starts from, over the field like a file: { icon?, label, msg }, `msg` sent to the mod by its × |
 | `compact` | a small window's look: the field on one line with its buttons, and under it one quiet line with the model, the effort and what the chat used |
 | `context` | text put before every prompt for the agent (what the user is looking at); never shown in the user's bubble |
 | `continued` | show a resumed session's conversation from before right away, not behind a button |
@@ -2010,9 +2012,10 @@ A whole mod using it, with state: `app/components/demos/transport-bar.luau`.
 | `modes` | by agent, the mode a new chat starts in unless the user picks another (ids from `app.chat.controls`) |
 | `placeholder` | the composer's grey text |
 | `room` | sent when more shows than the empty field on its line (a menu, files, a longer prompt, the chat starting), for a window that opens only as high as that |
-| `started` | sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, and `prompt` to its first words |
+| `start` | more for the `start` a first prompt sends (such as `seed`), but not for `warm` |
+| `started` | sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, `prompt` to its first words and `state` to what a `seed` keeps |
 | `suggested` | what the app's shell heard on `app/suggested`, { n, text, by }: an installed package's words for the box, which the user sends |
-| `suggestions` | chips on the empty chat: strings, or { label, prompt } |
+| `suggestions` | chips on the empty chat: strings, or { label, prompt }; { label, icon?, msg, to = "parent" } sends the mod `msg` instead |
 | `title` | the empty chat's heading (default "Ask the agent") |
 | `to` | where its commands go (default "provider:chat"; "parent" sends them to the mod, as a demo does) |
 | `view` | stands in for the `app.chat` chat { id, status, error?, session?, view }, for a preview or demo |
@@ -2266,7 +2269,7 @@ chat_controls { controls = { effort = { choices = { { id = "auto", name = "Auto"
 | `compact` | at the bottom left, for a small window |
 | `icon` | over the heading, unless `compact` |
 | `reason` | why no chat can start |
-| `suggestions` | prompts as buttons, each sending { suggest = prompt }: a string or { label, prompt? } |
+| `suggestions` | prompts as buttons, each sending { suggest = prompt }: a string or { label, prompt?, icon? }; one with a `msg` (and `to`) sends that instead |
 | `title` | the heading (default "Ask the agent"); "" for none |
 
 **Styles:** `.chat-empty-compact` `.chat-empty-icon`
@@ -2275,6 +2278,23 @@ chat_controls { controls = { effort = { choices = { { id = "auto", name = "Auto"
 local chat_empty = use "chat-empty"
 
 chat_empty { icon = "message-square", suggestions = { "What does this app do?", "Find the slowest test" } }
+```
+
+#### `chat-files`
+
+**Chat Files.** The files attached to a message being written, as chips with an × each, after the one a new chat starts from.
+
+**When:** Over a chat's box; `agent-chat` draws it already. Its messages go to the module that draws it.
+
+| Prop | Meaning |
+| --- | --- |
+| `files` | their paths; the × of the one at `index` sends `{ unfile = index }` |
+| `start` | one more chip before them, { icon?, label, msg }; its × sends `msg` to the parent of the module that draws it |
+
+```lua
+local chat_files = use "chat-files"
+
+chat_files { files = { "/tmp/route.gpx", "/tmp/photo.png" } }
 ```
 
 #### `chat-mark`

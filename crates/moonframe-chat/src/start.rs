@@ -2,9 +2,12 @@
 //! `warm`) that fits, else a new one.
 
 use {
-    crate::{Chat, Chats, State, commands, keep, lock, missing, now_ms, offers, place, recording},
+    crate::{
+        Chat, Chats, State, commands, keep, lock, missing, now_ms, offers, place, recording,
+        versions::Seed,
+    },
     moonframe_providers::Handle,
-    serde_json::Value,
+    serde_json::{Value, json},
     std::{path::Path, sync::Arc},
 };
 
@@ -90,7 +93,22 @@ impl Chats {
         }
     }
 
+    /// Starts the chat `message` asks for; its answer.
     pub(crate) fn start_chat(
+        &mut self,
+        host: &Handle,
+        owner: &str,
+        message: &Value,
+    ) -> Result<Value, String> {
+        let seed = Seed::of(&self.state, message)?;
+        let (chat, cwd) = self.start(host, owner, message)?;
+        let state = seed
+            .map(|seed| seed.plant(&self.state, &chat))
+            .transpose()?;
+        Ok(json!({ "chat": chat, "cwd": cwd, "state": state.flatten() }))
+    }
+
+    fn start(
         &mut self,
         host: &Handle,
         owner: &str,

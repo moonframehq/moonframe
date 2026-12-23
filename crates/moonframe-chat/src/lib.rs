@@ -55,10 +55,13 @@
 //!   `{ close = chat }` ends its program and forgets it.
 //! - `{ favorite = chat, on = bool }` marks it as one to keep (see `keep`).
 //! - `{ export = chat, note?, title?, to?, show? }` zips all of it (see `export`).
+//! - `send_copy`, `read_copy`, `open_copy`, `show_copy` and `delete_copy`:
+//!   chats to send to someone, and theirs (see `copies`).
 //! - `{ focus = chat, wake? }`: a chat a view shows. The last four shown, in any
 //!   window, are shared whole; the others share their last few entries. With
 //!   `[settings] wakes = true`, `wake = true` resumes one whose program ended
 //!   while the app was closed (see `wake`): only for what the user asked.
+//! - What `versions` lists: a window's versions, and the UIs saved from them.
 //! - Anything else looks for agents again and publishes.
 //!
 //! `app.chat` is `{ available, reason?, warning?, program, agents, default,
@@ -93,6 +96,7 @@ mod asks;
 mod auto;
 mod commands;
 mod connection;
+mod copies;
 pub mod copy;
 mod export;
 mod keep;
@@ -109,6 +113,7 @@ mod room;
 mod shown;
 mod start;
 mod store;
+mod versions;
 mod wake;
 mod warm;
 // keep-sorted end
@@ -235,6 +240,10 @@ pub(crate) struct State {
     pub(crate) builds: bool,
     /// Prompts ask for suggestions (`[settings] suggests`, on unless false).
     pub(crate) suggests: bool,
+    /// Chats someone sent.
+    pub(crate) copies: copies::Copies,
+    /// Versions of the chats' windows, and the UIs saved from them.
+    pub(crate) versions: versions::Versions,
     /// Auto, by chat.
     pub(crate) autos: auto::Autos,
 }
@@ -411,6 +420,17 @@ impl Native for Chats {
             None => state.map(|state| state.join("moonframe/chat").join(format!("{profile}.json"))),
         };
         self.restore(host);
+        let kept = self
+            .store
+            .as_ref()
+            .map(|store| store.with_extension("copies"));
+        lock(&self.state).copies = copies::Copies::restore(kept, moonframe_providers::entries());
+        if on("versions") {
+            let kept = self.store.as_deref().map(versions::folder);
+            let mut state = lock(&self.state);
+            state.versions =
+                versions::Versions::restore(kept, moonframe_providers::editable(), &state.chats);
+        }
         self.look_for_agents();
         lock(&self.state).dirty = true;
         self.publish(host);
@@ -418,6 +438,8 @@ impl Native for Chats {
     }
 
     fn tick(&mut self, host: &Handle) {
+        // Before Auto starts the next turn.
+        versions::watch(&self.state, host);
         self.drive_autos();
         {
             let mut state = lock(&self.state);
@@ -497,6 +519,7 @@ impl Chats {
         let action = ["focus"]
             .iter()
             .chain(commands::ACTIONS)
+            .chain(versions::ACTIONS)
             .copied()
             .find(|key| message.get(*key).is_some());
         let Some(action) = action else {
@@ -536,9 +559,7 @@ impl Chats {
                 )
                 .map(Some)
             },
-            "start" => self
-                .start_chat(host, owner, message)
-                .map(|(chat, cwd)| Some(json!({ "chat": chat, "cwd": cwd }))),
+            "start" => self.start_chat(host, owner, message).map(Some),
             "warm" => {
                 // Nothing waits on it: a chat it can't start ahead says why
                 // as it starts.
@@ -555,6 +576,12 @@ impl Chats {
                 text("export").unwrap_or_default(),
                 message,
             ),
+            "send_copy" | "read_copy" | "open_copy" | "show_copy" | "delete_copy" => {
+                copies::handle(&self.state, host, (from, owner), action, message)
+            },
+            action if versions::ACTIONS.contains(&action) => {
+                versions::handle(&self.state, host, (from, owner), action, message)
+            },
             "favorite" => keep::favorite(&self.state, owner, message),
             "close" => self.close(host, owner, text("close").unwrap_or_default()),
             "auto" => {
@@ -758,6 +785,7 @@ impl Chats {
             .ok_or_else(|| "no such chat".to_owned())?;
         let mut chat = state.chats.remove(at);
         chat.closing = true;
+        state.versions.closed(&chat);
         state.settle(host, id, "the chat was closed");
         state.unsaved |= chat.agent != recording::AGENT;
         drop(state);
@@ -844,6 +872,9 @@ impl Chats {
             "default": missing::default(&self.default_agent, &state.agents),
             "cwd": self.cwd.display().to_string(),
             "chats": [],
+            "copies": state.copies.shared(),
+            "saved": state.versions.shared(),
+            "versions": versions::shared(&state),
             "auto": auto::shared(&state),
         });
         if !self.list_only.is_empty() {

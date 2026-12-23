@@ -3,9 +3,12 @@
 //! app. The host sets it once at launch, as it alone knows its folders:
 //! a provider's own folder may be the toolbox's, under another app.
 
-use std::{
-    path::{Path, PathBuf},
-    sync::OnceLock,
+use {
+    moonframe_core::entries::Entries,
+    std::{
+        path::{Path, PathBuf},
+        sync::OnceLock,
+    },
 };
 
 /// What an agent needs to know to change the running app.
@@ -75,6 +78,19 @@ pub fn set_editable(editable: Editable) {
 /// The app as an agent changes it, once the host said.
 pub fn editable() -> Option<&'static Editable> {
     EDITABLE.get()
+}
+
+static ENTRIES: OnceLock<Entries> = OnceLock::new();
+
+/// Hands native providers the app's entries, for the windows they add; set
+/// once, at launch.
+pub fn set_entries(entries: Entries) {
+    let _ = ENTRIES.set(entries);
+}
+
+/// The app's entries, once the host said.
+pub fn entries() -> Option<Entries> {
+    ENTRIES.get().cloned()
 }
 
 /// `path` as a person or an agent's tools read it: without the `\\?\` that

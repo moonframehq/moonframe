@@ -30,6 +30,7 @@ pub mod personal;
 mod preview;
 mod render;
 mod scope;
+mod sent_state;
 mod slot;
 mod suggest;
 mod text;
@@ -182,6 +183,8 @@ pub struct Workspace {
     requests: Vec<(String, Request)>,
     /// Where state outlives the app; nothing is saved without it.
     persist: Option<Box<dyn Persist>>,
+    /// What instances start from next (`app:window-restore`), by key.
+    returned: BTreeMap<String, Data>,
     /// The last value published on each topic (`to = "topic:<name>"`).
     topics: BTreeMap<String, Data>,
     /// What views last got as `app`.
@@ -499,6 +502,7 @@ impl Workspace {
                 .map(|persist| persist.topics())
                 .unwrap_or_default(),
             persist,
+            returned: BTreeMap::new(),
             app: Rc::new(AppData::new()),
             versions: Versions::default(),
             limited: limited::Limited::default(),
@@ -512,12 +516,16 @@ impl Workspace {
         }
     }
 
-    /// The state `module` saved in an earlier run.
+    /// The state `module` saved in an earlier run, or the one it was sent
+    /// with.
     fn restore(&self, module: &str) -> Option<Data> {
         if scratch(module) {
             return None;
         }
-        self.persist.as_ref()?.state(&state_key(module))
+        let saved = self.persist.as_ref();
+        saved
+            .and_then(|persist| persist.state(&state_key(module)))
+            .or_else(|| self.sent_state(module))
     }
 
     /// Saves every module's state that changed since it was last saved.
