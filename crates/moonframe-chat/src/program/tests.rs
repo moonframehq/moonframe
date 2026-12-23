@@ -116,3 +116,27 @@ fn a_stalling_list_of_agents_is_given_up_when_late_or_no_longer_wanted() {
     assert!(list_agents(&stalling, path, Duration::from_secs(50), &closed).is_none());
     assert!(started.elapsed() < Duration::from_secs(20));
 }
+
+#[cfg(unix)]
+#[test]
+fn what_an_ended_program_left_running_is_killed_when_late() {
+    use rustix::process::{Pid, test_kill_process};
+    let dir = tempfile::tempdir().unwrap();
+    for (name, exit) in [("done", 0), ("failed", 1)] {
+        let leaving = dir.path().join(name);
+        let script = format!("#!/bin/sh\nsleep 60 &\necho $! > \"$0.pid\"\nexit {exit}\n");
+        std::fs::write(&leaving, script).unwrap();
+        std::fs::set_permissions(&leaving, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Long enough for a busy machine to start the shell.
+        let path = OsStr::new("/usr/bin:/bin");
+        assert!(list_agents(&leaving, path, Duration::from_secs(2), &|| false).is_none());
+        let pid = std::fs::read_to_string(leaving.with_extension("pid")).unwrap();
+        let pid = Pid::from_raw(pid.trim().parse().unwrap()).unwrap();
+        // Its new parent reaps it soon.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while test_kill_process(pid).is_ok() {
+            assert!(Instant::now() < deadline, "{name} left it running");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}

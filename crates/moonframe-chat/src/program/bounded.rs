@@ -5,7 +5,7 @@ use {
     super::{kill_and_reap, spawn_retrying_busy},
     std::{
         io::{self, Read},
-        process::{Command, Stdio},
+        process::{Child, Command, ExitStatus, Stdio},
         sync::mpsc,
         thread,
         time::{Duration, Instant},
@@ -64,27 +64,37 @@ pub(super) fn output(command: &mut Command, bounds: &Bounds<'_>) -> io::Result<V
         kill_and_reap(&mut child);
         return Err(error);
     }
-    let status = loop {
-        let waited = match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => check(),
-            Err(error) => Err(error),
-        };
-        if let Err(error) = waited {
-            kill_and_reap(&mut child);
-            return Err(error);
-        }
-        thread::sleep(POLL);
-    };
+    let answer = wait(&mut child, &rx, &check);
+    if answer.is_err() {
+        kill_and_reap(&mut child);
+    }
+    let (status, output) = answer?;
     if !status.success() {
         return Err(io::Error::other(format!("it ended with {status}")));
     }
-    // Something it left running may still hold its output open.
-    loop {
-        match rx.recv_timeout(POLL) {
-            Ok(output) => return Ok(output),
+    Ok(output)
+}
+
+/// Its output, then how it ended. In that order: until it is reaped its
+/// process group is surely its own, so what it left running with its output
+/// open can still be killed with it.
+fn wait(
+    child: &mut Child,
+    output: &mpsc::Receiver<Vec<u8>>,
+    check: &dyn Fn() -> io::Result<()>,
+) -> io::Result<(ExitStatus, Vec<u8>)> {
+    let output = loop {
+        match output.recv_timeout(POLL) {
+            Ok(output) => break output,
             Err(mpsc::RecvTimeoutError::Timeout) => check()?,
             Err(error) => return Err(io::Error::other(error)),
         }
+    };
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok((status, output));
+        }
+        check()?;
+        thread::sleep(POLL);
     }
 }
