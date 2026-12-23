@@ -446,3 +446,39 @@ fn a_message_larger_than_max_text_is_clipped_without_hiding_earlier_messages() {
     assert!(reply.ends_with('…'));
     assert_eq!(shared[0]["earlier"], json!(0));
 }
+
+#[cfg(unix)]
+#[test]
+fn failed_deletion_keeps_the_received_window_registered() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let kept = dir.path().join("kept");
+    let folder = kept.join("c1");
+    fs::create_dir_all(folder.join("window")).unwrap();
+    fs::write(folder.join("window/main.luau"), "return mod {}").unwrap();
+    fs::write(
+        folder.join(RECORD),
+        r#"{ "title": "Trip", "created": 1, "opened": 2, "window": true }"#,
+    )
+    .unwrap();
+    let entries = Entries::default();
+    let mut copies = Copies::restore(Some(kept.clone()), Some(entries.clone()));
+    assert!(entries.snapshot().contains_key("received:c1"));
+
+    // Make the copy folder and its parent non-writable so removal fails
+    // (skip the assertion if running as root where chmod does not block).
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+    fs::set_permissions(&kept, fs::Permissions::from_mode(0o555)).unwrap();
+    let result = copies.delete("c1");
+    fs::set_permissions(&kept, fs::Permissions::from_mode(0o755)).unwrap();
+    let _ = fs::set_permissions(&folder, fs::Permissions::from_mode(0o755));
+
+    if result.is_err() {
+        assert!(
+            entries.snapshot().contains_key("received:c1"),
+            "failed delete must leave received:c1 registered"
+        );
+        assert_eq!(copies.kept.len(), 1);
+    }
+}

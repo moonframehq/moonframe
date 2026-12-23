@@ -286,10 +286,10 @@ impl Copies {
 
     fn delete(&mut self, id: &str) -> Result<Option<Value>, String> {
         let folder = self.folder_of(id)?;
+        fs::remove_dir_all(&folder).map_err(|error| format!("{}: {error}", folder.display()))?;
         if let Some(entries) = &self.entries {
             entries.remove_entry(RECEIVED, id);
         }
-        fs::remove_dir_all(&folder).map_err(|error| format!("{}: {error}", folder.display()))?;
         self.kept.retain(|kept| kept.id != id);
         self.windows.retain(|(_, shown)| shown != id);
         self.shown.retain(|shown| shown.id != id);

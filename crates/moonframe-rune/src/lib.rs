@@ -28,6 +28,7 @@ mod dock;
 #[path = "../../moonframe/src/embed.rs"]
 #[allow(dead_code, reason = "shared with `moonframe`, which uses more of it")]
 mod embed;
+mod entries;
 mod fields;
 mod icons;
 mod inspect;
@@ -270,6 +271,7 @@ pub struct Ui {
     /// Open overlays and popovers, lowest first, as last drawn.
     pub(crate) layers: RefCell<Vec<keys::Layer>>,
     watching: Option<watch::Watching>,
+    pub(crate) entries: entries::EntryWatch,
     window_states: window_state::WindowStates,
     /// How long a capture still waits for shells to answer.
     settle: Option<Duration>,
@@ -720,6 +722,7 @@ impl Ui {
             about_replaced: false,
             layers: RefCell::default(),
             watching: None,
+            entries: entries::EntryWatch::default(),
             window_states: window_state::WindowStates::default(),
             settle: None,
             cell_width: Cell::new(None),
@@ -847,6 +850,9 @@ fn polled(ui: &mut Ui, tx: &mut Tx) -> bool {
         changed = true;
     }
     changed |= ui.reload_changed();
+    if ui.is_main() {
+        changed |= ui.reconcile_entries();
+    }
     icons::attach_startup_waker(ui.waker.as_ref());
     let icons_version = icons::version();
     if ui.icons_version.replace(icons_version) != icons_version {
