@@ -2415,6 +2415,10 @@ return mod {
   `remember = false` opens at `size`, centered, every launch, and each new
   window at `size` too. `--no-user`
   runs keep nothing, as for state.
+- `stay_open = true`: on macOS, closing the last window hides it and the app
+  stays open, its agents and providers running; the Dock icon, New Window or
+  one of the shell's menu items brings the window back as it was, and Quit
+  quits. Elsewhere, and when unset, the app quits with its last window.
 - `titlebar = "hidden"`: on macOS the layout runs under a transparent title
   bar and the traffic lights stay, at `traffic_lights` (the first button's
   offset from the top left; the system's place when unset). On Windows the

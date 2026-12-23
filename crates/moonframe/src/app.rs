@@ -87,6 +87,7 @@ mod requests;
 mod scratch_windows;
 mod selecting;
 mod sharing;
+pub(crate) mod staying;
 mod text;
 mod toasts;
 mod updates;
@@ -729,6 +730,7 @@ impl MoonframeApp {
             Command::Maximize => window.zoom_window(),
             Command::ToggleFullscreen => window.toggle_fullscreen(),
             Command::CloseWindow if self.held(guard::Closing::Window, cx) => {},
+            Command::CloseWindow if self.stays(window, cx) => {},
             Command::CloseWindow => window.remove_window(),
             Command::ShowThemes => self.show_themes(cx),
             Command::Inspect => self.inspect_for(from, cx),
@@ -746,6 +748,7 @@ impl MoonframeApp {
     /// Shares the window's state with the views as `app.window`.
     fn sync_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if window.is_window_active() {
+            staying::active(window);
             let id = self.id;
             self.hub.update(cx, |hub, _| hub.raise(id));
             if window.focused(cx).is_none() {

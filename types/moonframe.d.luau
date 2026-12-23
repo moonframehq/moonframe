@@ -5205,6 +5205,10 @@ export type Window = {
 	-- and each new window at `size` too. "first" reopens the app's first
 	-- window as it was, and opens each new one at `size`.
 	remember: (boolean | "first")?,
+	-- On macOS, closing the last window hides it and the app stays open:
+	-- its Dock icon, New Window or a menu item brings the window back as it
+	-- was. Elsewhere, and when unset, the app quits with its last window.
+	stay_open: boolean?,
 }
 
 -- A mod's own window (`window` on a mod other than main.luau), when a
@@ -5236,6 +5240,7 @@ export type WindowFrame = {
 	traffic_lights: { x: number?, y: number? }?,
 	size: { width: number?, height: number? }?,
 	remember: (boolean | "first")?,
+	stay_open: boolean?,
 	min_size: { width: number, height: number }?,
 	display: ("primary" | "external" | number)?,
 	fullscreen: boolean?,
