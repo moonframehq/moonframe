@@ -117,6 +117,9 @@ diskmap = ["dep:moonframe-diskmap"]
 # The `location` native provider and `moonframe mcp location`: where the Mac
 # is, for an agent that asks (macOS, from an app bundle).
 location = ["dep:moonframe-location"]
+# The `mcp` native provider: the user's own MCP servers, which Sheprd's gateway
+# gives every chat, listed and changed by an app (examples/simple).
+mcp-servers = ["dep:moonframe-mcp-servers"]
 # `app.displays`, and a mod's window placed with `display` and `fullscreen`.
 # Off by default; the starter turns it on.
 displays = []
@@ -359,6 +362,7 @@ moonframe-history.workspace   = true
 moonframe-html                = { optional = true, workspace = true }
 moonframe-html-view           = { optional = true, workspace = true }
 moonframe-location            = { optional = true, workspace = true }
+moonframe-mcp-servers         = { optional = true, workspace = true }
 moonframe-media               = { optional = true, workspace = true }
 moonframe-mux                 = { optional = true, workspace = true }
 moonframe-notes               = { optional = true, workspace = true }

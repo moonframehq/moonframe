@@ -684,7 +684,78 @@ Agents and notes need more than markdown:
   notes. Made on demand ("brief me on X"), on a schedule (morning brief,
   weekly review) or by lint (the health report).
 
-### 7.4 Roadmap, in order
+### 7.4 Widgets attached to notes, as tabs beside them
+
+Sheprd lets agents open their own tabs in a chat's right pane and fill
+them with small interactive views (`herdr-gpui/docs/rail-tabs-plan.md`,
+merged 2026-12-21, after Pi Roam's HTML widgets). In Commonplace those
+tabs belong to *content*, not to a chat: they sit in the context card
+beside the note, next to Links and Outline, and a widget attached to a
+note comes back every time that note is open. The agent answers in the
+chat; when an answer is something to *use* (a comparison to pick from, a
+reading list to rate, a lint report with fix buttons, a quiz) it builds a
+widget and attaches it to the note it is about. Mockups:
+`plans/commonplace-tabs/` (HTML over captures of the real window; render
+with any headless Chromium at 1680×960). C, `c.png`, is the one chosen;
+A, B and D put the tabs on the chat pane instead, as Sheprd does. `w1`–`w4` are free-form widgets on four kinds of page: a timeline drawn from a project's tasks, a flashcard drill on a study note's `^card` blocks, a route map and budget for a trip, and a bookshelf with a reading pace for a list.
+
+| Question | Decision |
+| --- | --- |
+| Where | Tabs in the context card of the layout (Library's right card first; Journal and Workspace get theirs after): **Links** and **Outline** first, never closable, then the note's widgets, then **+**. Past three, the rest go in a `▾` menu. The chat keeps its transcript, and a turn that made a widget shows a card for it ("Cameras · attached to Rolleiflex · Show →"). |
+| Attached | A note lists its widgets in frontmatter, `widgets: [cameras]`: visible as a property, kept on rename (it moves with the note), shown by Obsidian as a list. One widget may be on several notes (`also on Hasselblad 500C/M`). **Detach** removes it from the note's list. A widget is in use while any note names it, in `widgets:` or in an inline block (below); the index keeps both kinds of reference. Only a widget no note names goes to Recently closed, and its files to the trash after 30 days; one named again before then comes back from there. |
+| Files | The source is `widgets/<name>.luau` in the vault, in git like any note, so each version is a commit and the version bar (‹ v2 of 2 ›) reads the history. Its shared state is `widgets/<name>.json`. The index skips `widgets/` for text search but keeps the links a widget names. VAULT.md gains a section when this is built. |
+| Unattached | A widget made in a chat with no note in view opens as a tab of the chat's own, in the same card, marked by a dashed tab; **Attach to this note** (the pin) adds it to the open note. Unattached widgets live under `.commonplace/tabs/<thread>/` and go when the chat is deleted. |
+| Free-form Luau | A widget is a whole Luau program the agent writes for that page, not a template filled in: its own `init`, `update` and `view`, any layout, any `ui.*` element and any component (`use`), its own styles over Commonplace's, timers and keys while it is in front. A timeline for a project note, a flashcard drill for a study note, a budget calculator for a trip, a map of the places in a travel log: whatever the page calls for. It runs in the mod sandbox (no files, network, processes or other mods' state), reaches the vault only through the `notes` API below, and has budgets (source size, memory, time per update and per view) so a bad widget shows its error in its tab and nothing else slows. The agent gets the component catalogue and the widget API as a skill, and the write tool type-checks a widget and draws it once headless before it attaches, so an error goes back to the agent, not into the tab. |
+| Kinds | Luau first. **HTML static** (briefings, on `ui.html`) when roadmap step 3 lands. No live HTML: free-form Luau covers what scripts would. |
+| **+** | Asks the agent for a widget for this note: one click opens a "building…" tab at once, and the agent picks what to build from the note and the conversation. |
+| Vault access | A widget reads the vault through the read-only `notes` API (`query`, `tasks`, `backlinks`, `types`), live, with `note` set to the note it is shown on. Most widgets are written for one page; one written generally works on every note it is attached to. Every write is a message to the notes provider (`set_prop`, `link`, task toggles, `move`), so ownership, authorship locks and per-run undo apply, as for the agent itself. |
+| State | One JSON object per widget shared by its controls and the agent (Sheprd's `state` / `change_state`). Sending a choice to the agent stays explicit: a button with `send`. |
+| Trust | A widget the agent attaches in your chat runs at once: you asked for it, and it cannot write except through the provider. One that arrived by sync, import or an outside agent shows its source until you press Run once; the approval is kept by its hash, as for 7.3's blocks. |
+| Inline | A widget can also be put *in* the note as a ` ```commonplace ` live block naming it, for when it belongs in the flow of the text; the tab and the block are the same widget, and the block counts as an attachment, so cleanup never trashes a widget a note still shows inline. |
+| Performance | A tab not in front draws nothing and holds no `watch` view; the front tab's views update only when their results change. Switching notes swaps tabs within one frame; the tab, the placeholder and Detach show before the agent answers. |
+
+**Drawing: `ui.canvas`.** The timeline, the route map, the recall curve
+and the bookshelf in the mockups are shapes, and Moonframe has no element
+for free drawing today (`ui.diagram` lays out graphs, `ui.map` shows tiles
+behind its feature). `ui.canvas` is a generic host element, a change of its
+own that any app can use:
+
+- **Declarative.** `view` returns a list of shapes in the canvas's own
+  coordinates: `rect`, `circle`, `line`, `path` (SVG path syntax), `text`,
+  `image`, each with fill, stroke, width, dash, radius and opacity. Colors
+  are style tokens (`accent`, `muted-foreground`, `success/40`), so a
+  widget follows the theme, light and dark.
+- **Painted in Rust.** The host turns the list into GPUI paths and quads
+  and keeps them; Luau runs only when the state changes, never per frame.
+  A canvas whose list did not change does not repaint.
+- **Interactive.** A shape with `msg` is a hit target (click, hover with a
+  `tooltip`); `drag = { msg = … }` sends positions in canvas coordinates,
+  so a widget can move a night between cities or a milestone along time.
+- **Sized like any element:** a fixed `width`/`height`, or `grow` with a
+  `viewbox` that scales the shapes to fit, so a widget drawn for 260 px
+  works in a wider card.
+- **Bounded:** shapes per canvas, path length and text length are capped,
+  the same way 7.3's budgets cap a widget.
+
+Later: attaching a widget to a `type:` or a tag (every `type: gear` note
+shows Cameras) as well as to single notes.
+
+What it needs, in order:
+
+1. The mount-from-source element and the read-only `notes` API (roadmap
+   step 4 below; widgets and live blocks share them).
+2. `ui.canvas`, its own PR with a component preview and a benchmark
+   (a canvas of a few thousand shapes redrawn on a state change).
+3. `widgets:` in the engine (frontmatter list, rename, the `widgets/`
+   folder, history as versions) and the tab row in the context card.
+4. The agent's tools, passed by the acp provider as it does `allow`:
+   `widget_write` (name, source, the notes to attach it to), `widget_state`,
+   `widget_attach` and `widget_detach`, bounded by source size, widgets per
+   note and versions shown. The chat's card for a made widget.
+5. **+** with its placeholder, unattached chat tabs and the pin.
+6. HTML static widgets after briefings.
+
+### 7.5 Roadmap, in order
 
 1. **The wiki loop, shipped.** Ingest, ask with file-back, lint in the
    Workspace's wiki panel; each run one log entry and one commit, with a
@@ -697,8 +768,9 @@ Agents and notes need more than markdown:
 3. **Briefings with `ui.html`.** Lift Moonmail's renderer into a shared
    crate first (its own PR, Moonmail moved onto it), then briefings.
 4. **Live blocks and agent widgets.** The mount-from-source element (a
-   generic host change every app can use), the read-only `notes` API,
-   then the fence in note-page and in the chat.
+   generic host change every app can use), `ui.canvas` (another), the
+   read-only `notes` API, then the fence in note-page and in the chat,
+   then widgets attached to notes in the context card (7.4).
 5. **Capture.** A global hotkey to the inbox, a URL clipper with local
    images, PDF import, and a share target later. Meeting and voice capture
    after that.

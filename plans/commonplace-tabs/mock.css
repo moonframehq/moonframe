@@ -1,0 +1,79 @@
+/* Commonplace's dark palette (examples/commonplace/style.luau), drawn over
+   a capture of the real window (base.png) to show agent tabs on its right. */
+:root {
+  --bg: #151517; --fg: #dedcd6; --card: #1e1e21; --border: #2b2b2f;
+  --muted: #8b8a86; --accent: #6ea2ff; --hover: #ffffff0b; --active: #6ea2ff1f;
+  --success: #4cc27a; --warning: #f0b13a; --danger: #ff6b61; --luau: #9c63c9;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; width: 1680px; height: 960px; overflow: hidden; }
+body {
+  background: url(base.png) no-repeat 0 0 / 1680px 960px;
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Inter", sans-serif;
+  color: var(--fg); position: relative;
+}
+.pane { position: absolute; top: 0; bottom: 0; background: var(--card); border-left: 1px solid var(--border); display: flex; flex-direction: column; }
+.head { display: flex; align-items: center; gap: 8px; padding: 12px 12px 12px 16px; border-bottom: 1px solid var(--border); }
+.title { font-weight: 600; }
+.ico { width: 16px; height: 16px; display: inline-block; vertical-align: -3px; }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+.spacer { flex: 1; }
+.btn-i { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; color: var(--muted); }
+.btn-i:hover { background: var(--hover); }
+
+/* The tab row. */
+.tabs { display: flex; align-items: center; gap: 2px; padding: 8px 8px 0 10px; border-bottom: 1px solid var(--border); height: 44px; }
+.tab { display: flex; align-items: center; gap: 7px; padding: 7px 10px 9px; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; font-size: 13px; }
+.tab.on { color: var(--fg); border-bottom-color: var(--accent); }
+.tab .kind { width: 7px; height: 7px; border-radius: 2px; background: var(--luau); }
+.tab .kind.html { background: #e08a3c; }
+.tab .dot { width: 6px; height: 6px; border-radius: 3px; background: var(--accent); }
+.tab .x { color: var(--muted); font-size: 12px; margin-left: 2px; }
+.tab-plus { width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; color: var(--muted); margin-left: 4px; margin-bottom: 4px; }
+.tab-plus:hover, .tab-plus.hint { background: var(--hover); color: var(--fg); }
+.tab-more { color: var(--muted); font-size: 12px; padding: 0 6px 6px; }
+
+.modebar { display: flex; align-items: center; gap: 8px; padding: 6px 14px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--border); background: #6ea2ff0a; }
+.switch { width: 26px; height: 15px; border-radius: 8px; background: var(--accent); position: relative; }
+.switch::after { content: ""; position: absolute; right: 2px; top: 2px; width: 11px; height: 11px; border-radius: 6px; background: #fff; }
+
+.body { flex: 1; overflow: hidden; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+.section-label { font-size: 11px; font-weight: 500; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
+.versions { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.versions b { color: var(--fg); font-weight: 500; }
+.chip { font-size: 11px; padding: 1px 7px; border-radius: 9px; background: var(--hover); color: var(--muted); }
+.chip.luau { color: var(--luau); background: #9c63c91f; }
+
+/* Widget pieces, in Commonplace's own components' look. */
+.row { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 10px; background: #15151799; }
+.row .name { font-weight: 600; }
+.row .meta { font-size: 12px; color: var(--muted); }
+.row.sel { background: var(--active); }
+.link { color: var(--accent); }
+.stars { color: var(--warning); letter-spacing: 1px; font-size: 13px; }
+.stars .off { color: #ffffff26; }
+.slider { height: 4px; border-radius: 2px; background: var(--border); position: relative; flex: 1; }
+.slider i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; background: var(--accent); }
+.slider b { position: absolute; top: -5px; width: 14px; height: 14px; border-radius: 7px; background: #fff; box-shadow: 0 1px 3px #0008; }
+.seg { display: flex; background: var(--bg); border-radius: 8px; padding: 2px; font-size: 12px; }
+.seg span { padding: 3px 10px; border-radius: 6px; color: var(--muted); }
+.seg span.on { background: var(--card); color: var(--fg); }
+.btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border); font-size: 13px; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #0d1626; font-weight: 500; }
+.btns { display: flex; gap: 8px; }
+.check { width: 15px; height: 15px; border-radius: 4px; border: 1.5px solid var(--muted); flex: none; }
+.check.on { background: var(--accent); border-color: var(--accent); }
+
+/* The chat. */
+.turn { display: flex; flex-direction: column; gap: 10px; }
+.bubble { align-self: flex-end; max-width: 300px; background: var(--active); border-radius: 12px; padding: 8px 12px; }
+.answer { line-height: 1.55; }
+.tabcard { display: flex; align-items: center; gap: 10px; padding: 9px 11px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); }
+.tool { font-size: 12px; color: var(--muted); display: flex; gap: 6px; align-items: center; }
+.foot { padding: 6px 12px 12px; display: flex; flex-direction: column; gap: 6px; }
+.note-in-view { font-size: 12px; color: var(--muted); padding: 0 4px; }
+.composer { display: flex; align-items: center; border: 1px solid var(--border); border-radius: 12px; padding: 12px 12px; background: var(--bg); color: var(--muted); }
+.send { margin-left: auto; width: 26px; height: 26px; border-radius: 13px; background: var(--fg); }
+.label { position: absolute; left: 14px; bottom: 14px; padding: 6px 12px; border-radius: 8px; background: #000c; color: #fff; font-size: 13px; font-weight: 600; letter-spacing: .02em; }
+svg text { font-family: -apple-system, BlinkMacSystemFont, sans-serif; }

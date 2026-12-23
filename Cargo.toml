@@ -40,6 +40,7 @@ members = [
   "crates/moonframe-html-view",
   "crates/moonframe-libtorrent",
   "crates/moonframe-location",
+  "crates/moonframe-mcp-servers",
   "crates/moonframe-media",
   "crates/moonframe-mux",
   "crates/moonframe-notes",
@@ -126,13 +127,14 @@ disktree-scanner = { git = "https://github.com/tobi/disktree", rev = "8bc10da969
 # Session IDs for the Web API Riptide serves (moonframe-torrent).
 getrandom           = "0.4"
 hdrhistogram        = { default-features = false, version = "7" }
-herdr-chat-protocol = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-chat-protocol", rev = "d68e0cc74f2d54a6e6db43b9f1f5640718e70942" }
-herdr-core-client   = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-core-client", rev = "d68e0cc74f2d54a6e6db43b9f1f5640718e70942" }
-herdr-credentials   = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-credentials", rev = "d68e0cc74f2d54a6e6db43b9f1f5640718e70942" }
-herdr-github        = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-github", rev = "d68e0cc74f2d54a6e6db43b9f1f5640718e70942" }
-herdr-i18n          = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-i18n", rev = "d68e0cc74f2d54a6e6db43b9f1f5640718e70942" }
-herdr-usage         = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-usage", rev = "d68e0cc74f2d54a6e6db43b9f1f5640718e70942" }
-herdr-vcs           = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-vcs", rev = "d68e0cc74f2d54a6e6db43b9f1f5640718e70942" }
+herdr-chat-protocol = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-chat-protocol", rev = "17e5b902c879c74c09d571cd6be62edd51525bc5" }
+herdr-core-client   = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-core-client", rev = "17e5b902c879c74c09d571cd6be62edd51525bc5" }
+herdr-credentials   = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-credentials", rev = "17e5b902c879c74c09d571cd6be62edd51525bc5" }
+herdr-github        = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-github", rev = "17e5b902c879c74c09d571cd6be62edd51525bc5" }
+herdr-i18n          = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-i18n", rev = "17e5b902c879c74c09d571cd6be62edd51525bc5" }
+herdr-mcp           = { default-features = false, features = ["gateway"], git = "https://github.com/penso/herdr-gpui", package = "sheprd-mcp", rev = "17e5b902c879c74c09d571cd6be62edd51525bc5" }
+herdr-usage         = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-usage", rev = "17e5b902c879c74c09d571cd6be62edd51525bc5" }
+herdr-vcs           = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-vcs", rev = "17e5b902c879c74c09d571cd6be62edd51525bc5" }
 # An app's translations (`locales/<language>/*.ftl`) and how `ui.t`,
 # `ui.number` and `ui.date` write numbers and dates in its language
 # (moonframe-core). fluent-langneg 0.13 is the one fluent-bundle matches with.
@@ -184,6 +186,7 @@ moonframe-history     = { path = "crates/moonframe-history" }
 moonframe-html        = { path = "crates/moonframe-html" }
 moonframe-html-view   = { path = "crates/moonframe-html-view" }
 moonframe-location    = { path = "crates/moonframe-location" }
+moonframe-mcp-servers = { path = "crates/moonframe-mcp-servers" }
 moonframe-media       = { path = "crates/moonframe-media" }
 moonframe-mux         = { default-features = false, path = "crates/moonframe-mux" }
 moonframe-notes       = { path = "crates/moonframe-notes" }

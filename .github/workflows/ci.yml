@@ -11,12 +11,15 @@ on:
 # Deny by default; every job below declares the scopes it needs.
 permissions: {}
 
-# A newer push cancels a pull request's run, but every commit on main gets
-# a run of its own that finishes: a release requires a complete CI run for
-# its exact commit, and in one shared group a newer push would replace a
-# run still queued.
+# A newer push cancels a pull request's run. On main a started run always
+# finishes, but a newer push replaces the one still waiting, so a burst of
+# merges queues one run, for the newest commit, rather than one each: the
+# hosted runners take 20 jobs at a time (5 on macOS) and a full run is about
+# 66. Releases ship main's HEAD, whose run is never the one replaced, and
+# Changes diffs from the last commit that passed, so a skipped commit's files
+# are still checked.
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
@@ -60,6 +63,7 @@ jobs:
       kotlin: ${{ steps.classify.outputs.kotlin }}
       lint: ${{ steps.classify.outputs.lint }}
       mail: ${{ steps.classify.outputs.mail }}
+      moondata: ${{ steps.classify.outputs.moondata }}
       package: ${{ steps.classify.outputs.package }}
       pi: ${{ steps.classify.outputs.pi }}
       planner: ${{ steps.classify.outputs.planner }}
@@ -118,6 +122,8 @@ jobs:
           { pick macos "$MACOS" macos-15; pick linux_arm "$LINUX_ARM" ubuntu-24.04-arm; } | tee -a "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
       - id: classify
         env:
@@ -191,6 +197,9 @@ jobs:
       - name: Test the T3 process provider
         if: needs.changes.outputs.t3 == 'true'
         run: just test-t3
+      - name: Test the Moondata runtime and Studio provider
+        if: needs.changes.outputs.moondata == 'true'
+        run: python3 -B -m unittest discover -s examples/studio/providers/data
       - name: Type-check the app's Luau
         if: needs.changes.outputs.types == 'true'
         run: just types

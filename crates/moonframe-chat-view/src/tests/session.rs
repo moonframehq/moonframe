@@ -15,6 +15,7 @@ fn session(id: &str) -> SessionInfo {
         continued: None,
         cwd: None,
         id: id.to_owned(),
+        restored_entries: Default::default(),
         title: None,
     }
 }
@@ -75,6 +76,7 @@ fn guests_are_named_and_questions_carry_their_choices() {
         options: vec![option("Tabs"), option("Spaces")],
         title: "Indent with?".to_owned(),
         question: Some(Question {
+            file_token: None,
             header: Some("Indent".to_owned()),
             multiple: true,
             options: vec![
@@ -129,6 +131,7 @@ fn queued_prompts_say_whether_they_are_held_or_steered() {
     for (held, steered) in [(true, false), (false, true)] {
         chat.queued.push(Queued {
             attachments: Vec::new(),
+            edit_token: None,
             guest: None,
             held,
             id: CommandId::random(),

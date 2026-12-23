@@ -159,8 +159,8 @@ Each is one pull request that is useful alone.
    per reader, and one question in the chat. An app with a server of its own
    (Moltis keeps its accounts there) implements `Service` over it and keeps
    nothing twice.
-3. **MCP servers as connections.** Pull request 615 manages Sheprd's MCP
-   servers from Simple, with sign-in done by Sheprd. What is left here is to
+3. **MCP servers as connections.** Simple already manages Sheprd's
+   MCP servers (`plans/simple-mcp.md`), with sign-in done by Sheprd. What is left here is to
    list them in Settings as a `Service` over the same list, not a second one.
 4. **Connections as plugins.** `records` and the `calendar` kind, which
    step 1's provider then reads beside EventKit, so a window needs no change.

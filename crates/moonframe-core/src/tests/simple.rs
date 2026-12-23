@@ -530,6 +530,8 @@ fn the_windows_the_brief_shows_draw_with_no_problem() {
         .split("```lua\n")
         .skip(1)
         .map(|rest| rest.split_once("```").unwrap().0)
+        // A whole window, not a part of one the brief shows on its own.
+        .filter(|block| block.contains("return mod"))
         .collect();
     assert!(windows.len() > 1);
     for (at, window) in windows.iter().enumerate() {

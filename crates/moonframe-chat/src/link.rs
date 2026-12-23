@@ -5,8 +5,8 @@
 use {
     crate::{Chat, Phase, Shared, lock, own, program, send},
     herdr_chat_protocol::{
-        ClientKind, ClientMessage, Command, CommandId, EndpointId, PermissionId, REVISION,
-        ServerMessage, VERSION, read_frame, write_frame,
+        ClientKind, ClientMessage, Command, CommandId, EndpointId, PermissionId, ServerMessage,
+        VERSION, read_frame, write_frame,
     },
     moonframe_providers::Handle,
     serde_json::json,
@@ -73,6 +73,11 @@ fn run(shared: &Shared, host: &Handle, id: &str, endpoint: &EndpointId) {
     }
 }
 
+/// The protocol revision this client reads: what came after it (delta
+/// snapshots, lazy media, history pages) it never asks for, so a newer
+/// program keeps sending it whole snapshots and changes.
+const READS: u32 = 6;
+
 fn closing(shared: &Shared, id: &str) -> bool {
     let state = lock(shared);
     state.detached || state.chat(id).is_none_or(|chat| chat.closing)
@@ -86,9 +91,14 @@ fn session(shared: &Shared, host: &Handle, id: &str, mut stream: UnixStream) -> 
     };
     let hello = ClientMessage::Hello {
         client: ClientKind::Gui,
-        revision: REVISION,
+        revision: READS,
         since,
         version: VERSION,
+        auth: false,
+        drafts: false,
+        initial_tail: 0,
+        lazy_media: false,
+        viewed: false,
     };
     if write_frame(&mut stream, &hello).is_err() {
         return false;
@@ -173,6 +183,12 @@ fn session(shared: &Shared, host: &Handle, id: &str, mut stream: UnixStream) -> 
                 }
             },
             ServerMessage::Bye { .. } => return true,
+            // Answers to commands, or a revision, this client never asks for.
+            ServerMessage::DeltaSnapshot(_)
+            | ServerMessage::History { .. }
+            | ServerMessage::RailTabSource { .. }
+            | ServerMessage::Media { .. }
+            | ServerMessage::Outline { .. } => {},
         }
         let builds = state.builds;
         if let Some(chat) = state.chat_mut(id)
@@ -245,32 +261,23 @@ fn answer_own(chat: &mut Chat, builds: bool, answered: &mut Vec<PermissionId>) -
 
 /// Sends `command` to the chat's program; false when it is not attached.
 /// With `suggests`, a prompt asks the agent for the messages it suggests
-/// next (moonframe-chat-view's `Suggestions`).
+/// sending next (`Origin::suggests`), which the app shows as buttons; an
+/// older chat program ignores it.
 pub(crate) fn command(
     writer: &mut UnixStream,
     id: CommandId,
-    command: Command,
+    mut command: Command,
     suggests: bool,
 ) -> bool {
-    let asks = suggests && matches!(command, Command::Prompt { .. });
-    let message = ClientMessage::Command { command, id };
-    if !asks {
-        return write_frame(writer, &message).is_ok();
-    }
-    asking(&message).is_some_and(|message| write_frame(writer, &message).is_ok())
-}
-
-/// A prompt whose origin says suggestions show as buttons. The pinned
-/// protocol predates `Origin::suggests`, which Sheprd's chat program reads
-/// (an older one ignores it): once the pin has it, set it in `commands`.
-fn asking(message: &ClientMessage) -> Option<serde_json::Value> {
-    let mut message = serde_json::to_value(message).ok()?;
-    if let Some(origin) = message.pointer_mut("/command/origin")
-        && origin.is_object()
+    if suggests
+        && let Command::Prompt {
+            origin: Some(origin),
+            ..
+        } = &mut command
     {
-        origin["suggests"] = json!(true);
+        origin.suggests = true;
     }
-    Some(message)
+    write_frame(writer, &ClientMessage::Command { command, id }).is_ok()
 }
 
 #[cfg(test)]

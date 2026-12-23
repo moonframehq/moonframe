@@ -1,0 +1,394 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use {
+    crate::{Provider, edit, sheprd},
+    herdr_mcp::gateway::{Config, Server},
+    moonframe_core::Data,
+    moonframe_providers::{Event, Handle, Native, from_json, to_json},
+    serde_json::{Value, json},
+    std::sync::{Arc, Mutex},
+};
+
+struct Harness {
+    provider: Provider,
+    host: Handle,
+    published: Arc<Mutex<Vec<Value>>>,
+    sent: Arc<Mutex<Vec<(String, Value)>>>,
+    _dir: tempfile::TempDir,
+}
+
+impl Harness {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let published = Arc::new(Mutex::new(Vec::new()));
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let events: moonframe_providers::Events = {
+            let (published, sent) = (Arc::clone(&published), Arc::clone(&sent));
+            Arc::new(move |event| match event {
+                Event::Published { data, .. } => published.lock().unwrap().push(to_json(&data)),
+                Event::Sent { to, msg, .. } => sent.lock().unwrap().push((to, to_json(&msg))),
+                _ => {},
+            })
+        };
+        let settings = from_json(&json!({ "managers": ["shell"] })).unwrap();
+        let host = Handle::new("mcp", dir.path(), settings, events);
+        // No Sheprd: the tests never run the user's.
+        let mut provider = Provider::new(Some(Config::at(dir.path().join("sheprd"))), None);
+        provider.start(&host).unwrap();
+        Self {
+            provider,
+            host,
+            published,
+            sent,
+            _dir: dir,
+        }
+    }
+
+    fn send(&mut self, from: &str, message: Value) -> Value {
+        self.provider
+            .receive(&self.host, from, from_json(&message).unwrap());
+        self.published.lock().unwrap().last().cloned().unwrap()
+    }
+
+    fn answer(&self) -> Value {
+        self.sent.lock().unwrap().last().unwrap().1.clone()
+    }
+}
+
+fn server<'a>(view: &'a Value, name: &str) -> &'a Value {
+    view["servers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == name)
+        .unwrap_or_else(|| panic!("no server `{name}` in {view}"))
+}
+
+#[test]
+fn an_empty_list_is_available_and_offers_the_presets() {
+    let harness = Harness::new();
+    let view = harness.published.lock().unwrap()[0].clone();
+    assert_eq!(view["available"], true);
+    assert_eq!(view["sheprd"], false);
+    assert_eq!(view["active"], 0);
+    assert_eq!(view["servers"], json!([]));
+    let presets = view["presets"].as_array().unwrap();
+    assert!(
+        presets
+            .iter()
+            .any(|p| p["id"] == "linear" && p["kind"] == "http")
+    );
+    assert!(presets.iter().all(|p| p["added"] == false));
+}
+
+#[test]
+fn a_preset_is_added_ready_and_marked_added() {
+    let mut harness = Harness::new();
+    let view = harness.send("shell", json!({ "add": "playwright", "id": 1 }));
+    assert_eq!(
+        harness.answer(),
+        json!({ "reply": 1, "action": "add", "ok": true })
+    );
+    let row = server(&view, "playwright");
+    assert_eq!(
+        (row["kind"].as_str(), row["state"].as_str()),
+        (Some("command"), Some("ready"))
+    );
+    assert_eq!(row["preset"], "playwright");
+    assert_eq!(view["active"], 1);
+    let preset = view["presets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == "playwright")
+        .unwrap();
+    assert_eq!(preset["added"], true);
+}
+
+#[test]
+fn a_server_by_hand_is_named_from_where_it_is_and_kept_unique() {
+    let mut harness = Harness::new();
+    harness.send(
+        "shell",
+        json!({ "add": { "url": "https://mcp.example.com/mcp" } }),
+    );
+    let view = harness.send(
+        "shell",
+        json!({ "add": { "url": "https://mcp.example.com/other" } }),
+    );
+    let first = server(&view, "example");
+    assert_eq!(first["auth"], "oauth");
+    // A sign-in Sheprd is not here to report on.
+    assert_eq!(first["state"], "unknown");
+    assert_eq!(
+        server(&view, "example-2")["target"],
+        "https://mcp.example.com"
+    );
+
+    let view = harness.send(
+        "shell",
+        json!({ "add": { "name": "files", "command": "/bin/echo", "args": ["a", "b"] } }),
+    );
+    assert_eq!(server(&view, "files")["target"], "echo");
+}
+
+#[test]
+fn turning_off_and_removing_change_what_chats_get() {
+    let mut harness = Harness::new();
+    harness.send("shell", json!({ "add": "playwright" }));
+    let view = harness.send("shell", json!({ "disable": "playwright" }));
+    assert_eq!(server(&view, "playwright")["state"], "off");
+    assert_eq!(view["active"], 0);
+    let view = harness.send("shell", json!({ "enable": "playwright" }));
+    assert_eq!(view["active"], 1);
+    let view = harness.send("shell", json!({ "remove": "playwright" }));
+    assert_eq!(view["servers"], json!([]));
+}
+
+#[test]
+fn a_change_forgets_what_sheprd_said_before_it() {
+    let mut harness = Harness::new();
+    harness.send("shell", json!({ "add": "linear" }));
+    harness.send("shell", json!({ "disable": "linear" }));
+    // What Sheprd said while it was off.
+    harness.provider.status =
+        Some(sheprd::parse(r#"[{"name":"linear","status":"disabled","inventory":[]}]"#).unwrap());
+    let view = harness.send("shell", json!({ "enable": "linear" }));
+    // Asked again, not shown as needing a sign-in from the old answer; with
+    // no Sheprd here, that is "unknown".
+    assert_eq!(server(&view, "linear")["state"], "unknown");
+    assert!(harness.provider.status.is_none());
+}
+
+#[test]
+fn credentials_are_left_to_sheprd() {
+    let mut harness = Harness::new();
+    harness.send("shell", json!({ "add": "linear" }));
+    for action in ["remove", "sign_in", "sign_out"] {
+        let view = harness.send("shell", json!({ action: "linear", "id": action }));
+        let answer = harness.answer();
+        assert_eq!(answer["ok"], false, "{action}");
+        assert!(
+            answer["error"].as_str().unwrap().contains("Sheprd"),
+            "{answer}"
+        );
+        // Still there: only Sheprd drops a sign-in.
+        server(&view, "linear");
+    }
+}
+
+#[test]
+fn only_managers_change_the_list() {
+    let mut harness = Harness::new();
+    let view = harness.send("window-3", json!({ "add": "playwright", "id": "x" }));
+    assert_eq!(view["servers"], json!([]));
+    let answer = harness.answer();
+    assert_eq!(answer["ok"], false);
+    assert!(answer["error"].as_str().unwrap().contains("managers"));
+    // A component the shell drew counts as the shell.
+    let view = harness.send("shell/mcp-servers#main", json!({ "add": "playwright" }));
+    server(&view, "playwright");
+}
+
+#[test]
+fn bad_requests_are_refused_with_a_reason() {
+    let mut harness = Harness::new();
+    for add in [
+        json!("nope"),
+        json!({ "url": "https://a.dev", "command": "/bin/a" }),
+        json!(3),
+    ] {
+        harness.send("shell", json!({ "add": add, "id": 1 }));
+        assert_eq!(harness.answer()["ok"], false, "{add}");
+    }
+    harness.send("shell", json!({ "enable": "missing", "id": 2 }));
+    assert_eq!(harness.answer()["ok"], false);
+}
+
+#[test]
+fn sheprd_s_list_gives_each_server_s_sign_in_and_tools() {
+    let status = sheprd::parse(
+        r#"[{"name":"linear","status":"sign-in required","inventory":[]},
+            {"name":"notion","status":"enabled","inventory":[{"tools":["a","b"]},{"tools":["a"]}]}]"#,
+    )
+    .unwrap();
+    assert_eq!(status["linear"].status, "sign-in required");
+    assert_eq!(status["linear"].tools, None);
+    assert_eq!(status["notion"].tools, Some(2));
+    assert!(sheprd::parse("not json").is_err());
+
+    let mut harness = Harness::new();
+    harness.send("shell", json!({ "add": "linear" }));
+    harness.send("shell", json!({ "add": "notion" }));
+    harness.provider.status = Some(status);
+    let view = harness.send("shell", json!({}));
+    assert_eq!(server(&view, "linear")["state"], "sign_in");
+    let notion = server(&view, "notion");
+    assert_eq!(
+        (notion["state"].as_str(), notion["tools"].as_u64()),
+        (Some("ready"), Some(2))
+    );
+}
+
+#[test]
+fn names_come_from_where_a_server_is() {
+    let url = |url: &str| Server {
+        url: Some(url.to_owned()),
+        ..Server::default()
+    };
+    let command = |command: &str, args: &[&str]| Server {
+        command: Some(command.to_owned()),
+        args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+        ..Server::default()
+    };
+    assert_eq!(
+        edit::suggested_name(&url("https://mcp.linear.app/mcp")),
+        "linear"
+    );
+    assert_eq!(
+        edit::suggested_name(&url("http://localhost:3000/mcp")),
+        "localhost"
+    );
+    assert_eq!(
+        edit::suggested_name(&command("npx", &[
+            "-y",
+            "@modelcontextprotocol/server-github@1.0"
+        ])),
+        "server-github"
+    );
+    assert_eq!(
+        edit::suggested_name(&command("/usr/local/bin/my_tool", &["--x"])),
+        "my-tool"
+    );
+}
+
+#[test]
+fn nothing_is_published_without_sheprd_s_folder() {
+    let events: moonframe_providers::Events = Arc::new(|_| {});
+    let host = Handle::new("mcp", std::path::Path::new("."), Data::Nil, events);
+    let mut provider = Provider::new(None, None);
+    provider.start(&host).unwrap();
+    let view = crate::view::view(None, false, None, None);
+    assert_eq!(view["available"], false);
+    assert!(provider.act("add", &json!({ "add": "linear" })).is_err());
+}
+
+#[test]
+fn what_could_be_a_secret_is_never_published() {
+    let url = |url: &str| Server {
+        url: Some(url.to_owned()),
+        ..Server::default()
+    };
+    let command = |command: &str, args: &[&str]| Server {
+        command: Some(command.to_owned()),
+        args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+        ..Server::default()
+    };
+    let target = crate::view::target;
+    assert_eq!(
+        target(&url(
+            "https://me:pw@mcp.example.com:8080/mcp/sk-1/sse?key=a#x"
+        )),
+        "https://mcp.example.com:8080"
+    );
+    assert_eq!(
+        target(&command("npx", &[
+            "-y",
+            "@playwright/mcp@0.0.87",
+            "--headless"
+        ])),
+        "npx @playwright/mcp@0.0.87"
+    );
+    assert_eq!(
+        target(&command("npx", &[
+            "mcp-remote@latest",
+            "https://x.dev/sse?token=1"
+        ])),
+        "npx mcp-remote@latest"
+    );
+    for args in [
+        &["--api-key", "abc"][..],
+        &["-e", "GITHUB_TOKEN=ghp_1"],
+        &["postgres://me:pw@db.local/app"],
+        &["user@secret-host"],
+        &["@scope/name@not-a-version"],
+        &["-psecret", "sk_live_9"],
+        &["--password", "summer@2024"],
+        &["summer@2024"],
+    ] {
+        assert_eq!(
+            target(&command("/usr/local/bin/tool", args)),
+            "tool",
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
+fn only_a_runner_s_package_is_shown() {
+    let command = |command: &str, args: &[&str]| Server {
+        command: Some(command.to_owned()),
+        args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+        ..Server::default()
+    };
+    let target = crate::view::target;
+    assert_eq!(
+        target(&command("pnpm", &["dlx", "@acme/mcp@1.0.0"])),
+        "pnpm @acme/mcp@1.0.0"
+    );
+    assert_eq!(
+        target(&command("npx", &["--registry", "@acme/mcp@1.0.0"])),
+        "npx"
+    );
+    assert_eq!(
+        target(&command("npx", &["--password", "summer@2024"])),
+        "npx"
+    );
+    assert_eq!(target(&command("/opt/tool", &["@acme/mcp@1.0.0"])), "tool");
+    // A variable set by `env`, and a short flag's value, as Greptile found.
+    assert_eq!(
+        target(&command("env", &[
+            "GITHUB_TOKEN=secret",
+            "npx",
+            "-y",
+            "@modelcontextprotocol/server-github"
+        ])),
+        "env"
+    );
+    assert_eq!(
+        target(&command("npx", &[
+            "-H",
+            "Authorization: Bearer x",
+            "@acme/mcp"
+        ])),
+        "npx"
+    );
+}
+
+/// What publishing `app.mcp` costs at Sheprd's most active servers (32), on
+/// the provider's own thread, never a frame's:
+/// `cargo test --release -p moonframe-mcp-servers publish_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement, not a check"]
+fn publish_cost() {
+    let mut harness = Harness::new();
+    for n in 0..32 {
+        harness.send(
+            "shell",
+            json!({ "add": { "name": format!("s{n}"), "command": "npx", "args": ["-y", format!("@acme/server-{n}@1.0.{n}")] } }),
+        );
+    }
+    let config = harness.provider.config.clone();
+    let runs = 200;
+    let started = std::time::Instant::now();
+    for _ in 0..runs {
+        std::hint::black_box(crate::view::view(config.as_ref(), true, None, None));
+    }
+    let view = started.elapsed() / runs;
+    let started = std::time::Instant::now();
+    for _ in 0..runs {
+        harness.send("shell", json!({}));
+    }
+    let publish = started.elapsed() / runs;
+    println!("app.mcp with 32 servers: view {view:?}, read + publish {publish:?}");
+}

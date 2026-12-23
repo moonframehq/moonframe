@@ -147,6 +147,20 @@ impl Rig {
         }
     }
 
+    /// Turns until the note at `path` holds `text`. A block runs on a thread
+    /// of its own, so what a click writes comes some turns later.
+    fn until_written(&mut self, path: &str, text: &str) {
+        let started = Instant::now();
+        while !rig_read(self, path).contains(text) {
+            assert!(
+                started.elapsed() < Duration::from_secs(20),
+                "{path} never held {text:?}"
+            );
+            self.turn();
+            std::thread::sleep(Duration::from_micros(100));
+        }
+    }
+
     /// The `ui.luau` elements the page draws, in order.
     fn mounts(&self) -> Vec<LuauMount> {
         let mut found = Vec::new();
@@ -284,15 +298,15 @@ return mod {
             to: None,
             msg: msg.into(),
         });
-        for _ in 0..20 {
-            rig.turn();
-        }
+        rig.turn();
     };
     click(&mut rig, "elsewhere");
     assert!(!read(&rig, "notes/Piranesi.md").contains("on its own"));
-    assert!(!read(&rig, "notes/Welcome.md").contains("elsewhere"));
+    // The block takes clicks in order: once this one is written, what the
+    // one before it sent has been dealt with too.
     click(&mut rig, "here");
-    assert!(read(&rig, "notes/Piranesi.md").contains("status: asked"));
+    rig.until_written("notes/Piranesi.md", "status: asked");
+    assert!(!read(&rig, "notes/Welcome.md").contains("elsewhere"));
 }
 
 /// A block may change the notes its latest answers name: paging on makes
@@ -367,17 +381,7 @@ return mod {
     let (first, last) = (first.to_string(), last.to_string());
     click(&mut rig, "first");
     click(&mut rig, "last");
-    for _ in 0..50 {
-        if rig_read(&rig, &last).contains("mark: last") {
-            break;
-        }
-        rig.turn();
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    assert!(
-        rig_read(&rig, &last).contains("mark: last"),
-        "the page it shows"
-    );
+    rig.until_written(&last, "mark: last");
     assert!(!rig_read(&rig, &first).contains("mark"), "the page it left");
     let settle = |rig: &mut Rig| {
         for _ in 0..100 {

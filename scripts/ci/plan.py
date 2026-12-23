@@ -1,5 +1,6 @@
 """Compute CI jobs locally or from the immutable GitHub event revisions."""
 import argparse
+from fnmatch import fnmatchcase
 from functools import cache
 import json
 import os
@@ -38,8 +39,105 @@ TYPED = {"moonbase", "moonmux"}
 # (Moonmail's reader and fidelity tests cover the HTML engine and its view).
 PRODUCT_TESTED = {"moonframe-html", "moonframe-html-view"}
 FLAGS = {"t3", "types", "workflows", "build", "features", "rune", "lint", "providers", "site", "guide",
-         "kotlin", "aar", "swift", "planner", "ui", "mail", "catalogue", "repository", "pi"}
+         "kotlin", "aar", "swift", "planner", "ui", "mail", "moondata", "catalogue", "repository", "pi"}
 PACKAGE = {"macos", "linux", "windows"}
+
+# File globs whose changes never affect compiled code or app bundles.
+DOC_GLOBS = (
+    # keep-sorted start
+    "AGENTS.md",
+    "CLAUDE.md",
+    "design/*.css",
+    "design/*.gif",
+    "design/*.html",
+    "design/*.jpeg",
+    "design/*.jpg",
+    "design/*.js",
+    "design/*.json",
+    "design/*.luau",
+    "design/*.md",
+    "design/*.png",
+    "design/*.svg",
+    "design/*.txt",
+    "design/*.webp",
+    "docs/*.gif",
+    "docs/*.html",
+    "docs/*.jpeg",
+    "docs/*.jpg",
+    "docs/*.md",
+    "docs/*.mp4",
+    "docs/*.png",
+    "docs/*.svg",
+    "docs/*.webp",
+    "LICENSE",
+    "plans/*.css",
+    "plans/*.gif",
+    "plans/*.html",
+    "plans/*.jpeg",
+    "plans/*.jpg",
+    "plans/*.md",
+    "plans/*.png",
+    "plans/*.svg",
+    "plans/*.webp",
+    "plans/.gitattributes",
+    "README.md",
+    # keep-sorted end
+)
+
+# Fixtures compiled or read by framework tests (crates/moonframe*).
+RUST_FIXTURE_GLOBS = (
+    # keep-sorted start
+    "design/cabinet/atlas/collection.js",
+    "docs/screenshots/document/light.png",
+    "scripts/atlasbench/trace.json",
+    "scripts/explorer/authoring/*",
+    "scripts/explorer/mounted-review/*",
+    "scripts/explorer/raw/*",
+    # keep-sorted end
+)
+
+# Standalone subprojects, benchmarks, and developer tooling outside the Rust
+# workspace and app bundles; source files still run repository policy checks.
+TOOLING_GLOBS = (
+    # keep-sorted start
+    ".gitignore",
+    "meridian/river/*",
+    "mise.toml",
+    "scripts/atlasbench/*",
+    "scripts/bundle_sealed.py",
+    "scripts/check-invariants.py",
+    "scripts/check-tla.sh",
+    "scripts/component-shot.sh",
+    "scripts/draw-icon.swift",
+    "scripts/explorer-bench.py",
+    "scripts/explorer/*",
+    "scripts/finderbench/*",
+    "scripts/idlebench.py",
+    "scripts/install-app.sh",
+    "scripts/matinee-bench.py",
+    "scripts/moonwave-audio/*",
+    "scripts/pattern-shots.py",
+    "scripts/patterns-data.py",
+    "scripts/perf/*",
+    "scripts/render-hero.sh",
+    "scripts/screencast/*",
+    "scripts/screenshot.sh",
+    "scripts/sealed_luau.py",
+    "scripts/sealed_plan.py",
+    "scripts/tabbench.py",
+    "scripts/test_check_invariants.py",
+    "scripts/test_sealed_bundle.py",
+    "scripts/thumbbench/*",
+    "scripts/update-usage-messages.py",
+    "scripts/viewbench.py",
+    "scripts/window-shot.*",
+    "specs/tla/*",
+    # keep-sorted end
+)
+
+
+def matches(path, *globs):
+    return any(fnmatchcase(path, pattern) for pattern in globs)
 
 
 @cache
@@ -128,16 +226,20 @@ def plan(files=None, *, nightly=False):
                 flags.add("guide")
         elif path == "docs/wasm-providers.md":
             flags.add("guide")
-        elif top in {"README.md", "AGENTS.md", "LICENSE", "CLAUDE.md"} or (
-            top in {"docs", "plans"} and path.endswith((".md", ".png", ".webp", ".jpg", ".gif"))
-        ):
+        elif matches(path, *RUST_FIXTURE_GLOBS):
+            flags.update(["build", "lint"])
+        elif matches(path, *DOC_GLOBS):
             continue
         elif top == "apps" and name in PRODUCTS:
-            if sub.startswith("docs/") or sub in {"README.md", "AGENTS.md", "CLAUDE.md"}:
+            if sub.startswith(("docs/", "design/")) or sub in {"README.md", "AGENTS.md", "CLAUDE.md", "LICENSE", "NOTICE"}:
                 continue
-            if sub.startswith(("scripts/release/", "assets/macos/")):
+            if sub.startswith(("scripts/release/", "assets/macos/", "assets/linux/", "assets/windows/")):
                 if "macos" in sub or "dmg" in base:
                     package([name], {"macos"})
+                elif sub.startswith("assets/linux/"):
+                    package([name], {"linux"})
+                elif sub.startswith("assets/windows/"):
+                    package([name], {"windows"})
                 elif base == "package-archive.sh":
                     package([name], {"linux", "windows"})
                 else:
@@ -147,6 +249,11 @@ def plan(files=None, *, nightly=False):
             if name == "moonmail" and sub.startswith(("docker/", "scripts/test", "crates/moonmail-network/",
                                                      "crates/moonmail-crypto/", "crates/moonmail-test-maild/")):
                 flags.add("mail")
+        elif top == "runtimes" and name == "moondata":
+            if sub.endswith(".md"):
+                continue
+            flags.update(["lint", "moondata", "ui"])
+            examples.add("studio")
         elif top == "runtimes" and name == "moonkotlin":
             if sub.endswith(".md") or sub == ".gitignore":
                 continue
@@ -179,11 +286,19 @@ def plan(files=None, *, nightly=False):
             flags.add("repository")
         elif path in {"scripts/component-types.py", "scripts/provider-types.py", "scripts/test_provider_types.py"}:
             flags.update(["lint", "types"])
-        elif path in {"scripts/sealed_plan.py", "scripts/sealed_luau.py", "scripts/test_sealed_bundle.py",
-                      "scripts/bundle_sealed.py", "scripts/check-invariants.py", "scripts/test_check_invariants.py",
-                      "scripts/idlebench.py", "scripts/tabbench.py", "scripts/matinee-bench.py", "scripts/viewbench.py",
-                      ".gitignore", "mise.toml"}:
-            flags.add("repository")
+        elif path == "scripts/check-examples.sh":
+            flags.update(["build", "ui"])
+            examples.add("*")
+        elif matches(path, *TOOLING_GLOBS):
+            if path.endswith((".rs", ".toml", ".luau", ".sh", ".swift", ".py")):
+                flags.add("repository")
+        elif top == "patterns":
+            flags.update(["build", "lint", "types"])
+        elif path in {"rustfmt.toml", "taplo.toml"}:
+            flags.add("lint")
+        elif path == "clippy.toml":
+            flags.update(["build", "lint"])
+            select(PRODUCTS, "test")
         elif path in {"scripts/embed-dylibs.sh", "scripts/sign-app.sh", "scripts/draw-dmg-background.swift"}:
             packages.add("macos")
         elif top == "homebrew" or path.startswith("assets/macos/"):
@@ -203,8 +318,6 @@ def plan(files=None, *, nightly=False):
             packages.update(["linux"] if "linux" in path else PACKAGE)
             if "linux" in path:
                 flags.update(["build", "rune", "features"])
-        elif top == "design" and path.endswith((".md", ".luau", ".png", ".html")):
-            continue
         elif top == "examples" and "/providers/" not in path and (ROOT / top / name / "moonframe.toml").is_file() and re.fullmatch("[a-z0-9_-]+", name) and not path.endswith((".rs", "Cargo.toml", "Cargo.lock")):
             flags.add("ui")
             examples.add(name)
@@ -213,8 +326,15 @@ def plan(files=None, *, nightly=False):
                 packages.update(PACKAGE)
             if name == "t3-overview":
                 flags.update(["lint", "t3"])
-        elif path.startswith("app/providers/") and base in {"provider.toml", "published.json"}:
+        elif path.startswith("app/providers/") and (base in {"provider.toml", "published.json"} or path.endswith(".sh")):
             flags.update(["ui", "catalogue", "repository"])
+            examples.add("*")
+            select(PRODUCTS, "ui")
+        elif path == "app/.luaurc":
+            flags.update(["ui", "types", "catalogue"])
+            examples.add("*")
+        elif path.startswith("app/components/"):
+            flags.update(["ui", "catalogue", "swift"])
             examples.add("*")
             select(PRODUCTS, "ui")
         elif top in {"app", "types"} and path.endswith(".luau"):
@@ -222,9 +342,6 @@ def plan(files=None, *, nightly=False):
             examples.add("*")
             if top == "types":
                 select(TYPED, "ui")
-            elif name == "components":
-                flags.add("swift")
-                select(PRODUCTS, "ui")
             elif name in {"mods", "providers"}:
                 select(PRODUCTS, "ui")
         elif path.startswith(("app/providers/", "examples/")) and "/providers/" in path and path.endswith((".rs", "Cargo.toml", "Cargo.lock", ".wit")):
@@ -236,6 +353,13 @@ def plan(files=None, *, nightly=False):
                 provider_dirs.add(directory)
             else:
                 full()
+        elif top == "examples" and "/providers/" in path and (ROOT / top / name / "moonframe.toml").is_file() and re.fullmatch("[a-z0-9_-]+", name):
+            flags.add("ui")
+            examples.add(name)
+            if name == "t3-overview":
+                flags.update(["lint", "t3"])
+            if path.startswith("examples/studio/providers/data/"):
+                flags.update(["lint", "moondata"])
         elif top == "crates" and (ROOT / top / name / "Cargo.toml").is_file():
             if name == "moonframe-rune" and base != "Cargo.toml":
                 flags.add("rune")
@@ -287,7 +411,7 @@ def plan(files=None, *, nightly=False):
 
 def required_jobs(result, event):
     required = {key for key, value in result.items() if value and key in FLAGS}
-    required -= {"aar", "t3", "types", "site", "planner", "pi", "providers", "catalogue"}
+    required -= {"aar", "t3", "moondata", "types", "site", "planner", "pi", "providers", "catalogue"}
     if result["site"] or result["planner"]:
         required.add("repository")
     if result["smoke"]:
@@ -306,6 +430,18 @@ def git(*args):
     return subprocess.check_output(["git", *args], cwd=ROOT).decode().split("\0")[:-1]
 
 
+def has_commit(rev):
+    return subprocess.run(["git", "cat-file", "-e", f"{rev}^{{commit}}"], cwd=ROOT,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+
+def git_diff_files(start, end, *, symmetric=False):
+    if not (has_commit(start) and has_commit(end)):
+        return None
+    spec = f"{start}...{end}" if symmetric else f"{start}..{end}"
+    return git("diff", "--no-renames", "--name-only", "-z", spec)
+
+
 def local(base):
     return sorted(set(git("diff", "--no-renames", "--name-only", "-z", base, "--") +
                       git("ls-files", "--others", "--exclude-standard", "-z")))
@@ -318,14 +454,24 @@ def event_files():
                                         "--jq", query], text=True)
     if env["EVENT"] == "pull_request":
         start, end = env["BASE"], env["HEAD"]
+        files = git_diff_files(start, end, symmetric=True)
+        if files is not None:
+            return files
     elif env["EVENT"] == "push":
         end = env["GITHUB_SHA"]
         passed = set(api("actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=100",
                          ".workflow_runs[].head_sha").splitlines())
-        ancestors = api(f"commits?sha={end}&per_page=100", ".[1:][].sha").splitlines()
+        if has_commit(end):
+            ancestors = subprocess.check_output(
+                ["git", "rev-list", "--skip=1", end], cwd=ROOT, text=True).splitlines()
+        else:
+            ancestors = api(f"commits?sha={end}&per_page=100", ".[1:][].sha").splitlines()
         start = next((sha for sha in ancestors if sha in passed), None)
         if not start:
             return None
+        files = git_diff_files(start, end)
+        if files is not None:
+            return files
     else:
         return None
     comparison = json.loads(api(f"compare/{start}...{end}", "{files: [.files[] | {filename,previous_filename}]}"))

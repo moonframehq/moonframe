@@ -226,6 +226,11 @@ impl Exchange {
     fn swap(&mut self, ws: &mut Workspace, grant: CaptureGrant<'_>) -> Result<(), CaptureError> {
         let (slot, _) = ws.capture_slot(&self.owner, grant, Some(self.lifetime))?;
         let live = slot.module.as_ref().ok_or(CaptureError::Missing)?;
+        // An in-memory VM swap bypasses the checked draw where the
+        // personal layer resolves. Never exchange a decorated baseline.
+        if slot.personal.is_some() {
+            return Err(CaptureError::Unsupported);
+        }
         if slot.action_revision(&self.owner) != self.revision
             || live.capture_source.as_ref() != Some(&self.source)
             || slot.lists != self.lists
