@@ -786,6 +786,17 @@ void litehtml::render_item_inline_context::calc_intrinsic_size()
     bool first_line_started = false;
     bool at_line_start      = true;
 
+    // Moonframe: MSVC 14.52 can dereference an invalid reference when the
+    // result of nested std::max calls feeds pixel addition. Compare values
+    // in the same order, retaining pixel_t's tolerance and zero floor.
+    auto include_line_width = [&]() {
+        const pixel_t width = 0_px < line_max_width ? line_max_width : 0_px;
+        if(m_intrinsic_max_size.width < width)
+        {
+            m_intrinsic_max_size.width = width;
+        }
+    };
+
     auto start_first_line = [&]() {
         if(first_line_started)
         {
@@ -833,8 +844,7 @@ void litehtml::render_item_inline_context::calc_intrinsic_size()
                     if(el->src_el()->is_break() ||
                        (is_float && el->src_el()->css().get_clear() != clear_none))
                     {
-                        m_intrinsic_max_size.width =
-                            std::max(m_intrinsic_max_size.width, std::max(0_px, line_max_width));
+                        include_line_width();
                         m_intrinsic_min_size.height = std::max(m_intrinsic_min_size.height, line_height);
 
                         line_max_width = cloned_width;
@@ -949,8 +959,8 @@ void litehtml::render_item_inline_context::calc_intrinsic_size()
             }
         },
         /*const_process=*/true);
-    m_intrinsic_max_size.width =
-        std::max(m_intrinsic_max_size.width, std::max(0_px, line_max_width)) + content_offset_width();
+    include_line_width();
+    m_intrinsic_max_size.width  += content_offset_width();
     m_intrinsic_min_size.height  = std::max(m_intrinsic_min_size.height, line_height) + content_offset_height();
     m_intrinsic_min_size.width  += content_offset_width();
     m_intrinsic_max_size.height += content_offset_height();
