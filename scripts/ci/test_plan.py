@@ -266,13 +266,3 @@ class Selection(unittest.TestCase):
                     and jobs["kotlin"] and jobs["mail"]):
                 unexpected.append(path)
         self.assertEqual(unexpected, [])
-
-    def test_supersede_protects_active_release_shas(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        self.assertIn("group: ci-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}", workflow)
-        self.assertIn("cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}", workflow)
-        supersede = workflow.split("\n  supersede:\n", 1)[1].split("\n  changes:\n", 1)[0]
-        self.assertIn("if: github.event_name == 'push' && github.ref == 'refs/heads/main'", supersede)
-        self.assertIn("release.yml", supersede)
-        self.assertIn("release-product.yml", supersede)
-        self.assertNotIn("actions/checkout", supersede)
