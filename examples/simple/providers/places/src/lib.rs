@@ -31,11 +31,15 @@ const AGENT: &str = "MoonframeSimple/0.1 (+https://github.com/moonframehq/moonfr
 pub struct Places {
     /// Oldest first.
     kept: Vec<Place>,
+    /// Places looked up so far, which numbers each.
+    asked: u64,
     waiting: VecDeque<Value>,
     running: usize,
 }
 
 struct Place {
+    /// What its requests are tagged with: a key may be longer than a tag.
+    id: u64,
     key: String,
     spot: Spot,
     about: Option<String>,
@@ -101,8 +105,11 @@ impl Places {
         if self.kept.len() >= KEPT {
             self.kept.remove(0);
         }
-        self.ask(&key, "article", 0, &wiki::article_url(&spot));
+        self.asked += 1;
+        let id = self.asked;
+        self.ask(id, "article", 0, &wiki::article_url(&spot));
         self.kept.push(Place {
+            id,
             key,
             spot,
             about: None,
@@ -115,12 +122,12 @@ impl Places {
         Some(())
     }
 
-    fn ask(&mut self, key: &str, step: &str, index: usize, url: &str) {
+    fn ask(&mut self, id: u64, step: &str, index: usize, url: &str) {
         self.waiting.push_back(json!({
             "url": url,
             "headers": { "User-Agent": AGENT },
             // Text, as the host hands it back.
-            "tag": json!({ "key": key, "step": step, "index": index }).to_string(),
+            "tag": json!({ "id": id, "step": step, "index": index }).to_string(),
         }));
     }
 
@@ -144,7 +151,7 @@ impl Places {
             .unwrap_or_default();
         let tag = &tag;
         // One forgotten meanwhile has nothing to add to.
-        let Some(at) = self.kept.iter().position(|place| tag["key"] == *place.key) else {
+        let Some(at) = self.kept.iter().position(|place| tag["id"] == place.id) else {
             return;
         };
         self.kept[at].pending = self.kept[at].pending.saturating_sub(1);
@@ -215,8 +222,8 @@ impl Places {
     /// Asks one more thing about the place at `at`.
     fn follow(&mut self, at: usize, step: &str, index: usize, url: &str) {
         self.kept[at].pending += 1;
-        let key = self.kept[at].key.clone();
-        self.ask(&key, step, index, url);
+        let id = self.kept[at].id;
+        self.ask(id, step, index, url);
     }
 
     fn shot(&mut self, at: usize, tag: &Value, saved: bool) {
@@ -296,3 +303,18 @@ fn index(tag: &Value) -> Option<usize> {
 }
 
 moonframe_provider::export!(Places);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_name_still_fits_the_tag_of_its_request() {
+        let mut places = Places::default();
+        let key = "a".repeat(LONGEST);
+        let asked = json!({ "key": key, "place": "b".repeat(LONGEST), "lat": 1, "lon": 2 });
+        places.look(&asked).unwrap();
+        // The host takes tags of 128 bytes at most.
+        assert!(places.waiting[0]["tag"].as_str().unwrap().len() <= 128);
+    }
+}

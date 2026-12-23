@@ -85,9 +85,8 @@ fn listen(host: &Handle) -> Result<Listening, String> {
     if !crate::mac::bundled() {
         return Err("macOS tells only an app bundle where the Mac is".to_owned());
     }
-    // The system's temporary folder is the user's own. The name stays the
-    // same across launches, as chats, and the tools in them, outlive the app.
-    let path = std::env::temp_dir().join(format!("moonframe-location-{:016x}.sock", name(host)));
+    // The name stays the same across launches, as chats, and the tools in them, outlive the app.
+    let path = socket::address(&format!("location-{:016x}.sock", name(host)));
     serve(&path, crate::mac::find)
 }
 
@@ -126,7 +125,7 @@ mod tests {
     fn the_tool_hears_what_the_app_finds() {
         let dir = tempfile::tempdir().unwrap();
         let asked = Mutex::new(0);
-        let path = dir.path().join("a.sock");
+        let path = dir.path().join("own/a.sock");
         let listening = serve(&path, move || {
             let mut asked = asked.lock().unwrap();
             *asked += 1;
@@ -145,7 +144,7 @@ mod tests {
         assert!(found.contains("48.8566, 2.3522"), "{found}");
         assert!(found.contains("35 m"), "{found}");
         assert_eq!(crate::mcp::ask(&path).unwrap_err(), "the user said no");
-        assert!(crate::mcp::ask(&dir.path().join("gone.sock")).is_err());
+        assert!(crate::mcp::ask(&dir.path().join("own/gone.sock")).is_err());
         drop(listening);
     }
 }

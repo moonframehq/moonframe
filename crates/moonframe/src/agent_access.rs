@@ -58,9 +58,7 @@ pub(crate) fn address() -> PathBuf {
     let mut hasher = DefaultHasher::new();
     paths::user_folder().or_else(paths::user).hash(&mut hasher);
     moonframe_providers::profile().hash(&mut hasher);
-    // The system's temporary folder is the user's own on a Mac, and the
-    // socket opens for the user alone anywhere.
-    std::env::temp_dir().join(format!("moonframe-app-{:016x}.sock", hasher.finish()))
+    socket::address(&format!("app-{:016x}.sock", hasher.finish()))
 }
 
 /// Answers agents from now on, on threads of its own. Another run of the
@@ -221,13 +219,17 @@ fn run(windows: &Windows, asked: Run) -> Result<String, String> {
     let (question, window) = windows.on(Which::Front, WAIT, move |app, _, _| {
         Ok(app.agent_question(&of, &about, with.as_deref()))
     })?;
-    let asks = question.is_some();
-    if let Some((question, about)) = question {
-        confirmed(windows, window, &question, about)?;
+    if let Some((question, about)) = &question {
+        confirmed(windows, window, question, about, value.as_deref())?;
     }
     let of = name.clone();
     windows.on(Which::At(window), WAIT, move |app, _, cx| {
-        app.run_for_agent(&name, &command, value.as_deref(), asks, cx)
+        // The yes is for what was asked: what it is about may have changed
+        // since, or the mod itself.
+        if app.agent_question(&name, &command, value.as_deref()) != question {
+            return Err("that changed while the user was asked: look again".to_owned());
+        }
+        app.run_for_agent(&name, &command, value.as_deref(), question.is_some(), cx)
     })?;
     let (offers, _) = windows.on(Which::At(window), WAIT, |app, _, _| Ok(app.agent_offers()))?;
     let told = offers.iter().find(|offer| offer.name == of);
@@ -244,7 +246,8 @@ fn confirmed(
     windows: &Windows,
     window: Chosen,
     question: &str,
-    about: String,
+    about: &str,
+    value: Option<&str>,
 ) -> Result<(), String> {
     static REFUSED: Mutex<Option<Instant>> = Mutex::new(None);
     let Ok(mut refused) = REFUSED.try_lock() else {
@@ -253,10 +256,18 @@ fn confirmed(
     if refused.is_some_and(|at| at.elapsed() < AGAIN) {
         return Err("the user just said no: talk with them first".to_owned());
     }
-    let question: String = question.chars().take(MAX_QUESTION).collect();
+    let mut detail = format!("The agent in a chat asks for this. {about}");
+    // A mod's words may leave out what the agent passed.
+    if let Some(value) = value.filter(|value| !question.contains(value)) {
+        let _ = write!(detail, "\n\nWith: {value}");
+    }
+    // Never a yes to something the user could not read whole.
+    if question.chars().count() > MAX_QUESTION || detail.chars().count() > 2 * MAX_QUESTION {
+        return Err("too long to show the user: pass something shorter".to_owned());
+    }
+    let question = question.to_owned();
     let (tell, told) = mpsc::channel();
     windows.on(Which::At(window), WAIT, move |_, window, cx| {
-        let detail = format!("The agent in a chat asks for this. {about}");
         let answers = &["Yes", "No"];
         let answer = window.prompt(PromptLevel::Warning, &question, Some(&detail), answers, cx);
         cx.spawn(async move |_, _| {

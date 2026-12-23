@@ -5,7 +5,7 @@
 
 local icon_button = use "icon-button"
 
-type Props = { chat: string, title: string?, mac: boolean? }
+type Props = { chat: string, title: string?, mac: boolean?, hidden: boolean? }
 
 type State = {
 	open: boolean,
@@ -44,6 +44,7 @@ return component {
 		["chat"] = "the `app.chat` chat",
 		["title"] = "its name, for the file",
 		["mac"] = "the system has a share menu",
+		["hidden"] = "draw nothing, and still hear `open`",
 	},
 	styles = {
 		[".chat-export"] = { padding = 6 },
@@ -95,6 +96,9 @@ return component {
 	end,
 
 	build = function(props: Props, state: State)
+		if props.hidden then
+			return ui.row { width = 0, shrink = false }
+		end
 		return ui.popover {
 			open = state.open,
 			dismiss = "close",

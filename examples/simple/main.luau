@@ -123,8 +123,8 @@ local COMMANDS: { AgentCommand } = {
 	{ name = "make_room", about = "Make the app's window larger, if it is smaller than a chat's window needs.", msg = "make-room" },
 	{ name = "share_chat", about = "Open the panel where the user shares or saves the chat shown, with all in it.", msg = "share-chat" },
 	{ name = "delete_chat", about = "End a chat and take it off the list, for good.", msg = "delete-chat", value = "a chat's `id` in `chats`", asks = true },
-	{ name = "set_model", about = "Change the model the chat shown runs on.", msg = "set-model", value = "a choice's `id` in `model.choices`", asks = true },
-	{ name = "set_effort", about = "Change how hard the chat's model thinks.", msg = "set-effort", value = "a choice's `id` in `effort.choices`", asks = true },
+	{ name = "set_model", about = "Change the model a chat runs on.", msg = "set-model", value = "a chat's `id`, a space, and a choice's `id` in `model.choices`", asks = true },
+	{ name = "set_effort", about = "Change how hard a chat's model thinks.", msg = "set-effort", value = "a chat's `id`, a space, and a choice's `id` in `effort.choices`", asks = true },
 }
 
 -- What an agent is told of the app as it shows.
@@ -161,16 +161,18 @@ end
 
 -- What the user is asked before an agent does one of those that ask.
 local function question(state: State, app: any, command: string, value: string?): string?
-	if command == "delete_chat" then
-		for _, chat in all_chats(state, app) do
-			if `{chat.window}:{chat.chat}` == value then
-				return `Delete the chat “{title_of(app, chat)}”?`
+	local id, choice = string.match(value or "", "^(%S+)%s*(.*)$")
+	for _, chat in all_chats(state, app) do
+		if `{chat.window}:{chat.chat}` == id then
+			local title = title_of(app, chat)
+			if command == "delete_chat" then
+				return `Delete the chat “{title}”?`
+			elseif command == "set_model" then
+				return `Switch the chat “{title}” to the model “{choice}”?`
+			elseif command == "set_effort" then
+				return `Set how hard the model of “{title}” thinks to “{choice}”?`
 			end
 		end
-	elseif command == "set_model" then
-		return `Switch this chat to the model “{value}”?`
-	elseif command == "set_effort" then
-		return `Set how hard the model thinks to “{value}”?`
 	end
 	return nil
 end
@@ -327,14 +329,16 @@ end
 
 -- One of `COMMANDS` with a value, as an agent ran it.
 local function run(state: State, command: string, value: string): (State, { any }?)
-	local number, id = string.match(value, "^(%d+):(.+)$")
-	local shown = current(state)
-	if command == "show-chat" and number then
+	local number, id, choice = string.match(value, "^(%d+):(%S+)%s*(.*)$")
+	if not number or not id then
+		return state, nil
+	end
+	if command == "show-chat" then
 		open(state, { window = tonumber(number), chat = id })
-	elseif command == "delete-chat" and id then
+	elseif command == "delete-chat" then
 		return forget(state, id)
-	elseif (command == "set-model" or command == "set-effort") and shown then
-		return state, { { to = "provider:chat", msg = { chat = shown.chat, setting = string.sub(command, 5), value = value } } }
+	elseif command == "set-model" or command == "set-effort" then
+		return state, { { to = "provider:chat", msg = { chat = id, setting = string.sub(command, 5), value = choice } } }
 	end
 	return state, nil
 end
@@ -467,7 +471,8 @@ return mod<<State>> {
 				title and ui.text { title, size = "small", tone = "muted", truncate = true },
 				ui.spacer(),
 				there and state.alone and icon_button { icon = "panel-left", size = "small", tooltip = "Show the window again (⌘\\)", msg = "alone" },
-				chat and not state.history and chat_export { id = `export-{chat.n}`, chat = chat.chat, title = title_of(app, chat), mac = app.window.platform == "macos" },
+				-- Drawn in Earlier Chats too, to hear an agent open it from there.
+				chat and chat_export { id = `export-{chat.n}`, hidden = state.history, chat = chat.chat, title = title_of(app, chat), mac = app.window.platform == "macos" },
 				icon_button { icon = "history", size = "small", tooltip = "Earlier chats (⌘Y)", active = state.history, msg = "history" },
 				icon_button { icon = "square-pen", size = "small", tooltip = "New chat (⌘N)", msg = "new" },
 			},

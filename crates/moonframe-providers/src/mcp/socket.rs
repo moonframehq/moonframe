@@ -27,6 +27,58 @@ const MAX_ASKED: u64 = 1024 * 1024;
 #[cfg(unix)]
 const ARRIVES: Duration = Duration::from_secs(5);
 
+/// The socket `name` in a folder only the user can open, so no one else on
+/// the machine can answer an app's agents, or ask its app, by taking the name
+/// first. [`serve`] makes the folder, and both sides check it.
+pub fn address(name: &str) -> PathBuf {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+    let base = runtime
+        .filter(|dir| dir.is_absolute())
+        .unwrap_or_else(std::env::temp_dir);
+    #[cfg(unix)]
+    let folder = format!("moonframe-{}", rustix::process::geteuid().as_raw());
+    #[cfg(not(unix))]
+    let folder = "moonframe";
+    base.join(folder).join(name)
+}
+
+/// An error unless the folder of `path` is a real one, the user's, and closed
+/// to all others.
+#[cfg(unix)]
+fn private(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::MetadataExt as _;
+    let folder = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    let found = std::fs::symlink_metadata(folder)?;
+    if found.is_dir()
+        && found.uid() == rustix::process::geteuid().as_raw()
+        && found.mode() & 0o077 == 0
+    {
+        return Ok(());
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::PermissionDenied,
+        format!("{} is not the user's alone", folder.display()),
+    ))
+}
+
+/// Whether `earlier` is a socket [`serve`] made beside `path`, in another run.
+#[cfg(unix)]
+fn left_over(earlier: &Path, path: &Path) -> bool {
+    use std::os::unix::fs::FileTypeExt as _;
+    let number = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    let named = earlier
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_prefix("moonframe-at-")?.strip_suffix(".sock"))
+        .and_then(|name| name.split_once('-'))
+        .is_some_and(|(pid, serial)| {
+            number(pid) && number(serial) && pid != std::process::id().to_string()
+        });
+    named
+        && earlier.parent() == path.parent()
+        && std::fs::symlink_metadata(earlier).is_ok_and(|found| found.file_type().is_socket())
+}
+
 /// Questions being answered, until it is dropped.
 pub struct Listening {
     /// Where agents ask, the same at every launch: a link to `own`.
@@ -73,6 +125,19 @@ pub fn serve(
 ) -> Result<Listening, String> {
     static SERIAL: AtomicU64 = AtomicU64::new(0);
     let failed = |error: std::io::Error| format!("cannot listen for agents: {error}");
+    if let Some(folder) = path.parent()
+        && !folder.exists()
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        let made = std::fs::DirBuilder::new().mode(0o700).create(folder);
+        // Another app of the user's may have just made it.
+        if let Err(error) = made
+            && error.kind() != std::io::ErrorKind::AlreadyExists
+        {
+            return Err(failed(error));
+        }
+    }
+    private(path).map_err(failed)?;
     let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
     let own = path.with_file_name(format!("moonframe-at-{}-{serial}.sock", std::process::id()));
     let _ = std::fs::remove_file(&own);
@@ -109,9 +174,7 @@ pub fn serve(
     // socket goes too, unless it is ours: that listener removes it itself,
     // once it was told through it to end.
     if let Ok(earlier) = std::fs::read_link(path)
-        && !earlier
-            .to_string_lossy()
-            .contains(&format!("moonframe-at-{}-", std::process::id()))
+        && left_over(&earlier, path)
     {
         let _ = std::fs::remove_file(earlier);
     }
@@ -149,7 +212,7 @@ pub fn serve(
 /// Whether an app listens at `path`.
 pub fn answers(path: &Path) -> bool {
     #[cfg(unix)]
-    return UnixStream::connect(path).is_ok();
+    return private(path).is_ok() && UnixStream::connect(path).is_ok();
     #[cfg(not(unix))]
     return path.exists();
 }
@@ -158,6 +221,7 @@ pub fn answers(path: &Path) -> bool {
 /// app listens there.
 #[cfg(unix)]
 pub fn ask(path: &Path, line: &str) -> std::io::Result<String> {
+    private(path)?;
     let mut stream = UnixStream::connect(path)?;
     writeln!(stream, "{line}")?;
     let mut told = String::new();
@@ -178,9 +242,24 @@ pub fn ask(_path: &Path, _line: &str) -> std::io::Result<String> {
 mod tests {
     use super::*;
 
+    /// As [`serve`] makes one: the user's alone.
+    fn folder() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        dir
+    }
+
+    #[test]
+    fn the_folder_is_made_for_the_user_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("own/a.sock");
+        let _listening = serve(&path, "test", str::to_owned).unwrap();
+        assert_eq!(ask(&path, "a").unwrap(), "a");
+    }
+
     #[test]
     fn a_dropped_listener_answers_nobody_and_leaves_nothing() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = folder();
         let path = dir.path().join("a.sock");
         let gone = Arc::new(());
         let say = |word: &'static str| {
@@ -212,8 +291,45 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_others_can_open_is_not_used() {
+        let dir = folder();
+        let path = dir.path().join("a.sock");
+        let _listening = serve(&path, "test", str::to_owned).unwrap();
+        assert!(answers(&path));
+        let mode = |mode| std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(dir.path(), mode(0o777)).unwrap();
+        assert!(!answers(&path));
+        assert!(ask(&path, "a").is_err());
+        assert!(serve(&path, "test", str::to_owned).is_err());
+        std::fs::set_permissions(dir.path(), mode(0o700)).unwrap();
+        // Nor is a link to a good one.
+        let link = dir.path().with_extension("link");
+        symlink(dir.path(), &link).unwrap();
+        assert!(ask(&link.join("a.sock"), "a").is_err());
+        std::fs::remove_file(link).unwrap();
+    }
+
+    #[test]
+    fn taking_a_name_over_removes_only_a_socket_of_ours() {
+        let dir = folder();
+        let path = dir.path().join("a.sock");
+        let old = dir.path().join("moonframe-at-0-7.sock");
+        let _left = UnixListener::bind(&old).unwrap();
+        let file = dir.path().join("moonframe-at-0-8.sock");
+        let other = dir.path().join("notes.txt");
+        for kept in [&file, &other] {
+            std::fs::write(kept, "mine").unwrap();
+        }
+        for (target, stays) in [(&old, false), (&file, true), (&other, true)] {
+            symlink(target, &path).unwrap();
+            drop(serve(&path, "test", str::to_owned).unwrap());
+            assert_eq!(target.exists(), stays, "{}", target.display());
+        }
+    }
+
+    #[test]
     fn only_the_user_may_ask() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = folder();
         let path = dir.path().join("a.sock");
         let listening = serve(&path, "test", str::to_owned).unwrap();
         let mode = std::fs::metadata(listening.own()).unwrap().permissions();
