@@ -2,7 +2,7 @@
 //! window's chat asks, and what the tool that lists the accounts tells.
 
 use {
-    super::{Accounts, Asker, Event, PATIENCE},
+    super::{Accounts, Asker, Event, LONGEST},
     crate::{keep::pass, mcp::SERVER, service::ALL},
     moonframe_providers::{Handle, mcp::socket},
     serde_json::{Value, json},
@@ -10,7 +10,7 @@ use {
         io::Write as _,
         path::{Path, PathBuf},
         sync::{
-            Condvar, Mutex,
+            Arc, Condvar, Mutex, PoisonError,
             atomic::{AtomicBool, AtomicU64, Ordering},
             mpsc::channel,
         },
@@ -37,6 +37,27 @@ pub(super) fn starting(yes: bool) {
     let _held = LISTENS.lock();
     STARTING.store(yes, Ordering::Release);
     CHANGED.notify_all();
+}
+
+/// The secrets a pass may be made with, newest last: the record's, and one
+/// used while the record could not be read, by the chats started then.
+#[derive(Clone, Default)]
+pub(super) struct Passes(Arc<Mutex<Vec<String>>>);
+
+impl Passes {
+    fn add(&self, secret: &str) {
+        let mut secrets = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if !secrets.iter().any(|one| one == secret) {
+            secrets.push(secret.to_owned());
+        }
+    }
+
+    fn all(&self) -> Vec<String> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
 }
 
 struct Listens {
@@ -119,7 +140,7 @@ impl Drop for Accounts {
 }
 
 impl Accounts {
-    pub(super) fn agent(
+    pub(crate) fn agent(
         &mut self,
         host: &Handle,
         party: &str,
@@ -153,22 +174,40 @@ impl Accounts {
         }
     }
 
+    /// The record was read after all: its secret's passes, which chats of an
+    /// earlier run hold, are good from now on, and new chats get those.
+    pub(super) fn renew_passes(&self) {
+        let Some(listening) = &self.listening else {
+            return;
+        };
+        self.passes.add(&self.record.secret);
+        if let Ok(mut listens) = LISTENS.lock()
+            && let Some(listens) = listens.as_mut()
+            && listens.own == listening.own()
+        {
+            listens.secret.clone_from(&self.record.secret);
+        }
+    }
+
     /// Answers agents at a socket only the user can open.
     pub(super) fn listen(&mut self, host: &Handle) -> Result<(), String> {
         let secret = self.record.secret.clone();
+        self.passes.add(&secret);
         let (sender, waker) = (Mutex::new(self.sender.clone()), host.clone());
         let name = pass("accounts", &host.dir().to_string_lossy());
         // The same across launches: chats, and the tools in them, outlive the app.
         let path = socket::address(&format!("accounts-{}.sock", &name[..16]));
-        let checks = secret.clone();
+        let checks = self.passes.clone();
         let listening = socket::serve(&path, "accounts", move |line| {
-            let answer = heard(line, &checks).and_then(|(party, tool, args)| {
+            let answer = heard(line, &checks.all()).and_then(|(party, tool, args)| {
                 let (asker, answers) = channel();
+                // Dropped as this stops waiting.
+                let waits = Arc::new(());
                 let event = Event::Asked {
                     party,
                     tool,
                     args,
-                    asker: Asker::Agent(asker),
+                    asker: Asker::Agent(asker, Arc::downgrade(&waits)),
                 };
                 let gone = || "the app is closing".to_owned();
                 sender
@@ -178,7 +217,7 @@ impl Accounts {
                     .map_err(|_| gone())?;
                 waker.wake();
                 answers
-                    .recv_timeout(PATIENCE + REQUEST)
+                    .recv_timeout(LONGEST + REQUEST)
                     .map_err(|_| "no answer came".to_owned())?
             });
             match answer {
@@ -199,11 +238,13 @@ impl Accounts {
     }
 }
 
-/// What an agent's line asks, once its pass is the window's.
-pub(crate) fn heard(line: &str, secret: &str) -> Result<(String, String, Value), String> {
+/// What an agent's line asks, once its pass is the window's, made with one
+/// of `secrets`.
+pub(crate) fn heard(line: &str, secrets: &[String]) -> Result<(String, String, Value), String> {
     let asked: Value = serde_json::from_str(line).map_err(|_| "not a question".to_owned())?;
     let window = asked["window"].as_str().unwrap_or_default();
-    if window.is_empty() || asked["pass"].as_str() != Some(pass(secret, window).as_str()) {
+    let shown = asked["pass"].as_str().unwrap_or_default();
+    if window.is_empty() || !secrets.iter().any(|secret| shown == pass(secret, window)) {
         return Err(
             "this chat's tools are from another run of the app; start a new chat".to_owned(),
         );

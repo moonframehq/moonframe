@@ -110,7 +110,7 @@ fn a_change_shows_all_it_sends_and_saves_none_of_it() {
 #[test]
 fn a_question_names_the_chat_that_asks() {
     let (_user, mut ws) = simple("signed_in", &[(1, "access")]);
-    assert!(shown(&ws).contains("a chat no longer in the list"));
+    assert!(shown(&ws).contains("a chat no longer in the list (window-1)"));
     let chat = Data::map([
         ("id", "c1".into()),
         ("owner", SHELL.into()),
@@ -120,6 +120,61 @@ fn a_question_names_the_chat_that_asks() {
     ws.set_host("chat", Data::map([("chats", Data::List(vec![chat]))]));
     assert!(shown(&ws).contains("My inbox"));
     healthy(&ws);
+}
+
+/// A package's mod asks: the user is told so, never that a chat does.
+#[test]
+fn a_question_names_an_add_on_as_one() {
+    let (_user, mut ws) = simple("signed_in", &[]);
+    let Data::Map(mut fields) = accounts("signed_in", &[]) else {
+        panic!("a map");
+    };
+    let ask = Data::map([
+        ("id", Data::Integer(1)),
+        ("party", "mail-peek".into()),
+        ("account", "fastmail".into()),
+        ("kind", "access".into()),
+    ]);
+    fields.insert("asks".into(), Data::List(vec![ask]));
+    ws.set_host("accounts", Data::Map(fields));
+    let view = shown(&ws);
+    assert!(
+        view.contains("the add-on “mail-peek”, not a chat"),
+        "{view}"
+    );
+    assert!(!view.contains("a chat no longer"));
+    healthy(&ws);
+}
+
+/// The user's yes to a chat goes by its window's name.
+#[test]
+fn a_package_cannot_bring_a_chats_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |path: &str, text: &str| {
+        let path = dir.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    let plain = r#"return mod { view = function() return ui.text "x" end }"#;
+    write("app/main.luau", plain);
+    write("pack/mods/window-7/main.luau", plain);
+    write("pack/mods/notes/main.luau", plain);
+    // A package that is one mod is named after its folder.
+    write("window-8/main.luau", plain);
+    write("user/mods/window-9/main.luau", plain);
+    let at = |name: &str| dir.path().join(name);
+    let ws = Workspace::open(
+        Roots::with_packages(at("app"), [at("pack"), at("window-8")], Some(at("user"))),
+        false,
+    );
+    for (name, there) in [
+        ("window-7", false),
+        ("window-8", false),
+        ("window-9", true),
+        ("notes", true),
+    ] {
+        assert_eq!(ws.slot(name).is_some(), there, "{name}");
+    }
 }
 
 #[test]

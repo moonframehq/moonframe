@@ -3,7 +3,9 @@ use {
         fetch::{Answer, Fetch},
         keep::{Keep, pass},
         mcp,
-        provider::{Accounts, MAX_AT_ONCE, MAX_SHOWN, PATIENCE, heard, masked, party},
+        provider::{
+            Accounts, Asker, LONGEST, MAX_AT_ONCE, MAX_SHOWN, PATIENCE, heard, masked, party,
+        },
         service::{ALL, Call, Need, find},
     },
     moonframe_core::Data,
@@ -501,6 +503,121 @@ fn too_much_at_once_or_to_show_is_refused() {
     assert_eq!(rig.reply("window-1", "over")["ok"], false);
 }
 
+/// No thread can start: what asked is told, and nothing stays stuck.
+#[test]
+fn work_that_cannot_start_fails_and_lets_go() {
+    let mut rig = signed_in();
+    rig.say(
+        "shell",
+        json!({ "allow": "window-1", "account": "fastmail" }),
+    );
+    let threads = std::mem::replace(&mut rig.accounts.spawns, |_| {
+        Err(std::io::ErrorKind::WouldBlock.into())
+    });
+    for at in 0..=MAX_AT_ONCE {
+        let id = format!("r{at}");
+        rig.say("window-1", read(&id));
+        let error = rig.reply("window-1", &id)["error"].to_string();
+        assert!(error.contains("could not start"), "{error}");
+    }
+    rig.sign_in("fmu1-another-token");
+    assert_eq!(rig.status(), "signed_in");
+    assert!(rig.kept.text().contains(TOKEN));
+    rig.accounts.spawns = threads;
+    rig.say("window-1", read("after"));
+    assert_eq!(rig.reply("window-1", "after")["ok"], true);
+    rig.sign_in("fmu1-another-token");
+    assert!(rig.kept.text().contains("another"));
+}
+
+/// Its tool was told that it failed: the change is not made as well.
+#[test]
+fn a_change_whose_agent_stopped_waiting_is_not_made() {
+    let mut rig = signed_in();
+    rig.say(
+        "shell",
+        json!({ "allow": "window-1", "account": "fastmail" }),
+    );
+    let before = rig.calls();
+    let mut ask = |waits: &Arc<()>| {
+        let (asker, answers) = std::sync::mpsc::channel();
+        let asker = Asker::Agent(asker, Arc::downgrade(waits));
+        let args = &send("")["request"];
+        rig.accounts
+            .agent(&rig.host, "window-1", "account_request", args, asker);
+        rig.accounts.tick(&rig.host);
+        answers
+    };
+    let gone = Arc::new(());
+    let _answers = ask(&gone);
+    drop(gone);
+    let waits = Arc::new(());
+    let answers = ask(&waits);
+    assert_eq!(rig.asks().len(), 1, "the first question closed");
+    // It stops between the question and the answer.
+    drop(waits);
+    let id = rig.asks()[0].0;
+    let yes = from_json(&json!({ "answer": id, "allow": true })).unwrap();
+    rig.accounts.receive(&rig.host, "shell", yes);
+    rig.accounts.tick(&rig.host);
+    assert!(answers.try_recv().is_err());
+    assert_eq!(rig.calls(), before);
+}
+
+#[test]
+fn two_questions_wait_no_longer_than_the_agent_does() {
+    let mut rig = signed_in();
+    rig.say("window-1", send("a"));
+    rig.answer(true);
+    assert_eq!(rig.asks()[0].2, "change");
+    let now = Instant::now();
+    rig.accounts
+        .expire(&rig.host, now + PATIENCE - Duration::from_secs(5));
+    assert_eq!(rig.asks().len(), 1, "a question of its own time");
+    rig.accounts.expire(&rig.host, now + LONGEST);
+    assert_eq!(rig.reply("window-1", "a")["ok"], false);
+}
+
+/// The keychain was locked as the app opened: a chat of the run before, and
+/// one started meanwhile, both keep their tools once it opens.
+#[cfg(unix)]
+#[test]
+fn chats_keep_their_tools_once_the_keychain_opens() {
+    let _held = STARTS.lock();
+    let first = {
+        let mut first = start(Kept::default());
+        first.sign_in(TOKEN);
+        first
+    };
+    let kept = first.kept.clone();
+    let read_pass =
+        |server: &Value| std::fs::read_to_string(server["args"][7].as_str().unwrap()).unwrap();
+    let old = read_pass(&first.server);
+    drop(first);
+    *kept.broken.lock().unwrap() = true;
+    let mut rig = start(kept.clone());
+    let meanwhile = read_pass(&rig.server);
+    assert_ne!(old, meanwhile);
+    let socket = rig.server["args"][3].as_str().unwrap().to_owned();
+    *kept.broken.lock().unwrap() = false;
+    rig.say("shell", json!({ "save": true }));
+    for pass in [old.clone(), meanwhile] {
+        let socket = socket.clone();
+        let asked = std::thread::spawn(move || {
+            mcp::ask(socket.as_ref(), "window-1", &pass, "accounts", &json!({}))
+        });
+        let until = Instant::now() + Duration::from_secs(20);
+        while !asked.is_finished() {
+            rig.accounts.tick(&rig.host);
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(asked.join().unwrap().unwrap().contains("fastmail"));
+    }
+    let next = crate::servers("moonframe".as_ref(), "window-1").remove(0);
+    assert_eq!(read_pass(&next), old, "a new chat's outlives the launch");
+}
+
 #[test]
 fn requests_go_only_to_a_services_own_paths() {
     let need = |id: &str, post: bool, path: &str, body: Value| {
@@ -683,15 +800,17 @@ fn a_pass_speaks_for_its_own_window_only() {
     let line = |window: &str, pass: &str| {
         json!({ "window": window, "pass": pass, "tool": "accounts", "args": {} }).to_string()
     };
+    let secrets = ["older".to_owned(), "secret".to_owned()];
     let own = pass("secret", "window-1");
+    assert!(heard(&line("window-1", &pass("older", "window-1")), &secrets).is_ok());
     assert_eq!(
-        heard(&line("window-1", &own), "secret").unwrap().0,
+        heard(&line("window-1", &own), &secrets).unwrap().0,
         "window-1"
     );
-    assert!(heard(&line("window-2", &own), "secret").is_err());
-    assert!(heard(&line("window-1", ""), "secret").is_err());
-    assert!(heard(&line("", &pass("secret", "")), "secret").is_err());
-    assert!(heard("{", "secret").is_err());
+    assert!(heard(&line("window-2", &own), &secrets).is_err());
+    assert!(heard(&line("window-1", ""), &secrets).is_err());
+    assert!(heard(&line("", &pass("secret", "")), &secrets).is_err());
+    assert!(heard("{", &secrets).is_err());
 }
 
 /// An agent's tool over the real socket: it asks, the user says yes in the

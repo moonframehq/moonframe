@@ -88,7 +88,11 @@ impl Layer {
     /// Whether it brings the mod `name`.
     fn brings_mod(&self, name: &str) -> bool {
         match &self.role {
-            Role::App | Role::Package => true,
+            Role::App => true,
+            // An agent writes a chat's window in the user's folder, and the
+            // user's yes to that chat goes by its name: a package can't take
+            // it.
+            Role::Package => !crate::chat_window(name),
             // Every app gets the Developer tools: they show only in
             // Developer Mode, and are how its Luau is changed as it runs.
             // Keeping the sparkle keeps the window it opens.
@@ -330,6 +334,7 @@ impl Roots {
                 if dir == "mods"
                     && disk::is_file(&layer.path.join(marker))
                     && let Some(name) = layer.path.file_name().and_then(|name| name.to_str())
+                    && layer.brings_mod(&mod_name(name))
                 {
                     found.insert(mod_name(name), layer.path.clone());
                 }

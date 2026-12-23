@@ -56,7 +56,11 @@ end
 
 local function name_of(props: Props, party: string): string
 	local title = (props.chats or {})[party]
-	return if title then `“{title}”` else "a chat no longer in the list"
+	if title then
+		return `“{title}”`
+	end
+	-- Any mod can ask, a package's too: it is never taken for a chat.
+	return if string.match(party, "^window%-%d+$") then `a chat no longer in the list ({party})` else `the add-on “{party}”, not a chat`
 end
 
 -- The chats that may use an account, or were told no, with the way back.
@@ -75,7 +79,7 @@ local function allowed(props: Props): { any }
 					ui.column {
 						grow = true,
 						gap = "none",
-						ui.text { (string.gsub(name_of(props, one.party), "^a chat", "A chat")), truncate = true },
+						ui.text { (string.gsub(name_of(props, one.party), "^%l", string.upper)), truncate = true },
 						ui.text { if yes then `Can use {service.name}` else `Not allowed to use {service.name}`, size = "small", tone = "muted" },
 					},
 					ui.button {
@@ -142,9 +146,10 @@ local function question(props: Props, ask: Ask, service: any): any
 	local signed_in = service.auth.status == "signed_in"
 	local detail = details[ask.id]
 	local change = ask.kind == "change"
+	local chat = string.match(ask.party, "^window%-%d+$") ~= nil
 	local body: { any } = {}
 	if not signed_in then
-		table.insert(body, ui.text { `First sign in to {service.name}. Then you decide whether this chat may use it.`, wrap = true })
+		table.insert(body, ui.text { `First sign in to {service.name}. Then you decide whether {if chat then "this chat" else "it"} may use it.`, wrap = true })
 		table.insert(body, form(service, `ask-{service.id}`))
 	elseif change then
 		table.insert(body, ui.text { if detail then `It wants to {detail.what}. This is all it sends:` else "Loading what it sends…", wrap = true })

@@ -22,7 +22,8 @@
 //!
 //! What is taken back ends at once: answers still on their way are not told.
 //!
-//! Requests wait while the user signs in or decides, for ten minutes.
+//! Requests wait while the user signs in or decides, for ten minutes a
+//! question. One whose agent stopped waiting is never made.
 //!
 //! From the mods in provider.toml's `[settings] accounts` (the app's shell):
 //! - `{ account, token }`, `{ account, cancel = true }`, `{ account,

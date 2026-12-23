@@ -5,13 +5,18 @@
 mod agents;
 mod show;
 mod sign;
+mod work;
 
 pub use agents::servers;
 #[cfg(test)]
 pub(crate) use {agents::heard, show::masked};
 
 use {
-    self::show::shown,
+    self::{
+        agents::Passes,
+        show::shown,
+        work::{Spawn, thread},
+    },
     crate::{
         fetch::{Answer, Fetch, network},
         keep::{Keep, Record, Secrets, hex},
@@ -25,13 +30,19 @@ use {
     serde_json::{Value, json},
     std::{
         collections::{BTreeMap, BTreeSet},
-        sync::mpsc::{Receiver, Sender, channel},
+        sync::{
+            Weak,
+            mpsc::{Receiver, Sender, channel},
+        },
         time::{Duration, Instant},
     },
 };
 
 /// How long a request waits on the user.
 pub(crate) const PATIENCE: Duration = Duration::from_secs(600);
+/// Longest it waits in all: whether the chat may use the account, then
+/// whether it may make that change.
+pub(crate) const LONGEST: Duration = Duration::from_secs(1200);
 /// Most requests of one party waiting or under way.
 pub(crate) const MAX_AT_ONCE: usize = 16;
 /// A change is shown whole or not made, so the user sees all of it.
@@ -45,13 +56,22 @@ pub fn native() -> Box<dyn Native> {
 /// Who hears an answer.
 pub(crate) enum Asker {
     // keep-sorted start
-    Agent(Sender<Result<Value, String>>),
+    /// Its tool, which waits while the `Weak` has its `Arc`.
+    Agent(Sender<Result<Value, String>>, Weak<()>),
     Mod {
         to: String,
         id: Data,
         origin: Origin,
     },
     // keep-sorted end
+}
+
+impl Asker {
+    /// Whether nobody hears the answer any more: an agent told that it
+    /// failed may ask again, so what it asked must not be done as well.
+    fn gone(&self) -> bool {
+        matches!(self, Self::Agent(_, waits) if waits.strong_count() == 0)
+    }
 }
 
 pub(crate) enum Event {
@@ -95,6 +115,8 @@ struct Waiting {
     call: Call,
     asker: Asker,
     until: Instant,
+    /// However many questions it takes, no later than this.
+    last: Instant,
     /// The question that lets it go.
     ask: u64,
 }
@@ -149,7 +171,10 @@ pub(crate) struct Accounts {
     untold: bool,
     sender: Sender<Event>,
     events: Receiver<Event>,
+    /// How work gets a thread: a test's may refuse one.
+    pub(crate) spawns: Spawn,
     listening: Option<Listening>,
+    passes: Passes,
     published: Value,
 }
 
@@ -176,7 +201,9 @@ impl Accounts {
             untold: false,
             sender,
             events,
+            spawns: thread,
             listening: None,
+            passes: Passes::default(),
             published: Value::Null,
         }
     }
@@ -196,6 +223,7 @@ impl Accounts {
                     self.record.secret = secret;
                 }
                 self.unread = None;
+                self.renew_passes();
                 let owed = std::mem::take(&mut self.owed);
                 for (party, service) in &owed {
                     self.record
@@ -230,7 +258,7 @@ impl Accounts {
     fn answer(host: &Handle, asker: Asker, result: Result<Value, String>) {
         match asker {
             // It may have given up waiting.
-            Asker::Agent(sender) => drop(sender.send(result)),
+            Asker::Agent(sender, _) => drop(sender.send(result)),
             Asker::Mod { to, id, origin } => {
                 let (ok, fields) = match result {
                     Ok(answer) => match from_json(&answer) {
@@ -260,7 +288,10 @@ impl Accounts {
     fn take(&mut self, host: &Handle, party: &str, request: &Value, asker: Asker) {
         match self.read(party, request) {
             Err(error) => Self::answer(host, asker, Err(error)),
-            Ok((service, call, need)) => self.route(host, party, service, call, need, asker),
+            Ok((service, call, need)) => {
+                let last = Instant::now() + LONGEST;
+                self.route(host, party, service, call, need, asker, last);
+            },
         }
     }
 
@@ -313,7 +344,8 @@ impl Accounts {
             .contains(&(party.to_owned(), service.id.to_owned()))
     }
 
-    /// Makes `call` when the user let it be made, else asks.
+    /// Makes `call` when the user let it be made, else asks, until `last`.
+    #[allow(clippy::too_many_arguments)]
     fn route(
         &mut self,
         host: &Handle,
@@ -322,6 +354,7 @@ impl Accounts {
         call: Call,
         need: Need,
         asker: Asker,
+        last: Instant,
     ) {
         let granted = self
             .record
@@ -364,7 +397,8 @@ impl Accounts {
             service,
             call,
             asker,
-            until: Instant::now() + PATIENCE,
+            until: last.min(Instant::now() + PATIENCE),
+            last,
             ask,
         });
     }
@@ -404,20 +438,6 @@ impl Accounts {
         });
     }
 
-    fn spawn(&self, host: &Handle, job: impl FnOnce(&Fetch) -> Event + Send + 'static) {
-        let (fetch, sender, host) = (self.fetch.clone(), self.sender.clone(), host.clone());
-        let spawned = std::thread::Builder::new()
-            .name("moonframe-accounts".to_owned())
-            .spawn(move || {
-                // The provider may be gone.
-                let _ = sender.send(job(&fetch));
-                host.wake();
-            });
-        if let Err(error) = spawned {
-            tracing::error!("accounts: cannot start a thread: {error}");
-        }
-    }
-
     /// The user's answer to the question `id`.
     fn decide(&mut self, host: &Handle, id: u64, allow: bool) {
         let Some(at) = self.asks.iter().position(|ask| ask.id == id) else {
@@ -448,6 +468,9 @@ impl Accounts {
         }
         let held: Vec<Waiting> = held;
         for one in held {
+            if one.asker.gone() {
+                continue;
+            }
             if !allow {
                 let error = match &ask.change {
                     Some(what) => format!("the user said no; it did not {what}"),
@@ -463,7 +486,8 @@ impl Accounts {
                 // Allowed to read; a change still asks for itself.
                 match one.service.need(&one.call) {
                     Ok(need) => {
-                        self.route(host, &one.party, one.service, one.call, need, one.asker);
+                        let (asker, last) = (one.asker, one.last);
+                        self.route(host, &one.party, one.service, one.call, need, asker, last);
                     },
                     Err(error) => Self::answer(host, one.asker, Err(error)),
                 }
@@ -599,8 +623,9 @@ impl Accounts {
 
     /// Ends what waited too long, as of `now`.
     pub(crate) fn expire(&mut self, host: &Handle, now: Instant) {
-        if self.waiting.iter().any(|one| one.until <= now) {
-            self.drop_waiting(host, "the user has not answered", |one| one.until <= now);
+        let over = |one: &Waiting| one.until <= now || one.asker.gone();
+        if self.waiting.iter().any(over) {
+            self.drop_waiting(host, "the user has not answered", over);
         }
     }
 
