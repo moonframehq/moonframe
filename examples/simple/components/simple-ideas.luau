@@ -64,15 +64,33 @@ end
 -- How the user began each recent chat, newest first, one line each. Only
 -- their own words: what an agent wrote (an answer, a title, a window's name)
 -- may quote a page or file it read, and is left out.
-local function chats_of(app: any, topics: { any }): string
-	local created: { [string]: number } = {}
-	for _, chat in (app.chat and app.chat.chats) or {} do
-		created[chat.id] = chat.created or 0
+-- The first line the user typed in `view`, where its rows still hold it: a
+-- guest's prompt the user only allowed is not theirs.
+local function opened_with(view: any): string?
+	for _, row in (view and view.rows) or {} do
+		if row.type == "user" and not row.guest and type(row.text) == "string" then
+			local line = string.match(row.text, "^%s*([^\n]+)")
+			return line and string.sub(line, 1, 120)
+		end
 	end
-	local chats: { { title: string, created: number } } = {}
+	return nil
+end
+
+local function chats_of(app: any, topics: { any }): string
+	local titles: { [string]: string } = {}
 	for _, topic in topics do
 		if type(topic.chat) == "string" and type(topic.title) == "string" and topic.title ~= "" then
-			table.insert(chats, { title = topic.title, created = tonumber(created[topic.chat]) or 0 })
+			titles[topic.chat] = topic.title
+		end
+	end
+	local chats: { { title: string, created: number } } = {}
+	for _, chat in (app.chat and app.chat.chats) or {} do
+		-- This window's own, as the shell kept them, else those another
+		-- window started, whose list went when it closed.
+		local window = chat.owner == "shell" and string.match(chat.cwd or "", "window%-%d+$") ~= nil
+		local title = titles[chat.id] or (window and opened_with(chat.view)) or nil
+		if title then
+			table.insert(chats, { title = title, created = tonumber(chat.created) or 0 })
 		end
 	end
 	table.sort(chats, function(a: { title: string, created: number }, b: { title: string, created: number }): boolean
