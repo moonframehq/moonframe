@@ -156,11 +156,12 @@ fn a_favorite_is_kept_however_old_and_across_launches() {
 /// A chat ended while the app was closed resumes as its own mod shows it.
 #[test]
 fn a_chat_asleep_wakes_as_its_mod_shows_it() {
-    for (wakes, from, session, status) in [
-        (true, "chat", true, "failed"),
-        (true, "other", true, "ended"),
-        (true, "chat", false, "ended"),
-        (false, "chat", true, "ended"),
+    for (wakes, from, session, asked, status) in [
+        (true, "chat", true, true, "failed"),
+        (true, "chat", true, false, "ended"),
+        (true, "other", true, true, "ended"),
+        (true, "chat", false, true, "ended"),
+        (false, "chat", true, true, "ended"),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let settings = format!(
@@ -178,13 +179,17 @@ fn a_chat_asleep_wakes_as_its_mod_shows_it() {
         let (mut second, host, seen) = chats(dir.path(), &settings);
         // A program that can't run: waking shows as the start that fails.
         second.program = Some("/nowhere/herdr-acp".into());
-        second.receive(&host, from, message(&format!(r#"{{ "focus": "{id}" }}"#)));
+        second.receive(
+            &host,
+            from,
+            message(&format!(r#"{{ "focus": "{id}", "wake": {asked} }}"#)),
+        );
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         loop {
             second.tick(&host);
             let shown = published(&seen)["chats"][0]["status"].clone();
             if shown != "starting" || std::time::Instant::now() > deadline {
-                assert_eq!(shown, status, "{wakes} {from} {session}");
+                assert_eq!(shown, status, "{wakes} {from} {session} {asked}");
                 break;
             }
             thread::sleep(std::time::Duration::from_millis(20));

@@ -1,6 +1,8 @@
 //! `[settings] wakes`: a chat whose program ended while the app was closed (the
 //! computer restarted) has no transcript to show until its agent's session is
-//! loaded again, so it is resumed as a view shows it. One that ended while
+//! loaded again, so it is resumed as the user
+//! opens it (`wake = true` beside `focus`: showing it alone starts nothing, as
+//! others than the user may ask a mod to show a chat). One that ended while
 //! the app ran stays ended, for the user to resume.
 use {
     super::{Chats, Phase, lock},

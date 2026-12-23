@@ -50,10 +50,10 @@
 //!   `{ close = chat }` ends its program and forgets it.
 //! - `{ favorite = chat, on = bool }` marks it as one to keep (see `keep`).
 //! - `{ export = chat, note?, title?, to?, show? }` zips all of it (see `export`).
-//! - `{ focus = chat }`: a chat a view shows. The last four shown, in any
+//! - `{ focus = chat, wake? }`: a chat a view shows. The last four shown, in any
 //!   window, are shared whole; the others share their last few entries. With
-//!   `[settings] wakes = true` one whose program ended while the app was
-//!   closed is resumed as it shows (see `wake`).
+//!   `[settings] wakes = true`, `wake = true` resumes one whose program ended
+//!   while the app was closed (see `wake`): only for what the user asked.
 //! - Anything else looks for agents again and publishes.
 //!
 //! `app.chat` is `{ available, reason?, warning?, program, agents, default,
@@ -439,7 +439,9 @@ impl Chats {
         }
         if let Some(chat) = text("focus") {
             lock(&self.state).shown.show(chat);
-            self.wake(host, owner(from), chat);
+            if message.get("wake") == Some(&Value::Bool(true)) {
+                self.wake(host, owner(from), chat);
+            }
             return None;
         }
         let owner = owner(from);

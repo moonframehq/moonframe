@@ -116,6 +116,47 @@ fn the_next_launch_shows_the_chat_the_last_one_did() {
     assert_eq!(ws.chrome().remember, crate::Remember::First);
 }
 
+/// Only the user's own click, or the app reopening, starts an agent again: a
+/// package's sidebar and an agent can have a chat shown, no more.
+#[test]
+fn only_the_user_wakes_a_chat() {
+    let memory = Memory::default();
+    let mut ws = launch(&memory);
+    publish(&mut ws, &[("a", 1, false), ("b", 2, false)]);
+    let woken = |ws: &mut Workspace| {
+        let sent = ws.take_outbox().into_iter();
+        sent.filter(|(_, _, msg)| msg.get("wake") == Some(&true.into()))
+            .filter_map(|(_, _, msg)| msg.get("focus").cloned())
+            .collect::<Vec<_>>()
+    };
+    let value = Data::map([
+        ("n", Data::Integer(1)),
+        ("chat", "a".into()),
+        ("window", Data::Integer(1)),
+    ]);
+    let asked = Data::map([("topic", "simple/open".into()), ("value", value)]);
+    ws.send(SHELL, SHELL, asked);
+    assert_eq!(shown(&ws), Some("1:a".into()));
+    let (to, msg) = ws
+        .agent_command(SHELL, "show_chat", Some("2:b"), false)
+        .unwrap();
+    ws.send(&to, &to, msg);
+    assert_eq!(shown(&ws), Some("2:b".into()));
+    assert!(woken(&mut ws).is_empty());
+    ws.send(SHELL, SHELL, open("a", 1));
+    assert_eq!(woken(&mut ws), [Data::from("a")]);
+    ws.flush();
+    drop(ws);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let roots = Roots::new([
+        root.join("app"),
+        root.join("examples/projects"),
+        root.join("examples/simple"),
+    ]);
+    let mut ws = Workspace::open_with(roots, false, Some(Box::new(memory)));
+    assert_eq!(woken(&mut ws), [Data::from("a")]);
+}
+
 #[test]
 fn a_prompt_being_written_is_there_at_the_next_launch() {
     let memory = Memory::default();

@@ -514,7 +514,11 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg.msg == "query" then
 		state.query = msg.value or ""
 	elseif msg.open then
-		return state, open(state, msg.open, msg.cramped)
+		-- The user's click also starts its agent again, if that ended while the
+		-- app was closed. A package or an agent only gets the chat shown.
+		local sends = open(state, msg.open, msg.cramped)
+		table.insert(sends, { to = "provider:chat", msg = { focus = msg.open.chat, wake = true } })
+		return state, sends
 	elseif msg.favorite then
 		return state, { { to = "provider:chat", msg = { favorite = msg.favorite, on = msg.on == true } } }
 	elseif msg.started then
@@ -574,7 +578,12 @@ return mod<<State>> {
 		state.alone = state.alone == true
 		state.sidebar = state.sidebar ~= false
 		state.heard = state.heard or 0
-		return state, { shared(state) }
+		local sends: { any } = { shared(state) }
+		local left = restored and current(state)
+		if left then
+			table.insert(sends, { to = "provider:chat", msg = { focus = left.chat, wake = true } })
+		end
+		return state, sends
 	end,
 
 	subscribe = { "simple/open" },

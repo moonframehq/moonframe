@@ -25,5 +25,7 @@ starters = ["shell"]
 # default 24, for a sidebar that files them away (examples/simple-threads).
 keep = 100
 # A chat whose agent ended while the app was closed (the computer restarted)
-# starts it again as it shows, so its conversation is there. No prompt is sent.
+# starts it again as the user opens it, or the app reopens on it, so its
+# conversation is there. No prompt is sent. Shown by a package or an agent, it
+# waits for Resume.
 wakes = true
