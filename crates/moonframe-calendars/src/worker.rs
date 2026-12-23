@@ -53,7 +53,8 @@ pub(crate) enum Job {
     Act(Act, mpsc::Sender<Result<(), String>>),
     /// The user's answer to a question by its number, or why there is none.
     Answered(u64, Result<bool, String>),
-    /// Something in a calendar changed.
+    /// Something in a calendar changed, which only macOS tells.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Changed,
     /// A mod's message.
     Heard {
