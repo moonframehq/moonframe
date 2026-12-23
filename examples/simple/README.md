@@ -32,6 +32,10 @@ not installed, with the first agent that is.
   agent writes in `~/.config/moonframe/profiles/simple/mods`. It reloads as it
   is saved. The chat is the shell's own, so a window that breaks never takes
   away the means to mend it.
+- What you tick and type in a window is saved as you do it, and is there
+  after the agent's edits and at the next launch. The brief says how, and the
+  check the agent runs after each edit fails on a window whose `init` ignores
+  what was saved.
 - The brief the agent gets with the first prompt is in
   `components/simple-chat.luau`.
 - A new chat starts in the agent's mode that asks before it acts; Claude's
@@ -108,6 +112,9 @@ its own with `region`:
 
 A plugin reads what Simple's providers share, as any mod, and can hear which
 chat is shown on `simple/chats` (below). It can't message the shell or a chat.
+For the date and timers it has `app.clock`
+([docs/plugins.md](../../docs/plugins.md#the-time)). There are a few to try in
+[examples/plugins](../plugins).
 
 ### Tabs from the chat
 

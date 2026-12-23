@@ -3085,6 +3085,14 @@ terminal log. There are four kinds:
   - `crates/moonframe-git` is the example, with tests that drive it through
     a `Handle::new`.
 
+**The time.** Luau has no clock. `clock` is native, in the starter and Simple
+(any app adds `providers/clock` with `kind = "native"`): `app.clock = { today =
+"2026-12-24", day }` (days from 1970-01-01), new at midnight only. For a timer,
+send `provider:clock` `{ start = "<id>", seconds }` and hear `{ clock = "<id>",
+left, ends }` each minute (each second of the last one), then `{ clock =
+"<id>", done = true }`; `{ stop = "<id>" }` answers `{ clock, stopped = true,
+left }`. To go on after a restart, send `{ start = "<id>", ends }` from `init`.
+
 **Built-in providers.** `git` is native (Rust in the app); `system` is
 wasm; the rest are process providers in bash (3.2 or later), macOS and
 Linux; on Windows they need a bash such as Git Bash, and `agents` does

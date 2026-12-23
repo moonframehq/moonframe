@@ -52,7 +52,11 @@ A window with things to click keeps `state`:
 ```lua
 local checkbox = use "checkbox"
 
-local STEPS = { "Write ten titles", "Show them to five friends" }
+-- What they tick is saved under `id`: keep it when you change the words.
+local STEPS = {
+	{ id = "titles", label = "Write ten titles" },
+	{ id = "friends", label = "Show them to five friends" },
+}
 
 return mod {
 	tab = { title = "Checklist", icon = "list-checks", props = { chat = "right", small = true } },
@@ -70,7 +74,7 @@ return mod {
 	view = function(state, app)
 		local rows = {}
 		for _, step in STEPS do
-			table.insert(rows, checkbox { label = step, checked = state.done[step] == true, msg = { tick = step } })
+			table.insert(rows, checkbox { label = step.label, checked = state.done[step.id] == true, msg = { tick = step.id } })
 		end
 		return ui.column { grow = true, scroll = true, padding = "large",
 			ui.column { max_width = 640, gap = "normal",
@@ -81,6 +85,11 @@ return mod {
 	end,
 }
 ```
+
+What they tick, pick and type is saved as they do it, and `init` gets it back as `previous`, at the next launch and after each of your edits. Losing it is the worst an edit can do:
+- Save under an `id` of its own (`week3-long`), never under what you may change later: a label, a date, an amount, a place in the list.
+- Keep every `id` and field name when you change the window. When one has to change, move what was saved over in `init`.
+- In `init`, fill in only what is missing (`state.done = state.done or {}`). Don't set a field that is there.
 
 # More than one thing to look at
 Beside the chat there is room for about 820 pixels, less than a page and its code need side by side. Give what is worth seeing next to the window a pane of its own: list it in `props`, and draw it when `props.pane` is its id. The app puts it beside the window while both fit, and in a window of its own when they would be too narrow. Don't squeeze two wide things into one view with a split. A website you build is the usual one: its code in the window, the page in a pane.
