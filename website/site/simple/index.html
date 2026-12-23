@@ -13,7 +13,7 @@
 <meta property="og:title" content="Simple · Moonframe apps">
 <meta property="og:description" content="One small chat that becomes the app you need. Say what you’re doing, and your agent builds the window for it.">
 <meta property="og:image" content="https://moonframe.dev/img/full/simple.png">
-<meta property="og:image:alt" content="Six windows for six requests: job offers to compare, a running plan, a moving board, a Spanish quiz, a wedding toast and a road trip">
+<meta property="og:image:alt" content="Four windows for four requests: whether to rent or buy, a bakery’s website, a wedding toast and a weekend trip">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="/img/simple-icon.png">
 <link rel="stylesheet" href="/apps/collection.css">
@@ -45,28 +45,40 @@
   </div>
   <div class="aside">
     <p class="get"><span class="button pending">Downloads arrive with apps 1.11.0</span></p>
-    <div class="actions"><a href="#install">How to run it</a><a href="/img/full/simple.png" id="tour">Take the tour →</a></div>
+    <div class="actions"><a href="#install">How to run it</a><a href="#film">▶ Watch 2:23</a><a href="#try">Try it here</a></div>
     <small>Arrives in apps 1.11.0 &nbsp; · &nbsp; macOS &amp; Linux</small>
   </div>
 </section>
 <link rel="stylesheet" href="/simple/live/live.css">
+<section class="part film" id="film">
+  <div class="screen"><video controls playsinline preload="none" poster="tour.webp" aria-label="Simple, a 2:23 film">
+    <source src="tour.mp4" type="video/mp4">
+    <track kind="captions" srclang="en" label="English" src="tour.vtt">
+  </video><button type="button" class="play" hidden>▶ Watch 2:23</button></div>
+  <p class="live-note">This is the real app. The agent’s replies are scripted, to keep the film short.</p>
+</section>
+<section class="part" id="try">
+  <h2>Now try it</h2>
+  <p>Pick a request, or type your own. Then ask for a change: add something, move the chat, turn it green, undo.</p>
+</section>
 <section id="live" aria-label="Simple, live">
   <div class="scenes" data-part="scenes" role="group" aria-label="Pick a request"></div>
-  <div class="app">
-    <div class="bar"><span data-part="title"></span><button type="button" data-part="toggle" aria-expanded="false">See its code</button></div>
+  <div class="stage"><div class="app">
+    <div class="bar"><span data-part="title"></span><div class="tools"><button type="button" data-part="toggle" aria-expanded="false">See its code</button><button type="button" data-part="new" aria-label="New chat" title="New chat"></button></div></div>
     <div class="body">
       <div class="window" data-part="window"></div>
       <div class="chat">
         <div class="log" data-part="log" aria-live="polite" tabindex="0"></div>
         <div class="next" data-part="next"></div>
-        <form data-part="form"><input aria-label="Message" autocomplete="off"><button aria-label="Send">↑</button></form>
+        <form data-part="form"><input aria-label="Message" autocomplete="off" maxlength="400"><button aria-label="Send"></button></form>
+        <p class="under">Stand-in agent · no model behind it</p>
       </div>
-      <pre class="code" data-part="code" tabindex="0" hidden><code></code></pre>
+      <pre class="code" data-part="code" tabindex="0" hidden></pre>
     </div>
-  </div>
-  <a class="still" href="/img/full/simple.png"><img src="/img/full/simple.png" alt="Six windows for six requests: job offers to compare, a running plan, a moving board, a Spanish quiz, a wedding toast and a road trip"></a>
+  </div></div>
+  <a class="still" href="/img/full/simple.png"><img src="/img/full/simple.png" alt="Four windows for four requests: whether to rent or buy, a bakery’s website, a wedding toast and a weekend trip"></a>
 </section>
-<p class="live-note">This is live: Simple’s windows, on Moonframe’s own components, running in your browser. The requests and answers here are written in advance. In the app, your own agent answers what you type and writes the window for it.</p>
+<p class="live-note">The windows run for real, right here in your browser, and each request edits their code. The agent is a stand-in that knows a few dozen kinds of request, and the git work is a replay of a change we made to Simple. In the app, your own agent takes any request and writes the window for it.</p>
 <script type="module" src="/simple/live/live.js"></script>
 <section id="features" aria-label="Features">
   <div><span class="label">§ I</span><h3>Start with a question</h3><p>It opens as one small chat. When a few sentences are enough, a chat is all it stays.</p></div>
@@ -75,11 +87,11 @@
 </section>
 <section class="shots">
   <figure>
-    <a class="frame" href="/img/full/simple.png"><img src="/img/full/simple.png" alt="Six windows for six requests: job offers to compare, a running plan, a moving board, a Spanish quiz, a wedding toast and a road trip" fetchpriority="high"></a>
+    <a class="frame" href="/img/full/simple.png"><img src="/img/full/simple.png" alt="Four windows for four requests: whether to rent or buy, a bakery’s website, a wedding toast and a weekend trip" fetchpriority="high"></a>
     <img class="seal" src="/apps/seal.svg" alt="">
     <figcaption>
       <span class="label">Fig. 01</span>
-      <a href="/img/full/simple.png" data-alt="Six windows for six requests: job offers to compare, a running plan, a moving board, a Spanish quiz, a wedding toast and a road trip" aria-current="true">Windows</a> <a href="trip.png" data-alt="A road trip on a map, with a list of stops and drive times, beside the chat that planned it">Travel</a> <a href="project.png" data-alt="A new Rust project’s files, code editor and shell beside the chat">Code</a> <a href="chat.png" data-alt="A plain question answered in Simple’s small chat window">Just ask</a>
+      <a href="/img/full/simple.png" data-alt="Four windows for four requests: whether to rent or buy, a bakery’s website, a wedding toast and a weekend trip" aria-current="true">Windows</a> <a href="rent.webp" data-alt="A rent or buy calculator with a chart and sliders, beside the chat that asked for it">Decide</a> <a href="project.webp" data-alt="A bakery website’s files, code and shell, with the page itself beside the chat">Code</a> <a href="toast.webp" data-alt="A wedding toast in an editor, beside the chat that helps write it">Write</a> <a href="trip.webp" data-alt="A weekend trip on a map with photos of a stop, a budget tab and the chat">Travel</a> <a href="chat.webp" data-alt="A plain question answered in Simple’s small chat window">Just ask</a>
     </figcaption>
   </figure>
 </section>

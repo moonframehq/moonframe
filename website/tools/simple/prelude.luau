@@ -19,12 +19,13 @@ local function element(kind: string, primary: string?)
 		return props
 	end
 end
-for _, kind in { "row", "column", "divider", "spacer", "input", "line" } do
+for _, kind in { "row", "column", "divider", "spacer", "input", "line", "map", "overlay" } do
 	element(kind)
 end
 element("text", "text")
 element("icon", "name")
 element("button", "label")
+element("image", "src")
 
 local FILES: { [string]: () -> any } = {}
 local WINDOWS: { [string]: () -> any } = {}
@@ -39,6 +40,49 @@ local function mod(definition: any)
 	return definition
 end
 
+-- A component that keeps a state gets its own messages, as in the app: they
+-- go out marked with whose they are. `parts` is every such state, by id.
+local parts: { [string]: any } = {}
+local live: { [string]: any } = {}
+local SENDS = { "msg", "change", "pointer", "toggle", "accept", "locate", "routed", "dismiss" }
+
+local function claim(node: any, part: string)
+	if type(node) ~= "table" then
+		return
+	end
+	if node.to == "parent" then
+		node.to = nil
+	else
+		for _, key in SENDS do
+			local msg = node[key]
+			if msg ~= nil and msg ~= false and not (type(msg) == "table" and msg.part) then
+				node[key] = { part = part, msg = msg }
+			end
+		end
+	end
+	for _, pin in node.pins or {} do
+		claim(pin, part)
+	end
+	claim(node.content, part)
+	for index, child in node do
+		if type(index) == "number" then
+			claim(child, part)
+		end
+	end
+end
+
+local function stateful(name: string, definition: any, props: any): any
+	local part = `{name}:{props.id or ""}`
+	if not live[part] then
+		-- What it sends as it starts goes to providers, which the page hasn't.
+		parts[part] = if definition.init then (definition.init(parts[part], props)) else parts[part]
+	end
+	live[part] = { update = definition.update, props = props }
+	local tree = definition.build(props, parts[part], APP)
+	claim(tree, part)
+	return tree
+end
+
 local function use(name: string)
 	if not loaded[name] then
 		local definition = (FILES[name] or error(`no component {name}`))()
@@ -46,7 +90,10 @@ local function use(name: string)
 			STYLES[rule] = look
 		end
 		loaded[name] = function(props: any)
-			return definition.build(props or {})
+			if definition.update then
+				return stateful(name, definition, props or {})
+			end
+			return definition.build(props or {}, nil, APP)
 		end
 	end
 	return loaded[name]
