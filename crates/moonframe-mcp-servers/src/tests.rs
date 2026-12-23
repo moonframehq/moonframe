@@ -146,6 +146,21 @@ fn turning_off_and_removing_change_what_chats_get() {
 }
 
 #[test]
+fn a_change_forgets_what_sheprd_said_before_it() {
+    let mut harness = Harness::new();
+    harness.send("shell", json!({ "add": "linear" }));
+    harness.send("shell", json!({ "disable": "linear" }));
+    // What Sheprd said while it was off.
+    harness.provider.status =
+        Some(sheprd::parse(r#"[{"name":"linear","status":"disabled","inventory":[]}]"#).unwrap());
+    let view = harness.send("shell", json!({ "enable": "linear" }));
+    // Asked again, not shown as needing a sign-in from the old answer; with
+    // no Sheprd here, that is "unknown".
+    assert_eq!(server(&view, "linear")["state"], "unknown");
+    assert!(harness.provider.status.is_none());
+}
+
+#[test]
 fn credentials_are_left_to_sheprd() {
     let mut harness = Harness::new();
     harness.send("shell", json!({ "add": "linear" }));

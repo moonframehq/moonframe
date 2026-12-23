@@ -84,12 +84,19 @@ impl Provider {
     }
 
     fn look(&mut self) {
-        if let Some(program) = &self.sheprd {
-            self.status = sheprd::status(program)
-                .inspect_err(|error| tracing::debug!("mcp: sheprd status: {error}"))
-                .ok();
-        }
+        self.refresh();
         self.imports = herdr_mcp::gateway::sourced_candidates().ok();
+    }
+
+    /// Asks Sheprd again what it says of each server: a change to the list
+    /// (on, off, added, signed in) changes it, and a status kept from before
+    /// would show a server's old state.
+    fn refresh(&mut self) {
+        self.status = self.sheprd.as_ref().and_then(|program| {
+            sheprd::status(program)
+                .inspect_err(|error| tracing::debug!("mcp: sheprd status: {error}"))
+                .ok()
+        });
     }
 
     fn act(&mut self, action: &str, message: &Value) -> Result<(), String> {
@@ -134,9 +141,7 @@ impl Provider {
             .sheprd
             .as_ref()
             .ok_or("Sheprd keeps MCP sign-ins: install it, then try again")?;
-        sheprd::review(program, operation, name)?;
-        self.status = sheprd::status(program).ok();
-        Ok(())
+        sheprd::review(program, operation, name)
     }
 }
 
@@ -172,7 +177,9 @@ impl Native for Provider {
             return;
         };
         let result = if self.managers.allows(from) {
-            self.act(action, &message)
+            let result = self.act(action, &message);
+            self.refresh();
+            result
         } else {
             Err(format!(
                 "`{from}` may not change MCP servers: only the mods in providers/mcp's `managers` may"
