@@ -65,7 +65,7 @@ return component {
 				},
 			},
 			framed and props.status and status_line(props.status),
-			props.state.app and not open and app_gone { id = `gone-{props.state.app}` },
+			props.state.app and not props.apps.all[props.state.app] and app_gone { id = `gone-{props.state.app}` },
 			-- Once, as the bar first shows: the rest keeps its width.
 			framed and make_room { id = "rail-room", width = (props.window.width or 680) + RAIL, height = props.window.height or 480 },
 		}

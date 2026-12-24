@@ -213,3 +213,18 @@ fn an_app_another_window_takes_off_gives_the_chat_back_as_seen() {
         assert_eq!(state(&ws, "viewing"), Some(Data::from("a")));
     }
 }
+
+#[test]
+fn a_window_too_low_for_the_bar_keeps_the_app_picked() {
+    let (_dir, mut ws) = simple(&["activity"]);
+    chats(&mut ws, &[], &[]);
+    sized(&mut ws, 1100, 700);
+    ws.send(
+        SHELL,
+        SHELL,
+        Data::map([("activity", "in-activity".into())]),
+    );
+    sized(&mut ws, 680, 184);
+    let state = ws.slot(SHELL).unwrap().state().unwrap().unwrap();
+    assert_eq!(state.get("app"), Some(&Data::from("in-activity")));
+}
