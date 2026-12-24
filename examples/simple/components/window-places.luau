@@ -122,16 +122,20 @@ local function close(state: State, chat: string, key: string): any
 	return { to = "app:window", msg = { close = state.mods[chat], id = copy_of(key) } }
 end
 
--- What the shell lays out (`panes` beside the chat, and what is `out`), and
--- tells the agent (`views`), by chat.
+-- What the shell lays out (`panes` beside the chat, and what is `out`), its
+-- `tabs` wherever they show, and what it tells the agent (`views`), by chat.
 local function placed(state: State): any
 	local chats: { [string]: any } = {}
 	for chat, kept in state.chats do
 		local views: { { id: string, title: string, at: string } } = {}
 		local panes: { { key: string, title: string, min: number, order: number } } = {}
+		local tabs: { [string]: boolean } = {}
 		local out: { [string]: boolean } = {}
 		for key, view in kept do
 			table.insert(views, { id = key, title = view.title, at = view.at })
+			if string.sub(key, 1, 4) == "tab-" then
+				tabs[key] = true
+			end
 			if view.at ~= "beside" then
 				out[key] = true
 			elseif string.sub(key, 1, 5) == "pane-" then
@@ -144,7 +148,7 @@ local function placed(state: State): any
 		table.sort(panes, function(a: { order: number }, b: { order: number })
 			return a.order < b.order
 		end)
-		chats[chat] = { views = views, panes = panes, out = out }
+		chats[chat] = { views = views, panes = panes, tabs = tabs, out = out }
 	end
 	return { to = "parent", msg = { placed = chats } }
 end
