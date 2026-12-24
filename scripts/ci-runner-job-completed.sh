@@ -7,12 +7,14 @@
 # The VMs are shared with another organization's runner, whose jobs need disk
 # too, so once a job ends with the VM short of space this checkout's build
 # gives some back: incremental caches first, then the whole `target/` if the
-# disk is still under MOONFRAME_CI_AFTER_FREE_GB (default 15) free. The
+# disk is still under MOONFRAME_CI_AFTER_FREE_GB (default 25) free. The
 # job-start cleanup (scripts/ci-clean-self-hosted.sh) prunes it more finely
-# before the next build. Housekeeping never fails the job it follows.
+# before the next build. Dropping target/ is cheap where the runner has a
+# warm sccache (RUSTC_WRAPPER): a clean moonframe-app build measured 98 s
+# against 378 s without it. Housekeeping never fails the job it follows.
 set -uo pipefail
 
-threshold=${MOONFRAME_CI_AFTER_FREE_GB:-15}
+threshold=${MOONFRAME_CI_AFTER_FREE_GB:-25}
 [[ $threshold =~ ^[0-9]+$ ]] || { echo "MOONFRAME_CI_AFTER_FREE_GB must be a whole number" >&2; exit 0; }
 target=${GITHUB_WORKSPACE:-}/target
 [[ -n ${GITHUB_WORKSPACE:-} && -d $target && ! -L $target ]] || exit 0
