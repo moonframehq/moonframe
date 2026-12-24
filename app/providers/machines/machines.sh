@@ -130,7 +130,8 @@ EOF
 act() {
     local line=$1 action name
     for action in start claim release suspend; do
-        name=$(printf '%s' "$line" | sed -n "s/.*\"message\":{\"$action\":\"\\([A-Za-z0-9._-]*\\)\"}.*/\\1/p")
+        # A plain word starting with a letter or digit: never an option.
+        name=$(printf '%s' "$line" | sed -n "s/.*\"message\":{\"$action\":\"\\([A-Za-z0-9][A-Za-z0-9._-]*\\)\"}.*/\\1/p")
         [ -n "$name" ] && break
     done
     [ -n "$name" ] || return

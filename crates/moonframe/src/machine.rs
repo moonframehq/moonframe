@@ -3,7 +3,8 @@
 //! notes which of them it painted on screen, and only a machine some
 //! element shows is captured (see [`capture`]). A worker's news wakes only
 //! the views showing that machine. With `control`, the pointer, the wheel
-//! and keys go to the guest through [`control`].
+//! and keys go to the guest through [`control`]; what is queued for it is
+//! dropped once no element on screen controls it.
 
 mod capture;
 mod command;
@@ -40,7 +41,8 @@ const DRAG: f32 = 4.;
 pub(crate) enum Event {
     /// A new frame or state: the views showing it draw again.
     Changed(Target),
-    /// No element shows it any more and its worker ended: its pictures go.
+    /// No element shows it any more and its worker ended, letting go of
+    /// its frame: its pictures go, unless a worker runs for it again.
     Stopped(Target),
 }
 
@@ -133,6 +135,9 @@ pub(crate) fn listen(cx: &Context<MoonframeApp>) {
                     }
                 },
                 Event::Stopped(target) => {
+                    if capture::running(&target) {
+                        return;
+                    }
                     let gone = STATE.with_borrow_mut(|state| state.pictures.remove(&target));
                     for picture in gone
                         .into_iter()
@@ -152,8 +157,16 @@ pub(crate) fn listen(cx: &Context<MoonframeApp>) {
 pub(crate) fn drawn(key: &str, setup: Setup, cx: &App) -> FocusHandle {
     STATE.with_borrow_mut(|state| {
         if let Some(element) = state.elements.get_mut(key) {
+            let was = element.setup.control.then(|| element.setup.target.clone());
             element.setup = setup;
-            return element.focus.clone();
+            let focus = element.focus.clone();
+            let still = element.setup.control.then_some(&element.setup.target);
+            if let Some(was) = was
+                && still != Some(&was)
+            {
+                state.release(&was);
+            }
+            return focus;
         }
         let focus = cx.focus_handle();
         state.elements.insert(key.to_owned(), Element {
@@ -178,21 +191,22 @@ pub(crate) fn painted(
     bounds: Bounds<Pixels>,
     visible: bool,
 ) -> Option<(Snapshot, Option<Told>)> {
-    let (target, shown) = STATE.with_borrow_mut(|state| {
+    let (target, shown, events) = STATE.with_borrow_mut(|state| {
         let window = state.elements.get(key)?.setup.window;
         let sweep = state.sweeps.get(&window).copied().unwrap_or_default();
         let element = state.elements.get_mut(key)?;
         element.swept = sweep;
+        let controlled = element.visible && element.setup.control;
         element.visible = visible;
         element.bounds = bounds;
         let target = element.setup.target.clone();
-        Some((target.clone(), state.shown(&target)))
+        if controlled && !visible {
+            state.release(&target);
+        }
+        let shown = state.shown(&target);
+        Some((target, shown, state.events.clone()?))
     })?;
-    let shared = capture::shared(&target);
-    if let Some(events) = STATE.with_borrow(|state| state.events.clone()) {
-        shared.show(shown, &events);
-    }
-    let snapshot = shared.snapshot();
+    let snapshot = capture::show(&target, shown, &events);
     let told = Told {
         status: snapshot.status.clone(),
         size: snapshot.size,
@@ -225,8 +239,39 @@ impl State {
             return;
         };
         for target in targets {
-            capture::shared(&target).show(self.shown(&target), events);
+            capture::show(&target, self.shown(&target), events);
         }
+    }
+
+    /// An element stopped controlling `target` on screen: unless another
+    /// still does, what is queued for it and not yet run is dropped.
+    fn release(&self, target: &Target) {
+        let controlled = self.elements.values().any(|element| {
+            element.visible && element.setup.control && element.setup.target == *target
+        });
+        if !controlled {
+            control::cancel(target);
+        }
+    }
+
+    /// Forgets the elements `gone` says go, then tells their machines.
+    fn forget(&mut self, gone: impl Fn(&Element) -> bool) {
+        let mut targets = HashSet::new();
+        let mut controlled = HashSet::new();
+        self.elements.retain(|_, element| {
+            if !gone(element) {
+                return true;
+            }
+            if element.setup.control {
+                controlled.insert(element.setup.target.clone());
+            }
+            targets.insert(element.setup.target.clone());
+            false
+        });
+        for target in &controlled {
+            self.release(target);
+        }
+        self.reshow(targets);
     }
 }
 
@@ -267,15 +312,7 @@ pub(crate) fn sweep() -> impl IntoElement {
                 let sweep = state.sweeps.entry(id).or_default();
                 let now = *sweep;
                 *sweep += 1;
-                let mut gone = HashSet::new();
-                state.elements.retain(|_, element| {
-                    let stale = element.setup.window == id && element.swept + 1 < now;
-                    if stale {
-                        gone.insert(element.setup.target.clone());
-                    }
-                    !stale
-                });
-                state.reshow(gone);
+                state.forget(|element| element.setup.window == id && element.swept + 1 < now);
             });
         },
     )
@@ -286,15 +323,7 @@ pub(crate) fn sweep() -> impl IntoElement {
 pub(crate) fn window_closed(id: WindowId) {
     STATE.with_borrow_mut(|state| {
         state.sweeps.remove(&id);
-        let mut gone = HashSet::new();
-        state.elements.retain(|_, element| {
-            let closed = element.setup.window == id;
-            if closed {
-                gone.insert(element.setup.target.clone());
-            }
-            !closed
-        });
-        state.reshow(gone);
+        state.forget(|element| element.setup.window == id);
     });
 }
 

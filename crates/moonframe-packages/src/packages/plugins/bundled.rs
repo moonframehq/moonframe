@@ -677,6 +677,7 @@ access = "Web requests to Open-Meteo"
             "Focus Timer",
             "Notes",
             "Simple Threads",
+            "VMs",
             "Weather",
         ]);
         for plugin in &simple_plugins {

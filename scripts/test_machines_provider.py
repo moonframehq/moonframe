@@ -51,6 +51,8 @@ class MachinesProviderTest(unittest.TestCase):
             {"from": "vms", "message": {"start": "default"}},
             {"from": "vms", "message": {"delete": "default"}},
             {"from": "vms", "message": {"start": "a; rm -rf /"}},
+            {"from": "vms", "message": {"suspend": "--host=evil"}},
+            {"from": "vms", "message": {"release": "-x"}},
         ], """
             echo "$*" >> LOG
             [ "$2" = list ] && exit 4

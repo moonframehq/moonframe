@@ -28,6 +28,7 @@ ui.map { pins = {} }
     def test_what_a_live_app_asks_for_selects_its_features(self):
         refs = references('''
 ui.video { source = "scan" }
+ui.machine { name = "default" }
 local asked = { { to = "app:awake" }, { to = "app:dock" }, { to = "app:guard" }, { to = "app:restart" },
   { to = "app:share" }, { to = "app:status-item" }, { to = "app:hotkey" }, { to = "app:pdf" } }
 local notice = app.crash
@@ -35,7 +36,7 @@ local shown = app.displays
 local spot = { display = "external" }
 ''', set())
         self.assertEqual(refs.features, {"awake", "browser", "crash", "displays", "dock", "guard", "hotkey",
-                                         "restart", "share", "status-item", "video"})
+                                         "machine", "restart", "share", "status-item", "video"})
 
     def test_escaped_and_long_literal_imports(self):
         refs = references(r'''use "\x63ard"; use [=[badge]=]; use('\099ode')''', set())
@@ -122,6 +123,9 @@ class PlanTests(unittest.TestCase):
         # Only the windows its agents write use the reader, and what it draws with.
         self.assertLessEqual({"feed-reader", "feed-follow", "notice"}, plan.chosen["components"])
         self.assertLessEqual({"feeds", "html"}, plan.chosen["features"])
+        # A machine's screen, which its agents name, and the provider it lists them with.
+        self.assertIn("machine-screen", plan.chosen["components"])
+        self.assertIn("machine", plan.chosen["features"])
 
     def test_document_capabilities_can_be_requested_explicitly(self):
         for feature in ("math", "syntax"):

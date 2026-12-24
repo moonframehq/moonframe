@@ -279,6 +279,9 @@ def plan(files=None, *, nightly=False):
             flags.add("rune")
         elif path in {"scripts/test_t3_provider.py", "app/providers/t3/t3.py"}:
             flags.update(["lint", "t3"])
+        elif path == "scripts/test_machines_provider.py":
+            # The machines provider's test runs with the types step.
+            flags.update(["lint", "types"])
         elif path.startswith(("scripts/setup-luau-lsp", "scripts/luau-types")):
             flags.update(["lint", "types"])
             select(TYPED, "ui")
@@ -332,6 +335,8 @@ def plan(files=None, *, nightly=False):
                 flags.update(["lint", "t3"])
         elif path.startswith("app/providers/") and (base in {"provider.toml", "published.json"} or path.endswith(".sh")):
             flags.update(["ui", "catalogue", "repository"])
+            if path.startswith("app/providers/machines/"):
+                flags.add("types")  # runs its test against a fake sheprd
             examples.add("*")
             select(PRODUCTS, "ui")
         elif path == "app/plugins.toml":

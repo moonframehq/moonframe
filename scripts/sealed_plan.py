@@ -37,6 +37,7 @@ FEATURES = set(NATIVES.values()) | {
     "hotkey",
     "html",
     "http",
+    "machine",
     "map",
     "markdown",
     "math",

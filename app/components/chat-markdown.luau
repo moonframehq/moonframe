@@ -359,13 +359,18 @@ local function machine_parts(text: string): { Part }?
 	local kept: { string } = {}
 	local fence: string? = nil
 	local found = false
+	-- Code stays code, as `rewritten` reads it: fenced, or indented.
+	local is_code = indented_code()
 	for _, line in string.split(text, "\n") do
 		local mark = string.match(line, "^%s*(```+)") or string.match(line, "^%s*(~~~+)")
-		local label, name = string.match(line, "^%s*%[([^%]]*)%]%(machine:([%w%._%-]+)%)%s*$")
+		local label, name = string.match(line, "^%s*%[([^%]]*)%]%(machine:(%w[%w%._%-]*)%)%s*$")
 		if fence then
-			if mark and string.sub(mark, 1, 1) == string.sub(fence, 1, 1) and #mark >= #fence then
+			if mark and string.sub(mark, 1, 1) == string.sub(fence, 1, 1) and #mark >= #fence
+				and string.match(line, "^%s*[`~]+%s*$") then
 				fence = nil
 			end
+		elseif is_code(line) then
+			-- kept as it is
 		elseif mark then
 			fence = mark
 		elseif name then
@@ -448,7 +453,8 @@ return component {
 					max_width = 720,
 					shrink = false,
 					machine_screen {
-						id = `{props.id or "answer"}-{i}-{part.machine}`,
+						-- An instance id is letters, digits, `-` and `_`, 64 at most.
+						id = `{string.sub(string.gsub(props.id or "answer", "[^%w_%-]", "-"), 1, 48)}-machine-{i}`,
 						name = part.machine,
 						title = if part.label and part.label ~= "" then part.label else nil,
 						compact = true,

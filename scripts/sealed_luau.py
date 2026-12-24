@@ -230,7 +230,7 @@ def references(text, provider_names):
                 refs.providers.add(name)
             if category == "providers" and name in APP_DATA:
                 refs.features.add(APP_DATA[name])
-            if category == "features" and name in ("terminal", "browser", "diagram", "html", "map", "markdown", "tracks", "video", "web_view"):
+            if category == "features" and name in ("terminal", "browser", "diagram", "html", "machine", "map", "markdown", "tracks", "video", "web_view"):
                 refs.features.add(name.replace("_", "-"))
                 if name == "terminal":
                     refs.features.add(terminal_engine(tokens, i + (3 if after.value == "." else 4)))

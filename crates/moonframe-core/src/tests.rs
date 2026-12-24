@@ -23,6 +23,7 @@ mod cairn;
 mod chat_activity;
 mod chat_composer;
 mod chat_embeds;
+mod chat_machine;
 mod chat_messages;
 mod chat_nav;
 mod chat_next;

@@ -53,6 +53,7 @@ fn compiled() -> std::collections::BTreeMap<String, bool> {
         "html",
         "http",
         "location",
+        "machine",
         "map",
         "map-benchmark",
         "map-vector",

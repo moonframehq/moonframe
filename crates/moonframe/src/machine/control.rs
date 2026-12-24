@@ -1,16 +1,15 @@
 //! What a `ui.machine` with `control` sends its guest: each machine has a
-//! queue and a thread that runs its commands in order, folding typing in
+//! queue and one thread that runs its commands in order, folding typing in
 //! a row into one command and pointer moves into the last, so a slow
-//! command never holds up the window. The thread ends once idle.
+//! command never holds up the window. The thread owns its queue until it
+//! ends, idle with nothing left, so a machine never has two. Letting go of
+//! control drops what is queued and not yet run.
 
 use {
     super::command::{self, Act, Target},
     std::{
-        collections::HashMap,
-        sync::{
-            LazyLock, Mutex, MutexGuard, PoisonError,
-            mpsc::{self, Receiver, RecvTimeoutError, Sender},
-        },
+        collections::{HashMap, VecDeque},
+        sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError},
         thread,
         time::Duration,
     },
@@ -19,54 +18,100 @@ use {
 /// How long a machine's thread waits for another command before it ends.
 const IDLE: Duration = Duration::from_secs(30);
 
-static QUEUES: LazyLock<Mutex<HashMap<Target, Sender<Act>>>> = LazyLock::new(Mutex::default);
+/// Runs one command in the guest.
+type Perform = fn(&Target, &Act);
 
-fn queues() -> MutexGuard<'static, HashMap<Target, Sender<Act>>> {
+/// A machine's commands not yet run.
+struct Queue {
+    acts: VecDeque<Act>,
+    /// Counts the times its commands were dropped: a thread runs what it
+    /// took only while this is what it was then.
+    cancels: u64,
+    /// Wakes its thread for a new command.
+    wake: Arc<Condvar>,
+}
+
+/// Each machine whose thread runs, by the thread's queue.
+static QUEUES: LazyLock<Mutex<HashMap<Target, Queue>>> = LazyLock::new(Mutex::default);
+
+fn queues() -> MutexGuard<'static, HashMap<Target, Queue>> {
     QUEUES.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Queues `act` for `target`, after what was sent it before.
 pub(super) fn send(target: &Target, act: Act) {
-    let mut queues = queues();
-    let act = match queues.get(target) {
-        Some(queue) => match queue.send(act) {
-            Ok(()) => return,
-            Err(mpsc::SendError(act)) => act,
-        },
-        None => act,
-    };
-    let (queue, commands) = mpsc::channel();
-    let _ = queue.send(act);
-    let worker = target.clone();
-    let started = thread::Builder::new()
-        .name(format!("machine-input-{}", target.name))
-        .spawn(move || run(&worker, &commands));
-    match started {
-        Ok(_) => {
-            queues.insert(target.clone(), queue);
-        },
-        Err(error) => tracing::warn!("ui.machine: cannot start input thread: {error}"),
+    enqueue(target, act, IDLE, perform);
+}
+
+/// Drops what `target` has queued and not yet started: control was let go.
+pub(super) fn cancel(target: &Target) {
+    if let Some(queue) = queues().get_mut(target) {
+        queue.acts.clear();
+        queue.cancels += 1;
     }
 }
 
-fn run(target: &Target, commands: &Receiver<Act>) {
-    loop {
-        let first = match commands.recv_timeout(IDLE) {
-            Ok(act) => act,
-            Err(RecvTimeoutError::Disconnected) => return,
-            Err(RecvTimeoutError::Timeout) => {
-                // Gone from the map first, so the next command starts a
-                // new thread; what came meanwhile is still done.
-                queues().remove(target);
-                let rest: Vec<Act> = commands.try_iter().collect();
-                perform(target, fold(rest));
-                return;
-            },
-        };
-        let mut waiting = vec![first];
-        waiting.extend(commands.try_iter());
-        perform(target, fold(waiting));
+fn enqueue(target: &Target, act: Act, idle: Duration, perform: Perform) {
+    let mut queues = queues();
+    if let Some(queue) = queues.get_mut(target) {
+        queue.acts.push_back(act);
+        queue.wake.notify_one();
+        return;
     }
+    let wake = Arc::new(Condvar::new());
+    queues.insert(target.clone(), Queue {
+        acts: VecDeque::from([act]),
+        cancels: 0,
+        wake: wake.clone(),
+    });
+    let worker = target.clone();
+    let started = thread::Builder::new()
+        .name(format!("machine-input-{}", target.name))
+        .spawn(move || run(&worker, &wake, idle, perform));
+    if let Err(error) = started {
+        queues.remove(target);
+        tracing::warn!("ui.machine: cannot start input thread: {error}");
+    }
+}
+
+/// Runs `target`'s commands until none came for `idle`; then takes its
+/// queue away, with nothing in it, under the lock [`enqueue`] starts
+/// threads under.
+fn run(target: &Target, wake: &Condvar, idle: Duration, perform: Perform) {
+    let mut held = queues();
+    loop {
+        let Some(queue) = held.get_mut(target) else {
+            return;
+        };
+        if queue.acts.is_empty() {
+            let (guard, waited) = wake
+                .wait_timeout(held, idle)
+                .unwrap_or_else(PoisonError::into_inner);
+            held = guard;
+            if waited.timed_out() && held.get(target).is_some_and(|q| q.acts.is_empty()) {
+                held.remove(target);
+                return;
+            }
+            continue;
+        }
+        let taken = queue.cancels;
+        let acts = fold(queue.acts.drain(..).collect());
+        drop(held);
+        for act in acts.into_iter().flat_map(Act::spelled) {
+            if cancelled(target, taken) {
+                break;
+            }
+            perform(target, &act);
+        }
+        held = queues();
+    }
+}
+
+/// Whether `target`'s commands were dropped since `taken`.
+fn cancelled(target: &Target, taken: u64) -> bool {
+    queues()
+        .get(target)
+        .is_none_or(|queue| queue.cancels != taken)
 }
 
 /// `acts` with each folded into the one before where it can be.
@@ -80,28 +125,108 @@ fn fold(acts: Vec<Act>) -> Vec<Act> {
     folded
 }
 
-fn perform(target: &Target, acts: Vec<Act>) {
-    if acts.is_empty() {
-        return;
-    }
-    let binary = match command::binary() {
-        Ok(binary) => binary,
-        Err(error) => {
-            tracing::warn!("ui.machine: {error}");
-            return;
-        },
-    };
-    for act in acts.into_iter().flat_map(Act::spelled) {
-        if let Err(error) = command::run(&binary, &command::act(target, &act)) {
-            tracing::warn!("ui.machine `{}`: {error}", target.name);
-        }
+fn perform(target: &Target, act: &Act) {
+    let done =
+        command::binary().and_then(|binary| command::run(&binary, &command::act(target, act)));
+    if let Err(error) = done {
+        tracing::warn!("ui.machine `{}`: {error}", target.name);
     }
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
-    use super::*;
+    use {
+        super::*,
+        std::{
+            sync::atomic::{AtomicUsize, Ordering},
+            time::Instant,
+        },
+    };
+
+    /// What the test performers ran, by machine, and how many ran at once.
+    static RAN: LazyLock<Mutex<Vec<(String, Act)>>> = LazyLock::new(Mutex::default);
+    static RUNNING: AtomicUsize = AtomicUsize::new(0);
+    static MOST_RUNNING: AtomicUsize = AtomicUsize::new(0);
+
+    fn machine(name: &str) -> Target {
+        Target {
+            name: name.to_owned(),
+            host: None,
+        }
+    }
+
+    fn ran(name: &str) -> Vec<Act> {
+        RAN.lock()
+            .unwrap()
+            .iter()
+            .filter(|(machine, _)| machine == name)
+            .map(|(_, act)| act.clone())
+            .collect()
+    }
+
+    /// Waits for `name` to have run `count` commands, then a little more.
+    fn settle(name: &str, count: usize) -> Vec<Act> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while ran(name).len() < count && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        thread::sleep(Duration::from_millis(50));
+        ran(name)
+    }
+
+    fn record(target: &Target, act: &Act) {
+        RAN.lock().unwrap().push((target.name.clone(), act.clone()));
+    }
+
+    /// Records, noting how many run at once; only one test uses it.
+    fn counted(target: &Target, act: &Act) {
+        let now = RUNNING.fetch_add(1, Ordering::SeqCst) + 1;
+        MOST_RUNNING.fetch_max(now, Ordering::SeqCst);
+        thread::sleep(Duration::from_micros(200));
+        record(target, act);
+        RUNNING.fetch_sub(1, Ordering::SeqCst);
+    }
+
+    fn slow(target: &Target, act: &Act) {
+        record(target, act);
+        thread::sleep(Duration::from_millis(200));
+    }
+
+    #[test]
+    fn one_thread_runs_a_machines_commands_in_order_across_idle_ends() {
+        let target = machine("control-order-test");
+        let keys: Vec<Act> = (0..200).map(|n| Act::Key(format!("k{n}"))).collect();
+        for (n, key) in keys.iter().enumerate() {
+            // An idle of a millisecond ends the thread between many sends.
+            enqueue(&target, key.clone(), Duration::from_millis(1), counted);
+            if n % 3 == 0 {
+                thread::sleep(Duration::from_millis(1));
+            }
+        }
+        assert_eq!(settle(&target.name, keys.len()), keys);
+        assert_eq!(MOST_RUNNING.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn letting_go_drops_what_is_queued_and_not_yet_run() {
+        let target = machine("control-cancel-test");
+        for n in 0..4 {
+            enqueue(&target, Act::Key(format!("k{n}")), IDLE, slow);
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while ran(&target.name).is_empty() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(1));
+        }
+        cancel(&target);
+        assert_eq!(settle(&target.name, 1), vec![Act::Key("k0".into())]);
+        // What comes after is run.
+        enqueue(&target, Act::Key("after".into()), IDLE, slow);
+        assert_eq!(settle(&target.name, 2), vec![
+            Act::Key("k0".into()),
+            Act::Key("after".into()),
+        ]);
+    }
 
     #[test]
     fn queued_typing_folds_and_order_holds() {

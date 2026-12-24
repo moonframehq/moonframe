@@ -165,9 +165,12 @@ return component {
 	build = function(props: Props, state: State, app: any)
 		app = app or {} -- the gallery's preview draws it without the app
 		local name = props.name or "default"
-		local machine = machine_of(app, name)
+		-- `app.machines` and its actions are this computer's: a machine on
+		-- another host is only watched and driven here, never started or
+		-- suspended, nor taken for a local one of the same name.
+		local machine = if props.host then nil else machine_of(app, name)
 		local machines = app.machines
-		local busy = type(machines) == "table" and machines.busy == `start {name}`
+		local busy = props.host == nil and type(machines) == "table" and machines.busy == `start {name}`
 		local running = machine == nil or machine.state == "running"
 		local compact = props.compact == true
 		local driving = state.control and running
@@ -239,7 +242,7 @@ return component {
 				gap = "none",
 				ui.column { class = "machine-screen-frame", selected = driving, grow = true, gap = "none", screen },
 				driving and ui.text { "Your clicks and keys go to the machine", class = "machine-screen-hint", truncate = true },
-				machines and machines.error and ui.text { machines.error, class = "machine-screen-hint", tone = "danger", truncate = true },
+				props.host == nil and machines and machines.error and ui.text { machines.error, class = "machine-screen-hint", tone = "danger", truncate = true },
 			},
 		}
 	end,

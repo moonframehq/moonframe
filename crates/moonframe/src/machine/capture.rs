@@ -2,8 +2,11 @@
 //! `sheprd machine screenshot` while some `ui.machine` shows it, decodes
 //! each off the main thread, and keeps only the newest as the frame. It
 //! wakes the main thread only for a frame that differs from the last, or a
-//! change of state; once no element has shown the machine for [`GRACE`],
-//! it ends, and nothing runs until one shows it again.
+//! change of state. It ends once no element has shown the machine for
+//! [`GRACE`], or once none has painted it for about as long, which it
+//! checks itself: an element taken away with no frame after it never says
+//! it went. Ending, it lets go of its frame and of the machine's entry, and
+//! nothing runs until an element shows it again.
 
 use {
     super::{
@@ -15,7 +18,8 @@ use {
     std::{
         collections::HashMap,
         hash::{Hash as _, Hasher as _},
-        path::{Path, PathBuf},
+        io::Read as _,
+        path::Path,
         sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError},
         thread,
         time::{Duration, Instant},
@@ -25,6 +29,11 @@ use {
 /// How long a machine stays captured after the last element showing it
 /// went: a tab switched away and back keeps its stream.
 const GRACE: Duration = Duration::from_secs(1);
+/// How long a shown machine goes unpainted before its worker asks its
+/// views to paint it, and then how long it waits for one to before it
+/// ends. A guest whose screen does not change draws no frame, so the ask
+/// tells a screen still on show from one taken away with no frame after.
+const QUIET: Duration = Duration::from_millis(500);
 /// The waits after a failed screenshot: the first, then each after.
 const FIRST_RETRY: Duration = Duration::from_secs(2);
 const LATER_RETRY: Duration = Duration::from_secs(5);
@@ -48,6 +57,16 @@ pub(crate) struct Snapshot {
     pub(crate) status: Status,
 }
 
+impl Snapshot {
+    fn connecting() -> Self {
+        Self {
+            frame: None,
+            size: (0, 0),
+            status: Status::Connecting,
+        }
+    }
+}
+
 struct Inner {
     frame: Option<Arc<RenderImage>>,
     size: (u32, u32),
@@ -57,47 +76,129 @@ struct Inner {
     shown: Option<f32>,
     /// When the last element showing it went.
     hidden_since: Option<Instant>,
+    /// When an element showing it last painted.
+    painted: Instant,
+    /// When the worker, finding it unpainted for [`QUIET`], asked its
+    /// views to paint it; cleared as one does.
+    asked: Option<Instant>,
     running: bool,
 }
 
+/// What a worker does next.
+#[derive(Debug, PartialEq)]
+enum Next {
+    /// Take a screenshot, at most this many a second.
+    Capture(f32),
+    /// Ask the views showing it to paint it.
+    Ask,
+    /// Nothing until then, or until told.
+    Wait(Duration),
+    Stop,
+}
+
+impl Inner {
+    fn new(now: Instant) -> Self {
+        Self {
+            frame: None,
+            size: (0, 0),
+            hash: None,
+            status: Status::Connecting,
+            shown: None,
+            hidden_since: None,
+            painted: now,
+            asked: None,
+            running: false,
+        }
+    }
+
+    /// What a worker whose next screenshot is `due` does at `now`.
+    fn next(&self, now: Instant, due: Instant) -> Next {
+        let Some(fps) = self.shown else {
+            let left = self.hidden_since.map_or(Duration::ZERO, |since| {
+                GRACE.saturating_sub(now.saturating_duration_since(since))
+            });
+            return if left.is_zero() {
+                Next::Stop
+            } else {
+                Next::Wait(left)
+            };
+        };
+        let changes = if now.saturating_duration_since(self.painted) < QUIET {
+            self.painted + QUIET
+        } else {
+            match self.asked {
+                None => return Next::Ask,
+                Some(asked) if now.saturating_duration_since(asked) >= QUIET => {
+                    return Next::Stop;
+                },
+                Some(asked) => asked + QUIET,
+            }
+        };
+        if now >= due {
+            Next::Capture(fps)
+        } else {
+            Next::Wait(due.min(changes).saturating_duration_since(now))
+        }
+    }
+
+    /// Lets go of what it showed: its worker ended.
+    fn stopped(&mut self) {
+        self.running = false;
+        self.frame = None;
+        self.size = (0, 0);
+        self.hash = None;
+        self.status = Status::Connecting;
+    }
+}
+
 /// A machine's stream, shared by its worker and the main thread.
-pub(crate) struct Shared {
+struct Shared {
     target: Target,
     inner: Mutex<Inner>,
-    /// Tells a worker waiting out its grace that an element shows it again.
+    /// Wakes a waiting worker: an element shows it again.
     shown: Condvar,
 }
 
+/// The machines some element shows, or whose worker has yet to end. Taken
+/// before a machine's own lock, never after.
 static MACHINES: LazyLock<Mutex<HashMap<Target, Arc<Shared>>>> = LazyLock::new(Mutex::default);
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The stream of `target`, made the first time it is asked for.
-pub(crate) fn shared(target: &Target) -> Arc<Shared> {
-    lock(&MACHINES)
-        .entry(target.clone())
-        .or_insert_with(|| {
-            Arc::new(Shared {
+/// `target` is shown at `fps` (the most any element showing it asks for),
+/// painted just now, or no longer shown (`None`). Starts its worker if
+/// none runs. What to draw of it.
+pub(crate) fn show(target: &Target, fps: Option<f32>, events: &UnboundedSender<Event>) -> Snapshot {
+    let mut machines = lock(&MACHINES);
+    let shared = match (machines.get(target), fps) {
+        (Some(shared), _) => shared.clone(),
+        (None, None) => return Snapshot::connecting(),
+        (None, Some(_)) => {
+            let shared = Arc::new(Shared {
                 target: target.clone(),
-                inner: Mutex::new(Inner {
-                    frame: None,
-                    size: (0, 0),
-                    hash: None,
-                    status: Status::Connecting,
-                    shown: None,
-                    hidden_since: None,
-                    running: false,
-                }),
+                inner: Mutex::new(Inner::new(Instant::now())),
                 shown: Condvar::new(),
-            })
-        })
-        .clone()
+            });
+            machines.insert(target.clone(), shared.clone());
+            shared
+        },
+    };
+    shared.show(fps, events);
+    drop(machines);
+    shared.snapshot()
+}
+
+/// Whether a worker captures `target` now.
+pub(crate) fn running(target: &Target) -> bool {
+    lock(&MACHINES)
+        .get(target)
+        .is_some_and(|shared| lock(&shared.inner).running)
 }
 
 impl Shared {
-    pub(crate) fn snapshot(&self) -> Snapshot {
+    fn snapshot(&self) -> Snapshot {
         let inner = lock(&self.inner);
         Snapshot {
             frame: inner.frame.clone(),
@@ -106,93 +207,128 @@ impl Shared {
         }
     }
 
-    /// Shown at `fps` (the most any element showing it asks for), or no
-    /// longer shown (`None`). Starts the worker if it is not running.
-    pub(crate) fn show(self: &Arc<Self>, fps: Option<f32>, events: &UnboundedSender<Event>) {
+    /// See [`show`]; called with [`MACHINES`] held.
+    fn show(self: &Arc<Self>, fps: Option<f32>, events: &UnboundedSender<Event>) {
         let mut inner = lock(&self.inner);
         let was = inner.shown;
         inner.shown = fps;
-        match fps {
-            None if was.is_some() => inner.hidden_since = Some(Instant::now()),
-            None => {},
-            Some(_) => {
-                inner.hidden_since = None;
-                if !inner.running {
-                    inner.running = true;
-                    if !matches!(inner.status, Status::Live) {
-                        inner.status = Status::Connecting;
-                    }
-                    let (this, events) = (self.clone(), events.clone());
-                    let started = thread::Builder::new()
-                        .name(format!("machine-{}", self.target.name))
-                        .spawn(move || this.run(&events));
-                    if let Err(error) = started {
-                        inner.running = false;
-                        inner.status = Status::Unavailable(format!("cannot start: {error}"));
-                    }
-                }
-                self.shown.notify_all();
-            },
+        let Some(_) = fps else {
+            if was.is_some() {
+                inner.hidden_since = Some(Instant::now());
+            }
+            return;
+        };
+        inner.hidden_since = None;
+        inner.painted = Instant::now();
+        inner.asked = None;
+        if !inner.running {
+            inner.running = true;
+            if !matches!(inner.status, Status::Live) {
+                inner.status = Status::Connecting;
+            }
+            let (this, events) = (self.clone(), events.clone());
+            let started = thread::Builder::new()
+                .name(format!("machine-{}", self.target.name))
+                .spawn(move || this.run(&events));
+            if let Err(error) = started {
+                inner.running = false;
+                inner.status = Status::Unavailable(format!("cannot start: {error}"));
+            }
         }
+        self.shown.notify_all();
     }
 
-    /// Takes screenshots until no element has shown it for [`GRACE`].
+    /// Takes screenshots until it is no longer shown (see [`Inner::next`]).
     fn run(&self, events: &UnboundedSender<Event>) {
-        let path = scratch(&self.target);
+        let folder = scratch();
         let mut failures = 0u32;
-        while let Some(fps) = self.wait_shown() {
+        let mut due = Instant::now();
+        while let Some(fps) = self.wait_shown(due, events) {
             let started = Instant::now();
-            let taken = command::binary().and_then(|binary| {
-                command::run(&binary, &command::screenshot(&self.target, &path))?;
-                read(&path)
-            });
-            let pause = match taken {
+            let taken = match &folder {
+                Ok(folder) => {
+                    let path = folder.path().join("screen.png");
+                    command::binary().and_then(|binary| {
+                        command::run(&binary, &command::screenshot(&self.target, &path))?;
+                        read(&path)
+                    })
+                },
+                Err(error) => Err(format!("no folder for screenshots: {error}")),
+            };
+            due = match taken {
                 Ok(bytes) => {
                     failures = 0;
                     if self.arrived(&bytes) {
                         let _ = events.unbounded_send(Event::Changed(self.target.clone()));
                     }
-                    Duration::from_secs_f32(1. / fps).saturating_sub(started.elapsed())
+                    started + Duration::from_secs_f32(1. / fps)
                 },
                 Err(reason) => {
                     failures += 1;
                     if self.set_status(Status::Unavailable(reason)) {
                         let _ = events.unbounded_send(Event::Changed(self.target.clone()));
                     }
-                    if failures == 1 {
-                        FIRST_RETRY
-                    } else {
-                        LATER_RETRY
-                    }
+                    Instant::now()
+                        + if failures == 1 {
+                            FIRST_RETRY
+                        } else {
+                            LATER_RETRY
+                        }
                 },
             };
-            thread::sleep(pause);
         }
-        let _ = std::fs::remove_file(&path);
+        drop(folder);
         let _ = events.unbounded_send(Event::Stopped(self.target.clone()));
     }
 
-    /// The rate it is shown at, once some element shows it; `None` (and the
-    /// worker marked stopped) once none has for [`GRACE`].
-    fn wait_shown(&self) -> Option<f32> {
-        let mut inner = lock(&self.inner);
+    /// The rate it is shown at once its next screenshot is `due`; `None`
+    /// once it is no longer shown, its frame let go and its entry gone.
+    fn wait_shown(&self, due: Instant, events: &UnboundedSender<Event>) -> Option<f32> {
         loop {
-            if let Some(fps) = inner.shown {
-                return Some(fps);
+            {
+                let mut inner = lock(&self.inner);
+                loop {
+                    match inner.next(Instant::now(), due) {
+                        Next::Capture(fps) => return Some(fps),
+                        Next::Ask => {
+                            inner.asked = Some(Instant::now());
+                            let _ = events.unbounded_send(Event::Changed(self.target.clone()));
+                        },
+                        Next::Wait(left) => {
+                            inner = self
+                                .shown
+                                .wait_timeout(inner, left)
+                                .unwrap_or_else(PoisonError::into_inner)
+                                .0;
+                        },
+                        Next::Stop => break,
+                    }
+                }
             }
-            let left = inner.hidden_since.map_or(Duration::ZERO, |since| {
-                GRACE.saturating_sub(since.elapsed())
-            });
-            if left.is_zero() {
-                inner.running = false;
+            if self.stop(due) {
                 return None;
             }
-            inner = self
-                .shown
-                .wait_timeout(inner, left)
-                .unwrap_or_else(PoisonError::into_inner)
-                .0;
         }
+    }
+
+    /// Ends the worker unless it was shown again meanwhile: lets go of its
+    /// frame, and of its entry, under the lock that [`show`] starts workers
+    /// under, so a machine never has two.
+    fn stop(&self, due: Instant) -> bool {
+        let mut machines = lock(&MACHINES);
+        let mut inner = lock(&self.inner);
+        if inner.next(Instant::now(), due) != Next::Stop {
+            return false;
+        }
+        inner.stopped();
+        drop(inner);
+        if machines
+            .get(&self.target)
+            .is_some_and(|shared| std::ptr::eq(Arc::as_ptr(shared), self))
+        {
+            machines.remove(&self.target);
+        }
+        true
     }
 
     /// Takes in a screenshot: whether what shows changed.
@@ -227,25 +363,37 @@ impl Shared {
     }
 }
 
-/// Where a machine's screenshots land, one file per machine and app.
-fn scratch(target: &Target) -> PathBuf {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    target.hash(&mut hasher);
-    std::env::temp_dir().join(format!(
-        "moonframe-machine-{}-{:016x}.png",
-        std::process::id(),
-        hasher.finish()
-    ))
+/// Where a worker's screenshots land: a folder of a random name only this
+/// user can enter, so no one else can put a link where a screenshot is
+/// written or swap the file read back. Gone as the worker ends.
+fn scratch() -> std::io::Result<tempfile::TempDir> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("moonframe-machine-");
+    // Made so, not after: the umask could leave it open to others.
+    #[cfg(unix)]
+    builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+    builder.tempdir()
 }
 
+/// The screenshot at `path`, read through one handle so the size checked
+/// is the file read.
 fn read(path: &Path) -> Result<Vec<u8>, String> {
-    let size = std::fs::metadata(path)
+    let file = std::fs::File::open(path).map_err(|error| format!("no screenshot: {error}"))?;
+    let size = file
+        .metadata()
         .map_err(|error| format!("no screenshot: {error}"))?
         .len();
     if size > MOST_BYTES {
         return Err("the screenshot is too large".to_owned());
     }
-    std::fs::read(path).map_err(|error| format!("no screenshot: {error}"))
+    let mut bytes = Vec::with_capacity(usize::try_from(size).unwrap_or_default());
+    file.take(MOST_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("no screenshot: {error}"))?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MOST_BYTES {
+        return Err("the screenshot is too large".to_owned());
+    }
+    Ok(bytes)
 }
 
 /// A PNG as GPUI draws pictures: BGRA.
@@ -268,14 +416,153 @@ fn decode(bytes: &[u8]) -> Result<(Arc<RenderImage>, (u32, u32)), String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_png_decodes_to_bgra() {
+    fn png() -> Vec<u8> {
         let mut png = Vec::new();
         let picture = image::RgbaImage::from_pixel(3, 2, image::Rgba([10, 20, 30, 255]));
         picture
             .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
             .unwrap();
-        let (frame, size) = decode(&png).unwrap();
+        png
+    }
+
+    /// An instant `ago` before now.
+    fn before(ago: Duration) -> Instant {
+        Instant::now().checked_sub(ago).unwrap()
+    }
+
+    #[test]
+    fn a_shown_machine_is_captured_when_due_and_waits_until_then() {
+        let now = Instant::now();
+        let mut inner = Inner::new(now);
+        inner.shown = Some(2.);
+        assert_eq!(inner.next(now, now), Next::Capture(2.));
+        let due = now + Duration::from_millis(100);
+        assert_eq!(inner.next(now, due), Next::Wait(Duration::from_millis(100)));
+        // Waking for the paint check comes before a later screenshot.
+        let far = now + Duration::from_secs(5);
+        assert_eq!(inner.next(now, far), Next::Wait(QUIET));
+    }
+
+    #[test]
+    fn an_unpainted_machine_asks_once_then_stops_without_another_frame() {
+        let now = Instant::now();
+        let mut inner = Inner::new(now);
+        inner.shown = Some(1.);
+        let later = now + QUIET;
+        assert_eq!(inner.next(later, later), Next::Ask);
+        inner.asked = Some(later);
+        assert_eq!(inner.next(later, later), Next::Capture(1.));
+        let end = later + QUIET;
+        assert_eq!(inner.next(end, end + GRACE), Next::Stop);
+        // Within about a second of its last paint.
+        assert!(end.duration_since(now) <= GRACE);
+    }
+
+    #[test]
+    fn a_paint_answers_the_ask() {
+        let now = Instant::now();
+        let mut inner = Inner::new(now);
+        inner.shown = Some(1.);
+        let later = now + QUIET;
+        inner.asked = Some(later);
+        // `show` as the element paints again.
+        inner.painted = later;
+        inner.asked = None;
+        let end = later + QUIET / 2;
+        assert_eq!(inner.next(end, end), Next::Capture(1.));
+    }
+
+    #[test]
+    fn a_hidden_machine_stops_after_its_grace() {
+        let now = Instant::now();
+        let mut inner = Inner::new(now);
+        inner.hidden_since = Some(now);
+        assert_eq!(inner.next(now, now), Next::Wait(GRACE));
+        assert_eq!(inner.next(now + GRACE, now), Next::Stop);
+    }
+
+    #[test]
+    fn a_stopped_worker_lets_go_of_its_frame_and_entry() {
+        let target = Target {
+            name: "capture-stop-test".to_owned(),
+            host: None,
+        };
+        let mut inner = Inner::new(Instant::now());
+        let (frame, size) = decode(&png()).unwrap();
+        inner.frame = Some(frame.clone());
+        inner.size = size;
+        inner.status = Status::Live;
+        inner.running = true;
+        inner.hidden_since = Some(before(GRACE * 2));
+        let shared = Arc::new(Shared {
+            target: target.clone(),
+            inner: Mutex::new(inner),
+            shown: Condvar::new(),
+        });
+        lock(&MACHINES).insert(target.clone(), shared.clone());
+        assert!(running(&target));
+        assert!(shared.stop(Instant::now()));
+        assert!(!lock(&MACHINES).contains_key(&target));
+        let snapshot = shared.snapshot();
+        assert!(snapshot.frame.is_none());
+        assert_eq!(snapshot.size, (0, 0));
+        assert_eq!(Arc::strong_count(&frame), 1);
+        assert!(!running(&target));
+    }
+
+    #[test]
+    fn a_worker_shown_again_does_not_stop() {
+        let target = Target {
+            name: "capture-again-test".to_owned(),
+            host: None,
+        };
+        let mut inner = Inner::new(Instant::now());
+        inner.shown = Some(1.);
+        inner.running = true;
+        let shared = Arc::new(Shared {
+            target: target.clone(),
+            inner: Mutex::new(inner),
+            shown: Condvar::new(),
+        });
+        lock(&MACHINES).insert(target.clone(), shared.clone());
+        assert!(!shared.stop(Instant::now()));
+        assert!(running(&target));
+        lock(&MACHINES).remove(&target);
+    }
+
+    #[test]
+    fn hiding_an_unknown_machine_starts_nothing() {
+        let (events, _heard) = futures::channel::mpsc::unbounded();
+        let target = Target {
+            name: "capture-unknown-test".to_owned(),
+            host: None,
+        };
+        let snapshot = show(&target, None, &events);
+        assert_eq!(snapshot.status, Status::Connecting);
+        assert!(!lock(&MACHINES).contains_key(&target));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn screenshots_land_in_a_folder_only_this_user_enters() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let folder = scratch().unwrap();
+        let other = scratch().unwrap();
+        assert_ne!(folder.path(), other.path());
+        let mode = std::fs::metadata(folder.path())
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o700);
+        let path = folder.path().join("screen.png");
+        std::fs::write(&path, png()).unwrap();
+        assert_eq!(read(&path).unwrap(), png());
+        assert!(read(&folder.path().join("missing.png")).is_err());
+    }
+
+    #[test]
+    fn a_png_decodes_to_bgra() {
+        let (frame, size) = decode(&png()).unwrap();
         assert_eq!(size, (3, 2));
         assert_eq!(&frame.as_bytes(0).unwrap()[..4], &[30, 20, 10, 255]);
         assert!(decode(b"not a png").is_err());
