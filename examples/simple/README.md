@@ -104,7 +104,8 @@ not installed, with the first agent that is.
   else the agent uses the catalogue.
 - Ask for a site's news ("show me the New York Times") and the window is a
   reader (`feed-reader`) that follows its feed and shows the articles, checked
-  every half hour while Simple is open. Ask for another and it joins the list;
+  every half hour while Simple is open. Its agent adds only what you
+  ask for. Ask for another and it joins the list;
   the bin over a feed's articles drops it. The feeds you follow
   are kept on this Mac and shared by all your chats (`providers/feeds`), and any
   window can see their headlines.

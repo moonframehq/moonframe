@@ -78,7 +78,10 @@ impl Rig {
             from_json(&json!({ "writers": ["news"], "components": ["window-*/feed-reader"] }))
                 .unwrap();
         let host = Handle::new("feeds", folder, settings, events);
-        let mut feeds = Feeds::new(folder.join("feeds.sqlite"), Fetcher::reaching(|_| true));
+        let mut feeds = Feeds::new(
+            folder.join("feeds.sqlite"),
+            Fetcher::reaching(|_| true, true),
+        );
         feeds.start(&host).unwrap();
         Self { feeds, host, seen }
     }

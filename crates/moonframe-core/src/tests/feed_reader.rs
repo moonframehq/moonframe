@@ -357,3 +357,35 @@ fn one_followed_elsewhere_opens_as_it_joins_the_window() {
         "Alpha's only"
     );
 }
+
+#[test]
+fn a_feed_on_its_way_leaves_the_article_being_read() {
+    let (_dir, mut ws) = fixture(&format!("compact = true, {FOLLOW}"));
+    say(&mut ws, known(None));
+    say(&mut ws, map(&[("open", "8".into())]));
+    say(&mut ws, article("8"));
+    say(&mut ws, followed("feed", "2", true));
+    assert!(shown(&ws).contains("Whole 8"));
+}
+
+#[test]
+fn a_build_without_html_shows_every_word() {
+    let (_dir, mut ws) = fixture("");
+    let read = |ws: &mut Workspace, text: String| {
+        say(ws, map(&[("open", "8".into())]));
+        let Data::Map(mut answer) = article("8") else {
+            panic!("no answer");
+        };
+        let Some(Data::Map(article)) = answer.get_mut("article") else {
+            panic!("no article");
+        };
+        article.insert("text".into(), text.into());
+        say(ws, Data::Map(answer));
+        shown(ws)
+    };
+    let view = read(&mut ws, format!("{}end", "é".repeat(9000)));
+    assert_eq!(view.matches('é').count(), 9000);
+    assert!(view.contains("end"));
+    let view = read(&mut ws, "a line\n".repeat(3000) + "the last");
+    assert!(view.contains("the last"));
+}

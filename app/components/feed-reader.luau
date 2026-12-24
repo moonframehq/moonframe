@@ -359,16 +359,27 @@ end
 
 -- The article for a build without `ui.html`: its words, a line each.
 local function words(text: string, compact: boolean): Element
-	local lines: { Element } = {}
+	local parts: { Element } = {}
 	for line in text:gmatch "[^\n]+" do
-		-- A text holds 16 KiB.
-		local cut = utf8.offset(line, 4000)
-		table.insert(lines, ui.text { if cut then line:sub(1, cut - 1) else line })
-		if #lines == 400 then
-			break
+		local rest = line
+		-- A text holds 16 KiB: a longer paragraph goes on in the next.
+		while rest ~= "" do
+			local cut = utf8.offset(rest, 4000)
+			table.insert(parts, ui.text(if cut then rest:sub(1, cut - 1) else rest))
+			rest = if cut then rest:sub(cut) else ""
 		end
 	end
-	return ui.column { class = if compact then "feed-reader-words feed-reader-words-narrow" else "feed-reader-words", grow = true, scroll = true, table.unpack(lines) }
+	-- Past what a view holds, the lines share texts rather than go.
+	if #parts > 400 then
+		parts = {}
+		local rest = text
+		while rest ~= "" do
+			local cut = utf8.offset(rest, 4000)
+			table.insert(parts, ui.text(if cut then rest:sub(1, cut - 1) else rest))
+			rest = if cut then rest:sub(cut) else ""
+		end
+	end
+	return ui.column { class = if compact then "feed-reader-words feed-reader-words-narrow" else "feed-reader-words", grow = true, scroll = true, table.unpack(parts) }
 end
 
 -- `paper` is the colour `ui.html` paints its page, for the pane around it.
@@ -555,6 +566,8 @@ feed_reader { id = "news", compact = true }
 			state.open = id
 			state.article = nil
 			state.page = "article"
+			-- A feed on its way must not take the user out of it.
+			state.opens = nil
 			state.kept[id] = true
 			state.error = nil
 			return ask { open = id, id = `open {id}` }

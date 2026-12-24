@@ -4,7 +4,7 @@
 
 use {
     crate::{
-        fetch::{self, Answer, Fetcher, Validators},
+        fetch::{Answer, Fetcher, Validators},
         parse::Feed,
         store::{Due, Store},
     },
@@ -196,7 +196,7 @@ impl Worker {
     /// Whether the feed at an address is followed. `app.feeds` tells no feed's
     /// address, and this only of one the asker knows.
     fn followed(&self, what: &Value) -> Result<Value, String> {
-        let address = fetch::address(what.as_str().unwrap_or_default())?;
+        let address = self.fetcher.address(what.as_str().unwrap_or_default())?;
         let id = self
             .store
             .followed(&address)
@@ -226,7 +226,7 @@ impl Worker {
 
     /// Has the feed at `typed` looked for; [`Worker::found`] answers.
     fn find(&mut self, asker: Asker, reply: Value, typed: &str) {
-        let address = fetch::address(typed).and_then(|address| {
+        let address = self.fetcher.address(typed).and_then(|address| {
             if self.waiting.len() < WAITING {
                 Ok(address)
             } else {
