@@ -498,6 +498,11 @@ impl Terminals {
         self.window_frame = None;
     }
 
+    /// Forgets what `window` drew, which goes on without it.
+    pub(crate) fn leave_window(&mut self, window: WindowId) {
+        self.drawn_in.remove(&window);
+    }
+
     /// Forgets what windows no longer open drew.
     pub(crate) fn windows_closed(&mut self, open: &[WindowId]) {
         self.drawn_in.retain(|window, _| open.contains(window));

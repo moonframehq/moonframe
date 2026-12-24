@@ -382,7 +382,16 @@ impl MoonframeApp {
     pub(crate) fn mod_left_window(&mut self, id: WindowId) {
         self.forget_keys(id);
         self.browsers.leave_window(id);
+        #[cfg(feature = "terminal")]
+        self.terminals.leave_window(id);
         crate::render::unconfine(id);
+    }
+
+    /// The host's window `id`, where mods drew, is closing: takes what they
+    /// drew out of it while it is still there.
+    pub(crate) fn host_window_closing(&mut self, id: WindowId) {
+        self.mod_left_window(id);
+        self.browsers.window_closing(id);
     }
 
     /// Forgets the keys the mod in the window `id` wants, until it is drawn

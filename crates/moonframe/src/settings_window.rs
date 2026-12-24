@@ -141,7 +141,14 @@ impl SettingsWindow {
             })
             .detach();
         }
-        cx.on_release(|this: &mut Self, cx| this.leave(cx)).detach();
+        let id = window.window_handle().window_id();
+        cx.on_release(move |this: &mut Self, cx| {
+            this.leave(cx);
+            if let Some(app) = &this.app {
+                app.update(cx, |app, _| app.host_window_closing(id));
+            }
+        })
+        .detach();
         let listed = app.as_ref().map(|app| app.read(cx).settings_pages());
         let mut this = Self {
             page: page.clone(),

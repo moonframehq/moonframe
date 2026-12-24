@@ -187,8 +187,15 @@ impl PluginsWindow {
         let sized = cx.observe_window_bounds(window, |this, window, cx| {
             this.sync_page(window, cx);
         });
-        cx.on_release(|this: &mut Self, cx| this.leave_page(cx))
-            .detach();
+        let id = window.window_handle().window_id();
+        cx.on_release(move |this: &mut Self, cx| {
+            this.leave_page(cx);
+            // Also pages of ones shown before: hidden, but still in it.
+            if let Some(app) = this.app.as_ref().and_then(WeakEntity::upgrade) {
+                app.update(cx, |app, _| app.host_window_closing(id));
+            }
+        })
+        .detach();
         let mut this = Self {
             own: folders.own(),
             folders,
