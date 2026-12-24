@@ -108,6 +108,8 @@ struct PageView {
     crowded: bool,
     /// Asks for a place again, while `crowded`.
     retry: Option<Task<()>>,
+    /// Takes the page over from the window it is in, while drawn in another.
+    following: Option<Task<()>>,
     /// Why the page can't be shown.
     problem: Option<String>,
     /// Why what it keeps is not being saved.
@@ -173,6 +175,7 @@ impl PageView {
             ready: false,
             crowded: false,
             retry: None,
+            following: None,
             problem: None,
             unsaved: None,
             folder: prop("folder"),
@@ -336,15 +339,28 @@ fn until_unseen() -> Option<Duration> {
 }
 
 /// Builds the page again where `view` is drawn now, if it moved there: the
-/// window it was in shows it no more once that has drawn.
-fn follow(cx: &Context<PageView>) -> Task<()> {
+/// window it was in, `from`, shows it no more once that has drawn. It asks
+/// less and less often, then stops until the next draw, so an idle window has
+/// no timer.
+fn follow(from: Option<WindowId>, cx: &Context<PageView>) -> Task<()> {
     cx.spawn(async move |this, cx| {
-        cx.background_executor().timer(HIDING).await;
-        let _ = this.update(cx, |view, cx| {
-            if view.page.as_ref().is_some_and(|page| page.hidden()) {
-                view.replace(cx);
+        for times in [1, 2, 4, 8, 16] {
+            cx.background_executor().timer(HIDING * times).await;
+            let waiting = this.update(cx, |view, cx| {
+                let Some(page) = view.page.as_ref().filter(|_| view.window == from) else {
+                    return false;
+                };
+                let hidden = page.hidden();
+                if hidden {
+                    view.replace(cx);
+                }
+                !hidden
+            });
+            if !matches!(waiting, Ok(true)) {
+                break;
             }
-        });
+        }
+        let _ = this.update(cx, |view, _| view.following = None);
     })
 }
 
@@ -427,8 +443,9 @@ impl Render for PageView {
         }
         let elsewhere =
             self.page.is_some() && self.window != Some(window.window_handle().window_id());
-        if elsewhere {
-            self.retry = Some(follow(cx));
+        // One at a time: a window that animates draws again before it is done.
+        if elsewhere && self.following.is_none() {
+            self.following = Some(follow(self.window, cx));
         }
         let problem = match &self.store {
             Err(why) => Some(format!("This page can't be shown: {why}")),
