@@ -1,7 +1,8 @@
 //! Holding back closing and quitting for a mod (`app:guard`).
 //!
 //! This covers the main window's close button, `close-window`, and `quit`
-//! with its menu item and key. The system quitting the app itself (logging
+//! with its menu item and key, which the first signal asking to leave goes
+//! through too (`signals.rs`). The system quitting the app itself (logging
 //! out, Quit in the Dock) goes around it: GPUI gives no way to refuse that.
 
 use {
