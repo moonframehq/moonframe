@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = (ROOT / ".github/workflows/ci.yml").read_text()
 SECTIONS = re.split(r"^  ([a-z0-9-]+):\n", WORKFLOW.split("\njobs:\n", 1)[1], flags=re.M)
 JOBS = dict(zip(SECTIONS[1::2], SECTIONS[2::2]))
+PRODUCT = (ROOT / ".github/workflows/products.yml").read_text().split("\n  product:\n", 1)[1]
 MACOS = '["self-hosted", "macOS", "ARM64", "tart"]'
 LINUX_ARM = '["self-hosted", "Linux", "ARM64", "tart-linux"]'
 REPO = "moonframehq/moonframe"
@@ -93,6 +94,15 @@ def runs_on(job, runner, outputs):
     return evaluate(text, {**outputs, "matrix.runner": runner})
 
 
+def product_runs_on(app, task, runner, outputs):
+    """products.yml's leg, given the runners ci.yml passes it (`outputs`
+    empty: called without them, as a release or a manual run does)."""
+    text = re.search(r"^    runs-on: \$\{\{(.*)\}\}$", PRODUCT, flags=re.M)[1]
+    return evaluate(text, {"inputs.macos": outputs.get("needs.changes.outputs.macos", ""),
+                           "inputs.linux_arm": outputs.get("needs.changes.outputs.linux_arm", ""),
+                           "matrix.app": app, "matrix.task": task, "matrix.runner": runner})
+
+
 def pull_request(association="MEMBER", repo=REPO, user="User"):
     return {
         "github.event_name": "pull_request",
@@ -153,9 +163,31 @@ class RunnerChoice(unittest.TestCase):
     def test_a_single_label_is_taken(self):
         self.assertEqual(picked({"github.event_name": "push"}, macos='"tart"')["needs.changes.outputs.macos"], '"tart"')
 
+    def test_members_app_tests_run_on_our_machines_but_builds_stay_hosted(self):
+        outputs = picked({"github.event_name": "push", "github.repository": REPO})
+        self.assertEqual(product_runs_on("moonmap", "test", "macos-15", outputs), json.loads(MACOS))
+        self.assertEqual(product_runs_on("moonmap", "test", "ubuntu-24.04-arm", outputs), json.loads(LINUX_ARM))
+        # Its S/MIME step needs a disposable Mac.
+        self.assertEqual(product_runs_on("moonmail", "test", "macos-15", outputs), "macos-15")
+        self.assertEqual(product_runs_on("moonmail", "test", "ubuntu-24.04-arm", outputs), json.loads(LINUX_ARM))
+        for task in ("build", "package"):
+            for runner in ("macos-15", "ubuntu-24.04-arm", "ubuntu-24.04", "windows-2025"):
+                self.assertEqual(product_runs_on("moonmap", task, runner, outputs), runner, (task, runner))
+        for runner in ("ubuntu-24.04", "windows-2025"):
+            self.assertEqual(product_runs_on("moonmap", "test", runner, outputs), runner)
+
+    def test_app_legs_stay_hosted_for_others_and_without_runners(self):
+        outsider = picked(pull_request(repo="someone/moonframe"))
+        for outputs in (outsider, {}):
+            for runner in ("macos-15", "ubuntu-24.04-arm"):
+                self.assertEqual(product_runs_on("moonmap", "test", runner, outputs), runner)
+        passed = re.search(r"uses: ./.github/workflows/products.yml.*\n    with:\n((?:      .*\n)+)",
+                           JOBS["products"])[1]
+        self.assertIn("macos: ${{ needs.changes.outputs.macos }}", passed)
+        self.assertIn("linux_arm: ${{ needs.changes.outputs.linux_arm }}", passed)
+
     def test_self_hosted_jobs_clean_their_checkout_and_skip_the_hosted_cache(self):
-        for job in ("checks", "rune"):
-            text = JOBS[job]
+        for job, text in (("checks", JOBS["checks"]), ("rune", JOBS["rune"]), ("product", PRODUCT)):
             self.assertIn("clean: ${{ runner.environment != 'self-hosted' }}", text, job)
             self.assertIn("run: scripts/ci-clean-self-hosted.sh", text, job)
             for cache in re.findall(r"- uses: Swatinem/rust-cache@.*\n(.*)\n", text):
