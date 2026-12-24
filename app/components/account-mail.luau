@@ -42,6 +42,8 @@ type Mail = {
 	told: number,
 	linked: number,
 	afresh: boolean,
+	-- What it was asked for, by `asked`.
+	asked: string?,
 }
 
 local USING = { "urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail" }
@@ -50,7 +52,6 @@ local INBOX, YEAR = 200, 100
 -- How many a listing holds, and is told of at once: a message carries no more
 -- than 10,000 values.
 local MOST, CHUNK = 3000, 300
-local LIST = "listing#list"
 -- The longest text shown of a message.
 local LONGEST = 200_000
 
@@ -76,6 +77,21 @@ local function texts(props: Props): { string }
 		end
 	end
 	return list
+end
+
+-- What the mail is asked for by, as one text: it is read anew when it changes.
+local function asked(props: Props): string
+	return `{props.account or "fastmail"}\n{props.limit or INBOX}\n{table.concat(texts(props), "\n")}`
+end
+
+-- The listing's id. Another request or pick makes another listing, which
+-- says it is there (`watch`): that is how a change of the props is heard.
+local function list_id(props: Props): string
+	local sum = 0
+	for _, byte in { string.byte(`{string.sub(asked(props), 1, 2000)}\n{props.pick or ""}`, 1, -1) } do
+		sum = (sum * 31 + byte) % 4294967296
+	end
+	return `list-{string.format("%x", sum)}`
 end
 
 -- `from:alice has:attachment "washing machine"` as JMAP's conditions.
@@ -210,7 +226,7 @@ local function news(state: State, props: Props): { any }
 			table.insert(hits, mail.hits[index])
 		end
 		table.insert(sends, {
-			to = LIST,
+			to = `listing#{list_id(props)}`,
 			msg = {
 				listing = {
 					state = "ready",
@@ -298,6 +314,7 @@ local function begin(state: State, props: Props): (State, { any })
 	-- What is there stays until its answer comes.
 	mail.items, mail.known, mail.told = before.items, before.known, before.told
 	mail.afresh = before.afresh
+	mail.asked = asked(props)
 	boxes[state.id] = mail
 	return state, { ask(state, props, { step = "session" }, nil) }
 end
@@ -355,7 +372,7 @@ local function hear(state: State, msg: any, props: Props): (State, { any })
 		end
 		local email = got and got.list and got.list[1]
 		local told = if email then message(email) else { id = step.id, error = refused or "This message is gone." }
-		return state, { { to = LIST, msg = { message = told } } }
+		return state, { { to = `listing#{list_id(props)}`, msg = { message = told } } }
 	elseif problem then
 		return fail(state, problem), {}
 	elseif step.step == "session" then
@@ -449,6 +466,9 @@ account_mail { id = "found", search = { "washing machine", "from:darty has:attac
 			return begin(state, props)
 		elseif type(msg) ~= "table" then
 			return state
+		elseif msg.watch and mail.asked ~= asked(props) then
+			boxes[state.id] = nil
+			return begin(state, props)
 		elseif msg.watch then
 			-- A listing just drawn knows nothing yet.
 			mail.told, mail.linked, mail.afresh = 0, 0, true
@@ -503,7 +523,7 @@ account_mail { id = "found", search = { "washing machine", "from:darty has:attac
 			elseif mail.loading then { title = "Reading your mail", message = "If the app asks whether this may use your account, answer there.", icon = "mail" }
 			else { title = "The inbox is empty", icon = "inbox" }
 		return listing {
-			id = "list",
+			id = list_id(props),
 			source = "parent",
 			words = { one = "message", source = props.account or "fastmail" },
 			empty = empty,

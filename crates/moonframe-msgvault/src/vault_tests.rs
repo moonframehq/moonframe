@@ -402,3 +402,37 @@ fn an_agent_waits_for_its_answers() {
     busy.pop();
     assert!(set.vault.begin(WINDOW).is_ok());
 }
+
+#[test]
+fn a_search_meanwhile_keeps_those_of_an_earlier_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut kept = Kept::read(dir.path().join("msgvault.json"));
+    kept.allowed = true;
+    kept.keep(Searched {
+        window: WINDOW.to_owned(),
+        queries: vec!["a".to_owned(), "b".to_owned()],
+        pick: Some(3),
+    });
+    let set = again(Box::new(Sample), &[], kept, dir);
+    // None is made again yet, as another chat's are.
+    let other = set.vault.again.lock().unwrap();
+    watch(&set, WINDOW, WINDOW);
+    set.vault.search(WINDOW, "lave-linge", false).unwrap();
+    let read = |set: &Set| {
+        let kept = Kept::read(set.dir.path().join("msgvault.json"));
+        let board = kept.board(WINDOW).unwrap();
+        (board.queries.clone(), board.pick)
+    };
+    assert_eq!(
+        read(&set),
+        (
+            ["lave-linge", "a", "b"].map(str::to_owned).to_vec(),
+            Some(3)
+        )
+    );
+    drop(other);
+    while set.vault.lock().boards[WINDOW].searches.len() < 3 {
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(set.vault.lock().boards[WINDOW].owed.0.is_empty());
+}

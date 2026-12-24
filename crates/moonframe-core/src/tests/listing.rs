@@ -22,7 +22,7 @@ fn drawn(view: &str) -> (tempfile::TempDir, Workspace) {
 return mod {{
     init = function(previous) return previous or {{ heard = {{}} }} end,
     update = function(state, msg) table.insert(state.heard, msg) end,
-    view = function() return {view} end,
+    view = function(_, app) return {view} end,
 }}"#
         ),
     );
@@ -395,6 +395,14 @@ fn data(value: &serde_json::Value) -> Data {
     }
 }
 
+/// The listing `account-mail` draws now.
+fn inner(ws: &Workspace) -> String {
+    let view = text(ws, BOX);
+    let (_, id) = view.split_once("id: \"list-").unwrap();
+    let (id, _) = id.split_once('"').unwrap();
+    format!("{BOX}/listing#list-{id}")
+}
+
 const SESSION: &str = r#"{ "primaryAccounts": { "urn:ietf:params:jmap:mail": "u1" } }"#;
 
 fn found(id: &str, sent: &str) -> String {
@@ -408,7 +416,7 @@ fn found(id: &str, sent: &str) -> String {
 #[test]
 fn an_accounts_inbox_is_a_listing() {
     let (_user, mut ws) = drawn(r#"account_mail { id = "in" }"#);
-    let list = format!("{BOX}/listing#list");
+    let list = inner(&ws);
     assert!(text(&ws, &list).contains("Reading your mail"));
     assert!(answer(&mut ws, SESSION).contains("/jmap/session"));
     let inbox = r#"{ "methodResponses": [["Mailbox/query", { "ids": ["m1"] }, "a"]] }"#;
@@ -443,7 +451,7 @@ fn an_accounts_search_reads_a_year_at_a_time() {
     let (_user, mut ws) = drawn(
         r#"account_mail { id = "in", search = { 'from:ada "washing machine"' }, pick = "e1" }"#,
     );
-    let list = format!("{BOX}/listing#list");
+    let list = inner(&ws);
     answer(&mut ws, SESSION);
     let span = r#"{ "methodResponses": [
         ["Email/get", { "list": [{ "id": "e2", "receivedAt": "2025-05-01T00:00:00Z" }] }, "oldest"],
@@ -480,7 +488,7 @@ fn an_accounts_search_reads_a_year_at_a_time() {
 #[test]
 fn an_accounts_search_stops_and_says_what_went_wrong() {
     let (_user, mut ws) = drawn(r#"account_mail { id = "in", search = "a" }"#);
-    let list = format!("{BOX}/listing#list");
+    let list = inner(&ws);
     let refused = Data::map([
         ("ok", false.into()),
         ("error", "the user said no".into()),
@@ -525,7 +533,7 @@ fn what_a_filter_leaves_out_does_not_open() {
 #[test]
 fn a_long_search_of_an_account_reaches_the_listing() {
     let (_user, mut ws) = drawn(r#"account_mail { id = "in", search = "a" }"#);
-    let list = format!("{BOX}/listing#list");
+    let list = inner(&ws);
     answer(&mut ws, SESSION);
     let span = r#"{ "methodResponses": [
         ["Email/get", { "list": [{ "id": "e", "receivedAt": "2013-05-01T00:00:00Z" }] }, "oldest"],
@@ -550,4 +558,27 @@ fn a_long_search_of_an_account_reaches_the_listing() {
     // A listing drawn anew hears it all again.
     ws.send(&list, BOX, Data::map([("watch", true.into())]));
     assert!(text(&ws, &list).contains("1400 messages found"));
+}
+
+#[test]
+fn an_accounts_mail_follows_what_it_is_asked_for() {
+    let (user, mut ws) = drawn(
+        r#"account_mail { id = "in", search = app.wants and app.wants.search, pick = app.wants and app.wants.pick }"#,
+    );
+    drop(user);
+    let first = inner(&ws);
+    answer(&mut ws, SESSION);
+    let inbox = r#"{ "methodResponses": [["Mailbox/query", { "ids": ["m1"] }, "a"]] }"#;
+    answer(&mut ws, inbox);
+    answer(&mut ws, &found("e1", "2026-03-14T17:22:00Z"));
+    // Only the pick changes: it opens, and nothing else is read again.
+    ws.set_host("wants", Data::map([("pick", "e1".into())]));
+    let picked = inner(&ws);
+    assert_ne!(first, picked);
+    let ask = format!("{:?}", asks(&mut ws));
+    assert!(ask.contains("fetchTextBodyValues") && !ask.contains("/jmap/session"));
+    ws.set_host("wants", Data::map([("search", "a".into())]));
+    let list = inner(&ws);
+    assert!(text(&ws, &list).contains("Reading your mail"));
+    assert!(answer(&mut ws, SESSION).contains("/jmap/session"));
 }

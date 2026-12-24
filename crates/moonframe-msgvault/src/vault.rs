@@ -356,6 +356,9 @@ impl Vault {
                 text.to_owned(),
                 asks.iter().map(|(year, _)| *year).collect(),
             );
+            if again.is_some() {
+                board.owed.0.retain(|owed| owed != text);
+            }
             let begun = (board.serial, place, Arc::clone(&board.stop));
             if again.is_none() {
                 state.keep(window);
@@ -517,7 +520,9 @@ impl Vault {
                 state.make_room(window);
                 state.serial += 1;
                 let serial = state.serial;
-                state.boards.insert(window.to_owned(), Board::new(serial));
+                let mut board = Board::new(serial);
+                board.owed = (kept.queries.clone(), kept.pick);
+                state.boards.insert(window.to_owned(), board);
                 (kept, serial)
             })
         };
@@ -533,9 +538,9 @@ impl Vault {
                 let mut state = vault.lock();
                 if let Some(board) = state.boards.get_mut(&window)
                     && board.serial == serial
-                    && board.pick.is_none()
                 {
-                    board.pick = kept.pick.filter(|id| board.has(*id));
+                    let pick = board.owed.1.take().filter(|id| board.has(*id));
+                    board.pick = board.pick.or(pick);
                 }
                 state.tell(&vault.host, &window);
             });
@@ -772,9 +777,11 @@ impl Inner {
             queries: board
                 .searches
                 .iter()
-                .map(|search| search.text.clone())
+                .map(|search| &search.text)
+                .chain(&board.owed.0)
+                .cloned()
                 .collect(),
-            pick: board.pick,
+            pick: board.pick.or(board.owed.1),
         });
         if let Err(error) = self.kept.write() {
             tracing::warn!("msgvault: {error}");

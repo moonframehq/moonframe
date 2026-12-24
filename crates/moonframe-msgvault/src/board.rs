@@ -57,6 +57,9 @@ pub(crate) struct Board {
     /// Which search found which message, as they came.
     hits: Vec<(usize, i64)>,
     pub pick: Option<i64>,
+    /// Searches of an earlier run not made again yet, and its pick: kept as
+    /// if they were, whatever is searched for meanwhile.
+    pub owed: (Vec<String>, Option<i64>),
     /// The files of the messages opened, so they can be saved by their place.
     pub files: HashMap<i64, Vec<File>>,
     /// Ends what is running.
@@ -80,6 +83,7 @@ impl Board {
             known: HashSet::new(),
             hits: Vec::new(),
             pick: None,
+            owed: (Vec::new(), None),
             files: HashMap::new(),
             stop: Arc::default(),
         }
