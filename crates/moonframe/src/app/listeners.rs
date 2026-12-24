@@ -58,7 +58,8 @@ pub(super) fn flush_on_quit(cx: &mut Context<MoonframeApp>) {
         app.workspace.flush();
         app.browsers.flush();
         #[cfg(all(feature = "web-view", target_os = "macos"))]
-        crate::web_view::flush();
+        return crate::web_view::flush();
+        #[cfg(not(all(feature = "web-view", target_os = "macos")))]
         async {}
     })
     .detach();

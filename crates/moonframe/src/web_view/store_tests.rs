@@ -75,13 +75,13 @@ fn a_page_opens_once_and_saves_as_it_closes() {
     let store = again().unwrap();
     assert!(again().is_err());
     store.report(r#"{"keep":{"a":1}}"#.to_owned());
-    flush();
+    block_on(flush());
     assert_eq!(fs::read_to_string(&file).unwrap(), r#"{"a":1}"#);
     drop(store);
     let store = again().unwrap();
     store.report(r#"{"keep":{"a":2}}"#.to_owned());
     drop(store);
-    flush();
+    block_on(flush());
     assert_eq!(fs::read_to_string(&file).unwrap(), r#"{"a":2}"#);
 }
 
@@ -138,7 +138,7 @@ fn a_page_leaving_is_heard_out_and_the_next_has_what_it_kept() {
     leaving.report(r#"{"keep":{"last":1}}"#.to_owned());
     assert!(settled.try_recv().unwrap().is_none());
     leaving.report(r#"{"settled":true}"#.to_owned());
-    futures::executor::block_on(settled).unwrap();
+    block_on(settled).unwrap();
     drop(leaving);
     let (tell, told) = mpsc::channel();
     next.run(move |kept| tell.send(kept.json()).unwrap());

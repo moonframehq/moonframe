@@ -62,14 +62,15 @@ pub(crate) fn keep_in(folder: PathBuf) {
     let _ = FOLDER.set(folder);
 }
 
-/// Saves what is left of every page, as the app exits.
-pub(crate) fn flush() {
+/// Saves what is left of every page, as the app exits: only what
+/// [`settled`] had no turn to wait for, when the system quits the app.
+pub(crate) fn flush() -> impl Future<Output = ()> + 'static {
     leaving::end();
-    store::flush();
+    store::flush()
 }
 
-/// Done once every page has kept what it still gathered, half a second at
-/// most: quitting waits for it. `None` when no page is open.
+/// Done once every page has kept what it still gathered and it is saved:
+/// quitting waits for it. `None` when no page is open.
 pub(crate) fn settled(cx: &App) -> Option<LocalBoxFuture<'static, ()>> {
     let open: Vec<_> = PAGED.with_borrow(|paged| {
         (paged.iter())
@@ -137,9 +138,9 @@ impl PageView {
         // it closed: it has to be out by then.
         let this = cx.weak_entity();
         let closing = cx.on_window_closed(move |cx, closed| {
-            let _ = this.update(cx, |view, _| {
-                if let Some(page) = view.page.as_ref().filter(|_| view.window == Some(closed)) {
-                    page.detach();
+            let _ = this.update(cx, |view, cx| {
+                if view.page.is_some() && view.window == Some(closed) {
+                    view.replace(cx);
                 }
             });
         });
@@ -192,18 +193,21 @@ impl PageView {
         Some((page.clone(), self.store.as_ref().ok()?.clone()))
     }
 
-    /// Lets go of the page once it has kept what it had, for another.
+    /// Lets go of the page once it has kept what it had; the next draw after
+    /// that builds another.
     fn replace(&mut self, cx: &mut Context<Self>) {
         let open = self.open();
+        if let Some(page) = &self.page {
+            page.detach();
+        }
         self.close(cx);
         let Some(open) = open else {
             return;
         };
         self.building = true;
-        let answered = leaving::ask(&open, cx.background_executor());
+        let parted = leaving::part(open, cx);
         cx.spawn(async move |this, cx| {
-            answered.await;
-            drop(open);
+            parted.await;
             let _ = this.update(cx, |view, cx| {
                 view.building = false;
                 cx.notify();
@@ -331,6 +335,19 @@ fn until_unseen() -> Option<Duration> {
     })
 }
 
+/// Builds the page again where `view` is drawn now, if it moved there: the
+/// window it was in shows it no more once that has drawn.
+fn follow(cx: &Context<PageView>) -> Task<()> {
+    cx.spawn(async move |this, cx| {
+        cx.background_executor().timer(HIDING).await;
+        let _ = this.update(cx, |view, cx| {
+            if view.page.as_ref().is_some_and(|page| page.hidden()) {
+                view.replace(cx);
+            }
+        });
+    })
+}
+
 /// Wakes `view` once there is a place for its page. It stops when only a draw
 /// can free one, which starts it again, so an idle window has no timer.
 fn wait_for_place(cx: &Context<PageView>) -> Task<()> {
@@ -408,8 +425,14 @@ impl Render for PageView {
         if self.crowded && !self.building {
             self.retry = Some(wait_for_place(cx));
         }
+        let elsewhere =
+            self.page.is_some() && self.window != Some(window.window_handle().window_id());
+        if elsewhere {
+            self.retry = Some(follow(cx));
+        }
         let problem = match &self.store {
             Err(why) => Some(format!("This page can't be shown: {why}")),
+            Ok(_) if elsewhere => Some("It is open in another window.".to_owned()),
             Ok(_) if self.crowded => Some("Close another page like this to see it.".to_owned()),
             Ok(_) => (self.problem.as_ref())
                 .map(|why| format!("This page can't be shown: {why}"))
@@ -422,7 +445,8 @@ impl Render for PageView {
             page.set_dark(dark);
             self.dark = Some(dark);
         }
-        let page = self.page.as_ref().and_then(|page| page_frame(page, cx));
+        let page =
+            (self.page.as_ref().filter(|_| !elsewhere)).and_then(|page| page_frame(page, cx));
         div()
             .size_full()
             .flex()

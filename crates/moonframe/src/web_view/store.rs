@@ -7,7 +7,11 @@
 
 use {
     crate::{browser::folder::storage::storage_file, hosted::Home},
-    futures::channel::{mpsc::UnboundedSender, oneshot},
+    futures::{
+        channel::{mpsc::UnboundedSender, oneshot},
+        executor::block_on,
+        future::{BoxFuture, join_all},
+    },
     moonframe_core::Data,
     moonframe_providers::from_json,
     serde::Deserialize,
@@ -20,7 +24,7 @@ use {
         sync::{
             Arc, LazyLock, Mutex, PoisonError, Weak,
             atomic::{AtomicBool, AtomicUsize, Ordering},
-            mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError},
+            mpsc::{self, Receiver, RecvTimeoutError, Sender},
         },
         time::{Duration, Instant},
     },
@@ -38,8 +42,6 @@ const MAX_SENT: usize = 1024 * 1024;
 /// Messages closer together than this wait: a page sending in a loop must
 /// not keep the window busy.
 const SEND_GAP: Duration = Duration::from_millis(8);
-/// How long quitting waits for a page's values to be saved.
-const QUIT: Duration = Duration::from_secs(3);
 
 /// What the view hears of its page.
 #[derive(Debug, PartialEq)]
@@ -61,7 +63,7 @@ type Job = Box<dyn FnOnce(&mut Kept) + Send>;
 enum Ask {
     Report(String),
     Run(Job),
-    Save(Sender<()>),
+    Save(oneshot::Sender<()>),
 }
 
 /// Where the page `id` of the mod `owner` keeps its values, under `folder`.
@@ -76,7 +78,7 @@ struct InUse {
     /// The page is going away ([`super::leaving`]): another may open.
     leaving: Arc<AtomicBool>,
     /// Disconnects as that thread ends, with everything saved.
-    saved: Receiver<()>,
+    saved: oneshot::Receiver<()>,
 }
 
 impl InUse {
@@ -84,9 +86,8 @@ impl InUse {
         self.page.strong_count() > 0 && !self.leaving.load(Ordering::Relaxed)
     }
 
-    fn ended(&self) -> bool {
-        self.page.strong_count() == 0
-            && matches!(self.saved.try_recv(), Err(TryRecvError::Disconnected))
+    fn ended(&mut self) -> bool {
+        self.page.strong_count() == 0 && self.saved.try_recv().is_err()
     }
 }
 
@@ -94,32 +95,24 @@ impl InUse {
 /// other's.
 static OPEN: LazyLock<Mutex<HashMap<PathBuf, InUse>>> = LazyLock::new(Mutex::default);
 
-/// Saves what is left of every page, as the app quits, one closed just now
-/// included.
-pub(crate) fn flush() {
-    let mut open = Vec::new();
-    let mut closed = Vec::new();
+/// Saves what is left of every page, one closed just now included; done once
+/// it is on the disk. The threads save: nothing waits on this one.
+pub(super) fn flush() -> BoxFuture<'static, ()> {
+    let mut saves = Vec::new();
     (OPEN.lock().unwrap_or_else(PoisonError::into_inner)).retain(|_, used| {
         let page = used.page.upgrade();
-        let shown = page.is_some();
-        open.extend(page);
-        if !shown {
-            closed.push(std::mem::replace(&mut used.saved, mpsc::channel().1));
+        if let Some(page) = &page {
+            let (done, saved) = oneshot::channel();
+            let _ = page.asks.send(Ask::Save(done));
+            saves.push(saved);
+        } else {
+            saves.push(std::mem::replace(&mut used.saved, oneshot::channel().1));
         }
-        shown
+        page.is_some()
     });
-    let until = Instant::now() + QUIT;
-    let waits: Vec<_> = open
-        .iter()
-        .map(|store| {
-            let (done, wait) = mpsc::channel();
-            let _ = store.asks.send(Ask::Save(done));
-            wait
-        })
-        .collect();
-    for wait in waits.into_iter().chain(closed) {
-        let _ = wait.recv_timeout(until.saturating_duration_since(Instant::now()));
-    }
+    Box::pin(async move {
+        join_all(saves).await;
+    })
 }
 
 /// A handle on what a page keeps; the last one dropped saves and ends it.
@@ -149,7 +142,7 @@ impl Store {
         // The page before may still be saving: its thread ends first, however
         // quickly they are opened one after the other.
         let before = file.as_ref().and_then(|file| open.remove(file));
-        let (saving, saved) = mpsc::channel::<()>();
+        let (saving, saved) = oneshot::channel::<()>();
         let (asks, asked) = mpsc::channel();
         let (path, telling) = (file.clone(), told.clone());
         let waiting = Arc::new(AtomicUsize::new(0));
@@ -159,7 +152,7 @@ impl Store {
             .spawn(move || {
                 let _saving = saving;
                 if let Some(before) = before {
-                    let _ = before.saved.recv();
+                    let _ = block_on(before.saved);
                 }
                 let mut kept = Kept::open(path, telling);
                 kept.serve(&home, &folder);
