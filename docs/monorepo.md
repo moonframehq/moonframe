@@ -128,8 +128,11 @@ and Windows packages lack platform signing. Moonmail uses an ad hoc Mac
 signature, and its hosted package omits the optional Google desktop client.
 
 Releases are automatic: when CI passes on a main commit that changed
-files under `apps/<name>/`, [release-products.yml](../.github/workflows/release-products.yml)
+files under `apps/<name>/`, its own run calls
+[release-products.yml](../.github/workflows/release-products.yml), which
 releases each such app whose version has no `<name>-v<version>` tag yet.
+A merge while that run is going does not stop it, and a commit whose run
+was replaced or failed is released by the next passing run.
 Bump the version in the same pull request to ship a
 change; without a bump the run only leaves a notice. Each app goes through
 [release-product.yml](../.github/workflows/release-product.yml): a macOS

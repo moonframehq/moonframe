@@ -11,7 +11,8 @@ on:
         description: Exact main commit to release
         type: string
         required: true
-  # release-products.yml calls this for each app it finds changed on main.
+  # release-products.yml calls this, from CI's run of a push to main, for
+  # each app it finds changed.
   workflow_call:
     inputs:
       app:
@@ -86,16 +87,23 @@ jobs:
           # it to be the packaged one.
           test "$EXPECTED" = "$GITHUB_SHA"
           if [[ $EVENT == workflow_dispatch ]]; then
-            # By hand: exactly main's HEAD.
+            # By hand: exactly main's HEAD, whose CI run passed.
             test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+            runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$EXPECTED")
+            jq -e '.workflow_runs | max_by(.run_number) | .conclusion == "success"' <<<"$runs"
           else
-            # Automatic: main may have moved on since the run started; the
+            # Automatic, from CI's own run of the push, still in progress:
+            # its gate must have passed. Main may have moved on since; the
             # commit must still be part of main's history.
+            [[ $EVENT == push && $GITHUB_REF == refs/heads/main ]]
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID")
+            jq -e --arg sha "$EXPECTED" '.path == ".github/workflows/ci.yml" and .head_sha == $sha' <<<"$run"
+            gate=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
+              --jq '.jobs[] | select(.name == "CI passed") | .conclusion' | sed -n 1p)
+            test "$gate" = success
             status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$EXPECTED...main" --jq .status)
             [[ $status == identical || $status == ahead ]]
           fi
-          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$EXPECTED")
-          jq -e '.workflow_runs | max_by(.run_number) | .conclusion == "success"' <<<"$runs"
           rows=$(python3 -B scripts/ci/product.py "$APP" matrix --mode package)
           version=$(cd "apps/$APP" && ../../scripts/release/version.sh)
           binary=$APP
