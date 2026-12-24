@@ -156,6 +156,11 @@ fn a_page_s_feed_is_followed_read_and_kept() {
         1,
         "asked with what it had"
     );
+    for _ in 0..5 {
+        assert_eq!(rig.ask(MOD, &json!({ "refresh": true }))["ok"], true);
+    }
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(unchanged.load(Ordering::SeqCst), 1, "not again at once");
 
     drop(rig);
     let mut rig = Rig::new(folder.path());

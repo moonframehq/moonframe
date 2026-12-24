@@ -20,6 +20,8 @@ use {
 
 /// Feeds fetched at once.
 const FETCHES: usize = 4;
+/// Seconds between two refreshes of all the feeds: they are others' servers.
+const REFRESH: i64 = 30;
 /// Addresses looked for at once, each on a thread, and those that wait.
 const FINDS: usize = 6;
 const WAITING: usize = 100;
@@ -53,6 +55,8 @@ pub(crate) struct Worker {
     pub(crate) jobs: mpsc::Sender<Job>,
     fetching: HashSet<i64>,
     finding: usize,
+    /// When all were last asked for, in unix seconds.
+    refreshed: i64,
     /// Addresses to look for, with who asked and what the answer holds.
     waiting: VecDeque<(Asker, Value, String)>,
     /// What the app was last told.
@@ -75,6 +79,7 @@ impl Worker {
             jobs,
             fetching: HashSet::new(),
             finding: 0,
+            refreshed: 0,
             waiting: VecDeque::new(),
             told: Value::Null,
         }
@@ -171,7 +176,10 @@ impl Worker {
         }
         let done = match *action {
             "refresh" => {
-                self.ask(true);
+                if now() - self.refreshed >= REFRESH {
+                    self.refreshed = now();
+                    self.ask(true);
+                }
                 Ok(json!({}))
             },
             "followed" => self.followed(what),

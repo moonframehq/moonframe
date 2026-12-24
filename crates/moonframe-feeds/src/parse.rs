@@ -43,9 +43,20 @@ pub(crate) fn feed(bytes: &[u8], url: &str) -> Result<Feed, String> {
             .build()
             .parse(bytes)
     })
-    .map_err(|_| "the feed cannot be read".to_owned())?
+    .map_err(|_| UNREADABLE.to_owned())?
     .map(|feed| kept(feed, url))
-    .map_err(|error| error.to_string())
+    .map_err(|error| {
+        // Its words may quote the feed, and every mod reads why one failed.
+        tracing::debug!("a feed cannot be read: {error}");
+        UNREADABLE.to_owned()
+    })
+}
+
+const UNREADABLE: &str = "What the server sent is not a feed";
+
+fn time(entry: &Entry) -> Option<i64> {
+    let time = entry.published.or(entry.updated)?;
+    Some(time.timestamp())
 }
 
 fn kept(feed: feed_rs::model::Feed, url: &str) -> Feed {
@@ -66,14 +77,17 @@ fn kept(feed: feed_rs::model::Feed, url: &str) -> Feed {
         .as_ref()
         .map(|title| reading.words(title))
         .unwrap_or_default();
-    let mut items: Vec<Item> = feed
-        .entries
+    let mut entries = feed.entries;
+    // An id is kept whole, as it tells an entry apart: one past all reason goes.
+    entries.retain(|entry| entry.id.len() <= LINK);
+    // Newest first; those without a date keep the feed's order, at the top.
+    // Cut before any is read, so a feed of a million costs no more.
+    entries.sort_by_key(|entry| std::cmp::Reverse(time(entry).unwrap_or(i64::MAX)));
+    entries.truncate(MOST);
+    let items = entries
         .into_iter()
         .map(|entry| item(entry, &reading))
         .collect();
-    // Newest first; those without a date keep the feed's order, at the top.
-    items.sort_by_key(|item| std::cmp::Reverse(item.time.unwrap_or(i64::MAX)));
-    items.truncate(MOST);
     Feed {
         title: if title.is_empty() {
             host(site.as_deref().unwrap_or(url))
@@ -115,6 +129,7 @@ impl Reading {
 }
 
 fn item(entry: Entry, reading: &Reading) -> Item {
+    let time = time(&entry);
     let html = entry
         .content
         .as_ref()
@@ -159,10 +174,7 @@ fn item(entry: Entry, reading: &Reading) -> Item {
             .map(|author| line(&decode(&author.name), NAME))
             .filter(|name| !name.is_empty()),
         link: web(&entry.links),
-        time: entry
-            .published
-            .or(entry.updated)
-            .map(|time| time.timestamp()),
+        time,
         excerpt,
         html: if html.len() > HTML {
             as_html(&line(&text, HTML / 8))
@@ -278,6 +290,8 @@ mod tests {
         let read = feed(rss.as_bytes(), URL).unwrap();
         assert_eq!(read.items.len(), MOST);
         assert_eq!(read.items[0].guid, "0", "without dates, the feed's order");
+        let secret = feed(b"<rss version=\"2.0\"><channel><a href=secret></b>", URL);
+        assert!(!format!("{secret:?}").contains("secret"));
         assert!(feed(b"<html><body>Hi</body></html>", URL).is_err());
         assert!(feed(b"", URL).is_err());
     }

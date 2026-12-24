@@ -243,9 +243,12 @@ fn whole_link(tag: &str, base: &url::Url) -> Option<(String, std::ops::Range<usi
 }
 
 /// The address of the feed a page names in a `<link rel="alternate">`, as it
-/// is written there.
+/// is written there. Only the start of the page is read, and of each tag: its
+/// head is there, and links that never close would be read over and over.
 pub(crate) fn feed_link(html: &str) -> Option<String> {
-    let mut rest = html;
+    const HEAD: usize = 512 * 1024;
+    const TAG: usize = 4096;
+    let mut rest = &html[..html.floor_char_boundary(HEAD)];
     while let Some(at) = rest.find('<') {
         rest = &rest[at + 1..];
         let is_link = rest.as_bytes().get(..5).is_some_and(|name| {
@@ -254,7 +257,9 @@ pub(crate) fn feed_link(html: &str) -> Option<String> {
         if !is_link {
             continue;
         }
-        let tag = &rest[4..rest.find('>').unwrap_or(rest.len())];
+        let tag = &rest[4..rest.floor_char_boundary(TAG)];
+        // One that never closes ends where the next begins.
+        let tag = tag.split(['<', '>']).next().unwrap_or_default();
         let kind = attribute(tag, "type")
             .unwrap_or_default()
             .to_ascii_lowercase();
@@ -388,5 +393,6 @@ mod tests {
             <link href='/feed?a=1&amp;b=2' type="application/rss+xml" rel="home alternate"/>"#;
         assert_eq!(feed_link(page).as_deref(), Some("/feed?a=1&b=2"));
         assert_eq!(feed_link("<link rel=alternate"), None);
+        assert_eq!(feed_link(&"<link é".repeat(200_000)), None);
     }
 }

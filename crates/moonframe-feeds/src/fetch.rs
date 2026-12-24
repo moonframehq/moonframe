@@ -123,6 +123,9 @@ impl Fetcher {
             modified: header("last-modified"),
         };
         let url = response.get_uri().to_string();
+        if !parse::is_web(&url) {
+            return Err("The server cannot be reached".to_owned());
+        }
         let bytes = response
             .body_mut()
             .with_config()
