@@ -22,6 +22,8 @@ pub struct Canvas {
     pub size: (i32, i32),
     /// Repaint even when the drawing matches, for reloaded files or images.
     pub dirty: bool,
+    /// Uncached images that a deferred repaint is waiting on.
+    pub waiting: Vec<String>,
 }
 
 impl Canvas {
@@ -32,6 +34,7 @@ impl Canvas {
             origin: (0, 0),
             size: (0, 0),
             dirty: false,
+            waiting: Vec::new(),
         }
     }
 
@@ -98,5 +101,6 @@ impl Canvas {
         self.size = (0, 0);
         self.drawing = Drawing::default();
         self.dirty = false;
+        self.waiting.clear();
     }
 }

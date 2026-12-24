@@ -6,13 +6,15 @@
 use {
     super::{
         canvas::Canvas,
-        desk::{Backdrop, Client, Desk, Place},
-        images::ImageLoader,
+        desk::{Backdrop, Client, Desk, PendingLook, Place},
+        loader::{Done, Loader},
         model::Stack,
         protocol::*,
     },
     meridian_layout::Rect,
-    meridian_look::{App, Drawing, Frame, Look, Painter, PanelInfo, ScreenInfo, Tab, WindowInfo},
+    meridian_look::{
+        App, Drawing, Frame, Look, Painted, Painter, PanelInfo, ScreenInfo, Tab, WindowInfo,
+    },
     std::{collections::HashMap, time::Instant},
     wayland_client::QueueHandle,
 };
@@ -20,7 +22,7 @@ use {
 /// What painting needs, borrowed apart from the surfaces being painted.
 struct Brush<'a> {
     painter: &'a mut Painter,
-    images: &'a mut ImageLoader,
+    loader: &'a mut Loader,
     look: &'a Look,
     shm: &'a wl_shm::WlShm,
     qh: &'a QueueHandle<Desk>,
@@ -28,6 +30,7 @@ struct Brush<'a> {
 
 impl Brush<'_> {
     /// Paint and commit when the drawing is new. `sync` runs before a commit.
+    /// Returns `false` if painting failed or was deferred waiting on missing images.
     fn paint(
         &mut self,
         what: &str,
@@ -35,30 +38,39 @@ impl Brush<'_> {
         drawing: Result<Drawing, meridian_look::Error>,
         size: (i32, i32),
         sync: impl FnOnce(&Canvas),
-    ) {
+    ) -> bool {
         let start = Instant::now();
         let drawing = match drawing {
             Ok(drawing) => drawing,
             Err(err) => {
                 println!("look failed: {err}");
-                return;
+                return false;
             },
         };
         if !canvas.dirty && canvas.size == size && canvas.drawing == drawing {
-            return;
+            return true;
         }
-        let picture = self
+        let Painted {
+            picture,
+            missing,
+            stale,
+        } = match self
             .painter
-            .paint_cached(self.look.folder(), &drawing, size, canvas.origin);
-        let (picture, pending) = match picture {
+            .paint_cached(self.look.folder(), &drawing, size, canvas.origin)
+        {
             Ok(result) => result,
             Err(err) => {
                 println!("look failed: {err}");
-                return;
+                return false;
             },
         };
-        for src in pending {
-            self.images.request(self.look.folder(), &src);
+        for src in missing.iter().chain(&stale) {
+            self.loader.request_image(self.look.folder(), src);
+        }
+        // Keep an already-shown good picture intact until replacement images load.
+        if !missing.is_empty() && canvas.size != (0, 0) {
+            canvas.waiting = missing;
+            return false;
         }
         // Once synchronised, a commit must follow, so prepare the memory first.
         match canvas.buffer(self.shm, picture, self.painter, self.qh) {
@@ -66,12 +78,17 @@ impl Brush<'_> {
                 canvas.drawing = drawing;
                 canvas.size = size;
                 canvas.dirty = false;
+                canvas.waiting = missing;
                 sync(canvas);
                 canvas.show(&buffer, size);
                 let took = start.elapsed().as_micros();
                 println!("paint {what} {}x{} us={took}", size.0, size.1);
+                true
             },
-            Err(err) => println!("paint {what} failed: {err}"),
+            Err(err) => {
+                println!("paint {what} failed: {err}");
+                false
+            },
         }
     }
 }
@@ -168,16 +185,28 @@ impl Desk {
         self.arrange();
     }
 
-    /// Check that a replacement look can draw every part before swapping it in.
-    pub fn verify_look(&self, candidate: &Look) -> Result<(), meridian_look::Error> {
-        candidate.cursor()?;
-        candidate.panel(&self.panel_info())?;
+    /// Check that a replacement look can draw every part before swapping it in,
+    /// and collect the picture names its drawings reference so they decode first.
+    pub fn verify_look(&self, candidate: &Look) -> Result<Vec<String>, meridian_look::Error> {
+        let mut images = Vec::new();
+        let mut collect = |drawing: &Drawing| {
+            for src in drawing.image_names() {
+                if !images.iter().any(|existing| existing == &src) {
+                    images.push(src);
+                }
+            }
+        };
+        let (_, _, cursor) = candidate.cursor()?;
+        collect(&cursor);
+        let (_, _, panel) = candidate.panel(&self.panel_info())?;
+        collect(&panel);
         for i in 0..self.config.screens.len() {
             let mut info = self.screen_info(i);
             if info.width <= 0 || info.height <= 0 {
                 (info.width, info.height) = (1280, 720);
             }
-            candidate.screen(&info)?;
+            let screen = candidate.screen(&info)?;
+            collect(&screen);
         }
         let names = self.names();
         let focus = self.model.focused_window();
@@ -185,7 +214,8 @@ impl Desk {
         for (screen, _) in self.model.screens() {
             for (stack, _) in self.model.frames(screen) {
                 if let Some(info) = self.window_info(stack, &names, focus, candidate.frame) {
-                    candidate.window(&info)?;
+                    let frame = candidate.window(&info)?;
+                    collect(&frame);
                     checked_window = true;
                 }
             }
@@ -201,14 +231,15 @@ impl Desk {
                     active: true,
                 }],
             };
-            candidate.window(&sample)?;
+            let frame = candidate.window(&sample)?;
+            collect(&frame);
         }
-        Ok(())
+        Ok(images)
     }
 
-    /// Install finished off-thread pictures and mark affected surfaces dirty.
+    /// Process completed off-thread look loads and picture decodes.
     /// Returns `true` if any visible surface needs a new render sequence.
-    pub fn finish_images(&mut self, qh: &QueueHandle<Self>) -> bool {
+    pub fn finish_work(&mut self, qh: &QueueHandle<Self>) -> bool {
         let mut redraw_visible = false;
         let mut redraw_cursor = false;
         let visible_screens: Vec<usize> = self
@@ -217,46 +248,144 @@ impl Desk {
             .into_iter()
             .map(|(id, _)| id.0 as usize)
             .collect();
-        for (folder, src, result) in self.images.drain() {
-            match result {
-                Ok(image) => {
-                    let changed = self.painter.insert_image(&folder, &src, image);
-                    if !changed || folder != self.look.folder() {
+        for done in self.loader.drain() {
+            match done {
+                Done::LookSources { id, name, result } => {
+                    if id != self.loader.look_job() {
                         continue;
                     }
-                    for (i, backdrop) in self.backdrops.iter_mut().enumerate() {
-                        if backdrop.canvas.drawing.uses_image(&src) {
-                            backdrop.drawn = None;
-                            backdrop.canvas.dirty = true;
-                            if visible_screens.contains(&i) {
-                                redraw_visible = true;
-                            }
-                        }
-                    }
-                    for client in &mut self.clients {
-                        if let Some((canvas, _)) = &mut client.frame
-                            && canvas.drawing.uses_image(&src)
-                        {
-                            client.drawn = None;
-                            canvas.dirty = true;
-                            if client.shown {
-                                redraw_visible = true;
-                            }
-                        }
-                    }
-                    if let Some(panel) = &mut self.panel
-                        && panel.canvas.drawing.uses_image(&src)
-                    {
-                        panel.drawn = None;
-                        panel.canvas.dirty = true;
+                    let sources = match result {
+                        Ok(sources) => sources,
+                        Err(err) => {
+                            println!("look {name} failed: {err}");
+                            continue;
+                        },
+                    };
+                    let candidate = match Look::from_sources(sources) {
+                        Ok(look) => look,
+                        Err(err) => {
+                            println!("look {name} failed: {err}");
+                            continue;
+                        },
+                    };
+                    let images = match self.verify_look(&candidate) {
+                        Ok(images) => images,
+                        Err(err) => {
+                            println!("look {name} failed: {err}");
+                            continue;
+                        },
+                    };
+                    if images.is_empty() {
+                        self.apply_look(name, candidate, Vec::new(), qh);
                         redraw_visible = true;
-                    }
-                    if self.cursor.drawing.uses_image(&src) {
-                        self.cursor.dirty = true;
-                        redraw_cursor = true;
+                    } else {
+                        for src in &images {
+                            self.loader.stage_image(id, candidate.folder(), src);
+                        }
+                        self.pending_look = Some(PendingLook {
+                            id,
+                            name,
+                            look: candidate,
+                            remaining: images.into_iter().collect(),
+                            decoded: Vec::new(),
+                        });
                     }
                 },
-                Err(err) => println!("look image {src} failed: {err}"),
+                Done::StageImage { id, src, result } => {
+                    let matches = self.pending_look.as_ref().is_some_and(|p| p.id == id);
+                    if !matches {
+                        continue;
+                    }
+                    match result {
+                        Ok(image) => {
+                            if let Some(pending) = &mut self.pending_look {
+                                pending.remaining.remove(&src);
+                                pending.decoded.push((src, image));
+                            }
+                            if self
+                                .pending_look
+                                .as_ref()
+                                .is_some_and(|p| p.remaining.is_empty())
+                                && let Some(pending) = self.pending_look.take()
+                            {
+                                self.apply_look(pending.name, pending.look, pending.decoded, qh);
+                                redraw_visible = true;
+                            }
+                        },
+                        Err(err) => {
+                            if let Some(pending) = self.pending_look.take() {
+                                println!("look {} failed: {err}", pending.name);
+                            }
+                        },
+                    }
+                },
+                Done::Image {
+                    folder,
+                    src,
+                    result,
+                } => match result {
+                    Ok(image) => {
+                        let changed = self.painter.insert_image(&folder, &src, image);
+                        if folder != self.look.folder() {
+                            continue;
+                        }
+                        for (i, backdrop) in self.backdrops.iter_mut().enumerate() {
+                            if ready_for(&mut backdrop.canvas, &src, changed) {
+                                backdrop.drawn = None;
+                                backdrop.canvas.dirty = true;
+                                if visible_screens.contains(&i) {
+                                    redraw_visible = true;
+                                }
+                            }
+                        }
+                        for client in &mut self.clients {
+                            if let Some((canvas, _)) = &mut client.frame
+                                && ready_for(canvas, &src, changed)
+                            {
+                                client.drawn = None;
+                                canvas.dirty = true;
+                                if client.shown {
+                                    redraw_visible = true;
+                                }
+                            }
+                        }
+                        if let Some(panel) = &mut self.panel
+                            && ready_for(&mut panel.canvas, &src, changed)
+                        {
+                            panel.drawn = None;
+                            panel.canvas.dirty = true;
+                            redraw_visible = true;
+                        }
+                        if ready_for(&mut self.cursor, &src, changed) {
+                            self.cursor.dirty = true;
+                            redraw_cursor = true;
+                        }
+                    },
+                    Err(err) => {
+                        println!("look image {src} failed: {err}");
+                        // Drop deferred waits on this broken picture; keep last good surfaces.
+                        for backdrop in &mut self.backdrops {
+                            if backdrop.canvas.waiting.iter().any(|name| name == &src) {
+                                backdrop.canvas.waiting.clear();
+                            }
+                        }
+                        for client in &mut self.clients {
+                            if let Some((canvas, _)) = &mut client.frame
+                                && canvas.waiting.iter().any(|name| name == &src)
+                            {
+                                canvas.waiting.clear();
+                            }
+                        }
+                        if let Some(panel) = &mut self.panel
+                            && panel.canvas.waiting.iter().any(|name| name == &src)
+                        {
+                            panel.canvas.waiting.clear();
+                        }
+                        if self.cursor.waiting.iter().any(|name| name == &src) {
+                            self.cursor.waiting.clear();
+                        }
+                    },
+                },
             }
         }
         if redraw_cursor {
@@ -365,7 +494,7 @@ impl Desk {
         }
         let mut brush = Brush {
             painter: &mut self.painter,
-            images: &mut self.images,
+            loader: &mut self.loader,
             look: &self.look,
             shm: &self.shm,
             qh,
@@ -389,24 +518,29 @@ impl Desk {
         }
         match self.look.panel(&info) {
             Ok((width, height, drawing)) => {
-                (panel.width, panel.height) = (width, height);
-                self.model.side = width;
                 if width > 0 && height > 0 {
                     let mut brush = Brush {
                         painter: &mut self.painter,
-                        images: &mut self.images,
+                        loader: &mut self.loader,
                         look: &self.look,
                         shm: &self.shm,
                         qh,
                     };
                     let shell = &panel.shell;
                     let size = (width, height);
-                    brush.paint("panel", &mut panel.canvas, Ok(drawing), size, |_| {
+                    if brush.paint("panel", &mut panel.canvas, Ok(drawing), size, |_| {
                         shell.sync_next_commit();
-                    });
-                } else if panel.canvas.size != (0, 0) {
-                    panel.shell.sync_next_commit();
-                    panel.canvas.clear();
+                    }) {
+                        (panel.width, panel.height) = (width, height);
+                        self.model.side = width;
+                    }
+                } else {
+                    (panel.width, panel.height) = (width, height);
+                    self.model.side = width;
+                    if panel.canvas.size != (0, 0) {
+                        panel.shell.sync_next_commit();
+                        panel.canvas.clear();
+                    }
                 }
             },
             Err(err) => println!("look failed: {err}"),
@@ -441,7 +575,7 @@ impl Desk {
                 decoration.set_offset(-insets.left - shadow, -insets.top - shadow);
                 let mut brush = Brush {
                     painter: &mut self.painter,
-                    images: &mut self.images,
+                    loader: &mut self.loader,
                     look: &self.look,
                     shm: &self.shm,
                     qh,
@@ -521,7 +655,7 @@ impl Desk {
         };
         let mut brush = Brush {
             painter: &mut self.painter,
-            images: &mut self.images,
+            loader: &mut self.loader,
             look: &self.look,
             shm: &self.shm,
             qh,
@@ -529,6 +663,17 @@ impl Desk {
         let size = (width, height);
         brush.paint("cursor", &mut self.cursor, Ok(drawing), size, |_| {});
     }
+}
+
+fn ready_for(canvas: &mut Canvas, src: &str, changed: bool) -> bool {
+    let waited = canvas.waiting.iter().any(|name| name == src);
+    if waited {
+        canvas.waiting.retain(|name| name != src);
+        if canvas.waiting.is_empty() {
+            return true;
+        }
+    }
+    changed && canvas.drawing.uses_image(src)
 }
 
 impl Client {

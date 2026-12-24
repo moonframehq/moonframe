@@ -1,6 +1,7 @@
 use {
     meridian_look::{
-        App, Error, Look, Painter, PanelInfo, Pixmap, ScreenInfo, Tab, WindowInfo, decode_image,
+        App, Error, Look, Painted, Painter, PanelInfo, Pixmap, ScreenInfo, Tab, WindowInfo,
+        decode_image, read_sources,
     },
     std::{
         fs,
@@ -248,37 +249,80 @@ fn paint_cached_keeps_stale_images_and_reports_pending() -> Outcome {
     let drawing = Look::load(&folder.0)?.window(&window(&[]))?;
     let mut painter = Painter::new(&[], &[], &[]);
 
-    // Cold cache does not touch disk and reports the missing picture.
-    let (blank, pending) = painter.paint_cached(&folder.0, &drawing, (8, 8), (0, 0))?;
-    assert_eq!(pending, vec!["wall.png"]);
+    // Cold cache does not touch disk and reports the missing picture separately from stale.
+    let Painted {
+        picture: blank,
+        missing,
+        stale,
+    } = painter.paint_cached(&folder.0, &drawing, (8, 8), (0, 0))?;
+    assert_eq!(missing, vec!["wall.png"]);
+    assert!(stale.is_empty());
     assert_eq!(painter.cached_image_bytes(), 0);
     assert_eq!(&blank.data()[..4], &[0, 0, 0, 0]);
 
-    // Decoded off-thread and installed: now draws cleanly with nothing pending.
+    // Decoded off-thread and installed: now draws cleanly with nothing missing or stale.
     let decoded = decode_image(&folder.0, "wall.png")?;
     assert!(painter.insert_image(&folder.0, "wall.png", decoded));
-    let (painted, pending) = painter.paint_cached(&folder.0, &drawing, (8, 8), (0, 0))?;
-    assert!(pending.is_empty());
+    let Painted {
+        picture: painted,
+        missing,
+        stale,
+    } = painter.paint_cached(&folder.0, &drawing, (8, 8), (0, 0))?;
+    assert!(missing.is_empty());
+    assert!(stale.is_empty());
     assert_eq!(&painted.data()[..4], &[200, 40, 20, 255]);
 
     // After marking stale, the cached picture keeps drawing while a refresh is requested.
     painter.mark_stale();
-    let (stale, pending) = painter.paint_cached(&folder.0, &drawing, (8, 8), (0, 0))?;
-    assert_eq!(pending, vec!["wall.png"]);
-    assert_eq!(&stale.data()[..4], &[200, 40, 20, 255]);
+    let Painted {
+        picture: old_pic,
+        missing,
+        stale,
+    } = painter.paint_cached(&folder.0, &drawing, (8, 8), (0, 0))?;
+    assert!(missing.is_empty());
+    assert_eq!(stale, vec!["wall.png"]);
+    assert_eq!(&old_pic.data()[..4], &[200, 40, 20, 255]);
 
     // Re-inserting unchanged pixels clears staleness without signalling a change.
     let same = decode_image(&folder.0, "wall.png")?;
     assert!(!painter.insert_image(&folder.0, "wall.png", same));
-    let (_, pending) = painter.paint_cached(&folder.0, &drawing, (8, 8), (0, 0))?;
-    assert!(pending.is_empty());
+    let Painted { missing, stale, .. } =
+        painter.paint_cached(&folder.0, &drawing, (8, 8), (0, 0))?;
+    assert!(missing.is_empty());
+    assert!(stale.is_empty());
 
     // A genuinely new picture signals a change and updates the output.
     save_solid_png(&wall, 8, 8, [20, 180, 60, 255])?;
     let updated = decode_image(&folder.0, "wall.png")?;
     assert!(painter.insert_image(&folder.0, "wall.png", updated));
-    let (fresh, pending) = painter.paint_cached(&folder.0, &drawing, (8, 8), (0, 0))?;
-    assert!(pending.is_empty());
+    let Painted {
+        picture: fresh,
+        missing,
+        stale,
+    } = painter.paint_cached(&folder.0, &drawing, (8, 8), (0, 0))?;
+    assert!(missing.is_empty());
+    assert!(stale.is_empty());
     assert_eq!(&fresh.data()[..4], &[20, 180, 60, 255]);
+    Ok(())
+}
+
+#[test]
+fn look_builds_from_preloaded_sources_without_disk() -> Outcome {
+    let source = "local extra = use 'helper'
+        local function none() return {} end
+        return { name = extra.name, frame = { top = 20 }, screen = none, panel = none,
+          cursor = none, window = function() return { extra.shape } end }";
+    let folder = Folder::new("preloaded", source)?;
+    fs::write(
+        folder.0.join("helper.luau"),
+        "return { name = 'Preloaded', shape = { kind = 'rect', width = 10, height = 10, hit = 'ok' } }",
+    )?;
+    let sources = read_sources(&folder.0)?;
+    // Delete the folder on disk before instantiating the Luau VM.
+    drop(folder);
+    let loaded = Look::from_sources(sources)?;
+    assert_eq!(loaded.name, "Preloaded");
+    let drawing = loaded.window(&window(&[]))?;
+    assert_eq!(drawing.hit(5.0, 5.0), Some("ok"));
     Ok(())
 }

@@ -5,8 +5,8 @@ use {
         canvas::Canvas,
         config::Config,
         desk::{Client, Desk, painter},
-        images::ImageLoader,
         input::Action,
+        loader::Loader,
         model::Model,
         protocol::*,
     },
@@ -59,7 +59,8 @@ pub fn run(desktop: &Path, folder: &Path) -> Result<(), Failure> {
         folder: folder.to_path_buf(),
         look,
         painter: painter(),
-        images: ImageLoader::new()?,
+        loader: Loader::new()?,
+        pending_look: None,
         cursor: Canvas::new(&compositor, &qh),
         compositor,
         shm: globals.bind(&qh, 1..=1, ())?,
@@ -135,7 +136,7 @@ fn dispatch(queue: &mut EventQueue<Desk>, desk: &mut Desk) -> Result<(), Failure
         let mut fds = [
             PollFd::new(&*queue, interest),
             PollFd::new(&desk.watch, PollFlags::IN),
-            PollFd::new(&desk.images, PollFlags::IN),
+            PollFd::new(&desk.loader, PollFlags::IN),
         ];
         let timeout = Timespec {
             tv_sec: wait as i64,
@@ -162,16 +163,12 @@ fn dispatch(queue: &mut EventQueue<Desk>, desk: &mut Desk) -> Result<(), Failure
                 return Err("River disconnected".into());
             }
         }
-        if loaded && desk.finish_images(&queue.handle()) {
+        if loaded && desk.finish_work(&queue.handle()) {
             desk.wm.manage_dirty();
         }
         if changed {
             drain(desk);
-            let name = desk.config.look.clone();
-            if desk.wear(&name) {
-                desk.paint_cursor(&queue.handle());
-                desk.wm.manage_dirty();
-            }
+            desk.reload_look();
         }
         desk.tick();
     }

@@ -3,7 +3,9 @@ use {
     mlua::{Function, Lua, LuaOptions, StdLib, Table, Value, VmState},
     std::{
         cell::Cell,
+        collections::HashMap,
         fmt, fs,
+        io::Read,
         path::{Component, Path, PathBuf},
         rc::Rc,
         time::{Duration, Instant},
@@ -14,6 +16,9 @@ const MAX_SHAPES: usize = 4_096;
 const MAX_VISITS: usize = MAX_SHAPES * 8;
 const MAX_DEPTH: usize = 8;
 const MAX_SOURCE: u64 = 1024 * 1024;
+const MAX_SOURCE_FILES: usize = 64;
+const MAX_TOTAL_SOURCE: usize = 4 * 1024 * 1024;
+const MAX_SOURCE_DEPTH: usize = 4;
 const MEMORY: usize = 64 * 1024 * 1024;
 // A look draws between frames. One that loops forever must not hang the desktop.
 const BUDGET: Duration = Duration::from_millis(250);
@@ -84,6 +89,18 @@ impl Drawing {
             .iter()
             .any(|shape| matches!(&shape.kind, Kind::Image { src: name, .. } if name == src))
     }
+
+    pub fn image_names(&self) -> Vec<String> {
+        let mut names = Vec::new();
+        for shape in &self.shapes {
+            if let Kind::Image { src, .. } = &shape.kind
+                && !names.iter().any(|existing| existing == src)
+            {
+                names.push(src.clone());
+            }
+        }
+        names
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -143,6 +160,35 @@ pub struct Look {
     pub stack: bool,
 }
 
+/// All `.luau` files read from a look's folder. Safe to build off the UI thread.
+#[derive(Clone, Debug)]
+pub struct LookSources {
+    folder: PathBuf,
+    files: HashMap<String, String>,
+}
+
+fn relative_key(name: &str) -> Result<String, Error> {
+    let path = Path::new(name);
+    if name.is_empty()
+        || !path
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+    {
+        return Err(Error(format!("{name:?} must stay in the look's folder")));
+    }
+    let parts: Vec<&str> = path
+        .components()
+        .filter_map(|part| match part {
+            Component::Normal(s) => s.to_str(),
+            _ => None,
+        })
+        .collect();
+    if parts.is_empty() {
+        return Err(Error(format!("{name:?} must stay in the look's folder")));
+    }
+    Ok(parts.join("/"))
+}
+
 /// A file inside the look's folder. Looks are shared, so never leave it.
 pub(crate) fn inside(folder: &Path, name: &str) -> Result<PathBuf, Error> {
     let path = Path::new(name);
@@ -166,13 +212,89 @@ pub(crate) fn inside(folder: &Path, name: &str) -> Result<PathBuf, Error> {
     Ok(file)
 }
 
-fn source(folder: &Path, name: &str) -> Result<String, Error> {
-    let path = inside(folder, name)?;
+fn read_capped(path: &Path, name: &str) -> Result<String, Error> {
     let fail = |err: std::io::Error| Error(format!("{name}: {err}"));
-    if fs::metadata(&path).map_err(fail)?.len() > MAX_SOURCE {
+    let file = fs::File::open(path).map_err(fail)?;
+    if !file.metadata().map_err(fail)?.is_file() {
+        return Err(Error(format!("{name} is not a file")));
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_SOURCE + 1)
+        .read_to_end(&mut bytes)
+        .map_err(fail)?;
+    if bytes.len() as u64 > MAX_SOURCE {
         return Err(Error(format!("{name} is too large")));
     }
-    fs::read_to_string(&path).map_err(fail)
+    String::from_utf8(bytes).map_err(|err| Error(format!("{name}: {err}")))
+}
+
+fn collect_sources(
+    root: &Path,
+    dir: &Path,
+    prefix: &str,
+    depth: usize,
+    files: &mut HashMap<String, String>,
+    total: &mut usize,
+) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if files.len() >= MAX_SOURCE_FILES || *total >= MAX_TOTAL_SOURCE {
+            break;
+        }
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let rel = if prefix.is_empty() {
+            name
+        } else {
+            format!("{prefix}/{name}")
+        };
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_dir() {
+            if depth < MAX_SOURCE_DEPTH {
+                collect_sources(root, &path, &rel, depth + 1, files, total);
+            }
+            continue;
+        }
+        if !rel.ends_with(".luau") || rel == "look.luau" {
+            continue;
+        }
+        let Ok(real) = path.canonicalize() else {
+            continue;
+        };
+        if !real.starts_with(root) {
+            continue;
+        }
+        if let Ok(text) = read_capped(&real, &rel)
+            && total.saturating_add(text.len()) <= MAX_TOTAL_SOURCE
+        {
+            *total += text.len();
+            files.insert(rel, text);
+        }
+    }
+}
+
+/// Read `look.luau` and any sibling `.luau` modules from `folder`.
+/// Safe to call on a worker thread so the UI thread never blocks on disk I/O.
+pub fn read_sources(folder: &Path) -> Result<LookSources, Error> {
+    let entry = inside(folder, "look.luau")?;
+    let root = folder
+        .canonicalize()
+        .map_err(|err| Error(format!("{}: {err}", folder.display())))?;
+    let main = read_capped(&entry, "look.luau")?;
+    let mut total = main.len();
+    let mut files = HashMap::new();
+    files.insert("look.luau".into(), main);
+    collect_sources(&root, &root, "", 0, &mut files, &mut total);
+    Ok(LookSources {
+        folder: folder.to_path_buf(),
+        files,
+    })
 }
 
 fn collect(
@@ -224,6 +346,11 @@ fn collect(
 
 impl Look {
     pub fn load(folder: &Path) -> Result<Self, Error> {
+        Self::from_sources(read_sources(folder)?)
+    }
+
+    /// Build a look from already-read sources without touching the filesystem.
+    pub fn from_sources(sources: LookSources) -> Result<Self, Error> {
         let libs = StdLib::MATH | StdLib::STRING | StdLib::TABLE | StdLib::UTF8 | StdLib::BIT;
         let lua = Lua::new_with(libs, LuaOptions::default())?;
         lua.set_memory_limit(MEMORY)?;
@@ -236,21 +363,30 @@ impl Look {
             _ => Ok(VmState::Continue),
         });
         let _guard = Budget::arm(&deadline);
-        let root = folder.to_path_buf();
+        let LookSources { folder, files } = sources;
+        let text = files
+            .get("look.luau")
+            .cloned()
+            .ok_or_else(|| Error("look.luau: not found".into()))?;
         let parts = lua.create_table()?;
         let load = lua.create_function(move |lua, name: String| {
             if let Some(part) = parts.get::<Option<Value>>(name.as_str())? {
                 return Ok(part);
             }
             let file = format!("{name}.luau");
-            let text = source(&root, &file).map_err(mlua::Error::external)?;
-            let part: Value = lua.load(text).set_name(format!("={file}")).eval()?;
+            let key = relative_key(&file).map_err(mlua::Error::external)?;
+            let text = files
+                .get(&key)
+                .ok_or_else(|| mlua::Error::external(Error(format!("{file}: not found"))))?;
+            let part: Value = lua
+                .load(text.as_str())
+                .set_name(format!("={file}"))
+                .eval()?;
             parts.set(name, part.clone())?;
             Ok(part)
         })?;
         lua.globals().set("use", load)?;
         lua.sandbox(true)?;
-        let text = source(folder, "look.luau")?;
         let module: Table = lua.load(text).set_name("=look.luau").eval()?;
         let inset = |t: &Table, key: &str| -> mlua::Result<i32> {
             Ok(t.get::<Option<i32>>(key)?.unwrap_or(0).clamp(0, 256))
@@ -278,7 +414,7 @@ impl Look {
             frame,
             bar,
             stack,
-            folder: folder.to_path_buf(),
+            folder,
             module,
             deadline,
             lua,

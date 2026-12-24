@@ -12,8 +12,11 @@ mod shape;
 // keep-sorted end
 
 pub use {
-    look::{App, Drawing, Error, Frame, Look, PanelInfo, ScreenInfo, Tab, WindowInfo},
-    paint::{Painter, decode_image},
+    look::{
+        App, Drawing, Error, Frame, Look, LookSources, PanelInfo, ScreenInfo, Tab, WindowInfo,
+        read_sources,
+    },
+    paint::{Painted, Painter, decode_image},
     shape::{Hit, Shape},
     tiny_skia::Pixmap,
 };

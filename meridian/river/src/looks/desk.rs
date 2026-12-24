@@ -2,24 +2,33 @@ use {
     super::{
         canvas::Canvas,
         config::{App, Config},
-        images::ImageLoader,
         input::{Action, Grab},
+        loader::Loader,
         model::Model,
         protocol::*,
     },
     meridian_layout::{Point, Rect, WindowId},
-    meridian_look::{Look, Painter, PanelInfo, ScreenInfo, WindowInfo},
+    meridian_look::{Look, Painter, PanelInfo, Pixmap, ScreenInfo, WindowInfo},
     rustix::fs::inotify::{self, WatchFlags},
     std::{
-        collections::HashMap,
-        fs,
+        collections::{HashMap, HashSet},
         os::fd::OwnedFd,
         path::{Path, PathBuf},
         process::{Child, Command, Stdio},
+        sync::Arc,
         time::{Instant, SystemTime, UNIX_EPOCH},
     },
     wayland_client::QueueHandle,
 };
+
+/// A replacement look waiting for its pictures to decode off-thread.
+pub struct PendingLook {
+    pub id: u64,
+    pub name: String,
+    pub look: Look,
+    pub remaining: HashSet<String>,
+    pub decoded: Vec<(String, Arc<Pixmap>)>,
+}
 
 pub struct Client {
     pub id: u64,
@@ -62,7 +71,8 @@ pub struct Desk {
     pub folder: PathBuf,
     pub look: Look,
     pub painter: Painter,
-    pub images: ImageLoader,
+    pub loader: Loader,
+    pub pending_look: Option<PendingLook>,
     pub model: Model,
     pub compositor: wl_compositor::WlCompositor,
     pub shm: wl_shm::WlShm,
@@ -112,21 +122,6 @@ pub fn painter() -> Painter {
     )
 }
 
-/// Every folder with a `look.luau`, in a steady order.
-fn looks(folder: &Path) -> Vec<String> {
-    let mut names: Vec<String> = fs::read_dir(folder)
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| {
-            let entry = entry.ok()?;
-            let found = entry.path().join("look.luau").is_file();
-            found.then(|| entry.file_name().to_str().map(str::to_owned))?
-        })
-        .collect();
-    names.sort_unstable();
-    names
-}
-
 impl Desk {
     pub fn client(&self, id: u64) -> Option<&Client> {
         self.clients.iter().find(|c| c.id == id)
@@ -160,28 +155,10 @@ impl Desk {
         });
     }
 
-    /// Load a look. A mistake in it leaves the current one on screen.
-    pub fn wear(&mut self, name: &str) -> bool {
-        let candidate = match Look::load(&self.folder.join(name)) {
-            Ok(look) => look,
-            Err(err) => {
-                println!("look {name} failed: {err}");
-                return false;
-            },
-        };
-        if let Err(err) = self.verify_look(&candidate) {
-            println!("look {name} failed: {err}");
-            return false;
-        }
-        self.follow(name);
-        self.config.look = name.to_owned();
-        (self.model.insets, self.model.bar) = (candidate.frame, candidate.bar);
-        self.look = candidate;
-        self.painter.mark_stale();
-        self.images.bump();
-        self.redraw();
-        println!("look {name}");
-        true
+    /// Reload the active look off the event-loop thread.
+    pub fn reload_look(&mut self) {
+        self.pending_look = None;
+        self.loader.load_look(&self.folder, &self.config.look);
     }
 
     /// Watch a look's folder. Editors save by writing or by renaming.
@@ -192,12 +169,35 @@ impl Desk {
         }
     }
 
+    /// Switch to the next look folder off the event-loop thread.
     pub fn next_look(&mut self) {
-        let names = looks(&self.folder);
-        let at = names.iter().position(|n| *n == self.config.look);
-        if let Some(name) = names.get(at.map_or(0, |i| (i + 1) % names.len().max(1))) {
-            self.wear(&name.clone());
+        self.pending_look = None;
+        self.loader.next_look(&self.folder, &self.config.look);
+    }
+
+    /// Commit a replacement look once its sources and pictures have all succeeded.
+    pub fn apply_look(
+        &mut self,
+        name: String,
+        candidate: Look,
+        decoded: Vec<(String, Arc<Pixmap>)>,
+        qh: &QueueHandle<Self>,
+    ) {
+        if self.config.look != name {
+            self.follow(&name);
         }
+        self.config.look = name.clone();
+        (self.model.insets, self.model.bar) = (candidate.frame, candidate.bar);
+        self.look = candidate;
+        self.painter.mark_stale();
+        let folder = self.look.folder().to_path_buf();
+        for (src, image) in decoded {
+            self.painter.insert_image(&folder, &src, image);
+        }
+        self.loader.bump_images();
+        self.redraw();
+        self.paint_cursor(qh);
+        println!("look {name}");
     }
 
     pub fn redraw(&mut self) {
@@ -207,17 +207,21 @@ impl Desk {
             client.drawn = None;
             if let Some((canvas, _)) = &mut client.frame {
                 canvas.dirty = true;
+                canvas.waiting.clear();
             }
         }
         for backdrop in &mut self.backdrops {
             backdrop.drawn = None;
             backdrop.canvas.dirty = true;
+            backdrop.canvas.waiting.clear();
         }
         if let Some(panel) = &mut self.panel {
             panel.drawn = None;
             panel.canvas.dirty = true;
+            panel.canvas.waiting.clear();
         }
         self.cursor.dirty = true;
+        self.cursor.waiting.clear();
     }
 
     pub fn app_running(&self, index: usize) -> Option<u64> {

@@ -140,6 +140,15 @@ pub fn decode_image(folder: &Path, src: &str) -> Result<Arc<Pixmap>, Error> {
     Ok(Arc::new(map))
 }
 
+/// Result of a non-blocking `paint_cached` call.
+pub struct Painted {
+    pub picture: Pixmap,
+    /// Image names absent from the cache (not drawn in `picture`).
+    pub missing: Vec<String>,
+    /// Image names drawn from stale cache entries that should refresh off-thread.
+    pub stale: Vec<String>,
+}
+
 /// Draws shapes. Keep one: fonts, glyphs and pictures stay loaded.
 pub struct Painter {
     fonts: FontSystem,
@@ -444,18 +453,20 @@ impl Painter {
         size: (i32, i32),
         origin: (i32, i32),
     ) -> Result<Pixmap, Error> {
-        Ok(self.paint_inner(folder, drawing, size, origin, true)?.0)
+        Ok(self
+            .paint_inner(folder, drawing, size, origin, true)?
+            .picture)
     }
 
     /// Paint using only already-cached pictures, never reading from disk.
-    /// Returns the picture and any image names that are missing or stale.
+    /// Reports missing pictures (not drawn) separately from stale cached ones.
     pub fn paint_cached(
         &mut self,
         folder: &Path,
         drawing: &Drawing,
         size: (i32, i32),
         origin: (i32, i32),
-    ) -> Result<(Pixmap, Vec<String>), Error> {
+    ) -> Result<Painted, Error> {
         self.paint_inner(folder, drawing, size, origin, false)
     }
 
@@ -466,7 +477,7 @@ impl Painter {
         (width, height): (i32, i32),
         origin: (i32, i32),
         blocking: bool,
-    ) -> Result<(Pixmap, Vec<String>), Error> {
+    ) -> Result<Painted, Error> {
         let size = |n: i32| u32::try_from(n).ok().filter(|n| *n <= MAX_IMAGE);
         let mut pixels = std::mem::take(&mut self.spare);
         pixels.clear();
@@ -477,7 +488,8 @@ impl Painter {
                 Pixmap::from_vec(pixels, IntSize::from_wh(w, h)?)
             })
             .ok_or_else(|| Error::new(format!("cannot draw {width}x{height}")))?;
-        let mut pending = Vec::new();
+        let mut missing = Vec::new();
+        let mut stale = Vec::new();
         for shape in &drawing.shapes {
             let mut shape = shape.clone();
             shape.x += origin.0 as f32;
@@ -528,13 +540,13 @@ impl Painter {
                             Some((image, false)) => self.picture(&mut map, &shape, &image, *tile),
                             Some((image, true)) => {
                                 self.picture(&mut map, &shape, &image, *tile);
-                                if !pending.iter().any(|name| name == src) {
-                                    pending.push(src.clone());
+                                if !stale.iter().any(|name| name == src) {
+                                    stale.push(src.clone());
                                 }
                             },
                             None => {
-                                if !pending.iter().any(|name| name == src) {
-                                    pending.push(src.clone());
+                                if !missing.iter().any(|name| name == src) {
+                                    missing.push(src.clone());
                                 }
                             },
                         }
@@ -543,7 +555,11 @@ impl Painter {
                 Kind::Shadow { radius, spread } => shadow(&mut map, &shape, *radius, *spread),
             }
         }
-        Ok((map, pending))
+        Ok(Painted {
+            picture: map,
+            missing,
+            stale,
+        })
     }
 
     /// Place one picture over another, for previews.
