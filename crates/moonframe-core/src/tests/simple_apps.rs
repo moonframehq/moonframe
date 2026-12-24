@@ -187,3 +187,29 @@ fn the_frame_keeps_the_status_line_s_widgets() {
     assert!(has_rail(&ws));
     assert!(ws.slot("shell/status-line#status").is_some());
 }
+
+#[test]
+fn an_app_another_window_takes_off_gives_the_chat_back_as_seen() {
+    let (dir, mut ws) = simple(&[]);
+    chats(&mut ws, &[], &[]);
+    window(&dir, &mut ws, "app = true");
+    let (to, msg) = ws
+        .agent_command(SHELL, "show_chat", Some("7:a"), false)
+        .unwrap();
+    ws.send(&to, &to, msg);
+    let state = |ws: &Workspace, key: &str| {
+        let state = ws.slot(SHELL).unwrap().state().unwrap().unwrap();
+        state.get(key).cloned()
+    };
+    // Twice, as it may be added back and taken off again.
+    for _ in 0..2 {
+        chats(&mut ws, &[], &[]);
+        sized(&mut ws, 1100, 700);
+        ws.send(SHELL, SHELL, Data::map([("activity", "window-7".into())]));
+        assert_eq!(state(&ws, "viewing"), Some(Data::Bool(false)));
+        chats(&mut ws, &[], &["window-7"]);
+        sized(&mut ws, 1100, 700);
+        assert!(matches!(state(&ws, "app"), None | Some(Data::Nil)));
+        assert_eq!(state(&ws, "viewing"), Some(Data::from("a")));
+    }
+}
