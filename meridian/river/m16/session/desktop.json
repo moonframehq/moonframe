@@ -1,0 +1,12 @@
+{
+  "look": "low-tide",
+  "screens": ["Desk", "Studio"],
+  "apps": [
+    {"id": "terminal", "title": "Terminal", "icon": "terminal", "command": ["foot", "-c", "/opt/meridian/foot.ini"], "app_id": "meridian.terminal", "size": [560, 300], "at": [130, 110], "start": true},
+    {"id": "notes", "title": "Field Notes", "icon": "note", "command": ["/usr/bin/python3", "-Bu", "/opt/meridian/apps.py", "notes"], "app_id": "meridian.notes", "size": [420, 440], "at": [560, 190], "start": true},
+    {"id": "files", "title": "Files", "icon": "folder", "command": ["/usr/bin/python3", "-Bu", "/opt/meridian/apps.py", "files"], "app_id": "meridian.files", "size": [420, 460], "at": [300, 170]},
+    {"id": "tasks", "title": "Tasks", "icon": "disk", "command": ["/usr/bin/python3", "-Bu", "/opt/meridian/render.py", "tasks"], "app_id": "meridian.tasks", "size": [420, 460], "at": [240, 120]},
+    {"id": "convert", "title": "Convert", "icon": "tape", "command": ["/usr/bin/python3", "-Bu", "/opt/meridian/render.py", "convert"], "app_id": "meridian.convert", "screen": "Studio", "size": [400, 440], "at": [140, 90]},
+    {"id": "split", "title": "Split", "icon": "picture", "command": ["/usr/bin/python3", "-Bu", "/opt/meridian/render.py", "split"], "app_id": "meridian.split", "screen": "Studio", "size": [400, 460], "at": [600, 130]}
+  ]
+}

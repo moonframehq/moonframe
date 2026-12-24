@@ -35,7 +35,8 @@ for file in Cargo.toml crates/meridian-layout crates/moonframe-core crates/moonf
     types/moonframe.d.luau; do
     docker cp "$file" "$lab:/lab/$file"
 done
-for file in Cargo.toml Cargo.lock src studio.py river-window-management-v1.xml; do
+for file in Cargo.toml Cargo.lock look looks src studio.py \
+    river-window-management-v1.xml river-xkb-bindings-v1.xml; do
     docker cp "meridian/river/$file" "$lab:/lab/meridian/river/"
 done
 if [ "$profile" = m10 ]; then
@@ -90,6 +91,7 @@ fi
 docker exec "$lab" chown -R build /lab
 docker exec -e "PROFILE=$profile" -u build -w /lab/meridian/river "$lab" sh -ec '
     echo "2e53b284c06b710e980eeed9d4ad77fbd1eb9ffdebb23ef5b8394933037d7739  river-window-management-v1.xml" | sha256sum -c -
+    echo "5ac514a178395f69391857f10f8486369baf9b435663a8cd582994154715fd95  river-xkb-bindings-v1.xml" | sha256sum -c -
     set -- meridian-river
     if [ "$PROFILE" = m10 ]; then
         set -- "$@" meridian-ui
@@ -109,6 +111,7 @@ if [ "$profile" = m10 ]; then
     for file in home.sh apps/apps.py shell/shell.py session/session.py; do
         docker cp "meridian/river/m10/$file" "$lab:/lab/meridian/river/m10/${file##*/}"
     done
+    docker cp meridian/river/m16/session "$lab:/lab/m16"
     docker cp meridian/river/m15/keys.py "$lab:/lab/keys.py"
     for module in controls render; do
         docker cp "meridian/river/m12/view/$module.py" "$lab:/lab/$module.py"
