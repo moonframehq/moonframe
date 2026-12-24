@@ -267,7 +267,7 @@ $swapped = $false
 $restored = $false
 try {
     Move-Item -LiteralPath $targetExe -Destination (Join-Path $old $Exe) -Force -ErrorAction Stop
-    foreach ($sub in @('app', 'bundle', 'toolbox')) {
+    foreach ($sub in @('app', 'bundle', 'plugins', 'toolbox')) {
         $src = Join-Path $Staged $sub
         if (Test-Path -LiteralPath $src) {
             $dst = Join-Path $Root $sub
@@ -281,7 +281,7 @@ try {
     $swapped = $true
 } catch {
     $allRestored = $true
-    foreach ($sub in @('app', 'bundle', 'toolbox')) {
+    foreach ($sub in @('app', 'bundle', 'plugins', 'toolbox')) {
         $bak = Join-Path $old $sub
         if (Test-Path -LiteralPath $bak) {
             try {
@@ -441,6 +441,7 @@ mod tests {
         }
         assert!(INSTALLER_HELPER.contains("Format-WinArg \"/DIR=$dir\""));
         assert!(ZIP_HELPER.contains("if ($swapped -or $restored)"));
+        assert!(ZIP_HELPER.contains("@('app', 'bundle', 'plugins', 'toolbox')"));
 
         let cmd = helper_command(
             Path::new("C:\\lock\\update.ps1"),

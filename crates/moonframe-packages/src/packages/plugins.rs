@@ -20,9 +20,10 @@ use {
     },
 };
 
+mod bundled;
 mod icon;
 
-pub use icon::OwnIcon;
+pub use {bundled::bundled, icon::OwnIcon};
 
 /// Where the reviewed list is published: `website/site/plugins.json`.
 const LIST: &str = "https://moonframe.dev/plugins.json";
@@ -60,6 +61,10 @@ pub struct Listing {
     pub icon: Option<OwnIcon>,
     #[serde(default, deserialize_with = "miniature")]
     pub miniature: Option<Miniature>,
+    /// When set, this listing is a plugin shipped with the app at this folder
+    /// (not a GitHub repository); `repository` holds its plain plugin name.
+    #[serde(skip)]
+    bundled: Option<PathBuf>,
 }
 
 fn own_icon<'de, D: Deserializer<'de>>(from: D) -> Result<Option<OwnIcon>, D::Error> {
@@ -73,14 +78,45 @@ fn miniature<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Miniature>, D:
 }
 
 impl Listing {
-    /// The id it installs as.
-    pub fn id(&self) -> String {
-        format!("github.com/{}", self.repository.trim_end_matches(".git"))
+    pub(super) fn from_bundled(
+        name: String,
+        folder: PathBuf,
+        title: String,
+        description: String,
+        access: Option<String>,
+        icon: Option<OwnIcon>,
+        miniature: Option<Miniature>,
+    ) -> Self {
+        Self {
+            repository: name,
+            commit: String::new(),
+            apps: Vec::new(),
+            title,
+            description,
+            access,
+            icon,
+            miniature,
+            bundled: Some(folder),
+        }
     }
 
-    /// Its repository, for people.
-    pub fn repository(&self) -> &str {
-        &self.repository
+    /// The id it installs as.
+    pub fn id(&self) -> String {
+        if self.bundled.is_some() {
+            format!("bundled/{}", self.repository)
+        } else {
+            format!("github.com/{}", self.repository.trim_end_matches(".git"))
+        }
+    }
+
+    /// Its GitHub repository, for people; `None` for a plugin shipped with the app.
+    pub fn repository(&self) -> Option<&str> {
+        self.bundled.is_none().then_some(self.repository.as_str())
+    }
+
+    /// Whether this listing is shipped inside the app.
+    pub fn is_bundled(&self) -> bool {
+        self.bundled.is_some()
     }
 
     /// Why it cannot be offered, if it cannot.
@@ -292,6 +328,9 @@ pub fn install(
     listing: &Listing,
     ask: &dyn Fn(Vec<String>) -> bool,
 ) -> Result<(), String> {
+    if let Some(folder) = &listing.bundled {
+        return bundled::install(own, shipped, &listing.repository, folder, ask);
+    }
     listing.check()?;
     let source = format!("{}@{}", listing.id(), listing.commit);
     install_from(own, shipped, &source, false, ask)

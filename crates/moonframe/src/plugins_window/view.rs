@@ -140,8 +140,9 @@ impl PluginsWindow {
             .into_any_element()
     }
 
-    /// Who made a reviewed plugin, which opens its repository, and what it
-    /// reaches beyond the app, if it does.
+    /// Who made a reviewed plugin, which opens its repository (or "Built in"
+    /// for one shipped with the app), and what it reaches beyond the app, if
+    /// it does.
     fn beside(
         key: &'static str,
         index: usize,
@@ -149,20 +150,30 @@ impl PluginsWindow {
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
         let theme = cx.theme();
-        let repository = listing.repository().to_owned();
-        let owner = repository.split('/').next().unwrap_or_default().to_owned();
-        let url = format!("https://github.com/{repository}");
-        let owner = div()
-            .id((key, index))
-            .flex_none()
-            .text_xs()
-            .text_color(theme.muted_foreground)
-            .cursor_pointer()
-            .hover(|link| link.text_color(theme.foreground).underline())
-            .tooltip(move |window, cx| Tooltip::new(repository.clone()).build(window, cx))
-            .child(owner)
-            .on_click(move |_, _, cx| cx.open_url(&url))
-            .into_any_element();
+        let source = match listing.repository() {
+            Some(repository) => {
+                let repository = repository.to_owned();
+                let owner = repository.split('/').next().unwrap_or_default().to_owned();
+                let url = format!("https://github.com/{repository}");
+                div()
+                    .id((key, index))
+                    .flex_none()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .cursor_pointer()
+                    .hover(|link| link.text_color(theme.foreground).underline())
+                    .tooltip(move |window, cx| Tooltip::new(repository.clone()).build(window, cx))
+                    .child(owner)
+                    .on_click(move |_, _, cx| cx.open_url(&url))
+                    .into_any_element()
+            },
+            None => div()
+                .flex_none()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child("Built in")
+                .into_any_element(),
+        };
         let access = listing.access.clone().map(|access| {
             let whole = SharedString::from(access.clone());
             Self::tag("icons/shield.svg", access, cx)
@@ -170,7 +181,7 @@ impl PluginsWindow {
                 .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx))
                 .into_any_element()
         });
-        std::iter::once(owner).chain(access).collect()
+        std::iter::once(source).chain(access).collect()
     }
 
     /// A small grey label, cut short when the row is too narrow for it.
@@ -209,12 +220,15 @@ impl PluginsWindow {
             .into_any_element()
     }
 
-    /// The reviewed plugins that are not installed, under their heading, or
-    /// why there are none.
+    /// The bundled and reviewed plugins that are not installed, under their
+    /// heading, or why there are none.
     fn available(&self, query: &str, cx: &Context<Self>) -> Vec<AnyElement> {
-        let listed = match &self.listed {
-            Listed::Loading => return vec![empty("Loading plugins…", "", cx).into_any_element()],
-            Listed::Failed(problem) => {
+        let remote = match &self.listed {
+            Listed::Ready(listed) => listed.as_slice(),
+            Listed::Loading if self.bundled.is_empty() => {
+                return vec![empty("Loading plugins…", "", cx).into_any_element()];
+            },
+            Listed::Failed(problem) if self.bundled.is_empty() => {
                 return vec![
                     empty("The list of plugins did not load", problem, cx)
                         .child(
@@ -225,9 +239,20 @@ impl PluginsWindow {
                         .into_any_element(),
                 ];
             },
-            Listed::Ready(listed) => listed,
+            Listed::Loading | Listed::Failed(_) => &[],
         };
-        if listed.is_empty() && query.is_empty() {
+        let mut combined: Vec<&Listing> = self.bundled.iter().collect();
+        for listing in remote {
+            let id = listing.id();
+            if !combined
+                .iter()
+                .any(|existing| existing.id().eq_ignore_ascii_case(&id))
+            {
+                combined.push(listing);
+            }
+        }
+        combined.sort_by_key(|listing| listing.title.to_lowercase());
+        if combined.is_empty() && query.is_empty() {
             let title = crate::title();
             return vec![
                 empty(
@@ -245,7 +270,7 @@ impl PluginsWindow {
                 .into_any_element(),
             ];
         }
-        let mut rows: Vec<AnyElement> = listed
+        let mut rows: Vec<AnyElement> = combined
             .iter()
             .enumerate()
             .filter(|(_, listing)| {
@@ -253,13 +278,37 @@ impl PluginsWindow {
                     && matches(query, &[
                         &listing.title,
                         &listing.description,
-                        listing.repository(),
+                        listing.repository().unwrap_or("built in"),
                     ])
             })
             .map(|(index, listing)| self.available_row(index, listing, cx))
             .collect();
         if !rows.is_empty() {
             rows.insert(0, Self::heading("Available", cx));
+        }
+        if let Listed::Failed(problem) = &self.listed
+            && query.is_empty()
+        {
+            rows.push(
+                div()
+                    .px_3()
+                    .pt_3()
+                    .pb_1()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(Self::note(
+                        format!("More plugins did not load ({problem})"),
+                        cx,
+                    ))
+                    .child(
+                        Self::pill("plugins-retry", Pill::Plain, cx)
+                            .label("Try Again")
+                            .on_click(cx.listener(|this, _, _, cx| this.load(cx))),
+                    )
+                    .into_any_element(),
+            );
         }
         rows
     }

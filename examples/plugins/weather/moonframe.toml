@@ -1,0 +1,5 @@
+[plugin]
+access      = "Web requests to Open-Meteo"
+description = "The week ahead in the places you pick, in the panel on the right"
+miniature   = '{"page":[{"lines":[[{"bar":{"width":0.2,"ink":"muted-foreground/70"}},{"bar":{"width":0.2,"ink":"muted-foreground/40"}},{"icon":{"name":"refresh-cw","ink":"muted-foreground"}},{"icon":{"name":"plus","ink":"muted-foreground"}}]]},{"ink":"muted/50","lines":[[{"bar":{"width":0.2,"ink":"muted-foreground/70"}},{"icon":{"name":"cloud","ink":"foreground"}}],[{"bar":{"width":0.2,"ink":"muted-foreground/70"}},{"icon":{"name":"cloud-sun","ink":"foreground"}},{"word":{"text":"9°","ink":"muted-foreground"}},{"word":{"text":"16°","ink":"foreground"}}]]},{"lines":[[{"bar":{"width":1.0,"ink":"muted-foreground/40"}}]]}]}'
+title       = "Weather"

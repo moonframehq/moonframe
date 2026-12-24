@@ -1,0 +1,4 @@
+[plugin]
+description = "A scratchpad beside your work, in the panel on the right"
+miniature   = '{"page":[{"lines":[[{"bar":{"width":0.2,"ink":"muted-foreground/70"}}]]},{"ink":"muted-foreground/16","lines":[[{"bar":{"width":0.5,"ink":"muted-foreground/50"}}]]}]}'
+title       = "Notes"

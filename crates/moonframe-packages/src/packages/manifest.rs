@@ -26,10 +26,19 @@ struct ManifestFile {
 /// The `[plugin]` of a package that is no app.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Plugin {
+pub(super) struct Plugin {
+    #[serde(default)]
+    pub(super) title: Option<String>,
+    #[serde(default)]
+    pub(super) description: Option<String>,
+    #[serde(default)]
+    pub(super) access: Option<String>,
+    /// A JSON miniature as `moonframe mod icon` writes under `"miniature"`.
+    #[serde(default)]
+    pub(super) miniature: Option<String>,
     /// What it asks to do with the app's chats (see [`super::permissions`]).
     #[serde(default)]
-    permissions: Vec<String>,
+    pub(super) permissions: Vec<String>,
 }
 
 impl ManifestFile {
@@ -57,12 +66,14 @@ impl ManifestFile {
     }
 }
 
+/// The `[plugin]` metadata of the package in `folder`, if it has one.
+pub(super) fn plugin(folder: &Path) -> Result<Option<Plugin>, String> {
+    Ok(ManifestFile::read(folder)?.and_then(|file| file.plugin))
+}
+
 /// The permissions the plugin in `folder` names, as written.
 pub(super) fn permissions(folder: &Path) -> Result<Vec<String>, String> {
-    Ok(ManifestFile::read(folder)?
-        .and_then(|file| file.plugin)
-        .unwrap_or_default()
-        .permissions)
+    Ok(plugin(folder)?.unwrap_or_default().permissions)
 }
 
 /// An app package's `[app]`.
@@ -85,6 +96,10 @@ pub struct App {
     /// Packages it needs, as `moonframe mod install` takes them.
     #[serde(default)]
     pub requires: Vec<String>,
+    /// Optional plugins it ships with, off by default in Plugins…: `./` or
+    /// `../` paths inside its repository.
+    #[serde(default)]
+    pub plugins: Vec<String>,
     /// Its version (`1.2.0`): the About panel's, a bundle's, and the one
     /// Check for Updates compares with its releases.
     #[serde(default)]

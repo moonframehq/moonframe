@@ -73,6 +73,8 @@ pub(crate) struct PluginsWindow {
     list: Option<PathBuf>,
     /// The folder plugins go in; none with `--no-user`.
     own: Option<PathBuf>,
+    /// Optional plugins shipped with this app, read from disk.
+    bundled: Vec<Listing>,
     listed: Listed,
     installed: Vec<Plugin>,
     /// Whether that was read once. Nothing changes before: a read started
@@ -177,6 +179,7 @@ impl PluginsWindow {
             own: folders.own(),
             folders,
             list,
+            bundled: Vec::new(),
             listed: Listed::Loading,
             installed: Vec::new(),
             read: false,
@@ -191,9 +194,30 @@ impl PluginsWindow {
             focus: cx.focus_handle(),
             _heard: [changes, entered, raised],
         };
+        this.read_bundled(cx);
         this.load(cx);
         this.read_installed(cx);
         this
+    }
+
+    /// Reads optional plugins shipped with this app, off the main thread.
+    fn read_bundled(&mut self, cx: &mut Context<Self>) {
+        let folders = self.folders.clone();
+        let bundled = cx.background_executor().spawn(async move {
+            let bundled = plugins::bundled(&folders.bundled_plugins());
+            let pictures = tile::listed(&bundled);
+            (bundled, pictures)
+        });
+        cx.spawn(async move |this, cx| {
+            let (bundled, pictures) = bundled.await;
+            let _ = this.update(cx, |this, cx| {
+                this.pictures.bundled = pictures;
+                this.bundled = bundled;
+                this.draw_pictures(cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Fetches the reviewed list.
@@ -424,6 +448,13 @@ impl PluginsWindow {
     }
 
     fn listing_of(&self, id: &str) -> Option<&Listing> {
+        if let Some(listing) = self
+            .bundled
+            .iter()
+            .find(|listing| listing.id().eq_ignore_ascii_case(id))
+        {
+            return Some(listing);
+        }
         let Listed::Ready(listed) = &self.listed else {
             return None;
         };

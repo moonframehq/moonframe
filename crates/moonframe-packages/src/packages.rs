@@ -90,6 +90,9 @@ struct Entry {
     /// A folder used in place rather than a clone, for developing a package.
     #[serde(default, skip_serializing_if = "is_false")]
     link: bool,
+    /// Copied from the app's own shipped plugins rather than cloned from git.
+    #[serde(default, skip_serializing_if = "is_false")]
+    bundled: bool,
     #[serde(default = "enabled")]
     enabled: bool,
 }

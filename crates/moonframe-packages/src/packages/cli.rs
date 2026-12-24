@@ -190,6 +190,7 @@ pub fn update(user: &Path, name: Option<&str>, approve: super::Approve) -> Resul
             Ok(Updated::Current(commit)) => println!("{id}: up to date at {commit}"),
             Ok(Updated::Moved { from, to }) => println!("{id}: {from} → {to}"),
             Ok(Updated::Linked) => println!("{id}: linked, so always current"),
+            Ok(Updated::Bundled) => println!("{id}: shipped with the app"),
             Err(problem) => {
                 failed += 1;
                 eprintln!("{id}: {problem}");

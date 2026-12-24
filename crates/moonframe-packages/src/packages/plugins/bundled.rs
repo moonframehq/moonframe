@@ -1,0 +1,502 @@
+//! Optional plugins shipped inside an app (in its bundle or beside it in a
+//! checkout): read into [`Listing`]s and installed by copying into the user's
+//! packages folder, with the same capability/permission approval as any other
+//! plugin.
+
+use {
+    super::{
+        super::{
+            Contents, DIR, Entry, List, consent, contents::Asking, manifest, replaced, writers_over,
+        },
+        DECLINED, Listing, OwnIcon, alone, asks,
+    },
+    moonframe_core::Miniature,
+    std::{
+        fs, io,
+        path::{Path, PathBuf},
+    },
+};
+
+/// Reads shipped plugin folders into [`Listing`]s, sorted by title. One folder
+/// that cannot be read or is an app is skipped with a warning.
+pub fn bundled(folders: &[PathBuf]) -> Vec<Listing> {
+    let mut found: Vec<Listing> = folders
+        .iter()
+        .filter_map(|folder| read_listing(folder))
+        .collect();
+    found.sort_by_key(|listing| listing.title.to_lowercase());
+    found
+}
+
+fn read_listing(folder: &Path) -> Option<Listing> {
+    if !folder.is_dir() {
+        return None;
+    }
+    let name = folder.file_name()?.to_str()?;
+    if !manifest::valid_name(name) {
+        tracing::warn!(
+            "skipping shipped plugin with invalid name: {}",
+            folder.display()
+        );
+        return None;
+    }
+    let meta = match manifest::plugin(folder) {
+        Ok(meta) => meta.unwrap_or_default(),
+        Err(problem) => {
+            tracing::warn!("skipping shipped plugin {}: {problem}", folder.display());
+            return None;
+        },
+    };
+    // An app package is never offered as a plugin.
+    if matches!(manifest::App::read(folder), Ok(Some(_))) {
+        return None;
+    }
+    let title = meta
+        .title
+        .filter(|text| !text.trim().is_empty())
+        .unwrap_or_else(|| title_case(name));
+    let description = meta.description.unwrap_or_default();
+    let access = meta.access.filter(|text| !text.trim().is_empty());
+    let icon = OwnIcon::read(folder)
+        .inspect_err(|problem| tracing::warn!("{}: {problem}", folder.display()))
+        .ok()
+        .flatten();
+    let miniature = meta.miniature.as_deref().and_then(|text| {
+        serde_json::from_str::<Miniature>(text)
+            .ok()
+            .filter(Miniature::sound)
+    });
+    Some(Listing::from_bundled(
+        name.to_owned(),
+        folder.to_owned(),
+        title,
+        description,
+        access,
+        icon,
+        miniature,
+    ))
+}
+
+/// Copies a shipped plugin from `source` into `own/packages/bundled/<name>`,
+/// asking the user if it requests any capabilities, permissions, or privileged
+/// providers.
+pub(super) fn install(
+    own: &Path,
+    shipped: &[PathBuf],
+    name: &str,
+    source: &Path,
+    ask: &dyn Fn(Vec<String>) -> bool,
+) -> Result<(), String> {
+    alone(own, || {
+        if !manifest::valid_name(name) {
+            return Err(format!("`{name}` is not a plugin name"));
+        }
+        let id = format!("bundled/{name}");
+        let mut list = List::read(own)?;
+        if list.package.contains_key(&id) {
+            return Err(format!("{id} is already installed"));
+        }
+        let packages = own.join(DIR);
+        let target = packages.join(&id);
+        if target.exists() {
+            return Err(format!(
+                "{} already exists; move it away first",
+                target.display()
+            ));
+        }
+        let incoming = packages.join(format!(".incoming-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&incoming);
+        fs::create_dir_all(&packages)
+            .map_err(|error| format!("{}: {error}", packages.display()))?;
+        let writers = writers_over(own, shipped);
+        let installed = (|| {
+            copy_plugin(source, &incoming)
+                .map_err(|error| format!("cannot copy {}: {error}", source.display()))?;
+            resolve_cargo_paths(source, &incoming)?;
+            let mut contents = Contents::read_bundled(&incoming, name)?;
+            contents.asking = Asking::Fresh;
+            contents.placed(&target);
+            if contents.app.is_some() {
+                return Err("it is a whole app, not a plugin".to_owned());
+            }
+            let needed = asks(&contents, &writers);
+            if !needed.is_empty() && !ask(needed) {
+                return Err(DECLINED.to_owned());
+            }
+            replaced::keep(&contents, own, &writers)?;
+            consent::choose(&contents, own, true, &mut |_, _, _| Ok(true))?;
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|error| format!("{}: {error}", parent.display()))?;
+            }
+            fs::rename(&incoming, &target)
+                .map_err(|error| format!("{}: {error}", target.display()))?;
+            Ok(())
+        })();
+        if let Err(problem) = installed {
+            let _ = fs::remove_dir_all(&incoming);
+            return Err(problem);
+        }
+        list.package.insert(id, Entry {
+            url: name.to_owned(),
+            reference: None,
+            link: false,
+            bundled: true,
+            enabled: true,
+        });
+        if let Err(problem) = list.write(own) {
+            let _ = fs::remove_dir_all(&target);
+            return Err(problem);
+        }
+        Ok(())
+    })
+}
+
+/// Rewrites relative `path` dependencies in copied `providers/*/Cargo.toml`
+/// manifests to canonical paths resolved against `source`, so a plugin copied
+/// from a checkout (like Weather's `../../../../../crates/moonframe-provider`)
+/// still builds from `own/packages/bundled/<name>`.
+fn resolve_cargo_paths(source: &Path, copied: &Path) -> Result<(), String> {
+    let Ok(providers) = fs::read_dir(copied.join("providers")) else {
+        return Ok(());
+    };
+    for entry in providers.flatten() {
+        let manifest = entry.path().join("Cargo.toml");
+        if !manifest.is_file() {
+            continue;
+        }
+        let source_dir = source.join("providers").join(entry.file_name());
+        let text = fs::read_to_string(&manifest)
+            .map_err(|error| format!("{}: {error}", manifest.display()))?;
+        let mut table: toml::Table =
+            toml::from_str(&text).map_err(|error| format!("{}: {error}", manifest.display()))?;
+        if rewrite_dep_paths(&mut table, &source_dir) {
+            let updated = toml::to_string(&table).map_err(|error| error.to_string())?;
+            fs::write(&manifest, updated)
+                .map_err(|error| format!("{}: {error}", manifest.display()))?;
+        }
+    }
+    Ok(())
+}
+
+fn rewrite_dep_paths(table: &mut toml::Table, base: &Path) -> bool {
+    let mut changed = false;
+    for section in ["dependencies", "dev-dependencies", "build-dependencies"] {
+        if let Some(deps) = table.get_mut(section).and_then(toml::Value::as_table_mut) {
+            changed |= rewrite_dep_table(deps, base);
+        }
+    }
+    if let Some(targets) = table.get_mut("target").and_then(toml::Value::as_table_mut) {
+        for (_, target) in targets.iter_mut() {
+            if let Some(target) = target.as_table_mut() {
+                changed |= rewrite_dep_paths(target, base);
+            }
+        }
+    }
+    changed
+}
+
+fn rewrite_dep_table(deps: &mut toml::Table, base: &Path) -> bool {
+    let mut changed = false;
+    for (_, dep) in deps.iter_mut() {
+        let Some(dep) = dep.as_table_mut() else {
+            continue;
+        };
+        let Some(rel) = dep.get("path").and_then(toml::Value::as_str) else {
+            continue;
+        };
+        if Path::new(rel).is_absolute() {
+            continue;
+        }
+        let resolved = base.join(rel);
+        let canonical = resolved.canonicalize().unwrap_or(resolved);
+        if let Some(path) = canonical.to_str() {
+            dep.insert("path".to_owned(), toml::Value::String(path.to_owned()));
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Copies a plugin folder without git/build artifacts, refusing symlinks.
+fn copy_plugin(from: &Path, to: &Path) -> io::Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if matches!(
+            name.to_str(),
+            Some(".claude" | ".git" | "target" | ".DS_Store" | ".moonframe-embedded")
+        ) {
+            continue;
+        }
+        let kind = entry.file_type()?;
+        if kind.is_symlink() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{} is a symlink", entry.path().display()),
+            ));
+        }
+        let dest = to.join(&name);
+        if kind.is_dir() {
+            copy_plugin(&entry.path(), &dest)?;
+        } else if kind.is_file() {
+            fs::copy(entry.path(), dest)?;
+        }
+    }
+    Ok(())
+}
+
+fn title_case(name: &str) -> String {
+    name.split(['-', '_'])
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let mut chars = part.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use {
+        super::*,
+        crate::packages::{self, Updated, plugins},
+        std::cell::RefCell,
+    };
+
+    fn write(root: &Path, relative: &str, body: &[u8]) {
+        let path = root.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, body).unwrap();
+    }
+
+    #[test]
+    fn bundled_plugins_install_and_support_prebuilt_wasm_with_consent() {
+        let dir = tempfile::tempdir().unwrap();
+        let own = dir.path().join("own");
+        let notes = dir.path().join("notes");
+        write(
+            &notes,
+            "moonframe.toml",
+            br#"[plugin]
+title = "Notes"
+description = "A scratchpad beside your work"
+miniature = '{"mark":[{"icon":{"name":"file-text","ink":"muted-foreground"}}]}'
+"#,
+        );
+        write(
+            &notes,
+            "mods/notes/main.luau",
+            b"return mod { region = 'right', view = function() return ui.text 'hi' end }",
+        );
+
+        let weather = dir.path().join("weather");
+        write(
+            &weather,
+            "moonframe.toml",
+            br#"[plugin]
+title = "Weather"
+description = "Forecast"
+access = "Web requests to Open-Meteo"
+"#,
+        );
+        write(
+            &weather,
+            "mods/weather/main.luau",
+            b"return mod { region = 'right', view = function() return ui.text 'sun' end }",
+        );
+        write(
+            &weather,
+            "providers/weather/provider.toml",
+            b"kind = 'wasm'\ncapabilities = ['http']\n[http]\nhosts = ['api.open-meteo.com']\n",
+        );
+        write(
+            &weather,
+            "providers/weather/provider.wasm",
+            b"\0asm\x01\0\0\0",
+        );
+
+        let listings = bundled(&[weather.clone(), notes.clone()]);
+        assert_eq!(listings.len(), 2);
+        assert_eq!(listings[0].id(), "bundled/notes");
+        assert_eq!(listings[0].repository(), None);
+        assert!(listings[0].is_bundled());
+        assert!(listings[0].miniature.is_some());
+        assert_eq!(listings[1].id(), "bundled/weather");
+        assert_eq!(
+            listings[1].access.as_deref(),
+            Some("Web requests to Open-Meteo")
+        );
+
+        // Pure Luau bundled plugin installs without asking.
+        plugins::install(&own, &[], &listings[0], &|asks| {
+            panic!("should not ask for pure Luau: {asks:?}")
+        })
+        .unwrap();
+        let installed = plugins::installed(&own).unwrap();
+        assert_eq!(installed.len(), 1);
+        assert_eq!(installed[0].id, "bundled/notes");
+        assert_eq!(installed[0].problem, None);
+
+        // Prebuilt Wasm plugin asks only for its capabilities, not Cargo.
+        let asked = RefCell::new(Vec::new());
+        let declined = plugins::install(&own, &[], &listings[1], &|asks| {
+            *asked.borrow_mut() = asks;
+            false
+        });
+        assert_eq!(declined, Err(DECLINED.to_owned()));
+        assert_eq!(*asked.borrow(), [
+            "weather: web requests to api.open-meteo.com"
+        ]);
+        assert!(!own.join("packages/bundled/weather").exists());
+
+        plugins::install(&own, &[], &listings[1], &|_| true).unwrap();
+        let installed = plugins::installed(&own).unwrap();
+        assert_eq!(installed.len(), 2);
+        let weather_installed = installed
+            .iter()
+            .find(|p| p.id == "bundled/weather")
+            .unwrap();
+        assert_eq!(weather_installed.problem, None);
+        assert!(
+            own.join("packages/bundled/weather/providers/weather/provider.wasm")
+                .is_file()
+        );
+
+        // `update` treats bundled plugins without calling git.
+        let updated = packages::update(&own, None, &|_| Ok(())).unwrap();
+        assert!(
+            updated
+                .iter()
+                .all(|(_, result)| matches!(result, Ok(Updated::Bundled))),
+            "{updated:?}"
+        );
+
+        // Disable, re-enable, and remove cleanly.
+        plugins::set_enabled(&own, "bundled/weather", false).unwrap();
+        assert!(
+            !plugins::installed(&own)
+                .unwrap()
+                .iter()
+                .find(|p| p.id == "bundled/weather")
+                .unwrap()
+                .enabled
+        );
+        plugins::remove(&own, "bundled/weather").unwrap();
+        assert!(!own.join("packages/bundled/weather").exists());
+    }
+
+    #[test]
+    fn bundled_checkout_install_rewrites_relative_cargo_path_dependencies() {
+        let dir = tempfile::tempdir().unwrap();
+        let own = dir.path().join("own");
+        let sdk = dir.path().join("crates/moonframe-provider");
+        write(
+            &sdk,
+            "Cargo.toml",
+            b"[package]\nname = 'moonframe-provider'\n",
+        );
+        let weather = dir.path().join("examples/plugins/weather");
+        write(
+            &weather,
+            "mods/weather/main.luau",
+            b"return mod { region = 'right', view = function() return ui.text 'sun' end }",
+        );
+        write(
+            &weather,
+            "providers/weather/provider.toml",
+            b"kind = 'wasm'\n",
+        );
+        write(
+            &weather,
+            "providers/weather/Cargo.toml",
+            b"[package]\nname = 'weather'\n\n[dependencies]\nmoonframe-provider = { path = '../../../../../crates/moonframe-provider' }\n",
+        );
+
+        let listing = bundled(&[weather]).pop().unwrap();
+        plugins::install(&own, &[], &listing, &|_| true).unwrap();
+
+        let copied =
+            fs::read_to_string(own.join("packages/bundled/weather/providers/weather/Cargo.toml"))
+                .unwrap();
+        let parsed: toml::Table = toml::from_str(&copied).unwrap();
+        let dep = parsed["dependencies"]["moonframe-provider"]["path"]
+            .as_str()
+            .unwrap();
+        assert_eq!(Path::new(dep), sdk.canonicalize().unwrap());
+    }
+
+    #[test]
+    fn bundled_install_refuses_unexpected_binaries() {
+        let dir = tempfile::tempdir().unwrap();
+        let own = dir.path().join("own");
+        let bad = dir.path().join("bad");
+        write(
+            &bad,
+            "mods/bad/main.luau",
+            b"return mod { view = function() return ui.text 'x' end }",
+        );
+        write(&bad, "mods/bad/helper.bin", b"\x7fELF\0\0");
+        let listing = bundled(&[bad]).pop().unwrap();
+        let err = plugins::install(&own, &[], &listing, &|_| true).unwrap_err();
+        assert!(err.contains("helper.bin"), "{err}");
+    }
+
+    #[test]
+    fn shipped_plugins_of_simple_and_starter_all_read_cleanly() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let simple = crate::paths::Folders {
+            builtin: repo.join("app"),
+            host: Some(moonframe_core::AppLayer {
+                path: repo.join("examples/simple"),
+                keep: Vec::new(),
+            }),
+            user: None,
+            profile: Some("simple".into()),
+            bundled: None,
+        };
+        let simple_plugins = bundled(&simple.bundled_plugins());
+        let names: Vec<&str> = simple_plugins.iter().map(|p| p.title.as_str()).collect();
+        assert_eq!(names, [
+            "Checklist",
+            "Countdown",
+            "Focus Timer",
+            "Notes",
+            "Simple Threads",
+            "Weather",
+        ]);
+        for plugin in &simple_plugins {
+            assert!(!plugin.description.is_empty(), "{}", plugin.title);
+            assert!(
+                plugin.miniature.is_some(),
+                "{} has no miniature",
+                plugin.title
+            );
+        }
+
+        let starter = crate::paths::Folders {
+            builtin: repo.join("app"),
+            host: None,
+            user: None,
+            profile: None,
+            bundled: None,
+        };
+        let starter_plugins = bundled(&starter.bundled_plugins());
+        let names: Vec<&str> = starter_plugins.iter().map(|p| p.title.as_str()).collect();
+        assert_eq!(names, ["Focus Timer", "Notes", "Review Queue", "Tasks"]);
+        for plugin in &starter_plugins {
+            assert!(!plugin.description.is_empty(), "{}", plugin.title);
+            assert!(
+                plugin.miniature.is_some(),
+                "{} has no miniature",
+                plugin.title
+            );
+        }
+    }
+}

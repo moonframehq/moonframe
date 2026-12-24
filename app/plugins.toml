@@ -1,0 +1,9 @@
+# Optional plugins shipped with Moonframe, off by default in Plugins….
+plugins = [
+  # keep-sorted start
+  "../examples/plugins/focus-timer",
+  "../examples/plugins/notes",
+  "../examples/plugins/review-queue",
+  "../examples/plugins/tasks",
+  # keep-sorted end
+]

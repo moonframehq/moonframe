@@ -1,0 +1,4 @@
+[plugin]
+description = "Your chats in a sidebar, by what they need from you"
+miniature   = '{"page":[{"lines":[[{"bar":{"width":0.27,"ink":"muted-foreground/70"}}]]},{"lines":[[{"icon":{"name":"inbox","ink":"muted-foreground"}}]]},{"lines":[[{"bar":{"width":0.46,"ink":"muted-foreground/70"}}]]},{"lines":[[{"bar":{"width":1.0,"ink":"muted-foreground/40"}}]]}]}'
+title       = "Simple Threads"
