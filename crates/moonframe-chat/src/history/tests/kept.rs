@@ -502,3 +502,43 @@ fn words_refused_twice_are_kept_from_the_first() {
         .unwrap();
     assert_eq!(kept, Some(("Numbers".to_owned(), true)));
 }
+
+/// The database has the chat as it was long ago, and refused what is new.
+#[test]
+fn a_chat_with_words_still_to_be_kept_is_not_old() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut worker = worker(dir.path());
+    for id in ["words", "record", "old"] {
+        say(&worker.db, id, NOW - 100 * DAY, &["Long ago", "Yes"]);
+    }
+    let refuse = "CREATE TRIGGER refuse BEFORE UPDATE ON chats
+                  BEGIN SELECT RAISE(ABORT, 'no room'); END";
+    worker.db.run(refuse, []).unwrap();
+    let words = said_by("words", NOW, &["Long ago", "Yes", "Today"]);
+    worker.work(Job::Save(Box::new(words)));
+    let mut record = said_by("record", NOW - 100 * DAY, &[]).record;
+    record.favorite = true;
+    worker.work(Job::Records(vec![record]));
+    let keep = Keep {
+        days: 90,
+        favorites: true,
+        filed: true,
+    };
+    let (host, _) = crate::tests::host("{}", dir.path());
+    let message = json!({ "keep_chats": { "days": 90, "favorites": true, "filed": true } });
+    let ask = Ask::of(&host, ("shell", "shell"), "keep_chats", &message);
+    let told = worker.answer(&ask, NOW).unwrap().unwrap();
+    assert_eq!(told["would_delete"], 1);
+    assert_eq!(worker.sweep(keep, NOW).unwrap(), 1);
+    worker.db.run("DROP TRIGGER refuse", []).unwrap();
+    worker.keep(NOW);
+    assert_eq!(find(&worker.db, "today").len(), 1);
+    assert_eq!(worker.sweep(keep, NOW).unwrap(), 0);
+    let left = worker
+        .db
+        .all("SELECT id FROM chats ORDER BY id", [], |row| {
+            row.get::<_, String>(0)
+        })
+        .unwrap();
+    assert_eq!(left, ["record", "words"]);
+}

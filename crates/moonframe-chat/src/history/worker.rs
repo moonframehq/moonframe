@@ -344,8 +344,16 @@ impl Worker {
         Ok(())
     }
 
+    /// The chats with something still to be kept. The database knows them only
+    /// as they were, so none of them is old by what it says.
+    fn pending(&self) -> HashSet<String> {
+        let records = self.unrecorded.iter().flatten();
+        let words = self.unkept.iter().map(|words| &words.record);
+        words.chain(records).map(|one| one.id.clone()).collect()
+    }
+
     pub(super) fn sweep(&mut self, keep: Keep, now: u64) -> Result<usize> {
-        let old = self.db.old(keep, now, &HashSet::new())?;
+        let old = self.db.old(keep, now, &self.pending())?;
         if old.is_empty() {
             return Ok(0);
         }
@@ -366,7 +374,7 @@ impl Worker {
         Ok(going.len())
     }
 
-    fn answer(&mut self, ask: &Ask, now: u64) -> Result<Option<Value>> {
+    pub(super) fn answer(&mut self, ask: &Ask, now: u64) -> Result<Option<Value>> {
         let message = &ask.message;
         let value = message.get(ask.action).unwrap_or(&Value::Null);
         let named = || {
@@ -475,8 +483,9 @@ impl Worker {
                     self.changed = true;
                     json!({ "deleted": self.sweep(keep, now)? })
                 } else {
-                    let busy = lock(&self.shared).busy();
-                    json!({ "would_delete": self.db.old(keep, now, &busy)?.len() })
+                    let mut stay = self.pending();
+                    stay.extend(lock(&self.shared).busy());
+                    json!({ "would_delete": self.db.old(keep, now, &stay)?.len() })
                 }
             },
             _ => return Err(format!("unknown action `{}`", ask.action).into()),

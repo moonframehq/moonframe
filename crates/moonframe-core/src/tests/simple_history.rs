@@ -539,7 +539,7 @@ fn folders_narrow_the_list_and_are_renamed_and_deleted() {
 }
 
 #[test]
-fn no_folder_heading_shows_without_a_folder() {
+fn without_a_folder_no_heading_shows_but_a_way_to_make_one() {
     let (_user, mut ws) = simple();
     let Data::Map(mut shared) = service(1, 1, 0, 0) else {
         panic!("a map");
@@ -552,6 +552,11 @@ fn no_folder_heading_shows_without_a_folder() {
     ws.send(SHELL, SHELL, "history".into());
     assert!(says(&ws, LIST, "Recent"));
     assert!(!says(&ws, LIST, "Folders"));
+    assert!(says(&ws, LIST, "New folder"));
+    tell(&mut ws, "new-folder");
+    // The field to name it is there instead.
+    assert!(says(&ws, LIST, "Folders"));
+    assert!(!says(&ws, LIST, "New folder"));
 }
 
 #[test]

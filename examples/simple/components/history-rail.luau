@@ -127,15 +127,26 @@ return component {
 				place("recent", "clock", "Recent", props.unread),
 				place("favorites", "star", "Favorites"),
 				props.received and place("received", "inbox", "Received"),
-				#folders > 0 and ui.row {
-					class = "place-heading",
-					height = 32,
-					shrink = false,
-					align = "center",
-					ui.text { "Folders", size = "small", tone = "muted" },
-					ui.spacer(),
-					icon_button { icon = "plus", size = "small", tooltip = "New folder", msg = "new-folder" },
-				},
+				if #folders > 0
+					then ui.row {
+						class = "place-heading",
+						height = 32,
+						shrink = false,
+						align = "center",
+						ui.text { "Folders", size = "small", tone = "muted" },
+						ui.spacer(),
+						icon_button { icon = "plus", size = "small", tooltip = "New folder", msg = "new-folder" },
+					}
+					-- No heading over nothing, but a way to the first one.
+					else ui.row {
+						class = "place-row",
+						height = 30,
+						shrink = false,
+						align = "center",
+						msg = "new-folder",
+						ui.icon { name = "folder-plus", size = "small", tone = "muted" },
+						ui.text { "New folder", tone = "muted" },
+					},
 				table.unpack(folders),
 			},
 			examples and not examples.hidden and place("examples", "sparkles", "Examples", if props.place == "examples" then examples.unread else (examples.unread or 0) > 0),
