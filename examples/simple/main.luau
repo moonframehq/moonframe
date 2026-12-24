@@ -992,7 +992,7 @@ return mod<<State>> {
 			chats = chats,
 			apps = apps,
 			open = open,
-			seen = state.seen,
+			state = state,
 			status = line,
 			window = app.window,
 		}

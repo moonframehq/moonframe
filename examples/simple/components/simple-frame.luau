@@ -2,6 +2,7 @@
 -- bar, the bar and the status line are one frame, and the chats or the app
 -- show inside it. With none there is only the chats, as they were.
 
+local app_gone = use "app-gone"
 local app_rail = use "app-rail"
 local make_room = use "make-room"
 local status_line = use "status-line"
@@ -14,7 +15,8 @@ type Props = {
 	apps: any,
 	-- The app shown, one of `apps`.
 	open: any,
-	seen: { [string]: boolean },
+	-- The shell's: the app picked, and those opened once.
+	state: { app: string?, seen: { [string]: boolean } },
 	-- What the status line is given, when one shows.
 	status: any,
 	-- The app's window, for what it grows to as the bar first shows.
@@ -36,7 +38,7 @@ return component {
 		["apps"] = "what `simple-apps` returned",
 		["window"] = "`app.window`",
 	},
-	example = { framed = false, chats = "The chats", apps = { kept = {}, recent = {}, all = {} }, seen = {}, window = {} },
+	example = { framed = false, chats = "The chats", apps = { kept = {}, recent = {}, all = {} }, state = { seen = {} }, window = {} },
 
 	build = function(props: Props)
 		local framed, open = props.framed, props.open
@@ -49,7 +51,7 @@ return component {
 				grow = true,
 				gap = "none",
 				align = "stretch",
-				framed and app_rail { id = "rail", apps = props.apps, selected = open and open.id, seen = props.seen },
+				framed and app_rail { id = "rail", apps = props.apps, selected = open and open.id, seen = props.state.seen },
 				ui.column {
 					class = if framed then "simple-card" else nil,
 					grow = true,
@@ -63,6 +65,7 @@ return component {
 				},
 			},
 			framed and props.status and status_line(props.status),
+			props.state.app and not props.apps.all[props.state.app] and app_gone { id = `gone-{props.state.app}` },
 			-- Once, as the bar first shows: the rest keeps its width.
 			framed and make_room { id = "rail-room", width = (props.window.width or 680) + RAIL, height = props.window.height or 480 },
 		}
