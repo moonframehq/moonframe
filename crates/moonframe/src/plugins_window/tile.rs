@@ -334,6 +334,7 @@ mod tests {
         let plugin = Plugin {
             id: "github.com/A/view".into(),
             name: "view".into(),
+            folder: "/view".into(),
             enabled: true,
             link: false,
             needed: false,

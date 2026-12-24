@@ -1,0 +1,253 @@
+//! The settings a plugin brings: its own mod of the `settings` region, in
+//! place of the list. The host draws the header, with the plugin's name,
+//! where it is from and what it reaches, so the page cannot pass for the app's.
+
+use {super::*, crate::app::window_state, moonframe_core::Titlebar, std::rc::Rc};
+
+/// Which plugin's settings show.
+#[derive(Default)]
+pub(super) struct Page {
+    /// The plugin, by its id.
+    plugin: Option<String>,
+    /// A mod whose page was asked for before the installed ones were read.
+    asked: Option<String>,
+    /// The mod that was told it shows.
+    showing: Option<String>,
+    /// Hears the app draw, only while a page shows.
+    heard: Option<Subscription>,
+}
+
+/// A mod's view, and the web pages in it.
+type Content = (AnyElement, Vec<Rc<crate::browser::Page>>);
+
+impl PluginsWindow {
+    /// The mod that draws the settings of `plugin`, if it brings one.
+    fn settings_of(&self, plugin: &Plugin, cx: &App) -> Option<String> {
+        let app = self.app.as_ref()?.upgrade()?;
+        app.read(cx)
+            .plugin_settings(&plugin.folder)
+            .map(str::to_owned)
+    }
+
+    /// The button in a plugin's row that opens its settings.
+    pub(super) fn settings_button(
+        &self,
+        index: usize,
+        plugin: &Plugin,
+        title: &str,
+        cx: &Context<Self>,
+    ) -> Option<Button> {
+        self.settings_of(plugin, cx)?;
+        let id = plugin.id.clone();
+        Some(
+            Button::new(("plugin-settings", index))
+                .debug_selector(move || format!("plugin-settings-{index}"))
+                .small()
+                .ghost()
+                .icon(Icon::default().path("icons/settings.svg"))
+                .tooltip("Settings")
+                .accessibility_label(format!("{title} settings"))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_page(id.clone(), window, cx);
+                })),
+        )
+    }
+
+    fn open_page(&mut self, plugin: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_page(cx);
+        self.page.plugin = Some(plugin);
+        self.hear_app(cx);
+        self.focus.focus(window, cx);
+    }
+
+    /// Shows the settings the mod `name` draws, once the plugins are read.
+    #[cfg(feature = "connections")]
+    pub(crate) fn ask_page(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_page(cx);
+        self.page.asked = Some(name.to_owned());
+        self.find_page(cx);
+        self.focus.focus(window, cx);
+    }
+
+    /// Matches the page to what is installed now: finds the one asked for,
+    /// and goes back to the list from one whose plugin is gone.
+    pub(super) fn find_page(&mut self, cx: &mut Context<Self>) {
+        if self.read
+            && let Some(name) = self.page.asked.take()
+        {
+            let found = (self.installed.iter())
+                .find(|plugin| self.settings_of(plugin, cx).as_ref() == Some(&name));
+            self.page.plugin = found.map(|plugin| plugin.id.clone());
+            self.hear_app(cx);
+        }
+        let gone = (self.page.plugin.as_ref())
+            .is_some_and(|id| !self.installed.iter().any(|plugin| plugin.id == *id));
+        if gone {
+            self.close_page(cx);
+        }
+    }
+
+    /// The app changes as a chat streams: draw for it only while a page of
+    /// its mods shows.
+    fn hear_app(&mut self, cx: &mut Context<Self>) {
+        let app = self.app.as_ref().and_then(WeakEntity::upgrade);
+        self.page.heard = (app.filter(|_| self.page.plugin.is_some()))
+            .map(|app| cx.observe(&app, |_, _, cx| cx.notify()));
+        cx.notify();
+    }
+
+    /// Back to the list.
+    pub(crate) fn show_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_page(cx);
+        self.focus_search(window, cx);
+    }
+
+    pub(crate) fn close_page(&mut self, cx: &mut Context<Self>) {
+        self.leave_page(cx);
+        self.page = Page::default();
+        cx.notify();
+    }
+
+    /// Tells the mod shown that it no longer is.
+    pub(super) fn leave_page(&mut self, cx: &mut App) {
+        if let Some(name) = self.page.showing.take()
+            && let Some(app) = self.app.as_ref().and_then(WeakEntity::upgrade)
+        {
+            app.update(cx, |app, cx| app.sync_mod_window(&name, None, cx));
+        }
+    }
+
+    /// Tells the mod shown that it is, as a mod's own window does.
+    fn enter_page(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let shown = (self.page.plugin.as_ref())
+            .and_then(|id| self.installed.iter().find(|plugin| plugin.id == *id))
+            .and_then(|plugin| self.settings_of(plugin, cx));
+        if shown == self.page.showing {
+            return;
+        }
+        self.leave_page(cx);
+        if let Some(name) = shown
+            && let Some(app) = self.app.as_ref().and_then(WeakEntity::upgrade)
+        {
+            let state = window_state(Titlebar::System, window, cx);
+            app.update(cx, |app, cx| app.sync_mod_window(&name, Some(state), cx));
+            self.page.showing = Some(name);
+        }
+    }
+
+    /// The settings that show in place of the list, if any do.
+    pub(super) fn page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+        let id = self.page.plugin.clone()?;
+        let index = self.installed.iter().position(|plugin| plugin.id == id)?;
+        let name = self.settings_of(&self.installed[index], cx);
+        // It comes and goes with the plugin's switch.
+        if name != self.page.showing {
+            cx.defer_in(window, |this, window, cx| this.enter_page(window, cx));
+        }
+        let (content, pages) = match name {
+            Some(name) => self.page_content(&name, window, cx),
+            None => (self.no_page(index, cx), Vec::new()),
+        };
+        Some(
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(self.page_header(index, cx))
+                .child(
+                    div()
+                        .debug_selector(|| "plugin-page".to_owned())
+                        .relative()
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_hidden()
+                        .child(content),
+                )
+                .child(crate::browser::presenter(pages)),
+        )
+    }
+
+    fn page_content(&self, name: &str, window: &mut Window, cx: &mut Context<Self>) -> Content {
+        let Some(app) = self.app.as_ref().and_then(WeakEntity::upgrade) else {
+            return (div().into_any_element(), Vec::new());
+        };
+        let (content, animating, pages) =
+            app.update(cx, |app, cx| app.mod_window_content(name, window, cx));
+        if animating {
+            window.request_animation_frame();
+        }
+        (content, pages)
+    }
+
+    /// Why no settings show: it is off, or has just come on.
+    fn no_page(&self, index: usize, cx: &Context<Self>) -> AnyElement {
+        let why = if self.busy.is_some() {
+            ""
+        } else if self.installed[index].enabled {
+            "This plugin has no settings."
+        } else {
+            "Turn it on to change its settings."
+        };
+        div().p_6().child(Self::note(why, cx)).into_any_element()
+    }
+
+    fn page_header(&self, index: usize, cx: &Context<Self>) -> Div {
+        let plugin = &self.installed[index];
+        let listing = self.listing(plugin);
+        let title = listing.map_or(plugin.name.as_str(), |listing| &listing.title);
+        let from = match listing {
+            Some(listing) => listing.repository().unwrap_or("Built in").to_owned(),
+            None => plugin.id.clone(),
+        };
+        let access = listing.and_then(|listing| listing.access.clone());
+        let about = ["Plugin".to_owned(), from]
+            .into_iter()
+            .chain(access)
+            .collect::<Vec<_>>()
+            .join(" · ");
+        div()
+            .debug_selector(|| "plugin-page-header".to_owned())
+            .flex_none()
+            .px_4()
+            .py_3()
+            .flex()
+            .items_center()
+            .gap_3()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(
+                Button::new("plugin-page-back")
+                    .debug_selector(|| "plugin-page-back".to_owned())
+                    .small()
+                    .ghost()
+                    .icon(Icon::default().path("icons/chevron-left.svg"))
+                    .tooltip("Plugins")
+                    .accessibility_label("Back to Plugins")
+                    .on_click(cx.listener(|this, _, window, cx| this.show_list(window, cx))),
+            )
+            .child(self.tile(&plugin.id, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title.to_owned()),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(about),
+                    ),
+            )
+            .child(self.controls(index, plugin, title, cx))
+    }
+}

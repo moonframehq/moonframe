@@ -209,6 +209,8 @@ pub struct Plugin {
     pub id: String,
     /// The last part of its id.
     pub name: String,
+    /// Where it is, as the app's layers name it.
+    pub folder: PathBuf,
     pub enabled: bool,
     /// A folder of the user's, used in place.
     pub link: bool,
@@ -233,6 +235,7 @@ pub fn installed(own: &Path) -> Result<Vec<Plugin>, String> {
             enabled: package.enabled,
             link: package.link,
             needed: needed.contains(&package.id),
+            folder: std::path::absolute(&package.folder).unwrap_or_else(|_| package.folder.clone()),
             icon: OwnIcon::read(&package.folder)
                 .inspect_err(|problem| tracing::warn!("{}: {problem}", package.id))
                 .unwrap_or_default(),

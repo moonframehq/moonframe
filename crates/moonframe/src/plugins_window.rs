@@ -4,7 +4,7 @@
 //! yes in the terminal (`moonframe mod install`) needs one here too.
 
 use {
-    crate::{actions::Dismiss, packages::plugins, paths::Folders},
+    crate::{actions::Dismiss, app::MoonframeApp, packages::plugins, paths::Folders},
     futures::{
         StreamExt as _,
         channel::{mpsc, oneshot},
@@ -26,6 +26,7 @@ use {
     std::path::PathBuf,
 };
 
+mod page;
 mod tile;
 mod view;
 
@@ -93,14 +94,17 @@ pub(crate) struct PluginsWindow {
     /// with why: shown until the field holds another.
     address: Entity<InputState>,
     refused: Option<(String, String)>,
+    /// The app whose mods draw the plugins' settings.
+    app: Option<WeakEntity<MoonframeApp>>,
+    /// The plugin whose settings show instead of the list.
+    page: page::Page,
     focus: FocusHandle,
     _heard: [Subscription; 3],
 }
 
 impl PluginsWindow {
     /// Puts the keys back in the search.
-    #[cfg(feature = "connections")]
-    pub(crate) fn focus_search(&self, window: &mut Window, cx: &mut Context<Self>) {
+    fn focus_search(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.search
             .update(cx, |search, cx| search.focus(window, cx));
     }
@@ -111,6 +115,7 @@ impl PluginsWindow {
         allow(dead_code)
     )]
     pub(crate) fn open(
+        app: Option<Entity<MoonframeApp>>,
         folders: Folders,
         list: Option<PathBuf>,
         then: impl FnOnce(Option<WindowHandle<Root>>, &mut App) + 'static,
@@ -133,7 +138,7 @@ impl PluginsWindow {
         crate::opening::window(
             options,
             |window, cx| {
-                let view = cx.new(|cx| Self::new(folders, list, window, cx));
+                let view = cx.new(|cx| Self::new(app, folders, list, window, cx));
                 cx.new(|cx| Root::new(view, window, cx))
             },
             |opened, cx| {
@@ -146,6 +151,7 @@ impl PluginsWindow {
     }
 
     pub(crate) fn new(
+        app: Option<Entity<MoonframeApp>>,
         folders: Folders,
         list: Option<PathBuf>,
         window: &mut Window,
@@ -173,8 +179,12 @@ impl PluginsWindow {
         let raised = cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.draw_pictures(cx);
+                // As may whether it has settings.
+                cx.notify();
             }
         });
+        cx.on_release(|this: &mut Self, cx| this.leave_page(cx))
+            .detach();
         let mut this = Self {
             own: folders.own(),
             folders,
@@ -191,6 +201,8 @@ impl PluginsWindow {
             search,
             address,
             refused: None,
+            app: app.map(|app| app.downgrade()),
+            page: page::Page::default(),
             focus: cx.focus_handle(),
             _heard: [changes, entered, raised],
         };
@@ -272,6 +284,7 @@ impl PluginsWindow {
     fn show_installed(&mut self, (installed, pictures): Read, cx: &mut Context<Self>) {
         self.installed = installed;
         self.pictures.own = pictures;
+        self.find_page(cx);
         self.draw_pictures(cx);
         cx.notify();
     }

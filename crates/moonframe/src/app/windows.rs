@@ -271,12 +271,8 @@ impl MoonframeApp {
                 // A page of Settings opens there, in a build that has them.
                 #[cfg(feature = "connections")]
                 if closed.is_none()
-                    && self
-                        .settings_pages()
-                        .iter()
-                        .any(|page| page.name == name.as_str())
+                    && let Some(page) = self.settings_page(&name)
                 {
-                    let page = crate::settings_window::Page::App(name.into());
                     self.show_settings(page, cx);
                     return;
                 }

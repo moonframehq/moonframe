@@ -127,6 +127,7 @@ fn plugins_are_listed_turned_off_and_removed(cx: &mut TestAppContext) {
     let then = opened.clone();
     cx.update(|cx| {
         PluginsWindow::open(
+            None,
             folders,
             Some(list),
             move |window, _| *then.borrow_mut() = window,
@@ -437,6 +438,7 @@ fn bundled_plugins_appear_even_when_reviewed_list_is_empty_and_install_live(
     let then = opened.clone();
     cx.update(|cx| {
         PluginsWindow::open(
+            None,
             folders,
             Some(empty_list),
             move |window, _| *then.borrow_mut() = window,
@@ -465,4 +467,158 @@ fn bundled_plugins_appear_even_when_reviewed_list_is_empty_and_install_live(
     until(cx, "notes back in Available", |cx| {
         cx.debug_bounds("plugin-install-0").is_some()
     });
+}
+
+const SETTINGS: &str = r#"
+return mod {
+	region = "settings",
+	init = function() return { clicks = 0 } end,
+	update = function(state)
+		state.clicks += 1
+		return state
+	end,
+	view = function(state)
+		return ui.row { class = "page", msg = "click", ui.text(`clicks {state.clicks}`) }
+	end,
+}
+"#;
+
+#[gpui_kit::test]
+fn a_plugins_settings_open_from_its_row_and_go_with_its_switch(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let dir = folder(SHELL);
+    let user = tempfile::tempdir().unwrap();
+    let plugins = tempfile::tempdir().unwrap();
+    for name in ["plain", "threads"] {
+        let plugin = plugins.path().join(name);
+        package(&plugin, name);
+        if name == "threads" {
+            package(&plugin, "threads-page");
+            fs::write(plugin.join("mods/threads-page/main.luau"), SETTINGS).unwrap();
+        }
+        packages::link(user.path(), plugin.to_str().unwrap(), &|_| Ok(())).unwrap();
+    }
+    let list = plugins.path().join("plugins.json");
+    fs::write(&list, r#"{ "plugins": [] }"#).unwrap();
+    let folders = Folders {
+        builtin: dir.path().to_owned(),
+        host: None,
+        user: Some(user.path().to_owned()),
+        profile: None,
+        bundled: None,
+    };
+    launch(&folders, cx);
+    cx.run_until_parked();
+    let app = cx.update(|cx| main_windows(cx).pop().unwrap());
+    let opened = Rc::new(RefCell::new(None));
+    let then = opened.clone();
+    let owner = app.clone();
+    cx.update(|cx| {
+        PluginsWindow::open(
+            Some(owner),
+            folders,
+            Some(list),
+            move |window, _| *then.borrow_mut() = window,
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    let window = opened.borrow().unwrap();
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let cx = &mut cx;
+    until(cx, "the plugins", |cx| {
+        cx.debug_bounds("plugin-on-1").is_some()
+    });
+    // Only the one that brings a page has the button, and it is no page of
+    // the app's own.
+    assert!(cx.debug_bounds("plugin-settings-0").is_none());
+    #[cfg(feature = "connections")]
+    assert!(app.read_with(cx, |app, _| app.settings_pages().is_empty()));
+
+    click(cx, "plugin-settings-1");
+    click(cx, "page");
+    let clicks = |cx: &mut VisualTestContext| {
+        app.read_with(cx, |app, _| {
+            let state = app.workspace.slot("threads-page").unwrap().state();
+            state.unwrap().unwrap().get("clicks").cloned()
+        })
+    };
+    assert_eq!(clicks(cx), Some(1.into()));
+    // The host's header is over it, and it stays under that.
+    let header = cx.debug_bounds("plugin-page-header").unwrap();
+    assert!(cx.debug_bounds("page").unwrap().top() >= header.bottom());
+
+    // Off, its header stays to turn it on again.
+    click(cx, "plugin-on-1");
+    until(cx, "the page to go", |cx| {
+        !runs(&app, cx, "threads-page") && cx.debug_bounds("page").is_none()
+    });
+    assert!(cx.debug_bounds("plugin-page-header").is_some());
+    click(cx, "plugin-on-1");
+    until(cx, "the page to come back", |cx| {
+        cx.debug_bounds("page").is_some()
+    });
+
+    click(cx, "plugin-page-back");
+    assert!(cx.debug_bounds("plugin-page-header").is_none());
+    assert!(cx.debug_bounds("plugin-settings-1").is_some());
+
+    // Removed from its page, the list is back.
+    click(cx, "plugin-settings-1");
+    click(cx, "plugin-more-1");
+    click(cx, "plugin-remove-1");
+    click(cx, "plugins-yes");
+    until(cx, "the list", |cx| {
+        cx.debug_bounds("plugin-page-header").is_none() && cx.debug_bounds("plugin-on-0").is_some()
+    });
+}
+
+/// A plugin asks for its page with `app:window`, which can come before
+/// Settings has read what is installed.
+#[cfg(all(feature = "connections", not(feature = "sealed")))]
+#[gpui_kit::test]
+fn a_plugins_settings_open_by_the_name_of_their_mod(cx: &mut TestAppContext) {
+    use crate::settings_window::Page;
+
+    cx.executor().allow_parking();
+    let dir = folder(SHELL);
+    let user = tempfile::tempdir().unwrap();
+    let plugins = tempfile::tempdir().unwrap();
+    let threads = plugins.path().join("threads");
+    package(&threads, "threads");
+    package(&threads, "threads-page");
+    fs::write(threads.join("mods/threads-page/main.luau"), SETTINGS).unwrap();
+    packages::link(user.path(), threads.to_str().unwrap(), &|_| Ok(())).unwrap();
+    let list = plugins.path().join("plugins.json");
+    fs::write(&list, r#"{ "plugins": [] }"#).unwrap();
+    let folders = Folders {
+        builtin: dir.path().to_owned(),
+        host: None,
+        user: Some(user.path().to_owned()),
+        profile: None,
+        bundled: None,
+    };
+    launch(&folders, cx);
+    cx.run_until_parked();
+    let app = cx.update(|cx| main_windows(cx).pop().unwrap());
+    app.update(cx, |app, cx| {
+        assert_eq!(app.settings_page("threads"), None);
+        let page = app.settings_page("threads-page").unwrap();
+        assert_eq!(page, Page::PluginSettings("threads-page".into()));
+        app.show_plugins_in(Some(list), cx);
+        app.show_settings(page, cx);
+    });
+    cx.run_until_parked();
+    let windows = cx.windows();
+    assert_eq!(windows.len(), 2);
+    let main = app.read_with(cx, |app, _| app.main_window_id());
+    let settings = *windows.iter().find(|w| w.window_id() != main).unwrap();
+    let mut cx = VisualTestContext::from_window(settings, cx);
+    let cx = &mut cx;
+    until(cx, "the page", |cx| cx.debug_bounds("page").is_some());
+    // Another page ends it, and Plugins is the list again.
+    click(cx, "settings-Connections");
+    assert!(cx.debug_bounds("page").is_none());
+    click(cx, "settings-Plugins");
+    assert!(cx.debug_bounds("plugin-settings-0").is_some());
 }

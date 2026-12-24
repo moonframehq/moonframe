@@ -611,3 +611,49 @@ fn weather_shows_a_place_and_its_week() {
     // 2026-12-23 is a Wednesday.
     assert!(drawn.contains("Wed | 80% | 52° | 60°"), "{drawn}");
 }
+
+#[test]
+fn a_plugins_settings_change_the_plugin() {
+    let (_user, mut ws) = simple("focus-timer");
+    let page = "focus-timer-settings";
+    host(
+        &mut ws,
+        "clock",
+        json!({ "today": "2026-12-22", "day": 20809 }),
+    );
+    tell(
+        &mut ws,
+        page,
+        page,
+        json!({ "length": "work", "value": 40 }),
+    );
+    tell(&mut ws, "focus-timer", "focus-timer", json!("start"));
+    let asked = sent(&mut ws, "clock");
+    assert_eq!(asked, [data(json!({ "start": "focus", "seconds": 2400 }))]);
+    // The time that runs is left as it is; what is no length changes nothing.
+    for value in [json!(50), json!("soon"), json!(-1)] {
+        tell(
+            &mut ws,
+            page,
+            page,
+            json!({ "length": "work", "value": value }),
+        );
+    }
+    assert_eq!(state(&ws, "focus-timer", "left"), Some(Data::Integer(2400)));
+    assert_eq!(state(&ws, page, "work"), Some(Data::Integer(50)));
+
+    let (_user, mut ws) = simple("weather");
+    let page = "weather-settings";
+    let sample =
+        include_str!("../../../../examples/plugins/weather/providers/weather/published.json");
+    host(&mut ws, "weather", serde_json::from_str(sample).unwrap());
+    assert!(words(&ws, page).contains("Lisbon | Lisbon District, Portugal"));
+    tell(&mut ws, page, page, json!({ "unit": "f" }));
+    assert!(words(&ws, "weather").contains("50° to 63°"));
+    assert_eq!(state(&ws, page, "fahrenheit"), Some(Data::Bool(true)));
+    ws.take_outbox();
+    tell(&mut ws, page, page, json!({ "remove": 2_267_057 }));
+    assert_eq!(sent(&mut ws, "weather"), [data(
+        json!({ "remove": 2_267_057 })
+    )]);
+}

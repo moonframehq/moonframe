@@ -9,6 +9,8 @@ moonframe --profile simple mod link examples/plugins/weather
 ```
 
 - Type a city and press Enter, then pick it. Click a place for its week.
+- Its page in Settings, behind the gear beside it in Plugins, sets °C or °F and
+  the places.
 - It reads the forecast again every half hour while the app is open.
 
 **It makes web requests**, so the app asks before it installs. They go to
