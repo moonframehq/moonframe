@@ -428,6 +428,149 @@ fn tasks_reads_a_projects_commands_and_runs_only_those() {
 }
 
 #[test]
+fn tasks_reloads_a_file_deleted_and_recreated() {
+    let (_user, mut ws) = starter("tasks");
+    host(
+        &mut ws,
+        "docs",
+        json!({ "available": true, "root": "/code/one" }),
+    );
+    ws.take_outbox();
+    file(
+        &mut ws,
+        "package.json",
+        r#"{ "scripts": { "dev": "vite" } }"#,
+    );
+    assert!(words(&ws, "tasks").contains("dev | vite"));
+
+    // Deleting the file clears its commands; the failed read leaves no path held.
+    tell(
+        &mut ws,
+        "provider:docs",
+        "tasks",
+        json!({ "changed": "package.json", "missing": true }),
+    );
+    assert!(
+        sent(&mut ws, "docs")
+            .iter()
+            .any(|msg| msg.get("read") == Some(&"package.json".into()))
+    );
+    tell(
+        &mut ws,
+        "provider:docs",
+        "tasks",
+        json!({ "reply": "/code/one", "action": "read", "ok": false, "path": "package.json" }),
+    );
+    assert!(words(&ws, "tasks").contains("No tasks"));
+
+    // Recreating it triggers a read again and brings its commands back.
+    tell(
+        &mut ws,
+        "provider:docs",
+        "tasks",
+        json!({ "changed": "package.json", "version": "2:30" }),
+    );
+    assert!(
+        sent(&mut ws, "docs")
+            .iter()
+            .any(|msg| msg.get("read") == Some(&"package.json".into()))
+    );
+    file(
+        &mut ws,
+        "package.json",
+        r#"{ "scripts": { "dev": "vite", "check": "tsc" } }"#,
+    );
+    assert!(words(&ws, "tasks").contains("check | tsc"));
+
+    // A lower-precedence alias changing while `justfile` is held does not re-read,
+    // while recreating a higher-precedence file over `.justfile` does.
+    file(&mut ws, "justfile", "ci:\n");
+    ws.take_outbox();
+    tell(
+        &mut ws,
+        "provider:docs",
+        "tasks",
+        json!({ "changed": "Justfile", "version": "3:10" }),
+    );
+    assert!(sent(&mut ws, "docs").is_empty());
+
+    tell(
+        &mut ws,
+        "provider:docs",
+        "tasks",
+        json!({ "changed": "justfile", "missing": true }),
+    );
+    ws.take_outbox();
+    file(&mut ws, ".justfile", "fallback:\n");
+    assert!(words(&ws, "tasks").contains("fallback"));
+
+    tell(
+        &mut ws,
+        "provider:docs",
+        "tasks",
+        json!({ "changed": "justfile", "version": "4:12" }),
+    );
+    assert!(
+        sent(&mut ws, "docs")
+            .iter()
+            .any(|msg| msg.get("read") == Some(&"justfile".into()))
+    );
+    file(&mut ws, "justfile", "primary:\n");
+    let drawn = words(&ws, "tasks");
+    assert!(
+        drawn.contains("primary") && !drawn.contains("fallback"),
+        "{drawn}"
+    );
+}
+
+#[test]
+fn tasks_clears_held_file_on_failed_read() {
+    let (_user, mut ws) = starter("tasks");
+    host(
+        &mut ws,
+        "docs",
+        json!({ "available": true, "root": "/code/one" }),
+    );
+    ws.take_outbox();
+    file(&mut ws, "justfile", "primary:\n");
+    assert!(words(&ws, "tasks").contains("primary"));
+
+    // A failed read for another path leaves the held file intact.
+    tell(
+        &mut ws,
+        "provider:docs",
+        "tasks",
+        json!({ "reply": "/code/one", "action": "read", "ok": false, "path": ".justfile" }),
+    );
+    assert!(words(&ws, "tasks").contains("primary"));
+
+    // A failed read for the held path (with no prior `missing` event) clears both
+    // its tasks and its held path, allowing lower-precedence files to reload.
+    tell(
+        &mut ws,
+        "provider:docs",
+        "tasks",
+        json!({ "reply": "/code/one", "action": "read", "ok": false, "path": "justfile" }),
+    );
+    assert!(words(&ws, "tasks").contains("No tasks"));
+
+    ws.take_outbox();
+    tell(
+        &mut ws,
+        "provider:docs",
+        "tasks",
+        json!({ "changed": ".justfile", "version": "2:10" }),
+    );
+    assert!(
+        sent(&mut ws, "docs")
+            .iter()
+            .any(|msg| msg.get("read") == Some(&".justfile".into()))
+    );
+    file(&mut ws, ".justfile", "fallback:\n");
+    assert!(words(&ws, "tasks").contains("fallback"));
+}
+
+#[test]
 fn no_other_mod_presses_a_tasks_button() {
     let (_user, mut ws) = starter("tasks");
     host(
