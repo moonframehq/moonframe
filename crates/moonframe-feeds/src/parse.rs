@@ -2,8 +2,8 @@
 //! Feed; what it gives is cut to size here.
 
 use {
-    crate::text::{decode, line, plain},
-    feed_rs::model::{Entry, Link, Text},
+    crate::text::{as_html, decode, line, plain, whole_links},
+    feed_rs::model::{Entry, FeedType, Link, Text},
 };
 
 /// Entries kept of one fetch, the newest.
@@ -49,9 +49,28 @@ pub(crate) fn feed(bytes: &[u8], url: &str) -> Result<Feed, String> {
 }
 
 fn kept(feed: feed_rs::model::Feed, url: &str) -> Feed {
+    let reading = Reading {
+        rss: !matches!(feed.feed_type, FeedType::Atom | FeedType::JSON),
+        // Without what may be a key in the feed's own address.
+        base: url::Url::parse(url).ok().map(|mut base| {
+            base.set_query(None);
+            base.set_fragment(None);
+            let _ = base.set_username("");
+            let _ = base.set_password(None);
+            base
+        }),
+    };
     let site = web(&feed.links);
-    let title = feed.title.as_ref().map(words).unwrap_or_default();
-    let mut items: Vec<Item> = feed.entries.into_iter().map(item).collect();
+    let title = feed
+        .title
+        .as_ref()
+        .map(|title| reading.words(title))
+        .unwrap_or_default();
+    let mut items: Vec<Item> = feed
+        .entries
+        .into_iter()
+        .map(|entry| item(entry, &reading))
+        .collect();
     // Newest first; those without a date keep the feed's order, at the top.
     items.sort_by_key(|item| std::cmp::Reverse(item.time.unwrap_or(i64::MAX)));
     items.truncate(MOST);
@@ -66,21 +85,65 @@ fn kept(feed: feed_rs::model::Feed, url: &str) -> Feed {
     }
 }
 
-fn item(entry: Entry) -> Item {
+/// How a feed's texts are written, and where its relative links start.
+struct Reading {
+    /// RSS says nothing of a text's kind: a description is HTML, and a title
+    /// may hold entities. Atom and JSON Feed say which are plain, to the letter.
+    rss: bool,
+    base: Option<url::Url>,
+}
+
+impl Reading {
+    fn html(&self, body: &str, plain: bool) -> String {
+        if plain && !self.rss {
+            as_html(body)
+        } else {
+            body.to_owned()
+        }
+    }
+
+    fn words(&self, text: &Text) -> String {
+        let words = if text.content_type.subty() != "plain" {
+            plain(&text.content)
+        } else if self.rss {
+            decode(&text.content)
+        } else {
+            text.content.clone()
+        };
+        line(&words, TITLE)
+    }
+}
+
+fn item(entry: Entry, reading: &Reading) -> Item {
     let html = entry
         .content
-        .and_then(|content| content.body)
+        .as_ref()
+        .and_then(|content| {
+            let body = content.body.as_deref()?;
+            Some(reading.html(body, content.content_type.subty() == "plain"))
+        })
         .filter(|body| !body.trim().is_empty())
         .or_else(|| {
-            entry
-                .summary
-                .as_ref()
-                .map(|summary| summary.content.clone())
+            let summary = entry.summary.as_ref()?;
+            Some(reading.html(&summary.content, summary.content_type.subty() == "plain"))
         })
         .unwrap_or_default();
+    // An entry may set a base of its own.
+    let base = reading.base.as_ref().map(|base| {
+        let own = entry.base.as_ref().and_then(|own| base.join(own).ok());
+        own.unwrap_or_else(|| base.clone())
+    });
+    let html = match &base {
+        Some(base) => whole_links(&html, base),
+        None => html,
+    };
     let text = plain(&html);
     let excerpt = line(&text, EXCERPT);
-    let title = entry.title.as_ref().map(words).unwrap_or_default();
+    let title = entry
+        .title
+        .as_ref()
+        .map(|title| reading.words(title))
+        .unwrap_or_default();
     Item {
         guid: entry.id,
         title: if title.is_empty() {
@@ -100,25 +163,11 @@ fn item(entry: Entry) -> Item {
             .map(|time| time.timestamp()),
         excerpt,
         html: if html.len() > HTML {
-            escaped(&line(&text, HTML / 8))
+            as_html(&line(&text, HTML / 8))
         } else {
             html
         },
     }
-}
-
-fn escaped(text: &str) -> String {
-    let text = text.replace('&', "&amp;").replace('<', "&lt;");
-    format!("<p>{text}</p>")
-}
-
-fn words(text: &Text) -> String {
-    let words = if text.content_type.subty() == "html" {
-        plain(&text.content)
-    } else {
-        decode(&text.content)
-    };
-    line(&words, TITLE)
 }
 
 /// The page among `links`: the alternate one, on the web.
@@ -191,6 +240,31 @@ mod tests {
         assert_eq!(read.site.as_deref(), Some("https://example.com/"));
         assert_eq!(read.items[0].title, "A b");
         assert_eq!(read.items[0].author.as_deref(), Some("Ada"));
+    }
+
+    #[test]
+    fn plain_bodies_keep_their_words_and_links_go_somewhere() {
+        let json = br#"{ "version": "https://jsonfeed.org/version/1.1", "title": "A &amp; B",
+            "items": [{ "id": "1", "content_text": "Use <name> &amp; go\n\nThen" },
+                      { "id": "2", "content_html": "<a href=\"/s\">s</a>" }] }"#;
+        let read = feed(json, "https://ada:pw@a.example/f.json?key=1").unwrap();
+        assert_eq!(read.title, "A &amp; B");
+        assert_eq!(read.items[0].excerpt, "Use <name> &amp; go Then");
+        assert_eq!(
+            read.items[0].html,
+            "<p>Use &lt;name&gt; &amp;amp; go</p><p>Then</p>"
+        );
+        assert_eq!(read.items[1].html, r#"<a href="https://a.example/s">s</a>"#);
+
+        let atom = br#"<feed xmlns="http://www.w3.org/2005/Atom"><id>a</id><title>T</title>
+            <entry><id>x</id><title type="text">x &lt;T&gt;</title>
+            <content type="html" xml:base="/blog/">&lt;a href="next"&gt;n&lt;/a&gt;</content></entry></feed>"#;
+        let read = feed(atom, URL).unwrap();
+        assert_eq!(read.items[0].title, "x <T>");
+        assert_eq!(
+            read.items[0].html,
+            r#"<a href="https://www.example.com/blog/next">n</a>"#
+        );
     }
 
     #[test]

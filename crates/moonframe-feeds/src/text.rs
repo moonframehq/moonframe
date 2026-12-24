@@ -178,6 +178,61 @@ pub(crate) fn line(text: &str, most: usize) -> String {
     out
 }
 
+/// Plain text as HTML that reads the same: its marks escaped, a blank line
+/// between paragraphs, and each line on its own.
+pub(crate) fn as_html(text: &str) -> String {
+    let text = text.replace("\r\n", "\n");
+    let text = text
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    let paragraphs = text.split("\n\n").filter(|part| !part.trim().is_empty());
+    paragraphs
+        .map(|part| format!("<p>{}</p>", part.trim().replace('\n', "<br>")))
+        .collect()
+}
+
+/// `html` with the relative links of its `<a>`s made whole from `base`, as
+/// `ui.html` knows no page they are on. One within the article stays.
+pub(crate) fn whole_links(html: &str, base: &url::Url) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(at) = rest.find('<') {
+        let (before, tag) = rest.split_at(at);
+        out.push_str(before);
+        let end = tag.find('>').unwrap_or(tag.len());
+        let link = tag.as_bytes().get(1..3).is_some_and(|name| {
+            name[0].eq_ignore_ascii_case(&b'a') && name[1].is_ascii_whitespace()
+        });
+        let whole = link
+            .then(|| find_attribute(&tag[2..end], "href"))
+            .flatten()
+            .and_then(|(href, place)| {
+                let value = decode(href.trim());
+                let relative =
+                    url::Url::parse(&value) == Err(url::ParseError::RelativeUrlWithoutBase);
+                let whole = (relative && !value.starts_with('#'))
+                    .then(|| base.join(&value).ok())
+                    .flatten()?;
+                // `"` and `<` come percent-encoded from a parsed address.
+                let whole = whole.as_str().replace('&', "&amp;").replace('\'', "&#39;");
+                Some((whole, 2 + place.start..2 + place.end))
+            });
+        if let Some((whole, place)) = whole {
+            out.push_str(&tag[..place.start]);
+            out.push('"');
+            out.push_str(&whole);
+            out.push('"');
+            out.push_str(&tag[place.end..end]);
+        } else {
+            out.push_str(&tag[..end]);
+        }
+        rest = &tag[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// The address of the feed a page names in a `<link rel="alternate">`, as it
 /// is written there.
 pub(crate) fn feed_link(html: &str) -> Option<String> {
@@ -217,15 +272,24 @@ pub(crate) fn feed_link(html: &str) -> Option<String> {
 
 /// The value of the attribute `name` in the inside of a tag.
 fn attribute(tag: &str, name: &str) -> Option<String> {
+    find_attribute(tag, name).map(|(value, _)| decode(value.trim()))
+}
+
+/// The attribute `name` in the inside of a tag: its value as written, and
+/// where that is, with its quotes.
+fn find_attribute<'a>(tag: &'a str, name: &str) -> Option<(&'a str, std::ops::Range<usize>)> {
     let mut rest = tag;
     loop {
         rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == '/');
         if rest.is_empty() {
             return None;
         }
+        // A stray `=` begins a name, so each turn gets on.
         let end = rest
-            .find(|c: char| c.is_whitespace() || c == '=')
-            .unwrap_or(rest.len());
+            .char_indices()
+            .skip(1)
+            .find(|(_, c)| c.is_whitespace() || *c == '=')
+            .map_or(rest.len(), |(at, _)| at);
         let (key, after) = rest.split_at(end);
         let after = after.trim_start();
         let Some(value) = after.strip_prefix('=') else {
@@ -233,18 +297,20 @@ fn attribute(tag: &str, name: &str) -> Option<String> {
             continue;
         };
         let value = value.trim_start();
+        let start = tag.len() - value.len();
         let (value, after) = match value.chars().next() {
             Some(quote @ ('"' | '\'')) => value[1..].split_once(quote)?,
             _ => value.split_at(value.find(char::is_whitespace).unwrap_or(value.len())),
         };
         if key.eq_ignore_ascii_case(name) {
-            return Some(decode(value.trim()));
+            return Some((value, start..tag.len() - after.len()));
         }
         rest = after;
     }
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -258,6 +324,36 @@ mod tests {
         assert_eq!(plain("cut <a href="), "cut");
         assert_eq!(plain("<!-- <p>no</p> -->yes"), "yes");
         assert_eq!(decode("AT&T &bogus; &#0; é&"), "AT&T &bogus; &#0; é&");
+    }
+
+    #[test]
+    fn plain_text_keeps_its_marks_and_lines() {
+        assert_eq!(
+            as_html("Use <name> &amp; go\r\nnow\n\n\nThen"),
+            "<p>Use &lt;name&gt; &amp;amp; go<br>now</p><p>Then</p>"
+        );
+        assert_eq!(plain(&as_html("Use <name>")), "Use <name>");
+    }
+
+    #[test]
+    fn relative_links_are_made_whole() {
+        let base = url::Url::parse("https://a.example/blog/feed.xml").unwrap();
+        let whole = |html: &str| whole_links(html, &base);
+        assert_eq!(
+            whole(r#"<p>é <a class=x href="/story?a=1&amp;b=2">S</a> <A HREF=next>n</A>"#),
+            r#"<p>é <a class=x href="https://a.example/story?a=1&amp;b=2">S</a> <A HREF="https://a.example/blog/next">n</A>"#
+        );
+        for same in [
+            r##"<a href="#note">1</a>"##,
+            r#"<a href="https://b.example/">b</a>"#,
+            r#"<a href="mailto:a@b.example">m</a>"#,
+            "<a href=\"javascript:alert(1)\">j</a>",
+            "<abbr href=x>a < b</abbr>",
+            "<a href=\"cut",
+            "<a =  ==>x",
+        ] {
+            assert_eq!(whole(same), same);
+        }
     }
 
     #[test]

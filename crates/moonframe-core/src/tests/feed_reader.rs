@@ -97,7 +97,7 @@ fn article(id: &str) -> Data {
         ("text", "Hello".into()),
     ]);
     map(&[
-        ("reply", "open".into()),
+        ("reply", format!("open {id}").into()),
         ("ok", true.into()),
         ("article", article),
     ])
@@ -195,7 +195,7 @@ const TIDE: &str = "https://a.example/x.xml";
 
 fn known(feed: Option<&str>) -> Data {
     map(&[
-        ("reply", "followed".into()),
+        ("reply", format!("followed {TIDE}").into()),
         ("ok", true.into()),
         ("address", TIDE.into()),
         ("feed", feed.map_or(Data::Nil, Into::into)),
@@ -290,6 +290,63 @@ fn it_opens_on_the_first_listed_whichever_comes_first() {
     assert!(shown(&ws).contains("Entry 8"), "on all until then");
     let answer = [
         ("reply", "follow https://b.example/y.xml".into()),
+        ("ok", true.into()),
+        ("feed", "1".into()),
+    ];
+    say(&mut ws, map(&answer));
+    let view = shown(&ws);
+    assert!(
+        view.contains("Entry 8") && !view.contains("Entry 7"),
+        "Alpha's only"
+    );
+}
+
+#[test]
+fn an_old_refusal_leaves_the_article_opened_since() {
+    let (_dir, mut ws) = fixture("");
+    say(&mut ws, map(&[("open", "8".into())]));
+    say(&mut ws, map(&[("open", "7".into())]));
+    let refused = [
+        ("reply", "open 8".into()),
+        ("ok", false.into()),
+        ("error", "It is no longer there".into()),
+    ];
+    say(&mut ws, map(&refused));
+    assert!(!shown(&ws).contains("no longer there"));
+    say(&mut ws, article("7"));
+    assert!(shown(&ws).contains("Whole 7"));
+}
+
+#[test]
+fn a_feed_that_cannot_be_asked_for_stops_waiting() {
+    let (_dir, mut ws) = fixture(FOLLOW);
+    let refused = [
+        ("reply", format!("followed {TIDE}").into()),
+        ("ok", false.into()),
+        ("error", "This is not a web address".into()),
+    ];
+    assert!(say(&mut ws, map(&refused)).is_empty());
+    let view = shown(&ws);
+    assert!(!view.contains("Getting Morning Tide"));
+    assert!(view.contains("This is not a web address") && view.contains("Try again"));
+}
+
+#[test]
+fn one_followed_elsewhere_opens_as_it_joins_the_window() {
+    let (dir, mut ws) = fixture(FOLLOW);
+    say(&mut ws, known(Some("2")));
+    let main = dir.path().join("main.luau");
+    let text = fs::read_to_string(&main).unwrap();
+    let more = text.replace("follow = {", r#"follow = { "https://b.example/y.xml", "#);
+    fs::write(&main, more).unwrap();
+    ws.reload();
+    say(&mut ws, known(Some("2")));
+    assert!(
+        !shown(&ws).contains("Entry 8"),
+        "the listed one moves nothing"
+    );
+    let answer = [
+        ("reply", "followed https://b.example/y.xml".into()),
         ("ok", true.into()),
         ("feed", "1".into()),
     ];

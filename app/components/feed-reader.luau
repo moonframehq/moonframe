@@ -41,10 +41,11 @@ type State = {
 	failed: { [string]: string },
 	followed: { [string]: string },
 	dropped: { [string]: boolean },
-	-- Opens a feed `follow` brings: the first listed as the window is new, and
-	-- then one added to the list. A pick of the user's own ends it.
-	lead: boolean,
-	new: boolean,
+	-- The addresses `follow` has had, so that one added since is told apart.
+	listed: { [string]: boolean },
+	-- The address whose feed opens once it is there: the first listed as the
+	-- window is new, then one added to it. A pick of the user's own ends it.
+	opens: string?,
 	-- The feed the user is asked about before it goes.
 	removing: string?,
 	-- Reveals the row the arrow keys moved to.
@@ -91,6 +92,15 @@ local function named(follow: any): { any }
 		end
 	end
 	return list
+end
+
+-- What an answer to "<kind> <what>" is about; nil for any other message.
+local function answers(msg: any, kind: string): string?
+	local reply = msg.reply
+	if type(reply) == "string" and string.sub(reply, 1, #kind + 1) == `{kind} ` then
+		return string.sub(reply, #kind + 2)
+	end
+	return nil
 end
 
 local function first(props: Props): string?
@@ -525,14 +535,13 @@ feed_reader { id = "news", compact = true }
 			failed = {},
 			followed = {},
 			dropped = kept.dropped or {},
-			lead = true,
-			new = kept.view == nil,
+			listed = kept.listed or {},
 		}
 		local to = props.to or "provider:feeds"
 		local sends: { any } = {}
 		-- Its answer went to the reader before this one.
 		if state.open and state.article == nil then
-			table.insert(sends, { to = to, msg = { open = state.open, id = "open" } })
+			table.insert(sends, { to = to, msg = { open = state.open, id = `open {state.open}` } })
 		end
 		return state, sends
 	end,
@@ -548,7 +557,7 @@ feed_reader { id = "news", compact = true }
 			state.page = "article"
 			state.kept[id] = true
 			state.error = nil
-			return ask { open = id, id = "open" }
+			return ask { open = id, id = `open {id}` }
 		end
 
 		if msg == "adding" then
@@ -594,50 +603,50 @@ feed_reader { id = "news", compact = true }
 			return ask { remove = feed }
 		elseif type(msg) ~= "table" then
 			return nil
-		elseif msg.reply == "open" then
-			-- A late answer to an entry left since is dropped.
-			if msg.ok and msg.article and msg.article.id == state.open then
+		elseif answers(msg, "open") then
+			-- One to an entry left since is dropped, a refusal too.
+			if answers(msg, "open") ~= state.open then
+				return nil
+			elseif msg.ok and msg.article then
 				state.article = msg.article
-			elseif not msg.ok then
+			else
 				state.open = nil
 				state.page = "list"
 				state.error = msg.error
 			end
 		elseif msg.wanted then
+			local url: string = msg.wanted
+			if next(state.listed) == nil then
+				state.opens = first(props)
+			elseif not state.listed[url] and state.opens == nil then
+				state.opens = url
+			end
+			state.listed[url] = true
 			-- One the user unfollowed here stays so.
-			if not state.dropped[msg.wanted] then
-				state.lead = true
-				state.coming[msg.wanted] = true
-				state.failed[msg.wanted] = nil
-				return ask { followed = msg.wanted, id = "followed" }
+			if not state.dropped[url] then
+				state.coming[url] = true
+				state.failed[url] = nil
+				return ask { followed = url, id = `followed {url}` }
 			end
-		elseif msg.reply == "followed" and msg.address then
-			if msg.feed == nil then
-				return ask { add = msg.address, id = `follow {msg.address}` }
+		elseif answers(msg, "followed") or answers(msg, "follow") then
+			local looked = answers(msg, "followed")
+			local url = looked or answers(msg, "follow") or ""
+			if looked and msg.ok and msg.feed == nil then
+				return ask { add = url, id = `follow {url}` }
 			end
-			state.coming[msg.address] = nil
-			state.followed[msg.address] = msg.feed
-			-- The window is about it: it opens there the first time.
-			if state.lead and state.new and first(props) == msg.address then
-				state.lead = false
-				state.new = false
-				state.view = msg.feed
-			end
-		elseif type(msg.reply) == "string" and string.sub(msg.reply, 1, 7) == "follow " then
-			local url: string = string.sub(msg.reply, 8)
 			state.coming[url] = nil
-			if msg.ok then
+			if not msg.ok then
+				state.failed[url] = msg.error or "It could not be read"
+			else
 				state.followed[url] = msg.feed
-				-- One added to the window later is what the user just asked for.
-				if state.lead and (not state.new or first(props) == url) then
-					state.lead = false
-					state.new = false
+			end
+			if state.opens == url then
+				state.opens = nil
+				if msg.ok then
 					state.view = msg.feed
 					state.page = "list"
 					state.kept = {}
 				end
-			else
-				state.failed[url] = msg.error or "It could not be read"
 			end
 		elseif msg.reply == "add" then
 			state.busy = false
@@ -671,8 +680,7 @@ feed_reader { id = "news", compact = true }
 			state.failed[msg.forget] = nil
 		elseif msg.view then
 			state.view = msg.view
-			state.lead = false
-			state.new = false
+			state.opens = nil
 			state.page = "list"
 			state.kept = {}
 		elseif msg.page then
