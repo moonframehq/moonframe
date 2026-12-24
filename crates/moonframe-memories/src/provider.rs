@@ -389,6 +389,10 @@ impl Shelf {
                     Ok((old, id, fresh))
                 })?;
                 if !fresh {
+                    // Its own proposal went all the same.
+                    if old.waiting {
+                        self.shared();
+                    }
                     return Ok(format!("Noted already, as {id}.\n{}", named(&[id])));
                 }
                 let stays = if old.waiting {

@@ -297,3 +297,19 @@ fn the_revision_tells_of_every_change() {
     rig.agent("memory_add", json!({ "text": "Runs" })).unwrap();
     assert_ne!(revision(&rig), first);
 }
+
+#[test]
+fn a_proposal_that_went_for_what_is_there_is_no_longer_shown() {
+    let mut rig = rig();
+    rig.tells("shell", json!({ "add": { "text": "Likes tea" } }));
+    rig.agent("memory_add", json!({ "text": "Likes coffee" }))
+        .unwrap();
+    let revision = |rig: &Rig| lock(rig.memories.shelf.as_ref().unwrap()).revision.get();
+    let before = revision(&rig);
+    let waits = rig.list().iter().find(|one| one.waiting).unwrap().id;
+    let update = json!({ "id": waits, "text": "Likes tea" });
+    let said = rig.agent("memory_update", update).unwrap();
+    assert!(said.starts_with("Noted already"));
+    assert_eq!(rig.list().len(), 1);
+    assert_ne!(revision(&rig), before, "shared");
+}
