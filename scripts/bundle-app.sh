@@ -66,6 +66,7 @@ fi
 
 app=
 packages=()
+plugins=()
 schemes=()
 # A sealed build already resolved its profile before compiling the reduced
 # executable, which deliberately has no package-management commands.
@@ -95,6 +96,7 @@ if [ -n "$profile" ]; then
             version) version=$value ;;
             scheme) schemes+=("$value") ;;
             package) packages+=("$(posix "$value")") ;;
+            plugin) plugins+=("$(posix "$value")") ;;
         esac
     done < <(app_paths)
     [ -n "$app" ] || { echo "no app in the profile $profile" >&2; exit 1; }
@@ -212,8 +214,29 @@ stage() {
             fi
             scripts/stage-app.sh "$staged" "$package" >/dev/null
         done
+        for plugin in ${plugins[@]+"${plugins[@]}"}; do
+            staged="$1/bundle/plugins/$(basename "$plugin")"
+            if [ -e "$staged" ]; then
+                echo "two shipped plugins are named \`$(basename "$plugin")\`; a bundle needs distinct names" >&2
+                exit 1
+            fi
+            scripts/stage-app.sh "$staged" "$plugin" >/dev/null
+        done
         # What git keeps for itself is no part of the app.
         find "$1/bundle" -name .git -prune -exec rm -rf {} +
+    elif [ -f app/plugins.toml ]; then
+        while IFS= read -r rel; do
+            [ -n "$rel" ] || continue
+            plugin="app/$rel"
+            [ -d "$plugin" ] || { echo "starter plugin not found: $plugin" >&2; exit 1; }
+            staged="$1/plugins/$(basename "$plugin")"
+            if [ -e "$staged" ]; then
+                echo "two starter plugins are named \`$(basename "$plugin")\`; a bundle needs distinct names" >&2
+                exit 1
+            fi
+            scripts/stage-app.sh "$staged" "$plugin" >/dev/null
+        done < <(sed -n 's/^[[:space:]]*"\([^"]*\)"[[:space:]]*,\{0,1\}[[:space:]]*$/\1/p' app/plugins.toml)
+        [ ! -d "$1/plugins" ] || find "$1/plugins" -name .git -prune -exec rm -rf {} +
     fi
 }
 

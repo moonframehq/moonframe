@@ -1,0 +1,4 @@
+[plugin]
+description = "A to-do list for each of your chats, in the panel on the right"
+miniature   = '{"page":[{"lines":[[{"icon":{"name":"list-checks","ink":"muted-foreground"}}]]},{"lines":[[{"bar":{"width":0.42,"ink":"muted-foreground/70"}}]]},{"lines":[[{"bar":{"width":1.0,"ink":"muted-foreground/40"}}]]}]}'
+title       = "Checklist"

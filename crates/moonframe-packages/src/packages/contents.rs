@@ -70,6 +70,9 @@ pub(crate) enum Provider {
     /// A Rust crate the app builds with Cargo, which runs its build code
     /// with the user's access; the component it builds runs sandboxed.
     Source,
+    /// A prebuilt WebAssembly component shipped with the app, run sandboxed
+    /// without Cargo; only accepted from the app's own bundled plugins.
+    Prebuilt,
     /// The app's own built-in provider of that name, run with the
     /// package's `[settings]`, which may widen what it does (git's
     /// `writers`).
@@ -83,7 +86,7 @@ impl Contents {
     /// Reads the package in `folder`, which is installed as `name`, and an
     /// app's, what it ships beside it.
     pub(super) fn read(folder: &Path, name: &str) -> Result<Self, String> {
-        let mut contents = Self::read_one(folder, name)?;
+        let mut contents = Self::read_one(folder, name, false)?;
         let requires = contents
             .app
             .as_ref()
@@ -98,7 +101,7 @@ impl Contents {
                     .and_then(|name| name.to_str())
                     .unwrap_or(&source)
                     .to_owned();
-                let shipped = Self::read_one(&path, &name)?;
+                let shipped = Self::read_one(&path, &name, false)?;
                 contents.beside.push((source, shipped));
             }
         }
@@ -133,14 +136,20 @@ impl Contents {
                 .and_then(|name| name.to_str())
                 .unwrap_or(&source)
                 .to_owned();
-            let linked = Self::read_one(&path, &name)?;
+            let linked = Self::read_one(&path, &name, false)?;
             self.beside.push((source, linked));
         }
         Ok(())
     }
 
-    fn read_one(folder: &Path, name: &str) -> Result<Self, String> {
-        refuse_binaries(folder)?;
+    /// Reads a plugin shipped with the app, which may carry a prebuilt
+    /// `provider.wasm` staged alongside the app bundle.
+    pub(super) fn read_bundled(folder: &Path, name: &str) -> Result<Self, String> {
+        Self::read_one(folder, name, true)
+    }
+
+    fn read_one(folder: &Path, name: &str, allow_prebuilt_wasm: bool) -> Result<Self, String> {
+        refuse_binaries(folder, allow_prebuilt_wasm)?;
         let mut contents = Self {
             app: App::read(folder)?,
             permissions: super::permissions::declared(folder)?,
@@ -189,6 +198,14 @@ impl Contents {
                     kind: Kind::Static { file },
                     ..
                 }) => Provider::Static(file),
+                Ok(Manifest {
+                    kind: Kind::Wasm, ..
+                }) if allow_prebuilt_wasm
+                    && !dir.join("Cargo.toml").is_file()
+                    && dir.join("provider.wasm").is_file() =>
+                {
+                    Provider::Prebuilt
+                },
                 Ok(_) => Provider::Source,
                 Err(problem) => Provider::Broken(problem.to_string()),
             };
@@ -343,7 +360,7 @@ fn is_image(bytes: &[u8], extension: &str) -> bool {
 /// agents, before it is installed. A wasm provider ships its crate, which
 /// the app builds. A link is refused too: what it points to, outside the
 /// package, is not what was reviewed.
-fn refuse_binaries(folder: &Path) -> Result<(), String> {
+fn refuse_binaries(folder: &Path, allow_prebuilt_wasm: bool) -> Result<(), String> {
     let mut opaque: Vec<String> = files(folder)
         .into_iter()
         .filter_map(|relative| {
@@ -357,6 +374,9 @@ fn refuse_binaries(folder: &Path) -> Result<(), String> {
                 .and_then(|extension| extension.to_str())
                 .map(str::to_ascii_lowercase);
             if extension.as_deref() == Some("wasm") {
+                if allow_prebuilt_wasm && is_staged_provider_wasm(folder, &relative) {
+                    return None;
+                }
                 return Some(shown);
             }
             let Ok(bytes) = fs::read(&path) else {
@@ -377,6 +397,20 @@ fn refuse_binaries(folder: &Path) -> Result<(), String> {
         folder.display(),
         opaque.join(", ")
     ))
+}
+
+/// Whether `relative` is `providers/<name>/provider.wasm` beside a
+/// `provider.toml`, starting with the WebAssembly magic header.
+fn is_staged_provider_wasm(folder: &Path, relative: &Path) -> bool {
+    let parts: Vec<&std::ffi::OsStr> = relative.components().map(|c| c.as_os_str()).collect();
+    if parts.len() != 3 || parts[0] != "providers" || parts[2] != "provider.wasm" {
+        return false;
+    }
+    let dir = folder.join("providers").join(parts[1]);
+    if !dir.join("provider.toml").is_file() {
+        return false;
+    }
+    fs::read(folder.join(relative)).is_ok_and(|bytes| bytes.starts_with(b"\0asm"))
 }
 
 /// Every file and link in `folder`, relative to it: in a git repository,
@@ -501,6 +535,7 @@ impl fmt::Display for Provider {
             },
             Self::Socket(path) => write!(f, "talks to the socket {}", printable(path)),
             Self::Source => f.write_str("built with Cargo, with your access"),
+            Self::Prebuilt => f.write_str("prebuilt WebAssembly component"),
             Self::Native(settings) => write!(
                 f,
                 "replaces the app's built-in provider of this name, with settings {}",

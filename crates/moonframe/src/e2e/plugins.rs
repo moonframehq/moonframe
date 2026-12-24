@@ -390,3 +390,79 @@ fn an_open_window_hears_which_components_a_package_may_replace(cx: &mut TestAppC
     app.update(cx, |app, cx| assert!(!app.reload_entries(cx)));
     assert_eq!(layer(cx), package);
 }
+
+#[gpui_kit::test]
+fn bundled_plugins_appear_even_when_reviewed_list_is_empty_and_install_live(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    packages::git_init(root.path()).unwrap();
+    let builtin = root.path().join("app");
+    fs::create_dir_all(&builtin).unwrap();
+    fs::write(builtin.join("main.luau"), SHELL).unwrap();
+    let shipped = root.path().join("plugins/notes");
+    package(&shipped, "notes");
+    fs::write(
+        shipped.join("moonframe.toml"),
+        "[plugin]\ntitle = \"Notes\"\ndescription = \"Scratchpad\"\nminiature = '{\"mark\":[{\"icon\":{\"name\":\"file-text\",\"ink\":\"muted-foreground\"}}]}'\n",
+    )
+    .unwrap();
+    fs::write(
+        builtin.join("plugins.toml"),
+        "plugins = [\"../plugins/notes\"]\n",
+    )
+    .unwrap();
+    let user = tempfile::tempdir().unwrap();
+    let empty_list = root.path().join("plugins.json");
+    fs::write(&empty_list, r#"{ "plugins": [] }"#).unwrap();
+
+    let folders = Folders {
+        builtin,
+        host: None,
+        user: Some(user.path().to_owned()),
+        profile: None,
+        bundled: None,
+    };
+    launch(&folders, cx);
+    cx.run_until_parked();
+    let app = cx.update(|cx| main_windows(cx).pop().unwrap());
+    assert!(!runs(
+        &app,
+        &mut VisualTestContext::from_window(cx.update(|cx| cx.windows().pop().unwrap()), cx,),
+        "notes"
+    ));
+
+    let opened = Rc::new(RefCell::new(None));
+    let then = opened.clone();
+    cx.update(|cx| {
+        PluginsWindow::open(
+            folders,
+            Some(empty_list),
+            move |window, _| *then.borrow_mut() = window,
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    let window = opened.borrow().unwrap();
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let cx = &mut cx;
+
+    until(cx, "bundled Notes in Available", |cx| {
+        cx.debug_bounds("plugin-install-0").is_some()
+    });
+    assert!(cx.debug_bounds("plugin-picture-bundled/notes").is_some());
+
+    click(cx, "plugin-install-0");
+    until(cx, "notes to run", |cx| runs(&app, cx, "notes"));
+    assert!(cx.debug_bounds("plugin-install-0").is_none());
+    assert!(cx.debug_bounds("plugin-on-0").is_some());
+
+    click(cx, "plugin-more-0");
+    click(cx, "plugin-remove-0");
+    click(cx, "plugins-yes");
+    until(cx, "notes to stop", |cx| !runs(&app, cx, "notes"));
+    until(cx, "notes back in Available", |cx| {
+        cx.debug_bounds("plugin-install-0").is_some()
+    });
+}

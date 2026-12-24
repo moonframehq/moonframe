@@ -479,6 +479,22 @@ fn print_paths(user: &Path, name: &str) -> Result<(), String> {
     for package in packages {
         println!("package\t{}", package.display());
     }
+    for source in &manifest.plugins {
+        let Some(path) = packages::beside(Some(&app.path), source)? else {
+            return Err(format!(
+                "{}: `plugins` entry `{source}` must be a ./ or ../ path inside the app's repository",
+                app.path.display()
+            ));
+        };
+        if !path.is_dir() {
+            return Err(format!(
+                "{}: shipped plugin `{source}` not found at {}",
+                app.path.display(),
+                path.display()
+            ));
+        }
+        println!("plugin\t{}", path.display());
+    }
     Ok(())
 }
 

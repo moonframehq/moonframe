@@ -14,7 +14,10 @@ package of its own: one mod, and a provider where it needs one.
 | [Weather](weather) | Simple | The week ahead in the places you pick, in the panel on the right. |
 | [Threads](../simple-threads) | Simple | Your chats in a sidebar, by what they need from you. |
 
-Try one from a checkout, and take it away again:
+These plugins ship inside Moonframe and Simple, off by default: open
+**Plugins…** (or **Settings… → Plugins** in Simple) to install and turn them on.
+
+To develop one in place from a checkout, and take it away again:
 
 ```sh
 moonframe --profile simple mod link examples/plugins/notes
