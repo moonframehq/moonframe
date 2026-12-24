@@ -272,8 +272,7 @@ jobs:
           version: 0.17.0
           use-cache: false
       - name: Prefetch Ghostty's Aro dependency over HTTPS
-        if: runner.os == 'Windows' || runner.os == 'macOS'
-        run: scripts/release/prefetch-aro.sh
+        uses: ./.github/actions/prefetch-aro # zizmor: ignore[self-repository]
       # Four platforms' caches overflow the repository's 10 GB, so they
       # evicted each other and runs built cold. ARM Linux, the largest,
       # builds cold every time instead, beside the `rune` and `features` jobs
@@ -379,6 +378,8 @@ jobs:
         with:
           version: 0.17.0
           use-cache: false
+      - name: Prefetch Ghostty's Aro dependency over HTTPS
+        uses: ./.github/actions/prefetch-aro # zizmor: ignore[self-repository]
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: checks
@@ -411,7 +412,8 @@ jobs:
     name: Load affected products
     needs: changes
     if: needs.changes.outputs.smoke != '[]'
-    runs-on: macos-15
+    # Our own Macs when the `changes` job picked them.
+    runs-on: ${{ fromJSON(needs.changes.outputs.macos) }}
     timeout-minutes: 90
     permissions:
       contents: read
@@ -419,6 +421,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Our own runners keep target/ between jobs, so the next build
+          # compiles only what changed; the step below cleans the rest.
+          clean: ${{ runner.environment != 'self-hosted' }}
+      - name: Clean the self-hosted checkout but its build
+        if: runner.environment == 'self-hosted'
+        run: scripts/ci-clean-self-hosted.sh
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: just@1.58.0
@@ -611,6 +619,8 @@ jobs:
         with:
           version: 0.17.0
           use-cache: false
+      - name: Prefetch Ghostty's Aro dependency over HTTPS
+        uses: ./.github/actions/prefetch-aro # zizmor: ignore[self-repository]
       # The `checks` job's cache, read only: most dependencies are built the
       # same, and saving another cache per job would overflow the 10 GB.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -667,8 +677,7 @@ jobs:
           version: 0.17.0
           use-cache: false
       - name: Prefetch Ghostty's Aro dependency over HTTPS
-        if: runner.os == 'Windows' || runner.os == 'macOS'
-        run: scripts/release/prefetch-aro.sh
+        uses: ./.github/actions/prefetch-aro # zizmor: ignore[self-repository]
       # The `checks` job's cache, read only: most dependencies are built the
       # same, and saving another cache per job would overflow the 10 GB.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

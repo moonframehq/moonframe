@@ -204,8 +204,9 @@ For the date and timers a plugin has `app.clock`
 ### Tabs from the chat
 
 The chat's agent can open tabs in the panel too, after the plugins': ask for one
-("keep the budget in a tab"), or press `+` in the panel and it picks what to
-show from the chat.
+("keep the budget in a tab"), or press `+` in the panel for an empty tab and ask
+for what should fill it. `+` sends nothing itself; while the empty tab is open,
+your messages tell the agent it is there.
 
 - They are part of the one file the agent writes, the chat's window, so they
   need no other permission. The window lists them in `tab.props.tabs` and draws
