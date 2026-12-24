@@ -38,6 +38,19 @@ pub(crate) const ACTIONS: &[&str] = &[
     "open_copy",
     "show_copy",
     "delete_copy",
+    "show_example",
+    "read_examples",
+    "hide_examples",
+    "history",
+    "search",
+    "open_past",
+    "viewing",
+    "read",
+    "move",
+    "new_folder",
+    "rename_folder",
+    "delete_folder",
+    "keep_chats",
 ];
 
 /// The chat a command message is for: `cancel` and `answer` name it in

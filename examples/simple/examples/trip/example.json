@@ -1,0 +1,57 @@
+{
+ "order": 1,
+ "title": "Plan a weekend in Big Sur",
+ "kind": "Map",
+ "icon": "map",
+ "reply": "Three stops and one night in Big Sur. Click a stop for its notes.",
+ "next": {
+  "label": "Plan my trip",
+  "prompt": "Plan a weekend trip with me, with the stops on a map. Ask me where I want to go.",
+  "placeholder": "Or say where you'd go"
+ },
+ "shown": 1,
+ "steps": [
+  {
+   "ask": "Plan a weekend in Big Sur, driving down from San Francisco. One night there.",
+   "answer": "Here's the drive: three stops, with **one night among the redwoods** at Pfeiffer Big Sur.\n\nDrag the map, or click a stop for its notes. The road and the driving times come from the map. The hours on the cards are my guess, and nothing is booked."
+  }
+ ],
+ "picture": {
+  "width": 206,
+  "height": 104,
+  "marks": "0,0,59,104,#5b8def/30;59,0,147,104,success/14",
+  "lines": [
+   {
+    "points": [
+     91,
+     14,
+     77,
+     44,
+     103,
+     62,
+     117,
+     90
+    ],
+    "color": "accent",
+    "stroke": 3
+   }
+  ],
+  "dots": [
+   {
+    "x": 91,
+    "y": 14,
+    "color": "accent"
+   },
+   {
+    "x": 103,
+    "y": 62,
+    "color": "accent"
+   },
+   {
+    "x": 117,
+    "y": 90,
+    "color": "danger"
+   }
+  ]
+ }
+}

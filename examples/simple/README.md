@@ -21,8 +21,22 @@ not installed, with the first agent that is.
   `providers/chat`); it is sent nothing. A new window opens as the launcher.
 - On macOS, closing its last window leaves it open, its agents working: click
   its Dock icon to have the window back as it was. Cmd-Q quits.
-- The star over a chat makes it a favorite: a click away over each new chat,
-  first in Earlier Chats, and never dropped for being old.
+- Earlier Chats has every chat by date under Recent, whatever its folder, then
+  Favorites, your folders and the examples. Drag a chat onto a folder, or use
+  its `⋯` menu. A dot marks a chat whose agent finished while you were not
+  looking, and the button in the bar counts them.
+- Search there looks through every message of every chat, newest first
+  (SQLite full text, in `crates/moonframe-chat/src/history`).
+- Simple keeps its own copy of what was said, in `simple.sqlite` beside the
+  chats' records, so a chat can be read after its agent deleted the session.
+  Chats stay for good unless you pick 30, 90 or 365 days in Settings, under Chats
+  (the gear in Earlier Chats leads there), which
+  says how many that deletes before it does. Favorites and chats in folders
+  stay either way, unless you turn that off there.
+- The star over a chat makes it a favorite: a click away over each new chat.
+- The examples (`examples/`) show what a chat can build. Their windows work, and
+  no agent runs until you start a chat of your own from one. Settings,
+  under Chats, hides them.
 - An empty chat has its agent started ahead, so the first prompt does not wait
   for it. One not used within ten minutes is ended, and typing starts another.
 - A new chat offers ideas to start from: simple starters at first, then a
@@ -122,12 +136,12 @@ not installed, with the first agent that is.
   runs its model. Nobody can add or change an event. Like where you are, it
   needs the app's bundle (`providers/calendars`).
 - **Settings…** (⌘, or the app menu;
-  Ctrl-, on Linux and Windows) has four pages: the
+  Ctrl-, on Linux and Windows) has five pages: the
   [accounts](#accounts) Simple is signed in to, its tools (the MCP servers the
-  plug button also lists), what it is connected to and who may read it, with a
+  plug button also lists), how long chats are kept, what it is connected to and who may read it, with a
   switch for the agents and for each window, and Disconnect, and the plugins.
-  The first two are Simple's own (`mods/settings-accounts`,
-  `mods/settings-tools`, with `region = "settings"`), the others the app's. No
+  The first three are Simple's own (`mods/settings-accounts`,
+  `mods/settings-tools`, `mods/settings-chats`, with `region = "settings"`), the others the app's. No
   agent can change any of them, and no installed package can bring a mod whose
   name starts with `settings-`.
 
@@ -256,6 +270,8 @@ can ask: only the shell starts, prompts or deletes chats.
 | --- | --- |
 | Cmd-N | New chat |
 | Cmd-Y | Earlier chats, each with the icon of its window |
+| Cmd-F | Search them, while they show |
+| Cmd-, | Settings |
 | Shift-Cmd-Y | Saved UIs |
 | Cmd-\ | Only the chat |
 | Shift-Cmd-N | New window |

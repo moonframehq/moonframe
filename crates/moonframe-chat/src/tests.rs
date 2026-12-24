@@ -3,7 +3,10 @@ use {
     crate::commands::{MAX_CONTEXT, command},
     herdr_chat_protocol::{Change, Entry, EntryId, EntryKind},
     moonframe_providers::Event,
+    std::path::Path,
 };
+
+mod senders;
 
 pub(crate) type Seen = Arc<Mutex<Vec<Event>>>;
 
@@ -18,7 +21,7 @@ pub(crate) fn host(settings: &str, dir: &Path) -> (Handle, Seen) {
     (Handle::new("chat", dir, settings, events), seen)
 }
 
-fn message(text: &str) -> Data {
+pub(crate) fn message(text: &str) -> Data {
     moonframe_providers::from_json(&serde_json::from_str(text).unwrap()).unwrap()
 }
 
@@ -44,7 +47,7 @@ pub(crate) fn published(seen: &Seen) -> Value {
         .unwrap()
 }
 
-fn chats(dir: &Path, settings: &str) -> (Chats, Handle, Seen) {
+pub(crate) fn chats(dir: &Path, settings: &str) -> (Chats, Handle, Seen) {
     let store = dir.join("chats.json");
     // As a JSON string, so a Windows path's backslashes are escaped.
     let store = serde_json::to_string(&store.display().to_string()).unwrap();
@@ -55,52 +58,6 @@ fn chats(dir: &Path, settings: &str) -> (Chats, Handle, Seen) {
     chats.isolated = true;
     chats.start(&host).unwrap();
     (chats, host, seen)
-}
-
-#[test]
-fn only_starters_drive_chats() {
-    let dir = tempfile::tempdir().unwrap();
-    let (mut chats, host, seen) = chats(
-        dir.path(),
-        r#"{ "starters": ["chat"], "store": "STORE", "program": "/nowhere/herdr-acp" }"#,
-    );
-    chats.receive(
-        &host,
-        "other",
-        message(r#"{ "start": "claude", "id": "a" }"#),
-    );
-    let answer = &replies(&seen)[0];
-    assert_eq!(answer["ok"], false);
-    assert_eq!(answer["reply"], "a");
-    assert!(answer["error"].as_str().unwrap().contains("starters"));
-    // Nor may it show a chat: the chats shown are shared whole.
-    chats.receive(&host, "other", message(r#"{ "focus": "7", "id": "f" }"#));
-    assert_eq!(replies(&seen)[1]["ok"], false);
-    assert_eq!(lock(&chats.state).shown.rank("7"), None);
-    chats.receive(&host, "chat", message(r#"{ "focus": "7" }"#));
-    assert!(lock(&chats.state).shown.rank("7").is_some());
-    // A starter gets a chat, which fails without the program.
-    chats.receive(
-        &host,
-        "chat/composer#main",
-        message(r#"{ "start": "claude" }"#),
-    );
-    let answer = &replies(&seen)[2];
-    assert_eq!(answer["ok"], true, "{answer}");
-    let shared = published(&seen);
-    assert_eq!(shared["available"], false);
-    assert_eq!(shared["chats"][0]["owner"], "chat");
-    assert_eq!(shared["chats"][0]["status"], "failed");
-    // Another mod's chat is not its to close.
-    let id = answer["chat"].as_str().unwrap().to_owned();
-    chats.receive(
-        &host,
-        "other",
-        message(&format!(r#"{{ "close": "{id}" }}"#)),
-    );
-    assert_eq!(published(&seen)["chats"].as_array().unwrap().len(), 1);
-    chats.receive(&host, "chat", message(&format!(r#"{{ "close": "{id}" }}"#)));
-    assert_eq!(published(&seen)["chats"].as_array().unwrap().len(), 0);
 }
 
 #[test]
@@ -627,6 +584,7 @@ fn commands_wait_for_a_starting_chat_and_answer_their_sender() {
         held: Vec::new(),
         closing: false,
         favorite: false,
+        past: history::Past::default(),
     };
     {
         let mut state = lock(&chats.state);
@@ -693,6 +651,7 @@ fn the_start_context_goes_only_with_the_first_prompt_even_one_with_its_own() {
             held: Vec::new(),
             closing: false,
             favorite: false,
+            past: history::Past::default(),
         });
     }
     chats.receive(
@@ -965,6 +924,7 @@ fn only_a_live_chat_working_keeps_its_clock_ticking() {
             held: Vec::new(),
             closing: false,
             favorite: false,
+            past: history::Past::default(),
         }
     };
     assert!(project::ticking(&chat(Phase::Live)));

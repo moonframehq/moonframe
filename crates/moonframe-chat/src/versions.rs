@@ -82,6 +82,9 @@ pub(crate) struct Versions {
     saved: Vec<Saved>,
     /// The last entry of each chat as its files were last looked at.
     looked: HashMap<String, u64>,
+    /// Windows whose chat was closed: a version still being made of one is
+    /// dropped. A chat that only left memory is not closed.
+    gone: HashSet<String>,
     /// The chats whose files are being kept, by the last entry that ended the
     /// turn.
     keeping: HashMap<String, u64>,
@@ -282,11 +285,12 @@ fn working(chat: &Chat) -> bool {
 
 impl Versions {
     /// The versions kept in `kept`, for the windows in the user's mods. Those
-    /// of windows that no chat in `chats` writes any more are deleted.
+    /// of windows that no chat works on any more are deleted: `cwds` is where
+    /// every chat works, loaded or not, or `None` when nobody can tell.
     pub(crate) fn restore(
         kept: Option<PathBuf>,
         editable: Option<&Editable>,
-        chats: &[Chat],
+        cwds: Option<&[String]>,
     ) -> Self {
         let places = kept.and_then(|kept| {
             let mods = place::user(editable?)?.join("mods");
@@ -295,19 +299,25 @@ impl Versions {
         let Some(places) = places else {
             return Self::default();
         };
+        let written: Option<HashSet<&str>> = cwds.map(|cwds| {
+            let names = cwds.iter().filter_map(|cwd| Path::new(cwd).file_name());
+            names.filter_map(|name| name.to_str()).collect()
+        });
         let mut windows = BTreeMap::new();
         for entry in fs::read_dir(&places.kept).into_iter().flatten().flatten() {
             let Ok(name) = entry.file_name().into_string() else {
                 continue;
             };
-            let writes = |chat: &Chat| Path::new(&chat.cwd).file_name() == Some(name.as_ref());
-            if chats.iter().any(writes) {
+            if written
+                .as_ref()
+                .is_none_or(|written| written.contains(name.as_str()))
+            {
                 let index = fs::read(entry.path().join(INDEX)).ok();
                 let window = index.and_then(|index| serde_json::from_slice(&index).ok());
                 if let Some(window) = window {
                     windows.insert(name, window);
                 }
-            } else if !chats.is_empty() {
+            } else if written.as_ref().is_some_and(|written| !written.is_empty()) {
                 // With no chat at all, their list may only be unreadable.
                 let _ = fs::remove_dir_all(entry.path());
             }
@@ -323,10 +333,7 @@ impl Versions {
     /// The mod `chat` writes, if it writes one.
     fn window_of(&self, chat: &Chat) -> Option<String> {
         let mods = self.places.as_ref()?.mods.canonicalize().ok()?;
-        let cwd = Path::new(&chat.cwd).canonicalize().ok()?;
-        (cwd.parent() == Some(&mods))
-            .then(|| Some(cwd.file_name()?.to_str()?.to_owned()))
-            .flatten()
+        window_in(&mods, &chat.cwd)
     }
 
     /// Whether the window `chat` writes is not kept yet as its last turn left
@@ -360,21 +367,50 @@ impl Versions {
     pub(crate) fn shared(&self) -> Value {
         self.saved.iter().map(Saved::shared).collect()
     }
+}
 
-    /// Chat `chat` was closed: its window's versions go, its saved UIs stay.
-    pub(crate) fn closed(&mut self, chat: &Chat) {
-        self.looked.remove(&chat.id);
-        let Some((name, places)) = self.window_of(chat).zip(self.places.clone()) else {
-            return;
-        };
-        if self.windows.remove(&name).is_some() {
-            let work = Arc::clone(&self.work);
-            thread::spawn(move || {
-                let _work = work.lock().unwrap_or_else(PoisonError::into_inner);
-                let _ = fs::remove_dir_all(places.kept.join(name));
-            });
-        }
+/// The mod that `cwd` is the folder of, in `mods`, whose links are followed.
+fn window_in(mods: &Path, cwd: &str) -> Option<String> {
+    let cwd = Path::new(cwd).canonicalize().ok()?;
+    (cwd.parent() == Some(mods))
+        .then(|| Some(cwd.file_name()?.to_str()?.to_owned()))
+        .flatten()
+}
+
+/// These chats, each by its id and `cwd`, were closed or deleted, loaded or
+/// not: their windows' versions go, their saved UIs stay.
+pub(crate) fn closed(shared: &Shared, chats: &[(String, String)]) {
+    let Some(places) = lock(shared).versions.places.clone() else {
+        return;
+    };
+    // Looked up with nothing locked: there may be many.
+    let mods = places.mods.canonicalize().ok();
+    let names: Vec<String> = chats
+        .iter()
+        .filter_map(|(_, cwd)| window_in(mods.as_ref()?, cwd))
+        .collect();
+    let mut state = lock(shared);
+    let versions = &mut state.versions;
+    for (id, _) in chats {
+        versions.looked.remove(id);
     }
+    let mut kept = Vec::new();
+    for name in names {
+        if versions.windows.remove(&name).is_some() {
+            kept.push(places.kept.join(&name));
+        }
+        versions.gone.insert(name);
+    }
+    if kept.is_empty() {
+        return;
+    }
+    let work = Arc::clone(&versions.work);
+    thread::spawn(move || {
+        let _work = work.lock().unwrap_or_else(PoisonError::into_inner);
+        for folder in kept {
+            let _ = fs::remove_dir_all(folder);
+        }
+    });
 }
 
 /// `app.chat.versions`.
@@ -505,13 +541,18 @@ fn change<T>(
     };
     job.write(&mut window)?;
     let mut state = lock(shared);
-    // Its chat may have been closed meanwhile.
-    if state.chats.iter().any(|chat| {
+    let loaded = state.chats.iter().any(|chat| {
         Path::new(&chat.cwd)
             .file_name()
             .and_then(|name| name.to_str())
             == Some(&job.window)
-    }) {
+    });
+    if loaded {
+        // Its number may be that of one closed before.
+        state.versions.gone.remove(&job.window);
+    }
+    // Its chat may have been closed meanwhile.
+    if !state.versions.gone.contains(&job.window) {
         state.versions.windows.insert(job.window.clone(), window);
     } else {
         let _ = fs::remove_dir_all(job.kept());

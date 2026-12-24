@@ -334,7 +334,7 @@ fn an_agent_opens_the_page_and_a_deleted_chat_loses_its_accounts() {
 }
 
 /// A chat may start on a saved UI, and what an earlier one of its number was
-/// allowed still goes. Its row in Earlier Chats then says whose to take back.
+/// allowed still goes. Deleted in Earlier Chats, it goes once more.
 #[test]
 fn a_chat_on_a_saved_ui_starts_with_no_accounts() {
     let (_user, mut ws) = simple("signed_out", &[]);
@@ -347,10 +347,9 @@ fn a_chat_on_a_saved_ui_starts_with_no_accounts() {
     ]);
     ws.send(SHELL, SHELL, started);
     assert_eq!(sent(&mut ws), [Data::map([("revoke", "window-4".into())])]);
-    ws.send(SHELL, SHELL, "show-chats".into());
-    let view = format!("{:?}", ws.slot(SHELL).unwrap().view());
-    let forget = Data::map([("forget", "c1".into()), ("window", Data::Integer(4))]);
-    assert!(view.contains(&format!("{forget:?}")), "{view}");
+    let forget = Data::map([("forget", "c1".into()), ("cwd", "/mods/window-4".into())]);
+    ws.send(SHELL, SHELL, forget);
+    assert_eq!(sent(&mut ws), [Data::map([("revoke", "window-4".into())])]);
     healthy(&ws);
 }
 
