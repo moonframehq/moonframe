@@ -112,6 +112,7 @@ pub(super) fn install(
         let installed = (|| {
             copy_plugin(source, &incoming)
                 .map_err(|error| format!("cannot copy {}: {error}", source.display()))?;
+            resolve_cargo_paths(source, &incoming)?;
             let mut contents = Contents::read_bundled(&incoming, name)?;
             contents.asking = Asking::Fresh;
             contents.placed(&target);
@@ -149,6 +150,72 @@ pub(super) fn install(
         }
         Ok(())
     })
+}
+
+/// Rewrites relative `path` dependencies in copied `providers/*/Cargo.toml`
+/// manifests to canonical paths resolved against `source`, so a plugin copied
+/// from a checkout (like Weather's `../../../../../crates/moonframe-provider`)
+/// still builds from `own/packages/bundled/<name>`.
+fn resolve_cargo_paths(source: &Path, copied: &Path) -> Result<(), String> {
+    let Ok(providers) = fs::read_dir(copied.join("providers")) else {
+        return Ok(());
+    };
+    for entry in providers.flatten() {
+        let manifest = entry.path().join("Cargo.toml");
+        if !manifest.is_file() {
+            continue;
+        }
+        let source_dir = source.join("providers").join(entry.file_name());
+        let text = fs::read_to_string(&manifest)
+            .map_err(|error| format!("{}: {error}", manifest.display()))?;
+        let mut table: toml::Table =
+            toml::from_str(&text).map_err(|error| format!("{}: {error}", manifest.display()))?;
+        if rewrite_dep_paths(&mut table, &source_dir) {
+            let updated = toml::to_string(&table).map_err(|error| error.to_string())?;
+            fs::write(&manifest, updated)
+                .map_err(|error| format!("{}: {error}", manifest.display()))?;
+        }
+    }
+    Ok(())
+}
+
+fn rewrite_dep_paths(table: &mut toml::Table, base: &Path) -> bool {
+    let mut changed = false;
+    for section in ["dependencies", "dev-dependencies", "build-dependencies"] {
+        if let Some(deps) = table.get_mut(section).and_then(toml::Value::as_table_mut) {
+            changed |= rewrite_dep_table(deps, base);
+        }
+    }
+    if let Some(targets) = table.get_mut("target").and_then(toml::Value::as_table_mut) {
+        for (_, target) in targets.iter_mut() {
+            if let Some(target) = target.as_table_mut() {
+                changed |= rewrite_dep_paths(target, base);
+            }
+        }
+    }
+    changed
+}
+
+fn rewrite_dep_table(deps: &mut toml::Table, base: &Path) -> bool {
+    let mut changed = false;
+    for (_, dep) in deps.iter_mut() {
+        let Some(dep) = dep.as_table_mut() else {
+            continue;
+        };
+        let Some(rel) = dep.get("path").and_then(toml::Value::as_str) else {
+            continue;
+        };
+        if Path::new(rel).is_absolute() {
+            continue;
+        }
+        let resolved = base.join(rel);
+        let canonical = resolved.canonicalize().unwrap_or(resolved);
+        if let Some(path) = canonical.to_str() {
+            dep.insert("path".to_owned(), toml::Value::String(path.to_owned()));
+            changed = true;
+        }
+    }
+    changed
 }
 
 /// Copies a plugin folder without git/build artifacts, refusing symlinks.
@@ -323,6 +390,46 @@ access = "Web requests to Open-Meteo"
         );
         plugins::remove(&own, "bundled/weather").unwrap();
         assert!(!own.join("packages/bundled/weather").exists());
+    }
+
+    #[test]
+    fn bundled_checkout_install_rewrites_relative_cargo_path_dependencies() {
+        let dir = tempfile::tempdir().unwrap();
+        let own = dir.path().join("own");
+        let sdk = dir.path().join("crates/moonframe-provider");
+        write(
+            &sdk,
+            "Cargo.toml",
+            b"[package]\nname = 'moonframe-provider'\n",
+        );
+        let weather = dir.path().join("examples/plugins/weather");
+        write(
+            &weather,
+            "mods/weather/main.luau",
+            b"return mod { region = 'right', view = function() return ui.text 'sun' end }",
+        );
+        write(
+            &weather,
+            "providers/weather/provider.toml",
+            b"kind = 'wasm'\n",
+        );
+        write(
+            &weather,
+            "providers/weather/Cargo.toml",
+            b"[package]\nname = 'weather'\n\n[dependencies]\nmoonframe-provider = { path = '../../../../../crates/moonframe-provider' }\n",
+        );
+
+        let listing = bundled(&[weather]).pop().unwrap();
+        plugins::install(&own, &[], &listing, &|_| true).unwrap();
+
+        let copied =
+            fs::read_to_string(own.join("packages/bundled/weather/providers/weather/Cargo.toml"))
+                .unwrap();
+        let parsed: toml::Table = toml::from_str(&copied).unwrap();
+        let dep = parsed["dependencies"]["moonframe-provider"]["path"]
+            .as_str()
+            .unwrap();
+        assert_eq!(Path::new(dep), sdk.canonicalize().unwrap());
     }
 
     #[test]

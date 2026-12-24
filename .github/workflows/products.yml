@@ -10,6 +10,18 @@ on:
         required: false
         type: string
         default: ''
+      # The runners ci.yml's `changes` job picked for the macOS and ARM
+      # Linux legs, as JSON labels (docs/self-hosted-runners.md). Only test
+      # legs take them; builds and packages, the bytes a release ships,
+      # stay hosted. Empty, every leg is hosted.
+      macos:
+        required: false
+        type: string
+        default: ''
+      linux_arm:
+        required: false
+        type: string
+        default: ''
   workflow_dispatch:
     inputs:
       app:
@@ -56,7 +68,9 @@ jobs:
       matrix:
         include: ${{ fromJSON(inputs.matrix || needs.select.outputs.matrix) }}
     name: ${{ matrix.app }} / ${{ matrix.task }} / ${{ matrix.runner }}
-    runs-on: ${{ matrix.runner }}
+    # Moonmail's macOS test stays hosted: its S/MIME step needs a disposable
+    # Mac (apps/moonmail/scripts/test-smime-vm.sh), and ours are kept.
+    runs-on: ${{ fromJSON(matrix.task == 'test' && matrix.runner == 'macos-15' && matrix.app != 'moonmail' && inputs.macos || matrix.task == 'test' && matrix.runner == 'ubuntu-24.04-arm' && inputs.linux_arm || toJSON(matrix.runner)) }}
     timeout-minutes: 90
     permissions:
       contents: read
@@ -73,6 +87,10 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
+          clean: ${{ runner.environment != 'self-hosted' }}
+      - name: Clean the self-hosted checkout but its build
+        if: runner.environment == 'self-hosted'
+        run: scripts/ci-clean-self-hosted.sh
       - name: Stop Windows Defender scanning the build
         if: runner.os == 'Windows'
         shell: pwsh
