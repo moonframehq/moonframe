@@ -134,6 +134,7 @@ fn run(words: &[String]) -> ExitCode {
                 (cfg!(feature = "fs"), "cabinet"),
                 (cfg!(feature = "location"), "location"),
                 (cfg!(feature = "memories"), "memories"),
+                (cfg!(all(unix, feature = "chat")), "scheduler"),
             ]
             .into_iter()
             .filter_map(|(on, name)| on.then_some(name))

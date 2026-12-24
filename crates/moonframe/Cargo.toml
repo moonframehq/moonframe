@@ -427,9 +427,6 @@ gpui-capture          = { features = ["test-support"], workspace = true }
 gpui-platform-capture = { features = ["test-support"], workspace = true }
 tempfile.workspace    = true
 
-[target.'cfg(unix)'.dependencies]
-moonframe-scheduler = { optional = true, path = "../moonframe-scheduler" }
-
 [target.'cfg(target_os = "macos")'.dependencies]
 core-graphics-types = { optional = true, workspace = true }
 # `moonframe.page`: a provider's page render goes to the main thread.
@@ -469,10 +466,12 @@ secrecy           = { optional = true, workspace = true }
 # `protocol` answers a folder app's pages from its folder.
 wry = { features = ["protocol"], optional = true, workspace = true }
 
-# The signals that ask a window to leave (signals.rs).
 [target.'cfg(unix)'.dependencies]
+# The signals that ask a window to leave (signals.rs).
 libc.workspace        = true
 signal-hook.workspace = true
+# The chat provider's local scheduler and MCP bridge.
+moonframe-scheduler = { optional = true, path = "../moonframe-scheduler" }
 
 # The Developer tools read and save relative to a folder opened and checked
 # once, so no link swapped in after the check leads them out of the app.
