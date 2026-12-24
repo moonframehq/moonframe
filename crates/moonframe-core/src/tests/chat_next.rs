@@ -298,3 +298,55 @@ fn suggestions_fold_into_a_card_where_their_chips_do_not_fit() {
     );
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
+
+/// What a chat takes to draw an answer's suggestions as they arrive, where
+/// they fit on a line and where they do not. Run by hand:
+/// `cargo test --release -p moonframe-core --lib suggestions_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "a timing, run by hand"]
+fn suggestions_cost() {
+    const ROUNDS: usize = 2000;
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = app(dir.path());
+    let arrived = |round: usize| {
+        let steps = [
+            format!("Add a budget in a tab beside the map, take {round}"),
+            "Make it two nights".to_owned(),
+            "Show places to eat on the way".to_owned(),
+        ];
+        let suggestions = Data::map([
+            ("entry", format!("e{round}").as_str().into()),
+            (
+                "steps",
+                Data::List(steps.iter().map(|step| step.as_str().into()).collect()),
+            ),
+        ]);
+        let mut service = service(Data::Nil);
+        if let Data::Map(fields) = &mut service
+            && let Some(Data::List(chats)) = fields.get_mut("chats")
+            && let Some(Data::Map(chat)) = chats.first_mut()
+            && let Some(Data::Map(view)) = chat.get_mut("view")
+        {
+            view.insert("suggestions".to_owned(), suggestions);
+        }
+        service
+    };
+    for (name, width) in [("a wide chat", 900), ("a narrow chat", 320)] {
+        let room = Data::map([("room", true.into()), ("width", width.into())]);
+        ws.send(NEXT, NEXT, room);
+        let mut took = Vec::new();
+        for round in 0..ROUNDS + 50 {
+            let service = arrived(round);
+            let started = std::time::Instant::now();
+            ws.set_host("chat", service);
+            if round >= 50 {
+                took.push(started.elapsed());
+            }
+        }
+        assert!(said(&ws).contains(&format!("take {}", ROUNDS + 49)));
+        took.sort();
+        let (p50, p95) = (took[ROUNDS / 2], took[ROUNDS * 95 / 100]);
+        println!("{name}: p50 {p50:?}, p95 {p95:?}");
+    }
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}

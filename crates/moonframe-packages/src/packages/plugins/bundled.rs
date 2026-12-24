@@ -241,9 +241,6 @@ pub(in super::super) fn refresh(
         return Ok(false);
     };
     let failed = |error: io::Error| format!("{}: {error}", folder.display());
-    if folder.is_dir() && same(source, folder).map_err(failed)? {
-        return Ok(false);
-    }
     // Beside the plugin's folder, which is a live layer: the new version
     // reaches it whole, and only once approved.
     let beside = |what: &str| folder.with_file_name(format!(".{what}-{}", std::process::id()));
@@ -253,6 +250,11 @@ pub(in super::super) fn refresh(
     let done = (|| {
         copy_plugin(source, &incoming)
             .map_err(|error| format!("cannot copy {}: {error}", source.display()))?;
+        // As installing does, so a copy is compared with what it would be.
+        resolve_cargo_paths(source, &incoming)?;
+        if folder.is_dir() && same(&incoming, folder).map_err(failed)? {
+            return Ok(false);
+        }
         let mut contents = Contents::read_bundled(&incoming, name)?;
         contents.placed(folder);
         if contents.app.is_some() {
@@ -268,17 +270,18 @@ pub(in super::super) fn refresh(
                 let _ = fs::rename(&outgoing, folder);
             }
             failed(error)
-        })
+        })?;
+        Ok(true)
     })();
     let _ = fs::remove_dir_all(&incoming);
     if done.is_ok() {
         let _ = fs::remove_dir_all(&outgoing);
     }
-    done.map(|()| true)
+    done
 }
 
-/// Whether the plugin at `copy` holds what `source` does. The lockfile a
-/// build wrote in the copy is no difference.
+/// Whether the plugin at `copy` holds what the one at `source` does. The
+/// lockfile a build wrote in the copy is no difference.
 fn same(source: &Path, copy: &Path) -> io::Result<bool> {
     let (shipped, own) = (plugin_files(source)?, plugin_files(copy)?);
     if own.iter().any(|file| {
@@ -582,6 +585,43 @@ access = "Web requests to Open-Meteo"
         let done = packages::update(&own, None, &[], &|_| Ok(())).unwrap();
         assert_eq!(done[0].1, Ok(Updated::Bundled));
         assert!(main.is_file());
+    }
+
+    /// Installing makes a crate's relative paths absolute, as they would
+    /// lead nowhere from the copy.
+    #[test]
+    fn an_update_keeps_the_paths_of_a_crate_from_a_checkout() {
+        let dir = tempfile::tempdir().unwrap();
+        let own = dir.path().join("own");
+        let weather = dir.path().join("shipped/weather");
+        let shipped = [weather.clone()];
+        write(dir.path(), "guest/Cargo.toml", b"");
+        let provider = "providers/weather/provider.toml";
+        write(&weather, provider, b"kind = 'wasm'\ncapabilities = []\n");
+        write(
+            &weather,
+            "providers/weather/Cargo.toml",
+            b"[dependencies]\nguest = { path = '../../../../guest' }\n",
+        );
+        let listing = bundled(&shipped).pop().unwrap();
+        plugins::install(&own, &[], &listing, &|_| true).unwrap();
+        let manifest = own.join("packages/bundled/weather/providers/weather/Cargo.toml");
+        let installed = fs::read_to_string(&manifest).unwrap();
+        let guest = dir.path().join("guest").canonicalize().unwrap();
+        let path = |text: &str| {
+            let table: toml::Table = text.parse().unwrap();
+            PathBuf::from(table["dependencies"]["guest"]["path"].as_str().unwrap())
+        };
+        assert_eq!(path(&installed), guest);
+
+        let update = || {
+            let done = packages::update(&own, None, &shipped, &|_| Ok(()));
+            done.unwrap().pop().unwrap().1
+        };
+        assert_eq!(update(), Ok(Updated::Bundled), "unchanged");
+        write(&weather, "providers/weather/src/lib.rs", b"// new\n");
+        assert_eq!(update(), Ok(Updated::Refreshed));
+        assert_eq!(path(&fs::read_to_string(&manifest).unwrap()), guest);
     }
 
     #[test]
