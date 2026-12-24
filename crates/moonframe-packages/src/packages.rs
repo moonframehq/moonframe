@@ -341,6 +341,7 @@ const GATE_KEYS: &[&str] = &[
     "editors",
     "files",
     "folders",
+    "keepers",
     "managers",
     "openers",
     "owners",
