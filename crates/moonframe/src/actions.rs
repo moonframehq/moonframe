@@ -164,9 +164,10 @@ pub(crate) fn menus(shell: &[AppMenu]) -> Vec<Menu> {
         MenuItem::separator(),
         MenuItem::action("New Window", NewWindow),
     ];
-    // Only an app that is, or can be, connected to something.
+    // Only an app with pages of its own there, or that is, or can be,
+    // connected to something.
     #[cfg(feature = "connections")]
-    if !moonframe_connections::shared().is_empty() {
+    if crate::host_menus::has_settings_pages() || !moonframe_connections::shared().is_empty() {
         app_items.push(MenuItem::action(settings_label(shell), ShowSettings));
     }
     // A sealed app keeps what it was built with.

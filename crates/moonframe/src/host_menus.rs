@@ -18,11 +18,28 @@ thread_local! {
     static HOST: RefCell<Option<Build>> = const { RefCell::new(None) };
     /// The shell menus the bar was last built with, for [`refresh`].
     static SHELL: RefCell<Vec<AppMenu>> = const { RefCell::new(Vec::new()) };
+    /// Whether the app on screen then had pages of its own in Settings.
+    static PAGES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Makes `build` the source of the bar from now on.
 pub(crate) fn set(build: Build) {
     HOST.with_borrow_mut(|host| *host = Some(build));
+}
+
+/// [`install`], for the app `workspace` holds: its shell's menus, and
+/// Settings… when it brings pages there.
+pub(crate) fn install_for(workspace: &moonframe_core::Workspace, cx: &mut App) {
+    let pages =
+        (workspace.region("settings").into_iter()).any(|name| workspace.shipped_module(name));
+    PAGES.set(pages);
+    install(workspace.menus(), cx);
+}
+
+/// Whether the app brings pages to Settings.
+#[cfg(feature = "connections")]
+pub(crate) fn has_settings_pages() -> bool {
+    PAGES.get()
 }
 
 /// Installs the bar for `shell`: Moonframe's own, or the host's.

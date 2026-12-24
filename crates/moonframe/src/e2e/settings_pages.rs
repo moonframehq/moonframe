@@ -1,7 +1,7 @@
 //! A page the app brings to Settings: a mod of the `settings` region, drawn in
 //! the host's window, where its clicks reach it.
 
-use {super::*, moonframe_core::Data};
+use {super::*, gpui_kit::MenuItem, moonframe_core::Data};
 
 const SHELL_ASKS: &str = r#"
 return mod {
@@ -42,6 +42,12 @@ fn an_apps_page_opens_in_settings_and_hears_its_clicks(cx: &mut TestAppContext) 
             .collect()
     });
     assert_eq!(titles, ["Accounts"]);
+    // The app menu offers them, with nothing connected.
+    let bar = crate::actions::menus(&[]);
+    assert!(bar[0].items.iter().any(|item| matches!(
+        item,
+        MenuItem::Action { name, .. } if name.as_ref() == "Settings…"
+    )));
     window.click("open");
     window.settle();
     // Settings, not a window of the mod's own.
