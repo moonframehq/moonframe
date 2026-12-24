@@ -11,13 +11,16 @@ type State = {
 }
 
 -- A drawing's id takes only letters, digits, `-` and `_`, and a folder has
--- more.
+-- more. Two hashes, as names alike (`ab`, `bA`) often share one of them, and
+-- two folders must not share a drawing.
 local function drawing(key: string): string
-	local hash = 5381
+	local one, two = 5381, 52711
 	for index = 1, #key do
-		hash = (hash * 33 + string.byte(key, index)) % 4294967296
+		local byte = string.byte(key, index)
+		one = (one * 33 + byte) % 4294967296
+		two = (two * 65599 + byte) % 4294967296
 	end
-	return `drawing-{hash}`
+	return string.format("drawing-%08x%08x", one, two)
 end
 
 return mod<<State>> {

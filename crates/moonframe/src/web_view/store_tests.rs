@@ -78,7 +78,39 @@ fn a_page_opens_once_and_saves_as_it_closes() {
     flush();
     assert_eq!(fs::read_to_string(&file).unwrap(), r#"{"a":1}"#);
     drop(store);
-    assert!(again().is_ok());
+    let store = again().unwrap();
+    store.report(r#"{"keep":{"a":2}}"#.to_owned());
+    drop(store);
+    flush();
+    assert_eq!(fs::read_to_string(&file).unwrap(), r#"{"a":2}"#);
+}
+
+#[test]
+fn a_page_opened_again_has_what_the_last_one_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("plan.json");
+    let home = Home {
+        folder: dir.path().to_owned(),
+        package: dir.path().to_owned(),
+    };
+    let (sender, _told) = futures::channel::mpsc::unbounded();
+    let again = || {
+        Store::open(
+            Some(file.clone()),
+            home.clone(),
+            "page".to_owned(),
+            sender.clone(),
+        )
+        .unwrap()
+    };
+    // Each is closed at once, most before their thread has even started.
+    for name in 0..30 {
+        again().report(format!(r#"{{"keep":{{"{name}":1}}}}"#));
+    }
+    let (tell, told) = mpsc::channel();
+    let store = again();
+    store.run(move |kept| tell.send(kept.values.len()).unwrap());
+    assert_eq!(told.recv().unwrap(), 30);
 }
 
 #[test]

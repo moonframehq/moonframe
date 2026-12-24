@@ -20,7 +20,7 @@ use {
         sync::{
             Arc, LazyLock, Mutex, PoisonError, Weak,
             atomic::{AtomicUsize, Ordering},
-            mpsc::{self, RecvTimeoutError, Sender},
+            mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError},
         },
         time::{Duration, Instant},
     },
@@ -73,21 +73,35 @@ pub(super) fn file(folder: &Path, owner: &str, id: &str) -> PathBuf {
 /// the last one left.
 struct InUse {
     page: Weak<Store>,
-    saving: Arc<Mutex<()>>,
+    /// Disconnects as that thread ends, with everything saved.
+    saved: Receiver<()>,
+}
+
+impl InUse {
+    fn ended(&self) -> bool {
+        self.page.strong_count() == 0
+            && matches!(self.saved.try_recv(), Err(TryRecvError::Disconnected))
+    }
 }
 
 /// The pages open, by file: two views of one would each save over the
 /// other's.
 static OPEN: LazyLock<Mutex<HashMap<PathBuf, InUse>>> = LazyLock::new(Mutex::default);
 
-/// Saves what is left of every page, as the app quits.
+/// Saves what is left of every page, as the app quits, one closed just now
+/// included.
 pub(crate) fn flush() {
-    let open: Vec<_> = OPEN
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .values()
-        .filter_map(|open| open.page.upgrade())
-        .collect();
+    let mut open = Vec::new();
+    let mut closed = Vec::new();
+    (OPEN.lock().unwrap_or_else(PoisonError::into_inner)).retain(|_, used| {
+        let page = used.page.upgrade();
+        let shown = page.is_some();
+        open.extend(page);
+        if !shown {
+            closed.push(std::mem::replace(&mut used.saved, mpsc::channel().1));
+        }
+        shown
+    });
     let until = Instant::now() + QUIT;
     let waits: Vec<_> = open
         .iter()
@@ -97,7 +111,7 @@ pub(crate) fn flush() {
             wait
         })
         .collect();
-    for wait in waits {
+    for wait in waits.into_iter().chain(closed) {
         let _ = wait.recv_timeout(until.saturating_duration_since(Instant::now()));
     }
 }
@@ -120,13 +134,15 @@ impl Store {
         told: UnboundedSender<Told>,
     ) -> Result<Arc<Self>, String> {
         let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
-        open.retain(|_, open| open.page.strong_count() > 0 || Arc::strong_count(&open.saving) > 1);
-        let before = file.as_ref().and_then(|file| open.get(file));
-        if before.is_some_and(|open| open.page.strong_count() > 0) {
+        open.retain(|_, open| !open.ended());
+        let used = file.as_ref().and_then(|file| open.get(file));
+        if used.is_some_and(|open| open.page.strong_count() > 0) {
             return Err("it is open in another window".to_owned());
         }
-        let saving = before.map_or_else(Arc::default, |open| open.saving.clone());
-        let turn = saving.clone();
+        // The page before may still be saving: its thread ends first, however
+        // quickly they are opened one after the other.
+        let before = file.as_ref().and_then(|file| open.remove(file));
+        let (saving, saved) = mpsc::channel::<()>();
         let (asks, asked) = mpsc::channel();
         let (path, telling) = (file.clone(), told.clone());
         let waiting = Arc::new(AtomicUsize::new(0));
@@ -134,7 +150,10 @@ impl Store {
         std::thread::Builder::new()
             .name("web-view".to_owned())
             .spawn(move || {
-                let _turn = turn.lock().unwrap_or_else(PoisonError::into_inner);
+                let _saving = saving;
+                if let Some(before) = before {
+                    let _ = before.saved.recv();
+                }
                 let mut kept = Kept::open(path, telling);
                 kept.serve(&home, &folder);
                 keep(kept, &asked, &read);
@@ -147,7 +166,7 @@ impl Store {
         });
         if let Some(file) = file {
             let page = Arc::downgrade(&store);
-            open.insert(file, InUse { page, saving });
+            open.insert(file, InUse { page, saved });
         }
         Ok(store)
     }
@@ -174,7 +193,7 @@ impl Store {
 }
 
 /// Does as asked until every handle is gone, saving a while after a change.
-fn keep(mut kept: Kept, asked: &mpsc::Receiver<Ask>, waiting: &AtomicUsize) {
+fn keep(mut kept: Kept, asked: &Receiver<Ask>, waiting: &AtomicUsize) {
     let mut save_at: Option<Instant> = None;
     loop {
         let ask = match save_at {
