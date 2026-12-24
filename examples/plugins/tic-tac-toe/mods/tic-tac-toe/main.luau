@@ -46,9 +46,9 @@ return mod {
 	view = function(state: State)
 		local won = winner(state.cells)
 		local full = not table.find(state.cells, "")
-		local rows = {}
+		local rows = { gap = "small" } :: { [any]: any }
 		for row = 0, 2 do
-			local cells = {}
+			local cells = { gap = "small" } :: { [any]: any }
 			for column = 1, 3 do
 				local index = row * 3 + column
 				table.insert(cells, ui.row {
@@ -61,7 +61,7 @@ return mod {
 					ui.text { state.cells[index], size = "display", weight = "semibold" },
 				})
 			end
-			table.insert(rows, ui.row { gap = "small", table.unpack(cells) })
+			table.insert(rows, ui.row(cells))
 		end
 		return ui.column {
 			grow = true,
@@ -69,7 +69,7 @@ return mod {
 			justify = "center",
 			gap = "normal",
 			ui.text { if won then `{won} wins` elseif full then "A draw" else `{state.turn} to play`, size = "title" },
-			ui.column { gap = "small", table.unpack(rows) },
+			ui.column(rows),
 			ui.button { "New game", icon = "rotate-ccw", variant = "outline", msg = "again" },
 		}
 	end,
