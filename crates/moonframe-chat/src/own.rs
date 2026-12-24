@@ -185,7 +185,9 @@ fn odd(name: &std::ffi::OsStr) -> bool {
 
 /// Whether `tool` is one the app gives its agents to manage it (`moonframe
 /// mcp app`). An agent names a server's tool so, and gives a command, a file
-/// or a sub-agent another kind.
+/// or a sub-agent another kind. `memory_add` and `memory_update` only
+/// propose: the user is shown the words, and no other chat hears of them, nor
+/// does anything change, until they keep them.
 fn manages(tool: &Tool) -> bool {
     tool.kind == ToolKind::Other
         && tool.locations.is_empty()
@@ -204,6 +206,9 @@ fn manages(tool: &Tool) -> bool {
                         | "app__act"
                         | "app__look"
                         | "app__run"
+                        | "memories__memory_add"
+                        | "memories__memory_search"
+                        | "memories__memory_update"
                 )
             })
 }

@@ -342,7 +342,7 @@ local function card_owners(rows: { any }, first: number, diagrams: { any }?): { 
 	return owners
 end
 
-local function row_element(row: any, state: State, props: Props, diagrams: { any }?, owners: { [string]: string }?): any
+local function row_element(row: any, state: State, props: Props, diagrams: { any }?, owners: { [string]: string }?, memories: any): any
 	local kind = row.type
 	if kind == "user" then
 		return chat_prompt { key = row.key, text = row.text, files = row.files, guest = row.guest, auto = row.auto, context = row.context ~= nil and row.context ~= false }
@@ -378,6 +378,8 @@ local function row_element(row: any, state: State, props: Props, diagrams: { any
 				msg = { fold = row.key, open = not open },
 				diagrams = diagrams,
 				cards = owners,
+				memories = memories,
+				chat = chat_id(props, state),
 			},
 		}
 	elseif kind == "notice" or kind == "handoff" then
@@ -925,7 +927,7 @@ end
 			local diagrams = app.diagrams and app.diagrams.diagrams
 			local owners = card_owners(rows, first, diagrams)
 			for index = first, #rows do
-				local element = row_element(rows[index], state, props, diagrams, owners)
+				local element = row_element(rows[index], state, props, diagrams, owners, app.memories)
 				if element then
 					table.insert(children, element)
 				end

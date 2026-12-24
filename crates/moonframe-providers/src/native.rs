@@ -281,7 +281,11 @@ impl Handle {
     }
 }
 
-pub(crate) fn run(context: &Context, factory: Option<Factory>) {
+pub(crate) fn run(
+    context: &Context,
+    factory: Option<Factory>,
+    starting: Option<crate::starting::Starting>,
+) {
     let Some(factory) = factory else {
         let problem = format!(
             "this build has no native `{}` provider; enable its feature",
@@ -347,6 +351,7 @@ pub(crate) fn run(context: &Context, factory: Option<Factory>) {
         context.ended(format!("start: {problem}"), crate::RunEnd::Failed, false);
         return;
     }
+    drop(starting);
     tracing::info!(provider = %context.name, "running");
     context.status(moonframe_core::entries::EntryState::Ok, None);
     let guards_desktop = context.builtin.guards_desktop;

@@ -580,9 +580,15 @@ impl<'w> Draw<'w> for Icon {
         let icon = if self.spin
             && let Some(period) = painter.spin_period()
         {
-            SpinningIcon {
+            MovedIcon {
                 path: self.name.path().into(),
-                period,
+                by: Moved::Spun(period),
+            }
+            .into_any_element()
+        } else if let Some(scale) = painter.popped {
+            MovedIcon {
+                path: self.name.path().into(),
+                by: Moved::Scaled(scale),
             }
             .into_any_element()
         } else {
@@ -594,28 +600,40 @@ impl<'w> Draw<'w> for Icon {
     }
 }
 
-/// An SVG icon turned by GPUI inside the painted scene, so spinning costs no
-/// view re-renders. Matches `GpuiIcon`'s sizing and inherited text colour.
+/// An SVG icon GPUI turns or scales about its middle as it paints it, which
+/// leaves its layout alone. Matches `GpuiIcon`'s sizing and inherited text
+/// colour.
 #[derive(IntoElement)]
-struct SpinningIcon {
+struct MovedIcon {
     path: SharedString,
-    period: std::time::Duration,
+    by: Moved,
 }
 
-impl RenderOnce for SpinningIcon {
+enum Moved {
+    /// Turning inside the painted scene, so it costs no view re-renders.
+    Spun(std::time::Duration),
+    Scaled(f32),
+}
+
+impl RenderOnce for MovedIcon {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let style = window.text_style();
         let text_size = style.font_size.to_pixels(window.rem_size());
         let path = component::resolve_icon_path(self.path, cx);
-        svg()
+        let icon = svg()
             .flex_shrink_0()
             .size(text_size)
             .text_color(style.color)
-            .path(path)
-            .with_timed_transformation(TimedTransformation::rotation(
-                self.period,
+            .path(path);
+        match self.by {
+            Moved::Spun(period) => icon.with_timed_transformation(TimedTransformation::rotation(
+                period,
                 Transformation::default(),
-            ))
+            )),
+            Moved::Scaled(scale) => {
+                icon.with_transformation(Transformation::scale(size(scale, scale)))
+            },
+        }
     }
 }
 

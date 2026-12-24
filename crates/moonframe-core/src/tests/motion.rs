@@ -12,6 +12,7 @@ fn transitions_take_css_words_or_a_table() {
       [".table"] = { transition = { kind = "slide-fade", duration = 150, curve = "linear" } },
       [".bare"] = { transition = "fade" },
       [".rising"] = { transition = "rise 220ms" },
+      [".popping"] = { transition = "pop fast" },
       [".late"] = { transition = "fade 150ms ease-out 40ms" },
       [".late-table"] = { transition = { kind = "fade", duration = 150, delay = "0.05s" } },
       [".staggered"] = { transition = "fade 150ms", delay = 60, clip = true },
@@ -55,6 +56,7 @@ fn transitions_take_css_words_or_a_table() {
         delay: Duration::ZERO,
     });
     assert_eq!(transition(Some("rising")).kind, TransitionKind::Rise);
+    assert_eq!(transition(Some("popping")).kind, TransitionKind::Pop);
     // A second duration is the delay, as in CSS.
     assert_eq!(transition(Some("late")).delay, Duration::from_millis(40));
     assert_eq!(
