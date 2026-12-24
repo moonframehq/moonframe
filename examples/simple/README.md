@@ -128,7 +128,8 @@ not installed, with the first agent that is.
   switch for the agents and for each window, and Disconnect, and the plugins.
   The first two are Simple's own (`mods/settings-accounts`,
   `mods/settings-tools`, with `region = "settings"`), the others the app's. No
-  agent can change any of them.
+  agent can change any of them, and no installed package can bring a mod whose
+  name starts with `settings-`.
 
 ## Accounts
 

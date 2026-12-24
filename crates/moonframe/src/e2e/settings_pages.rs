@@ -53,6 +53,7 @@ fn an_apps_page_opens_in_settings_and_hears_its_clicks(cx: &mut TestAppContext) 
     let mut settings = VisualTestContext::from_window(windows[1], window.cx);
     settings.run_until_parked();
     assert!(settings.debug_bounds("settings-Accounts").is_some());
+    let opened = windows[1];
     let bounds = settings.debug_bounds("page").unwrap();
     settings.simulate_click(bounds.center(), Modifiers::default());
     settings.run_until_parked();
@@ -66,4 +67,15 @@ fn an_apps_page_opens_in_settings_and_hears_its_clicks(cx: &mut TestAppContext) 
             .unwrap()),
         Data::map([("clicks", Data::Integer(1))])
     );
+    // It goes with the window whose pages it shows.
+    let main = app.read_with(&settings, |app, _| app.main_window_id());
+    let main = windows.iter().find(|window| window.window_id() == main);
+    settings.update(|_, cx| {
+        main.unwrap()
+            .update(cx, |_, window, _| window.remove_window())
+            .unwrap();
+    });
+    settings.run_until_parked();
+    let left = (*settings).update(|cx| cx.windows());
+    assert!(!left.contains(&opened), "{left:?}");
 }

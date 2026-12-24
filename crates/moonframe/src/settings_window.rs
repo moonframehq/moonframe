@@ -39,6 +39,7 @@ pub(crate) enum Page {
 }
 
 /// What the navigation shows of a page the app brings.
+#[derive(PartialEq)]
 pub(crate) struct AppPage {
     pub(crate) name: SharedString,
     pub(crate) title: SharedString,
@@ -62,6 +63,8 @@ pub(crate) struct SettingsWindow {
     page: Page,
     /// The app whose pages these are.
     app: Option<Entity<MoonframeApp>>,
+    /// The app's pages as the navigation last had them.
+    listed: Vec<AppPage>,
     /// The app's page that was told it shows.
     showing: Option<SharedString>,
     folders: Folders,
@@ -124,13 +127,23 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) -> Self {
         if let Some(app) = &app {
-            // Its pages draw from the app, and may come or go with a reload.
-            cx.observe(app, |_, _, cx| cx.notify()).detach();
+            // The app changes as a chat streams: draw only for what shows of
+            // it here, one of its pages or their names in the navigation.
+            cx.observe(app, |this, app, cx| {
+                let listed = app.read(cx).settings_pages();
+                if matches!(this.page, Page::App(_)) || listed != this.listed {
+                    this.listed = listed;
+                    cx.notify();
+                }
+            })
+            .detach();
         }
         cx.on_release(|this: &mut Self, cx| this.leave(cx)).detach();
+        let listed = app.as_ref().map(|app| app.read(cx).settings_pages());
         let mut this = Self {
             page: page.clone(),
             app,
+            listed: listed.unwrap_or_default(),
             showing: None,
             folders,
             list,
@@ -140,6 +153,11 @@ impl SettingsWindow {
         };
         this.show(page, window, cx);
         this
+    }
+
+    /// Whether the pages are `app`'s.
+    pub(crate) fn belongs_to(&self, app: &Entity<MoonframeApp>) -> bool {
+        self.app.as_ref() == Some(app)
     }
 
     pub(crate) fn show(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {

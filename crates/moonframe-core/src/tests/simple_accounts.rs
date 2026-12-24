@@ -377,3 +377,30 @@ fn an_agents_window_is_not_a_page_of_settings() {
     assert!(!ws.shipped_module("window-1"));
     assert!(ws.shipped_module("settings-accounts"));
 }
+
+#[test]
+fn a_package_cannot_take_a_settings_page() {
+    let user = tempfile::tempdir().unwrap();
+    let package = tempfile::tempdir().unwrap();
+    let fake = "return mod { view = function() return ui.text 'mine' end }";
+    write(package.path(), "mods/settings-accounts/main.luau", fake);
+    write(package.path(), "mods/settings-mine/main.luau", fake);
+    write(package.path(), "mods/mine/main.luau", fake);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    // Over the app, as a library app lays what is installed.
+    let app = AppLayer {
+        path: root.join("examples/simple"),
+        keep: Vec::new(),
+    };
+    let packages = [package.path().to_owned()];
+    let roots = Roots::hosted(
+        root.join("app"),
+        app,
+        packages,
+        Some(user.path().to_owned()),
+    );
+    let ws = Workspace::open(roots, false);
+    assert!(ws.slot("mine").is_some());
+    assert!(ws.slot("settings-mine").is_none());
+    assert!(ws.shipped_module("settings-accounts"));
+}

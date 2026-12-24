@@ -170,8 +170,10 @@ impl Layer {
             Role::App => true,
             // An agent writes a chat's window in the user's folder, and the
             // user's yes to that chat goes by its name: a package can't take
-            // it.
-            Role::Package => !crate::chat_window(name),
+            // it. Nor a `settings-` name: providers trust an app's Settings
+            // pages by name, and a package installed before the app had one
+            // was never asked about it.
+            Role::Package => !crate::chat_window(name) && !name.starts_with("settings-"),
             // Every app gets the Developer tools: they show only in
             // Developer Mode, and are how its Luau is changed as it runs.
             // Keeping the sparkle keeps the window it opens.

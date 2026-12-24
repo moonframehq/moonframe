@@ -928,7 +928,7 @@ return mod<<State>> {
 			mcp_servers { id = "tools", mcp = app.mcp },
 			icon_button { icon = "history", size = "small", tooltip = "Earlier chats (⌘Y)", active = state.history, msg = "history" },
 			icon_button { icon = "square-pen", size = "small", tooltip = "New chat (⌘N)", msg = "new" },
-			has_panel and not launcher and icon_button {
+			has_panel and icon_button {
 				icon = "panel-right",
 				size = "small",
 				tooltip = if panel then "Hide the panel" else "Show the panel",

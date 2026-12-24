@@ -60,7 +60,16 @@ impl MoonframeApp {
         let names: Vec<_> = self.workspace.window_panes().map(str::to_owned).collect();
         // After any the last update opened.
         let app = cx.entity();
+        #[cfg(feature = "connections")]
+        let hub = self.hub.clone();
         windows::after_opening(cx, move |cx| {
+            // Settings showing this app's pages would hear nothing more.
+            #[cfg(feature = "connections")]
+            if let Some((settings, shown)) = hub.read(cx).plugins.clone()
+                && (shown.upgrade()).is_some_and(|shown| shown.read(cx).belongs_to(&app))
+            {
+                let _ = settings.update(cx, |_, window, _| window.remove_window());
+            }
             for name in names {
                 let handle = app.update(cx, |app, _| app.mod_windows.remove(&name));
                 if let Some(handle) = handle {
