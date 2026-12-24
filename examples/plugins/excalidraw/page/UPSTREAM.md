@@ -24,5 +24,8 @@ belong to Mermaid, which is left out.
 - `LaserTrails.onFrame` ends when nobody shares the drawing. Upstream it asks
   for a frame forever, so an idle drawing would wake 60 times a second. The
   build fails when the patch no longer fits.
+- The Firebase settings of excalidraw.com's own sharing are emptied. Their key
+  is public and the editor never reads it, but secret scanners report it. The
+  build fails when a Google key is in the bundle.
 - Left out: Mermaid import, every language but English, and the fonts
   Xiaolai (Chinese, 12 MB), Liberation Sans and Assistant.

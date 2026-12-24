@@ -17,6 +17,11 @@ const LASER = "onFrame(){this.updateCollabTrails()}";
 const LASER_ENDS =
   "onFrame(){return this.app.state.collaborators.size===0||(this.updateCollabTrails(),!1)}";
 
+// The settings of excalidraw.com's own sharing, its public Firebase key among
+// them, are in the package though the editor reads none of them.
+const FIREBASE = /VITE_APP_FIREBASE_CONFIG:'[^']*'/g;
+const GOOGLE_KEY = /AIza[\w-]{35}/;
+
 const moonframe = {
   name: "moonframe",
   setup(build) {
@@ -25,6 +30,10 @@ const moonframe = {
       /locales\/en/.test(args.path) ? undefined : { path: args.path, namespace: "left-out" });
     build.onLoad({ filter: /.*/, namespace: "left-out" }, () => ({
       contents: "export default {}; export const parseMermaidToExcalidraw = () => { throw new Error('not in this build'); };",
+    }));
+    build.onLoad({ filter: /excalidraw\/dist\/prod\/chunk-[^/]*\.js$/ }, (args) => ({
+      contents: fs.readFileSync(args.path, "utf8").replace(FIREBASE, "VITE_APP_FIREBASE_CONFIG:'{}'"),
+      loader: "js",
     }));
     build.onLoad({ filter: /excalidraw\/dist\/prod\/index\.js$/ }, (args) => {
       const text = fs.readFileSync(args.path, "utf8");
@@ -72,6 +81,11 @@ const files = {
   "fonts.js": Buffer.from(`window.__moonframeFonts=${JSON.stringify(fonts)};`),
   "index.html": read("index.html"),
 };
+for (const [name, bytes] of Object.entries(files)) {
+  if (name !== "fonts.js" && GOOGLE_KEY.test(Buffer.from(bytes).toString("utf8"))) {
+    throw new Error(`${name} holds a Google API key`);
+  }
+}
 const web = path.join(here, "../web");
 fs.rmSync(web, { recursive: true, force: true });
 fs.mkdirSync(web);
