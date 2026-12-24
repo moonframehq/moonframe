@@ -318,7 +318,7 @@ def plan(files=None, *, nightly=False):
                 packages.add("linux")
             else:
                 packages.update(PACKAGE)
-        elif path in {"scripts/bundle-app.sh", "scripts/stage-app.sh", "scripts/install-linux-deps.sh"}:
+        elif path in {"scripts/bundle-app.sh", "scripts/stage-app.sh", "scripts/stage-starter-plugins.sh", "scripts/install-linux-deps.sh"}:
             packages.update(["linux"] if "linux" in path else PACKAGE)
             if "linux" in path:
                 flags.update(["build", "rune", "features"])
