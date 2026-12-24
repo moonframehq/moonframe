@@ -2400,7 +2400,7 @@ chat_message {
 
 #### `chat-next`
 
-**Chat Next.** An agent's suggested next messages as up to three chips over the composer, with the Auto switch that sends the first one by itself, and Auto's band while it is on.
+**Chat Next.** An agent's suggested next messages as up to three chips over the composer, with the Auto switch that sends the first one by itself, and Auto's band while it is on. Where the chips would wrap, a card shows the first and unfolds the rest.
 
 **When:** A chat of your own on the `chat` provider; `agent-chat` draws it already. For the ideas an empty chat starts with use `chat-empty`.
 
@@ -2411,7 +2411,7 @@ chat_message {
 | `shown` | sent to the module that draws it as it first shows; with an `id` made from the chat's, also as another chat takes its place |
 | `suggestions` | a chat view's `suggestions`: { entry, steps }; nil hides the chips |
 
-**Styles:** `.chat-next` `.chat-next-auto` `.chat-next-band` `.chat-next-chip` `.chat-next-chip:hover` `.chat-next-dot` `.chat-next-dot:stopped` `.chat-next-label` `.chat-next-main` `.chat-next-main:hover` `.chat-next-main-dark` `.chat-next-main-dark:hover`
+**Styles:** `.chat-next` `.chat-next-arrow` `.chat-next-auto` `.chat-next-band` `.chat-next-card` `.chat-next-chip` `.chat-next-chip:hover` `.chat-next-dot` `.chat-next-dot:stopped` `.chat-next-first` `.chat-next-foot` `.chat-next-label` `.chat-next-line` `.chat-next-line:hover` `.chat-next-main` `.chat-next-main:hover` `.chat-next-main-dark` `.chat-next-main-dark:hover` `.chat-next-more` `.chat-next-more:hover`
 
 ```lua
 local chat_next = use "chat-next"

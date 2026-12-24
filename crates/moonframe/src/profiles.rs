@@ -391,7 +391,7 @@ fn update(user: &Path, shipped: &[PathBuf], name: &str, yes: bool) -> Result<(),
     // With no app here, the profile is of one bundled elsewhere, or its app
     // is off: which mods it trusts is not known, so every mod is asked about.
     let known = packages::enabled_layers(&profile, true).1.is_some();
-    let updated = packages::print_update(&profile, None, &|contents| {
+    let updated = packages::print_update(&profile, None, &[], &|contents| {
         // The app may change its requirements; an update refuses a package
         // that changes its kind.
         let any = packages::all_mods(contents);
