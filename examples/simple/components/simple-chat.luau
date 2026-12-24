@@ -5,7 +5,7 @@
 
 local agent_chat = use "agent-chat"
 
-type Props = { app: any, seat: number, window: number?, locates: boolean?, chat: string?, started: any, link: any, launcher: boolean?, room: any?, ideas: { any }?, saved: { any }?, seed: any, suggested: any, blank: boolean? }
+type Props = { app: any, seat: number, window: number?, locates: boolean?, chat: string?, started: any, link: any, launcher: boolean?, loading: boolean?, room: any?, ideas: { any }?, saved: { any }?, seed: any, suggested: any, blank: boolean? }
 
 -- Goes with each prompt while the panel has an empty tab. An earlier chat may
 -- have started before its brief told of tabs, so this says how.
@@ -277,16 +277,37 @@ local STARTERS = {
 	{ label = "Compare two options", prompt = "Help me compare two options side by side. Ask me what they are." },
 }
 
+-- Whether there is one: not the chat that finds ideas (components/simple-ideas),
+-- which works in no window's folder and is no one's.
+local function has_own(service: any): boolean
+	local others = 0
+	for _, chat in service.chats or {} do
+		if string.match(chat.cwd or "", "window%-%d+$") then
+			return true
+		end
+		others += 1
+	end
+	return ((service.history and service.history.total) or 0) > others
+end
+
 -- How many saved UIs are offered before the ideas; all are in Earlier Chats.
 local OFFERED = 3
 
--- What a new chat offers: the saved UIs used last, then prompts.
-local function offered(props: Props): { any }
+-- What a new chat offers: the examples first, until the user has opened one or
+-- has a chat of their own, then the saved UIs used last, then prompts.
+local function offered(props: Props, service: any): { any }
 	if props.seed then
 		-- Its place in a launcher goes to the chip that names it.
 		return {}
 	end
 	local out: { any } = {}
+	local examples = service and service.examples
+	if examples and not examples.hidden then
+		local count = #examples.list
+		if count > 0 and examples.unread == count and not has_own(service) then
+			table.insert(out, { label = `See {count} examples`, icon = "sparkles", msg = "examples", to = "parent" })
+		end
+	end
 	local saved = props.saved or {}
 	for index = #saved, math.max(#saved - OFFERED + 1, 1), -1 do
 		table.insert(out, { label = saved[index].name, icon = "bookmark", msg = { seed = saved[index].id }, to = "parent" })
@@ -345,6 +366,7 @@ return component {
 		["chat"] = "the `app.chat` chat, once started",
 		["started"] = "sent with `chat` and `prompt` as the first prompt starts it",
 		["launcher"] = "the window is only as high as the field: no title over it",
+		["loading"] = "the chat was asked for and is not there yet",
 		["room"] = "sent when the chat needs more than that",
 		["link"] = "sent with `url` when a link in an answer is clicked",
 		["saved"] = "`app.chat.saved`: UIs to start from, sent as `{ seed = id }`",
@@ -365,7 +387,7 @@ return component {
 		if props.chat then
 			-- At launch it is a moment before the chats are there. Another of
 			-- the app's windows may have deleted this one.
-			title = if service then "This chat was deleted" else ""
+			title = if service and not props.loading then "This chat was deleted" else ""
 		end
 		return agent_chat {
 			id = `talk-{props.seat}`,
@@ -391,7 +413,7 @@ return component {
 			started = props.started,
 			link = props.link,
 			suggested = props.suggested,
-			suggestions = fitting(offered(props), ((app.window and app.window.width) or 680) - 40),
+			suggestions = fitting(offered(props, service), ((app.window and app.window.width) or 680) - 40),
 		}
 	end,
 }

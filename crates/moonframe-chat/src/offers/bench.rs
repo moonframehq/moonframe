@@ -131,9 +131,13 @@ fn shown_cost() {
 #[test]
 #[ignore = "a timing, run by hand: cargo test --release -p moonframe-chat kept_cost -- --ignored --nocapture"]
 fn kept_cost() {
-    for keep in [DEFAULT, 100, MOST] {
+    let kept = [DEFAULT, 100, MOST].into_iter();
+    for (keep, history) in kept.flat_map(|keep| [(keep, false), (keep, true)]) {
         let dir = tempfile::tempdir().unwrap();
-        let options = json!({ "starters": ["chat"], "cwd": dir.path(), "keep": keep });
+        let options = json!({
+            "starters": ["chat"], "cwd": dir.path(), "keep": keep, "history": history,
+            "store": dir.path().join("chats.json"),
+        });
         let (host, seen) = host(&options.to_string(), dir.path());
         let mut chats = Chats::default();
         chats.isolated = true;
@@ -142,7 +146,7 @@ fn kept_cost() {
             lock(&chats.state).chats = (0..keep).map(|id| busy(id, turns, Phase::Live)).collect();
             per_publish(&mut chats, &host, 200);
             let cost = per_publish(&mut chats, &host, 200);
-            println!("{keep} chats of {turns} turns: publish {cost:?}");
+            println!("{keep} chats of {turns} turns, history {history}: publish {cost:?}");
         }
         assert_eq!(published(&seen)["chats"].as_array().unwrap().len(), keep);
     }

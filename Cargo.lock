@@ -8627,10 +8627,12 @@ name = "moonframe-chat"
 version = "1.11.0"
 dependencies = [
  "base64 0.23.1",
+ "chrono",
  "moonframe-chat-view",
  "moonframe-core",
  "moonframe-packages",
  "moonframe-providers",
+ "rusqlite",
  "rustix 1.1.6",
  "serde",
  "serde_json",
@@ -8638,6 +8640,7 @@ dependencies = [
  "sheprd-client",
  "tempfile",
  "tracing",
+ "unicode-normalization",
  "windows-sys 0.61.2",
  "zip",
 ]

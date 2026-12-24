@@ -308,6 +308,7 @@ impl Chats {
                 .autos
                 .holds
                 .retain(|(_, (origin, _))| *origin != view.0);
+            state.history.closed(view.0);
             if state.copies.closed(view.0.window()) {
                 state.dirty = true;
             }

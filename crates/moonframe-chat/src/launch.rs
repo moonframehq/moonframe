@@ -1,0 +1,225 @@
+//! A chat's program over its life: started on a thread, started again on the
+//! agent's session, and ended.
+
+use {
+    crate::{
+        Chats, Phase, attach, end_chat, history::Ask, lock, missing, place, program, recording,
+        versions,
+    },
+    moonframe_providers::Handle,
+    serde_json::{Value, json},
+    std::{
+        path::{Path, PathBuf},
+        sync::Arc,
+        thread,
+    },
+};
+
+impl Chats {
+    /// Starts the chat's program on a thread, then attaches to it.
+    pub(crate) fn launch(
+        &mut self,
+        host: &Handle,
+        id: &str,
+        agent: &str,
+        cwd: &Path,
+        load: Option<String>,
+    ) {
+        let Some(program) = self.program.clone() else {
+            let mut state = lock(&self.state);
+            if let Some(chat) = state.chat_mut(id) {
+                chat.phase = Phase::Failed("sheprd-acp is not installed".to_owned());
+            }
+            return;
+        };
+        let shared = Arc::clone(&self.state);
+        let host = host.clone();
+        let launched = id;
+        let (id, agent, cwd, path) = (
+            id.to_owned(),
+            agent.to_owned(),
+            cwd.to_owned(),
+            self.path.clone(),
+        );
+        let scripted = agent == recording::AGENT;
+        let log = self.store.as_ref().filter(|_| !scripted).and_then(|store| {
+            let dir = store.parent()?.join("logs");
+            std::fs::create_dir_all(&dir).ok()?;
+            Some(dir.join(format!("{id}.log")))
+        });
+        let fixture = self.fixture.clone().filter(|_| scripted);
+        let asks = self.asks;
+        // The mod its agent writes, for the tools that speak for it.
+        let window = moonframe_providers::editable()
+            .and_then(|editable| place::window(&cwd, editable))
+            .and_then(|window| Some(window.file_name()?.to_str()?.to_owned()));
+        // A session that continues keeps its own.
+        let settings = match load {
+            Some(_) => None,
+            None => lock(&self.state)
+                .chat(&id)
+                .and_then(|chat| chat.settings.clone()),
+        };
+        let spawned = thread::Builder::new()
+            .name("chat-start".to_owned())
+            .spawn(move || {
+                let cancelled = || {
+                    let state = lock(&shared);
+                    state.chat(&id).is_none() || (scripted && state.detached)
+                };
+                let started = program::spawn(
+                    &program::Spawn {
+                        program: &program,
+                        fixture: fixture.as_deref(),
+                        agent: &agent,
+                        cwd: &cwd,
+                        load: load.as_deref(),
+                        settings: settings.as_deref(),
+                        asks,
+                        path: &path,
+                        log: log.as_deref(),
+                        // No run of the app's: the server stamps its own.
+                        mcp_servers: &moonframe_providers::mcp::for_window(
+                            window.as_deref(),
+                            &agent,
+                        ),
+                    },
+                    |pid| {
+                        if !lock(&shared).is_warm(&id) {
+                            return;
+                        }
+                        let process = program::Process::of(pid);
+                        let mut state = lock(&shared);
+                        if let Some(warm) = &mut state.warm
+                            && warm.chat.id == id
+                        {
+                            warm.process = process;
+                            state.unsaved = true;
+                            host.wake();
+                        }
+                    },
+                    cancelled,
+                );
+                // Asked before the lock is taken, as it runs the program.
+                let started = started.map_err(|error| {
+                    if scripted {
+                        return error;
+                    }
+                    missing::why(error, &agent, &program, &path, log.as_deref(), &cancelled)
+                });
+                let mut state = lock(&shared);
+                // Closed meanwhile, or the provider is gone: nothing would
+                // know of the program, so it ends.
+                let detached = state.detached;
+                let Some(chat) = state.chat_mut(&id).filter(|_| !detached) else {
+                    if let Ok((pid, _)) = started {
+                        program::end(pid);
+                    }
+                    return;
+                };
+                match started {
+                    Ok((pid, endpoint)) => {
+                        chat.pid = Some(pid);
+                        chat.endpoint = Some(endpoint.clone());
+                        chat.phase = Phase::Reconnecting;
+                        state.unsaved |= !scripted;
+                        state.touch(&id);
+                        drop(state);
+                        attach(shared, host, id, endpoint);
+                    },
+                    Err(error) => {
+                        chat.phase = Phase::Failed(error.clone());
+                        chat.held.clear();
+                        state.settle(&host, &id, &error);
+                        state.touch(&id);
+                    },
+                }
+            });
+        match spawned {
+            Ok(starting) if scripted => {
+                self.recording_starts.retain(|thread| !thread.is_finished());
+                self.recording_starts.push(starting);
+            },
+            Ok(starting) => {
+                if let Some(warm) = &mut lock(&self.state).warm
+                    && warm.chat.id == launched
+                {
+                    warm.starting = Some(starting);
+                }
+            },
+            Err(error) => tracing::warn!("chat: cannot start a chat: {error}"),
+        }
+    }
+
+    pub(crate) fn resume(
+        &mut self,
+        host: &Handle,
+        owner: &str,
+        id: &str,
+    ) -> Result<Option<Value>, String> {
+        let (agent, cwd, session) = {
+            let mut state = lock(&self.state);
+            let keeps = state.history.on();
+            let chat = state
+                .chat_mut(id)
+                .filter(|chat| chat.owner == owner)
+                .ok_or_else(|| "no such chat".to_owned())?;
+            if !matches!(chat.phase, Phase::Ended(_) | Phase::Failed(_)) {
+                return Err("the chat is still running".to_owned());
+            }
+            if let Some(why) = chat.lost().filter(|_| keeps) {
+                chat.phase = Phase::Failed(why.clone());
+                state.dirty = true;
+                return Err(why);
+            }
+            if keeps {
+                chat.hold_words();
+            }
+            chat.phase = Phase::Starting;
+            chat.cursor = None;
+            (
+                chat.agent.clone(),
+                PathBuf::from(&chat.cwd),
+                chat.session.clone(),
+            )
+        };
+        self.launch(host, id, &agent, &cwd, session);
+        Ok(Some(json!({ "chat": id })))
+    }
+
+    pub(crate) fn close(
+        &mut self,
+        host: &Handle,
+        (from, owner): (&str, &str),
+        id: &str,
+        message: &Value,
+    ) -> Result<Option<Value>, String> {
+        let mut state = lock(&self.state);
+        let at = state
+            .chats
+            .iter()
+            .position(|chat| chat.id == id && chat.owner == owner)
+            .ok_or_else(|| "no such chat".to_owned())?;
+        let mut chat = state.chats.remove(at);
+        chat.closing = true;
+        state.settle(host, id, "the chat was closed");
+        let kept = state.history.on();
+        if kept {
+            let ask = Ask::of(host, (from, owner), "close", message);
+            state.history.forget(id, Some(ask));
+        }
+        state.unsaved |= chat.agent != recording::AGENT;
+        drop(state);
+        versions::closed(&self.state, &[(chat.id.clone(), chat.cwd.clone())]);
+        end_chat(&mut chat);
+        if self
+            .output_cache
+            .as_ref()
+            .is_some_and(|cached| cached.chat_id() == id)
+        {
+            self.output_cache = None;
+        }
+        // With a history, answered once the chat is gone from that too.
+        Ok((!kept).then(|| json!({ "chat": id })))
+    }
+}
