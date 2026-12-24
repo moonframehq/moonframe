@@ -193,9 +193,12 @@ pub(crate) fn as_html(text: &str) -> String {
 }
 
 /// `html` with the relative links of its `<a>`s made whole from `base`, as
-/// `ui.html` knows no page they are on. One within the article stays.
-pub(crate) fn whole_links(html: &str, base: &url::Url) -> String {
+/// `ui.html` knows no page they are on. One within the article stays, as does
+/// one that would be longer than `longest`; and once they have added `most`
+/// bytes, the rest: many short links to a long base would grow without end.
+pub(crate) fn whole_links(html: &str, base: &url::Url, longest: usize, most: usize) -> String {
     let mut out = String::with_capacity(html.len());
+    let mut added = 0;
     let mut rest = html;
     while let Some(at) = rest.find('<') {
         let (before, tag) = rest.split_at(at);
@@ -204,26 +207,17 @@ pub(crate) fn whole_links(html: &str, base: &url::Url) -> String {
         let link = tag.as_bytes().get(1..3).is_some_and(|name| {
             name[0].eq_ignore_ascii_case(&b'a') && name[1].is_ascii_whitespace()
         });
-        let whole = link
-            .then(|| find_attribute(&tag[2..end], "href"))
+        let whole = (link && added < most)
+            .then(|| whole_link(&tag[2..end], base))
             .flatten()
-            .and_then(|(href, place)| {
-                let value = decode(href.trim());
-                let relative =
-                    url::Url::parse(&value) == Err(url::ParseError::RelativeUrlWithoutBase);
-                let whole = (relative && !value.starts_with('#'))
-                    .then(|| base.join(&value).ok())
-                    .flatten()?;
-                // `"` and `<` come percent-encoded from a parsed address.
-                let whole = whole.as_str().replace('&', "&amp;").replace('\'', "&#39;");
-                Some((whole, 2 + place.start..2 + place.end))
-            });
+            .filter(|(whole, _)| whole.len() <= longest);
         if let Some((whole, place)) = whole {
-            out.push_str(&tag[..place.start]);
+            added += whole.len();
+            out.push_str(&tag[..2 + place.start]);
             out.push('"');
             out.push_str(&whole);
             out.push('"');
-            out.push_str(&tag[place.end..end]);
+            out.push_str(&tag[2 + place.end..end]);
         } else {
             out.push_str(&tag[..end]);
         }
@@ -231,6 +225,21 @@ pub(crate) fn whole_links(html: &str, base: &url::Url) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// The relative link in the inside of an `<a>`, whole and ready for an
+/// attribute, and where it is.
+fn whole_link(tag: &str, base: &url::Url) -> Option<(String, std::ops::Range<usize>)> {
+    let (href, place) = find_attribute(tag, "href")?;
+    let href = decode(href.trim());
+    let relative = url::Url::parse(&href) == Err(url::ParseError::RelativeUrlWithoutBase);
+    if !relative || href.starts_with('#') {
+        return None;
+    }
+    // `"` and `<` come percent-encoded from a parsed address.
+    let whole = base.join(&href).ok()?;
+    let whole = whole.as_str().replace('&', "&amp;").replace('\'', "&#39;");
+    Some((whole, place))
 }
 
 /// The address of the feed a page names in a `<link rel="alternate">`, as it
@@ -338,7 +347,7 @@ mod tests {
     #[test]
     fn relative_links_are_made_whole() {
         let base = url::Url::parse("https://a.example/blog/feed.xml").unwrap();
-        let whole = |html: &str| whole_links(html, &base);
+        let whole = |html: &str| whole_links(html, &base, 100, 1000);
         assert_eq!(
             whole(r#"<p>é <a class=x href="/story?a=1&amp;b=2">S</a> <A HREF=next>n</A>"#),
             r#"<p>é <a class=x href="https://a.example/story?a=1&amp;b=2">S</a> <A HREF="https://a.example/blog/next">n</A>"#
@@ -354,6 +363,16 @@ mod tests {
         ] {
             assert_eq!(whole(same), same);
         }
+    }
+
+    #[test]
+    fn links_cannot_make_an_article_grow_without_end() {
+        let base = |path: usize| {
+            url::Url::parse(&format!("https://a.example/{}/", "x".repeat(path))).unwrap()
+        };
+        let html = "<a href=y>y</a>".repeat(10_000);
+        assert_eq!(whole_links(&html, &base(5000), 2048, 50_000), html);
+        assert!(whole_links(&html, &base(1000), 2048, 50_000).len() < html.len() + 52_000);
     }
 
     #[test]

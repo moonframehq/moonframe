@@ -130,12 +130,14 @@ fn item(entry: Entry, reading: &Reading) -> Item {
         .unwrap_or_default();
     // An entry may set a base of its own.
     let base = reading.base.as_ref().map(|base| {
-        let own = entry.base.as_ref().and_then(|own| base.join(own).ok());
-        own.unwrap_or_else(|| base.clone())
+        let own = entry.base.as_deref().filter(|own| own.len() <= LINK);
+        own.and_then(|own| base.join(own).ok())
+            .unwrap_or_else(|| base.clone())
     });
     let html = match &base {
-        Some(base) => whole_links(&html, base),
-        None => html,
+        // A longer one is shown as its text, below.
+        Some(base) if html.len() <= HTML => whole_links(&html, base, LINK, HTML / 4),
+        _ => html,
     };
     let text = plain(&html);
     let excerpt = line(&text, EXCERPT);
