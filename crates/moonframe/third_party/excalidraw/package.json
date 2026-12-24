@@ -1,0 +1,13 @@
+{
+  "name": "moonframe-excalidraw",
+  "private": true,
+  "type": "module",
+  "description": "Builds the bundle `ui.excalidraw` shows; see UPSTREAM.md",
+  "scripts": { "build": "node build.mjs", "test": "node --test" },
+  "dependencies": {
+    "@excalidraw/excalidraw": "0.18.1",
+    "react": "19.2.1",
+    "react-dom": "19.2.1"
+  },
+  "devDependencies": { "esbuild": "0.27.1" }
+}

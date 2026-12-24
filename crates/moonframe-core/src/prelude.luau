@@ -70,6 +70,29 @@ ui.diagram = function(props: any)
 		__line = caller_line(),
 	}
 end
+-- `ui.excalidraw { id = "plan", elements = ... }`: the Excalidraw editor (the
+-- `excalidraw` feature, macOS), which the `excalidraw` component wraps; every
+-- key but `id`, `class` and `style` is its props.
+ui.excalidraw = function(props: any)
+	if type(props) ~= "table" then
+		error("ui.excalidraw takes a table", 2)
+	end
+	local inner = {}
+	for key, value in props do
+		if key ~= "id" and key ~= "class" and key ~= "style" then
+			inner[key] = value
+		end
+	end
+	return {
+		type = "view",
+		name = "excalidraw",
+		id = props.id,
+		class = props.class,
+		style = props.style,
+		props = inner,
+		__line = caller_line(),
+	}
+end
 -- `ui.html { id = "brief", html = "<h1>Today</h1>", link = { type = "open" } }`:
 -- an HTML document laid out off the UI thread (the `html` feature); every
 -- key but `id`, `class` and `style` is its props.

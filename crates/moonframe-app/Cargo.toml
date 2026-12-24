@@ -58,6 +58,7 @@ default = [
   "dock",
   "docs",
   "documents",
+  "excalidraw",
   "exec",
   "files",
   "forge",
@@ -147,6 +148,7 @@ displays = ["moonframe/displays"]
 dock = ["moonframe/dock"]
 docs = ["moonframe/docs"]
 documents = ["moonframe/documents"]
+excalidraw = ["moonframe/excalidraw"]
 exec = ["moonframe/exec"]
 files = ["moonframe/files"]
 forge = ["moonframe/forge"]

@@ -110,6 +110,10 @@ crash = []
 # `ui.diagram`: diagrams drawn, laid out and edited by moonframe-diagram.
 # Off by default; the starter turns it on.
 diagram = ["dep:image", "dep:moonframe-diagram", "dep:moonframe-diagrams", "moonframe-diagram/view"]
+# The `excalidraw` component's editor: Excalidraw (third_party/excalidraw,
+# 1.5 MB in the app) in a web view of its own, macOS only so far. Off by
+# default; the starter turns it on.
+excalidraw = ["browser", "dep:flate2"]
 # The `diskmap` native provider (`app.diskmap`): fast local disk-usage
 # scanning, squarified treemap layout and reclaimable findings on disktree.
 # Off by default; the starter turns it on.
@@ -418,6 +422,8 @@ tempfile.workspace    = true
 core-graphics-types = { optional = true, workspace = true }
 # `moonframe.page`: a provider's page render goes to the main thread.
 dispatch2 = { optional = true, workspace = true }
+# Unpacks Excalidraw's bundle.
+flate2 = { optional = true, workspace = true }
 # `render_entry`'s text, shaped off the main thread, unlike the platform's.
 gpui-apple-capture = { features = ["font-kit"], optional = true, workspace = true }
 metal              = { optional = true, workspace = true }

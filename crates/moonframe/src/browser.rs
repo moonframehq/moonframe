@@ -19,12 +19,12 @@
 mod app_keys;
 mod blocking;
 mod document;
-mod folder;
+pub(crate) mod folder;
 #[cfg(all(feature = "browser", target_os = "macos"))]
 mod kept_cookies;
 #[cfg(all(feature = "browser", target_os = "macos"))]
 mod keys;
-mod native;
+pub(crate) mod native;
 mod popups;
 mod presenter;
 mod room;
@@ -38,6 +38,8 @@ pub(crate) use presenter::covers;
 #[cfg(test)]
 use presenter::{press_hits_page, shows};
 pub use web_document::{WebDocumentPages, WebDocumentSlot, WebDocumentView};
+#[cfg(all(feature = "excalidraw", target_os = "macos"))]
+pub(crate) use web_document::{allowed_external_url, page_frame};
 pub(crate) use {
     popups::web_window,
     presenter::{cover, presenter, snap},
@@ -653,6 +655,10 @@ impl Browsers {
     /// Keeps folder apps' storage in `folder`; none keeps it while each
     /// page is open only.
     pub(crate) fn keeping_storage(mut self, folder: Option<PathBuf>) -> Self {
+        #[cfg(all(feature = "excalidraw", target_os = "macos"))]
+        if let Some(folder) = &folder {
+            crate::excalidraw::keep_in(folder.join("excalidraw"));
+        }
         self.storage = folder;
         self
     }

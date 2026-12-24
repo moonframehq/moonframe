@@ -7,10 +7,10 @@ use moonframe_core::{Persist, Roots, Workspace};
 fn compiled() -> std::collections::BTreeMap<String, bool> {
     macro_rules! features {
         ($($name:literal),* $(,)?) => {
-            [$(($name.to_owned(), cfg!(feature = $name))),*].into()
+            std::collections::BTreeMap::from([$(($name.to_owned(), cfg!(feature = $name))),*])
         };
     }
-    features![
+    let mut compiled = features![
         // keep-sorted start
         "accounts",
         "acp",
@@ -40,6 +40,7 @@ fn compiled() -> std::collections::BTreeMap<String, bool> {
         "dock",
         "docs",
         "documents",
+        "excalidraw",
         "exec",
         "files",
         "forge",
@@ -95,7 +96,12 @@ fn compiled() -> std::collections::BTreeMap<String, bool> {
         "wasm",
         "words",
         // keep-sorted end
-    ]
+    ];
+    // Its web view is macOS's so far.
+    if !cfg!(target_os = "macos") {
+        compiled.insert("excalidraw".to_owned(), false);
+    }
+    compiled
 }
 
 pub(crate) fn open(

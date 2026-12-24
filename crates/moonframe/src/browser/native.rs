@@ -310,7 +310,7 @@ mod platform {
             })
     }
 
-    fn confirm_download(destination: &mut std::path::PathBuf) -> bool {
+    pub(crate) fn confirm_download(destination: &mut std::path::PathBuf) -> bool {
         #[cfg(target_os = "macos")]
         {
             macos::confirm_download(destination)
@@ -391,6 +391,16 @@ mod platform {
     }
 
     impl Native {
+        /// Builds a view of the host's own, as `builder` says.
+        #[cfg(all(feature = "excalidraw", target_os = "macos"))]
+        pub(crate) fn build(
+            builder: WebViewBuilder<'static>,
+            window: &mut Window,
+            cx: &mut App,
+        ) -> Result<Native, String> {
+            macos::build(builder, window, cx)
+        }
+
         /// Builds and seals a standalone warm `WKWebView` document host on
         /// macOS, invoking `on_ready` on the main thread once content rules
         /// are installed. `on_finish` fires whenever a load finishes, and
@@ -480,6 +490,13 @@ mod platform {
             objc2::rc::Retained::into_super(self.view.webview())
         }
 
+        /// Whether the page is on no screen: hidden, or in no window.
+        #[cfg(all(feature = "excalidraw", target_os = "macos"))]
+        pub(crate) fn hidden(&self) -> bool {
+            let view = self.web_view();
+            view.window().is_none() || view.isHiddenOrHasHiddenAncestor()
+        }
+
         pub(crate) fn load(&self, url: &str) {
             if let Err(error) = self.view.load_url(url) {
                 tracing::debug!(%error, "browser navigation failed");
@@ -509,13 +526,21 @@ mod platform {
         /// Calls `function` of the host's document script with `argument`,
         /// data written as JSON, which no mod's text can make code of.
         pub(crate) fn call(&self, function: &'static str, argument: &serde_json::Value) {
+            self.call_on("__moonframeDocument", function, argument);
+        }
+
+        /// [`call`](Self::call) on `object`, another script of the host's.
+        pub(crate) fn call_on(
+            &self,
+            object: &'static str,
+            function: &'static str,
+            argument: &serde_json::Value,
+        ) {
             let arg = argument
                 .to_string()
                 .replace('\u{2028}', "\\u2028")
                 .replace('\u{2029}', "\\u2029");
-            let script = format!(
-                "window.__moonframeDocument && window.__moonframeDocument.{function}({arg})"
-            );
+            let script = format!("window.{object} && window.{object}.{function}({arg})");
             if let Err(error) = self.view.evaluate_script(&script) {
                 tracing::debug!(%error, "document call failed");
             }

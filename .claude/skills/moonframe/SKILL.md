@@ -687,6 +687,34 @@ ui.browser {
   it in the system browser.
 - **In the component browser** it shows its address and loads nothing.
 
+## Excalidraw
+
+`use "excalidraw"` is the Excalidraw editor, for a user and an agent to draw
+in together (macOS; elsewhere it draws its elements on a `diagram-board`):
+
+```lua
+local excalidraw = use "excalidraw"
+excalidraw {
+	id = "plan",                      -- the app keeps the drawing under it
+	elements = {
+		{ id = "cart", type = "rectangle", x = 0, y = 0, width = 170, height = 80, label = "Cart" },
+		{ id = "till", type = "ellipse", x = 320, y = 0, width = 170, height = 80, label = "Till" },
+		{ id = "pays", type = "arrow", from = "cart", to = "till" },
+	},
+}
+```
+
+- **The drawing is the app's**, not the mod's state: a scene is soon past
+  10,000 values. `elements` is what the mod wants in it. Only what changed in
+  that list since the last time is written, so what the user moved, renamed,
+  drew or deleted stays until the mod changes that same field.
+- **What the mod learns** is an outline in words, which `look` shows an
+  agent, with `theirs` for what the user drew and `selected`.
+- **Files:** the editor's own menu opens and exports `.excalidraw`, PNG and
+  SVG. A drawing the app keeps is such a file too, in the app's state.
+- **Limits:** four drawings have a page at once; one out of sight gives its
+  page up for a fifth, and is there again when shown.
+
 ## Documents
 
 `ui.document` shows HTML the mod has (a briefing, a shared file's

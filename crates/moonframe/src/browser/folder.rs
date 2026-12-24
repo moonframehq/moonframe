@@ -182,12 +182,12 @@ impl Gate {
 /// The biggest file served.
 const MAX_FILE: u64 = 64 * 1024 * 1024;
 
-/// The policy every response carries.
-pub(crate) fn policy() -> String {
+/// The policy every response of a page served from `origin` carries.
+pub(super) fn policy(origin: &str) -> String {
     format!(
         "sandbox allow-scripts allow-modals allow-downloads; \
-         default-src 'none'; script-src {ORIGIN}; style-src {ORIGIN} 'unsafe-inline'; \
-         img-src {ORIGIN} data: blob:; media-src {ORIGIN} data: blob:; font-src 'none'; \
+         default-src 'none'; script-src {origin}; style-src {origin} 'unsafe-inline'; \
+         img-src {origin} data: blob:; media-src {origin} data: blob:; font-src 'none'; \
          connect-src 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'; \
          object-src 'none'; manifest-src 'none'; base-uri 'none'"
     )
@@ -259,8 +259,13 @@ pub(crate) fn serve(root: &Path, keeper: &storage::Keeper, method: &str, path: &
 /// The headers every answer carries: the policy, and no sniffing, referrer
 /// or caching.
 pub(crate) fn headers() -> [(&'static str, String); 4] {
+    headers_for(ORIGIN)
+}
+
+/// [`headers`] for a page served from `origin`.
+pub(crate) fn headers_for(origin: &str) -> [(&'static str, String); 4] {
     [
-        ("Content-Security-Policy", policy()),
+        ("Content-Security-Policy", policy(origin)),
         ("X-Content-Type-Options", "nosniff".to_owned()),
         ("Referrer-Policy", "no-referrer".to_owned()),
         ("Cache-Control", "no-store".to_owned()),

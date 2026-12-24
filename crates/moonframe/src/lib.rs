@@ -62,6 +62,8 @@ mod drop_corner;
 mod e2e;
 mod edit_menu;
 mod embed;
+#[cfg(all(feature = "excalidraw", target_os = "macos"))]
+mod excalidraw;
 #[cfg(feature = "profiler")]
 mod frame_log;
 mod front_selection;
