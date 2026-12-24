@@ -511,7 +511,7 @@ end
 local function viewing(state: State): any
 	local chat = current(state)
 	local behind: string | boolean = if chat then chat.chat else false
-	local seen = if state.active and not state.history then behind else false
+	local seen = if state.active and not state.history and not state.app then behind else false
 	if seen == state.viewing and behind == state.behind then
 		return nil
 	end
@@ -519,8 +519,10 @@ local function viewing(state: State): any
 	return { to = "provider:chat", msg = { viewing = seen, open = behind } }
 end
 
+local OVER_CHATS = { "alone", "export-debug", "hide-window", "open-copy", "send-copy", "show-tools", "show-window" }
 local function step(state: State, msg: any): (State?, { any }?)
 	state.refused = nil
+	state.app = if table.find(OVER_CHATS, msg) then nil else state.app
 	if msg == "new" then
 		local had_copy = state.copy ~= nil
 		fresh(state)
@@ -593,14 +595,12 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg.activity ~= nil then
 		state.app = msg.activity or nil
 		if state.app then
-			state.seen[state.app] = true
+			state.seen[state.app], state.history = true, false
 			return state, { { to = "app:grow", msg = { width = CHAT.width + RAIL, height = CHAT.height } } }
 		end
-	elseif msg.keep then
-		return state, { { to = "provider:chat", msg = { keep_app = msg.keep } } }
-	elseif msg.drop then
-		state.app = if state.app == msg.drop then nil else state.app
-		return state, { { to = "provider:chat", msg = { drop_app = msg.drop } } }
+	elseif msg.keep or msg.drop then
+		if msg.drop == state.app then state.app = nil end
+		return state, { { to = "provider:chat", msg = { keep_app = msg.keep, drop_app = msg.drop } } }
 	elseif msg.app_chat then
 		state.app = nil
 		return state, open(state, msg.app_chat, true)
@@ -948,7 +948,7 @@ return mod<<State>> {
 		local with_panel = math.max(beside_panel, rail + (if sidebar then SIDEBAR else 0) + CHAT.width) + PANEL
 		-- Over the window and the panel alike.
 		local bar = if open
-			then app_bar { app = open, lights = lights }
+			then app_bar { app = open, lights = lights, accounts = app.accounts, chats = state.chats, live = app.chat and app.chat.chats }
 			else simple_bar {
 				app = app,
 				left = (framed or not sidebar) and ui.row { align = "center", lights, toggle },

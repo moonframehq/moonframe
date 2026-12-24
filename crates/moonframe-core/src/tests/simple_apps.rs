@@ -132,3 +132,49 @@ fn an_agent_keeps_or_removes_an_app_only_after_the_user_says_so() {
         assert!(ask(&mut ws, true).is_ok(), "{command}");
     }
 }
+
+#[test]
+fn what_opens_over_the_chats_leaves_the_app_and_a_chat_under_one_is_unread() {
+    let (dir, mut ws) = simple(&[]);
+    chats(&mut ws, &[], &[]);
+    window(&dir, &mut ws, "app = true");
+    let state = |ws: &Workspace, key: &str| {
+        let state = ws.slot(SHELL).unwrap().state().unwrap().unwrap();
+        state.get(key).cloned()
+    };
+    for command in ["show-tools", "open-copy", "send-copy", "export-debug"] {
+        ws.send(SHELL, SHELL, Data::map([("activity", "window-7".into())]));
+        ws.take_outbox();
+        assert_eq!(state(&ws, "app"), Some(Data::from("window-7")));
+        ws.send(SHELL, SHELL, Data::from(command));
+        assert!(ws.problems().is_empty(), "{command}: {:?}", ws.problems());
+        assert!(
+            matches!(state(&ws, "app"), None | Some(Data::Nil)),
+            "{command}"
+        );
+    }
+    ws.send(SHELL, SHELL, Data::map([("activity", "window-7".into())]));
+    assert!(matches!(
+        state(&ws, "viewing"),
+        None | Some(Data::Bool(false))
+    ));
+}
+
+#[test]
+fn an_agent_opens_the_export_panel_while_an_app_shows() {
+    let (dir, mut ws) = simple(&[]);
+    chats(&mut ws, &[], &[]);
+    window(&dir, &mut ws, "app = true");
+    let run = |ws: &mut Workspace, command: &str, value: Option<&str>| {
+        let (to, msg) = ws.agent_command(SHELL, command, value, false).unwrap();
+        ws.send(&to, &to, msg);
+    };
+    run(&mut ws, "show_chat", Some("1:a"));
+    ws.send(SHELL, SHELL, Data::map([("activity", "window-7".into())]));
+    run(&mut ws, "export_debug", None);
+    let panel = ws.slot("shell/chat-export#export-1").unwrap();
+    assert!(matches!(panel.view(), Some(Node::Popover(popover)) if popover.open));
+    let state = ws.slot(SHELL).unwrap().state().unwrap().unwrap();
+    assert!(matches!(state.get("app"), None | Some(Data::Nil)));
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}

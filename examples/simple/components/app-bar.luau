@@ -1,6 +1,7 @@
 -- The top bar while an app shows: its name, and the ways to its chat and to
 -- keep it. The chats' buttons are not for it.
 
+local account_asks = use "account-asks"
 local icon_button = use "icon-button"
 
 type Props = {
@@ -8,6 +9,10 @@ type Props = {
 	app: any,
 	-- Room for the window's buttons.
 	lights: any,
+	-- For a chat's question about an account, heard while an app shows too.
+	accounts: any,
+	chats: { any }?,
+	live: { any }?,
 }
 
 return component {
@@ -19,6 +24,7 @@ return component {
 	props = {
 		["app"] = "one of `simple-apps`",
 		["lights"] = "room for the window's buttons",
+		["accounts"] = "`app.accounts`, whose questions show here too",
 	},
 	example = { app = { id = "example", title = "Calendar", kept = false } },
 
@@ -34,6 +40,7 @@ return component {
 			ui.spacer(),
 			ui.text { found.title, size = "small", tone = "muted", truncate = true },
 			ui.spacer(),
+			props.accounts and account_asks { accounts = props.accounts, chats = props.chats or {}, live = props.live or {} },
 			found.chat and icon_button { icon = "message-circle", size = "small", tooltip = "Open its chat", msg = { app_chat = found.chat } },
 			icon_button { icon = "pin", size = "small", tooltip = if found.kept then "Remove from the activity bar" else "Keep in the activity bar", active = found.kept, msg = if found.kept then { drop = found.id } else { keep = found.id } },
 		}

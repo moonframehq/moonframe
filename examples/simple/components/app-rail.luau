@@ -101,6 +101,7 @@ return component {
 		[".app-tile:selected"] = { background = "accent/15", color = "accent" },
 		[".app-dot"] = { background = "accent", radius = 999 },
 		[".app-line"] = { background = "border" },
+		[".app-list"] = { gap = 6 },
 	},
 	example = { id = "example", apps = { kept = {}, recent = {}, all = {} }, seen = {} },
 
@@ -143,15 +144,18 @@ return component {
 			align = "center",
 			chats_tile(props, state),
 		} :: { [any]: any }
+		-- The apps scroll under the chats, however many are kept.
+		local apps: { [any]: any } = { class = "app-list", grow = true, scroll = true, align = "center", width = WIDTH }
 		for _, found in props.apps.kept do
-			table.insert(column, app_tile(props, state, found))
+			table.insert(apps, app_tile(props, state, found))
 		end
 		if #props.apps.recent > 0 then
-			table.insert(column, ui.row { class = "app-line", width = 24, height = 1, shrink = false })
+			table.insert(apps, ui.row { class = "app-line", width = 24, height = 1, shrink = false })
 		end
 		for _, found in props.apps.recent do
-			table.insert(column, app_tile(props, state, found))
+			table.insert(apps, app_tile(props, state, found))
 		end
+		table.insert(column, ui.column(apps))
 		return ui.column(column)
 	end,
 }
