@@ -20,9 +20,12 @@ use {
     },
 };
 
+// keep-sorted start
 mod bundled;
 mod icon;
+// keep-sorted end
 
+pub(super) use bundled::refresh;
 pub use {bundled::bundled, icon::OwnIcon};
 
 /// Where the reviewed list is published: `website/site/plugins.json`.
@@ -36,6 +39,16 @@ const LARGEST: u64 = 4 * 1024 * 1024;
 
 /// The most plugins shown from the list: each is a row to lay out.
 const MOST: usize = 500;
+
+/// The most characters of a plugin's title, and of its description or what
+/// it reaches.
+const TITLE: usize = 40;
+const WORDS: usize = 160;
+
+/// Whether `text` is plain words of at most `most` characters, safe to show.
+fn fits(text: &str, most: usize) -> bool {
+    !text.trim().is_empty() && text.chars().count() <= most && printable(text) == text
+}
 
 /// A plugin on the reviewed list.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -121,9 +134,6 @@ impl Listing {
 
     /// Why it cannot be offered, if it cannot.
     fn check(&self) -> Result<(), &'static str> {
-        let fits = |text: &str, most: usize| {
-            !text.trim().is_empty() && text.chars().count() <= most && printable(text) == text
-        };
         if !crate::update::valid_repo(&self.repository) {
             Err("`repository` is not a GitHub owner/repo")
         } else if self.commit.len() != 40
@@ -135,11 +145,15 @@ impl Listing {
             Err("`commit` is not a full commit hash")
         } else if self.apps.is_empty() {
             Err("`apps` names no app")
-        } else if !fits(&self.title, 40) {
+        } else if !fits(&self.title, TITLE) {
             Err("`title` must be 1 to 40 plain characters")
-        } else if !fits(&self.description, 160) {
+        } else if !fits(&self.description, WORDS) {
             Err("`description` must be 1 to 160 plain characters")
-        } else if self.access.as_deref().is_some_and(|text| !fits(text, 160)) {
+        } else if self
+            .access
+            .as_deref()
+            .is_some_and(|text| !fits(text, WORDS))
+        {
             Err("`access` must be 1 to 160 plain characters")
         } else {
             Ok(())
@@ -407,9 +421,11 @@ pub(super) fn asks(contents: &Contents, writers: &[String]) -> Vec<String> {
                 );
             }
             if name.starts_with("components/") {
-                return format!(
-                    "{name}: takes the place of a component the app trusts to know where you are"
-                );
+                let what = match name.as_str() {
+                    "components/feed-reader" => "follow feeds for you, at any web address",
+                    _ => "know where you are",
+                };
+                return format!("{name}: takes the place of a component the app trusts to {what}");
             }
             format!(
                 "{name}: takes the place of a mod the app trusts to start agents, save files, \

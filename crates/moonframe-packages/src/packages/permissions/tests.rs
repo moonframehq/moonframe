@@ -44,7 +44,7 @@ fn publish(repo: &Path, manifest: &str) {
 /// Updates everything in `own`, answering `answer`; gives what was asked.
 fn update(own: &Path, answer: bool) -> Vec<String> {
     let asked = RefCell::new(Vec::new());
-    let updated = packages::update(own, None, &|contents| {
+    let updated = packages::update(own, None, &[], &|contents| {
         consent::choose(contents, own, false, &mut |who, name, what| {
             asked.borrow_mut().push(format!("{who} {name}: {what}"));
             Ok(answer)

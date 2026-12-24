@@ -8,7 +8,7 @@ use {
     crate::{Fix, Problem},
     moonframe_core::Data,
     moonframe_providers::{
-        Handle, Native,
+        Components, Handle, Native,
         mcp::socket::{self, Listening},
     },
     serde_json::json,
@@ -39,7 +39,7 @@ struct Location {
     listening: Option<Listening>,
     /// The components that may ask, each with the mods whose own it is:
     /// `window-*/trip-map`.
-    components: Vec<String>,
+    components: Components,
     find: Find,
 }
 
@@ -50,7 +50,7 @@ impl Default for Location {
     fn default() -> Self {
         Self {
             listening: None,
-            components: Vec::new(),
+            components: Components::default(),
             find,
         }
     }
@@ -84,7 +84,7 @@ impl Drop for Location {
 
 impl Native for Location {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
-        self.components = components(host.settings());
+        self.components = Components::from_settings(host.settings(), "components");
         host.publish_json(&match listen(host) {
             Ok(listening) => {
                 if let Ok(mut socket) = SOCKET.lock() {
@@ -113,7 +113,7 @@ impl Native for Location {
         }
         let id = message.get("id").and_then(Data::as_str).unwrap_or("find");
         let id = id.to_owned();
-        if !self.components.iter().any(|one| names(one, from)) {
+        if !self.components.allows(from) {
             let why = "providers/location's `components` does not list it for this mod".to_owned();
             host.send(from, reply(id, Err(why)));
             return;
@@ -132,43 +132,6 @@ impl Native for Location {
             let busy = Problem::Busy.for_user().to_owned();
             host.send(from, reply(id, Err(busy)));
         }
-    }
-}
-
-/// The names under `components` in the settings.
-fn components(settings: &Data) -> Vec<String> {
-    match settings.get("components") {
-        Some(Data::List(names)) => names
-            .iter()
-            .filter_map(|name| name.as_str().map(str::to_owned))
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
-/// Whether `listed`, `<mod>/<component>`, names the component a message is
-/// from: `window-*/trip-map` does `window-1#shown/trip-map#trip`, where the
-/// `*` is a number. The mod draws it itself, so another mod that draws the
-/// same component does not borrow the right. An external entry
-/// (`acme:notes`) and a scratch window (`scratch:notes`) may bring a mod and
-/// a component of any name, so they never match.
-fn names(listed: &str, from: &str) -> bool {
-    let bare = |key: &str| key.split('#').next().unwrap_or(key).to_owned();
-    let (Some((owner, component)), Some((from_owner, from_component))) =
-        (listed.split_once('/'), from.split_once('/'))
-    else {
-        return false;
-    };
-    // One drawn deeper (`a/b#1/c#2`) belongs to what is between.
-    if from.contains(':') || from_component.contains('/') || bare(from_component) != component {
-        return false;
-    }
-    let from_owner = bare(from_owner);
-    match owner.strip_suffix('*') {
-        Some(prefix) => from_owner.strip_prefix(prefix).is_some_and(|number| {
-            !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
-        }),
-        None => from_owner == owner,
     }
 }
 
@@ -262,7 +225,7 @@ mod tests {
         );
         let mut location = Location {
             listening: None,
-            components: vec!["window-*/trip-map".to_owned()],
+            components: ["window-*/trip-map"].into_iter().collect(),
             find: || {
                 Ok(Fix {
                     lat: 48.8566,

@@ -19,12 +19,12 @@
 mod app_keys;
 mod blocking;
 mod document;
-mod folder;
+pub(crate) mod folder;
 #[cfg(all(feature = "browser", target_os = "macos"))]
 mod kept_cookies;
 #[cfg(all(feature = "browser", target_os = "macos"))]
 mod keys;
-mod native;
+pub(crate) mod native;
 mod popups;
 mod presenter;
 mod room;
@@ -37,6 +37,8 @@ mod windows;
 pub(crate) use presenter::covers;
 #[cfg(test)]
 use presenter::{press_hits_page, shows};
+#[cfg(all(feature = "web-view", target_os = "macos"))]
+pub(crate) use web_document::page_frame;
 pub use web_document::{WebDocumentPages, WebDocumentSlot, WebDocumentView};
 pub(crate) use {
     popups::web_window,
@@ -653,6 +655,10 @@ impl Browsers {
     /// Keeps folder apps' storage in `folder`; none keeps it while each
     /// page is open only.
     pub(crate) fn keeping_storage(mut self, folder: Option<PathBuf>) -> Self {
+        #[cfg(all(feature = "web-view", target_os = "macos"))]
+        if let Some(folder) = &folder {
+            crate::web_view::keep_in(folder.join("pages"));
+        }
         self.storage = folder;
         self
     }

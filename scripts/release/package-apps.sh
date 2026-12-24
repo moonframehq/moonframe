@@ -8,7 +8,7 @@
 # each. Each is checked headlessly against its own app. Developer ID signing
 # happens later, in sign-apps.sh, and Authenticode signing in the release's
 # sign-apps-windows job. An app with a `chat` provider ships the pinned
-# sheprd-acp (sheprd-acp.sh) beside its executable, so its chats need no
+# sheprd-acp (sheprd-acp.sh; bundle-app.sh says where), so its chats need no
 # Sheprd; chats need Unix, so Windows bundles go without.
 set -euo pipefail
 [[ $# -ge 2 ]] || { echo "usage: package-apps.sh OUT_DIR BINARY..." >&2; exit 2; }
@@ -56,14 +56,14 @@ if [[ $windows == false ]]; then
     export SHEPRD_ACP
     SHEPRD_ACP=$(scripts/release/sheprd-acp.sh "$work/sheprd-acp" | tail -1)
 fi
-# Requires the bundle's sheprd-acp beside EXECUTABLE when RESOURCES has a
-# `chat` provider, and runs it as `check` runs the executable.
+# Requires the bundle's sheprd-acp in FOLDER when RESOURCES has a `chat`
+# provider, and runs it as `check` runs the executable.
 chats() {
-    local executable=$1 resources=$2 program
+    local folder=$1 resources=$2 program
     shift 2
     [[ -n $(find "$resources" -path '*/providers/chat/provider.toml' -print -quit) ]] || return 0
-    program=$(dirname "$executable")/sheprd-acp
-    [[ -x $program ]] || { echo "$executable: its chats have no sheprd-acp beside it" >&2; exit 1; }
+    program=$folder/sheprd-acp
+    [[ -x $program ]] || { echo "$folder: the app has chats but no sheprd-acp here" >&2; exit 1; }
     "$@" "$program" --version
 }
 
@@ -85,7 +85,7 @@ for name in $apps; do
         for arch in $(lipo -archs "$executable"); do
             if arch "-$arch" /usr/bin/true 2>/dev/null; then
                 check "$executable" arch "-$arch"
-                chats "$executable" "$bundle/Contents/Resources" arch "-$arch"
+                chats "$bundle/Contents/MacOS" "$bundle/Contents/Resources" arch "-$arch"
             else
                 echo "skipping the $arch check: this Mac cannot run it" >&2
             fi
@@ -94,7 +94,7 @@ for name in $apps; do
         check "$bundle/$(basename "$bundle").exe" env
     else
         check "$bundle/bin/moonframe-$name" env
-        chats "$bundle/bin/moonframe-$name" "$bundle/share" env
+        chats "$bundle/share/moonframe-$name" "$bundle/share" env
     fi
 done
 

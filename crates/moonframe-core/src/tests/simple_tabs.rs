@@ -149,6 +149,67 @@ fn a_closed_tab_comes_back_from_the_menu() {
     assert_eq!(front(&ws).as_deref(), Some("chat-packing"));
 }
 
+/// Drops the tab `carried` on `target`, `x` across it.
+fn drop_tab(ws: &mut Workspace, carried: &str, target: &str, x: f64) {
+    let msg = Data::map([
+        ("tab_drop", target.into()),
+        ("phase", "drop".into()),
+        ("carry", Data::map([("panel_tab", carried.into())])),
+        ("x", Data::Number(x)),
+    ]);
+    ws.send(PANEL, PANEL, msg);
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
+fn tabs_stay_where_the_user_drags_them() {
+    let source = window(BUDGET, "");
+    let (dir, mut ws) = on_chat(&["right"], Some(&source));
+    sized(&mut ws, 1500, 760);
+    drop_tab(&mut ws, "chat-budget", "plugin-in-right", 0.2);
+    assert_eq!(words(&ws), ["Budget", "In right"]);
+    // The same one stays in front, and a new one comes last.
+    assert_eq!(front(&ws).as_deref(), Some("chat-budget"));
+    let two = window(&format!("{BUDGET}, {PACKING}"), "");
+    save(&dir, &mut ws, Some(&two));
+    assert_eq!(words(&ws), ["Budget", "In right", "Packing"]);
+    drop_tab(&mut ws, "chat-budget", "chat-packing", 0.8);
+    assert_eq!(words(&ws), ["In right", "Packing", "Budget"]);
+    // One closed and opened again is back in its place.
+    click(&mut ws, "close", "chat-packing");
+    assert_eq!(words(&ws), ["In right", "Budget"]);
+    click(&mut ws, "select", "chat-packing");
+    assert_eq!(words(&ws), ["In right", "Packing", "Budget"]);
+}
+
+#[test]
+fn plugins_keep_their_order_in_every_chat() {
+    let (dir, mut ws) = simple(&["right"]);
+    let second = "return mod { region = 'right', tab = { title = 'Notes' }, view = function() return ui.text 'n' end }";
+    write(&dir.path().join("plugin"), "mods/notes/main.luau", second);
+    ws.reload();
+    sized(&mut ws, 1500, 760);
+    drop_tab(&mut ws, "plugin-notes", "plugin-in-right", 0.2);
+    assert_eq!(words(&ws), ["Notes", "In right"]);
+    // The one that showed still does, though it was only there as the first.
+    assert_eq!(front(&ws).as_deref(), Some("in-right"));
+    drop_tab(&mut ws, "plugin-in-right", "plugin-notes", 0.2);
+    assert_eq!(front(&ws).as_deref(), Some("in-right"));
+    drop_tab(&mut ws, "plugin-in-right", "plugin-notes", 0.8);
+    assert_eq!(front(&ws).as_deref(), Some("in-right"));
+    save(&dir, &mut ws, Some(&window(BUDGET, "")));
+    let started = Data::map([
+        ("started", Data::Integer(1)),
+        ("chat", "a".into()),
+        ("cwd", "/mods/window-7".into()),
+        ("prompt", "a trip".into()),
+    ]);
+    ws.send(SHELL, SHELL, started);
+    assert_eq!(words(&ws), ["Notes", "In right", "Budget"]);
+    // An agent's tab still comes to the front by itself.
+    assert_eq!(front(&ws).as_deref(), Some("chat-budget"));
+}
+
 #[test]
 fn a_chat_can_have_tabs_and_no_window() {
     let source = window(BUDGET, "window = false");

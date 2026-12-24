@@ -83,6 +83,7 @@ for the API, limits, caller identity and build policies.
 | `ui.map { pins = { { lat = 37.79, lon = -122.40, label = "1" } } }` | a street map from a tile provider with numbered pins and routes over it; drag pans, the wheel, a pinch, a two-finger double tap, a double click and its buttons zoom, and two fingers turn it (it settles on north within a few degrees); without `center`/`zoom` it frames the pins and routes. With `glide`, a new `center`, `zoom` or `bearing` eases the map there. Tiles come only from the listed providers, cached under the cache folder; the provider's credit shows in the corner. Built with the `map` feature (the starter and sealed apps using it have it; elsewhere it marks its spot) | `provider` (`openstreetmap`, the default, and `carto-light` `carto-dark` `carto-voyager` `esri-streets` need no key, nor do `vector-liberty` `vector-positron` `vector-streets` `vector-dark` `vector-graphite`, vector tiles drawn on the GPU by gpui-maps in builds with the `map-vector` feature; `stadia-smooth` `stadia-smooth-dark` `maptiler-streets` `mapbox-streets` `thunderforest-transport` need `key`), `center = { lat, lon }`, `zoom`, `bearing` (the compass direction up the box, degrees clockwise from north; a new one turns the map where it stands, so feed `move`'s back in and a compass shown while it is not 0 sets it to 0 on a click), `pins` (each `lat`, `lon`, `label` up to 3 characters or `icon`, `color`, `shape` `dot` `disc` `balloon`, `selected`, `pulse` (a halo breathes out of it: where the user is), `msg`), `routes` (each `points` flat lat, lon pairs drawn as they are, or `via` stops and `mode` `walk` `bike` `car` routed along streets by routing.openstreetmap.de; `color`, `stroke`, `dashed`; the style's `color` otherwise), `routed` (sent with `route`, `seconds`, `meters` when a `via` route is found or `routed`/`to` changes), `move` (sent with `lat`, `lon`, `zoom`, `bearing` after the user moves it, as they go), `select` (sent with `pin`, its index, on a click), `locate` (draws a "Go to My Location" button under the zoom buttons, sent with `zoom` on a click; find the place and give it as `center`), `to`, `width`, `height`, `grow` |
 | `ui.video { source = "camera", white = 4095 }` | live frames from another process, from a ring in shared memory, in a 16-bit colour-managed native view that fills its space (macOS, the `video` feature); nothing draws over it, so `guides` draws crop frames and lines in the picture. `source`, `id`, `zoom`, `center`, `filter` (`auto` `nearest` `linear`), `color` (`srgb` `display-p3` `rec709` `rec2020` `rec2100-pq` `rec2100-hlg` `linear-srgb` `linear-p3` `none`), `extended`, `black`, `white`, `gain`, `gamma`, `guides`, `probe`, `stats`, `probed`, `width`, `height`. Most apps want `video-viewer`; see `docs/video.md` |
 | `ui.diagram { id = "flow", document = { nodes = {...}, edges = {...} } }` | a diagram drawn in Rust in the theme's colors and font: boxes, rounded boxes, pills, diamonds, circles, cylinders, notes and text, joined by orthogonal edges with heads, in groups; or a sequence diagram. Nodes without a place are laid out in layers (`direction` down, up, right or left), and a new document keeps what stayed where it was; placed ones (`x`, `y`, `w`, `h`, as an editor's) stay put. Scroll pans, a pinch or ⌘-scroll zooms. With `mode = "edit"` (the default with `shapes`) a click selects (shift adds, a drag on empty space draws a marquee), a drag moves with snapping guides, corners resize, the blue ports connect, a double click edits the label, and a `tool` draws new nodes; it never changes the document itself but tells the mod each edit (`selected`, `moved`, `resized`, `created`, `connected`, `deleted`, `edited`; `opened` on a double click in `view` mode; `zoom`, `tool`). Built with the `diagram` feature (the starter has it; `app.capabilities.diagram` says so; elsewhere, and on Rune, it marks its spot). The `diagram` component is the same canvas in Luau | `mermaid` or `dot` (Mermaid flowchart, sequence, state, class and ER diagrams, or Graphviz DOT, parsed in Rust; text that does not parse shows why), `shapes` and `links` (the `diagram` component's document) or `document` (`kind` `flow` or `sequence`, `direction`, `nodes` each `id`, `label`, `sublabel`, `kind`, `tone`, `fill`, `group`, `x`/`y`/`w`/`h`; `edges` each `from`, `to`, `label`, `kind` `solid` `dashed` `dotted` `thick` `invisible`, `start`/`end` `none` `arrow` `open` `circle` `cross` `triangle` `diamond` `hollow-diamond`, `tone`; `groups` each `id`, `label`, `parent`; a sequence's `messages` each `from`, `to`, `label`, `kind` `sync` `async` `reply`, and `notes` each `over`, `text`, `before`), `mode`, `tool`, `selected`, `highlight` (ids drawn in the accent), `camera` (`fit`, `zoom` or `zoom_by`, acted on with each new `seq`), `scroll = "focus"` (pans only after a click inside, in a page that scrolls), `export = { format = "png" | "svg", seq }` (writes the diagram in the app's colors to the share folder, once a big document is laid out, and sends `{ exported = { path, format, seq } }`, for `app:share`, or `{ exported = { error, format, seq } }`; each export writes a file of its own, and one waiting when the document changes, or asked of text that does not parse, is answered with its `error`) (⌘C in the diagram copies it as Mermaid: the user's action, not a mod's), `id`, `class`, `style` |
+| `ui.web_view { id = "plan", folder = "../web", data = {...} }` | a page this package brings (its folder's `index.html`), for what Luau can't draw and a web app can, such as an editor or a chart library; it talks with the mod showing it. Built with the `web-view` feature on macOS (the starter has it; `app.capabilities["web-view"]` says so: draw something else without it). The page is sandboxed: scripts, styles and pictures from its folder only, no network, no fonts from files. See "A page of your own" in the moonframe skill for its side | `id`, `folder` (relative to this Luau file, inside its package), `data` (what the page hears, again when it changes), `outline` (what it shows, in words, for an agent's `look`), `reload` (a new value loads the page again), `class`, `style`; what the page sends arrives as `{ page = id, data = ... }` |
 | `ui.html { id = "brief", html = state.html, link = { type = "open" } }` | an HTML document laid out by litehtml off the UI thread and drawn by the host in GPUI on every platform: tables, flex and grid, borders, gradients, `@media` and `prefers-color-scheme` (following the theme, or `dark`), in the theme's font unless the document sets one; it scrolls, a drag selects, ⌘C copies and ⌘A selects all. No JavaScript, no network (only `data:` pictures show; a remote one draws its alt text), no outside stylesheets; a document over 2 MiB, 16,384 elements or 256 levels deep shows as plain text. An `http` or `https` link opens in the system browser; any other link (`note:Inbox`, `mailto:`, an app's own scheme; never `javascript:`, `file:`, `data:`, `blob:` or `about:`) is the `link` message, with `url` added, so the app opens it; a relative link does nothing. For a designed report or a briefing a mod writes; `ui.document` is the sealed native web view, `ui.markdown` the themed text. Built with the `html` feature (the starter has it; `app.capabilities.html` says so; elsewhere it marks its spot) | `html` (the document or a fragment), `font` (a family), `size` (pixels, else 14), `dark`, `link`, `id`, `class`, `style` |
 | `ui.tracks { id = "timeline", document = edit, playhead = t }` | a multitrack timeline of an edit document (moonframe-edit; the format is in plans/cutaway.md): a ruler with markers, track headers with mute or hide and lock, clips with their names and waveforms (from `peaks`), and the playhead, drawn in Rust in the theme's colors. A click on the ruler or an empty row scrubs; a click selects (shift adds), a drag moves a clip and those linked to it (or to another track of its kind), its ends trim it (⌥ ripples), snapping to edges, the playhead and markers; the blade splits; S splits at the playhead, ⌫ deletes (⇧ ripples), M marks, ←/→ step a frame (⇧ a second), Space asks to play, = and − zoom, ⌘0 fits; scroll pans, ⌘-scroll or a pinch zooms. It never changes the document: it tells the mod `{ edit = { ops, label } }` with the operations a gesture means (`insert`, `remove`, `move`, `trim`, `split`, `cut_range`, `set`, `set_track`, `mark`, …, the same an agent sends), and `selected`, `seek`, `play`, `open`, `tool`, `zoom`. Built with the `tracks` feature (the starter has it; `app.capabilities.tracks` says so) | `document` (`fps`, `media`, `tracks` each `id`, `kind` `video` `audio` `title` `caption`, `name`, `muted`, `hidden`, `locked`, `clips` each `id`, `start`, `duration`, `media`, `in`, `text`, `name`, `link`; `markers` each `id`, `at`, `label`, `tone`; or the document as JSON text, whole or in parts), `playhead`, `selected` (clip ids, or their list as JSON text), `peaks` (`{ [media] = { rate, values } }`), `tool` (`select`, `blade`), `snap`, `follow`, `camera` (`fit` or `zoom` pixels per second, acted on with each new `seq`), `scroll_needs_focus`, `id`, `class`, `style` |
 | `ui.view { name = "chart", id = "sales", props = {...} }` | a view the app writes in Rust and registers by `name` (apps on the Moonframe library; the starter registers none): what Luau can't draw, such as an editor or a canvas. Kept by mod and `id`, it gets `props` again when they change, and sends this mod's `update` messages of its own | `name`, `id`, `props`, `class`, `style` |
@@ -429,6 +430,8 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`browser`](#browser) | Content | A web page in a pane, with browser chrome. Keep the page's `navigate` messages in state and pass the latest as `page`; the address bar navigates on its own. For a bare page without a bar use `ui.browser`. |
 | [`call-stage`](#call-stage) | Content | Main stage for a live voice/video call, team meeting or Slack huddle. Supports Grid and Spotlight layouts, video or screen-share slots, pinning participants, and a floating control dock. Pair with `voice-channel-item` and `huddle-bar`. |
 | [`chat-markdown`](#chat-markdown) | Content | A chat answer in markdown, including one still streaming in (pass `cursor` while it grows) or citing its sources with `[label](cite:source)` chips. For a whole document, a note or a README use `markdown` (drawn by the host, with links the mod handles); for a file to edit use `markdown-editor`; for plain text use `ui.text`; for a file's source use `code-view`; for ordered steps alone use `numbered-list`. |
+| [`feed-follow`](#feed-follow) | Content | `feed-reader` draws one for each feed in its `follow`; use that. |
+| [`feed-reader`](#feed-reader) | Content | Let the user follow blogs and news in a pane, a tab or an app of its own. The mod that draws it must be in providers/feeds's `writers`, and the build needs the `feeds` feature (on in the starter app). For a reader of your own design read `app.feeds` and message `provider:feeds`; for one web page use `browser`; for messages use `mail-row`. |
 | [`image-viewer`](#image-viewer) | Content | Looking at a picture closely: a scan, a photo, a screenshot, a render, with tools drawn over it (a crop frame, picked spots). The mod keeps `zoom` and `center`. For a picture at a fixed size use `ui.image`; for an avatar use `avatar`. |
 | [`markdown`](#markdown) | Content | Show markdown read-only: a README, notes, an agent's answer, release notes written in markdown. For editing a file use `markdown-editor`; for a chat answer streaming in, or one with source chips, use `chat-markdown`; for code alone use `code-view`; for one line of text use `ui.text`. |
 | [`markdown-editor`](#markdown-editor) | Content | Editing a markdown file of the project in a tab or a pane. For showing markdown without editing use `markdown`; for code read-only use `code-view`; for a short text field use `ui.input`. |
@@ -1236,6 +1239,59 @@ chat_markdown { text = "A reply with **bold**, _italic_ and `code` in the line, 
 ```
 
 A whole mod using it, with state: `app/components/demos/chat-markdown.luau`.
+
+#### `feed-follow`
+
+**Feed Follow.** Asks for a feed as it is first drawn, for the `feed-reader` around it; draws nothing.
+
+**When:** `feed-reader` draws one for each feed in its `follow`; use that.
+
+| Prop | Meaning |
+| --- | --- |
+| `id` | names the feed: another address, another id |
+| `url` | the feed's address, sent to what draws it as `{ wanted = url }` |
+
+```lua
+local feed_follow = use "feed-follow"
+
+feed_follow { id = "example", url = "https://example.com/feed.xml" }
+```
+
+#### `feed-reader`
+
+**Feed Reader.** A whole RSS, Atom and JSON feed reader: follow a website by its address, feeds with unread counts, their articles, and the one being read, with stars, mark all as read and open in the browser.
+
+**When:** Let the user follow blogs and news in a pane, a tab or an app of its own. The mod that draws it must be in providers/feeds's `writers`, and the build needs the `feeds` feature (on in the starter app). For a reader of your own design read `app.feeds` and message `provider:feeds`; for one web page use `browser`; for messages use `mail-row`.
+
+| Prop | Meaning |
+| --- | --- |
+| `compact` | one column, for a side panel: the feeds, the articles or the article, with a way back |
+| `feeds` | stands in for `app.feeds`, for a preview or a demo |
+| `follow` | feeds the window is about, a list of { url, title? } or addresses: each is followed as the reader shows, and the first opens; one the user unfollows here stays so |
+| `height` | fixed height in pixels; leave unset to fill the parent |
+| `id` | the instance's id, which keeps what is picked; one per reader in a mod (default "feed-reader") |
+| `sidebar` | false leaves out the feeds' own column, for a window under about 1,000 pixels: they open in place of the articles |
+| `to` | where its requests go (default "provider:feeds"; "parent" sends them to the mod, as a demo does) |
+
+**Styles:** `.feed-reader-add` `.feed-reader-article` `.feed-reader-bar` `.feed-reader-coming` `.feed-reader-count` `.feed-reader-entry` `.feed-reader-entry:hover` `.feed-reader-entry:selected` `.feed-reader-error` `.feed-reader-excerpt` `.feed-reader-feed` `.feed-reader-feed:hover` `.feed-reader-feed:selected` `.feed-reader-feeds` `.feed-reader-head` `.feed-reader-head-narrow` `.feed-reader-heading` `.feed-reader-list` `.feed-reader-meta` `.feed-reader-new` `.feed-reader-page` `.feed-reader-problem` `.feed-reader-quiet` `.feed-reader-read` `.feed-reader-side` `.feed-reader-star` `.feed-reader-title` `.feed-reader-trouble` `.feed-reader-unread` `.feed-reader-words` `.feed-reader-words-narrow`
+
+```lua
+local feed_reader = use "feed-reader"
+
+-- In a pane that fills its space. It follows, reads and stars by itself; list
+-- the mod in providers/feeds's `writers`:
+feed_reader { id = "news" }
+
+-- For a site the user asked for: it follows the feed and opens on it.
+feed_reader { id = "nyt", sidebar = false, follow = {
+	{ url = "https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml", title = "NYT Top Stories" },
+} }
+
+-- In a narrow side panel, one column at a time:
+feed_reader { id = "news", compact = true }
+```
+
+A whole mod using it, with state: `app/components/demos/feed-reader.luau`.
 
 #### `image-viewer`
 
@@ -2345,7 +2401,7 @@ chat_message {
 
 #### `chat-next`
 
-**Chat Next.** An agent's suggested next messages as up to three chips over the composer, with the Auto switch that sends the first one by itself, and Auto's band while it is on.
+**Chat Next.** An agent's suggested next messages as up to three chips over the composer, with the Auto switch that sends the first one by itself, and Auto's band while it is on. Where the chips would wrap, a card shows the first and unfolds the rest.
 
 **When:** A chat of your own on the `chat` provider; `agent-chat` draws it already. For the ideas an empty chat starts with use `chat-empty`.
 
@@ -2356,7 +2412,7 @@ chat_message {
 | `shown` | sent to the module that draws it as it first shows; with an `id` made from the chat's, also as another chat takes its place |
 | `suggestions` | a chat view's `suggestions`: { entry, steps }; nil hides the chips |
 
-**Styles:** `.chat-next` `.chat-next-auto` `.chat-next-band` `.chat-next-chip` `.chat-next-chip:hover` `.chat-next-dot` `.chat-next-dot:stopped` `.chat-next-label` `.chat-next-main` `.chat-next-main:hover` `.chat-next-main-dark` `.chat-next-main-dark:hover`
+**Styles:** `.chat-next` `.chat-next-arrow` `.chat-next-auto` `.chat-next-band` `.chat-next-card` `.chat-next-chip` `.chat-next-chip:hover` `.chat-next-dot` `.chat-next-dot:stopped` `.chat-next-first` `.chat-next-foot` `.chat-next-label` `.chat-next-line` `.chat-next-line:hover` `.chat-next-main` `.chat-next-main:hover` `.chat-next-main-dark` `.chat-next-main-dark:hover` `.chat-next-more` `.chat-next-more:hover`
 
 ```lua
 local chat_next = use "chat-next"
@@ -8670,12 +8726,12 @@ tabbed { id = "example", start = "component:terminal" }
 | `grow` | stretch the tabs to share the width equally |
 | `in_bar` | drawn in a title bar or toolbar with its own bottom line: the strip draws no line of its own (`.tabs-in-bar`) |
 | `selected` | id of the selected tab |
-| `tabs` | list of { id, label, icon?, status? ("working" spinner, "blocked", "done", "idle" dot), badge? (count or text), closable? (false: never a ×), pinned? (pin instead of ×), tooltip?, msg? (sent instead of the select message), carry?, carry_label?, carry_end?, accept?, drop_over? } |
+| `tabs` | list of { id, label, icon?, status? ("working" spinner, "blocked", "done", "idle" dot), badge? (count or text), closable? (false: never a ×), pinned? (pin instead of ×), tooltip?, msg? (sent instead of the select message), carry?, carry_label?, carry_end?, accept?, drop_over?, drop_side? ("left" or "right": a line where a carried tab would land) } |
 | `to` | mod to send messages to, if not the drawing one |
 | `variant` | "pills" (default), "underline", "outline", "cards", "compact", "classic", "square" "curved" (the selected tab joins what is under the strip: put the strip right on top of a card of the same color) or "browser" (grey fixed-width tabs, the selected one white and raised: give `width`); or any look a stylesheet defines with `.tabs-<look>` and `.tabs-<look>-tab` rules |
 | `width` | each tab's width in pixels: labels truncate and the × sits at the far end, as in a browser |
 
-**Styles:** `.tabs` `.tabs-add` `.tabs-add:hover` `.tabs-badge` `.tabs-browser` `.tabs-browser-idle:hover` `.tabs-browser-tab` `.tabs-browser-tab:selected` `.tabs-cards` `.tabs-cards-idle:hover` `.tabs-cards-tab` `.tabs-cards-tab:selected` `.tabs-classic` `.tabs-classic-idle:hover` `.tabs-classic-tab` `.tabs-classic-tab:selected` `.tabs-close` `.tabs-close:hover` `.tabs-compact` `.tabs-compact-tab` `.tabs-compact-tab:selected` `.tabs-curved` `.tabs-curved-idle:hover` `.tabs-curved-tab` `.tabs-curved-tab:selected` `.tabs-dot` `.tabs-dot-blocked` `.tabs-dot-done` `.tabs-dot-idle` `.tabs-drop` `.tabs-icon` `.tabs-idle:hover` `.tabs-in-bar` `.tabs-label` `.tabs-outline-tab` `.tabs-outline-tab:selected` `.tabs-pills-tab` `.tabs-pills-tab:selected` `.tabs-shoulder` `.tabs-shoulder-left` `.tabs-shoulder-right` `.tabs-spinner` `.tabs-square` `.tabs-square-idle:hover` `.tabs-square-tab` `.tabs-square-tab:selected` `.tabs-tab` `.tabs-tab:selected` `.tabs-underline` `.tabs-underline-idle:hover` `.tabs-underline-tab` `.tabs-underline-tab:selected`
+**Styles:** `.tabs` `.tabs-add` `.tabs-add:hover` `.tabs-badge` `.tabs-browser` `.tabs-browser-idle:hover` `.tabs-browser-tab` `.tabs-browser-tab:selected` `.tabs-cards` `.tabs-cards-idle:hover` `.tabs-cards-tab` `.tabs-cards-tab:selected` `.tabs-classic` `.tabs-classic-idle:hover` `.tabs-classic-tab` `.tabs-classic-tab:selected` `.tabs-close` `.tabs-close:hover` `.tabs-compact` `.tabs-compact-tab` `.tabs-compact-tab:selected` `.tabs-curved` `.tabs-curved-idle:hover` `.tabs-curved-tab` `.tabs-curved-tab:selected` `.tabs-dot` `.tabs-dot-blocked` `.tabs-dot-done` `.tabs-dot-idle` `.tabs-drop` `.tabs-drop-line` `.tabs-icon` `.tabs-idle:hover` `.tabs-in-bar` `.tabs-label` `.tabs-outline-tab` `.tabs-outline-tab:selected` `.tabs-pills-tab` `.tabs-pills-tab:selected` `.tabs-shoulder` `.tabs-shoulder-left` `.tabs-shoulder-right` `.tabs-spinner` `.tabs-square` `.tabs-square-idle:hover` `.tabs-square-tab` `.tabs-square-tab:selected` `.tabs-tab` `.tabs-tab:selected` `.tabs-underline` `.tabs-underline-idle:hover` `.tabs-underline-tab` `.tabs-underline-tab:selected`
 
 ```lua
 local tabs = use "tabs"

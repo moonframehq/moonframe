@@ -30,8 +30,9 @@
 # one) instead of building for this Mac.
 #
 # SHEPRD_ACP names the sheprd-acp (scripts/release/sheprd-acp.sh) an app
-# with a `chat` provider ships beside its executable, where the provider
-# looks first, so its chats run without Sheprd installed. Without it such an
+# with a `chat` provider ships, where the provider looks first, so its chats
+# run without Sheprd installed: beside the executable on macOS, in
+# share/<binary> on Linux, which an update replaces whole. Without it such an
 # app finds Sheprd's own, as a linked app does.
 #
 # DIST=DIR also writes what a GitHub release of the app carries to DIR: the
@@ -117,7 +118,7 @@ if [ -n "$profile" ]; then
     fi
 fi
 
-# Copies SHEPRD_ACP into the folder $1, beside the executable, when the
+# Copies SHEPRD_ACP into the folder $1, where the app looks for it, when the
 # app staged under $2 has a `chat` provider.
 chat_program() {
     [ -n "${SHEPRD_ACP:-}" ] || return 0
@@ -258,7 +259,7 @@ if [ "$(uname)" != Darwin ]; then
         "$bundle/share/icons/hicolor/512x512/apps"
     cp "$binary" "$bundle/bin/$bin"
     stage "$bundle/share/$bin"
-    chat_program "$bundle/bin" "$bundle/share/$bin"
+    chat_program "$bundle/share/$bin" "$bundle/share/$bin"
     cp "$icon" "$bundle/share/icons/hicolor/512x512/apps/$id.png"
     if [ -n "${MOONFRAME_STAGED_RESOURCES:-}" ]; then
         "$bundle/bin/$bin" --no-user --check

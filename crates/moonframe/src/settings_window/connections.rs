@@ -395,7 +395,10 @@ impl ConnectionsPage {
             .flex()
             .items_center()
             .justify_end()
-            .gap_2();
+            .gap_2()
+            .when(self.busy, |row| {
+                row.debug_selector(|| "connection-busy".to_owned())
+            });
         let button = |name: &'static str, label: &'static str| {
             Button::new(name)
                 .debug_selector(move || name.to_owned())

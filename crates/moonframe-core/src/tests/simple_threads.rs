@@ -123,10 +123,19 @@ fn simple_has_no_sidebar_until_the_package_adds_one() {
 
 /// Whether the shell shows its sidebar's pane.
 fn sidebar_shows(ws: &Workspace) -> bool {
-    match ws.slot(SHELL).unwrap().view().unwrap() {
-        Node::Split(split) => split.panes[0].visible,
-        other => panic!("no sidebar: {other:?}"),
+    fn find(node: &Node) -> Option<bool> {
+        match node {
+            Node::Split(split) if split.id.as_deref() == Some("sidebar") => {
+                Some(split.panes[0].visible)
+            },
+            Node::Split(split) => (split.panes.iter())
+                .flat_map(|pane| &pane.children)
+                .find_map(find),
+            Node::Stack(stack) => stack.children.iter().find_map(find),
+            _ => None,
+        }
     }
+    find(ws.slot(SHELL).unwrap().view().unwrap()).expect("no sidebar")
 }
 
 #[test]

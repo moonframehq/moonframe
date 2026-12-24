@@ -1,0 +1,12 @@
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  overscroll-behavior: none;
+}
+
+/* The library opens a website, which this page can't reach. */
+.excalidraw .default-sidebar-trigger {
+  display: none;
+}

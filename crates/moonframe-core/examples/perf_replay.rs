@@ -72,7 +72,10 @@ fn fixture() -> Result<(tempfile::TempDir, Workspace)> {
     )?;
     macro_rules! component {
         ($name:literal) => {
-            ($name, include_str!(concat!("../../../app/components/", $name, ".luau")))
+            (
+                $name,
+                include_str!(concat!("../../../app/components/", $name, ".luau")),
+            )
         };
     }
     for (name, source) in [

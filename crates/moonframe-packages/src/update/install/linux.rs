@@ -262,6 +262,10 @@ mod tests {
             &format!("#!/bin/sh\necho old > '{}'\n", ran.display()),
         );
         fs::write(prefix.join("share/moonframe-folio/ver"), "old").expect("old ver");
+        // The chat program an app ships is among its files; `bin` may hold
+        // Sheprd's own, which is not the app's to replace.
+        fs::write(prefix.join("share/moonframe-folio/sheprd-acp"), "old").expect("old program");
+        fs::write(prefix.join("bin/sheprd-acp"), "sheprd's").expect("Sheprd's own");
 
         let lock =
             Lock::take_in(&prefix.join("bin"), ".moonframe-folio.updating", &prefix).expect("lock");
@@ -273,6 +277,7 @@ mod tests {
             &format!("#!/bin/sh\nprintf 'new:%s' \"$*\" > '{}'\n", ran.display()),
         );
         fs::write(staged.join("share/moonframe-folio/ver"), "new").expect("new ver");
+        fs::write(staged.join("share/moonframe-folio/sheprd-acp"), "new").expect("new program");
 
         let mut gone = Command::new("/usr/bin/true").spawn().expect("true");
         let pid = gone.id();
@@ -295,6 +300,14 @@ mod tests {
         assert_eq!(
             fs::read_to_string(prefix.join("share/moonframe-folio/ver")).expect("ver"),
             "new"
+        );
+        assert_eq!(
+            fs::read_to_string(prefix.join("share/moonframe-folio/sheprd-acp")).expect("program"),
+            "new"
+        );
+        assert_eq!(
+            fs::read_to_string(prefix.join("bin/sheprd-acp")).expect("Sheprd's own"),
+            "sheprd's"
         );
         assert_eq!(
             fs::read_to_string(prefix.join("bin/other-tool")).expect("sibling"),

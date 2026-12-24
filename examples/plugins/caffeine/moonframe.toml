@@ -1,0 +1,4 @@
+[plugin]
+description = "Keeps your computer awake, until you say or until your chats finish"
+miniature   = '{"mark":[{"icon":{"name":"coffee","ink":"accent"}}]}'
+title       = "Caffeine"

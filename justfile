@@ -398,6 +398,11 @@ format-check:
 check-file-size:
     scripts/check-file-size.sh
 
+# Build the Excalidraw plugin's page again from its pinned packages, after testing
+# how it merges a mod's elements with the user's (needs Node).
+excalidraw:
+    cd examples/plugins/excalidraw/page && npm ci --ignore-scripts --no-audit --no-fund && npm test && npm run build
+
 # Fail when a `keep-sorted start`/`end` region is out of order (AGENTS.md).
 check-sorted:
     PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_check_sorted.py

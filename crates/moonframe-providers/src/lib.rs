@@ -125,7 +125,7 @@ pub use {
     http_access::{HTTP, HttpAccess, HttpGrants, host_name},
     json::{MAX_ENTRIES, from_json, to_json},
     manifest::{Capability, Kind, Manifest, PREBUILT, Publish, Restart, Start},
-    mods::{Mods, owner},
+    mods::{Components, Mods, owner},
     native::{Handle, Native, Natives, Origin},
     options::{ProviderOptions, check_entry},
     picked::{grant_save, take_save},

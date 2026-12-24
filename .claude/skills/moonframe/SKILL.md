@@ -687,6 +687,50 @@ ui.browser {
   it in the system browser.
 - **In the component browser** it shows its address and loads nothing.
 
+## A page of your own
+
+`ui.web_view` shows a page your package brings, for what Luau can't draw and a
+web app can: an editor, a chart library. macOS so far: draw something else
+where `app.capabilities["web-view"]` is false.
+
+```lua
+ui.web_view {
+	id = "plan",               -- the host keeps what the page keeps under it
+	folder = "../web",         -- its index.html; relative to this file, in this package
+	data = { boxes = state.boxes },
+	outline = state.outline,   -- what it shows, in words: what an agent's `look` reads
+}
+-- in `update`: what the page sends
+if msg.page == "plan" then state.outline = msg.data.outline end
+```
+
+The page includes the host's script, `<script src="moonframe.js"></script>`
+before its own, and has `window.moonframe`:
+
+- `listen(fn)`: hears `data`, what it is now and each new one.
+- `send(value)`: arrives as `{ page = id, data = value }`. Up to 1 MB and
+  10,000 values, 120 a second.
+- `kept` and `keep({ name: value })`: values saved across launches, up to
+  64 MB; null forgets one. Name many small ones and keep those that changed:
+  only they cross over and mods never hold them, so this is the place for a
+  document too big for state.
+- `leaving(fn)`: `fn` runs as the page is about to go (its window or tab
+  closes, the app quits). Keep there, at once, what you gather before keeping.
+
+- **Sandbox:** a folder app's (see `ui.browser`): scripts, styles and pictures
+  from the folder only, no network, no module scripts, no font files (make a
+  `FontFace` from bytes), no `localStorage`. It learns only what its mod tells
+  it, so a plugin needs no permission for one. Files it makes ask where to be
+  saved.
+- **An idle page must stop drawing**: no `requestAnimationFrame` loop while
+  nothing moves.
+- **Dark:** the page gets the app's look as `prefers-color-scheme`.
+- **Working on it:** give `reload` a new value to load the page again.
+- **Limits:** four pages at once, each a process of 100 MB or more; one out of
+  sight closes for a fifth and opens again when shown, so keep what matters.
+
+`examples/plugins/excalidraw` is a whole one.
+
 ## Documents
 
 `ui.document` shows HTML the mod has (a briefing, a shared file's
@@ -3461,6 +3505,22 @@ in Rust (`Moonframe::speech_engine`, kind `host`, see docs/library.md): a
 ready one goes first unless `prefer` orders it. A mod that stops drawing `dictation` while
 listening (a closing dialog) sends `{ cancel = true }` itself, or the
 microphone stays on until `max_seconds`. `mods/feedback` is the example.
+
+`app.feeds` (feeds, native, the `feeds` feature, crates/moonframe-feeds): the
+RSS, Atom and JSON feeds the user follows. `use "feed-reader"` is the whole
+reader, and its `follow` lists feeds it follows by itself and opens on; the mod that draws
+it goes in `[settings] writers` (or the reader alone in `components`, as
+`window-*/feed-reader` in Simple), and any other is refused. It publishes `{ available, error?, refreshing, unread, feeds = { {
+id, title, host, site?, unread, error? } }, entries = { { id, feed, title,
+excerpt, author?, time, read, starred } } }`, newest first (a share of each
+feed's newest, and the starred), never a feed's own address. Messages, each
+answered `{ reply = id or the action, action, ok, error? }`: `{ add =
+"<website or feed address>", id? }` (with `feed`), `{ followed = "<address>" }` (with `address`, and `feed` when one
+is followed there), `{ open = entry }` (marks it
+read; with `article = { id, feed, title, author?, time, link?, html, text }`,
+`html` for `ui.html`), `{ unread = entry }`, `{ star = entry, on }`, `{ read_all
+= true | feed }`, `{ remove = feed }`, `{ refresh = true }`. `[settings]
+minutes` is how often each is asked. Only the public internet is reached.
 
 `app.shell` (shell, native, crates/moonframe-shell): shell commands a mod
 runs for the user, in their login shell, with output in colour as it

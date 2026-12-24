@@ -6,7 +6,7 @@ use {
     crate::{
         Chat, Phase, Shared,
         connection::{self, Line},
-        lock, own, program, send,
+        history, lock, own, program, send,
     },
     herdr_chat_protocol::{
         ClientKind, ClientMessage, Command, CommandId, EndpointId, PermissionId, ServerMessage,
@@ -93,6 +93,7 @@ fn run_with(
             chat.phase = Phase::Ended("the chat program ended".to_owned());
             chat.held.clear();
             state.unsaved |= chat.agent != crate::recording::AGENT;
+            history::gone(&mut state, id);
             state.touch(id);
             drop(state);
             if let Some(writer) = writer {
@@ -178,6 +179,7 @@ fn session(
             Ok(Some(message)) => message,
             Ok(None) | Err(_) => return false,
         };
+        let told = history::Told::by(&message);
         let mut state = lock(shared);
         let Some(chat) = state.chat_mut(id) else {
             return true;
@@ -267,6 +269,7 @@ fn session(
             agent.clone_into(&mut chat.agent);
             state.unsaved = true;
         }
+        history::heard(&mut state, id, told);
         state.touch(id);
     }
 }
