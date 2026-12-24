@@ -1716,7 +1716,9 @@ return mod {
 A row or column takes `keys` of its own, named the same way, only while
 focus is inside it: a click anywhere in it gives it focus (a control in it
 keeps it there), and while no text field has focus its keys come before the
-mod's. A deck whose ← dismisses and → keeps once the reader is in it, while
+mod's. They may be a plain letter or symbol too (`j`, `/`), which a mod's
+own may not: a field or terminal inside keeps what is typed in it. A deck
+whose ← dismisses and → keeps once the reader is in it, while
 the page's arrows stay the page's elsewhere:
 
 ```lua

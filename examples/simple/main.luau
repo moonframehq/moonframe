@@ -424,8 +424,9 @@ end
 
 -- Takes back what the window of that number may use: its chat is gone, or
 -- a new one has its number.
-local function revoke(number: number): any
-	return { to = "provider:accounts", msg = { revoke = `window-{number}` } }
+local function revoke(sends: { any }, number: number?): { any }
+	for _, name in if number then { "accounts", "msgvault" } else {} do table.insert(sends, { to = `provider:{name}`, msg = { revoke = `window-{number}` } }) end
+	return sends
 end
 
 -- Takes a chat off the list, and ends it.
@@ -445,7 +446,7 @@ local function forget(state: State, id: string, window: number?): (State, { any 
 			break
 		end
 	end
-	return state, { { to = "provider:chat", msg = { close = id } }, { to = PLACES, msg = { forget = id } }, window and revoke(window) or nil }
+	return state, revoke({ { to = "provider:chat", msg = { close = id } }, { to = PLACES, msg = { forget = id } } }, window)
 end
 
 -- One of `COMMANDS` with a value, as an agent ran it.
@@ -737,11 +738,10 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg.started then
 		-- The first prompt of the chat of that number started its session.
 		local number = window_number(msg.cwd)
-		local sends: { any } = { { to = "app:grow", msg = CHAT } }
+		local sends: { any } = revoke({ { to = "app:grow", msg = CHAT } }, number)
 		state.roomy = true
 		if number then
 			local name = `window-{number}`
-			table.insert(sends, revoke(number))
 			if state.opened then
 				table.insert(sends, { to = "app:window-state", msg = { mod = state.opened, id = "shown", reply = { seeded = name } } })
 			elseif msg.state then

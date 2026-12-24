@@ -412,7 +412,8 @@ export type StackProps = {
 	-- order.
 	key: string?,
 	-- Keys it takes while focus is inside it (a click in it gives it focus)
-	-- and no text field has it, ahead of the mod's own `keys`.
+	-- and no text field has it, ahead of the mod's own `keys`. A letter or
+	-- symbol (`j`, `/`) too, while no terminal has it either.
 	keys: Keys?,
 	-- Of `keys`, those that act once per press: a held key's repeats send
 	-- nothing (macOS so far). `once = { "enter" }`.

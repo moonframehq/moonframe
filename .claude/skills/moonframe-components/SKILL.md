@@ -191,11 +191,12 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   `area = { left = 0.1, top = 0.2, width = 0.5, height = 0.3 }`: a crop
   frame, a marker on a track). `grow` with a `width` or `height` grows from that size.
 - **Keys while inside** (`row`, `column`): `keys = { left = <msg>, ... }`,
-  named as an overlay's are, sends its messages to the drawing mod while
-  focus is inside it (a click anywhere in it gives it focus, and a control
-  in it keeps it there) and no text field has it, ahead of the mod's own
-  `keys`: a deck whose arrows dismiss and keep only once the reader is in
-  it. The innermost row or column with the key takes it.
+  named as an overlay's are, sends its messages to the drawing mod while focus
+  is inside it (a click anywhere in it gives it focus, and a control in it
+  keeps it there) and no text field has it (nor, for a plain letter such as
+  `j`, a terminal), ahead of the mod's own `keys`: a deck whose arrows dismiss
+  and keep only once the reader is in it. The innermost row or column with the
+  key takes it.
 - **Once per press** (`row`, `column`, `overlay`, `popover`, and a mod's own
   `keys`): `once = { "enter" }` names keys of `keys` that act once per press:
   a held key's repeats send nothing and reach nothing else, while the
@@ -2058,6 +2059,7 @@ A whole mod using it, with state: `app/components/demos/transport-bar.luau`.
 | `agent` | the agent a new chat starts (default `app.chat.default`); the composer offers the others |
 | `asks` | false where there is no room for a `connect-card`, what the app asks before its agents read an account (default true) |
 | `brief` | text for the agent before the first prompt of a chat it starts, once: what the app is and what it may do; needs no `context`, which goes with every prompt instead |
+| `card` | more under one row of the conversation, { key, element }: `key` is the row's in `app.chat`, such as a card for what a tool found |
 | `chat` | the `app.chat` chat to draw; without it the first prompt starts one, and `started` says which |
 | `chip` | what a new chat starts from, over the field like a file: { icon?, label, msg }, `msg` sent to the mod by its × |
 | `compact` | a small window's look: the field on one line with its buttons, and under it one quiet line with the model, the effort and what the chat used |

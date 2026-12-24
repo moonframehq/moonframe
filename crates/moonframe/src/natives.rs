@@ -42,6 +42,7 @@ pub(crate) fn natives() -> Natives {
         ("location", location),
         ("mcp", mcp),
         ("media", media),
+        ("msgvault", msgvault),
         ("notes", notes),
         ("past", past),
         ("pi", pi),
@@ -84,6 +85,16 @@ fn acp() -> Box<dyn Native> {
 #[cfg(feature = "audio")]
 fn audio() -> Box<dyn Native> {
     moonframe_audio::native()
+}
+
+#[cfg(feature = "msgvault")]
+fn msgvault() -> Box<dyn Native> {
+    moonframe_msgvault::native()
+}
+
+#[cfg(not(feature = "msgvault"))]
+fn msgvault() -> Box<dyn Native> {
+    Box::new(LeftOut)
 }
 
 #[cfg(feature = "calendars")]
@@ -452,6 +463,7 @@ fn words() -> Box<dyn Native> {
         feature = "git",
         feature = "location",
         feature = "media",
+        feature = "msgvault",
         feature = "notes",
         feature = "past",
         feature = "pi",
@@ -535,6 +547,7 @@ mod tests {
             "library",
             "location",
             "media",
+            "msgvault",
             "notes",
             "past",
             "pi",

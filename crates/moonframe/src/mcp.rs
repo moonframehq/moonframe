@@ -10,6 +10,7 @@
 //!   moonframe mcp edit [--dir FOLDER] [--agent NAME]
 //!   moonframe mcp cabinet --dir FOLDER --token TOKEN
 //!   moonframe mcp location --socket PATH
+//!   moonframe mcp msgvault --socket PATH --window NAME
 
 #[cfg(any(feature = "diagram", feature = "tracks", feature = "fs"))]
 use std::path::PathBuf;
@@ -112,6 +113,8 @@ fn run(words: &[String]) -> ExitCode {
             let (input, output) = (std::io::stdin(), std::io::stdout());
             moonframe_location::mcp::serve(socket, input.lock(), output.lock())
         }),
+        #[cfg(feature = "msgvault")]
+        Some("msgvault") => msgvault(&words.map(String::as_str).collect::<Vec<_>>()),
         other => {
             let has: Vec<&str> = [
                 (cfg!(feature = "accounts"), "accounts"),
@@ -121,6 +124,7 @@ fn run(words: &[String]) -> ExitCode {
                 (cfg!(feature = "tracks"), "edit"),
                 (cfg!(feature = "fs"), "cabinet"),
                 (cfg!(feature = "location"), "location"),
+                (cfg!(feature = "msgvault"), "msgvault"),
             ]
             .into_iter()
             .filter_map(|(on, name)| on.then_some(name))
@@ -160,6 +164,23 @@ fn accounts(words: &[&str]) -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("moonframe mcp accounts: {e}");
+            ExitCode::FAILURE
+        },
+    }
+}
+
+/// Runs the server of the user's msgvault archive, for the chat of one window.
+#[cfg(feature = "msgvault")]
+fn msgvault(words: &[&str]) -> ExitCode {
+    let ["--socket", socket, "--window", window] = words else {
+        eprintln!("moonframe mcp msgvault: takes `--socket PATH --window NAME`");
+        return ExitCode::from(2);
+    };
+    let (input, output) = (std::io::stdin(), std::io::stdout());
+    match moonframe_msgvault::mcp::serve(socket.as_ref(), window, input.lock(), output.lock()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("moonframe mcp msgvault: {e}");
             ExitCode::FAILURE
         },
     }
@@ -248,11 +269,18 @@ pub(crate) fn offer() {
         servers
     });
     // Only for the chat that writes a window, which it speaks for.
-    #[cfg(feature = "accounts")]
+    #[cfg(any(feature = "accounts", feature = "msgvault"))]
     moonframe_providers::mcp::offer_windowed(|window| {
-        std::env::current_exe()
-            .map(|exe| moonframe_accounts::servers(&exe, window))
-            .unwrap_or_default()
+        let Ok(exe) = std::env::current_exe() else {
+            return Vec::new();
+        };
+        #[allow(unused_mut)]
+        let mut servers = Vec::new();
+        #[cfg(feature = "accounts")]
+        servers.extend(moonframe_accounts::servers(&exe, window));
+        #[cfg(feature = "msgvault")]
+        servers.extend(moonframe_msgvault::servers(&exe, window));
+        servers
     });
     #[cfg(feature = "fs")]
     moonframe_providers::mcp::offer_scoped(|owner| {
