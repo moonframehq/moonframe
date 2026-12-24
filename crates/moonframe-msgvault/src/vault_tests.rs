@@ -436,3 +436,35 @@ fn a_search_meanwhile_keeps_those_of_an_earlier_run() {
     }
     assert!(set.vault.lock().boards[WINDOW].owed.0.is_empty());
 }
+
+#[test]
+fn a_full_list_is_not_started_over_by_an_earlier_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut kept = Kept::read(dir.path().join("msgvault.json"));
+    kept.allowed = true;
+    kept.keep(Searched {
+        window: WINDOW.to_owned(),
+        queries: (0..QUERIES).map(|at| format!("from:nobody{at}")).collect(),
+        pick: None,
+    });
+    let set = again(Box::new(Slow(mpsc::sync_channel(1).0)), &[], kept, dir);
+    let other = set.vault.again.lock().unwrap();
+    watch(&set, WINDOW, WINDOW);
+    let serial = {
+        let mut state = set.vault.lock();
+        let board = state.boards.get_mut(WINDOW).unwrap();
+        for at in 0..QUERIES {
+            board.begin(format!("now{at}"), vec![2026]);
+        }
+        let serial = board.serial;
+        state.keep(WINDOW);
+        serial
+    };
+    let read = set.vault.read(WINDOW, "from:nobody9", false, Some(serial));
+    assert!(read.is_err());
+    drop(other);
+    let state = set.vault.lock();
+    assert_eq!(state.boards[WINDOW].serial, serial);
+    assert_eq!(state.boards[WINDOW].searches.len(), QUERIES);
+    assert_eq!(state.kept.board(WINDOW).unwrap().queries.len(), QUERIES);
+}

@@ -332,7 +332,10 @@ impl Vault {
             // Its chat is gone, or the user stopped the ones before it.
             if let Some(serial) = again
                 && !state.boards.get(window).is_some_and(|board| {
-                    board.serial == serial && !board.stop.load(Ordering::SeqCst)
+                    board.serial == serial
+                        && !board.stop.load(Ordering::SeqCst)
+                        // Searched for enough meanwhile: never starts it over.
+                        && board.searches.len() < QUERIES
                 })
             {
                 return Err("the list is another by now".to_owned());
@@ -532,7 +535,7 @@ impl Vault {
                 let _one = vault.again.lock().unwrap_or_else(PoisonError::into_inner);
                 for query in &kept.queries {
                     if vault.read(&window, query, false, Some(serial)).is_err() {
-                        return;
+                        break;
                     }
                 }
                 let mut state = vault.lock();
@@ -779,6 +782,8 @@ impl Inner {
                 .iter()
                 .map(|search| &search.text)
                 .chain(&board.owed.0)
+                // As many as a list takes, those of now first.
+                .take(QUERIES)
                 .cloned()
                 .collect(),
             pick: board.pick.or(board.owed.1),
