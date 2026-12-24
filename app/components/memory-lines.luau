@@ -1,12 +1,18 @@
 -- What an agent did with its memory tools (`moonframe mcp memories`), as
 -- quiet lines in the chat: "Recalled 2 memories", which opens, and
--- "Remembered: ...", with Edit and Undo. A tool's answer ends with a line
+-- "Remember this?", with the whole sentence, to keep or not: until then no
+-- other chat hears of it. Kept, it is "Remembered: ...", with Edit and Undo. A tool's answer ends with a line
 -- naming the memories it is about (`[memories 3 7]`); their words are read
 -- from `app.memories`, so a line follows what was changed since.
 
 type Props = { id: string?, calls: { any }, memories: any?, to: string? }
 
+local memory_find = use "memory-find"
+
 type State = {
+	-- Those too old for `app.memories`, as the provider found them; false
+	-- for one that is gone.
+	known: { [string]: any },
 	open: boolean,
 	-- The memory being changed, and what is typed.
 	editing: string?,
@@ -44,7 +50,7 @@ return component {
 	title = "Memory Lines",
 	category = "Agents",
 	icon = "brain",
-	description = "What an agent recalled and remembered, as quiet lines in its chat, with Edit and Undo.",
+	description = "What an agent recalled and remembered, as quiet lines in its chat, what waits for the user to keep it whole, with Keep, Edit and No.",
 	when = "`tool-group` draws it for the `memory_*` calls in it, given `memories = app.memories`; for the whole list use `memories`.",
 	props = {
 		["id"] = "names it: the chat's and the group's",
@@ -54,6 +60,7 @@ return component {
 	},
 	styles = {
 		[".memory-line"] = { gap = 6, color = "muted-foreground" },
+		[".memory-line-waiting"] = { padding = { 8, 10 }, gap = 8, radius = 10, border = "all", border_color = "border" },
 		[".memory-line-found"] = { padding = { 4, 0, 0, 20 }, gap = 4 },
 	},
 	example = {
@@ -65,14 +72,14 @@ return component {
 		memories = {
 			list = {
 				{ id = "1", text = "Takes the train rather than a flight.", every = false, pinned = false },
-				{ id = "2", text = "Prefers small hotels near the station.", every = false, pinned = false },
+				{ id = "2", text = "Prefers small hotels near the station.", every = false, pinned = false, waiting = true, agent = "claude" },
 			},
 		},
 		to = "demo",
 	},
 
 	init = function(): State
-		return { open = false, draft = "", seq = 0, undone = {} }
+		return { known = {}, open = false, draft = "", seq = 0, undone = {} }
 	end,
 
 	update = function(state: State, msg: any, props: Props): (State?, { any }?)
@@ -93,16 +100,37 @@ return component {
 		elseif msg.edit then
 			state.editing, state.draft = msg.edit, msg.text
 			state.seq += 1
+		elseif msg.keep then
+			return state, { tell(props, { keep = msg.keep }) }
 		elseif msg.undo then
 			state.undone[msg.undo] = true
 			return state, { tell(props, { forget = msg.undo }) }
 		elseif msg.redo then
 			state.undone[msg.redo] = nil
 			return state, { tell(props, { restore = msg.redo }) }
+		elseif msg.action == "get" then
+			if msg.ok then
+				for _, id in msg.asked or {} do
+					state.known[id] = false
+				end
+				for _, memory in msg.found or {} do
+					state.known[memory.id] = memory
+				end
+			else
+				state.problem = msg.error
+			end
 		elseif msg.reply ~= nil then
 			state.problem = if msg.ok then nil else msg.error
 			if msg.ok and msg.action == "change" then
 				state.editing = nil
+			end
+			-- What it changed may not be listed either.
+			local ids: { string } = {}
+			for id in state.known do
+				table.insert(ids, id)
+			end
+			if #ids > 0 then
+				return state, { tell(props, { get = ids }) }
 			end
 		else
 			return nil, nil
@@ -112,8 +140,28 @@ return component {
 
 	build = function(props: Props, state: State): any
 		local texts: { [string]: string } = {}
-		for _, memory in (props.memories and props.memories.list) or {} do
+		local waiting: { [string]: boolean } = {}
+		local listed: { any } = (props.memories and props.memories.list) or {}
+		local function know(memory: any)
 			texts[memory.id] = memory.text
+			waiting[memory.id] = memory.waiting == true
+		end
+		for _, memory in listed do
+			know(memory)
+		end
+		-- Not listed, one is gone, unless there are more than are listed.
+		local missing: { string } = {}
+		if ((props.memories and props.memories.count) or 0) > #listed then
+			for _, call in props.calls do
+				for _, id in ids_of(call) do
+					local known = state.known[id]
+					if texts[id] == nil and known then
+						know(known)
+					elseif texts[id] == nil and known == nil and not table.find(missing, id) then
+						table.insert(missing, id)
+					end
+				end
+			end
 		end
 		local lines: { any } = {}
 		-- Searches one after the other are one line.
@@ -149,14 +197,16 @@ return component {
 				end
 				table.insert(lines, ui.column { class = "memory-line-found", table.unpack(words) })
 			end
-		elseif searched then
+		elseif searched and #missing == 0 then
 			table.insert(lines, line("brain", "Nothing remembered about this"))
 		end
 		for _, call in props.calls do
 			local title = call.title or ""
 			local id = ids_of(call)[1]
 			local added = string.find(title, "memory_add", 1, true) ~= nil
-			if id and call.status == "done" and (added or string.find(title, "memory_update", 1, true)) then
+			if id and table.find(missing, id) then
+				-- Being found.
+			elseif id and call.status == "done" and (added or string.find(title, "memory_update", 1, true)) then
 				local text = texts[id]
 				if text and state.editing == id then
 					table.insert(lines, ui.row {
@@ -165,6 +215,26 @@ return component {
 						ui.input { id = `memory-line-{id}-{state.seq}`, value = state.draft, grow = true, focus = true, change = "draft", submit = "save", keys = { escape = "cancel" } },
 						ui.button { "Cancel", small = true, variant = "ghost", msg = "cancel" },
 						ui.button { "Save", small = true, variant = "primary", msg = "save" },
+					})
+				elseif text and waiting[id] then
+					-- All of it: this is what the user agrees to.
+					table.insert(lines, ui.row {
+						class = "memory-line-waiting",
+						align = "center",
+						ui.icon { name = "brain", size = "small", tone = "muted" },
+						ui.column {
+							grow = true,
+							gap = "none",
+							ui.text { if added then "Remember this for later chats?" else "Remember this instead?", size = "small", tone = "muted" },
+							ui.text { text, size = "small", wrap = true },
+						},
+						ui.row {
+							shrink = false,
+							gap = "small",
+							ui.button { "No", small = true, variant = "ghost", msg = { undo = id } },
+							ui.button { "Edit", small = true, variant = "ghost", msg = { edit = id, text = text } },
+							ui.button { "Keep", small = true, variant = "primary", msg = { keep = id } },
+						},
 					})
 				elseif text then
 					table.insert(lines, line(
@@ -184,6 +254,9 @@ return component {
 					table.insert(lines, line("loader-circle", "Remembering…"))
 				end
 			end
+		end
+		if #missing > 0 then
+			table.insert(lines, memory_find { id = `find-{table.concat(missing, "-")}`, ids = missing, to = props.to })
 		end
 		if state.problem then
 			table.insert(lines, ui.text { state.problem, size = "small", tone = "danger", wrap = true })

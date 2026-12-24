@@ -2,19 +2,24 @@
 
 use {
     crate::words,
-    rusqlite::{Connection, OptionalExtension as _, Result, Row, params},
-    std::{path::Path, time::Duration},
+    rusqlite::{
+        Connection, OptionalExtension as _, Result, Row, Transaction, TransactionBehavior, params,
+    },
+    std::{cell::Cell, path::Path, time::Duration},
 };
 
 /// Memories kept at once, over all apps.
 const MOST: i64 = 5000;
 /// How much may be pinned, in bytes: every new chat reads all of it.
 pub(crate) const PINNED: i64 = 4000;
+/// How many an app's agents may have waiting for the user to keep.
+const WAITING: i64 = 50;
 /// Seconds a forgotten one can be brought back.
 const KEPT: i64 = 30 * 24 * 3600;
 
 /// The schema, a step for each version: only ever add one.
-const MIGRATIONS: &[&str] = &["
+const MIGRATIONS: &[&str] = &[
+    "
 CREATE TABLE memories (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     text TEXT NOT NULL,
@@ -41,9 +46,14 @@ CREATE TRIGGER memory_changed AFTER UPDATE OF text ON memories BEGIN
     INSERT INTO memory_words (memory_words, rowid, text) VALUES ('delete', old.id, old.text);
     INSERT INTO memory_words (rowid, text) VALUES (new.id, new.text);
 END;
-"];
+",
+    "
+ALTER TABLE memories ADD COLUMN waiting INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE memories ADD COLUMN replaces INTEGER;
+",
+];
 
-const FIELDS: &str = "id, text, app, pinned, writer, source, updated";
+const FIELDS: &str = "id, text, app, pinned, writer, source, updated, waiting, replaces";
 /// Those the app `?1` has: its own, and those for every app.
 const HERE: &str = "forgotten IS NULL AND (app IS NULL OR app = ?1)";
 
@@ -59,9 +69,14 @@ pub(crate) struct Memory {
     /// The window of the chat it was saved in.
     pub(crate) source: Option<String>,
     pub(crate) updated: i64,
+    /// An agent wrote it, and the user has not kept it yet: only they, and
+    /// the chat it is from, hear of it.
+    pub(crate) waiting: bool,
+    /// The one this corrects, which goes once the user keeps this.
+    pub(crate) replaces: Option<i64>,
 }
 
-/// What to keep anew.
+/// What to keep anew; an agent's waits for the user.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct New<'a> {
     pub(crate) text: &'a str,
@@ -69,9 +84,11 @@ pub(crate) struct New<'a> {
     pub(crate) pinned: bool,
     pub(crate) writer: Option<&'a str>,
     pub(crate) source: Option<&'a str>,
+    pub(crate) replaces: Option<i64>,
 }
 
-/// What to change of one; what is `None` stays.
+/// What the user changes of one; what is `None` stays. Any change, even of
+/// nothing, keeps one that waits.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Change<'a> {
     pub(crate) text: Option<&'a str>,
@@ -83,6 +100,8 @@ pub(crate) struct Change<'a> {
 pub(crate) struct Store {
     db: Connection,
     app: String,
+    /// SQLite's count of what other connections wrote, as last read.
+    version: Cell<i64>,
 }
 
 type Told<T> = std::result::Result<T, String>;
@@ -100,7 +119,9 @@ impl Store {
         let store = Self {
             db,
             app: app.to_owned(),
+            version: Cell::new(0),
         };
+        store.moved()?;
         Ok(store)
     }
 
@@ -113,16 +134,35 @@ impl Store {
     }
 
     /// Up to `most` of the app's: the pinned in the order they were made,
-    /// then the others, newest first.
+    /// those that wait, then the others, newest first.
     pub(crate) fn list(&self, most: usize) -> Told<Vec<Memory>> {
         self.all(
             &format!(
                 "SELECT {FIELDS} FROM memories WHERE {HERE}
-                 ORDER BY pinned DESC, CASE pinned WHEN 1 THEN id ELSE -updated END, id DESC
+                 ORDER BY pinned DESC, waiting DESC, CASE pinned WHEN 1 THEN id ELSE -updated END, id DESC
                  LIMIT ?2"
             ),
             params![self.app, limit(most)],
         )
+    }
+
+    /// Those of `ids` the app has.
+    pub(crate) fn some(&self, ids: &[i64]) -> Told<Vec<Memory>> {
+        let mut query = self
+            .db
+            .prepare_cached(&format!(
+                "SELECT {FIELDS} FROM memories WHERE {HERE} AND id = ?2"
+            ))
+            .map_err(told)?;
+        let mut found = Vec::new();
+        for id in ids {
+            let memory = query
+                .query_row(params![self.app, id], read)
+                .optional()
+                .map_err(told)?;
+            found.extend(memory);
+        }
+        Ok(found)
     }
 
     /// How many the app has.
@@ -149,8 +189,9 @@ impl Store {
     }
 
     /// Up to `most` that hold every word of `text`, else any of them, the
-    /// best first. A word may be the start of one.
-    pub(crate) fn search(&self, text: &str, most: usize) -> Told<Vec<Memory>> {
+    /// best first. A word may be the start of one. Those that wait are only
+    /// found with `waiting`.
+    pub(crate) fn search(&self, text: &str, most: usize, waiting: bool) -> Told<Vec<Memory>> {
         for any in [false, true] {
             let Some(query) = words::query(text, any) else {
                 break;
@@ -160,9 +201,9 @@ impl Store {
                     "SELECT {FIELDS} FROM memories
                      JOIN (SELECT rowid AS word, rank FROM memory_words WHERE memory_words MATCH ?3)
                        ON word = id
-                     WHERE {HERE} ORDER BY rank, id DESC LIMIT ?2"
+                     WHERE {HERE} AND (?4 OR NOT waiting) ORDER BY rank, id DESC LIMIT ?2"
                 ),
-                params![self.app, limit(most), query],
+                params![self.app, limit(most), query, waiting],
             )?;
             if !found.is_empty() {
                 return Ok(found);
@@ -171,103 +212,33 @@ impl Store {
         Ok(Vec::new())
     }
 
-    /// Keeps `new`; its id, and whether it is new. The same words again are
-    /// the memory that is there.
-    pub(crate) fn add(&mut self, new: New, now: i64) -> Told<(i64, bool)> {
-        let text = words::clean(new.text)?;
-        let known = self
+    /// Whether another app changed the file since this was last asked.
+    pub(crate) fn moved(&self) -> Told<bool> {
+        let version: i64 = self
             .db
+            .pragma_query_value(None, "data_version", |row| row.get(0))
+            .map_err(told)?;
+        Ok(self.version.replace(version) != version)
+    }
+
+    /// Runs `act` with the file to itself: what it reads is so until what it
+    /// writes is kept, all of it, or none if it fails.
+    pub(crate) fn write<T>(&self, act: impl FnOnce(&Writer) -> Told<T>) -> Told<T> {
+        let tx =
+            Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate).map_err(told)?;
+        let done = act(&Writer(self))?;
+        tx.commit().map_err(told)?;
+        Ok(done)
+    }
+
+    fn waiting(&self) -> Told<i64> {
+        self.db
             .query_row(
-                &format!("SELECT id FROM memories WHERE {HERE} AND text = ?2 COLLATE NOCASE"),
-                params![self.app, text],
+                &format!("SELECT count(*) FROM memories WHERE {HERE} AND waiting"),
+                [&self.app],
                 |row| row.get(0),
             )
-            .optional()
-            .map_err(told)?;
-        if let Some(id) = known {
-            return Ok((id, false));
-        }
-        let kept: i64 = self
-            .db
-            .query_row(
-                "SELECT count(*) FROM memories WHERE forgotten IS NULL",
-                [],
-                |row| row.get(0),
-            )
-            .map_err(told)?;
-        if kept >= MOST {
-            return Err(format!(
-                "{MOST} memories are kept, the most there can be: forget some first"
-            ));
-        }
-        if new.pinned {
-            self.fits(&text, 0)?;
-        }
-        let app = (!new.every).then_some(&self.app);
-        self.db
-            .execute(
-                "INSERT INTO memories (text, app, pinned, writer, source, created, updated)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
-                params![text, app, new.pinned, new.writer, new.source, now],
-            )
-            .map_err(told)?;
-        Ok((self.db.last_insert_rowid(), true))
-    }
-
-    pub(crate) fn change(&mut self, id: i64, change: Change, now: i64) -> Told<()> {
-        let was = self.get(id)?;
-        let text = change
-            .text
-            .map_or_else(|| Ok(was.text.clone()), words::clean)?;
-        let pinned = change.pinned.unwrap_or(was.pinned);
-        if pinned && (!was.pinned || text.len() > was.text.len()) {
-            self.fits(&text, id)?;
-        }
-        let app = match change.every {
-            Some(true) => None,
-            Some(false) => Some(self.app.clone()),
-            None => was.app,
-        };
-        // Pinning it is no news about it: it keeps its place in the list.
-        let updated = if text == was.text {
-            was.updated
-        } else {
-            now
-        };
-        self.db
-            .execute(
-                "UPDATE memories SET text = ?2, app = ?3, pinned = ?4, updated = ?5 WHERE id = ?1",
-                params![id, text, app, pinned, updated],
-            )
-            .map(drop)
             .map_err(told)
-    }
-
-    /// Forgets one, for now: [`Store::restore`] brings it back.
-    pub(crate) fn forget(&mut self, id: i64, now: i64) -> Told<()> {
-        self.get(id)?;
-        self.db
-            .execute("UPDATE memories SET forgotten = ?2 WHERE id = ?1", [
-                id, now,
-            ])
-            .map(drop)
-            .map_err(told)
-    }
-
-    /// Brings back one the app forgot.
-    pub(crate) fn restore(&mut self, id: i64) -> Told<()> {
-        let back = self
-            .db
-            .execute(
-                "UPDATE memories SET forgotten = NULL
-                 WHERE id = ?1 AND (app IS NULL OR app = ?2)",
-                params![id, self.app],
-            )
-            .map_err(told)?;
-        if back == 0 {
-            return Err("It was forgotten for good".to_owned());
-        }
-        Ok(())
     }
 
     /// An error unless `text` may be pinned beside what is, but for `id`.
@@ -297,6 +268,176 @@ impl Store {
     }
 }
 
+/// The store while no other app writes to it ([`Store::write`]).
+pub(crate) struct Writer<'a>(&'a Store);
+
+impl std::ops::Deref for Writer<'_> {
+    type Target = Store;
+
+    fn deref(&self) -> &Store {
+        self.0
+    }
+}
+
+impl Writer<'_> {
+    /// Keeps `new`; its id, and whether it is new. The same words again are
+    /// the memory that is there.
+    pub(crate) fn add(&self, new: New, now: i64) -> Told<(i64, bool)> {
+        let text = words::clean(new.text)?;
+        let known = self
+            .db
+            .query_row(
+                &format!("SELECT id FROM memories WHERE {HERE} AND text = ?2 COLLATE NOCASE"),
+                params![self.app, text],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(told)?;
+        if let Some(id) = known {
+            if new.writer.is_none() {
+                self.change(id, Change::default(), now)?;
+            }
+            return Ok((id, false));
+        }
+        self.room()?;
+        let waiting = new.writer.is_some();
+        if waiting {
+            self.may_wait()?;
+        }
+        if new.pinned {
+            self.fits(&text, 0)?;
+        }
+        let app = (!new.every).then_some(&self.app);
+        self.db
+            .execute(
+                "INSERT INTO memories (text, app, pinned, writer, source, created, updated, waiting, replaces)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8)",
+                params![
+                    text, app, new.pinned, new.writer, new.source, now, waiting, new.replaces
+                ],
+            )
+            .map_err(told)?;
+        Ok((self.db.last_insert_rowid(), true))
+    }
+
+    pub(crate) fn change(&self, id: i64, change: Change, now: i64) -> Told<()> {
+        let was = self.get(id)?;
+        let text = change
+            .text
+            .map_or_else(|| Ok(was.text.clone()), words::clean)?;
+        let pinned = change.pinned.unwrap_or(was.pinned);
+        if pinned && (!was.pinned || text.len() > was.text.len()) {
+            self.fits(&text, id)?;
+        }
+        // One the user pinned since is not an agent's to replace.
+        let replaced = was
+            .replaces
+            .filter(|_| was.waiting)
+            .and_then(|old| self.get(old).ok())
+            .filter(|old| !old.pinned);
+        let app = match (change.every, &replaced) {
+            (Some(true), _) => None,
+            (Some(false), _) => Some(self.app.clone()),
+            (None, Some(old)) => old.app.clone(),
+            (None, None) => was.app,
+        };
+        // Pinning it is no news about it: it keeps its place in the list.
+        let same = text == was.text;
+        let updated = if same {
+            was.updated
+        } else {
+            now
+        };
+        // New words are whose they are now.
+        let writer = if same {
+            was.writer.as_deref()
+        } else {
+            None
+        };
+        self.db
+            .execute(
+                "UPDATE memories SET text = ?2, app = ?3, pinned = ?4, updated = ?5, writer = ?6,
+                 waiting = 0, replaces = NULL WHERE id = ?1",
+                params![id, text, app, pinned, updated, writer],
+            )
+            .map_err(told)?;
+        replaced.map_or(Ok(()), |old| self.forget(old.id, now))
+    }
+
+    /// Forgets one, for now: [`Writer::restore`] brings it back.
+    pub(crate) fn forget(&self, id: i64, now: i64) -> Told<()> {
+        self.get(id)?;
+        self.db
+            .execute("UPDATE memories SET forgotten = ?2 WHERE id = ?1", [
+                id, now,
+            ])
+            .map(drop)
+            .map_err(told)
+    }
+
+    /// Brings back one the app forgot, if there is still room for it.
+    pub(crate) fn restore(&self, id: i64) -> Told<()> {
+        let was = self
+            .db
+            .query_row(
+                &format!(
+                    "SELECT {FIELDS} FROM memories
+                     WHERE id = ?1 AND (app IS NULL OR app = ?2) AND forgotten IS NOT NULL"
+                ),
+                params![id, self.app],
+                read,
+            )
+            .optional()
+            .map_err(told)?;
+        let Some(was) = was else {
+            // Another window may have brought it back already.
+            return self
+                .get(id)
+                .map(drop)
+                .map_err(|_| "It was forgotten for good".to_owned());
+        };
+        self.room()?;
+        if was.waiting {
+            self.may_wait()?;
+        }
+        if was.pinned {
+            self.fits(&was.text, id)?;
+        }
+        self.db
+            .execute("UPDATE memories SET forgotten = NULL WHERE id = ?1", [id])
+            .map(drop)
+            .map_err(told)
+    }
+
+    /// An error if no more are kept.
+    fn room(&self) -> Told<()> {
+        let kept: i64 = self
+            .db
+            .query_row(
+                "SELECT count(*) FROM memories WHERE forgotten IS NULL",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(told)?;
+        if kept >= MOST {
+            return Err(format!(
+                "{MOST} memories are kept, the most there can be: forget some first"
+            ));
+        }
+        Ok(())
+    }
+
+    /// An error if the user has enough to look at.
+    fn may_wait(&self) -> Told<()> {
+        if self.waiting()? >= WAITING {
+            return Err(format!(
+                "{WAITING} wait for the user to keep them, the most there can be"
+            ));
+        }
+        Ok(())
+    }
+}
+
 fn read(row: &Row) -> Result<Memory> {
     Ok(Memory {
         id: row.get(0)?,
@@ -306,6 +447,8 @@ fn read(row: &Row) -> Result<Memory> {
         writer: row.get(4)?,
         source: row.get(5)?,
         updated: row.get(6)?,
+        waiting: row.get(7)?,
+        replaces: row.get(8)?,
     })
 }
 
@@ -322,7 +465,7 @@ fn ready(mut db: Connection) -> Result<Connection> {
     db.busy_timeout(Duration::from_secs(5))?;
     db.pragma_update(None, "journal_mode", "WAL")?;
     db.pragma_update(None, "synchronous", "NORMAL")?;
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version: u32 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
     for (step, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
         tx.execute_batch(sql)?;

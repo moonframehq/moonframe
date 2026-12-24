@@ -1,6 +1,7 @@
 -- The brain button and its panel: what the user and their agents asked to
 -- remember. The pinned, which every new chat is told, come first, then the
--- newest; a search finds by words. Each can be pinned, corrected and
+-- newest, after what agents saved and the user has not kept yet; a search
+-- finds by words. Each can be pinned, corrected and
 -- forgotten in place. The button pops up with the first memory, and a dot
 -- on it says an agent saved one since the panel was last open. The
 -- `memories` provider keeps them (crates/moonframe-memories) and hears only
@@ -10,7 +11,7 @@ local icon_button = use "icon-button"
 local search_field = use "search-field"
 local switch = use "switch"
 
-type Memory = { id: string, text: string, every: boolean, pinned: boolean, agent: string?, window: string?, time: number? }
+type Memory = { id: string, text: string, every: boolean, pinned: boolean, waiting: boolean?, agent: string?, window: string?, time: number? }
 
 type Props = {
 	id: string?,
@@ -26,8 +27,9 @@ type Props = {
 type State = {
 	open: boolean,
 	query: string,
-	-- What the search found, by id; nil without one.
-	found: { string }?,
+	-- What the search found, whole, as the list has only the newest; nil
+	-- without one.
+	found: { Memory }?,
 	all: boolean,
 	-- The memory being changed, or `NEW`, and what is typed.
 	editing: string?,
@@ -50,6 +52,14 @@ local MOST = 100
 
 local function tell(props: Props, msg: any): any
 	return { to = props.to or "provider:memories", msg = msg }
+end
+
+-- After a change, what is found is searched anew.
+local function again(state: State, props: Props, reply: any): { any }?
+	if state.found and reply.ok and reply.action ~= "search" and reply.action ~= "look" then
+		return { tell(props, { search = state.query }) }
+	end
+	return nil
 end
 
 local function edit(state: State, id: string?, text: string, every: boolean)
@@ -94,7 +104,7 @@ local function row(memory: Memory, state: State, props: Props): Element
 		class = "memories-row",
 		align = "start",
 		shrink = false,
-		icon_button {
+		if memory.waiting then icon_button { icon = "check", size = "small", tone = "accent", tooltip = "Keep: chats may find it", msg = { keep = memory.id } } else icon_button {
 			icon = "pin",
 			size = "small",
 			tone = if memory.pinned then "accent" else nil,
@@ -129,10 +139,12 @@ local function heading(text: string, detail: string?): Element
 	}
 end
 
-local function find(props: Props, id: string): Memory?
-	for _, memory in (props.memories and props.memories.list) or {} do
-		if memory.id == id then
-			return memory
+local function find(props: Props, state: State, id: string): Memory?
+	for _, list in { (props.memories and props.memories.list) or {}, state.found or {} } do
+		for _, memory: Memory in list do
+			if memory.id == id then
+				return memory
+			end
 		end
 	end
 	return nil
@@ -156,15 +168,12 @@ local function listed(state: State, props: Props): ({ any }, number)
 	local list: { Memory } = (props.memories and props.memories.list) or {}
 	local rows: { any } = {}
 	if state.found then
-		for _, id in state.found do
-			local memory = find(props, id)
-			if memory and #rows < MOST then
-				table.insert(rows, row(memory, state, props))
-			end
+		for _, memory in state.found do
+			table.insert(rows, row(find(props, state, memory.id) or memory, state, props))
 		end
 		return rows, 0
 	end
-	local pinned, others = 0, 0
+	local pinned, waiting, others = 0, 0, 0
 	for _, memory in list do
 		if memory.pinned then
 			if pinned == 0 then
@@ -174,12 +183,21 @@ local function listed(state: State, props: Props): ({ any }, number)
 			table.insert(rows, row(memory, state, props))
 		end
 	end
+	for _, memory in list do
+		if memory.waiting and not memory.pinned then
+			waiting += 1
+			if waiting == 1 then
+				table.insert(rows, heading("For you to keep", "No other chat knows yet"))
+			end
+			table.insert(rows, row(memory, state, props))
+		end
+	end
 	local most = if state.all then MOST else RECENT
 	for _, memory in list do
-		if not memory.pinned then
+		if not memory.pinned and not memory.waiting then
 			others += 1
 			if others == 1 then
-				table.insert(rows, heading(if pinned > 0 then "Others" else "Newest", "Found when a chat needs them"))
+				table.insert(rows, heading(if pinned + waiting > 0 then "Others" else "Newest", "Found when a chat needs them"))
 			end
 			if others <= most then
 				table.insert(rows, row(memory, state, props))
@@ -318,6 +336,7 @@ memories { id = "memories", memories = app.memories, name = "Simple" }
 			else
 				state.problem = msg.error
 			end
+			return state, again(state, props, msg)
 		elseif msg.action == "search" and msg.ok then
 			-- One for words typed since is on its way.
 			if msg.search == state.query then
@@ -325,15 +344,18 @@ memories { id = "memories", memories = app.memories, name = "Simple" }
 			end
 		elseif msg.reply ~= nil then
 			state.problem = if msg.ok then nil else msg.error
+			return state, again(state, props, msg)
 		elseif msg.edit then
-			local memory = find(props, msg.edit)
+			local memory = find(props, state, msg.edit)
 			if memory then
 				edit(state, memory.id, memory.text, memory.every)
 			end
+		elseif msg.keep then
+			return state, { tell(props, { keep = msg.keep }) }
 		elseif msg.pin then
 			return state, { tell(props, { change = msg.pin, pinned = msg.on }) }
 		elseif msg.forget then
-			local memory = find(props, msg.forget)
+			local memory = find(props, state, msg.forget)
 			state.forgotten = memory and { id = memory.id, text = memory.text }
 			return state, { tell(props, { forget = msg.forget }) }
 		else

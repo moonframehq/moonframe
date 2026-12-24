@@ -763,7 +763,7 @@ impl Chats {
     /// `context`, after the words the app has for new chats while `id` is one.
     fn with_words(&self, id: &str, context: Option<String>) -> Option<String> {
         let fresh = lock(&self.state).chat(id).is_some_and(|chat| chat.fresh);
-        let words = moonframe_providers::mcp::words().filter(|_| fresh);
+        let words = fresh.then(moonframe_providers::mcp::words).flatten();
         match (words, context) {
             (Some(words), Some(context)) => Some(format!("{context}\n\n{words}")),
             (words, context) => words.or(context),

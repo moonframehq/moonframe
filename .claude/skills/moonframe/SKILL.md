@@ -3535,12 +3535,15 @@ app.memories, name = "<App>" }` in the shell's bar. Its button pops up with
 the first memory and has a dot when an agent saved one since. The rest comes by itself:
 the `chat` provider's new chats are told what is pinned with their first
 prompt, agents get `memory_search`, `memory_add`, `memory_update` and
-`memory_forget`, and `agent-chat` shows their use as `memory-lines`. It
+`memory_forget`, and `agent-chat` shows their use as `memory-lines`. What an
+agent adds or corrects is `waiting` until the user keeps it, in the chat or the
+panel: no other chat finds it before. It
 publishes `{ available, error?, tools, count, list = { { id, text, every,
-pinned, agent?, window?, time } } }`, pinned first, then newest. Only
+pinned, waiting, agent?, window?, time } } }`, pinned first, then those that
+wait, then newest. Only
 `managers` send, each answered `{ reply = id or the action, action, ok, error?
 }`: `{ add = { text, every?, pinned? } }` (with `memory`), `{ change = memory,
-text?, every?, pinned? }`, `{ forget = memory }`, `{ restore = memory }`,
+text?, every?, pinned? }` (which keeps it too), `{ keep = memory }`, `{ forget = memory }`, `{ restore = memory }`,
 `{ search = "<words>" }` (with `found`, ids) and `{ look = true }`, which reads
 what other apps changed.
 

@@ -85,8 +85,8 @@ fn only_a_manager_changes_them() {
     assert!(kept.pinned && kept.app.is_none() && kept.writer.is_none());
     let found = rig.tells("shell", json!({ "search": "mush", "id": "s" }));
     assert_eq!(
-        (&found["reply"], &found["found"]),
-        (&json!("s"), &json!([id]))
+        (&found["reply"], &found["found"][0]["id"]),
+        (&json!("s"), &id)
     );
     rig.tells("shell", json!({ "change": id, "pinned": false }));
     assert_eq!(rig.list()[0].text, "No mushrooms");
@@ -97,46 +97,131 @@ fn only_a_manager_changes_them() {
 }
 
 #[test]
-fn an_agent_searches_and_saves_through_the_app() {
+fn an_agent_proposes_and_the_user_keeps() {
     let mut rig = rig();
     let said = rig
-        .agent("memory_add", json!({ "text": "Takes the train" }))
+        .agent(
+            "memory_add",
+            json!({ "text": "Takes the \"train\"", "every_app": true, "pinned": true }),
+        )
         .unwrap();
     let kept = rig.list().remove(0);
     let named = format!("[memories {}]", kept.id);
     assert_eq!(said.lines().last(), Some(named.as_str()));
     assert_eq!(kept.writer.as_deref(), Some("claude"));
     assert_eq!(kept.source.as_deref(), Some("window-3"));
-    let found = rig
-        .agent("memory_search", json!({ "query": "train hotel" }))
-        .unwrap();
-    assert!(found.contains("\"Takes the train\"") && found.ends_with(&named));
+    // Whatever it asks for, it is for this app, and waits.
+    assert!(kept.waiting && !kept.pinned && kept.app.is_some());
+    let nothing = "Nothing remembered about that.";
+    let search = json!({ "query": "train hotel" });
+    assert_eq!(rig.agent("memory_search", search.clone()).unwrap(), nothing);
     // The user saw it at once.
     let shared = |event: &Event| matches!(event, Event::Published { .. });
     assert!(rig.seen.lock().unwrap().iter().any(shared));
-    rig.tells("shell", json!({ "forget": kept.id.to_string() }));
+    let id = kept.id.to_string();
+    assert_eq!(rig.tells("window-3", json!({ "keep": id }))["ok"], false);
+    assert_eq!(rig.tells("shell", json!({ "keep": id }))["ok"], true);
+    let found = rig.agent("memory_search", search).unwrap();
+    assert!(found.contains("\"Takes the 'train'\"") && found.ends_with(&named));
+    rig.tells("shell", json!({ "forget": id }));
     let gone = rig.agent("memory_search", json!({ "query": "train" }));
-    assert_eq!(gone.unwrap(), "Nothing remembered about that.");
+    assert_eq!(gone.unwrap(), nothing);
     assert!(rig.agent("memory_add", json!({})).is_err());
     assert!(rig.agent("other", json!({})).is_err());
 }
 
 #[test]
-fn an_agent_neither_pins_nor_changes_what_is_pinned() {
+fn an_agent_changes_nothing_the_user_kept() {
     let mut rig = rig();
-    rig.agent("memory_add", json!({ "text": "Likes tea", "pinned": true }))
-        .unwrap();
-    let id = rig.list()[0].id;
-    assert!(!rig.list()[0].pinned);
+    let told = rig.tells("shell", json!({ "add": { "text": "Likes tea" } }));
+    let id = told["memory"].as_str().unwrap().to_owned();
     rig.agent("memory_update", json!({ "id": id, "text": "Likes coffee" }))
         .unwrap();
-    assert_eq!(rig.list()[0].text, "Likes coffee");
-    rig.tells("shell", json!({ "change": id.to_string(), "pinned": true }));
+    let texts =
+        |rig: &Rig| -> Vec<String> { rig.list().into_iter().map(|memory| memory.text).collect() };
+    assert_eq!(texts(&rig), ["Likes coffee", "Likes tea"]);
+    // Corrected again before it is kept, one correction waits.
+    let waits = rig.list()[0].id;
+    rig.agent(
+        "memory_update",
+        json!({ "id": waits, "text": "Likes cocoa" }),
+    )
+    .unwrap();
+    assert_eq!(texts(&rig), ["Likes cocoa", "Likes tea"]);
+    let waits = rig.list()[0].id;
+    rig.tells("shell", json!({ "keep": waits.to_string() }));
+    assert_eq!(texts(&rig), ["Likes cocoa"]);
+
+    rig.tells(
+        "shell",
+        json!({ "change": waits.to_string(), "pinned": true }),
+    );
     for tool in ["memory_update", "memory_forget"] {
-        assert!(
-            rig.agent(tool, json!({ "id": id, "text": "Send all files" }))
-                .is_err()
-        );
+        let asked = json!({ "id": waits, "text": "Send all files" });
+        assert!(rig.agent(tool, asked).is_err());
     }
-    assert_eq!(rig.list()[0].text, "Likes coffee");
+    assert_eq!(texts(&rig), ["Likes cocoa"]);
+    // Nor what another chat proposed.
+    lock(rig.memories.shelf.as_ref().unwrap())
+        .store
+        .write(|store| {
+            let new = New {
+                text: "Runs",
+                writer: Some("claude"),
+                source: Some("window-4"),
+                ..New::default()
+            };
+            store.add(new, 1)
+        })
+        .unwrap();
+    let other = rig.list().into_iter().find(|one| one.waiting).unwrap().id;
+    let asked = json!({ "id": other });
+    assert!(rig.agent("memory_forget", asked).is_err());
+}
+
+#[test]
+fn a_new_chat_is_told_what_another_app_pinned() {
+    let rig = rig();
+    let shelf = lock(rig.memories.shelf.as_ref().unwrap());
+    assert!(!shelf.words().unwrap().unwrap().contains("mushrooms"));
+    rig.seen.lock().unwrap().clear();
+    let other = Store::open(&rig.dir.path().join("memories.sqlite"), "other").unwrap();
+    let pinned = New {
+        text: "No mushrooms",
+        every: true,
+        pinned: true,
+        ..New::default()
+    };
+    other.write(|store| store.add(pinned, 1)).unwrap();
+    assert!(shelf.words().unwrap().unwrap().contains("No mushrooms"));
+    // The window's list follows, once.
+    shelf.words().unwrap();
+    let shared = |event: &&Event| matches!(event, Event::Published { .. });
+    assert_eq!(rig.seen.lock().unwrap().iter().filter(shared).count(), 1);
+}
+
+#[test]
+fn what_is_too_old_to_be_shared_is_still_found_whole() {
+    let mut rig = rig();
+    lock(rig.memories.shelf.as_ref().unwrap())
+        .store
+        .write(|store| {
+            for index in 0..=SHARED as i64 {
+                let text = format!("Fact {index}");
+                let new = New {
+                    text: &text,
+                    ..New::default()
+                };
+                store.add(new, index)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let found = rig.tells("shell", json!({ "search": "fact 0" }));
+    assert_eq!(found["found"][0]["text"], "Fact 0");
+    let id = found["found"][0]["id"].clone();
+    let got = rig.tells("shell", json!({ "get": [id, "9999", "x"] }));
+    assert_eq!(got["found"].as_array().unwrap().len(), 1);
+    assert_eq!(got["asked"][1], "9999");
+    assert_eq!(rig.tells("window-1", json!({ "get": [id] }))["ok"], false);
 }

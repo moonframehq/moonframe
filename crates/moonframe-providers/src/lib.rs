@@ -92,6 +92,7 @@ mod secrets;
 #[cfg(all(unix, feature = "socket"))]
 mod socket;
 pub mod source_files;
+mod starting;
 #[cfg(feature = "storage")]
 mod storage;
 mod stream;
@@ -139,6 +140,7 @@ pub use capability::AsyncHostCapability;
 pub use {
     discovery::Discovery,
     run_state::{RunState, State as RunStage, Why as RunEnd},
+    starting::started,
 };
 
 use {
@@ -749,6 +751,8 @@ impl Providers {
                 publisher,
             };
             let native = self.natives.get(name.as_str()).cloned();
+            let starting = matches!(context.manifest.kind, Kind::Native)
+                .then(|| starting::Starting::new(&name));
             let spawned = thread::Builder::new()
                 .name(format!("provider-{name}"))
                 .spawn(move || {
@@ -778,7 +782,7 @@ impl Providers {
                             RunEnd::Failed,
                             false,
                         ),
-                        Kind::Native => native::run(&context, native),
+                        Kind::Native => native::run(&context, native, starting),
                         Kind::Static { .. } => fixed::run(&context),
                     }
                 });

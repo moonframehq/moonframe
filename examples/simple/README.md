@@ -92,9 +92,11 @@ not installed, with the first agent that is.
   agent saved another since you last looked. Search them, correct them in place, and forget
   them (**Undo** brings one back). Pin one and every new chat is told it with
   its first prompt; the others an agent searches when it needs them. A chat
-  shows quietly what it recalled and what it saved, with **Edit** and **Undo**.
-  Agents save and search without asking, ask before they correct or forget one,
-  and can neither pin nor touch what you pinned. Passwords and keys are
+  shows quietly what it recalled, and the sentence an agent wants to save, to
+  **Keep**, edit or refuse: until you keep it, no other chat knows of it, and it
+  waits under the brain. A correction waits the same way, beside the old one.
+  Agents ask before they forget one, and can neither pin nor touch what you
+  pinned, nor save for your other apps. Passwords and keys are
   refused. They are in `~/.local/state/moonframe/memories.sqlite`, which your
   Moonframe apps share: each memory is for every app, or for Simple alone
   (`providers/memories`).

@@ -161,7 +161,7 @@ ship only their selected components.
 | `storage` | The `storage` capability: a wasm provider's own data (keys and JSON values in an SQLite file of its own), kept across launches. Off by default. |
 | `secrets` | The `secrets` capability: a wasm provider's own sign-in secrets, in the system's keyring. Off by default. |
 | `feeds` | The `feeds` native provider: the RSS, Atom and JSON feeds the user follows, for `use "feed-reader"`. An app ships `providers/feeds/provider.toml` with the mod that draws the reader in `writers`. Off by default. |
-| `memories` | The `memories` native provider: what the user and their agents want remembered, shared by the user's apps, for `use "memories"`, with tools for agents (`moonframe mcp memories`, on Unix); what is pinned goes with each new chat's first prompt. An app ships `providers/memories/provider.toml` with the mod that draws the panel in `managers`. Off by default. |
+| `memories` | The `memories` native provider: what the user and their agents want remembered, shared by the user's apps, for `use "memories"`, with tools for agents (`moonframe mcp memories`, on Unix); what an agent saves waits for the user to keep it, and what is pinned goes with each new chat's first prompt. An app ships `providers/memories/provider.toml` with the mod that draws the panel in `managers`. Off by default. |
 | `files` | The `files` capability: wasm providers read the files the user picked, once a mod hands them over with `app:allow-files` (macOS and Linux). Off by default. |
 | `browser` | Native web views and Wry on macOS/Windows, and `app:pdf` (pages made into PDF files, macOS). Linux keeps its system-browser fallback. |
 | `terminal` | Terminal rendering, local PTYs and tmux; choose an engine below to run a shell. |

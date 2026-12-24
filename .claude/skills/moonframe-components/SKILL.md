@@ -421,6 +421,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`diagram-card`](#diagram-card) | Agents | In a chat or an agent run, for the `app.diagrams` entry its `diagram_*` tool calls showed (`tool-group` and `agent-run` draw it from their `diagrams` prop). For a diagram the mod owns use `ui.diagram`; for Mermaid in an answer a ```mermaid fence draws by itself. |
 | [`feedback`](#feedback) | Agents | Let the user ask for a change to the app itself, from inside it, and follow what the agent does (`app.acp`). For one run on its own use `agent-run`; for a plain form use `dialog`; for chatting with an agent use `composer`. |
 | [`memories`](#memories) | Agents | In the bar of an app with chats that has the `memories` provider (`app.memories`); the mod that draws it must be in the provider's `managers`. `agent-chat` shows what a chat recalled and saved by itself. |
+| [`memory-find`](#memory-find) | Agents | Inside a component that names memories by id, as `memory-lines` does. |
 | [`memory-lines`](#memory-lines) | Agents | `tool-group` draws it for the `memory_*` calls in it, given `memories = app.memories`; for the whole list use `memories`. |
 | [`accordion`](#accordion) | Containers | A stack of foldable sections of the same kind: a merge request's checks, files and activity, or groups of settings. The mod decides whether opening one closes the others. For one foldable block use `collapsible`; for sidebar groups use `sidebar-section`; for switching between views use `tabs`. |
 | [`card`](#card) | Containers | A titled box around related content inside a panel or page; for a whole sidebar section use `ui.panel`, for a plain heading use `section`. |
@@ -901,9 +902,27 @@ local memories = use "memories"
 memories { id = "memories", memories = app.memories, name = "Simple" }
 ```
 
+#### `memory-find`
+
+**Memory Find.** Asks for memories `app.memories` is too short to list, once, and tells its parent; draws nothing.
+
+**When:** Inside a component that names memories by id, as `memory-lines` does.
+
+| Prop | Meaning |
+| --- | --- |
+| `id` | names it: one for each set of ids |
+| `ids` | the memories to find; at most 100 |
+| `to` | where it asks (default "provider:memories") |
+
+```lua
+local memory_find = use "memory-find"
+
+memory_find { id = "example", ids = { "1" }, to = "demo" }
+```
+
 #### `memory-lines`
 
-**Memory Lines.** What an agent recalled and remembered, as quiet lines in its chat, with Edit and Undo.
+**Memory Lines.** What an agent recalled and remembered, as quiet lines in its chat, what waits for the user to keep it whole, with Keep, Edit and No.
 
 **When:** `tool-group` draws it for the `memory_*` calls in it, given `memories = app.memories`; for the whole list use `memories`.
 
@@ -914,12 +933,12 @@ memories { id = "memories", memories = app.memories, name = "Simple" }
 | `memories` | `app.memories`, for their words as they are now |
 | `to` | where changes go (default "provider:memories"), whose `managers` the drawing mod must be in |
 
-**Styles:** `.memory-line` `.memory-line-found`
+**Styles:** `.memory-line` `.memory-line-found` `.memory-line-waiting`
 
 ```lua
 local memory_lines = use "memory-lines"
 
-memory_lines { calls = { { detail = "[memories 1]", id = "a", status = "done", title = "memory_search" }, { detail = "[memories 2]", id = "b", status = "done", title = "memory_add" } }, id = "example", memories = { list = { { every = false, id = "1", pinned = false, text = "Takes the train rather than a flight." }, { every = false, id = "2", pinned = false, text = "Prefers small hotels near the station." } } }, to = "demo" }
+memory_lines { calls = { { detail = "[memories 1]", id = "a", status = "done", title = "memory_search" }, { detail = "[memories 2]", id = "b", status = "done", title = "memory_add" } }, id = "example", memories = { list = { { every = false, id = "1", pinned = false, text = "Takes the train rather than a flight." }, { agent = "claude", every = false, id = "2", pinned = false, text = "Prefers small hotels near the station.", waiting = true } } }, to = "demo" }
 ```
 
 ### Containers
