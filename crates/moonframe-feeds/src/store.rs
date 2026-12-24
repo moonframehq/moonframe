@@ -318,7 +318,7 @@ impl Store {
                         "id": row.get::<_, i64>(0)?.to_string(),
                         "title": row.get::<_, String>(2)?,
                         "host": parse::host(site.as_deref().unwrap_or(&url)),
-                        "site": site,
+                        "site": site.as_deref().and_then(parse::origin),
                         "error": row.get::<_, Option<String>>(4)?,
                     }),
                 ))
@@ -422,6 +422,24 @@ mod tests {
 
     fn store() -> Store {
         Store::ready(Connection::open_in_memory().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_site_is_told_without_what_may_be_a_key() {
+        let mut store = store();
+        let secret = "https://ada:pass@a.example/private/key.json?token=1";
+        // A feed that names itself, or a relative link in it, as its page.
+        let mut own = feed("A", vec![]);
+        own.site = Some(secret.to_owned());
+        store
+            .add(secret, &own, &Validators::default(), 0, 0)
+            .unwrap();
+        let shared = store.shared().unwrap();
+        assert_eq!(shared["feeds"][0]["site"], "https://a.example");
+        assert_eq!(shared["feeds"][0]["host"], "a.example");
+        for part in ["ada", "pass", "private", "token"] {
+            assert!(!shared.to_string().contains(part), "{part}");
+        }
     }
 
     fn ids(shared: &Value) -> Vec<String> {

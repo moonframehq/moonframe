@@ -5127,7 +5127,7 @@ type ProviderFeedsFeed = {
 	title: string,
 	-- "example.com": where it is from.
 	host: string,
-	-- Its web page.
+	-- "https://example.com": its site, never a page of it.
 	site: string?,
 	unread: number,
 	-- Why it could not be fetched last time.

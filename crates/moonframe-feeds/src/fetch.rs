@@ -150,7 +150,8 @@ fn told(error: ureq::Error) -> String {
         ureq::Error::HostNotFound => "No server has this address, or you are offline".to_owned(),
         ureq::Error::Timeout(_) => "The server took too long".to_owned(),
         ureq::Error::BodyExceedsLimit(_) => "The feed is too large".to_owned(),
-        error => format!("The server cannot be reached: {error}"),
+        // Its words may hold the address, and every mod reads them.
+        _ => "The server cannot be reached".to_owned(),
     }
 }
 
@@ -224,6 +225,15 @@ mod tests {
         for bad in ["", "file:///etc/passwd", "javascript:alert(1)", "two words"] {
             assert!(address(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn an_error_never_tells_the_address() {
+        let uri = "https://a.example/private?token=1".to_owned();
+        assert_eq!(
+            told(ureq::Error::BadUri(uri)),
+            "The server cannot be reached"
+        );
     }
 
     #[test]

@@ -137,6 +137,13 @@ pub(crate) fn is_web(address: &str) -> bool {
             .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
 }
 
+/// The site `address` is on, without a sign-in, path or query: in a feed's own
+/// address any of them may be its key, and a feed may give that as its page.
+pub(crate) fn origin(address: &str) -> Option<String> {
+    let origin = url::Url::parse(address).ok()?.origin();
+    origin.is_tuple().then(|| origin.ascii_serialization())
+}
+
 /// The host of `address`, as a person reads it.
 pub(crate) fn host(address: &str) -> String {
     url::Url::parse(address)
