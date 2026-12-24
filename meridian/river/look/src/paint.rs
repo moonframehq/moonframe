@@ -10,7 +10,7 @@ use {
     std::{
         collections::HashMap,
         path::{Path, PathBuf},
-        rc::Rc,
+        sync::Arc,
     },
     tiny_skia::{
         BlendMode, Color, FillRule, FilterQuality, GradientStop, IntSize, LinearGradient, Paint,
@@ -22,12 +22,129 @@ use {
 // Control point distance that makes a cubic follow a quarter circle.
 const ARC: f32 = 0.552_284_8;
 const MAX_IMAGE: u32 = 8_192;
+// Cap decoded pictures kept in memory so a look cannot exhaust RAM.
+const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
+
+struct CachedImage {
+    used: u64,
+    stale: bool,
+    map: Arc<Pixmap>,
+}
+
+struct ImageCache {
+    entries: HashMap<(PathBuf, String), CachedImage>,
+    bytes: usize,
+    limit: usize,
+    clock: u64,
+}
+
+impl ImageCache {
+    fn new(limit: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            bytes: 0,
+            limit,
+            clock: 0,
+        }
+    }
+
+    fn get(&mut self, folder: &Path, src: &str) -> Option<(Arc<Pixmap>, bool)> {
+        let key = (folder.to_path_buf(), src.to_owned());
+        let entry = self.entries.get_mut(&key)?;
+        self.clock += 1;
+        entry.used = self.clock;
+        Some((Arc::clone(&entry.map), entry.stale))
+    }
+
+    fn insert(&mut self, folder: &Path, src: &str, map: Arc<Pixmap>) -> bool {
+        let size = map.data().len();
+        if size > self.limit {
+            return false;
+        }
+        let key = (folder.to_path_buf(), src.to_owned());
+        if let Some(entry) = self.entries.get_mut(&key) {
+            self.clock += 1;
+            entry.used = self.clock;
+            entry.stale = false;
+            let same = entry.map.width() == map.width()
+                && entry.map.height() == map.height()
+                && entry.map.data() == map.data();
+            if same {
+                return false;
+            }
+            self.bytes -= entry.map.data().len();
+            self.entries.remove(&key);
+        }
+        while self.bytes.saturating_add(size) > self.limit {
+            let Some(victim) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.used)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            if let Some(removed) = self.entries.remove(&victim) {
+                self.bytes -= removed.map.data().len();
+            }
+        }
+        self.clock += 1;
+        self.bytes += size;
+        self.entries.insert(key, CachedImage {
+            used: self.clock,
+            stale: false,
+            map,
+        });
+        true
+    }
+
+    fn mark_stale(&mut self) {
+        for entry in self.entries.values_mut() {
+            entry.stale = true;
+        }
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.bytes = 0;
+    }
+}
+
+/// Decode one picture inside a look's folder. Safe to call off the UI thread.
+pub fn decode_image(folder: &Path, src: &str) -> Result<Arc<Pixmap>, Error> {
+    let path = inside(folder, src)?;
+    let fail = |err: &dyn std::fmt::Display| Error::new(format!("{src}: {err}"));
+    let mut reader = image::ImageReader::open(&path)
+        .map_err(|err| fail(&err))?
+        .with_guessed_format()
+        .map_err(|err| fail(&err))?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_IMAGE);
+    limits.max_image_height = Some(MAX_IMAGE);
+    limits.max_alloc = Some(MAX_IMAGE_BYTES as u64);
+    reader.limits(limits);
+    let decoded = reader.decode().map_err(|err| fail(&err))?;
+    let bytes = (decoded.width() as usize)
+        .saturating_mul(decoded.height() as usize)
+        .saturating_mul(4);
+    if bytes > MAX_IMAGE_BYTES {
+        return Err(Error::new(format!("{src} is too large")));
+    }
+    let rgba = decoded.into_rgba8();
+    let mut map = Pixmap::new(rgba.width(), rgba.height())
+        .ok_or_else(|| Error::new(format!("{src} is empty")))?;
+    for (to, from) in map.pixels_mut().iter_mut().zip(rgba.pixels()) {
+        let [r, g, b, a] = from.0;
+        *to = tiny_skia::ColorU8::from_rgba(r, g, b, a).premultiply();
+    }
+    Ok(Arc::new(map))
+}
 
 /// Draws shapes. Keep one: fonts, glyphs and pictures stay loaded.
 pub struct Painter {
     fonts: FontSystem,
     glyphs: SwashCache,
-    images: HashMap<PathBuf, Rc<Pixmap>>,
+    images: ImageCache,
     spare: Vec<u8>,
     sans: String,
     mono: String,
@@ -173,11 +290,22 @@ impl Painter {
         Self {
             fonts: FontSystem::new_with_locale_and_db("en-US".into(), db),
             glyphs: SwashCache::new(),
-            images: HashMap::new(),
+            images: ImageCache::new(MAX_IMAGE_BYTES),
             spare: Vec::new(),
             sans,
             mono,
         }
+    }
+
+    /// Cap cached decoded images to `bytes`. Useful in tests.
+    pub fn with_image_limit(mut self, bytes: usize) -> Self {
+        self.images = ImageCache::new(bytes.min(MAX_IMAGE_BYTES));
+        self
+    }
+
+    /// Total decoded image bytes currently held in the cache.
+    pub fn cached_image_bytes(&self) -> usize {
+        self.images.bytes
     }
 
     /// Give back a picture's memory. Fresh pages cost more than the painting.
@@ -190,30 +318,15 @@ impl Painter {
         self.images.clear();
     }
 
-    fn image(&mut self, folder: &Path, src: &str) -> Result<Rc<Pixmap>, Error> {
-        let path = inside(folder, src)?;
-        if let Some(image) = self.images.get(&path) {
-            return Ok(Rc::clone(image));
-        }
-        let fail = |err: &dyn std::fmt::Display| Error::new(format!("{src}: {err}"));
-        let mut reader = image::ImageReader::open(&path)
-            .map_err(|err| fail(&err))?
-            .with_guessed_format()
-            .map_err(|err| fail(&err))?;
-        let mut limits = image::Limits::default();
-        limits.max_image_width = Some(MAX_IMAGE);
-        limits.max_image_height = Some(MAX_IMAGE);
-        reader.limits(limits);
-        let rgba = reader.decode().map_err(|err| fail(&err))?.into_rgba8();
-        let mut map = Pixmap::new(rgba.width(), rgba.height())
-            .ok_or_else(|| Error::new(format!("{src} is empty")))?;
-        for (to, from) in map.pixels_mut().iter_mut().zip(rgba.pixels()) {
-            let [r, g, b, a] = from.0;
-            *to = tiny_skia::ColorU8::from_rgba(r, g, b, a).premultiply();
-        }
-        let map = Rc::new(map);
-        self.images.insert(path, Rc::clone(&map));
-        Ok(map)
+    /// Keep cached pictures visible while a reload decodes replacements off-thread.
+    pub fn mark_stale(&mut self) {
+        self.images.mark_stale();
+    }
+
+    /// Store a pre-decoded picture in the bounded cache.
+    /// Returns `true` when the picture is new or its pixels changed.
+    pub fn insert_image(&mut self, folder: &Path, src: &str, image: Arc<Pixmap>) -> bool {
+        self.images.insert(folder, src, image)
     }
 
     fn picture(&self, map: &mut Pixmap, shape: &Shape, image: &Pixmap, tile: bool) {
@@ -328,9 +441,32 @@ impl Painter {
         &mut self,
         folder: &Path,
         drawing: &Drawing,
-        (width, height): (i32, i32),
+        size: (i32, i32),
         origin: (i32, i32),
     ) -> Result<Pixmap, Error> {
+        Ok(self.paint_inner(folder, drawing, size, origin, true)?.0)
+    }
+
+    /// Paint using only already-cached pictures, never reading from disk.
+    /// Returns the picture and any image names that are missing or stale.
+    pub fn paint_cached(
+        &mut self,
+        folder: &Path,
+        drawing: &Drawing,
+        size: (i32, i32),
+        origin: (i32, i32),
+    ) -> Result<(Pixmap, Vec<String>), Error> {
+        self.paint_inner(folder, drawing, size, origin, false)
+    }
+
+    fn paint_inner(
+        &mut self,
+        folder: &Path,
+        drawing: &Drawing,
+        (width, height): (i32, i32),
+        origin: (i32, i32),
+        blocking: bool,
+    ) -> Result<(Pixmap, Vec<String>), Error> {
         let size = |n: i32| u32::try_from(n).ok().filter(|n| *n <= MAX_IMAGE);
         let mut pixels = std::mem::take(&mut self.spare);
         pixels.clear();
@@ -341,6 +477,7 @@ impl Painter {
                 Pixmap::from_vec(pixels, IntSize::from_wh(w, h)?)
             })
             .ok_or_else(|| Error::new(format!("cannot draw {width}x{height}")))?;
+        let mut pending = Vec::new();
         for shape in &drawing.shapes {
             let mut shape = shape.clone();
             shape.x += origin.0 as f32;
@@ -376,13 +513,37 @@ impl Painter {
                 },
                 Kind::Text { .. } => self.text(&mut map, &shape),
                 Kind::Image { src, tile } => {
-                    let image = self.image(folder, src)?;
-                    self.picture(&mut map, &shape, &image, *tile);
+                    if blocking {
+                        let image = match self.images.get(folder, src) {
+                            Some((image, false)) => image,
+                            _ => {
+                                let image = decode_image(folder, src)?;
+                                self.images.insert(folder, src, Arc::clone(&image));
+                                image
+                            },
+                        };
+                        self.picture(&mut map, &shape, &image, *tile);
+                    } else {
+                        match self.images.get(folder, src) {
+                            Some((image, false)) => self.picture(&mut map, &shape, &image, *tile),
+                            Some((image, true)) => {
+                                self.picture(&mut map, &shape, &image, *tile);
+                                if !pending.iter().any(|name| name == src) {
+                                    pending.push(src.clone());
+                                }
+                            },
+                            None => {
+                                if !pending.iter().any(|name| name == src) {
+                                    pending.push(src.clone());
+                                }
+                            },
+                        }
+                    }
                 },
                 Kind::Shadow { radius, spread } => shadow(&mut map, &shape, *radius, *spread),
             }
         }
-        Ok(map)
+        Ok((map, pending))
     }
 
     /// Place one picture over another, for previews.

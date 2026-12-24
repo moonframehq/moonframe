@@ -266,13 +266,16 @@ impl Model {
 
     /// The frame whose tab row is under a point, ignoring the one being moved.
     pub fn tabs_at(&self, point: Point, moving: WindowId) -> Option<WindowId> {
-        for (screen, _) in self.screens().into_iter().rev() {
-            for (stack, rect) in self.frames(screen).into_iter().rev() {
-                if stack.id == moving || !rect.contains(point) {
-                    continue;
-                }
-                return (point.y < rect.y + self.insets.top).then_some(stack.id);
+        let screen = self
+            .layout
+            .visible_screens()
+            .rev()
+            .find(|s| s.clip.contains(point))?;
+        for view in self.layout.visible_windows(screen.id).rev() {
+            if view.id == moving || !view.clip.contains(point) {
+                continue;
             }
+            return (point.y < view.rect.y + self.insets.top).then_some(view.id);
         }
         None
     }
@@ -473,5 +476,18 @@ mod tests {
         assert_eq!(m.tabs_at(Point::new(r.x + 5, r.y + 5), three), Some(one));
         assert_eq!(m.tabs_at(Point::new(r.x + 5, r.y + 60), three), None);
         assert_eq!(m.tabs_at(Point::new(r.x + 5, r.y + 5), one), None);
+    }
+
+    #[test]
+    fn covered_rear_tabs_do_not_accept_drops() {
+        let mut m = model();
+        m.open(9, RIGHT, (300, 100), Some(Point::new(100, 290)));
+        m.pull(300);
+        m.let_go();
+        let (rear, moving) = (id(&m, 9), id(&m, 3));
+        // Below y=300 the front screen's wallpaper covers the rear window's tab.
+        assert_eq!(m.tabs_at(Point::new(120, 310), moving), None);
+        // Above y=300 the exposed strip of the rear tab still accepts a drop.
+        assert_eq!(m.tabs_at(Point::new(120, 295), moving), Some(rear));
     }
 }

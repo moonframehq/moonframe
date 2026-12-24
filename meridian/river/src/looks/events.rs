@@ -5,6 +5,7 @@ use {
         canvas::Canvas,
         config::Config,
         desk::{Client, Desk, painter},
+        images::ImageLoader,
         input::Action,
         model::Model,
         protocol::*,
@@ -58,6 +59,7 @@ pub fn run(desktop: &Path, folder: &Path) -> Result<(), Failure> {
         folder: folder.to_path_buf(),
         look,
         painter: painter(),
+        images: ImageLoader::new()?,
         cursor: Canvas::new(&compositor, &qh),
         compositor,
         shm: globals.bind(&qh, 1..=1, ())?,
@@ -133,6 +135,7 @@ fn dispatch(queue: &mut EventQueue<Desk>, desk: &mut Desk) -> Result<(), Failure
         let mut fds = [
             PollFd::new(&*queue, interest),
             PollFd::new(&desk.watch, PollFlags::IN),
+            PollFd::new(&desk.images, PollFlags::IN),
         ];
         let timeout = Timespec {
             tv_sec: wait as i64,
@@ -142,7 +145,11 @@ fn dispatch(queue: &mut EventQueue<Desk>, desk: &mut Desk) -> Result<(), Failure
             Ok(_) | Err(Errno::INTR) => {},
             Err(err) => return Err(err.into()),
         }
-        let (river, changed) = (fds[0].revents(), !fds[1].revents().is_empty());
+        let (river, changed, loaded) = (
+            fds[0].revents(),
+            !fds[1].revents().is_empty(),
+            !fds[2].revents().is_empty(),
+        );
         if river.contains(PollFlags::IN) {
             match guard.read() {
                 Ok(_) => {},
@@ -155,12 +162,16 @@ fn dispatch(queue: &mut EventQueue<Desk>, desk: &mut Desk) -> Result<(), Failure
                 return Err("River disconnected".into());
             }
         }
+        if loaded && desk.finish_images(&queue.handle()) {
+            desk.wm.manage_dirty();
+        }
         if changed {
             drain(desk);
             let name = desk.config.look.clone();
-            desk.wear(&name);
-            desk.paint_cursor(&queue.handle());
-            desk.wm.manage_dirty();
+            if desk.wear(&name) {
+                desk.paint_cursor(&queue.handle());
+                desk.wm.manage_dirty();
+            }
         }
         desk.tick();
     }
@@ -405,8 +416,10 @@ impl Dispatch<Window, ()> for Desk {
                 client.actual = Some((width, height));
                 client.proposed = None;
             },
-            PointerMoveRequested { .. } => s.actions.push(Action::Drag(client.id)),
-            PointerResizeRequested { .. } => s.actions.push(Action::Stretch(client.id)),
+            PointerMoveRequested { seat } => s.actions.push(Action::Drag(client.id, seat)),
+            PointerResizeRequested { seat, .. } => {
+                s.actions.push(Action::Stretch(client.id, seat));
+            },
             MaximizeRequested | UnmaximizeRequested => {
                 s.actions.push(Action::Zoom(client.id));
             },

@@ -7,17 +7,20 @@ use {
     super::{
         canvas::Canvas,
         desk::{Backdrop, Client, Desk, Place},
+        images::ImageLoader,
+        model::Stack,
         protocol::*,
     },
     meridian_layout::Rect,
-    meridian_look::{App, Drawing, Look, Painter, PanelInfo, ScreenInfo, Tab, WindowInfo},
-    std::time::Instant,
+    meridian_look::{App, Drawing, Frame, Look, Painter, PanelInfo, ScreenInfo, Tab, WindowInfo},
+    std::{collections::HashMap, time::Instant},
     wayland_client::QueueHandle,
 };
 
 /// What painting needs, borrowed apart from the surfaces being painted.
 struct Brush<'a> {
     painter: &'a mut Painter,
+    images: &'a mut ImageLoader,
     look: &'a Look,
     shm: &'a wl_shm::WlShm,
     qh: &'a QueueHandle<Desk>,
@@ -41,24 +44,28 @@ impl Brush<'_> {
                 return;
             },
         };
-        if canvas.size == size && canvas.drawing == drawing {
+        if !canvas.dirty && canvas.size == size && canvas.drawing == drawing {
             return;
         }
         let picture = self
             .painter
-            .paint(self.look.folder(), &drawing, size, canvas.origin);
-        let picture = match picture {
-            Ok(picture) => picture,
+            .paint_cached(self.look.folder(), &drawing, size, canvas.origin);
+        let (picture, pending) = match picture {
+            Ok(result) => result,
             Err(err) => {
                 println!("look failed: {err}");
                 return;
             },
         };
-        canvas.drawing = drawing;
-        canvas.size = size;
+        for src in pending {
+            self.images.request(self.look.folder(), &src);
+        }
         // Once synchronised, a commit must follow, so prepare the memory first.
         match canvas.buffer(self.shm, picture, self.painter, self.qh) {
             Ok(buffer) => {
+                canvas.drawing = drawing;
+                canvas.size = size;
+                canvas.dirty = false;
                 sync(canvas);
                 canvas.show(&buffer, size);
                 let took = start.elapsed().as_micros();
@@ -152,10 +159,161 @@ impl Desk {
                 }
             }
         }
+        if self.cursor.dirty {
+            self.paint_cursor(qh);
+        }
         self.paint_panel(qh);
         self.paint_screens(qh);
         self.paint_frames(qh);
         self.arrange();
+    }
+
+    /// Check that a replacement look can draw every part before swapping it in.
+    pub fn verify_look(&self, candidate: &Look) -> Result<(), meridian_look::Error> {
+        candidate.cursor()?;
+        candidate.panel(&self.panel_info())?;
+        for i in 0..self.config.screens.len() {
+            let mut info = self.screen_info(i);
+            if info.width <= 0 || info.height <= 0 {
+                (info.width, info.height) = (1280, 720);
+            }
+            candidate.screen(&info)?;
+        }
+        let names = self.names();
+        let focus = self.model.focused_window();
+        let mut checked_window = false;
+        for (screen, _) in self.model.screens() {
+            for (stack, _) in self.model.frames(screen) {
+                if let Some(info) = self.window_info(stack, &names, focus, candidate.frame) {
+                    candidate.window(&info)?;
+                    checked_window = true;
+                }
+            }
+        }
+        if !checked_window {
+            let sample = WindowInfo {
+                width: 400,
+                height: 300,
+                focused: true,
+                tabs: vec![Tab {
+                    title: "Window".into(),
+                    app: String::new(),
+                    active: true,
+                }],
+            };
+            candidate.window(&sample)?;
+        }
+        Ok(())
+    }
+
+    /// Install finished off-thread pictures and mark affected surfaces dirty.
+    /// Returns `true` if any visible surface needs a new render sequence.
+    pub fn finish_images(&mut self, qh: &QueueHandle<Self>) -> bool {
+        let mut redraw_visible = false;
+        let mut redraw_cursor = false;
+        let visible_screens: Vec<usize> = self
+            .model
+            .screens()
+            .into_iter()
+            .map(|(id, _)| id.0 as usize)
+            .collect();
+        for (folder, src, result) in self.images.drain() {
+            match result {
+                Ok(image) => {
+                    let changed = self.painter.insert_image(&folder, &src, image);
+                    if !changed || folder != self.look.folder() {
+                        continue;
+                    }
+                    for (i, backdrop) in self.backdrops.iter_mut().enumerate() {
+                        if backdrop.canvas.drawing.uses_image(&src) {
+                            backdrop.drawn = None;
+                            backdrop.canvas.dirty = true;
+                            if visible_screens.contains(&i) {
+                                redraw_visible = true;
+                            }
+                        }
+                    }
+                    for client in &mut self.clients {
+                        if let Some((canvas, _)) = &mut client.frame
+                            && canvas.drawing.uses_image(&src)
+                        {
+                            client.drawn = None;
+                            canvas.dirty = true;
+                            if client.shown {
+                                redraw_visible = true;
+                            }
+                        }
+                    }
+                    if let Some(panel) = &mut self.panel
+                        && panel.canvas.drawing.uses_image(&src)
+                    {
+                        panel.drawn = None;
+                        panel.canvas.dirty = true;
+                        redraw_visible = true;
+                    }
+                    if self.cursor.drawing.uses_image(&src) {
+                        self.cursor.dirty = true;
+                        redraw_cursor = true;
+                    }
+                },
+                Err(err) => println!("look image {src} failed: {err}"),
+            }
+        }
+        if redraw_cursor {
+            self.paint_cursor(qh);
+        }
+        redraw_visible
+    }
+
+    fn screen_info(&self, index: usize) -> ScreenInfo {
+        let out = self.model.output();
+        ScreenInfo {
+            width: out.width,
+            height: out.height,
+            name: self.config.screens[index].clone(),
+            index: index + 1,
+            front: self.model.front().0 as usize == index,
+            apps: self.apps(Some(index)),
+        }
+    }
+
+    fn panel_info(&self) -> PanelInfo {
+        let front = self.model.front().0 as usize;
+        PanelInfo {
+            time: self.minute.clone(),
+            screens: self.config.screens.clone(),
+            front: self.config.screens[front].clone(),
+            apps: self.apps(None),
+        }
+    }
+
+    fn window_info(
+        &self,
+        stack: &Stack,
+        names: &HashMap<u64, String>,
+        focus: Option<u64>,
+        insets: Frame,
+    ) -> Option<WindowInfo> {
+        let window = stack.window();
+        let actual = self.client(window)?.actual?;
+        let tabs = stack
+            .members
+            .iter()
+            .map(|id| Tab {
+                title: names.get(id).cloned().unwrap_or_default(),
+                app: self
+                    .client(*id)
+                    .map(|c| c.app_id.clone())
+                    .unwrap_or_default(),
+                active: *id == window,
+            })
+            .collect();
+        Some(WindowInfo {
+            width: actual.0 + insets.left + insets.right,
+            height: actual.1 + insets.top + insets.bottom,
+            focused: focus == Some(window),
+            tabs,
+        })
     }
 
     fn apps(&self, screen: Option<usize>) -> Vec<App> {
@@ -194,15 +352,8 @@ impl Desk {
 
     /// `sync` shows it together with the current render sequence.
     fn paint_screen(&mut self, index: usize, sync: bool, qh: &QueueHandle<Self>) {
-        let out = self.model.output();
-        let info = ScreenInfo {
-            width: out.width,
-            height: out.height,
-            name: self.config.screens[index].clone(),
-            index: index + 1,
-            front: self.model.front().0 as usize == index,
-            apps: self.apps(Some(index)),
-        };
+        let info = self.screen_info(index);
+        let size = (info.width, info.height);
         let Backdrop {
             canvas,
             shell,
@@ -214,11 +365,11 @@ impl Desk {
         }
         let mut brush = Brush {
             painter: &mut self.painter,
+            images: &mut self.images,
             look: &self.look,
             shm: &self.shm,
             qh,
         };
-        let size = (out.width, out.height);
         brush.paint("screen", canvas, self.look.screen(&info), size, |canvas| {
             canvas.cover(&self.compositor, size, qh);
             if sync {
@@ -229,13 +380,7 @@ impl Desk {
     }
 
     fn paint_panel(&mut self, qh: &QueueHandle<Self>) {
-        let front = self.model.front().0 as usize;
-        let info = PanelInfo {
-            time: self.minute.clone(),
-            screens: self.config.screens.clone(),
-            front: self.config.screens[front].clone(),
-            apps: self.apps(None),
-        };
+        let info = self.panel_info();
         let Some(panel) = &mut self.panel else {
             return;
         };
@@ -249,6 +394,7 @@ impl Desk {
                 if width > 0 && height > 0 {
                     let mut brush = Brush {
                         painter: &mut self.painter,
+                        images: &mut self.images,
                         look: &self.look,
                         shm: &self.shm,
                         qh,
@@ -275,27 +421,12 @@ impl Desk {
         for (screen, _) in self.model.screens() {
             for (stack, _) in self.model.frames(screen) {
                 let window = stack.window();
-                let tab = |id: &u64| Tab {
-                    title: names.get(id).cloned().unwrap_or_default(),
-                    app: self
-                        .client(*id)
-                        .map(|c| c.app_id.clone())
-                        .unwrap_or_default(),
-                    active: *id == window,
+                let Some(info) = self.window_info(stack, &names, focus, insets) else {
+                    continue;
                 };
-                let tabs = stack.members.iter().map(tab).collect();
+                let (width, height) = (info.width, info.height);
                 let Some(client) = self.clients.iter_mut().find(|c| c.id == window) else {
                     continue;
-                };
-                let Some(actual) = client.actual else {
-                    continue;
-                };
-                let (width, height) = self.model.outer(actual);
-                let info = WindowInfo {
-                    width,
-                    height,
-                    focused: focus == Some(window),
-                    tabs,
                 };
                 if client.drawn.as_ref() == Some(&info) {
                     continue;
@@ -310,6 +441,7 @@ impl Desk {
                 decoration.set_offset(-insets.left - shadow, -insets.top - shadow);
                 let mut brush = Brush {
                     painter: &mut self.painter,
+                    images: &mut self.images,
                     look: &self.look,
                     shm: &self.shm,
                     qh,
@@ -389,6 +521,7 @@ impl Desk {
         };
         let mut brush = Brush {
             painter: &mut self.painter,
+            images: &mut self.images,
             look: &self.look,
             shm: &self.shm,
             qh,

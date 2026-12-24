@@ -1,5 +1,5 @@
 use {
-    crate::shape::{Hit, Shape},
+    crate::shape::{Hit, Kind, Shape},
     mlua::{Function, Lua, LuaOptions, StdLib, Table, Value, VmState},
     std::{
         cell::Cell,
@@ -11,11 +11,27 @@ use {
 };
 
 const MAX_SHAPES: usize = 4_096;
+const MAX_VISITS: usize = MAX_SHAPES * 8;
 const MAX_DEPTH: usize = 8;
 const MAX_SOURCE: u64 = 1024 * 1024;
 const MEMORY: usize = 64 * 1024 * 1024;
 // A look draws between frames. One that loops forever must not hang the desktop.
 const BUDGET: Duration = Duration::from_millis(250);
+
+struct Budget<'a>(&'a Cell<Option<Instant>>);
+
+impl<'a> Budget<'a> {
+    fn arm(deadline: &'a Cell<Option<Instant>>) -> Self {
+        deadline.set(Some(Instant::now() + BUDGET));
+        Self(deadline)
+    }
+}
+
+impl Drop for Budget<'_> {
+    fn drop(&mut self) {
+        self.0.set(None);
+    }
+}
 
 #[derive(Debug)]
 pub struct Error(String);
@@ -61,6 +77,12 @@ impl Drawing {
     pub fn hit(&self, x: f32, y: f32) -> Option<&str> {
         let hit = self.hits.iter().rev().find(|h| h.contains(x, y))?;
         Some(&hit.name)
+    }
+
+    pub fn uses_image(&self, src: &str) -> bool {
+        self.shapes
+            .iter()
+            .any(|shape| matches!(&shape.kind, Kind::Image { src: name, .. } if name == src))
     }
 }
 
@@ -153,10 +175,21 @@ fn source(folder: &Path, name: &str) -> Result<String, Error> {
     fs::read_to_string(&path).map_err(fail)
 }
 
-fn collect(value: &Table, dx: f32, dy: f32, depth: usize, out: &mut Drawing) -> mlua::Result<()> {
+fn collect(
+    value: &Table,
+    dx: f32,
+    dy: f32,
+    depth: usize,
+    visits: &mut usize,
+    out: &mut Drawing,
+) -> mlua::Result<()> {
     if depth > MAX_DEPTH {
         return Err(mlua::Error::runtime("shapes are nested too deeply"));
     }
+    if *visits >= MAX_VISITS {
+        return Err(mlua::Error::runtime("too many shapes"));
+    }
+    *visits += 1;
     if value.contains_key("kind")? {
         if out.shapes.len() == MAX_SHAPES {
             return Err(mlua::Error::runtime("too many shapes"));
@@ -170,9 +203,14 @@ fn collect(value: &Table, dx: f32, dy: f32, depth: usize, out: &mut Drawing) -> 
     let x = dx + value.get::<Option<f32>>("x")?.unwrap_or(0.0);
     let y = dy + value.get::<Option<f32>>("y")?.unwrap_or(0.0);
     for child in value.sequence_values::<Value>() {
+        if *visits >= MAX_VISITS {
+            return Err(mlua::Error::runtime("too many shapes"));
+        }
         match child? {
-            Value::Table(t) => collect(&t, x, y, depth + 1, out)?,
-            Value::Boolean(false) => {},
+            Value::Table(t) => collect(&t, x, y, depth + 1, visits, out)?,
+            Value::Boolean(false) => {
+                *visits += 1;
+            },
             other => {
                 return Err(mlua::Error::runtime(format!(
                     "a shape cannot be a {}",
@@ -189,7 +227,7 @@ impl Look {
         let libs = StdLib::MATH | StdLib::STRING | StdLib::TABLE | StdLib::UTF8 | StdLib::BIT;
         let lua = Lua::new_with(libs, LuaOptions::default())?;
         lua.set_memory_limit(MEMORY)?;
-        let deadline = Rc::new(Cell::new(Some(Instant::now() + BUDGET)));
+        let deadline = Rc::new(Cell::new(None));
         let limit = Rc::clone(&deadline);
         lua.set_interrupt(move |_| match limit.get() {
             Some(end) if Instant::now() > end => {
@@ -197,6 +235,7 @@ impl Look {
             },
             _ => Ok(VmState::Continue),
         });
+        let _guard = Budget::arm(&deadline);
         let root = folder.to_path_buf();
         let parts = lua.create_table()?;
         let load = lua.create_function(move |lua, name: String| {
@@ -224,42 +263,54 @@ impl Look {
             bottom: inset(&edges, "bottom")?,
             shadow: inset(&edges, "shadow")?,
         };
-        let look = Self {
-            name: module.get("name")?,
+        let name: String = module.get("name")?;
+        let bar = inset(&module, "bar")?;
+        let stack = module.get::<Option<bool>>("stack")?.unwrap_or(false);
+        for part in ["window", "screen", "panel", "cursor"] {
+            match module.get::<Value>(part)? {
+                Value::Function(_) => {},
+                _ => return Err(Error(format!("look.luau needs a {part} function"))),
+            }
+        }
+        drop(_guard);
+        Ok(Self {
+            name,
             frame,
-            bar: inset(&module, "bar")?,
-            stack: module.get::<Option<bool>>("stack")?.unwrap_or(false),
+            bar,
+            stack,
             folder: folder.to_path_buf(),
             module,
             deadline,
             lua,
-        };
-        look.deadline.set(None);
-        for part in ["window", "screen", "panel", "cursor"] {
-            look.module
-                .get::<Function>(part)
-                .map_err(|_| Error(format!("look.luau needs a {part} function")))?;
-        }
-        Ok(look)
+        })
     }
 
     pub fn folder(&self) -> &Path {
         &self.folder
     }
 
-    fn call(&self, name: &str, arg: Table) -> Result<Table, Error> {
-        self.deadline.set(Some(Instant::now() + BUDGET));
+    /// Keep the deadline armed until the returned table has been fully read,
+    /// because `__index` or `__len` metamethods can run look code during reads.
+    fn run<T>(
+        &self,
+        name: &str,
+        arg: Table,
+        read: impl FnOnce(&Table) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let _guard = Budget::arm(&self.deadline);
         let result = self
             .module
             .get::<Function>(name)
-            .and_then(|f| f.call::<Table>(arg));
-        self.deadline.set(None);
-        result.map_err(|err| Error(format!("{name}: {err}")))
+            .and_then(|f| f.call::<Table>(arg))
+            .map_err(|err| Error(format!("{name}: {err}")))?;
+        read(&result)
     }
 
     fn drawing(name: &str, shapes: &Table) -> Result<Drawing, Error> {
         let mut out = Drawing::default();
-        collect(shapes, 0.0, 0.0, 0, &mut out).map_err(|err| Error(format!("{name}: {err}")))?;
+        let mut visits = 0;
+        collect(shapes, 0.0, 0.0, 0, &mut visits, &mut out)
+            .map_err(|err| Error(format!("{name}: {err}")))?;
         Ok(out)
     }
 
@@ -292,7 +343,7 @@ impl Look {
             tabs.push(item)?;
         }
         t.set("tabs", tabs)?;
-        Self::drawing("window", &self.call("window", t)?)
+        self.run("window", t, |shapes| Self::drawing("window", shapes))
     }
 
     pub fn screen(&self, info: &ScreenInfo) -> Result<Drawing, Error> {
@@ -303,20 +354,23 @@ impl Look {
         t.set("index", info.index)?;
         t.set("front", info.front)?;
         t.set("apps", self.apps(&info.apps)?)?;
-        Self::drawing("screen", &self.call("screen", t)?)
+        self.run("screen", t, |shapes| Self::drawing("screen", shapes))
     }
 
     /// The pointer's arrow and its size. Its tip is the top left corner.
     pub fn cursor(&self) -> Result<(i32, i32, Drawing), Error> {
-        let result = self.call("cursor", self.lua.create_table()?)?;
-        Self::sized("cursor", &result, 128)
+        let arg = self.lua.create_table()?;
+        self.run("cursor", arg, |result| Self::sized("cursor", result, 128))
     }
 
     fn sized(name: &str, result: &Table, most: i32) -> Result<(i32, i32, Drawing), Error> {
         let size = |key: &str| -> mlua::Result<i32> {
             Ok(result.get::<Option<i32>>(key)?.unwrap_or(0).clamp(0, most))
         };
-        let (width, height) = (size("width")?, size("height")?);
+        let (width, height) = (
+            size("width").map_err(|err| Error(format!("{name}: {err}")))?,
+            size("height").map_err(|err| Error(format!("{name}: {err}")))?,
+        );
         Ok((width, height, Self::drawing(name, result)?))
     }
 
@@ -327,7 +381,6 @@ impl Look {
         t.set("screens", info.screens.clone())?;
         t.set("front", info.front.as_str())?;
         t.set("apps", self.apps(&info.apps)?)?;
-        let result = self.call("panel", t)?;
-        Self::sized("panel", &result, 4_096)
+        self.run("panel", t, |result| Self::sized("panel", result, 4_096))
     }
 }

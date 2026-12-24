@@ -14,6 +14,8 @@ mod desk;
 #[cfg(target_os = "linux")]
 mod events;
 #[cfg(target_os = "linux")]
+mod images;
+#[cfg(target_os = "linux")]
 mod input;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod model;

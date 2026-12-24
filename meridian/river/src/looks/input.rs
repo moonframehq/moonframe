@@ -22,8 +22,8 @@ pub enum Action {
     CloseFocused,
     NextLook,
     /// An app that draws its own title bar asks for these.
-    Drag(u64),
-    Stretch(u64),
+    Drag(u64, Seat),
+    Stretch(u64, Seat),
     Zoom(u64),
 }
 
@@ -150,16 +150,18 @@ impl Desk {
                     }
                 },
                 Action::NextLook => self.next_look(),
-                Action::Drag(window) => {
+                Action::Drag(window, seat) => {
+                    self.model.select(window);
                     if let Some((stack, origin)) = self.frame_of(window) {
                         let tab = None;
-                        self.hold(Kind::Move { stack, origin, tab });
+                        self.start_grab(seat, Kind::Move { stack, origin, tab });
                     }
                 },
-                Action::Stretch(window) => {
+                Action::Stretch(window, seat) => {
+                    self.model.select(window);
                     if let Some((stack, origin)) = self.frame_of(window) {
                         let (wide, tall) = (true, true);
-                        self.hold(Kind::Resize {
+                        self.start_grab(seat, Kind::Resize {
                             stack,
                             origin,
                             wide,
@@ -191,23 +193,29 @@ impl Desk {
 
     fn hold(&mut self, kind: Kind) {
         // A quick click can be over before this sequence starts.
-        if self.grab.is_none()
-            && self.down
-            && let Some(seat) = self.seats.first()
+        if self.down
+            && let Some(seat) = self.seats.first().cloned()
         {
-            seat.op_start_pointer();
-            self.grab = Some(Grab {
-                seat: seat.clone(),
-                kind,
-                from: self.at,
-                delta: (0, 0),
-                released: false,
-                steps: 0,
-                first: Duration::ZERO,
-                worst: Duration::ZERO,
-                late: 0,
-            });
+            self.start_grab(seat, kind);
         }
+    }
+
+    fn start_grab(&mut self, seat: Seat, kind: Kind) {
+        if self.grab.is_some() || !self.seats.contains(&seat) {
+            return;
+        }
+        seat.op_start_pointer();
+        self.grab = Some(Grab {
+            seat,
+            kind,
+            from: self.at,
+            delta: (0, 0),
+            released: false,
+            steps: 0,
+            first: Duration::ZERO,
+            worst: Duration::ZERO,
+            late: 0,
+        });
     }
 
     fn pressed(&mut self, owner: Owner, name: &str) {

@@ -13,7 +13,7 @@ mod shape;
 
 pub use {
     look::{App, Drawing, Error, Frame, Look, PanelInfo, ScreenInfo, Tab, WindowInfo},
-    paint::Painter,
+    paint::{Painter, decode_image},
     shape::{Hit, Shape},
     tiny_skia::Pixmap,
 };

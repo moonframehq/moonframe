@@ -2,6 +2,7 @@ use {
     super::{
         canvas::Canvas,
         config::{App, Config},
+        images::ImageLoader,
         input::{Action, Grab},
         model::Model,
         protocol::*,
@@ -61,6 +62,7 @@ pub struct Desk {
     pub folder: PathBuf,
     pub look: Look,
     pub painter: Painter,
+    pub images: ImageLoader,
     pub model: Model,
     pub compositor: wl_compositor::WlCompositor,
     pub shm: wl_shm::WlShm,
@@ -159,19 +161,27 @@ impl Desk {
     }
 
     /// Load a look. A mistake in it leaves the current one on screen.
-    pub fn wear(&mut self, name: &str) {
-        self.follow(name);
-        match Look::load(&self.folder.join(name)) {
-            Ok(look) => {
-                self.config.look = name.to_owned();
-                (self.model.insets, self.model.bar) = (look.frame, look.bar);
-                self.look = look;
-                self.painter.clear();
-                self.redraw();
-                println!("look {name}");
+    pub fn wear(&mut self, name: &str) -> bool {
+        let candidate = match Look::load(&self.folder.join(name)) {
+            Ok(look) => look,
+            Err(err) => {
+                println!("look {name} failed: {err}");
+                return false;
             },
-            Err(err) => println!("look {name} failed: {err}"),
+        };
+        if let Err(err) = self.verify_look(&candidate) {
+            println!("look {name} failed: {err}");
+            return false;
         }
+        self.follow(name);
+        self.config.look = name.to_owned();
+        (self.model.insets, self.model.bar) = (candidate.frame, candidate.bar);
+        self.look = candidate;
+        self.painter.mark_stale();
+        self.images.bump();
+        self.redraw();
+        println!("look {name}");
+        true
     }
 
     /// Watch a look's folder. Editors save by writing or by renaming.
@@ -192,22 +202,22 @@ impl Desk {
 
     pub fn redraw(&mut self) {
         self.placed.clear();
-        // The same drawing can still use a changed picture file.
+        // Mark surfaces dirty without clearing their last good drawings or hits.
         for client in &mut self.clients {
             client.drawn = None;
             if let Some((canvas, _)) = &mut client.frame {
-                canvas.size = (0, 0);
+                canvas.dirty = true;
             }
         }
         for backdrop in &mut self.backdrops {
             backdrop.drawn = None;
-            backdrop.canvas.size = (0, 0);
+            backdrop.canvas.dirty = true;
         }
         if let Some(panel) = &mut self.panel {
             panel.drawn = None;
-            // An empty size means nothing is attached, so keep it real.
-            panel.canvas.drawing = Default::default();
+            panel.canvas.dirty = true;
         }
+        self.cursor.dirty = true;
     }
 
     pub fn app_running(&self, index: usize) -> Option<u64> {

@@ -20,6 +20,8 @@ pub struct Canvas {
     pub origin: (i32, i32),
     /// Zero while it shows nothing.
     pub size: (i32, i32),
+    /// Repaint even when the drawing matches, for reloaded files or images.
+    pub dirty: bool,
 }
 
 impl Canvas {
@@ -29,6 +31,7 @@ impl Canvas {
             drawing: Drawing::default(),
             origin: (0, 0),
             size: (0, 0),
+            dirty: false,
         }
     }
 
@@ -94,5 +97,6 @@ impl Canvas {
         self.surface.commit();
         self.size = (0, 0);
         self.drawing = Drawing::default();
+        self.dirty = false;
     }
 }

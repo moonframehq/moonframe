@@ -1,5 +1,7 @@
 use {
-    meridian_look::{App, Error, Look, Painter, PanelInfo, ScreenInfo, Tab, WindowInfo},
+    meridian_look::{
+        App, Error, Look, Painter, PanelInfo, Pixmap, ScreenInfo, Tab, WindowInfo, decode_image,
+    },
     std::{
         fs,
         path::{Path, PathBuf},
@@ -153,5 +155,130 @@ fn a_look_that_never_ends_is_stopped() -> Outcome {
 fn a_missing_part_is_named() -> Outcome {
     let folder = Folder::new("part", "return { name = 'x', frame = {} }")?;
     assert!(message(Look::load(&folder.0)).contains("needs a window function"));
+    Ok(())
+}
+
+#[test]
+fn a_metatable_loop_on_returned_table_is_stopped() -> Outcome {
+    let body = "return setmetatable({}, { __index = function() while true do end end })";
+    let folder = Folder::new("meta-window", &look(body))?;
+    let loaded = Look::load(&folder.0)?;
+    let start = Instant::now();
+    assert!(message(loaded.window(&window(&[]))).contains("too long"));
+    assert!(start.elapsed() < Duration::from_secs(2));
+
+    let module_loop = "return setmetatable({ name = 'x', frame = {} }, {
+        __index = function() while true do end end
+    })";
+    let folder = Folder::new("meta-load", module_loop)?;
+    let start = Instant::now();
+    assert!(message(Look::load(&folder.0)).contains("too long"));
+    assert!(start.elapsed() < Duration::from_secs(2));
+
+    let panel_loop = "local function none() return {} end
+        return { name = 'Test', frame = {}, window = none, screen = none, cursor = none,
+            panel = function()
+                return setmetatable({}, { __index = function() while true do end end })
+            end }";
+    let folder = Folder::new("meta-panel", panel_loop)?;
+    let loaded = Look::load(&folder.0)?;
+    let start = Instant::now();
+    let info = PanelInfo {
+        time: "12:00".into(),
+        screens: vec!["Desk".into()],
+        front: "Desk".into(),
+        apps: Vec::new(),
+    };
+    assert!(message(loaded.panel(&info)).contains("too long"));
+    assert!(start.elapsed() < Duration::from_secs(2));
+    Ok(())
+}
+
+#[test]
+fn aliased_empty_groups_are_bounded() -> Outcome {
+    let body = "local g = { false, false, false, false, false, false, false, false, false, false }
+        for _ = 1, 7 do g = { g, g, g, g, g, g, g, g, g, g } end
+        return g";
+    let folder = Folder::new("dag", &look(body))?;
+    let loaded = Look::load(&folder.0)?;
+    let start = Instant::now();
+    assert!(message(loaded.window(&window(&[]))).contains("too many shapes"));
+    assert!(start.elapsed() < Duration::from_secs(2));
+    Ok(())
+}
+
+fn save_solid_png(path: &Path, width: u32, height: u32, rgba: [u8; 4]) -> Outcome {
+    let mut map = Pixmap::new(width, height).ok_or("empty pixmap")?;
+    for pixel in map.data_mut().as_chunks_mut::<4>().0 {
+        *pixel = rgba;
+    }
+    map.save_png(path)?;
+    Ok(())
+}
+
+#[test]
+fn image_cache_stays_within_its_byte_limit() -> Outcome {
+    let body = "return {
+        { kind = 'image', src = 'a.png', width = 32, height = 32 },
+        { kind = 'image', src = 'b.png', width = 32, height = 32 },
+        { kind = 'image', src = 'c.png', width = 32, height = 32 },
+    }";
+    let folder = Folder::new("cache-cap", &look(body))?;
+    for (name, color) in [
+        ("a.png", [255, 0, 0, 255]),
+        ("b.png", [0, 255, 0, 255]),
+        ("c.png", [0, 0, 255, 255]),
+    ] {
+        save_solid_png(&folder.0.join(name), 32, 32, color)?;
+    }
+    let drawing = Look::load(&folder.0)?.window(&window(&[]))?;
+    // Each 32x32 RGBA picture is 4,096 bytes; cap at 2 pictures.
+    let mut painter = Painter::new(&[], &[], &[]).with_image_limit(8_192);
+    painter.paint(&folder.0, &drawing, (32, 32), (0, 0))?;
+    assert_eq!(painter.cached_image_bytes(), 8_192);
+    Ok(())
+}
+
+#[test]
+fn paint_cached_keeps_stale_images_and_reports_pending() -> Outcome {
+    let body = "return { { kind = 'image', src = 'wall.png', width = 8, height = 8 } }";
+    let folder = Folder::new("cached-img", &look(body))?;
+    let wall = folder.0.join("wall.png");
+    save_solid_png(&wall, 8, 8, [200, 40, 20, 255])?;
+    let drawing = Look::load(&folder.0)?.window(&window(&[]))?;
+    let mut painter = Painter::new(&[], &[], &[]);
+
+    // Cold cache does not touch disk and reports the missing picture.
+    let (blank, pending) = painter.paint_cached(&folder.0, &drawing, (8, 8), (0, 0))?;
+    assert_eq!(pending, vec!["wall.png"]);
+    assert_eq!(painter.cached_image_bytes(), 0);
+    assert_eq!(&blank.data()[..4], &[0, 0, 0, 0]);
+
+    // Decoded off-thread and installed: now draws cleanly with nothing pending.
+    let decoded = decode_image(&folder.0, "wall.png")?;
+    assert!(painter.insert_image(&folder.0, "wall.png", decoded));
+    let (painted, pending) = painter.paint_cached(&folder.0, &drawing, (8, 8), (0, 0))?;
+    assert!(pending.is_empty());
+    assert_eq!(&painted.data()[..4], &[200, 40, 20, 255]);
+
+    // After marking stale, the cached picture keeps drawing while a refresh is requested.
+    painter.mark_stale();
+    let (stale, pending) = painter.paint_cached(&folder.0, &drawing, (8, 8), (0, 0))?;
+    assert_eq!(pending, vec!["wall.png"]);
+    assert_eq!(&stale.data()[..4], &[200, 40, 20, 255]);
+
+    // Re-inserting unchanged pixels clears staleness without signalling a change.
+    let same = decode_image(&folder.0, "wall.png")?;
+    assert!(!painter.insert_image(&folder.0, "wall.png", same));
+    let (_, pending) = painter.paint_cached(&folder.0, &drawing, (8, 8), (0, 0))?;
+    assert!(pending.is_empty());
+
+    // A genuinely new picture signals a change and updates the output.
+    save_solid_png(&wall, 8, 8, [20, 180, 60, 255])?;
+    let updated = decode_image(&folder.0, "wall.png")?;
+    assert!(painter.insert_image(&folder.0, "wall.png", updated));
+    let (fresh, pending) = painter.paint_cached(&folder.0, &drawing, (8, 8), (0, 0))?;
+    assert!(pending.is_empty());
+    assert_eq!(&fresh.data()[..4], &[20, 180, 60, 255]);
     Ok(())
 }
