@@ -1427,8 +1427,10 @@ end,
   with `closing` (`"window"` or `"quit"`, also for `relaunch`) added, then says
   `{ release = true }` to go ahead (a relaunch then starts again) or
   `{ hold = false }` to stop holding.
-  Past `timeout` the next attempt goes through. Quit from the Dock and
-  logging out go around it.
+  Past `timeout` the next attempt goes through. Ctrl-C, `kill` and the
+  terminal closing (SIGINT, SIGTERM, SIGHUP, SIGQUIT) ask as `quit` does,
+  and a second one stops the app at once. Quit from the Dock and logging
+  out go around it.
 - `app:awake`, `msg` `{ hold = true, display = false, reason = "Scanning" }`
   or `{ hold = false }`: keeps the machine from sleeping when idle until
   this mod lets go (`display` starts on); `app.awake` says `held`, `display`

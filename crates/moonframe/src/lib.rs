@@ -121,6 +121,7 @@ mod settings;
 #[cfg(feature = "connections")]
 mod settings_window;
 mod share;
+mod signals;
 mod status_item;
 #[cfg(all(
     test,
