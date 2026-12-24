@@ -291,5 +291,46 @@ class CleanupNeedsTheHook(unittest.TestCase):
         self.assertFalse(self.cleans(stale))
 
 
+class JobCompletedHook(unittest.TestCase):
+    """After a job on a VM short of disk, the checkout's build gives space
+    back: incremental caches first, then all of target/. It never fails."""
+
+    def setUp(self):
+        self.workspace = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.incremental = self.workspace / "target/debug/incremental/moonframe-1"
+        self.deps = self.workspace / "target/debug/deps"
+        self.incremental.mkdir(parents=True)
+        self.deps.mkdir(parents=True)
+        (self.deps / "libmoonframe.rlib").write_text("rlib")
+
+    def completed(self, free_gb, workspace=None):
+        env = {**os.environ, "GITHUB_WORKSPACE": str(workspace or self.workspace),
+               "MOONFRAME_CI_AFTER_FREE_GB": free_gb}
+        return subprocess.run([ROOT / "scripts/ci-runner-job-completed.sh"], env=env,
+                              capture_output=True, text=True)
+
+    def test_enough_disk_keeps_the_build(self):
+        self.assertEqual(self.completed("0").returncode, 0)
+        self.assertTrue(self.incremental.exists())
+        self.assertTrue(self.deps.exists())
+
+    def test_a_disk_still_short_loses_the_whole_build(self):
+        # No disk has this much free, so dropping the caches is not enough.
+        result = self.completed("999999999")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.workspace / "target").exists())
+        self.assertIn("removed target/", result.stdout)
+
+    def test_a_linked_target_is_left_alone(self):
+        elsewhere = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (elsewhere / "target").symlink_to(self.workspace / "target")
+        self.assertEqual(self.completed("999999999", elsewhere).returncode, 0)
+        self.assertTrue(self.deps.exists())
+
+    def test_it_never_fails_the_job(self):
+        self.assertEqual(self.completed("lots").returncode, 0)
+        self.assertEqual(self.completed("15", self.workspace / "missing").returncode, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
