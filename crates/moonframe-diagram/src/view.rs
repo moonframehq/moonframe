@@ -145,6 +145,9 @@ pub struct DiagramView {
     pub(crate) focus: FocusHandle,
     /// Fit the diagram into the view once it has a size and a layout.
     fit_pending: bool,
+    /// What the last fit chose, and the size it chose it for. While the
+    /// camera is still there, a new size fits again.
+    fitted: Option<(Camera, Size<Pixels>)>,
     /// Scrolling pans only once the view has focus (inside a page that
     /// scrolls, as a chat does).
     pub(crate) scroll_needs_focus: bool,
@@ -186,6 +189,7 @@ impl DiagramView {
             editing: None,
             focus: cx.focus_handle(),
             fit_pending: true,
+            fitted: None,
             scroll_needs_focus: false,
             told_zoom: 1.0,
             layout_task: None,
@@ -377,8 +381,17 @@ impl DiagramView {
         }
         self.camera = Camera::fit(self.layout.bounds, w, h, 40.0);
         self.fit_pending = false;
+        self.fitted = Some((self.camera, size));
         self.tell_zoom(cx);
         cx.notify();
+    }
+
+    /// Whether the view shows a fit made for another size: a pane that
+    /// slid open or a window that was resized since, with nobody having
+    /// panned or zoomed.
+    fn outgrew_fit(&self, size: Size<Pixels>) -> bool {
+        self.fitted
+            .is_some_and(|(camera, fitted)| camera == self.camera && fitted != size)
     }
 
     /// Holds `ids` dragged by (dx, dy), as a press and a move would: for
@@ -487,9 +500,10 @@ impl DiagramView {
 
 impl Render for DiagramView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.fit_pending
+        let size = self.bounds.get().size;
+        if (self.fit_pending || self.outgrew_fit(size))
             && !self.laying_out
-            && f32::from(self.bounds.get().size.width) > 0.0
+            && f32::from(size.width) > 0.0
             && !self.layout.nodes.is_empty()
         {
             self.fit(cx);
@@ -501,10 +515,23 @@ impl Render for DiagramView {
         let palette = style::Palette::of(cx);
         let view = cx.entity();
         let bounds = self.bounds.clone();
+        let fitted = view.downgrade();
         let camera = self.camera;
         let shown = paint::Shown::of(self);
         let canvas = canvas(
-            move |b, _, _| bounds.set(b),
+            move |b, _, cx| {
+                // The size is only known here, after the camera was chosen:
+                // a fit made for another one is made again next frame.
+                if bounds.replace(b).size != b.size {
+                    cx.defer(move |cx| {
+                        let _ = fitted.update(cx, |view, cx| {
+                            if view.fit_pending || view.outgrew_fit(b.size) {
+                                cx.notify();
+                            }
+                        });
+                    });
+                }
+            },
             move |b, (), window, cx| {
                 paint::paint(&scene, &shown, camera, b, palette, window, cx);
                 input::listen_while_dragging(&view, window);
