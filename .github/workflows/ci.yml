@@ -451,6 +451,8 @@ jobs:
     uses: ./.github/workflows/products.yml # zizmor: ignore[self-repository]
     with:
       matrix: ${{ needs.changes.outputs.products }}
+      macos: ${{ needs.changes.outputs.macos }}
+      linux_arm: ${{ needs.changes.outputs.linux_arm }}
 
   package:
     needs: [changes, zizmor]
