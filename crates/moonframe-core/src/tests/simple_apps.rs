@@ -5,7 +5,7 @@ use {
         simple_plugins::{simple, sized},
         *,
     },
-    crate::SHELL,
+    crate::{Acting, SHELL, ViewAct},
 };
 
 const RAIL: &str = "shell/app-rail#rail";
@@ -117,6 +117,39 @@ fn a_plugin_s_app_taken_off_leaves_the_bar_to_add_it_back_from() {
         format!("{asked:?}").contains("keep_app"),
         "nothing asked the provider to keep it: {asked:?}"
     );
+}
+
+#[test]
+fn a_chat_s_window_is_kept_from_the_menu_of_where_it_shows() {
+    let (dir, mut ws) = simple(&[]);
+    chats(&mut ws, &[], &[]);
+    window(&dir, &mut ws, "");
+    let (to, msg) = ws
+        .agent_command(SHELL, "show_chat", Some("7:a"), false)
+        .unwrap();
+    ws.send(&to, &to, msg);
+    let places = "shell/window-places#places";
+    ws.send(places, places, Data::from("toggle"));
+    for (kept, asks) in [(&[][..], "keep_app"), (&["window-7"][..], "drop_app")] {
+        chats(&mut ws, kept, &[]);
+        sized(&mut ws, 1100, 700);
+        ws.take_outbox();
+        let tree = ws.view_tree(places, &|_| true, &|_, _| None).unwrap();
+        let row = tree
+            .nodes
+            .iter()
+            .find(|node| node.name.contains("Keep in Activity Bar"))
+            .unwrap_or_else(|| panic!("no switch in {}", tree.lines()));
+        let Ok(Acting::Send { owner, action }) =
+            ws.view_act(places, &|_| true, &row.reference, &ViewAct::Click)
+        else {
+            panic!("the switch takes no click");
+        };
+        ws.dispatch(&owner, &action);
+        let asked = format!("{:?}", ws.take_outbox());
+        assert!(asked.contains(asks), "{asks}: {asked}");
+    }
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
 
 #[test]

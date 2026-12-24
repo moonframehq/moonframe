@@ -9,10 +9,14 @@
 -- the agent puts it. The shell lays out what is beside the chat, from what
 -- this tells it (`placed`); this opens and closes the windows. Those of a
 -- chat stay open while another one shows.
+--
+-- Its menu also keeps the window in the activity bar, which the shell does
+-- (`{ keep = mod }`, `{ drop = mod }`): there it outlives the chat.
 
 local icon_button = use "icon-button"
 local segmented = use "segmented"
 local simple_once = use "simple-once"
+local switch = use "switch"
 
 type At = "beside" | "window" | "hidden"
 
@@ -44,6 +48,7 @@ type Props = {
 	-- How wide the app's window is now.
 	width: number?,
 	hidden: boolean?,
+	kept: boolean?,
 }
 
 type View = { key: string, title: string, where: string?, min: number, order: number, width: number, height: number, props: any }
@@ -273,7 +278,7 @@ return component {
 	title = "Window Places",
 	category = "Simple",
 	icon = "picture-in-picture-2",
-	description = "Which of a chat's views show beside it and which in windows of their own, with the button to move them.",
+	description = "Which of a chat's views show beside it and which in windows of their own, with the menu that moves them or keeps the window in the activity bar.",
 	when = "Simple's shell only.",
 	props = {
 		["chat"] = "the chat shown, once started",
@@ -284,10 +289,14 @@ return component {
 		["room"] = "how wide the app's window grows for a chat's window, without those",
 		["width"] = "how wide the app's window is now",
 		["hidden"] = "draw no button",
+		["kept"] = "the window is kept in the activity bar",
 	},
 	styles = {
 		[".window-places"] = { padding = 6, gap = 2 },
 		[".window-place"] = { padding = { 4, 4, 4, 8 }, gap = 10 },
+		[".window-places-line"] = { background = "border" },
+		[".window-keep"] = { padding = { 6, 8 }, gap = 10, radius = 6 },
+		[".window-keep:hover"] = { background = "list-hover" },
 	},
 	example = {
 		id = "example",
@@ -405,6 +414,19 @@ return component {
 				})
 			end
 		end
+		if #rows > 0 then
+			table.insert(rows, ui.row { class = "window-places-line", height = 1, shrink = false })
+			table.insert(rows, ui.row {
+				key = "keep",
+				class = "window-keep",
+				align = "center",
+				to = "parent",
+				msg = if props.kept then { drop = props.mod } else { keep = props.mod },
+				ui.text { "Keep in Activity Bar", truncate = true },
+				ui.spacer(),
+				switch { on = props.kept, small = true },
+			})
+		end
 		return ui.row {
 			shrink = false,
 			gap = "none",
@@ -421,7 +443,7 @@ return component {
 				icon_button {
 					icon = "picture-in-picture-2",
 					size = "small",
-					tooltip = if state.open then nil elseif hidden then "Show what is hidden, or move it to a window" else "Move to a window of its own",
+					tooltip = if state.open then nil elseif hidden then "Show what is hidden, or move it to a window" else "Move it to a window, or keep it in the activity bar",
 					-- Lit while something is out of sight.
 					active = state.open or hidden,
 					msg = "toggle",
