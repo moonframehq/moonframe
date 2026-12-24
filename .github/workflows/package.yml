@@ -61,6 +61,8 @@ jobs:
         with:
           version: 0.17.0
           use-cache: false
+      - name: Prefetch Ghostty's Aro dependency over HTTPS
+        uses: ./.github/actions/prefetch-aro # zizmor: ignore[self-repository]
       - name: Require Rosetta for the x86_64 check
         run: arch -x86_64 /usr/bin/true || sudo softwareupdate --install-rosetta --agree-to-license
       - name: Build optimized executables
@@ -112,6 +114,8 @@ jobs:
         with:
           version: 0.17.0
           use-cache: false
+      - name: Prefetch Ghostty's Aro dependency over HTTPS
+        uses: ./.github/actions/prefetch-aro # zizmor: ignore[self-repository]
       - name: Build the optimized executable
         run: cargo build --locked --release -p moonframe-app --target "$TARGET"
       - name: Package the tarball
@@ -151,6 +155,8 @@ jobs:
         with:
           version: 0.17.0
           use-cache: false
+      - name: Prefetch Ghostty's Aro dependency over HTTPS
+        uses: ./.github/actions/prefetch-aro # zizmor: ignore[self-repository]
       - name: Build the optimized executable
         run: cargo build --locked --release -p moonframe-app --target "$TARGET"
       - name: Package the zip
@@ -205,6 +211,8 @@ jobs:
         with:
           version: 0.17.0
           use-cache: false
+      - name: Prefetch Ghostty's Aro dependency over HTTPS
+        uses: ./.github/actions/prefetch-aro # zizmor: ignore[self-repository]
       - name: Let rust-objcopy strip the release build
         if: runner.os == 'macOS'
         run: scripts/release/link-rust-llvm.sh

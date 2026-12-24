@@ -178,3 +178,12 @@ fn an_agent_opens_the_export_panel_while_an_app_shows() {
     assert!(matches!(state.get("app"), None | Some(Data::Nil)));
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
+
+#[test]
+fn the_frame_keeps_the_status_line_s_widgets() {
+    let (_dir, mut ws) = simple(&["activity", "status"]);
+    chats(&mut ws, &[], &[]);
+    sized(&mut ws, 1100, 700);
+    assert!(has_rail(&ws));
+    assert!(ws.slot("shell/status-line#status").is_some());
+}

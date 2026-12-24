@@ -203,6 +203,8 @@ its own with `region`:
 - Nothing of a place shows until a mod asks for it.
 - A plugin's tab is named by its own `tab = { title = "Notes" }`, else after
   its mod.
+- Drag a tab to put it elsewhere in the strip, and what is on the status line
+  along it or to its other end. Plugins' tabs keep that order in every chat.
 - The launcher has none of them; they come once the window grows. A panel
   hides in a window too narrow for it and the chat. Its button, at the right of
   the bar, makes room.

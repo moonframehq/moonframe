@@ -35,6 +35,9 @@ impl Service for Server {
 
     fn act(&self, id: &str, act: Act) -> Result<(), String> {
         self.0.lock().unwrap().push((id.to_owned(), act));
+        // Slower than the window draws, as a real one is: its buttons are
+        // disabled until this answers.
+        std::thread::sleep(Duration::from_millis(50));
         if id == "home" {
             return Err("the server is away".to_owned());
         }
@@ -59,6 +62,14 @@ fn click(cx: &mut VisualTestContext, selector: &'static str) {
     let bounds = cx.debug_bounds(selector).unwrap();
     cx.simulate_click(bounds.center(), Modifiers::default());
     cx.run_until_parked();
+}
+
+/// Waits for the service's answer to have reached the page, whose buttons
+/// take no click before that.
+fn answered(cx: &mut VisualTestContext) {
+    until(cx, "the answer", |cx| {
+        cx.debug_bounds("connection-busy").is_none()
+    });
 }
 
 #[gpui_kit::test]
@@ -103,6 +114,7 @@ fn an_account_is_switched_off_connected_and_disconnected(cx: &mut TestAppContext
     };
     until(cx, "the switch", |_| server.asked().len() == 1);
     assert_eq!(server.asked()[0], ("work".to_owned(), off));
+    answered(cx);
 
     // Disconnecting asks first, and Cancel leaves it.
     click(cx, "disconnect");
@@ -115,6 +127,7 @@ fn an_account_is_switched_off_connected_and_disconnected(cx: &mut TestAppContext
     click(cx, "disconnect-yes");
     until(cx, "disconnecting", |_| server.asked().len() == 2);
     assert_eq!(server.asked()[1], ("work".to_owned(), Act::Disconnect));
+    answered(cx);
 
     // What fails says why.
     click(cx, "connection-1");

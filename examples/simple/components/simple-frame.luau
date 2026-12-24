@@ -15,8 +15,8 @@ type Props = {
 	-- The app shown, one of `apps`.
 	open: any,
 	seen: { [string]: boolean },
-	-- The height of the status line, when one shows.
-	status: number?,
+	-- What the status line is given, when one shows.
+	status: any,
 	-- The app's window, for what it grows to as the bar first shows.
 	window: any,
 }
@@ -62,7 +62,7 @@ return component {
 					},
 				},
 			},
-			framed and props.status and status_line { height = props.status :: number },
+			framed and props.status and status_line(props.status),
 			-- Once, as the bar first shows: the rest keeps its width.
 			framed and make_room { id = "rail-room", width = (props.window.width or 680) + RAIL, height = props.window.height or 480 },
 		}

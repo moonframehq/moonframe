@@ -922,12 +922,12 @@ return mod<<State>> {
 		local apps: any = simple_apps { app = app, chats = all_chats(state, app) }
 		-- A launcher has no room for it; its button makes some.
 		local launcher = empty and not opened and (app.window.height or CHAT.height) < 300
-		-- With an app in the bar, the frame: a launcher is too low for it.
 		local framed = apps.any and not launcher
 		local rail = if framed then RAIL else 0
 		local open = framed and state.app and apps.all[state.app] or nil
 		local sidebar = has_sidebar and state.sidebar and not launcher
 		local status = has_status and not launcher
+		local line = status and { id = "status", height = STATUS, left = regions.status or {}, right = regions["status-right"] or {} }
 		-- In a window too narrow for it too, its button makes room.
 		local beside_panel = rail + (if sidebar then SIDEBAR else 0) + (if beside then BOTH_BESIDE_PANEL else BESIDE_PANEL)
 		local panel = has_panel and wanted and not launcher and (app.window.width or CHAT.width) >= beside_panel + PANEL
@@ -983,7 +983,7 @@ return mod<<State>> {
 				-- As a chat's first tab shows; its window asks for more itself.
 				tabs = if window_mod and agent_tabs and wanted and not there then { id = `room-{if copy then `copy-{copy.id}` elseif example then `example-{example.id}` else n}-{(chat and chat.room) or 0}`, width = with_panel, height = CHAT.height } else nil,
 			},
-			not framed and status and status_line { height = STATUS },
+			not framed and line and status_line(line),
 		}
 		local chats = simple_panes { framed = framed, bar = bar, main = main, lights = lights, toggle = toggle, sidebar = sidebar, panel = panel, sizes = { sidebar = SIDEBAR, panel = PANEL }, panel_width = state.panel_width, kinds = app.kinds, plugins = regions.right, chat = chat and chat.chat, blank = blank, mod = window_mod, listed = tabs }
 		return simple_frame {
@@ -993,7 +993,7 @@ return mod<<State>> {
 			apps = apps,
 			open = open,
 			seen = state.seen,
-			status = if status then STATUS else nil,
+			status = line,
 			window = app.window,
 		}
 	end,
