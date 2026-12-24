@@ -13,8 +13,10 @@ description = "Small chat whose agent builds the window you need beside it"
 # Chats need a Unix system for now.
 windows = false
 
-# Its chat is handed all of `app`, and reads these.
+# Its chat is handed all of `app`, and reads these. An agent's window uses the
+# reader, which nothing here does.
 [bundle.dynamic]
+components = ["feed-reader"]
 providers = [
   "acp",
   "calendars",

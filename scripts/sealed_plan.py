@@ -35,6 +35,7 @@ FEATURES = set(NATIVES.values()) | {
     "guard",
     "herdr-core",
     "hotkey",
+    "html",
     "http",
     "map",
     "markdown",
