@@ -378,6 +378,8 @@ pub(crate) fn run(
                 // Clear before calling `tick` so a completion arriving while
                 // `tick` runs can schedule another immediate wake.
                 wake_pending.store(false, Ordering::Release);
+                let _span =
+                    moonframe_core::span!("provider.wake", provider = host.name()).entered();
                 guarded(&mut || {
                     provider.tick(&host);
                     ticking = provider.needs_tick();
@@ -399,6 +401,13 @@ pub(crate) fn run(
                 // `guarded` takes an `FnMut`; the message is moved in once.
                 let mut data = Some(message.data);
                 ANSWERING.set(message.origin);
+                let span = moonframe_core::span!(
+                    "provider.receive",
+                    provider = host.name(),
+                    from = message.from.as_str(),
+                    flow_step = dispatch_sequence().map(std::num::NonZeroU64::get)
+                )
+                .entered();
                 let result = guarded(&mut || {
                     if let Some(data) = data.take() {
                         moonframe_core::perf::mark("receive", host.name());
@@ -410,6 +419,7 @@ pub(crate) fn run(
                     }
                     Ok(())
                 });
+                drop(span);
                 if let Some(dispatch) = ANSWERING.take()
                     && result.is_ok()
                 {
@@ -417,11 +427,15 @@ pub(crate) fn run(
                 }
                 result
             },
-            Err(RecvTimeoutError::Timeout) => guarded(&mut || {
-                provider.tick(&host);
-                ticking = provider.needs_tick();
-                Ok(())
-            }),
+            Err(RecvTimeoutError::Timeout) => {
+                let _span =
+                    moonframe_core::span!("provider.tick", provider = host.name()).entered();
+                guarded(&mut || {
+                    provider.tick(&host);
+                    ticking = provider.needs_tick();
+                    Ok(())
+                })
+            },
             Err(RecvTimeoutError::Disconnected) => return,
         };
         if let Err(problem) = result {
@@ -470,6 +484,33 @@ mod tests {
         host.send_to_origin(origin, "peek", Data::Nil);
         host.send("peek", Data::Nil);
         assert_eq!(*sent.lock().unwrap(), [Some(3), None]);
+    }
+
+    #[test]
+    fn a_publish_answering_a_dispatch_carries_it_to_the_main_thread_while_tracing() {
+        use moonframe_core::perf::answers;
+        let host = Handle::new("answering", Path::new("."), Data::Nil, Arc::new(|_| {}));
+        let answer = || {
+            ANSWERING.set(Some(Dispatch {
+                ticket: None,
+                window: None,
+                sequence: std::num::NonZeroU64::new(9),
+            }));
+            host.publish(Data::Nil);
+            ANSWERING.set(None);
+        };
+        // Nothing records spans: nothing is kept.
+        answer();
+        assert_eq!(answers::take("answering"), None);
+        let tracing = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_writer(std::io::sink)
+            .finish();
+        tracing::subscriber::with_default(tracing, || {
+            answer();
+            assert_eq!(answers::take("answering"), Some(9));
+            assert_eq!(answers::take("answering"), None);
+        });
     }
 
     #[test]

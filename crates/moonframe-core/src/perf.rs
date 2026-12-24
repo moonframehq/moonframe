@@ -1,5 +1,6 @@
 //! The perf log (`moonframe::perf`): timings worth seeing only when slow.
 
+pub mod answers;
 pub mod startup;
 
 use std::time::Duration;
@@ -25,6 +26,22 @@ macro_rules! perf {
             ::tracing::debug!(target: "moonframe::perf", $($arg)+);
         }
     }};
+}
+
+/// Opens a span for the trace (`MOONFRAME_TRACE`), at `trace` level under
+/// the target `moonframe::span`, so it costs a disabled callsite check unless
+/// something records it. Enter it with `let _span = span!(..).entered();`.
+///
+/// A span can link work across threads with a flow: give the span that
+/// starts it `flow_start = id`, a span on another thread that carries it on
+/// `flow_step = id`, and the span where it ends `flow_end = id`, the same
+/// `u64` (such as a provider dispatch's sequence). Perfetto draws an arrow
+/// between them.
+#[macro_export]
+macro_rules! span {
+    ($name:literal $(, $($field:tt)*)?) => {
+        ::tracing::trace_span!(target: "moonframe::span", $name $(, $($field)*)?)
+    };
 }
 
 /// Wall-clock anchor for joining interaction traces to a same-machine probe.

@@ -371,6 +371,7 @@ impl Slot {
     /// whether it ran.
     pub(super) fn render(
         &mut self,
+        name: &str,
         app: &Rc<AppData>,
         versions: &Versions,
         sheet: &Stylesheet,
@@ -395,6 +396,7 @@ impl Slot {
                 history.lost_state();
             }
         }
+        let _span = crate::span!("view", module = name, cause = %cause).entered();
         let started = self.history.as_ref().map(|_| Instant::now());
         self.dirty = None;
         let scoped;
