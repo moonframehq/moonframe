@@ -272,7 +272,7 @@ jobs:
           version: 0.17.0
           use-cache: false
       - name: Prefetch Ghostty's Aro dependency over HTTPS
-        run: scripts/prefetch-aro.sh
+        uses: ./.github/actions/prefetch-aro
       # Four platforms' caches overflow the repository's 10 GB, so they
       # evicted each other and runs built cold. ARM Linux, the largest,
       # builds cold every time instead, beside the `rune` and `features` jobs
@@ -379,7 +379,7 @@ jobs:
           version: 0.17.0
           use-cache: false
       - name: Prefetch Ghostty's Aro dependency over HTTPS
-        run: scripts/prefetch-aro.sh
+        uses: ./.github/actions/prefetch-aro
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: checks
@@ -620,7 +620,7 @@ jobs:
           version: 0.17.0
           use-cache: false
       - name: Prefetch Ghostty's Aro dependency over HTTPS
-        run: scripts/prefetch-aro.sh
+        uses: ./.github/actions/prefetch-aro
       # The `checks` job's cache, read only: most dependencies are built the
       # same, and saving another cache per job would overflow the 10 GB.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -677,7 +677,7 @@ jobs:
           version: 0.17.0
           use-cache: false
       - name: Prefetch Ghostty's Aro dependency over HTTPS
-        run: scripts/prefetch-aro.sh
+        uses: ./.github/actions/prefetch-aro
       # The `checks` job's cache, read only: most dependencies are built the
       # same, and saving another cache per job would overflow the 10 GB.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
