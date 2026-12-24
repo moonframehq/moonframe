@@ -118,3 +118,17 @@ fn a_plugin_s_app_taken_off_leaves_the_bar_to_add_it_back_from() {
         "nothing asked the provider to keep it: {asked:?}"
     );
 }
+
+#[test]
+fn an_agent_keeps_or_removes_an_app_only_after_the_user_says_so() {
+    let (dir, mut ws) = simple(&[]);
+    chats(&mut ws, &[], &[]);
+    window(&dir, &mut ws, "app = true");
+    for command in ["keep_app", "remove_app"] {
+        let ask = |ws: &mut Workspace, allowed| {
+            ws.agent_command(SHELL, command, Some("window-7"), allowed)
+        };
+        assert!(ask(&mut ws, false).is_err(), "{command}");
+        assert!(ask(&mut ws, true).is_ok(), "{command}");
+    }
+}

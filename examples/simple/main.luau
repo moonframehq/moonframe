@@ -7,8 +7,7 @@
 -- that breaks never takes away the means to mend it.
 --
 -- The activity bar holds apps, mods drawn over the whole window in place of
--- the chats (components/simple-apps). With one, the top bar, the bar and the
--- status line make a frame around the rest; with none, there is no frame.
+-- the chats (components/simple-apps), in a frame that only shows with one.
 --
 -- A package may add a mod to more places, by its `region`: `activity`, an app
 -- of the activity bar, a `sidebar`, such
@@ -122,8 +121,7 @@ local PANEL = 320
 local BESIDE_PANEL, BOTH_BESIDE_PANEL = 360, 640
 -- How high the packages' status line is.
 local STATUS = 28
--- How wide the activity bar is.
-local RAIL = 48 -- components/app-rail
+local RAIL = 48 -- how wide components/app-rail is
 
 -- It opens as a launcher, only as high as the field to write in, and grows
 -- to a chat once there is more to show. Over the field, a row of ideas.
@@ -296,6 +294,11 @@ local function question(state: State, app: any, command: string, value: string?)
 			end
 		end
 		return nil
+	end
+	if command == "keep_app" or command == "remove_app" then
+		local kind = kind_of(app, value or "")
+		local name = if kind then kind.title else value or ""
+		return if command == "keep_app" then `Keep “{name}” in the activity bar?` else `Take “{name}” off the activity bar?`
 	end
 	local id, choice = string.match(value or "", "^(%S+)%s*(.*)$")
 	for _, chat in all_chats(state, app) do
@@ -596,9 +599,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg.keep then
 		return state, { { to = "provider:chat", msg = { keep_app = msg.keep } } }
 	elseif msg.drop then
-		if state.app == msg.drop then
-			state.app = nil
-		end
+		state.app = if state.app == msg.drop then nil else state.app
 		return state, { { to = "provider:chat", msg = { drop_app = msg.drop } } }
 	elseif msg.app_chat then
 		state.app = nil
