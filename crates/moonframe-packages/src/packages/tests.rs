@@ -211,7 +211,7 @@ fn a_ref_pins_a_package_and_update_follows_it() {
     let folder = user.join("packages/local/clock");
     let main = || fs::read_to_string(folder.join("main.luau")).unwrap();
     assert!(main().contains("one"));
-    let updated = update(&user, None, &yes).unwrap();
+    let updated = update(&user, None, &[], &yes).unwrap();
     assert!(
         matches!(updated[0].1, Ok(Updated::Current(_))),
         "{updated:?}"
@@ -222,7 +222,7 @@ fn a_ref_pins_a_package_and_update_follows_it() {
     install(&user, remote.to_str().unwrap(), &yes).unwrap();
     assert!(main().contains("two"));
     commit(&remote, &[("main.luau", &counter("three"))], "Three");
-    let updated = update(&user, Some("clock"), &yes).unwrap();
+    let updated = update(&user, Some("clock"), &[], &yes).unwrap();
     assert!(
         matches!(updated[0].1, Ok(Updated::Moved { .. })),
         "{updated:?}"
@@ -280,7 +280,7 @@ fn providers_that_run_as_the_user_need_approval() {
         );
         Err("declined".to_owned())
     };
-    let updated = update(&user, None, &unchanged).unwrap();
+    let updated = update(&user, None, &[], &unchanged).unwrap();
     assert_eq!(updated[0].1, Err("declined".to_owned()));
     let leftovers: Vec<_> = fs::read_dir(user.join("packages/local"))
         .unwrap()
@@ -332,7 +332,7 @@ fn a_new_package_links_in_place_and_loads() {
         workspace.problems()
     );
     assert_eq!(workspace.region("right"), ["weather-mod"]);
-    let updated = update(&user, None, &yes).unwrap();
+    let updated = update(&user, None, &[], &yes).unwrap();
     assert_eq!(updated[0].1, Ok(Updated::Linked));
 
     // Removing a link keeps the folder.
@@ -411,7 +411,7 @@ fn a_package_ships_source_only() {
         &[("providers/load/provider.wasm", "\0asm")],
         "Prebuilt",
     );
-    let updated = update(&user, None, &yes).unwrap();
+    let updated = update(&user, None, &[], &yes).unwrap();
     assert!(
         matches!(&updated[0].1, Err(problem) if problem.contains("provider.wasm")),
         "{updated:?}"
@@ -755,7 +755,7 @@ fn an_app_update_asks_about_providers_it_ships_beside_it() {
         }
         Err("declined".to_owned())
     };
-    let updated = update(&profile, None, &check).unwrap();
+    let updated = update(&profile, None, &[], &check).unwrap();
     assert_eq!(updated[0].1, Err("declined".to_owned()));
     assert_eq!(*asked.borrow(), [r#"Some("./shared") x"#]);
     let folder = profile.join("packages/local/pi-app");
@@ -804,7 +804,7 @@ fn an_app_update_asks_about_links_it_no_longer_requires() {
         }
         Err("declined".to_owned())
     };
-    let updated = update(&profile, Some("pi-app"), &check).unwrap();
+    let updated = update(&profile, Some("pi-app"), &[], &check).unwrap();
     assert_eq!(updated[0].1, Err("declined".to_owned()));
     assert_eq!(*asked.borrow(), [r#"Some("./shared") x"#]);
     assert!(!folder.join("shared/providers/x").exists());

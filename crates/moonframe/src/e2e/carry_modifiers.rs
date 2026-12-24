@@ -73,7 +73,12 @@ impl Window<'_> {
         self.settle();
     }
 
-    fn drag_with(&mut self, from: Point<Pixels>, to: Point<Pixels>, modifiers: Modifiers) {
+    pub(super) fn drag_with(
+        &mut self,
+        from: Point<Pixels>,
+        to: Point<Pixels>,
+        modifiers: Modifiers,
+    ) {
         self.cx.simulate_mouse_move(from, None, modifiers);
         self.cx
             .simulate_mouse_down(from, MouseButton::Left, modifiers);

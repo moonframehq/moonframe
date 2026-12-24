@@ -11,6 +11,7 @@ mod anchor;
 mod browser;
 pub(crate) mod cached;
 mod carry;
+mod confined;
 mod divider;
 mod document;
 mod elements;
@@ -88,6 +89,7 @@ pub(crate) use divider::kept as dividers_kept;
 pub(crate) use viewer::forget_window;
 pub(crate) use {
     carry::cancel as cancel_carry,
+    confined::{confine, flatten, unconfine},
     divider::{
         closed as dividers_closed, frame_drawn as dividers_drawn, keystroke as divider_keystroke,
     },
@@ -503,7 +505,7 @@ impl<'w, 'm> Painter<'w, 'm> {
                 };
                 let owner = backdrop.owner.to_owned();
                 // Under the popover's content, over the rest of its layer.
-                deferred(
+                confined::deferred(
                     div()
                         .id(("popover-backdrop", index))
                         .absolute()

@@ -7,7 +7,7 @@
 //! checkout, so two versions can be measured back to back with one build.
 
 use {
-    moonframe_core::{Data, Roots, Workspace},
+    moonframe_core::{Data, Roots, WindowState, Workspace},
     std::{
         path::PathBuf,
         time::{Duration, Instant},
@@ -86,12 +86,28 @@ fn accounts(grants: usize) -> Data {
     ])
 }
 
-fn bench(label: &str, chats: usize, signed_in: Option<usize>) -> BenchResult {
+/// The first `APPS` chats' windows kept in the activity bar, which a checkout
+/// without one draws nothing for.
+const APPS: usize = 12;
+
+fn bench(label: &str, chats: usize, signed_in: Option<usize>, apps: bool) -> BenchResult {
     let repo = std::env::var_os("MOONFRAME_SIMPLE_REPO").map_or(
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."),
         PathBuf::from,
     );
     let user = tempfile::tempdir()?;
+    for number in 1..=if apps {
+        APPS
+    } else {
+        0
+    } {
+        let folder = user.path().join(format!("mods/window-{number}"));
+        std::fs::create_dir_all(&folder)?;
+        std::fs::write(
+            folder.join("main.luau"),
+            "return mod { tab = { title = 'App', props = { app = true } }, view = function() return ui.text 'app' end }",
+        )?;
+    }
     let roots = Roots::new([
         repo.join("app"),
         repo.join("examples/projects"),
@@ -99,13 +115,22 @@ fn bench(label: &str, chats: usize, signed_in: Option<usize>) -> BenchResult {
         user.path().to_owned(),
     ]);
     let mut workspace = Workspace::open(roots, false);
+    workspace.set_window(WindowState {
+        size: Some((1180, 760)),
+        ..WindowState::default()
+    });
     if let Some(grants) = signed_in {
         workspace.set_host("accounts", accounts(grants));
     }
     let mut samples: Vec<Duration> = Vec::with_capacity(ITERATIONS);
     let mut views = 0;
     for step in 0..WARMUP + ITERATIONS {
-        let value = service(chats, step % 200 + 1);
+        let mut value = service(chats, step % 200 + 1);
+        if apps && let Data::Map(fields) = &mut value {
+            let kept = (1..=APPS).map(|number| Data::from(format!("window-{number}").as_str()));
+            let bar = Data::map([("kept", Data::List(kept.collect()))]);
+            fields.insert("bar".to_owned(), bar);
+        }
         let started = Instant::now();
         let drawn = workspace.set_host("chat", value);
         if step >= WARMUP {
@@ -135,9 +160,20 @@ fn bench(label: &str, chats: usize, signed_in: Option<usize>) -> BenchResult {
 fn main() -> BenchResult {
     println!("=== Simple's window, a word more each time (n={ITERATIONS}) ===");
     for chats in [3, 50] {
-        bench(&format!("{chats} chats, no accounts provider"), chats, None)?;
-        bench(&format!("{chats} chats, signed in"), chats, Some(0))?;
-        bench(&format!("{chats} chats, all allowed"), chats, Some(chats))?;
+        bench(
+            &format!("{chats} chats, no accounts provider"),
+            chats,
+            None,
+            false,
+        )?;
+        bench(&format!("{chats} chats, signed in"), chats, Some(0), false)?;
+        bench(
+            &format!("{chats} chats, all allowed"),
+            chats,
+            Some(chats),
+            false,
+        )?;
     }
+    bench("50 chats, 12 apps in the bar", 50, None, true)?;
     Ok(())
 }

@@ -28,7 +28,9 @@ Reading what is said in your chats, and putting a message in the chat's box, are
 asked about too (see [Your chats](#your-chats)).
 
 `moonframe mod install owner/repo` does the same from a terminal, and
-`moonframe mod update` fetches the latest of a plugin added without a commit.
+`moonframe mod update` fetches the latest of a plugin added without a commit. It also
+replaces a plugin that came with the app with the one the app ships now, asking
+first about anything new it wants to do; edits made to the installed copy are lost.
 An app built sealed has no Plugins… item.
 
 ## Where it shows
@@ -37,6 +39,7 @@ A mod says where it goes with `region`. An app offers the places it has:
 
 | `region` | In the starter app | In Simple |
 |---|---|---|
+| `activity` | | an app in the activity bar, over the whole window |
 | `status`, `status-right` | the status bar's left or right end | the same, in a line under the chat |
 | `right` | the right sidebar | a tab of the panel on the right |
 | `left`, `bottom`, `main` | the left sidebar, the bottom panel, the middle | |
@@ -44,8 +47,64 @@ A mod says where it goes with `region`. An app offers the places it has:
 
 One that uses only `status`, `status-right` and `right` can list both apps:
 `"apps": ["moonframe", "simple"]`. A mod in a region an app lacks does not show
-there. See [Simple's README](../examples/simple/README.md#plugins) for what it
+there. In Simple the user can drag tabs and status items into another order. See
+[Simple's README](../examples/simple/README.md#plugins) for what it
 shares with plugins.
+
+## Its settings
+
+A plugin with more to set than fits its panel brings a page of settings: one more
+mod in its package, with `region = "settings"`. A gear then shows beside the
+plugin in **Plugins…**, and opens the page in place of the list:
+
+```lua
+local number_field = use "number-field"
+local settings_row = use "settings-row"
+
+return mod {
+	region = "settings",
+	subscribe = { "focus-timer/lengths" },
+	update = function(state, msg)
+		if msg.topic then
+			state.work = msg.value.work
+		elseif msg.length then
+			return state, { { to = "focus-timer", msg = { phase = "work", minutes = msg.value } } }
+		end
+	end,
+	view = function(state)
+		return ui.column {
+			grow = true, scroll = true, style = { padding = { 12, 24 } },
+			settings_row { title = "Focus",
+				number_field { value = state.work or 25, change = { length = true }, unit = "min" } },
+		}
+	end,
+}
+```
+
+- The app draws the top of the page: the plugin's name, where it is from, what
+  it reaches, and its switch. The plugin draws only what is under it.
+- Name the mod after the plugin, such as `focus-timer-settings`. A package's mod
+  whose name starts with `settings-` is left out: those are the app's.
+- One page per plugin: the first by `order`, then name.
+- Keep each setting in one place, in the mod or the provider that uses it. The
+  page sends it changes, and hears what it is from a
+  [topic](../.claude/skills/moonframe/SKILL.md) that mod publishes, or reads the
+  provider's `app.<name>`. The settings still work from the plugin's own panel.
+- To open it from your panel, send `{ to = "app:window", msg = { open =
+  "focus-timer-settings" } }`. A build without Settings opens it in a window of
+  its own.
+- With the plugin off, the page is not drawn.
+
+[Focus Timer](../examples/plugins/focus-timer) has a small one, and
+[Weather](../examples/plugins/weather) one that reads a provider.
+
+## An app in Simple
+
+A mod with `region = "activity"` gets an icon in Simple's activity bar, named
+and drawn from its `tab = { title, icon }`, and draws over the whole window
+while it is picked: a calendar, a tracker, a game. It starts above the bar's
+line, and **Remove from Activity Bar** takes it off without removing the
+plugin. See [Tic-tac-toe](../examples/plugins/tic-tac-toe).
 
 ## Your chats
 
@@ -128,6 +187,14 @@ no permission for it:
 [Focus Timer](../examples/plugins/focus-timer) and
 [Countdown](../examples/plugins/countdown) use it; the
 [other examples](../examples/plugins) show a tab, a list and a web request.
+
+## A page of its own
+
+A plugin can bring a web app, such as an editor, and show it with `ui.web_view`
+(macOS so far). The page is sandboxed: it loads from the plugin's own folder,
+has no network, and knows only what its mod tells it, so it needs no
+permission. [Excalidraw](../examples/plugins/excalidraw) is one, and the
+moonframe skill's "A page of your own" has how the two talk.
 
 ## Getting yours listed
 

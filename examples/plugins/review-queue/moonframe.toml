@@ -1,0 +1,5 @@
+[plugin]
+access      = "Reads your GitHub sign-in"
+description = "The pull requests that wait for you, with how their checks stand"
+miniature   = '{"page":[{"lines":[[{"bar":{"width":0.46,"ink":"muted-foreground/70"}}]]},{"lines":[[{"icon":{"name":"git-pull-request","ink":"muted-foreground"}}]]},{"lines":[[{"bar":{"width":0.62,"ink":"muted-foreground/70"}}]]},{"lines":[[{"bar":{"width":1.0,"ink":"muted-foreground/40"}}]]}]}'
+title       = "Review Queue"

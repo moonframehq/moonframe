@@ -49,6 +49,8 @@ pub(super) type Named = BTreeMap<String, Picture>;
 pub(super) struct Pictures {
     /// Brought by the ones installed.
     pub(super) own: Named,
+    /// Shipped with the app's bundled plugins.
+    pub(super) bundled: Named,
     /// Published with the reviewed list.
     pub(super) listed: Named,
     /// Of the ones with neither, as the app draws them now, or did last.
@@ -78,7 +80,7 @@ pub(super) fn listed(listed: &[Listing]) -> Named {
 impl Pictures {
     fn get(&self, id: &str) -> Option<&Picture> {
         let id = id.to_lowercase();
-        [&self.own, &self.listed, &self.drawn]
+        [&self.own, &self.bundled, &self.listed, &self.drawn]
             .into_iter()
             .find_map(|named| named.get(&id))
     }
@@ -97,9 +99,18 @@ impl PluginsWindow {
         let mut waiting = false;
         for plugin in self.installed.iter().filter(|plugin| plugin.enabled) {
             let id = plugin.id.to_lowercase();
-            let brought =
-                self.pictures.own.contains_key(&id) || self.pictures.listed.contains_key(&id);
+            let brought = self.pictures.own.contains_key(&id)
+                || self.pictures.bundled.contains_key(&id)
+                || self.pictures.listed.contains_key(&id);
             if brought || plugin.mods.is_empty() {
+                continue;
+            }
+            // One that only brings settings never has a view to draw.
+            let only_settings = apps.first().is_some_and(|app| {
+                let settings = app.read(cx).workspace.region("settings");
+                (plugin.mods.iter()).all(|name| settings.contains(&name.as_str()))
+            });
+            if only_settings {
                 continue;
             }
             let drawn = apps.first().and_then(|app| {
@@ -122,6 +133,12 @@ impl PluginsWindow {
             None => (apps.first())
                 .map(|app| cx.observe(app, |this: &mut Self, _, cx| this.draw_pictures(cx))),
         };
+    }
+
+    /// Whether the app still wakes this window for a picture.
+    #[cfg(all(test, unix, feature = "markdown"))]
+    pub(crate) fn waits_for_pictures(&self) -> bool {
+        self.waiting.is_some()
     }
 
     /// The square for the plugin `id`.
@@ -331,6 +348,7 @@ mod tests {
         let plugin = Plugin {
             id: "github.com/A/view".into(),
             name: "view".into(),
+            folder: "/view".into(),
             enabled: true,
             link: false,
             needed: false,

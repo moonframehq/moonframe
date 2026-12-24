@@ -4,7 +4,7 @@
 //! yes in the terminal (`moonframe mod install`) needs one here too.
 
 use {
-    crate::{actions::Dismiss, packages::plugins, paths::Folders},
+    crate::{actions::Dismiss, app::MoonframeApp, packages::plugins, paths::Folders},
     futures::{
         StreamExt as _,
         channel::{mpsc, oneshot},
@@ -26,6 +26,7 @@ use {
     std::path::PathBuf,
 };
 
+mod page;
 mod tile;
 mod view;
 
@@ -73,6 +74,8 @@ pub(crate) struct PluginsWindow {
     list: Option<PathBuf>,
     /// The folder plugins go in; none with `--no-user`.
     own: Option<PathBuf>,
+    /// Optional plugins shipped with this app, read from disk.
+    bundled: Vec<Listing>,
     listed: Listed,
     installed: Vec<Plugin>,
     /// Whether that was read once. Nothing changes before: a read started
@@ -91,14 +94,17 @@ pub(crate) struct PluginsWindow {
     /// with why: shown until the field holds another.
     address: Entity<InputState>,
     refused: Option<(String, String)>,
+    /// The app whose mods draw the plugins' settings.
+    app: Option<WeakEntity<MoonframeApp>>,
+    /// The plugin whose settings show instead of the list.
+    page: page::Page,
     focus: FocusHandle,
-    _heard: [Subscription; 3],
+    _heard: [Subscription; 4],
 }
 
 impl PluginsWindow {
     /// Puts the keys back in the search.
-    #[cfg(feature = "connections")]
-    pub(crate) fn focus_search(&self, window: &mut Window, cx: &mut Context<Self>) {
+    fn focus_search(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.search
             .update(cx, |search, cx| search.focus(window, cx));
     }
@@ -109,6 +115,7 @@ impl PluginsWindow {
         allow(dead_code)
     )]
     pub(crate) fn open(
+        app: Option<Entity<MoonframeApp>>,
         folders: Folders,
         list: Option<PathBuf>,
         then: impl FnOnce(Option<WindowHandle<Root>>, &mut App) + 'static,
@@ -131,7 +138,7 @@ impl PluginsWindow {
         crate::opening::window(
             options,
             |window, cx| {
-                let view = cx.new(|cx| Self::new(folders, list, window, cx));
+                let view = cx.new(|cx| Self::new(app, folders, list, window, cx));
                 cx.new(|cx| Root::new(view, window, cx))
             },
             |opened, cx| {
@@ -144,6 +151,7 @@ impl PluginsWindow {
     }
 
     pub(crate) fn new(
+        app: Option<Entity<MoonframeApp>>,
         folders: Folders,
         list: Option<PathBuf>,
         window: &mut Window,
@@ -169,14 +177,30 @@ impl PluginsWindow {
         });
         // What a plugin draws may have changed behind this window.
         let raised = cx.observe_window_activation(window, |this, window, cx| {
+            this.sync_page(window, cx);
             if window.is_window_active() {
                 this.draw_pictures(cx);
+                // As may whether it has settings.
+                cx.notify();
             }
         });
+        let sized = cx.observe_window_bounds(window, |this, window, cx| {
+            this.sync_page(window, cx);
+        });
+        let id = window.window_handle().window_id();
+        cx.on_release(move |this: &mut Self, cx| {
+            this.leave_page(cx);
+            // Also pages of ones shown before: hidden, but still in it.
+            if let Some(app) = this.app.as_ref().and_then(WeakEntity::upgrade) {
+                app.update(cx, |app, _| app.host_window_closing(id));
+            }
+        })
+        .detach();
         let mut this = Self {
             own: folders.own(),
             folders,
             list,
+            bundled: Vec::new(),
             listed: Listed::Loading,
             installed: Vec::new(),
             read: false,
@@ -188,12 +212,35 @@ impl PluginsWindow {
             search,
             address,
             refused: None,
+            app: app.map(|app| app.downgrade()),
+            page: page::Page::default(),
             focus: cx.focus_handle(),
-            _heard: [changes, entered, raised],
+            _heard: [changes, entered, raised, sized],
         };
+        this.read_bundled(cx);
         this.load(cx);
         this.read_installed(cx);
         this
+    }
+
+    /// Reads optional plugins shipped with this app, off the main thread.
+    fn read_bundled(&mut self, cx: &mut Context<Self>) {
+        let folders = self.folders.clone();
+        let bundled = cx.background_executor().spawn(async move {
+            let bundled = plugins::bundled(&folders.bundled_plugins());
+            let pictures = tile::listed(&bundled);
+            (bundled, pictures)
+        });
+        cx.spawn(async move |this, cx| {
+            let (bundled, pictures) = bundled.await;
+            let _ = this.update(cx, |this, cx| {
+                this.pictures.bundled = pictures;
+                this.bundled = bundled;
+                this.draw_pictures(cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Fetches the reviewed list.
@@ -248,6 +295,7 @@ impl PluginsWindow {
     fn show_installed(&mut self, (installed, pictures): Read, cx: &mut Context<Self>) {
         self.installed = installed;
         self.pictures.own = pictures;
+        self.find_page(cx);
         self.draw_pictures(cx);
         cx.notify();
     }
@@ -424,6 +472,13 @@ impl PluginsWindow {
     }
 
     fn listing_of(&self, id: &str) -> Option<&Listing> {
+        if let Some(listing) = self
+            .bundled
+            .iter()
+            .find(|listing| listing.id().eq_ignore_ascii_case(id))
+        {
+            return Some(listing);
+        }
         let Listed::Ready(listed) = &self.listed else {
             return None;
         };

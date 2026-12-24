@@ -3101,6 +3101,25 @@ export type DiagramProps = {
 	[string]: any,
 }
 
+-- `ui.web_view` (the `web-view` feature, macOS): a page this package brings,
+-- sandboxed and without the network. What it sends with `moonframe.send`
+-- arrives as `{ page = id, data = ... }` in `update`; what it keeps with
+-- `moonframe.keep`, the host saves by the mod and `id`.
+export type WebViewProps = {
+	id: string?,
+	class: Class?,
+	style: Style?,
+	-- The folder of its `index.html`, relative to this Luau file and inside
+	-- the same package.
+	folder: string,
+	-- What the page hears with `moonframe.listen`, again when it changes.
+	data: any,
+	-- What it shows, in words: what an agent's `look` reads.
+	outline: string?,
+	-- Loads the page again, once per new value.
+	reload: any,
+}
+
 -- `ui.html` (the `html` feature): an HTML document laid out by litehtml
 -- off the UI thread. No JavaScript, no network (only `data:` images show),
 -- no outside stylesheets; over 2 MiB or nested too deep it shows as plain
@@ -3657,6 +3676,7 @@ declare ui: {
 	view: (props: string | ViewProps) -> Element,
 	luau: (props: string | LuauProps) -> Element,
 	diagram: (props: DiagramProps) -> Element,
+	web_view: (props: WebViewProps) -> Element,
 	html: (props: HtmlProps) -> Element,
 	tracks: (props: TracksProps) -> Element,
 	input: (props: InputProps) -> Element,
@@ -4519,6 +4539,7 @@ export type App = {
 	audio: ProviderAudioPublished?,
 	clock: ProviderClockPublished?,
 	diagrams: ProviderDiagramsPublished?,
+	feeds: ProviderFeedsPublished?,
 	system: ProviderSystemPublished?,
 	t3: ProviderT3Published?,
 	words: ProviderWordsPublished?,
@@ -5121,6 +5142,57 @@ type ProviderDiagramsPublished = {
 	diagrams: { ProviderDiagramsShown },
 }
 type ProviderDiagramsMessage = { close: string }
+type ProviderFeedsFeed = {
+	id: string,
+	title: string,
+	-- "example.com": where it is from.
+	host: string,
+	-- "https://example.com": its site, never a page of it.
+	site: string?,
+	unread: number,
+	-- Why it could not be fetched last time.
+	error: string?,
+}
+type ProviderFeedsEntry = {
+	id: string,
+	-- Its feed's id.
+	feed: string,
+	title: string,
+	excerpt: string,
+	author: string?,
+	-- Unix seconds.
+	time: number,
+	read: boolean,
+	starred: boolean,
+}
+type ProviderFeedsPublished = {
+	available: boolean,
+	-- Why it is not available.
+	error: string?,
+	refreshing: boolean,
+	unread: number,
+	feeds: { ProviderFeedsFeed },
+	-- Newest first: a share of each feed's newest, and the starred.
+	entries: { ProviderFeedsEntry },
+}
+type ProviderFeedsMessage = { add: string, id: string? }
+	| { followed: string, id: string? }
+	| { open: string, id: string? }
+	| { read_all: boolean | string, id: string? }
+	| { refresh: boolean, id: string? }
+	| { remove: string, id: string? }
+	| { star: string, on: boolean, id: string? }
+	| { unread: string, id: string? }
+type ProviderFeedsArticle = {
+	id: string,
+	feed: string,
+	title: string,
+	author: string?,
+	time: number,
+	link: string?,
+	html: string,
+	text: string,
+}
 type ProviderSystemPublished = {
 	-- Fractions from 0 to 1.
 	cpu: number,
@@ -5262,6 +5334,7 @@ type SendMessages = {
 	["provider:audio"]: ProviderAudioMessage,
 	["provider:clock"]: ProviderClockMessage,
 	["provider:diagrams"]: ProviderDiagramsMessage,
+	["provider:feeds"]: ProviderFeedsMessage,
 	["provider:system"]: ProviderSystemMessage,
 	["provider:t3"]: ProviderT3Message,
 	["provider:words"]: ProviderWordsMessage,
@@ -6760,6 +6833,17 @@ type UseErrorStateProps = {
 	read retrying: boolean?,
 	read to: string?,
 }
+type UseFeedFollowProps = { read id: string, read url: string }
+type UseFeedReaderProps = {
+	read id: string?,
+	read compact: boolean?,
+	read sidebar: boolean?,
+	read follow: { any }?,
+	read height: number?,
+	read feeds: any,
+	read to: string?,
+}
+type UseFeedReaderState = any
 type UseFeedbackProps = {
 	read open: boolean?,
 	read dismiss: any,
@@ -9201,6 +9285,8 @@ type UseProps = {
 	["emoji-picker"]: UseEmojiPickerProps,
 	["empty-state"]: UseEmptyStateProps,
 	["error-state"]: UseErrorStateProps,
+	["feed-follow"]: UseFeedFollowProps,
+	["feed-reader"]: UseFeedReaderProps,
 	["feedback"]: UseFeedbackProps,
 	["file-card"]: UseFileCardProps,
 	["file-icon"]: UseFileIconProps,

@@ -3,7 +3,8 @@
 -- `tab.props.tabs` and draws each one when its `view` is mounted with
 -- `props.tab` (components/simple-chat tells it how), so they are part of the
 -- one file it may write. `+` opens an empty one, which the next the agent
--- adds takes the place of; the shell tells the agent it is there.
+-- adds takes the place of; the shell tells the agent it is there. The user
+-- drags tabs into the order they want.
 
 local icon_button = use "icon-button"
 local menu = use "menu"
@@ -22,7 +23,8 @@ type Props = {
 	-- The chat's window, and the tabs it lists.
 	mod: string?,
 	listed: any,
-	hide: any,
+	-- The panel's width, which it keeps as it slides.
+	width: number?,
 }
 
 -- What the panel keeps of one chat's tabs, or of `NEW` without one.
@@ -31,9 +33,21 @@ type Kept = {
 	front: string?,
 	seen: { [string]: boolean },
 	closed: { [string]: boolean },
+	-- As the user dragged them; none until then.
+	order: { string }?,
+	-- The plugin that showed, unpicked, as they were dragged: it stays, rather
+	-- than whichever is first now.
+	stays: string?,
 }
 
-type State = { chats: { [string]: Kept }, menu: boolean }
+type State = {
+	chats: { [string]: Kept },
+	menu: boolean,
+	-- The plugins' tabs as the user dragged them, for every chat.
+	plugins: { string },
+	-- Where the tab being dragged would land: beside this one.
+	over: { id: string, after: boolean, last: boolean }?,
+}
 
 local NEW = ""
 local BLANK = "blank"
@@ -86,30 +100,120 @@ end
 
 type Shown = { open: { Tab }, closed: { Tab }, front: string? }
 
+local function is_plugin(id: string): boolean
+	return string.sub(id, 1, 7) == "plugin-"
+end
+
+-- Every tab's id in the order the user dragged them to, new ones last. Also
+-- those not there now, such as one in a window of its own, for when they are.
+-- The plugins are in the same order in every chat, in the places this chat
+-- has for them.
+local function arranged(props: Props, state: State, keep: Kept): { string }
+	local ids: { string } = table.clone(keep.order or {})
+	for _, tabs in { plugins(props), listed(props) } do
+		for _, tab in tabs do
+			if not table.find(ids, tab.id) then
+				table.insert(ids, tab.id)
+			end
+		end
+	end
+	if props.blank and not table.find(ids, BLANK) then
+		table.insert(ids, BLANK)
+	end
+	local order: { string } = {}
+	for _, from in { state.plugins, ids } do
+		for _, id in from do
+			if is_plugin(id) and table.find(ids, id) and not table.find(order, id) then
+				table.insert(order, id)
+			end
+		end
+	end
+	local at = 0
+	for index, id in ids do
+		if is_plugin(id) then
+			at += 1
+			ids[index] = order[at]
+		end
+	end
+	return ids
+end
+
 -- The tabs to show and the one in front, from what a chat keeps.
-local function shown(props: Props, keep: Kept): Shown
-	local open, closed = plugins(props), {}
-	local own = listed(props)
+local function shown(props: Props, state: State, keep: Kept): Shown
+	local there: { [string]: Tab } = {}
+	for _, tab in plugins(props) do
+		there[tab.id] = tab
+	end
 	-- The newest of the agent's, else the first plugin.
-	local front = open[1] and open[1].id
-	for _, tab in own do
-		if keep.closed[tab.id] then
-			table.insert(closed, tab)
-		else
-			table.insert(open, tab)
+	local front: string? = nil
+	for _, tab in listed(props) do
+		there[tab.id] = tab
+		if not keep.closed[tab.id] then
 			front = tab.id
 		end
 	end
 	if props.blank then
-		table.insert(open, { id = BLANK, title = "New tab" })
-		front = front or BLANK
+		there[BLANK] = { id = BLANK, title = "New tab" }
 	end
+	local open: { Tab }, closed: { Tab } = {}, {}
+	local first: string? = nil
+	for _, id in arranged(props, state, keep) do
+		local tab = there[id]
+		if tab and keep.closed[id] and not is_plugin(id) then
+			table.insert(closed, tab)
+		elseif tab then
+			table.insert(open, tab)
+			if is_plugin(id) and (not first or id == keep.stays) then
+				first = id
+			end
+		end
+	end
+	front = front or first or (if props.blank then BLANK else nil)
 	for _, tab in open do
 		if tab.id == keep.front then
 			front = tab.id
 		end
 	end
 	return { open = open, closed = closed, front = front }
+end
+
+-- A tab dragged over another, or over the free space after the `last`, and
+-- dropped there: on the side of it the pointer is on.
+local function dragged(state: State, keep: Kept, msg: any, props: Props)
+	local target: string, last = msg.tab_drop, msg.last == true
+	local over = state.over
+	if msg.phase == "leave" then
+		-- The next one may have been told first.
+		if over and over.id == target and over.last == last then
+			state.over = nil
+		end
+		return
+	end
+	state.over = nil
+	local id = type(msg.carry) == "table" and msg.carry.panel_tab
+	local ids = arranged(props, state, keep)
+	local from = table.find(ids, id)
+	if not from or id == target or not table.find(ids, target) then
+		return
+	end
+	local after = last or (msg.x or 0) >= 0.5
+	if msg.phase == "over" then
+		state.over = { id = target, after = after, last = last }
+		return
+	end
+	local front = shown(props, state, keep).front
+	if front and is_plugin(front) then
+		keep.stays = front
+	end
+	table.remove(ids, from)
+	table.insert(ids, (table.find(ids, target) :: number) + (if after then 1 else 0), id)
+	keep.order = ids
+	state.plugins = {}
+	for _, tab in ids do
+		if is_plugin(tab) then
+			table.insert(state.plugins, tab)
+		end
+	end
 end
 
 -- Tells the shell, which keeps whether the chat has an empty tab.
@@ -143,7 +247,7 @@ return component {
 		["blank"] = "it has an empty tab, opened with +",
 		["mod"] = "the chat's window, once written",
 		["listed"] = "the tabs it lists: { id, title }",
-		["hide"] = "sent to the shell by the button that hides the panel",
+		["width"] = "held as the panel slides, so nothing in it wraps anew",
 	},
 	example = { id = "example", plugins = {} },
 
@@ -151,25 +255,27 @@ return component {
 		local state = previous or {}
 		state.chats = state.chats or {}
 		state.menu = false
+		state.plugins = state.plugins or {}
+		state.over = nil
 		return state
 	end,
 
 	update = function(state: State, msg: any, props: Props): (State?, { any }?)
 		local keep = kept(state, props.chat or props.mod)
-		if msg == "hide" then
-			return state, { { to = "parent", msg = props.hide } }
-		elseif msg == "menu" then
+		if msg == "menu" then
 			state.menu = not state.menu
 		elseif type(msg) ~= "table" then
 			return nil, nil
 		elseif msg.select then
 			-- The one left has been seen too, though never picked.
-			local left = shown(props, keep).front
+			local left = shown(props, state, keep).front
 			if left then
 				keep.seen[left] = true
 			end
 			keep.front, keep.closed[msg.select], keep.seen[msg.select] = msg.select, nil, true
 			state.menu = false
+		elseif msg.tab_drop then
+			dragged(state, keep, msg, props)
 		elseif msg.close == BLANK then
 			return state, blank(props, false)
 		elseif msg.close then
@@ -177,6 +283,11 @@ return component {
 		elseif msg.add and props.chat then
 			keep.front = BLANK
 			state.menu = false
+			-- A new one comes last, wherever the one before it was dragged.
+			local was = not props.blank and keep.order and table.find(keep.order, BLANK)
+			if was then
+				table.remove(keep.order :: { string }, was)
+			end
 			-- One at a time: another click brings it back to the front.
 			return state, if props.blank then nil else blank(props, true)
 		else
@@ -187,7 +298,7 @@ return component {
 
 	build = function(props: Props, state: State)
 		local keep: Kept = state.chats[props.chat or props.mod or NEW] or { front = nil, seen = {}, closed = {} } :: Kept
-		local now = shown(props, keep)
+		local now = shown(props, state, keep)
 
 		-- The first few, and always the one in front.
 		local strip: { any }, more: { any } = {}, {}
@@ -199,14 +310,18 @@ return component {
 		end
 		local first = math.max(at - ROOM, 0)
 		for index, tab in now.open do
-			local agents = string.sub(tab.id, 1, 7) ~= "plugin-"
+			local agents = not is_plugin(tab.id)
 			if index > first and index <= first + ROOM then
+				local over = if state.over and state.over.id == tab.id then state.over else nil
 				table.insert(strip, {
 					id = tab.id,
 					label = tab.title,
 					tooltip = tab.title,
 					closable = agents and tab.id == now.front,
 					status = if tab.id ~= BLANK and agents and keep.front and tab.id ~= now.front and not keep.seen[tab.id] then "done" else nil,
+					carry = { panel_tab = tab.id },
+					accept = { tab_drop = tab.id },
+					drop_side = over and (if over.after then "right" else "left"),
 				})
 			else
 				table.insert(more, { id = tab.id, label = tab.title })
@@ -226,7 +341,7 @@ return component {
 		local front = now.front
 		if front == BLANK then
 			body = hint("layout-dashboard", "Empty tab", "Ask the agent to fill it with widgets.")
-		elseif front and string.sub(front, 1, 7) == "plugin-" then
+		elseif front and is_plugin(front) then
 			body = ui.mount(string.sub(front, 8))
 		elseif front then
 			body = ui.mount { props.mod :: string, id = front, props = { tab = string.sub(front, 6) } }
@@ -238,15 +353,24 @@ return component {
 
 		return ui.column {
 			grow = true,
+			width = props.width,
+			shrink = false,
 			gap = "none",
 			ui.row {
 				class = "simple-bar",
-				drag = true,
+				state = "joined",
 				height = 40,
 				shrink = false,
 				align = "center",
 				gap = "small",
-				ui.row { grow = true, style = { clip = true }, tabs { tabs = strip, selected = front, variant = "compact", in_bar = true } },
+				ui.row {
+					grow = true,
+					gap = "none",
+					style = { clip = true },
+					tabs { tabs = strip, selected = front, variant = "compact", in_bar = true },
+					-- Dropped past the last one, a tab goes after it.
+					#strip > 0 and ui.row { grow = true, accept = { tab_drop = strip[#strip].id, last = true } },
+				},
 				#more > 0 and ui.popover {
 					open = state.menu,
 					dismiss = "menu",
@@ -263,7 +387,6 @@ return component {
 					tooltip = "New tab",
 					msg = { add = true },
 				},
-				icon_button { icon = "panel-right", size = "small", tooltip = "Hide the panel", msg = "hide" },
 			},
 			body,
 		}

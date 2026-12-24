@@ -103,6 +103,15 @@ impl Room {
             .is_some_and(|frame| asked.frame.saturating_add(1) >= frame)
     }
 
+    /// `window` draws none of its pages any more, though it is open: they
+    /// are on screen no longer.
+    pub(super) fn left(&mut self, window: WindowId) {
+        if let Some(frame) = self.frames.get_mut(&Some(window)) {
+            // Past the draw after the last one that asked for them.
+            *frame = frame.saturating_add(2);
+        }
+    }
+
     fn now(&self) -> Instant {
         #[cfg(test)]
         if let Some(now) = self.clock {

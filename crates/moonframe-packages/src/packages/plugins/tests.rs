@@ -84,6 +84,7 @@ fn a_plugin_of_luau_alone_installs_without_asking() {
     assert_eq!(found, [Plugin {
         id: "local/threads".into(),
         name: "threads".into(),
+        folder: own.join("packages/local/threads"),
         enabled: true,
         link: false,
         needed: false,
@@ -196,7 +197,7 @@ fn a_reviewed_commit_is_never_a_branch_or_tag_of_that_name() {
     assert_eq!(main, MOD);
 
     // An update that follows the commit stays there too.
-    crate::packages::update(&own, None, &|_| Ok(())).unwrap();
+    crate::packages::update(&own, None, &[], &|_| Ok(())).unwrap();
     assert_eq!(head(&installed), reviewed);
 }
 

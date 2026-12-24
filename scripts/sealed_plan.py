@@ -8,7 +8,7 @@ import tomllib
 
 from sealed_luau import references
 
-NATIVES = {"accounts": "accounts", "acp": "acp", "audio": "audio", "calendars": "calendars", "chat": "chat", "connections": "connections", "diagrams": "diagram", "docs": "docs", "edit": "tracks", "git": "git",
+NATIVES = {"accounts": "accounts", "acp": "acp", "audio": "audio", "calendars": "calendars", "chat": "chat", "connections": "connections", "diagrams": "diagram", "docs": "docs", "edit": "tracks", "feeds": "feeds", "git": "git",
            "github": "forge", "gitlab": "forge", "history": "transcripts", "library": "documents", "location": "location", "mcp": "mcp-servers", "media": "media", "pi": "pi", "planner": "planner", "procs": "procs", "projects": "projects", "repo": "pi", "shell": "shell", "speech": "speech", "terminals": "terminals", "torrent": "torrent", "usage": "usage", "words": "words"}
 # Native providers every build has, behind no feature.
 ALWAYS = {"clock"}
@@ -35,6 +35,7 @@ FEATURES = set(NATIVES.values()) | {
     "guard",
     "herdr-core",
     "hotkey",
+    "html",
     "http",
     "map",
     "markdown",
@@ -55,11 +56,12 @@ FEATURES = set(NATIVES.values()) | {
     "updates",
     "video",
     "wasm",
+    "web-view",
     # keep-sorted end
 }
 # The capabilities a wasm provider lists that are features of the same name.
 WASM_CAPABILITIES = {"exec", "files", "http", "secrets", "storage", "tcp"}
-SKIP = {".git", ".claude", ".DS_Store", ".moonframe-embedded", "target", "types",
+SKIP = {".git", ".claude", ".DS_Store", ".moonframe-embedded", "node_modules", "target", "types",
         "__pycache__", ".luaurc"}
 # The URL schemes no app may claim: RESERVED_SCHEMES in
 # crates/moonframe-packages/src/packages/manifest.rs, which a test compares.

@@ -40,6 +40,7 @@ mod input_marks;
 mod input_placeholders;
 mod inspect_context;
 mod key_once;
+mod layers_frame_bench;
 mod list_leaving;
 mod list_range;
 mod list_rows;
@@ -90,6 +91,9 @@ mod scrolled_children;
 mod secret_input;
 #[cfg(feature = "connections")]
 mod settings;
+#[cfg(feature = "connections")]
+mod settings_pages;
+mod simple_drag;
 mod spinner;
 mod split_resize;
 mod stack_anchor;

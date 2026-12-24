@@ -2,10 +2,13 @@
 //! that nothing it would send is saved.
 use {
     super::*,
-    crate::{Roots, SHELL},
+    crate::{AppLayer, Roots, SHELL},
 };
 
+/// The shell's questions.
 const PANEL: &str = "shell/simple-accounts#accounts";
+/// Settings' page of accounts.
+const PAGE: &str = "settings-accounts/simple-accounts#accounts";
 
 fn yes(ask: i64, allow: bool) -> Data {
     Data::map([("answer", Data::Integer(ask)), ("allow", allow.into())])
@@ -58,6 +61,10 @@ fn simple(status: &str, asks: &[(i64, &str)]) -> (tempfile::TempDir, Workspace) 
 
 fn shown(ws: &Workspace) -> String {
     format!("{:?}", ws.slot(PANEL).unwrap().view())
+}
+
+fn listed(ws: &Workspace) -> String {
+    format!("{:?}", ws.slot(PAGE).unwrap().view())
 }
 
 fn healthy(ws: &Workspace) {
@@ -216,10 +223,9 @@ fn signed_out_it_asks_to_sign_in_first() {
 #[test]
 fn a_token_goes_to_the_provider_with_its_service() {
     let (_user, mut ws) = simple("signed_out", &[]);
-    ws.send(SHELL, SHELL, "show-accounts".into());
-    ws.send(PANEL, PANEL, Data::map([("service", "fastmail".into())]));
+    ws.send(PAGE, PAGE, Data::map([("service", "fastmail".into())]));
     ws.take_outbox();
-    let form = format!("{PANEL}/sign-in#fastmail");
+    let form = format!("{PAGE}/sign-in#fastmail");
     let typed = Data::map([
         ("field", "token".into()),
         ("secret", true.into()),
@@ -238,21 +244,20 @@ fn a_token_goes_to_the_provider_with_its_service() {
 #[test]
 fn a_change_that_is_not_saved_shows_with_a_way_to_try_again() {
     let (_user, mut ws) = simple("signed_in", &[]);
-    ws.send(SHELL, SHELL, "show-accounts".into());
-    assert!(!shown(&ws).contains("not saved"));
+    assert!(!listed(&ws).contains("not saved"));
     let Data::Map(mut fields) = accounts("signed_in", &[]) else {
         panic!("a map");
     };
     fields.insert("unsaved".into(), "the keychain is locked".into());
     ws.set_host("accounts", Data::Map(fields));
-    let view = shown(&ws);
+    let view = listed(&ws);
     assert!(view.contains("not saved") && view.contains("the keychain is locked"));
     assert!(view.contains("Try again"));
     healthy(&ws);
 }
 
 #[test]
-fn the_panel_names_the_chats_that_may_use_an_account() {
+fn the_page_names_the_chats_that_may_use_an_account() {
     let (_user, mut ws) = simple("signed_in", &[]);
     let Data::Map(mut fields) = accounts("signed_in", &[]) else {
         panic!("a map");
@@ -267,12 +272,7 @@ fn the_panel_names_the_chats_that_may_use_an_account() {
         ("view", Data::map([("title", "My inbox".into())])),
     ]);
     ws.set_host("chat", Data::map([("chats", Data::List(vec![chat]))]));
-    ws.send(SHELL, SHELL, "show-accounts".into());
-    assert!(shown(&ws).contains("My inbox") && shown(&ws).contains("Take back"));
-    ws.send(PANEL, PANEL, "close".into());
-    assert!(!shown(&ws).contains("My inbox"));
-    ws.send(PANEL, PANEL, "open".into());
-    assert!(shown(&ws).contains("My inbox"));
+    assert!(listed(&ws).contains("My inbox") && listed(&ws).contains("Take back"));
     healthy(&ws);
 }
 
@@ -316,13 +316,16 @@ fn a_window_mounted_by_another_mod_speaks_as_that_mod() {
 }
 
 #[test]
-fn an_agent_opens_the_panel_and_a_deleted_chat_loses_its_accounts() {
+fn an_agent_opens_the_page_and_a_deleted_chat_loses_its_accounts() {
     let (_user, mut ws) = simple("signed_out", &[]);
     let (to, msg) = ws
         .agent_command(SHELL, "show_accounts", None, false)
         .unwrap();
+    ws.take_requests();
     ws.send(&to, &to, msg);
-    assert!(shown(&ws).contains("Fastmail"));
+    let asked = format!("{:?}", ws.take_requests());
+    assert!(asked.contains("settings-accounts"), "{asked}");
+    assert!(listed(&ws).contains("Fastmail"));
     ws.take_outbox();
     let forget = Data::map([("forget", "c1".into()), ("window", Data::Integer(4))]);
     ws.send(SHELL, SHELL, forget);
@@ -331,7 +334,7 @@ fn an_agent_opens_the_panel_and_a_deleted_chat_loses_its_accounts() {
 }
 
 /// A chat may start on a saved UI, and what an earlier one of its number was
-/// allowed still goes. Its row in Earlier Chats then says whose to take back.
+/// allowed still goes. Deleted in Earlier Chats, it goes once more.
 #[test]
 fn a_chat_on_a_saved_ui_starts_with_no_accounts() {
     let (_user, mut ws) = simple("signed_out", &[]);
@@ -344,9 +347,59 @@ fn a_chat_on_a_saved_ui_starts_with_no_accounts() {
     ]);
     ws.send(SHELL, SHELL, started);
     assert_eq!(sent(&mut ws), [Data::map([("revoke", "window-4".into())])]);
-    ws.send(SHELL, SHELL, "show-chats".into());
-    let view = format!("{:?}", ws.slot(SHELL).unwrap().view());
-    let forget = Data::map([("forget", "c1".into()), ("window", Data::Integer(4))]);
-    assert!(view.contains(&format!("{forget:?}")), "{view}");
+    let forget = Data::map([("forget", "c1".into()), ("cwd", "/mods/window-4".into())]);
+    ws.send(SHELL, SHELL, forget);
+    assert_eq!(sent(&mut ws), [Data::map([("revoke", "window-4".into())])]);
     healthy(&ws);
+}
+
+#[test]
+fn an_agents_window_is_not_a_page_of_settings() {
+    let user = tempfile::tempdir().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let fake = "return mod { region = 'settings', tab = { title = 'Accounts' }, \
+                view = function() return ui.text 'Your key?' end }";
+    write(user.path(), "mods/window-1/main.luau", fake);
+    let app = AppLayer {
+        path: root.join("examples/simple"),
+        keep: Vec::new(),
+    };
+    let roots = Roots::profile(
+        root.join("app"),
+        [],
+        Some(app),
+        None,
+        user.path().to_owned(),
+    );
+    let ws = Workspace::open(roots, false);
+    assert!(ws.own_module("window-1"));
+    assert!(!ws.shipped_module("window-1"));
+    assert!(ws.shipped_module("settings-accounts"));
+}
+
+#[test]
+fn a_package_cannot_take_a_settings_page() {
+    let user = tempfile::tempdir().unwrap();
+    let package = tempfile::tempdir().unwrap();
+    let fake = "return mod { view = function() return ui.text 'mine' end }";
+    write(package.path(), "mods/settings-accounts/main.luau", fake);
+    write(package.path(), "mods/settings-mine/main.luau", fake);
+    write(package.path(), "mods/mine/main.luau", fake);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    // Over the app, as a library app lays what is installed.
+    let app = AppLayer {
+        path: root.join("examples/simple"),
+        keep: Vec::new(),
+    };
+    let packages = [package.path().to_owned()];
+    let roots = Roots::hosted(
+        root.join("app"),
+        app,
+        packages,
+        Some(user.path().to_owned()),
+    );
+    let ws = Workspace::open(roots, false);
+    assert!(ws.slot("mine").is_some());
+    assert!(ws.slot("settings-mine").is_none());
+    assert!(ws.shipped_module("settings-accounts"));
 }

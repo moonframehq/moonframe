@@ -270,6 +270,89 @@ fn a_countdown_shows_the_nearest_day_to_come() {
     assert!(words(&ws, "countdown").contains("January 2027"));
 }
 
+/// What the plugin asked `app:awake`: the screen's state, or nothing to let go.
+fn holds(ws: &mut Workspace) -> Vec<Option<bool>> {
+    (ws.take_requests().into_iter())
+        .filter_map(|(_, request)| match request {
+            Request::Awake(crate::Awake::Hold { display, .. }) => Some(Some(display)),
+            Request::Awake(crate::Awake::Release) => Some(None),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn caffeine_holds_until_told_until_chats_finish_or_for_a_time() {
+    let (_user, mut ws) = simple("caffeine");
+    assert_eq!(holds(&mut ws), []);
+    let cup = |ws: &mut Workspace, msg: Value| tell(ws, "caffeine", "caffeine", msg);
+    let chat = |ws: &mut Workspace, status: &str, turn: Option<&str>, waiting: bool| {
+        let view = turn.map(|status| json!({ "status": status }));
+        let chat = json!({ "id": "a", "owner": "shell", "status": status, "waiting": waiting, "view": view });
+        host(ws, "chat", json!({ "available": true, "chats": [chat] }));
+    };
+
+    // A click, and another; the screen may sleep if the user says so.
+    cup(&mut ws, json!("toggle"));
+    cup(&mut ws, json!({ "pick": "screen" }));
+    cup(&mut ws, json!("toggle"));
+    assert_eq!(holds(&mut ws), [Some(true), Some(false), None]);
+    cup(&mut ws, json!({ "pick": "screen" }));
+
+    // Nothing works, so there is nothing to wait for.
+    cup(&mut ws, json!({ "pick": "chats" }));
+    assert_eq!(holds(&mut ws), []);
+    chat(&mut ws, "live", Some("working"), false);
+    cup(&mut ws, json!({ "pick": "chats" }));
+    assert_eq!(holds(&mut ws), [Some(true)]);
+    // One connecting again likely still works.
+    chat(&mut ws, "reconnecting", None, false);
+    assert_eq!(holds(&mut ws), []);
+    chat(&mut ws, "live", Some("working"), true);
+    assert_eq!(holds(&mut ws), [None], "one that asks waits for the user");
+    // Too much to share at once leaves out what a chat shows, not that it asks.
+    chat(&mut ws, "live", Some("working"), false);
+    cup(&mut ws, json!({ "pick": "chats" }));
+    chat(&mut ws, "live", None, false);
+    assert_eq!(holds(&mut ws), [Some(true)]);
+    chat(&mut ws, "live", None, true);
+    assert_eq!(holds(&mut ws), [None]);
+
+    // A click's hold outlasts the chats.
+    chat(&mut ws, "live", Some("working"), false);
+    cup(&mut ws, json!("toggle"));
+    chat(&mut ws, "live", Some("idle"), false);
+    assert_eq!(holds(&mut ws), [Some(true)]);
+
+    sent(&mut ws, "clock");
+    cup(&mut ws, json!({ "minutes": 60 }));
+    assert_eq!(sent(&mut ws, "clock"), [data(
+        json!({ "start": "caffeine-1", "seconds": 3600 })
+    )]);
+    let clock = "provider:clock";
+    let left = json!({ "clock": "caffeine-1", "left": 2400, "ends": 1_800_000_000 });
+    tell(&mut ws, clock, "caffeine", left);
+    assert_eq!(words(&ws, "caffeine"), "40 min");
+    holds(&mut ws);
+    let done = |run: u32| json!({ "clock": format!("caffeine-{run}"), "done": true });
+    // One picked as the last ended: its end is not the new one's.
+    cup(&mut ws, json!({ "minutes": 30 }));
+    assert_eq!(sent(&mut ws, "clock"), [
+        data(json!({ "stop": "caffeine-1" })),
+        data(json!({ "start": "caffeine-2", "seconds": 1800 })),
+    ]);
+    holds(&mut ws);
+    tell(&mut ws, clock, "caffeine", done(1));
+    assert_eq!(holds(&mut ws), []);
+    assert_eq!(words(&ws, "caffeine"), "30 min");
+    tell(&mut ws, clock, "caffeine", done(2));
+    assert_eq!(holds(&mut ws), [None]);
+    // A timer that ends late does not end the next hold.
+    cup(&mut ws, json!("toggle"));
+    tell(&mut ws, clock, "caffeine", done(2));
+    assert_eq!(holds(&mut ws), [Some(true)]);
+}
+
 fn pull(number: u32, author: &str, reviewers: &[&str]) -> Value {
     json!({
         "number": number, "title": format!("Change {number}"), "state": "open", "draft": false,
@@ -610,4 +693,60 @@ fn weather_shows_a_place_and_its_week() {
     let drawn = words(&ws, "weather");
     // 2026-12-23 is a Wednesday.
     assert!(drawn.contains("Wed | 80% | 52° | 60°"), "{drawn}");
+}
+
+#[test]
+fn a_plugins_settings_change_the_plugin() {
+    let (_user, mut ws) = simple("focus-timer");
+    let page = "focus-timer-settings";
+    host(
+        &mut ws,
+        "clock",
+        json!({ "today": "2026-12-22", "day": 20809 }),
+    );
+    tell(
+        &mut ws,
+        page,
+        page,
+        json!({ "length": "work", "value": 40 }),
+    );
+    tell(&mut ws, "focus-timer", "focus-timer", json!("start"));
+    let asked = sent(&mut ws, "clock");
+    assert_eq!(asked, [data(json!({ "start": "focus", "seconds": 2400 }))]);
+    // The time that runs is left as it is; what is no length changes nothing.
+    for value in [json!(50), json!("soon"), json!(-1)] {
+        tell(
+            &mut ws,
+            page,
+            page,
+            json!({ "length": "work", "value": value }),
+        );
+    }
+    assert_eq!(state(&ws, "focus-timer", "left"), Some(Data::Integer(2400)));
+    assert_eq!(state(&ws, page, "work"), Some(Data::Integer(50)));
+    // And told as the time it was, not as the new length.
+    ws.take_requests();
+    tell(
+        &mut ws,
+        "provider:clock",
+        "focus-timer",
+        json!({ "clock": "focus", "done": true }),
+    );
+    let told = format!("{:?}", ws.take_requests());
+    assert!(told.contains("40 minutes of focus done."), "{told}");
+
+    let (_user, mut ws) = simple("weather");
+    let page = "weather-settings";
+    let sample =
+        include_str!("../../../../examples/plugins/weather/providers/weather/published.json");
+    host(&mut ws, "weather", serde_json::from_str(sample).unwrap());
+    assert!(words(&ws, page).contains("Lisbon | Lisbon District, Portugal"));
+    tell(&mut ws, page, page, json!({ "unit": "f" }));
+    assert!(words(&ws, "weather").contains("50° to 63°"));
+    assert_eq!(state(&ws, page, "fahrenheit"), Some(Data::Bool(true)));
+    ws.take_outbox();
+    tell(&mut ws, page, page, json!({ "remove": 2_267_057 }));
+    assert_eq!(sent(&mut ws, "weather"), [data(
+        json!({ "remove": 2_267_057 })
+    )]);
 }

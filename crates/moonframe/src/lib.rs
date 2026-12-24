@@ -121,6 +121,7 @@ mod settings;
 #[cfg(feature = "connections")]
 mod settings_window;
 mod share;
+mod signals;
 mod status_item;
 #[cfg(all(
     test,
@@ -143,6 +144,8 @@ mod video;
 mod video;
 mod view_access;
 mod web_page;
+#[cfg(all(feature = "web-view", target_os = "macos"))]
+mod web_view;
 mod window_flags;
 mod window_material;
 mod zoom;

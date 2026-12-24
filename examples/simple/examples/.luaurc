@@ -1,0 +1,5 @@
+{
+	// These windows are as an agent writes them, without types.
+	// tests/simple_examples.rs runs them and uses every control.
+	"languageMode": "nocheck"
+}

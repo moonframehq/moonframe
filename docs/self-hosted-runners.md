@@ -19,11 +19,14 @@ of runner labels:
 ["self-hosted", "Linux", "ARM64", "tart-linux"]
 ```
 
-The `changes` job picks the runners once per run, and `checks`, `rune` and
-`smoke` (Load affected products) read them: the `macos-15` legs go to runners with every label in
-`CI_MACOS_RUNNER`, the `ubuntu-24.04-arm` leg to `CI_LINUX_ARM_RUNNER`.
-Everything else stays hosted: x86_64 Linux (the `features` shards, `lint`,
-the small jobs), Windows, and `package.yml` and `release.yml`, which sign.
+The `changes` job picks the runners once per run, and `checks`, `rune`,
+`smoke` (Load affected products), and the apps' test legs in
+`products.yml` read them: the `macos-15` legs go to runners with every
+label in `CI_MACOS_RUNNER`, the `ubuntu-24.04-arm` legs to
+`CI_LINUX_ARM_RUNNER`. Everything else stays hosted: x86_64 Linux (the
+`features` shards, `lint`, the small jobs), Windows, the apps' build and
+package legs, `package.yml` and `release.yml`, which make what a release
+ships, and Moonmail's macOS test, whose S/MIME step needs a disposable Mac.
 
 | Run | macOS and ARM Linux legs |
 |---|---|

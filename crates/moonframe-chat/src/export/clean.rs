@@ -66,7 +66,7 @@ pub(crate) fn value(value: &mut Value, home: Option<&Path>) {
 }
 
 /// `text` without the programs' notes; one with no end goes to the end.
-fn without_notes(text: &str) -> String {
+pub(crate) fn without_notes(text: &str) -> String {
     let mut text = text.to_owned();
     for (open, close) in NOTES {
         let mut out = String::with_capacity(text.len());

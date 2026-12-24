@@ -191,12 +191,14 @@ fn only_the_user_wakes_a_chat() {
     let memory = Memory::default();
     let mut ws = launch(&memory);
     publish(&mut ws, &[("a", 1, false), ("b", 2, false)]);
-    let woken = |ws: &mut Workspace| {
+    // Either may be too old to be loaded, so it is asked for.
+    let loaded = |ws: &mut Workspace, wake: bool| {
         let sent = ws.take_outbox().into_iter();
-        sent.filter(|(_, _, msg)| msg.get("wake") == Some(&true.into()))
-            .filter_map(|(_, _, msg)| msg.get("focus").cloned())
+        sent.filter(|(_, _, msg)| msg.get("wake") == Some(&wake.into()))
+            .filter_map(|(_, _, msg)| msg.get("open_past").cloned())
             .collect::<Vec<_>>()
     };
+    let woken = |ws: &mut Workspace| loaded(ws, true);
     let value = Data::map([
         ("n", Data::Integer(1)),
         ("chat", "a".into()),
@@ -205,12 +207,18 @@ fn only_the_user_wakes_a_chat() {
     let asked = Data::map([("topic", "simple/open".into()), ("value", value)]);
     ws.send(SHELL, SHELL, asked);
     assert_eq!(shown(&ws), Some("1:a".into()));
+    assert_eq!(loaded(&mut ws, false), [Data::from("a")]);
     let (to, msg) = ws
         .agent_command(SHELL, "show_chat", Some("2:b"), false)
         .unwrap();
     ws.send(&to, &to, msg);
     assert_eq!(shown(&ws), Some("2:b".into()));
-    assert!(woken(&mut ws).is_empty());
+    let sent = ws.take_outbox();
+    let asks = |wake: bool| {
+        let wants = move |msg: &Data| msg.get("wake") == Some(&wake.into());
+        sent.iter().filter(|(_, _, msg)| wants(msg)).count()
+    };
+    assert_eq!((asks(false), asks(true)), (1, 0));
     ws.send(SHELL, SHELL, open("a", 1));
     assert_eq!(woken(&mut ws), [Data::from("a")]);
     ws.flush();
@@ -257,31 +265,54 @@ fn a_prompt_being_written_is_there_at_the_next_launch() {
 }
 
 #[test]
-fn favorites_are_a_click_away_and_first_among_earlier_chats() {
+fn favorites_are_a_click_away_over_a_new_chat() {
     let mut ws = launch(&Memory::default());
-    publish(&mut ws, &[("a", 1, false), ("b", 2, false), ("c", 3, true)]);
-    assert_eq!(rows(&ws, "favorite"), ["Title of c"]);
-    ws.send(SHELL, SHELL, "history".into());
-    assert_eq!(rows(&ws, "past-row"), [
-        "Title of c",
-        "Title of a",
-        "Title of b"
+    let history = Data::map([
+        ("revision", Data::Integer(1)),
+        ("total", Data::Integer(9)),
+        ("unread", Data::Integer(0)),
+        ("folders", Data::List(vec![])),
     ]);
-    assert!(rows(&ws, "favorite").is_empty());
-    let mark = Data::map([("favorite", "a".into()), ("on", true.into())]);
-    ws.send(SHELL, SHELL, mark.clone());
+    let service = Data::map([
+        ("available", true.into()),
+        ("cwd", "/mods".into()),
+        ("chats", Data::List(vec![])),
+        ("history", history),
+    ]);
+    ws.set_host("chat", service);
+    // Asked for, as they may be too old to be loaded.
     let sent = ws.take_outbox();
-    assert!(
-        sent.iter().any(|(to, _, msg)| to == "chat" && *msg == mark),
-        "{sent:?}"
-    );
-    // An agent marks one the same way.
+    let asked =
+        |(_, _, msg): &&(String, String, Data)| msg.get("history") == Some(&"favorites".into());
+    let (_, _, page) = sent.iter().find(asked).unwrap();
+    let row = Data::map([
+        ("chat", "c".into()),
+        ("cwd", "/mods/window-3".into()),
+        ("title", "Title of c".into()),
+        ("favorite", true.into()),
+    ]);
+    let answer = Data::map([
+        ("reply", page.get("id").unwrap().clone()),
+        ("ok", true.into()),
+        ("rows", Data::List(vec![row.clone()])),
+    ]);
+    ws.send("provider:chat", SHELL, answer);
+    assert_eq!(rows(&ws, "favorite"), ["Title of c"]);
+    ws.send(SHELL, SHELL, Data::map([("open", row)]));
+    assert_eq!(shown(&ws), Some("3:c".into()));
+    assert!(rows(&ws, "favorite").is_empty());
+    let mark = Data::map([("favorite", "c".into()), ("on", true.into())]);
+    ws.take_outbox();
+    // The star in the bar, and an agent, mark one the same way.
+    ws.send(SHELL, SHELL, mark.clone());
     let (to, msg) = ws
-        .agent_command(SHELL, "add_favorite", Some("1:a"), false)
+        .agent_command(SHELL, "add_favorite", Some("3:c"), false)
         .unwrap();
     ws.send(&to, &to, msg);
     let sent = ws.take_outbox();
-    assert!(sent.iter().any(|(_, _, msg)| *msg == mark), "{sent:?}");
+    let marks = sent.iter().filter(|(_, _, msg)| *msg == mark);
+    assert_eq!(marks.count(), 2, "{sent:?}");
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
 
 #[test]

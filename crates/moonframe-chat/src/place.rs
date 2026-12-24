@@ -41,6 +41,14 @@ pub(crate) fn own(cwd: &str, editable: Option<&Editable>) -> Result<PathBuf, Str
     Ok(folder)
 }
 
+/// The user's folder over the app, given `folder`, which [`own`] made of
+/// `cwd` in it; None where a `cwd` names no place there.
+pub(crate) fn over(cwd: &str, folder: &Path) -> Option<PathBuf> {
+    let inner = Path::new(cwd.strip_prefix(USER)?);
+    let user = folder.ancestors().nth(inner.components().count())?;
+    Some(user.to_owned())
+}
+
 /// The user's own folder over the running app: the highest of theirs.
 pub(crate) fn user(editable: &Editable) -> Option<&PathBuf> {
     let mut layers = editable.layers.iter().rev();

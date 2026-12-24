@@ -136,8 +136,8 @@ rm -rf "$lock"
 exec "$target_bin" "$@"
 "#;
 
-/// Replaces `<exe>` and shipped subdirectories (`app`, `bundle`, `toolbox`) in
-/// a flat release directory, leaving user files untouched.
+/// Replaces `<exe>` and shipped subdirectories (`app`, `bundle`, `plugins`,
+/// `toolbox`) in a flat release directory, leaving user files untouched.
 const FLAT_HELPER: &str = r#"
 pid=$1 staged=$2 root=$3 exe=$4 lock=$5
 shift 5
@@ -147,7 +147,7 @@ mkdir -p "$old"
 target_exe="$root/$exe"
 if mv "$target_exe" "$old/$exe"; then
     ok=1
-    for sub in app bundle toolbox; do
+    for sub in app bundle plugins toolbox; do
         if [ -d "$staged/$sub" ]; then
             if [ -e "$root/$sub" ]; then
                 mv "$root/$sub" "$old/$sub" || { ok=0; break; }
@@ -159,7 +159,7 @@ if mv "$target_exe" "$old/$exe"; then
         rm -rf "$lock"
         exec "$target_exe" "$@"
     else
-        for sub in app bundle toolbox; do
+        for sub in app bundle plugins toolbox; do
             if [ -e "$old/$sub" ]; then
                 rm -rf "$root/$sub"
                 mv "$old/$sub" "$root/$sub"
@@ -262,6 +262,10 @@ mod tests {
             &format!("#!/bin/sh\necho old > '{}'\n", ran.display()),
         );
         fs::write(prefix.join("share/moonframe-folio/ver"), "old").expect("old ver");
+        // The chat program an app ships is among its files; `bin` may hold
+        // Sheprd's own, which is not the app's to replace.
+        fs::write(prefix.join("share/moonframe-folio/sheprd-acp"), "old").expect("old program");
+        fs::write(prefix.join("bin/sheprd-acp"), "sheprd's").expect("Sheprd's own");
 
         let lock =
             Lock::take_in(&prefix.join("bin"), ".moonframe-folio.updating", &prefix).expect("lock");
@@ -273,6 +277,7 @@ mod tests {
             &format!("#!/bin/sh\nprintf 'new:%s' \"$*\" > '{}'\n", ran.display()),
         );
         fs::write(staged.join("share/moonframe-folio/ver"), "new").expect("new ver");
+        fs::write(staged.join("share/moonframe-folio/sheprd-acp"), "new").expect("new program");
 
         let mut gone = Command::new("/usr/bin/true").spawn().expect("true");
         let pid = gone.id();
@@ -297,6 +302,14 @@ mod tests {
             "new"
         );
         assert_eq!(
+            fs::read_to_string(prefix.join("share/moonframe-folio/sheprd-acp")).expect("program"),
+            "new"
+        );
+        assert_eq!(
+            fs::read_to_string(prefix.join("bin/sheprd-acp")).expect("Sheprd's own"),
+            "sheprd's"
+        );
+        assert_eq!(
             fs::read_to_string(prefix.join("bin/other-tool")).expect("sibling"),
             "untouched"
         );
@@ -319,6 +332,8 @@ mod tests {
         let staged = lock.path().join("new");
         fs::create_dir_all(staged.join("app")).expect("staged app");
         fs::write(staged.join("app/ver"), "new").expect("new");
+        fs::create_dir_all(staged.join("plugins/notes")).expect("staged plugins");
+        fs::write(staged.join("plugins/notes/ver"), "new").expect("new plugin");
         write_script(
             &staged.join("moonframe"),
             &format!("#!/bin/sh\necho new > '{}'\n", ran.display()),
@@ -344,6 +359,10 @@ mod tests {
         assert_eq!(fs::read_to_string(&ran).expect("ran").trim(), "new");
         assert_eq!(
             fs::read_to_string(root.join("app/ver")).expect("ver"),
+            "new"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("plugins/notes/ver")).expect("plugin ver"),
             "new"
         );
         assert_eq!(

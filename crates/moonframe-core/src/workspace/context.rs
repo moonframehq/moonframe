@@ -106,6 +106,20 @@ impl Workspace {
             .and_then(Slot::source)
             .is_some_and(|source| self.roots.in_app_layer(source))
     }
+
+    /// [`Self::own_module`], leaving out the user's folder: what an app
+    /// itself ships, never a window an agent wrote.
+    pub fn shipped_module(&self, name: &str) -> bool {
+        self.slot(name)
+            .and_then(Slot::source)
+            .is_some_and(|source| self.roots.is_shipped(source))
+    }
+
+    /// The folder of the installed package the module `name` comes from, if
+    /// it comes from one.
+    pub fn package_of(&self, name: &str) -> Option<&Path> {
+        self.roots.package_of(self.slot(name)?.source()?)
+    }
 }
 
 /// Whether the module `owner` is `asker` or kept under it: a component it

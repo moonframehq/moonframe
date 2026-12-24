@@ -132,6 +132,26 @@ fn an_app_opened_from_a_folder_names_its_trusted_mods() {
     assert!(trusted.contains(&"desk".to_owned()), "{trusted:?}");
 }
 
+/// Simple lets the reader its windows draw follow feeds: a package's own
+/// `feed-reader` is asked about, in words of its own.
+#[test]
+fn a_reader_that_replaces_simple_s_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let reader = dir.path().join("news/components/feed-reader.luau");
+    fs::create_dir_all(reader.parent().unwrap()).unwrap();
+    fs::write(reader, "return component {}").unwrap();
+    let news = Contents::read(&dir.path().join("news"), "news").unwrap();
+    let simple = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/simple");
+    let trusted = writers_over(&dir.path().join("user"), &[simple]);
+    let asked = plugins::asks(&news, &trusted);
+    assert!(
+        asked.iter().any(
+            |line| line.starts_with("components/feed-reader:") && line.contains("follow feeds")
+        ),
+        "{asked:?}"
+    );
+}
+
 /// The shell runs what a component it draws says as its own: a package that
 /// brings one of the app's asks first, and one of its own name does not.
 #[test]

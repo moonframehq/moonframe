@@ -658,3 +658,31 @@ fn a_page_in_another_window_keeps_its_place_while_that_window_is_open() {
     let new = browsers.open("docs", &element("moved", None)).unwrap();
     assert!(!Rc::ptr_eq(&moved, &new));
 }
+
+#[test]
+fn pages_an_open_window_draws_no_more_give_their_places_to_new_ones() {
+    let mut browsers = browsers();
+    let [main, settings] = [1, 2].map(gpui_kit::WindowId::from);
+    browsers.draw_in(settings);
+    for id in ["a", "b", "c", "d"] {
+        browsers.open("docs", &element(id, None)).unwrap();
+    }
+    browsers.pages();
+    browsers.draw_in(main);
+    assert!(browsers.open("docs", &element("e", None)).is_err());
+    browsers.pages();
+    // Settings goes on to its own list: it draws, but asks for no pages.
+    browsers.leave_window(settings);
+    browsers.draw_in(main);
+    browsers.open("docs", &element("e", None)).unwrap();
+    browsers.pages();
+    // Drawn there again, they are on screen again.
+    browsers.draw_in(settings);
+    for id in ["b", "c", "d"] {
+        browsers.open("docs", &element(id, None)).unwrap();
+    }
+    browsers.pages();
+    browsers.draw_in(main);
+    browsers.open("docs", &element("e", None)).unwrap();
+    assert!(browsers.open("docs", &element("f", None)).is_err());
+}

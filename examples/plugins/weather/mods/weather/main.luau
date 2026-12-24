@@ -58,6 +58,11 @@ local function weekday(date: string): string
 	return WEEKDAYS[(y + y // 4 - y // 100 + y // 400 + shift[m] + d) % 7 + 1]
 end
 
+-- What the settings page (`weather-settings`) shows; kept by the app.
+local function units_now(state: State): any
+	return { to = "topic:weather/units", msg = { fahrenheit = state.fahrenheit } }
+end
+
 local function day_row(state: State, day: any, first: boolean): Element
 	local icon, word = sky(day.code, false)
 	return ui.row {
@@ -149,7 +154,7 @@ return mod<<State>> {
 		state.query = ""
 		state.adding = false
 		state.fahrenheit = state.fahrenheit == true
-		return state
+		return state, { units_now(state) }
 	end,
 
 	update = function(state, msg)
@@ -179,6 +184,7 @@ return mod<<State>> {
 			state.open = if state.open == msg.open then nil else msg.open
 		elseif msg.unit then
 			state.fahrenheit = msg.unit == "f"
+			return state, { units_now(state) }
 		end
 	end,
 

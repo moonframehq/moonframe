@@ -147,7 +147,7 @@ impl<'w> Draw<'w> for Overlay {
             margin: look.base.margin,
         };
         painter.overlays[index] = Some(
-            deferred(layer.child(sheet))
+            super::confined::deferred(layer.child(sheet))
                 .with_priority(priority)
                 .into_any_element(),
         );
@@ -173,7 +173,7 @@ impl RenderOnce for BoundedSheet {
         };
         let width = self.margin.left.unwrap_or(side) + self.margin.right.unwrap_or(side);
         let height = self.margin.top.unwrap_or(top) + self.margin.bottom.unwrap_or(bottom);
-        let viewport = window.viewport_size();
+        let viewport = super::confined::area(window).size;
         self.content
             .max_w((viewport.width - crate::zoom::px(width)).max(px(0.)))
             .max_h((viewport.height - crate::zoom::px(height)).max(px(0.)))

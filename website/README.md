@@ -166,6 +166,12 @@ a changed card gets a new URL and social sites fetch it instead of a cached
 copy. Old cards are kept, so links shared before a change keep their image;
 delete one only once nothing should point at it.
 
+The app pages use a screenshot as their card, with a hash of the file as its
+version (`/moonmap/directions.png?v=1a2b3c4d5e`). After replacing one, run
+`python3 website/tools/apps.py`: it updates the version in the generated pages
+and in the ones written by hand, such as Moonmail's and Moondata's. CI's
+`--check` fails while a version is stale.
+
 ## The tour film
 
 The film in the tour section is a stylised motion graphic, drawn by

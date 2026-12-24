@@ -416,8 +416,8 @@ impl Sent {
             .ok_or("no such chat")?;
         Ok(Self {
             transcript: chat
-                .transcript
-                .clone()
+                .told()
+                .cloned()
                 .ok_or("this chat ended: resume it, then send it")?,
             cwd: PathBuf::from(&chat.cwd),
             title: title.to_owned(),

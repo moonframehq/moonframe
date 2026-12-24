@@ -119,13 +119,13 @@ fn field(state: &Data, key: &str) -> Data {
     state.get(key).cloned().unwrap_or_default()
 }
 
-/// Nothing goes to an agent: only what tells the provider of a draft.
+/// Nothing goes to an agent: only what tells the provider of a draft, and
+/// which chat shows.
 fn sends_nothing(ws: &mut Workspace) {
     for (provider, _, msg) in ws.take_outbox() {
-        assert!(
-            provider != "chat" || msg.get("auto_hold").is_some() || msg.get("focus").is_some(),
-            "{msg:?}"
-        );
+        let news = ["auto_hold", "focus", "history", "viewing"];
+        let told = news.iter().any(|key| msg.get(key).is_some());
+        assert!(provider != "chat" || told, "{msg:?}");
     }
 }
 

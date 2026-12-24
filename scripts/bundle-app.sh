@@ -30,8 +30,9 @@
 # one) instead of building for this Mac.
 #
 # SHEPRD_ACP names the sheprd-acp (scripts/release/sheprd-acp.sh) an app
-# with a `chat` provider ships beside its executable, where the provider
-# looks first, so its chats run without Sheprd installed. Without it such an
+# with a `chat` provider ships, where the provider looks first, so its chats
+# run without Sheprd installed: beside the executable on macOS, in
+# share/<binary> on Linux, which an update replaces whole. Without it such an
 # app finds Sheprd's own, as a linked app does.
 #
 # DIST=DIR also writes what a GitHub release of the app carries to DIR: the
@@ -66,6 +67,7 @@ fi
 
 app=
 packages=()
+plugins=()
 schemes=()
 # A sealed build already resolved its profile before compiling the reduced
 # executable, which deliberately has no package-management commands.
@@ -95,6 +97,7 @@ if [ -n "$profile" ]; then
             version) version=$value ;;
             scheme) schemes+=("$value") ;;
             package) packages+=("$(posix "$value")") ;;
+            plugin) plugins+=("$(posix "$value")") ;;
         esac
     done < <(app_paths)
     [ -n "$app" ] || { echo "no app in the profile $profile" >&2; exit 1; }
@@ -115,7 +118,7 @@ if [ -n "$profile" ]; then
     fi
 fi
 
-# Copies SHEPRD_ACP into the folder $1, beside the executable, when the
+# Copies SHEPRD_ACP into the folder $1, where the app looks for it, when the
 # app staged under $2 has a `chat` provider.
 chat_program() {
     [ -n "${SHEPRD_ACP:-}" ] || return 0
@@ -212,8 +215,18 @@ stage() {
             fi
             scripts/stage-app.sh "$staged" "$package" >/dev/null
         done
+        for plugin in ${plugins[@]+"${plugins[@]}"}; do
+            staged="$1/bundle/plugins/$(basename "$plugin")"
+            if [ -e "$staged" ]; then
+                echo "two shipped plugins are named \`$(basename "$plugin")\`; a bundle needs distinct names" >&2
+                exit 1
+            fi
+            scripts/stage-app.sh "$staged" "$plugin" >/dev/null
+        done
         # What git keeps for itself is no part of the app.
         find "$1/bundle" -name .git -prune -exec rm -rf {} +
+    elif [ -f app/plugins.toml ]; then
+        scripts/stage-starter-plugins.sh "$1/plugins"
     fi
 }
 
@@ -246,7 +259,7 @@ if [ "$(uname)" != Darwin ]; then
         "$bundle/share/icons/hicolor/512x512/apps"
     cp "$binary" "$bundle/bin/$bin"
     stage "$bundle/share/$bin"
-    chat_program "$bundle/bin" "$bundle/share/$bin"
+    chat_program "$bundle/share/$bin" "$bundle/share/$bin"
     cp "$icon" "$bundle/share/icons/hicolor/512x512/apps/$id.png"
     if [ -n "${MOONFRAME_STAGED_RESOURCES:-}" ]; then
         "$bundle/bin/$bin" --no-user --check

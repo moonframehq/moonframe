@@ -56,6 +56,7 @@ app name="" *args:
     set -euo pipefail
     list() {
         for manifest in examples/*/moonframe.toml; do
+            grep -q '^\[app\]' "$manifest" || continue
             title=$(sed -n 's/^title *= *"\(.*\)".*/\1/p' "$manifest" | head -1)
             printf '  %-14s %s\n' "$(basename "$(dirname "$manifest")")" "$title"
         done
@@ -318,6 +319,7 @@ rune-app name="" *args:
     set -euo pipefail
     list() {
         for manifest in examples/*/moonframe.toml; do
+            grep -q '^\[app\]' "$manifest" || continue
             title=$(sed -n 's/^title *= *"\(.*\)".*/\1/p' "$manifest" | head -1)
             printf '  %-14s %s\n' "$(basename "$(dirname "$manifest")")" "$title"
         done
@@ -395,6 +397,11 @@ format-check:
 # lines; split it by responsibility instead (AGENTS.md).
 check-file-size:
     scripts/check-file-size.sh
+
+# Build the Excalidraw plugin's page again from its pinned packages, after testing
+# how it merges a mod's elements with the user's (needs Node).
+excalidraw:
+    cd examples/plugins/excalidraw/page && npm ci --ignore-scripts --no-audit --no-fund && npm test && npm run build
 
 # Fail when a `keep-sorted start`/`end` region is out of order (AGENTS.md).
 check-sorted:

@@ -43,7 +43,7 @@ mod platform {
         /// first responder before wry tears the WKWebView down.
         /// `None` only between two windows (see `leave`).
         #[cfg(target_os = "macos")]
-        native_view: Option<NativeView>,
+        native_view: std::cell::RefCell<Option<NativeView>>,
         view: wry::WebView,
         #[cfg(windows)]
         shown: Cell<bool>,
@@ -310,7 +310,7 @@ mod platform {
             })
     }
 
-    fn confirm_download(destination: &mut std::path::PathBuf) -> bool {
+    pub(crate) fn confirm_download(destination: &mut std::path::PathBuf) -> bool {
         #[cfg(target_os = "macos")]
         {
             macos::confirm_download(destination)
@@ -391,6 +391,16 @@ mod platform {
     }
 
     impl Native {
+        /// Builds a view of the host's own, as `builder` says.
+        #[cfg(all(feature = "web-view", target_os = "macos"))]
+        pub(crate) fn build(
+            builder: WebViewBuilder<'static>,
+            window: &mut Window,
+            cx: &mut App,
+        ) -> Result<Native, String> {
+            macos::build(builder, window, cx)
+        }
+
         /// Builds and seals a standalone warm `WKWebView` document host on
         /// macOS, invoking `on_ready` on the main thread once content rules
         /// are installed. `on_finish` fires whenever a load finishes, and
@@ -436,7 +446,7 @@ mod platform {
         /// The GPUI `NativeView` hosting this page, on macOS.
         pub(crate) fn native_view(&self) -> Option<NativeView> {
             #[cfg(target_os = "macos")]
-            return self.native_view.clone();
+            return self.native_view.borrow().clone();
             #[cfg(not(target_os = "macos"))]
             None
         }
@@ -447,8 +457,15 @@ mod platform {
         pub(crate) fn leave(&mut self) {
             #[cfg(target_os = "macos")]
             {
-                self.native_view = None;
+                *self.native_view.get_mut() = None;
             }
+        }
+
+        /// [`leave`](Self::leave), while a frame may still hold the page.
+        #[cfg(all(feature = "web-view", target_os = "macos"))]
+        pub(crate) fn detach(&self) {
+            let place = self.native_view.take();
+            drop(place);
         }
 
         /// Takes the page, as it is, from the window it is in to `window`.
@@ -459,7 +476,7 @@ mod platform {
                 // Its place in the window it leaves goes first: GPUI takes a
                 // view that is in no other hierarchy.
                 self.leave();
-                self.native_view = Some(macos::attach(&self.view, window, cx)?);
+                *self.native_view.get_mut() = Some(macos::attach(&self.view, window, cx)?);
             }
             #[cfg(windows)]
             {
@@ -478,6 +495,13 @@ mod platform {
         pub(crate) fn web_view(&self) -> objc2::rc::Retained<objc2_web_kit::WKWebView> {
             use wry::WebViewExtMacOS as _;
             objc2::rc::Retained::into_super(self.view.webview())
+        }
+
+        /// Whether the page is on no screen: hidden, or in no window.
+        #[cfg(all(feature = "web-view", target_os = "macos"))]
+        pub(crate) fn hidden(&self) -> bool {
+            let view = self.web_view();
+            view.window().is_none() || view.isHiddenOrHasHiddenAncestor()
         }
 
         pub(crate) fn load(&self, url: &str) {
@@ -509,13 +533,21 @@ mod platform {
         /// Calls `function` of the host's document script with `argument`,
         /// data written as JSON, which no mod's text can make code of.
         pub(crate) fn call(&self, function: &'static str, argument: &serde_json::Value) {
+            self.call_on("__moonframeDocument", function, argument);
+        }
+
+        /// [`call`](Self::call) on `object`, another script of the host's.
+        pub(crate) fn call_on(
+            &self,
+            object: &'static str,
+            function: &'static str,
+            argument: &serde_json::Value,
+        ) {
             let arg = argument
                 .to_string()
                 .replace('\u{2028}', "\\u2028")
                 .replace('\u{2029}', "\\u2029");
-            let script = format!(
-                "window.__moonframeDocument && window.__moonframeDocument.{function}({arg})"
-            );
+            let script = format!("window.{object} && window.{object}.{function}({arg})");
             if let Err(error) = self.view.evaluate_script(&script) {
                 tracing::debug!(%error, "document call failed");
             }
@@ -674,7 +706,7 @@ mod platform {
             let native_view = attach(&view, window, cx)?;
             super::super::super::keys::install();
             Ok(Native {
-                native_view: Some(native_view),
+                native_view: std::cell::RefCell::new(Some(native_view)),
                 view,
                 zoom: Cell::new(1.0),
             })

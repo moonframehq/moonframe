@@ -56,7 +56,13 @@ share `moonframe mod install <where>`.";
 /// Runs `args`, the words after `mod`, on the user's folder `user`, over the
 /// app in the `shipped` folders (see [`super::writers_over`]); `None` when
 /// that app is not known, so any mod may take the place of one it trusts.
-pub fn run(user: &Path, shipped: Option<&[PathBuf]>, args: &[String]) -> ExitCode {
+/// `bundled` are the folders of the optional plugins it ships.
+pub fn run(
+    user: &Path,
+    shipped: Option<&[PathBuf]>,
+    bundled: &[PathBuf],
+    args: &[String],
+) -> ExitCode {
     let yes = args.iter().any(|arg| arg == "--yes" || arg == "-y");
     let words: Vec<&str> = args
         .iter()
@@ -104,8 +110,8 @@ pub fn run(user: &Path, shipped: Option<&[PathBuf]>, args: &[String]) -> ExitCod
             println!("Edits to {folder} show in an open window as you save.");
         }),
         ["list"] => list(user),
-        ["update"] => update(user, None, &approve_any),
-        ["update", name] => update(user, Some(name), &approve_any),
+        ["update"] => update(user, None, bundled, &approve_any),
+        ["update", name] => update(user, Some(name), bundled, &approve_any),
         ["remove" | "uninstall", name] => {
             super::remove(user, name).map(|id| println!("Removed {id}"))
         },
@@ -183,13 +189,20 @@ fn list(user: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub fn update(user: &Path, name: Option<&str>, approve: super::Approve) -> Result<(), String> {
+pub fn update(
+    user: &Path,
+    name: Option<&str>,
+    bundled: &[PathBuf],
+    approve: super::Approve,
+) -> Result<(), String> {
     let mut failed = 0;
-    for (id, updated) in super::update(user, name, approve)? {
+    for (id, updated) in super::update(user, name, bundled, approve)? {
         match updated {
             Ok(Updated::Current(commit)) => println!("{id}: up to date at {commit}"),
             Ok(Updated::Moved { from, to }) => println!("{id}: {from} → {to}"),
             Ok(Updated::Linked) => println!("{id}: linked, so always current"),
+            Ok(Updated::Bundled) => println!("{id}: shipped with the app, up to date"),
+            Ok(Updated::Refreshed) => println!("{id}: replaced with the one the app ships now"),
             Err(problem) => {
                 failed += 1;
                 eprintln!("{id}: {problem}");
@@ -267,7 +280,7 @@ fn trust(contents: &Contents, writers: &[String], yes: bool) -> Result<(), Strin
     }
     if !writing.is_empty() {
         println!(
-            "This package replaces mods or components that providers trust (to start coding agents, commit and push, save files, read Keychain sign-ins, connect over SSH, grant web hosts, or know where you are):"
+            "This package replaces mods or components that providers trust (to start coding agents, commit and push, save files, read Keychain sign-ins, connect over SSH, grant web hosts, follow feeds, or know where you are):"
         );
         for name in &writing {
             match name.strip_prefix(super::DRAWN) {

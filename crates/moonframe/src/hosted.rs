@@ -22,7 +22,7 @@ use {
     futures::channel::mpsc::UnboundedSender,
     gpui_kit::{AnyView, App, AppContext as _, Context, Entity, Render, Window},
     moonframe_core::Data,
-    std::{collections::BTreeMap, rc::Rc},
+    std::{collections::BTreeMap, path::PathBuf, rc::Rc},
 };
 
 /// The most views one app keeps: each mod and id has one, so this is many
@@ -45,11 +45,21 @@ pub trait HostView: Render + Sized {
     }
 }
 
+/// Where the Luau that draws a view is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Home {
+    /// The folder of its file.
+    pub(crate) folder: PathBuf,
+    /// The package, or the app's folder, that file is in.
+    pub(crate) package: PathBuf,
+}
+
 /// What a view is made with.
 pub struct ViewInit {
     owner: String,
     id: String,
     props: Data,
+    home: Option<Home>,
     messenger: Messenger,
 }
 
@@ -67,6 +77,15 @@ impl ViewInit {
     /// The `props` the mod gave, `Data::Nil` without any.
     pub fn props(&self) -> &Data {
         &self.props
+    }
+
+    /// Where the Luau that draws it is; none for a mod with no file.
+    #[cfg_attr(
+        not(all(feature = "web-view", target_os = "macos")),
+        allow(dead_code, reason = "only `ui.web_view` asks so far")
+    )]
+    pub(crate) fn home(&self) -> Option<&Home> {
+        self.home.as_ref()
     }
 
     /// Sends messages to the mod's `update`; keep it in the view.
@@ -152,6 +171,7 @@ pub(crate) enum Request {
         id: String,
         name: String,
         props: Data,
+        home: Option<Home>,
     },
     Props {
         key: String,
@@ -195,8 +215,16 @@ impl Views {
     }
 
     /// The view `name` the mod `owner` draws as `id`, with `props`; makes
-    /// or updates it after the frame when it needs to.
-    pub(crate) fn show(&mut self, owner: &str, id: &str, name: &str, props: &Data) -> Shown {
+    /// or updates it after the frame when it needs to. `home` is asked for
+    /// only to make it.
+    pub(crate) fn show(
+        &mut self,
+        owner: &str,
+        id: &str,
+        name: &str,
+        props: &Data,
+        home: impl FnOnce() -> Option<Home>,
+    ) -> Shown {
         if !self.registry.0.contains_key(name) {
             let known: Vec<&str> = self.registry.names().collect();
             return Shown::Missing(if known.is_empty() {
@@ -226,6 +254,7 @@ impl Views {
                     id: id.to_owned(),
                     name: name.to_owned(),
                     props: props.clone(),
+                    home: home(),
                 });
                 Shown::Pending
             },
@@ -254,6 +283,7 @@ impl Views {
                     id,
                     name,
                     props,
+                    home,
                 } => {
                     // Asked twice in one frame (a mod in two places).
                     if self
@@ -274,6 +304,7 @@ impl Views {
                         owner,
                         id,
                         props: props.clone(),
+                        home,
                     };
                     let live = factory(init, window, cx);
                     self.placed.insert(key, Placed { name, props, live });
@@ -323,7 +354,7 @@ mod tests {
         let (mut views, _) = views();
         let props = Data::map([("step", 2.into())]);
         assert!(matches!(
-            views.show("shell", "main", "chart", &props),
+            views.show("shell", "main", "chart", &props, || None),
             Shown::Pending
         ));
         let requests = views.take_requests();
@@ -332,7 +363,7 @@ mod tests {
             [Request::Make { key, name, .. }] if key == "shell/main" && name == "chart"
         ));
         assert!(views.take_requests().is_empty());
-        match views.show("shell", "main", "graph", &props) {
+        match views.show("shell", "main", "graph", &props, || None) {
             Shown::Missing(why) => assert!(why.contains("this app has chart"), "{why}"),
             _ => panic!("an unknown view showed"),
         }

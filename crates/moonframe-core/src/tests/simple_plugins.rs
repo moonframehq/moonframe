@@ -51,6 +51,7 @@ pub(super) fn shown(ws: &Workspace) -> Vec<String> {
         match node {
             Node::Region(region) => out.push(region.name.to_string()),
             Node::Instance(instance) if instance.id == "side" => out.push("right".to_owned()),
+            Node::Instance(instance) if instance.id == "status" => out.push("status".to_owned()),
             Node::Stack(stack) => stack.children.iter().for_each(|child| walk(child, out)),
             Node::Split(split) => (split.panes.iter())
                 .filter(|pane| pane.visible)
@@ -82,7 +83,7 @@ fn a_plugin_shows_in_the_place_it_names() {
     // Either end brings the line, which has room for both.
     for region in ["status", "status-right"] {
         let (_dir, ws) = simple(&[region]);
-        assert_eq!(shown(&ws), ["status", "status-right"]);
+        assert_eq!(shown(&ws), ["status"]);
     }
     let (_dir, mut ws) = simple(&["right"]);
     assert_eq!(shown(&ws), ["right"]);
@@ -95,6 +96,8 @@ fn a_launcher_shows_none_and_its_button_makes_room() {
     let (_dir, mut ws) = simple(&["right", "status"]);
     sized(&mut ws, 680, 184);
     assert_eq!(shown(&ws), Vec::<String>::new());
+    let view = format!("{:?}", ws.slot(SHELL).unwrap().view());
+    assert!(view.contains("Show the panel"), "{view}");
     panel(&mut ws, true, 960);
     let asked = ws.take_requests();
     assert!(
@@ -108,7 +111,7 @@ fn a_launcher_shows_none_and_its_button_makes_room() {
         "{asked:?}"
     );
     sized(&mut ws, 960, 480);
-    assert_eq!(shown(&ws), ["status", "status-right", "right"]);
+    assert_eq!(shown(&ws), ["status", "right"]);
     // Closing Earlier Chats leaves the panel its room.
     ws.send(SHELL, SHELL, "history".into());
     ws.send(SHELL, SHELL, "history".into());
@@ -155,5 +158,72 @@ fn a_chat_s_window_asks_for_room_beside_the_panel() {
     };
     assert!(asked.iter().any(whole), "{asked:?}");
     sized(&mut ws, 1500, 788);
-    assert_eq!(shown(&ws), ["status", "status-right", "right"]);
+    assert_eq!(shown(&ws), ["status", "right"]);
+}
+
+const LINE: &str = "shell/status-line#status";
+
+/// The mods on the status line, in order.
+fn widgets(ws: &Workspace) -> Vec<String> {
+    let mut found = Vec::new();
+    ws.slot(LINE).unwrap().view().unwrap().mounts(&mut |node| {
+        if let Node::Mount(name) = node {
+            found.push(name.to_string());
+        }
+    });
+    found
+}
+
+/// Drops the mod `carried` on `target`, `x` across it.
+fn drop_widget(ws: &mut Workspace, carried: &str, target: &str, x: f64) {
+    let msg = Data::map([
+        ("widget_drop", target.into()),
+        ("phase", "drop".into()),
+        ("carry", Data::map([("widget", carried.into())])),
+        ("x", Data::Number(x)),
+    ]);
+    ws.send(LINE, LINE, msg);
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
+fn widgets_stay_where_the_user_drags_them() {
+    let (dir, mut ws) = simple(&["status", "status-right"]);
+    let more = |name: &str| {
+        let source =
+            "return mod { region = 'status', view = function() return ui.text 'more' end }";
+        write(
+            &dir.path().join("plugin"),
+            &format!("mods/{name}/main.luau"),
+            source,
+        );
+    };
+    more("more");
+    ws.reload();
+    assert_eq!(widgets(&ws), ["in-status", "more", "in-status-right"]);
+    drop_widget(&mut ws, "more", "in-status", 0.2);
+    assert_eq!(widgets(&ws), ["more", "in-status", "in-status-right"]);
+    // To the other end, and one added later joins the end it asks for.
+    drop_widget(&mut ws, "more", "in-status-right", 0.8);
+    assert_eq!(widgets(&ws), ["in-status", "in-status-right", "more"]);
+    more("newer");
+    ws.reload();
+    assert_eq!(widgets(&ws), [
+        "in-status",
+        "newer",
+        "in-status-right",
+        "more"
+    ]);
+    // The space between: each half is the end nearer to it.
+    drop_widget(&mut ws, "in-status", "/", 0.9);
+    drop_widget(&mut ws, "more", "/", 0.1);
+    assert_eq!(widgets(&ws), [
+        "newer",
+        "more",
+        "in-status",
+        "in-status-right"
+    ]);
+    // What isn't a widget here changes nothing.
+    drop_widget(&mut ws, "shell", "more", 0.1);
+    assert_eq!(widgets(&ws).len(), 4);
 }

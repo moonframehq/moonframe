@@ -216,7 +216,7 @@ impl MoonframeApp {
             self.show_toast("The window's title bar changes when the app restarts", cx);
         }
         bind_menu_keys(self.workspace.menus(), cx);
-        crate::host_menus::install(self.workspace.menus(), cx);
+        crate::host_menus::install_for(&self.workspace, cx);
         if matches!(scope, ReloadScope::All) {
             self.apply_theme(cx);
         }

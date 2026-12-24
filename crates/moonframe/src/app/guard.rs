@@ -1,7 +1,8 @@
 //! Holding back closing and quitting for a mod (`app:guard`).
 //!
 //! This covers the main window's close button, `close-window`, and `quit`
-//! with its menu item and key. The system quitting the app itself (logging
+//! with its menu item and key, which the first signal asking to leave goes
+//! through too (`signals.rs`). The system quitting the app itself (logging
 //! out, Quit in the Dock) goes around it: GPUI gives no way to refuse that.
 
 use {
@@ -90,9 +91,36 @@ thread_local! {
 /// The last window closed: quits, unless the app is leaving already, which
 /// then goes on as asked (a relaunch still starts the app again).
 pub(crate) fn last_window_closed(cx: &mut App) {
-    if LEAVING.get().is_none() {
+    // After the views it held are gone, whose pages may still have to save.
+    cx.defer(|cx| {
+        if LEAVING.get().is_some() {
+            return;
+        }
+        #[cfg(all(feature = "web-view", target_os = "macos"))]
+        if let Some(settled) = crate::web_view::settled(cx) {
+            LEAVING.set(Some(Closing::Quit));
+            go_once(settled, cx);
+            return;
+        }
         cx.quit();
-    }
+    });
+}
+
+/// Leaves as [`LEAVING`] says once `settled` is done.
+fn go_once(settled: impl Future<Output = ()> + 'static, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        settled.await;
+        cx.update(|cx| {
+            if LEAVING.take() == Some(Closing::Relaunch)
+                && let Err(problem) = moonframe_packages::relaunch::after_exit()
+            {
+                tracing::error!("cannot start the app again: {problem}");
+                return;
+            }
+            cx.quit();
+        });
+    })
+    .detach();
 }
 
 fn leave(closing: Closing, cx: &mut App) {
@@ -109,20 +137,19 @@ fn leave(closing: Closing, cx: &mut App) {
         }
         LEAVING.set(Some(closing));
         // Pages' sign-ins changed a moment ago are read to be kept first.
-        let settled = crate::browser::sign_ins_settled(cx);
-        cx.spawn(async move |cx| {
-            settled.await;
-            cx.update(|cx| {
-                if LEAVING.take() == Some(Closing::Relaunch)
-                    && let Err(problem) = moonframe_packages::relaunch::after_exit()
-                {
-                    tracing::error!("cannot start the app again: {problem}");
-                    return;
+        let sign_ins = crate::browser::sign_ins_settled(cx);
+        #[cfg(all(feature = "web-view", target_os = "macos"))]
+        let pages = crate::web_view::settled(cx);
+        go_once(
+            async move {
+                sign_ins.await;
+                #[cfg(all(feature = "web-view", target_os = "macos"))]
+                if let Some(pages) = pages {
+                    pages.await;
                 }
-                cx.quit();
-            });
-        })
-        .detach();
+            },
+            cx,
+        );
     } else if panel::on() {
         // Quit came from the item's menu with the panel hidden: the mod
         // answers in it, so it shows.

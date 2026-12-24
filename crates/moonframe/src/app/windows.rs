@@ -268,6 +268,14 @@ impl MoonframeApp {
                 closed,
                 ..
             } => {
+                // A page of Settings opens there, in a build that has them.
+                #[cfg(feature = "connections")]
+                if closed.is_none()
+                    && let Some(page) = self.settings_page(&name)
+                {
+                    self.show_settings(page, cx);
+                    return;
+                }
                 self.show_mod_window(&name, place, size, None, cx);
                 if let Some(msg) = closed {
                     self.tell_on_close(from, &name, msg, cx);
@@ -366,6 +374,31 @@ impl MoonframeApp {
             .children(inspector)
             .into_any_element();
         (content, animating, pages)
+    }
+
+    /// Forgets what a mod drew in the window `id`, which the host now uses
+    /// for something of its own: its keys, which it would go on hearing, and
+    /// its web pages, which would stay over what the host draws.
+    pub(crate) fn mod_left_window(&mut self, id: WindowId) {
+        self.forget_keys(id);
+        self.browsers.leave_window(id);
+        #[cfg(feature = "terminal")]
+        self.terminals.leave_window(id);
+        crate::render::unconfine(id);
+    }
+
+    /// The host's window `id`, where mods drew, is closing: takes what they
+    /// drew out of it while it is still there.
+    pub(crate) fn host_window_closing(&mut self, id: WindowId) {
+        self.mod_left_window(id);
+        self.browsers.window_closing(id);
+    }
+
+    /// Forgets the keys the mod in the window `id` wants, until it is drawn
+    /// there again.
+    pub(crate) fn forget_keys(&mut self, id: WindowId) {
+        self.key_layers.remove(&id);
+        self.focus_keys.remove(&id);
     }
 
     /// Does what a frame drawn in `window` left to do: keeps the keys of

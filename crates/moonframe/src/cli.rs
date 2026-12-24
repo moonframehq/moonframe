@@ -379,7 +379,12 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             );
             return ExitCode::from(2);
         };
-        return packages::run(&own, folders.known_shipped().as_deref(), words);
+        return packages::run(
+            &own,
+            folders.known_shipped().as_deref(),
+            &folders.bundled_plugins(),
+            words,
+        );
     }
     if cfg!(feature = "studio")
         && let Some(Command::History(words)) = &args.command
@@ -531,6 +536,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         crate::app::list_fonts_ahead(cx);
         gpui_kit::init(cx);
         crate::actions::bind_keys(cx);
+        crate::signals::listen(cx);
         crate::variants::start(cx);
         crate::host_menus::install(&[], cx);
         // A panel app has no Dock icon, from before its window opens.

@@ -8,13 +8,21 @@ package of its own: one mod, and a provider where it needs one.
 | [Notes](notes) | Starter, Simple | A scratchpad beside your work, in the panel on the right. |
 | [Checklist](checklist) | Simple | A to-do list for each of your chats, in the panel on the right. |
 | [Focus Timer](focus-timer) | Starter, Simple | Time to focus, then a break, in the status line. |
+| [Caffeine](caffeine) | Simple | A cup that keeps your computer awake, until you say or until your chats finish. |
 | [Countdown](countdown) | Simple | The days until a trip or a deadline, in the line under the chat. |
 | [Review Queue](review-queue) | Starter | The pull requests that wait for you, with how their checks stand. |
 | [Tasks](tasks) | Starter | Your project's own commands as buttons: `just`, npm and `make`. |
+| [Excalidraw](excalidraw) | Starter, Simple | A drawing for each chat or project, which your agent can draw in too. |
 | [Weather](weather) | Simple | The week ahead in the places you pick, in the panel on the right. |
+| [Tic-tac-toe](tic-tac-toe) | Simple | A game for two, as an app in the activity bar. |
 | [Threads](../simple-threads) | Simple | Your chats in a sidebar, by what they need from you. |
 
-Try one from a checkout, and take it away again:
+These plugins ship inside Moonframe and Simple, off by default: open
+**Plugins…** (or **Settings… → Plugins** in Simple) to install and turn them on.
+[Excalidraw](excalidraw) is the exception: at 4 MB it ships in neither, so link
+it from a checkout as below.
+
+To develop one in place from a checkout, and take it away again:
 
 ```sh
 moonframe --profile simple mod link examples/plugins/notes

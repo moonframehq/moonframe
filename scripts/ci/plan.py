@@ -318,11 +318,11 @@ def plan(files=None, *, nightly=False):
                 packages.add("linux")
             else:
                 packages.update(PACKAGE)
-        elif path in {"scripts/bundle-app.sh", "scripts/stage-app.sh", "scripts/install-linux-deps.sh"}:
+        elif path in {"scripts/bundle-app.sh", "scripts/stage-app.sh", "scripts/stage-starter-plugins.sh", "scripts/install-linux-deps.sh"}:
             packages.update(["linux"] if "linux" in path else PACKAGE)
             if "linux" in path:
                 flags.update(["build", "rune", "features"])
-        elif top == "examples" and "/providers/" not in path and (ROOT / top / name / "moonframe.toml").is_file() and re.fullmatch("[a-z0-9_-]+", name) and not path.endswith((".rs", "Cargo.toml", "Cargo.lock")):
+        elif top == "examples" and "/providers/" not in path and (ROOT / top / name / "moonframe.toml").is_file() and "[app]" in (ROOT / top / name / "moonframe.toml").read_text() and re.fullmatch("[a-z0-9_-]+", name) and not path.endswith((".rs", "Cargo.toml", "Cargo.lock")):
             flags.add("ui")
             examples.add(name)
             if base == "moonframe.toml":
@@ -334,6 +334,9 @@ def plan(files=None, *, nightly=False):
             flags.update(["ui", "catalogue", "repository"])
             examples.add("*")
             select(PRODUCTS, "ui")
+        elif path == "app/plugins.toml":
+            flags.update(["repository", "build"])
+            packages.update(PACKAGE)
         elif path == "app/.luaurc":
             flags.update(["ui", "types", "catalogue"])
             examples.add("*")
@@ -357,7 +360,7 @@ def plan(files=None, *, nightly=False):
                 provider_dirs.add(directory)
             else:
                 full()
-        elif top == "examples" and "/providers/" in path and (ROOT / top / name / "moonframe.toml").is_file() and re.fullmatch("[a-z0-9_-]+", name):
+        elif top == "examples" and "/providers/" in path and (ROOT / top / name / "moonframe.toml").is_file() and "[app]" in (ROOT / top / name / "moonframe.toml").read_text() and re.fullmatch("[a-z0-9_-]+", name):
             flags.add("ui")
             examples.add(name)
             if name == "t3-overview":

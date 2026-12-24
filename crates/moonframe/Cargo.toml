@@ -110,6 +110,9 @@ crash = []
 # `ui.diagram`: diagrams drawn, laid out and edited by moonframe-diagram.
 # Off by default; the starter turns it on.
 diagram = ["dep:image", "dep:moonframe-diagram", "dep:moonframe-diagrams", "moonframe-diagram/view"]
+# The `feeds` native provider (`app.feeds`): RSS, Atom and JSON feeds the user
+# follows, for `use "feed-reader"`. Off by default; the starter turns it on.
+feeds = ["dep:moonframe-feeds"]
 # The `diskmap` native provider (`app.diskmap`): fast local disk-usage
 # scanning, squarified treemap layout and reclaimable findings on disktree.
 # Off by default; the starter turns it on.
@@ -328,6 +331,10 @@ usage = ["dep:moonframe-usage"]
 # `system` and providers users install. An app with none leaves it out to
 # build faster and smaller.
 wasm = ["moonframe-packages/wasm", "moonframe-providers/wasm"]
+# `ui.web_view`: a page a package brings, such as a plugin's editor, in a
+# sandboxed web view that talks with its mod; macOS only so far. Off by
+# default; the starter turns it on for the plugins its users install.
+web-view = ["browser"]
 # The `words` native provider (`app.words`): the words spoken in a media file
 # with their times, through the speech engines. Off by default; the starter
 # turns it on.
@@ -363,6 +370,7 @@ moonframe-docs                = { optional = true, workspace = true }
 moonframe-documents           = { optional = true, workspace = true }
 moonframe-edit                = { optional = true, workspace = true }
 moonframe-edits               = { optional = true, workspace = true }
+moonframe-feeds               = { optional = true, workspace = true }
 moonframe-forge               = { optional = true, workspace = true }
 moonframe-fs                  = { optional = true, workspace = true }
 moonframe-git                 = { optional = true, workspace = true }
@@ -452,6 +460,11 @@ secrecy           = { optional = true, workspace = true }
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
 # `protocol` answers a folder app's pages from its folder.
 wry = { features = ["protocol"], optional = true, workspace = true }
+
+# The signals that ask a window to leave (signals.rs).
+[target.'cfg(unix)'.dependencies]
+libc.workspace        = true
+signal-hook.workspace = true
 
 # The Developer tools read and save relative to a folder opened and checked
 # once, so no link swapped in after the check leads them out of the app.

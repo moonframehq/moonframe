@@ -1,7 +1,7 @@
 //! The chats' records, saved so the next launch finds them again.
 
 use {
-    crate::{Chat, Chats, Phase, State, attach, lock, program, recording, wake, warm},
+    crate::{Chat, Chats, Phase, State, attach, bar::Bar, lock, program, recording, wake, warm},
     herdr_chat_protocol::EndpointId,
     moonframe_providers::Handle,
     serde_json::{Value, json},
@@ -39,7 +39,7 @@ impl Chats {
         let partial = store.with_extension("json.partial");
         if std::fs::write(
             &partial,
-            json!({ "chats": records, "warm": warm }).to_string(),
+            json!({ "chats": records, "warm": warm, "bar": state.bar.shared() }).to_string(),
         )
         .is_ok()
         {
@@ -68,6 +68,7 @@ impl Chats {
             .unwrap_or_default();
         let mut attach_to = Vec::new();
         let mut state = lock(&self.state);
+        state.bar = saved.get("bar").map(Bar::restore).unwrap_or_default();
         for record in records {
             let text = |key: &str| record.get(key).and_then(Value::as_str).map(str::to_owned);
             let (Some(id), Some(owner), Some(agent), Some(cwd)) =
@@ -83,7 +84,7 @@ impl Chats {
             if running && let Some(endpoint) = &endpoint {
                 attach_to.push((id.clone(), endpoint.clone()));
             }
-            state.chats.push(Chat {
+            let mut chat = Chat {
                 created: record
                     .get("created")
                     .and_then(Value::as_u64)
@@ -103,7 +104,10 @@ impl Chats {
                 },
                 favorite: record.get("favorite") == Some(&Value::Bool(true)),
                 ..Chat::starting(id, owner, agent, cwd)
-            });
+            };
+            // Only a chat the history doesn't have yet is told so by this.
+            chat.past.old = true;
+            state.chats.push(chat);
         }
         drop(state);
         for (id, endpoint) in attach_to {
