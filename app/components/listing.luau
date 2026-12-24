@@ -74,6 +74,17 @@ local function clear(state: State)
 	state.query, state.year, state.from, state.has, state.text, state.finding = nil, nil, nil, nil, nil, nil
 end
 
+-- After a filter changed: what it leaves out is neither selected nor open.
+local function settle(state: State)
+	local selected, open = false, false
+	for _, row in found.shown(board(state), state) do
+		selected = selected or row.id == state.selected
+		open = open or row.id == state.open
+	end
+	state.selected = if selected then state.selected else nil
+	state.open = if open then state.open else nil
+end
+
 -- Goes to a row of those shown, and to its place in the list.
 local function reveal(state: State, id: any)
 	state.selected = id
@@ -187,7 +198,7 @@ return component {
 	when = "Whenever something is listed that has dates, names and titles: mail, messages, invoices, orders, issues, search results. For the user's own mail use `account-mail`, which fills one by itself; for the few first rows in a chat or a card use `listing-card`; for a grid of values to sort or edit use `data-table`; for one row in a list of your own use `mail-row`.",
 	props = {
 		["id"] = "an id of its own",
-		["items"] = "the rows: { id, from, subject, text?, sent? (\"2026-03-14\", or with a time), body?, unread?, files? (a paperclip), size? }. Newest first by `sent`; without it, as given. `body` is all of it, shown when opened",
+		["items"] = "the rows: { id, from, subject, text?, sent? (\"2026-03-14\", or with a time), body?, unread?, files? (a paperclip), size? }. Newest first by `sent`; without it, as given. Some 500 at most: more go through a `source`. `body` is all of it, shown when opened",
 		["message"] = "the open one where `body` won't do: the parent hears { open = id } and answers with { id, subject, from, email?, to?, cc?, date?, text, cut?, files?, error? }; `files` are { name, size, opens?, saves? }",
 		["saved"] = "what became of files, by \"<id>:<place>\": { name, opened?, error? }, after the parent heard { save = { id, file } } or { show = ... }",
 		["searches"] = "what was searched for: { text, state (running, done, stopped, failed), found, read, years, reading?, more?, seconds?, error? }; the one running shows its progress, and Stop sends \"stop\"",
@@ -200,7 +211,7 @@ return component {
 		["words"] = "what rows are called: { one = \"invoice\", many?, title? (the console's), who? (its FROM), what? (its SUBJECT), source? }",
 		["empty"] = "what to say while there are no rows and no search runs: { title, message?, icon? }",
 		["refresh"] = "a button, and `r`, that send \"refresh\"",
-		["source"] = "instead of `items`, a provider that sends them, such as \"provider:msgvault\"",
+		["source"] = "instead of `items`, who sends them a part at a time: a provider such as \"provider:msgvault\", or \"parent\"",
 	},
 	example = {
 		id = "example",
@@ -289,6 +300,7 @@ listing { id = "orders", items = rows, message = state.opened }
 			state.heard += 1
 		elseif msg.msg == "find" then
 			state.text = msg.value
+			settle(state)
 		elseif msg.msg == "found" then
 			state.finding = (msg.value or "") ~= "" or nil
 			return state, move(state, props, 0)
@@ -298,6 +310,7 @@ listing { id = "orders", items = rows, message = state.opened }
 			return state, move(state, props, msg.move)
 		elseif msg.step then
 			step_year(state, msg.step)
+			settle(state)
 		elseif msg.open then
 			return state, open(state, props, msg.open)
 		elseif msg.save then
@@ -310,6 +323,7 @@ listing { id = "orders", items = rows, message = state.opened }
 					(state :: any)[name] = if (state :: any)[name] == msg[name] then nil else msg[name]
 				end
 			end
+			settle(state)
 		end
 		return state
 	end,

@@ -703,7 +703,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | --- | --- |
 | `account` | the account's id in `accounts` (default "fastmail"), one that speaks JMAP |
 | `id` | an id of its own |
-| `limit` | how many messages of the inbox (default 200) |
+| `limit` | how many messages of the inbox (default 200, at most 500) |
 | `look` | "comfortable" (default) or "console" |
 | `pick` | the id of the message that answers what was asked: marked, and opened |
 | `search` | words to search all mail for, one text or a list of them, with from: to: cc: subject: body: has:attachment after:2024-01-31 before: and "exact words"; without it, the inbox |
@@ -6808,7 +6808,7 @@ A whole mod using it, with state: `app/components/demos/list.luau`.
 | `full` | there are more than these |
 | `hits` | which search found what: { search's place, row's id } each |
 | `id` | an id of its own |
-| `items` | the rows: { id, from, subject, text?, sent? ("2026-03-14", or with a time), body?, unread?, files? (a paperclip), size? }. Newest first by `sent`; without it, as given. `body` is all of it, shown when opened |
+| `items` | the rows: { id, from, subject, text?, sent? ("2026-03-14", or with a time), body?, unread?, files? (a paperclip), size? }. Newest first by `sent`; without it, as given. Some 500 at most: more go through a `source`. `body` is all of it, shown when opened |
 | `last` | the newest year |
 | `look` | "comfortable" (default) or "console", until the user picks one |
 | `message` | the open one where `body` won't do: the parent hears { open = id } and answers with { id, subject, from, email?, to?, cc?, date?, text, cut?, files?, error? }; `files` are { name, size, opens?, saves? } |
@@ -6816,7 +6816,7 @@ A whole mod using it, with state: `app/components/demos/list.luau`.
 | `refresh` | a button, and `r`, that send "refresh" |
 | `saved` | what became of files, by "<id>:<place>": { name, opened?, error? }, after the parent heard { save = { id, file } } or { show = ... } |
 | `searches` | what was searched for: { text, state (running, done, stopped, failed), found, read, years, reading?, more?, seconds?, error? }; the one running shows its progress, and Stop sends "stop" |
-| `source` | instead of `items`, a provider that sends them, such as "provider:msgvault" |
+| `source` | instead of `items`, who sends them a part at a time: a provider such as "provider:msgvault", or "parent" |
 | `words` | what rows are called: { one = "invoice", many?, title? (the console's), who? (its FROM), what? (its SUBJECT), source? } |
 
 ```lua

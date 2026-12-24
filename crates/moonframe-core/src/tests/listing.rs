@@ -354,25 +354,32 @@ fn another_mod_cannot_drive_a_listing() {
 
 const BOX: &str = "shell/account-mail#in";
 
-/// What `account-mail` asked last, answered with `answers`, the JMAP calls'.
-fn answer(ws: &mut Workspace, answers: &str) -> String {
-    let sent: Vec<Data> = ws
-        .take_outbox()
-        .into_iter()
-        .filter(|(to, ..)| to == "accounts")
+/// What `account-mail` asked since.
+fn asks(ws: &mut Workspace) -> Vec<Data> {
+    let sent = ws.take_outbox().into_iter();
+    sent.filter(|(to, ..)| to == "accounts")
         .map(|(.., msg)| msg)
-        .collect();
-    let ask = sent.last().expect("it asks").clone();
+        .collect()
+}
+
+/// Answers `ask` with `answers`, a JMAP response.
+fn reply(ws: &mut Workspace, ask: &Data, answers: &str) {
     let body: serde_json::Value = serde_json::from_str(answers).unwrap();
-    let body = data(&body);
     let told = Data::map([
         ("reply", ask.get("id").unwrap().clone()),
         ("ok", true.into()),
         ("status", Data::Integer(200)),
-        ("body", body),
+        ("body", data(&body)),
     ]);
     ws.send("provider:accounts", BOX, told);
-    format!("{ask:?}")
+}
+
+/// Answers the one thing it asked, and says what that was.
+fn answer(ws: &mut Workspace, answers: &str) -> String {
+    let sent = asks(ws);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    reply(ws, &sent[0], answers);
+    format!("{:?}", sent[0])
 }
 
 fn data(value: &serde_json::Value) -> Data {
@@ -455,13 +462,18 @@ fn an_accounts_search_reads_a_year_at_a_time() {
     let view = text(&ws, &list);
     assert!(view.contains("Reading 2025") && view.contains("1 of 2 years"));
     assert!(view.contains("Subject e1"));
-    let ask = answer(&mut ws, &found("e2", "2025-05-01T00:00:00Z"));
-    assert!(ask.contains("2025-01-01T00:00:00Z"));
-    let view = text(&ws, &list);
-    assert!(view.contains("2 messages found"), "{view}");
-    // The match opens by itself, and says so when it can't be read.
+    // The match opens by itself as it comes, while older years are read.
+    let sent = asks(&mut ws);
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    let (open, year): (Vec<_>, Vec<_>) = sent
+        .iter()
+        .partition(|ask| format!("{ask:?}").contains("fetchTextBodyValues"));
+    assert!(format!("{:?}", year[0]).contains("2025-01-01T00:00:00Z"));
+    reply(&mut ws, year[0], &found("e2", "2025-05-01T00:00:00Z"));
+    assert!(text(&ws, &list).contains("2 messages found"));
+    // It says so when it can't be read.
     let refused = r#"{ "methodResponses": [["error", { "type": "serverFail" }, "a"]] }"#;
-    assert!(answer(&mut ws, refused).contains("fetchTextBodyValues"));
+    reply(&mut ws, open[0], refused);
     assert!(text(&ws, &list).contains("serverFail"));
 }
 
@@ -479,6 +491,7 @@ fn an_accounts_search_stops_and_says_what_went_wrong() {
     ]);
     ws.send("provider:accounts", BOX, refused.clone());
     assert!(text(&ws, &list).contains("the user said no"));
+    asks(&mut ws);
     ws.send(&list, &list, "refresh".into());
     // An answer to what was asked before says nothing of this.
     ws.send("provider:accounts", BOX, refused);
@@ -492,4 +505,49 @@ fn an_accounts_search_stops_and_says_what_went_wrong() {
     answer(&mut ws, &found("e1", "2026-02-01T00:00:00Z"));
     assert!(text(&ws, &list).contains("stopped after 1 year"));
     assert!(ws.take_outbox().is_empty(), "it reads no further");
+}
+
+#[test]
+fn what_a_filter_leaves_out_does_not_open() {
+    let (_user, mut ws) = window();
+    hear(&mut ws, WINDOW, mail("comfortable"));
+    asked(&mut ws);
+    ws.send(WINDOW, WINDOW, Data::map([("open", Data::Integer(2))]));
+    asked(&mut ws);
+    // The other message's year.
+    ws.send(WINDOW, WINDOW, Data::map([("year", Data::Integer(2025))]));
+    ws.send(WINDOW, WINDOW, "enter".into());
+    assert!(asked(&mut ws).is_empty(), "it only selects one that shows");
+    ws.send(WINDOW, WINDOW, "enter".into());
+    assert_eq!(asked(&mut ws)[0].1, Data::map([("open", Data::Integer(1))]));
+}
+
+#[test]
+fn a_long_search_of_an_account_reaches_the_listing() {
+    let (_user, mut ws) = drawn(r#"account_mail { id = "in", search = "a" }"#);
+    let list = format!("{BOX}/listing#list");
+    answer(&mut ws, SESSION);
+    let span = r#"{ "methodResponses": [
+        ["Email/get", { "list": [{ "id": "e", "receivedAt": "2013-05-01T00:00:00Z" }] }, "oldest"],
+        ["Email/get", { "list": [{ "id": "e", "receivedAt": "2026-02-01T00:00:00Z" }] }, "newest"]] }"#;
+    answer(&mut ws, span);
+    for year in (2013..=2026).rev() {
+        let rows: Vec<String> = (0..100)
+            .map(|at| {
+                format!(
+                    r#"{{ "id": "{year}-{at}", "subject": "S", "from": [{{ "name": "Ada", "email": "a@example.com" }}],
+                    "receivedAt": "{year}-02-01T00:00:00Z", "preview": "Hello", "size": 84000, "hasAttachment": false, "keywords": {{}} }}"#
+                )
+            })
+            .collect();
+        let rows = rows.join(",");
+        answer(
+            &mut ws,
+            &format!(r#"{{ "methodResponses": [["Email/get", {{ "list": [{rows}] }}, "rows"]] }}"#),
+        );
+    }
+    assert!(text(&ws, &list).contains("1400 messages found"));
+    // A listing drawn anew hears it all again.
+    ws.send(&list, BOX, Data::map([("watch", true.into())]));
+    assert!(text(&ws, &list).contains("1400 messages found"));
 }

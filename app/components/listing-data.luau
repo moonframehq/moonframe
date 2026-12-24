@@ -31,34 +31,6 @@ local function new(): Held
 	return { about = { state = "loading" }, rows = {}, by_id = {}, hits = {}, open = {}, files = {}, key = nil, last = {}, heard = 0 }
 end
 
--- Adds what the source said; true when the list was started afresh.
-local function hear(held: Held, said: any): boolean
-	local afresh = said.afresh == true and #held.rows > 0
-	if said.afresh then
-		held.rows, held.by_id, held.hits, held.open, held.files = {}, {}, {}, {}, {}
-	end
-	local sorted = true
-	for _, row in said.rows or {} do
-		local before = held.rows[#held.rows]
-		sorted = sorted and (before == nil or before.sent >= row.sent)
-		held.by_id[row.id] = row
-		table.insert(held.rows, row)
-	end
-	if not sorted then
-		table.sort(held.rows, function(a: any, b: any)
-			return if a.sent == b.sent then a.id > b.id else a.sent > b.sent
-		end)
-	end
-	for _, hit in said.hits or {} do
-		local found = held.hits[hit[1]] or {}
-		found[hit[2]] = true
-		held.hits[hit[1]] = found
-	end
-	held.about = said
-	held.heard += 1
-	return afresh
-end
-
 local MONTHS = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }
 
 -- "14 Mar 2026" and its parts, of "2026-03-14" and what follows.
@@ -88,6 +60,34 @@ local function rows_of(items: { any }): ({ any }, boolean)
 		table.insert(rows, row)
 	end
 	return rows, dated
+end
+
+-- Adds what the source said; true when the list was started afresh.
+local function hear(held: Held, said: any): boolean
+	local afresh = said.afresh == true and #held.rows > 0
+	if said.afresh then
+		held.rows, held.by_id, held.hits, held.open, held.files = {}, {}, {}, {}, {}
+	end
+	local sorted = true
+	for _, row in rows_of(said.rows or {}) do
+		local before = held.rows[#held.rows]
+		sorted = sorted and (before == nil or before.sent >= row.sent)
+		held.by_id[row.id] = row
+		table.insert(held.rows, row)
+	end
+	if not sorted then
+		table.sort(held.rows, function(a: any, b: any)
+			return if a.sent == b.sent then a.id > b.id else a.sent > b.sent
+		end)
+	end
+	for _, hit in said.hits or {} do
+		local found = held.hits[hit[1]] or {}
+		found[hit[2]] = true
+		held.hits[hit[1]] = found
+	end
+	held.about = said
+	held.heard += 1
+	return afresh
 end
 
 -- Takes what the props of a listing without a source hold. The same `items`

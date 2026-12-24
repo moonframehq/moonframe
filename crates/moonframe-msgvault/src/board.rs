@@ -19,6 +19,9 @@ use {
 const ROWS: usize = 3_000;
 /// The most searches it lists; one more starts it afresh.
 pub(crate) const QUERIES: usize = 20;
+/// The most of them one message to a view carries: a message holds no more
+/// than 10,000 values, and a row has a dozen.
+const TOLD: (usize, usize) = (400, 1_000);
 /// The longest text of a row.
 const TEXT: usize = 200;
 
@@ -160,7 +163,15 @@ impl Board {
         rows
     }
 
-    /// What a view that heard `heard` has to hear to show it as it is now.
+    /// Whether a view that heard `heard` knows every message.
+    pub fn is_told(&self, heard: &Heard) -> bool {
+        heard.serial == Some(self.serial)
+            && heard.rows >= self.rows.len()
+            && heard.hits >= self.hits.len()
+    }
+
+    /// What a view that heard `heard` has to hear next to show it as it is
+    /// now: a part of it, until [`Self::is_told`].
     pub fn news(&self, heard: &mut Heard) -> Value {
         let afresh = heard.serial != Some(self.serial);
         if afresh {
@@ -169,13 +180,18 @@ impl Board {
                 ..Heard::default()
             };
         }
-        let rows: Vec<Value> = self.rows[heard.rows..].iter().map(row).collect();
+        let rows: Vec<Value> = self.rows[heard.rows..]
+            .iter()
+            .take(TOLD.0)
+            .map(row)
+            .collect();
         let hits: Vec<Value> = self.hits[heard.hits..]
             .iter()
+            .take(TOLD.1)
             .map(|(place, id)| json!([place + 1, id]))
             .collect();
-        heard.rows = self.rows.len();
-        heard.hits = self.hits.len();
+        heard.rows += rows.len();
+        heard.hits += hits.len();
         let searches: Vec<Value> = self
             .searches
             .iter()
@@ -316,8 +332,15 @@ mod tests {
         let place = board.begin("a".to_owned(), vec![2026]);
         let many = i64::try_from(ROWS).unwrap() + 5;
         board.add(place, (0..many).map(|id| found(id, "2026-01-01")).collect());
-        let news = board.news(&mut Heard::default());
-        assert_eq!(news["rows"].as_array().unwrap().len(), ROWS);
+        let (mut heard, mut rows) = (Heard::default(), 0);
+        let mut news = json!(null);
+        while !board.is_told(&heard) {
+            news = board.news(&mut heard);
+            assert!(moonframe_providers::from_json(&news).is_ok());
+            assert_eq!(news["afresh"], rows == 0);
+            rows += news["rows"].as_array().unwrap().len();
+        }
+        assert_eq!(rows, ROWS);
         assert_eq!(news["searches"][0]["found"], many);
         assert_eq!(news["full"], true);
     }

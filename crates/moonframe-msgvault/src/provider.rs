@@ -168,12 +168,16 @@ impl Native for Msgvault {
 fn board_of(from: &str, asked: Option<String>) -> Option<String> {
     // Another view of a mod, such as a pane, is `window-3#pane-page`.
     let sender = agent_mod(from).split('#').next().unwrap_or(from);
-    let board = if sender == SHELL {
+    let board = if sent_by_shell(from) {
         asked?
     } else {
         sender.to_owned()
     };
     window::is(&board).then_some(board)
+}
+
+fn sent_by_shell(from: &str) -> bool {
+    agent_mod(from).split('#').next() == Some(SHELL)
 }
 
 fn hear(vault: &Arc<Vault>, host: &Handle, from: &str, heard: Heard) -> Result<(), String> {
@@ -186,6 +190,9 @@ fn hear(vault: &Arc<Vault>, host: &Handle, from: &str, heard: Heard) -> Result<(
         return Ok(());
     }
     let board = board_of(from, heard.board)
+        .filter(|board| {
+            sent_by_shell(from) || window::is_own(moonframe_providers::editable(), board)
+        })
         .ok_or("only a chat's own window can show what its searches found")?;
     if heard.watch {
         vault.watch(from, origin, &board);
@@ -371,17 +378,21 @@ fn listen(path: &Path, vault: Arc<Vault>) -> Result<Listening, String> {
     })
 }
 
-fn answer(vault: &Vault, asked: &Asked) -> Result<String, String> {
+fn answer(vault: &Arc<Vault>, asked: &Asked) -> Result<String, String> {
     if !window::is(&asked.window) {
         return Err("only the agent of a chat can search".to_owned());
     }
+    if let Tool::StopSharing {} = asked.tool {
+        // However much is under way.
+        vault.allow(false, false)?;
+        return Ok("No agent of this app can read the archive now.".to_owned());
+    }
+    let _busy = vault.begin(&asked.window)?;
     match &asked.tool {
         Tool::Pick(Id { id }) => vault.pick(&asked.window, *id),
         Tool::Read(Id { id }) => vault.message(*id),
         Tool::Search(search) => vault.search(&asked.window, &search.query, search.fresh),
-        Tool::StopSharing {} => vault
-            .allow(false, false)
-            .map(|()| "No agent of this app can read the archive now.".to_owned()),
+        Tool::StopSharing {} => Ok(String::new()),
     }
 }
 

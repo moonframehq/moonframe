@@ -18,7 +18,7 @@ use {
         path::PathBuf,
         sync::{
             Arc, Mutex, MutexGuard, PoisonError,
-            atomic::{AtomicBool, Ordering},
+            atomic::{AtomicBool, AtomicUsize, Ordering},
         },
         thread,
         time::{Duration, Instant},
@@ -29,6 +29,8 @@ use {
 const LONGEST: usize = 500;
 /// How many messages an agent is told of at once.
 const TOLD: usize = 40;
+const TOO_MUCH: &str = "too much is asked at once: wait for the answers";
+const GONE: &str = "this message is not on the list";
 /// How long after a no the user is left alone, and how many they may say
 /// before the next launch.
 const AGAIN: Duration = Duration::from_secs(10);
@@ -37,6 +39,12 @@ const REFUSALS: u32 = 3;
 const VIEWS: usize = 32;
 /// Most chats whose lists are held; the others are read again when shown.
 const BOARDS: usize = 16;
+
+/// Most a chat's agent has under way at once, all agents have, and windows:
+/// each runs msgvault, and an agent does what the mail it reads tells it.
+const OF_CHAT: usize = 4;
+const OF_AGENTS: usize = 12;
+const OF_VIEWS: usize = 12;
 
 /// Asks the user, unless that was settled before they see it.
 pub(crate) type Ask = Box<dyn Fn(&Arc<AtomicBool>) -> Result<bool, String> + Send + Sync>;
@@ -56,6 +64,32 @@ pub(crate) struct Vault {
     state: Mutex<Inner>,
     /// Held while the user is asked, so they are once.
     asking: Mutex<()>,
+    /// Held while the searches of an earlier run are made again, so that
+    /// opening many chats does not search for all of them at once.
+    again: Mutex<()>,
+    /// What windows asked that is under way.
+    views_ask: Arc<AtomicUsize>,
+}
+
+/// One of an agent's requests under way.
+pub(crate) struct Busy<'a>(&'a Vault, String);
+
+impl Drop for Busy<'_> {
+    fn drop(&mut self) {
+        let mut state = self.0.lock();
+        if let Some(at) = state.busy.iter().position(|window| *window == self.1) {
+            state.busy.swap_remove(at);
+        }
+    }
+}
+
+/// Counts one thing under way until it is dropped.
+struct Counted(Arc<AtomicUsize>);
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 struct Inner {
@@ -65,6 +99,11 @@ struct Inner {
     /// How often the user said no in this run, and when last.
     refused: Option<(u32, Instant)>,
     question: Option<Arc<AtomicBool>>,
+    /// The chats whose agents ask something now, once for each.
+    busy: Vec<String>,
+    /// Counts how often reading was turned off: what was asked before then is
+    /// not answered.
+    ended: u64,
     /// The archive's first year, once it was asked.
     first: Option<Option<i32>>,
     serial: u64,
@@ -104,15 +143,30 @@ impl Vault {
                 views: Vec::new(),
                 refused: None,
                 question: None,
+                busy: Vec::new(),
+                ended: 0,
                 first: None,
                 serial: 0,
             }),
             asking: Mutex::new(()),
+            again: Mutex::new(()),
+            views_ask: Arc::default(),
         })
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Makes room for one more request of the agent of `window`.
+    pub fn begin(&self, window: &str) -> Result<Busy<'_>, String> {
+        let mut state = self.lock();
+        let of_chat = state.busy.iter().filter(|one| *one == window).count();
+        if of_chat >= OF_CHAT || state.busy.len() >= OF_AGENTS {
+            return Err(TOO_MUCH.to_owned());
+        }
+        state.busy.push(window.to_owned());
+        Ok(Busy(self, window.to_owned()))
     }
 
     // Who may read -----------------------------------------------------------
@@ -121,6 +175,14 @@ impl Vault {
     pub fn access(&self) -> (bool, bool) {
         let state = self.lock();
         (state.kept.allowed, state.kept.off)
+    }
+
+    /// Whether what was asked before `ended` may still be answered.
+    fn still(&self, ended: u64) -> Result<(), String> {
+        let state = self.lock();
+        (state.kept.allowed && state.ended == ended)
+            .then_some(())
+            .ok_or_else(|| "the user turned this off: talk with them first".to_owned())
     }
 
     /// Waits for the user's yes, if they did not give it before.
@@ -180,8 +242,8 @@ impl Vault {
 
     /// What the user decides in Settings, or an agent gives up for them.
     /// Turned off, nothing found stays; `forget` leaves no trace of it.
-    pub fn allow(&self, allowed: bool, forget: bool) -> Result<(), String> {
-        let done = {
+    pub fn allow(self: &Arc<Self>, allowed: bool, forget: bool) -> Result<(), String> {
+        let (done, shown) = {
             let mut state = self.lock();
             state.kept.allowed = allowed;
             state.kept.off = !allowed && !forget;
@@ -190,6 +252,7 @@ impl Vault {
                 question.store(true, Ordering::SeqCst);
             }
             if !allowed {
+                state.ended += 1;
                 state.stop_all();
                 state.boards.clear();
             }
@@ -197,8 +260,16 @@ impl Vault {
                 state.kept.forget_all();
             }
             state.tell_all(&self.host);
-            state.kept.write()
+            let mut shown: Vec<String> =
+                state.views.iter().map(|view| view.window.clone()).collect();
+            shown.sort();
+            shown.dedup();
+            (state.kept.write(), shown)
         };
+        // Lists that are open fill again.
+        for window in shown {
+            self.restore(&window);
+        }
         (self.withdraw)();
         (self.changed)();
         done
@@ -365,7 +436,10 @@ impl Vault {
 
     pub fn message(&self, id: i64) -> Told {
         self.allowed()?;
+        let ended = self.lock().ended;
         let message = self.archive.message(id)?;
+        // It took a while: the user may have turned this off meanwhile.
+        self.still(ended)?;
         let (body, cut) = body(&message);
         let mut out = format!(
             "From: {}\nTo: {}\nDate: {}\nSubject: {}\n",
@@ -408,7 +482,7 @@ impl Vault {
 
     /// `from` shows the list of `window` from now on.
     pub fn watch(self: &Arc<Self>, from: &str, origin: Origin, window: &str) {
-        let again = {
+        {
             let mut state = self.lock();
             state
                 .views
@@ -422,27 +496,35 @@ impl Vault {
                 window: window.to_owned(),
                 heard: Heard::default(),
             });
+        }
+        self.restore(window);
+        // The others hear whether the chat's window shows it now.
+        self.lock().tell(&self.host, window);
+    }
+
+    /// Searches again for what the chat of `window` searched for before the
+    /// app was closed, or before reading was turned off, as only that is
+    /// kept; unless its list is there.
+    fn restore(self: &Arc<Self>, window: &str) {
+        let again = {
+            let mut state = self.lock();
             let kept = (state.kept.allowed && !state.boards.contains_key(window))
                 .then(|| state.kept.board(window).cloned())
                 .flatten();
             // Its list is there from now on, so that a second view of the
             // chat does not read it all again.
-            let again = kept.map(|kept| {
+            kept.map(|kept| {
                 state.make_room(window);
                 state.serial += 1;
                 let serial = state.serial;
                 state.boards.insert(window.to_owned(), Board::new(serial));
                 (kept, serial)
-            });
-            // The others hear whether the chat's window shows it now.
-            state.tell(&self.host, window);
-            again
+            })
         };
-        // Searched before the app was closed: read again, as only what was
-        // searched for is kept.
         if let Some((kept, serial)) = again {
             let (vault, window) = (Arc::clone(self), window.to_owned());
-            self.later(move || {
+            self.apart(move || {
+                let _one = vault.again.lock().unwrap_or_else(PoisonError::into_inner);
                 for query in &kept.queries {
                     if vault.read(&window, query, false, Some(serial)).is_err() {
                         return;
@@ -497,17 +579,21 @@ impl Vault {
     /// Shows `from` a message of the list of `window`.
     pub fn open(self: &Arc<Self>, from: &str, origin: Origin, window: &str, id: i64) {
         let (vault, to, window) = (Arc::clone(self), from.to_owned(), window.to_owned());
-        self.later(move || {
+        let heard = self.later(move || {
             let told = match vault.look_at(&window, id) {
                 Ok(message) => message,
                 Err(error) => json!({ "id": id, "error": error }),
             };
             vault.send(origin, &to, &json!({ "message": told }));
         });
+        if !heard {
+            let told = json!({ "id": id, "error": TOO_MUCH });
+            self.send(origin, from, &json!({ "message": told }));
+        }
     }
 
     fn look_at(&self, window: &str, id: i64) -> Result<Value, String> {
-        self.on_list(window, id)?;
+        let serial = self.on_list(window, id)?;
         let message = self.archive.message(id)?;
         let (body, cut) = body(&message);
         let files: Vec<Value> = message
@@ -537,17 +623,24 @@ impl Vault {
             "files": files,
         });
         let mut state = self.lock();
-        let board = state.boards.get_mut(window).ok_or("the list is gone")?;
+        // Reading may have been turned off meanwhile, or the chat deleted.
+        let board = state
+            .boards
+            .get_mut(window)
+            .filter(|board| board.serial == serial)
+            .ok_or(GONE)?;
         board.files.insert(id, message.attachments);
         Ok(told)
     }
 
-    fn on_list(&self, window: &str, id: i64) -> Result<(), String> {
+    /// The serial of the list of `window`, when the message is on it.
+    fn on_list(&self, window: &str, id: i64) -> Result<u64, String> {
         let state = self.lock();
-        let listed = state.boards.get(window).is_some_and(|board| board.has(id));
-        (listed && state.kept.allowed)
-            .then_some(())
-            .ok_or_else(|| "this message is not on the list".to_owned())
+        let board = state.boards.get(window).filter(|board| board.has(id));
+        board
+            .filter(|_| state.kept.allowed)
+            .map(|board| board.serial)
+            .ok_or_else(|| GONE.to_owned())
     }
 
     /// Saves the file at `place` (from 1) of a message opened before to the
@@ -561,17 +654,21 @@ impl Vault {
         open: bool,
     ) {
         let (vault, to, window) = (Arc::clone(self), from.to_owned(), window.to_owned());
-        self.later(move || {
+        let heard = self.later(move || {
             let told = match vault.take_file(&window, id, place, open) {
                 Ok(name) => json!({ "id": id, "place": place, "name": name, "opened": open }),
                 Err(error) => json!({ "id": id, "place": place, "error": error }),
             };
             vault.send(origin, &to, &json!({ "file": told }));
         });
+        if !heard {
+            let told = json!({ "id": id, "place": place, "error": TOO_MUCH });
+            self.send(origin, from, &json!({ "file": told }));
+        }
     }
 
     fn take_file(&self, window: &str, id: i64, place: usize, open: bool) -> Result<String, String> {
-        self.on_list(window, id)?;
+        let serial = self.on_list(window, id)?;
         let file = {
             let state = self.lock();
             let files = state
@@ -587,6 +684,10 @@ impl Vault {
             return Err("only pictures, PDFs and text open from here: save it instead".to_owned());
         }
         let bytes = self.archive.attachment(&file.content_hash)?;
+        // As in `look_at`, before anything is written.
+        if self.on_list(window, id)? != serial {
+            return Err(GONE.to_owned());
+        }
         let path = if open {
             // Again where it was put before, unless that was changed.
             let folder = self.opened.join(&file.content_hash);
@@ -613,8 +714,22 @@ impl Vault {
         }
     }
 
-    /// What waits on msgvault, off the provider's own thread.
-    fn later(&self, act: impl FnOnce() + Send + 'static) {
+    /// What a window asked that waits on msgvault; false when windows ask for
+    /// too much at once.
+    fn later(&self, act: impl FnOnce() + Send + 'static) -> bool {
+        let one = Counted(Arc::clone(&self.views_ask));
+        if one.0.fetch_add(1, Ordering::SeqCst) >= OF_VIEWS {
+            return false;
+        }
+        self.apart(move || {
+            let _one = one;
+            act();
+        });
+        true
+    }
+
+    /// Runs `act` off the provider's own thread.
+    fn apart(&self, act: impl FnOnce() + Send + 'static) {
         let spawned = thread::Builder::new()
             .name("msgvault".to_owned())
             .spawn(act);
@@ -680,29 +795,41 @@ impl Inner {
             .iter()
             .any(|view| view.window == window && in_window(&view.from, window));
         for view in views.iter_mut().filter(|view| view.window == window) {
-            let mut news = match boards.get(window) {
-                Some(board) if kept.allowed => board.news(&mut view.heard),
-                _ => {
-                    view.heard = Heard::default();
-                    let state = if question.is_some() {
-                        "asking"
-                    } else if kept.off {
-                        "off"
-                    } else if refused.is_some() && !kept.allowed {
-                        "refused"
-                    } else {
-                        "empty"
-                    };
-                    json!({ "state": state, "afresh": true })
-                },
-            };
-            news["look"] = json!(kept.look);
-            news["beside"] = json!(beside);
-            match from_json(&news) {
-                Ok(news) => {
-                    host.send_to_origin(view.origin, &view.from, Data::map([("listing", news)]));
-                },
-                Err(error) => tracing::warn!("msgvault: {error}"),
+            loop {
+                let (mut news, all) = match boards.get(window) {
+                    Some(board) if kept.allowed => {
+                        let news = board.news(&mut view.heard);
+                        (news, board.is_told(&view.heard))
+                    },
+                    _ => {
+                        view.heard = Heard::default();
+                        let state = if question.is_some() {
+                            "asking"
+                        } else if kept.off {
+                            "off"
+                        } else if refused.is_some() && !kept.allowed {
+                            "refused"
+                        } else {
+                            "empty"
+                        };
+                        (json!({ "state": state, "afresh": true }), true)
+                    },
+                };
+                news["look"] = json!(kept.look);
+                news["beside"] = json!(beside);
+                match from_json(&news) {
+                    Ok(news) => {
+                        let news = Data::map([("listing", news)]);
+                        host.send_to_origin(view.origin, &view.from, news);
+                    },
+                    Err(error) => {
+                        tracing::warn!("msgvault: {error}");
+                        break;
+                    },
+                }
+                if all {
+                    break;
+                }
             }
         }
     }

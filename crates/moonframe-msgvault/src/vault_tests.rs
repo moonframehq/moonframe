@@ -302,3 +302,103 @@ fn searches_of_an_earlier_run_end_with_their_chat_or_a_stop() {
         set.vault.quit();
     }
 }
+
+/// One whose answers wait until they are let go.
+struct Held(mpsc::SyncSender<()>, Mutex<mpsc::Receiver<()>>);
+
+impl Held {
+    fn wait(&self) {
+        self.0.send(()).unwrap();
+        self.1.lock().unwrap().recv().unwrap();
+    }
+}
+
+impl Archive for Held {
+    fn first_year(&self) -> Option<i32> {
+        Sample.first_year()
+    }
+
+    fn search(&self, query: &str, stop: &AtomicBool) -> Result<Vec<Found>, String> {
+        Sample.search(query, stop)
+    }
+
+    fn message(&self, id: i64) -> Result<Message, String> {
+        self.wait();
+        Sample.message(id)
+    }
+
+    fn attachment(&self, hash: &str) -> Result<Vec<u8>, String> {
+        self.wait();
+        Sample.attachment(hash)
+    }
+}
+
+#[test]
+fn what_is_read_as_sharing_ends_is_not_told() {
+    let (began, begins) = mpsc::sync_channel(0);
+    let (go, goes) = mpsc::channel();
+    let set = set(Box::new(Held(began, Mutex::new(goes))), &[true]);
+    set.vault
+        .search(WINDOW, "from:darty lave-linge has:attachment", false)
+        .unwrap();
+    let id = set.vault.lock().boards[WINDOW].found(0, 1)[0].id;
+    let origin = set.vault.host.origin();
+    // Known, so that its file can be asked for.
+    set.vault.open(WINDOW, origin, WINDOW, id);
+    begins.recv().unwrap();
+    go.send(()).unwrap();
+    assert!(set.next("message")["error"].is_null());
+
+    let vault = Arc::clone(&set.vault);
+    let agent = thread::spawn(move || vault.message(id));
+    begins.recv().unwrap();
+    set.vault.open(WINDOW, origin, WINDOW, id);
+    begins.recv().unwrap();
+    set.vault.file(WINDOW, origin, WINDOW, (id, 1), false);
+    begins.recv().unwrap();
+    set.vault.allow(false, false).unwrap();
+    // Turned on again by then, which is no answer to what was asked before.
+    set.vault.allow(true, false).unwrap();
+    for _ in 0..3 {
+        go.send(()).unwrap();
+    }
+    assert!(agent.join().unwrap().is_err());
+    let told: Vec<Value> = (0..2)
+        .map(|_| {
+            loop {
+                let (_, told) = set.heard.recv_timeout(Duration::from_secs(10)).unwrap();
+                if let Some(told) = told.get("message").or_else(|| told.get("file")) {
+                    break told.clone();
+                }
+            }
+        })
+        .collect();
+    assert!(
+        told.iter().all(|told| told["error"].is_string()),
+        "{told:?}"
+    );
+    assert!(!set.dir.path().join("downloads").exists());
+}
+
+#[test]
+fn an_open_list_fills_again_once_sharing_is_back() {
+    let set = set(Box::new(Sample), &[true]);
+    watch(&set, WINDOW, WINDOW);
+    set.vault.search(WINDOW, "lave-linge", false).unwrap();
+    set.vault.allow(false, false).unwrap();
+    assert_eq!(set.heard().last().unwrap().1["listing"]["state"], "off");
+    set.vault.allow(true, false).unwrap();
+    while set.next("listing")["searches"][0]["state"] != "done" {}
+}
+
+#[test]
+fn an_agent_waits_for_its_answers() {
+    let set = set(Box::new(Sample), &[]);
+    let mut busy: Vec<_> = (0..OF_CHAT)
+        .map(|_| set.vault.begin(WINDOW).unwrap())
+        .collect();
+    assert!(set.vault.begin(WINDOW).is_err());
+    assert!(set.vault.begin("window-2").is_ok(), "another chat may ask");
+    busy.pop();
+    assert!(set.vault.begin(WINDOW).is_ok());
+}

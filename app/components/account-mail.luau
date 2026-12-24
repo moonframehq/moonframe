@@ -24,6 +24,7 @@ type State = {
 	run: number,
 	-- What the last answer changed, so that it draws.
 	heard: number,
+	look: string?,
 }
 
 type Mail = {
@@ -37,13 +38,19 @@ type Mail = {
 	full: boolean?,
 	loading: boolean,
 	problem: string?,
-	message: any,
-	stopped: boolean?,
+	-- How many of `items` and `hits` the listing was told.
+	told: number,
+	linked: number,
+	afresh: boolean,
 }
 
 local USING = { "urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail" }
 -- How many messages are read of the inbox, and of each year of a search.
 local INBOX, YEAR = 200, 100
+-- How many a listing holds, and is told of at once: a message carries no more
+-- than 10,000 values.
+local MOST, CHUNK = 3000, 300
+local LIST = "listing#list"
 -- The longest text shown of a message.
 local LONGEST = 200_000
 
@@ -51,7 +58,7 @@ local LONGEST = 200_000
 local boxes: { [string]: Mail } = {}
 
 local function fresh(): Mail
-	return { items = {}, known = {}, hits = {}, searches = {}, loading = true, problem = nil, message = nil }
+	return { items = {}, known = {}, hits = {}, searches = {}, loading = true, problem = nil, told = 0, linked = 0, afresh = true }
 end
 
 local function box(state: State): Mail
@@ -166,10 +173,11 @@ end
 
 -- Adds what a query found; how many, for the search at `place`.
 local function add(mail: Mail, list: { any }, place: number?): number
-	-- Another table, so that the listing sees it changed.
-	mail.items = table.clone(mail.items)
 	for _, email in list do
-		if not mail.known[email.id] then
+		if not mail.known[email.id] and #mail.items >= MOST then
+			mail.full = true
+			continue
+		elseif not mail.known[email.id] then
 			mail.known[email.id] = true
 			table.insert(mail.items, {
 				id = email.id,
@@ -187,6 +195,42 @@ local function add(mail: Mail, list: { any }, place: number?): number
 		end
 	end
 	return #list
+end
+
+-- Tells the listing what it has not heard, a part at a time.
+local function news(state: State, props: Props): { any }
+	local mail = box(state)
+	local sends: { any } = {}
+	repeat
+		local rows, hits = {}, {}
+		for index = mail.told + 1, math.min(#mail.items, mail.told + CHUNK) do
+			table.insert(rows, mail.items[index])
+		end
+		for index = mail.linked + 1, math.min(#mail.hits, mail.linked + CHUNK) do
+			table.insert(hits, mail.hits[index])
+		end
+		table.insert(sends, {
+			to = LIST,
+			msg = {
+				listing = {
+					state = "ready",
+					afresh = mail.afresh,
+					rows = rows,
+					hits = hits,
+					searches = mail.searches,
+					first = mail.first,
+					last = mail.last,
+					full = mail.full,
+					pick = props.pick,
+					look = state.look or props.look,
+				},
+			},
+		})
+		mail.told += #rows
+		mail.linked += #hits
+		mail.afresh = false
+	until mail.told >= #mail.items and mail.linked >= #mail.hits
+	return sends
 end
 
 -- HTML as text: enough to read a message that has no text of its own.
@@ -252,8 +296,8 @@ local function begin(state: State, props: Props): (State, { any })
 	local before = box(state)
 	local mail = fresh()
 	-- What is there stays until its answer comes.
-	mail.items, mail.known = before.items, before.known
-	mail.message = before.message
+	mail.items, mail.known, mail.told = before.items, before.known, before.told
+	mail.afresh = before.afresh
 	boxes[state.id] = mail
 	return state, { ask(state, props, { step = "session" }, nil) }
 end
@@ -290,11 +334,11 @@ local function read_on(state: State, props: Props): (State, { any })
 		end
 	end
 	mail.loading = false
-	-- The match opens by itself once it is there.
-	if props.pick and mail.known[props.pick] then
-		return state, { { to = "listing#list", msg = { open = props.pick } } }
-	end
 	return state, {}
+end
+
+local function inbox_limit(props: Props): number
+	return math.clamp(props.limit or INBOX, 1, 500)
 end
 
 local function hear(state: State, msg: any, props: Props): (State, { any })
@@ -310,8 +354,8 @@ local function hear(state: State, msg: any, props: Props): (State, { any })
 			got, refused = result(msg.body, "a")
 		end
 		local email = got and got.list and got.list[1]
-		mail.message = if email then message(email) else { id = step.id, error = refused or "This message is gone." }
-		return state, {}
+		local told = if email then message(email) else { id = step.id, error = refused or "This message is gone." }
+		return state, { { to = LIST, msg = { message = told } } }
 	elseif problem then
 		return fail(state, problem), {}
 	elseif step.step == "session" then
@@ -319,7 +363,7 @@ local function hear(state: State, msg: any, props: Props): (State, { any })
 		if not mail.account then
 			return fail(state, "This account has no mail, or its token does not allow reading it."), {}
 		end
-		mail.items, mail.known = {}, {}
+		mail.items, mail.known, mail.told, mail.afresh = {}, {}, 0, true
 		if #texts(props) > 0 then
 			return state, { span(state, props) }
 		end
@@ -330,7 +374,7 @@ local function hear(state: State, msg: any, props: Props): (State, { any })
 		if not inbox then
 			return fail(state, refused or "This account has no inbox."), {}
 		end
-		return state, { query(state, props, { step = "inbox" }, { inMailbox = inbox }, props.limit or INBOX) }
+		return state, { query(state, props, { step = "inbox" }, { inMailbox = inbox }, inbox_limit(props)) }
 	end
 	if step.step == "span" then
 		local oldest, refused = result(msg.body, "oldest")
@@ -352,7 +396,7 @@ local function hear(state: State, msg: any, props: Props): (State, { any })
 	if not got then
 		return fail(state, refused or "the mail server gave no answer"), {}
 	elseif step.step == "inbox" then
-		mail.full = add(mail, got.list or {}) >= (props.limit or INBOX)
+		mail.full = add(mail, got.list or {}) >= inbox_limit(props)
 		mail.loading = false
 	elseif step.step == "year" then
 		local search = mail.searches[step.place]
@@ -380,7 +424,7 @@ return component {
 		["search"] = "words to search all mail for, one text or a list of them, with from: to: cc: subject: body: has:attachment after:2024-01-31 before: and \"exact words\"; without it, the inbox",
 		["pick"] = "the id of the message that answers what was asked: marked, and opened",
 		["look"] = "\"comfortable\" (default) or \"console\"",
-		["limit"] = "how many messages of the inbox (default 200)",
+		["limit"] = "how many messages of the inbox (default 200, at most 500)",
 		["to"] = "where its requests go (default \"provider:accounts\"; \"parent\" sends them to the mod, as a demo does)",
 	},
 	example = { id = "example", to = "parent" },
@@ -403,7 +447,16 @@ account_mail { id = "found", search = { "washing machine", "from:darty has:attac
 		local mail = box(state)
 		if msg == "refresh" then
 			return begin(state, props)
-		elseif msg == "stop" then
+		elseif type(msg) ~= "table" then
+			return state
+		elseif msg.watch then
+			-- A listing just drawn knows nothing yet.
+			mail.told, mail.linked, mail.afresh = 0, 0, true
+			return state, news(state, props)
+		elseif msg.look then
+			state.look = msg.look
+			return state, news(state, props)
+		elseif msg.stop then
 			for _, search in mail.searches do
 				if search.state == "running" or search.state == "waiting" then
 					search.state, search.reading = "stopped", nil
@@ -411,12 +464,14 @@ account_mail { id = "found", search = { "washing machine", "from:darty has:attac
 			end
 			mail.loading = false
 			state.heard += 1
-		elseif type(msg) ~= "table" then
-			return state
+			return state, news(state, props)
 		elseif msg.reply then
-			return hear(state, msg, props)
+			local _, sends = hear(state, msg, props)
+			for _, send in news(state, props) do
+				table.insert(sends, send)
+			end
+			return state, sends
 		elseif msg.open and mail.account then
-			mail.message = nil
 			return state,
 				{
 					ask(state, props, { step = "message", id = msg.open }, {
@@ -449,15 +504,7 @@ account_mail { id = "found", search = { "washing machine", "from:darty has:attac
 			else { title = "The inbox is empty", icon = "inbox" }
 		return listing {
 			id = "list",
-			items = mail.items,
-			searches = mail.searches,
-			hits = mail.hits,
-			first = mail.first,
-			last = mail.last,
-			full = mail.full,
-			pick = props.pick,
-			look = props.look,
-			message = mail.message,
+			source = "parent",
 			words = { one = "message", source = props.account or "fastmail" },
 			empty = empty,
 			refresh = true,

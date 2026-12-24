@@ -3,7 +3,7 @@
 
 use {
     moonframe_providers::Editable,
-    std::{fs, io::ErrorKind},
+    std::{fs, io::ErrorKind, path::Path},
 };
 
 /// As its agent would write it, which may change it later.
@@ -25,12 +25,24 @@ pub(crate) fn is(name: &str) -> bool {
     })
 }
 
+/// Whether the mod `name` is the one its chat wrote, in the user's folder: a
+/// package they installed may bring a mod with that name.
+pub(crate) fn is_own(app: Option<&Editable>, name: &str) -> bool {
+    is(name)
+        && user(app).is_some_and(|user| user.join("mods").join(name).join("main.luau").is_file())
+}
+
+fn user(app: Option<&Editable>) -> Option<&Path> {
+    app?.layers
+        .iter()
+        .rev()
+        .find(|(role, _)| role == "user")
+        .map(|(_, folder)| folder.as_path())
+}
+
 /// Writes the window `name`, unless there is one that shows the list.
 pub(crate) fn make(app: Option<&Editable>, name: &str) -> Result<(), String> {
-    let user = app
-        .and_then(|app| app.layers.iter().rev().find(|(role, _)| role == "user"))
-        .map(|(_, folder)| folder)
-        .ok_or("this app runs without a user's folder")?;
+    let user = user(app).ok_or("this app runs without a user's folder")?;
     // Its chat made the folder: without one, there is no such chat.
     let folder = user.join("mods").join(name);
     if !is(name) || !folder.is_dir() {
@@ -70,7 +82,10 @@ mod tests {
         };
         assert!(make(Some(&app), "window-1").is_err());
         fs::create_dir_all(dir.path().join("mods/window-1")).unwrap();
+        // One of that name is not its chat's until the user's folder has it.
+        assert!(!is_own(Some(&app), "window-1") && !is_own(None, "window-1"));
         make(Some(&app), "window-1").unwrap();
+        assert!(is_own(Some(&app), "window-1"));
         let file = dir.path().join("mods/window-1/main.luau");
         assert_eq!(fs::read_to_string(&file).unwrap(), SOURCE);
         make(Some(&app), "window-1").unwrap();
