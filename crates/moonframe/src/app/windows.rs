@@ -376,6 +376,15 @@ impl MoonframeApp {
         (content, animating, pages)
     }
 
+    /// Forgets what a mod drew in the window `id`, which the host now uses
+    /// for something of its own: its keys, above all, which it would go on
+    /// hearing.
+    pub(crate) fn mod_left_window(&mut self, id: WindowId) {
+        self.key_layers.remove(&id);
+        self.focus_keys.remove(&id);
+        crate::render::unconfine(id);
+    }
+
     /// Does what a frame drawn in `window` left to do: keeps the keys of
     /// its open popovers and overlays, asks for the rows its lists want,
     /// and makes its views. Returns whether it still moves.

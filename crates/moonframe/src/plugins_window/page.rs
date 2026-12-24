@@ -13,6 +13,8 @@ pub(super) struct Page {
     asked: Option<String>,
     /// The mod that was told it shows.
     showing: Option<String>,
+    /// The window a mod's view was last drawn in, until it is not.
+    drawn: Option<WindowId>,
     /// Hears the app draw, only while a page shows.
     heard: Option<Subscription>,
 }
@@ -110,10 +112,20 @@ impl PluginsWindow {
 
     /// Tells the mod shown that it no longer is.
     pub(super) fn leave_page(&mut self, cx: &mut App) {
+        self.undraw(cx);
         if let Some(name) = self.page.showing.take()
             && let Some(app) = self.app.as_ref().and_then(WeakEntity::upgrade)
         {
             app.update(cx, |app, cx| app.sync_mod_window(&name, None, cx));
+        }
+    }
+
+    /// Has the app forget the view it drew here, and the keys it wants.
+    fn undraw(&mut self, cx: &mut App) {
+        if let Some(id) = self.page.drawn.take()
+            && let Some(app) = self.app.as_ref().and_then(WeakEntity::upgrade)
+        {
+            app.update(cx, |app, _| app.mod_left_window(id));
         }
     }
 
@@ -145,8 +157,16 @@ impl PluginsWindow {
             cx.defer_in(window, |this, window, cx| this.enter_page(window, cx));
         }
         let (content, pages) = match name {
+            // Nothing of a plugin's shows, or hears a key, beside a question.
+            Some(_) if self.question.is_some() => {
+                self.undraw(cx);
+                (div().into_any_element(), Vec::new())
+            },
             Some(name) => self.page_content(&name, window, cx),
-            None => (self.no_page(index, cx), Vec::new()),
+            None => {
+                self.undraw(cx);
+                (self.no_page(index, cx), Vec::new())
+            },
         };
         Some(
             div()
@@ -168,7 +188,7 @@ impl PluginsWindow {
         )
     }
 
-    fn page_content(&self, name: &str, window: &mut Window, cx: &mut Context<Self>) -> Content {
+    fn page_content(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) -> Content {
         let Some(app) = self.app.as_ref().and_then(WeakEntity::upgrade) else {
             return (div().into_any_element(), Vec::new());
         };
@@ -177,6 +197,9 @@ impl PluginsWindow {
         if animating {
             window.request_animation_frame();
         }
+        self.page.drawn = Some(window.window_handle().window_id());
+        // Its popovers and overlays too stay off the host's header.
+        let content = crate::render::confine(content).into_any_element();
         (content, pages)
     }
 

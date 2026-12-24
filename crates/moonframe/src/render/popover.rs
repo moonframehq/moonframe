@@ -7,7 +7,7 @@
 
 use {
     super::{
-        Backdrop, Cx, Draw, KeyLayer, POPOVER_BACKDROP, POPOVER_CONTENT, Painter, Place,
+        Backdrop, Cx, Draw, KeyLayer, POPOVER_BACKDROP, POPOVER_CONTENT, Painter, Place, confined,
         styling::{LookExt as _, StyleExt as _},
     },
     crate::motion::Room,
@@ -32,7 +32,11 @@ impl<'w> Draw<'w> for Popover {
             let priority = painter.layer + POPOVER_CONTENT;
             anchor
                 .into_iter()
-                .map(|element| deferred(element).with_priority(priority).into_any_element())
+                .map(|element| {
+                    confined::deferred(element)
+                        .with_priority(priority)
+                        .into_any_element()
+                })
                 .collect()
         } else {
             anchor
@@ -145,7 +149,7 @@ impl<'w> Draw<'w> for Popover {
             ));
         container
             .child(measure_anchor(room))
-            .child(deferred(sheet).with_priority(painter.layer + POPOVER_CONTENT))
+            .child(confined::deferred(sheet).with_priority(painter.layer + POPOVER_CONTENT))
             .into_any_element()
     }
 }
@@ -221,7 +225,13 @@ fn measure_content(room: Rc<Room>, side: Side, align: Anchor, gap: f32) -> impl 
             let Some(anchor) = room.anchor.get() else {
                 return;
             };
-            let viewport = window.viewport_size();
+            let area = confined::area(window);
+            let viewport = area.size;
+            // Where it is in the part of the window it may use.
+            let anchor = Bounds {
+                origin: anchor.origin - area.origin,
+                size: anchor.size,
+            };
             let flipped = !fits(side, anchor, bounds.size, gap, viewport)
                 && fits(opposite(side), anchor, bounds.size, gap, viewport);
             let realigned = !stays(side, align, anchor, bounds.size, viewport)

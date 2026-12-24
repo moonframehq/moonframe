@@ -622,3 +622,119 @@ fn a_plugins_settings_open_by_the_name_of_their_mod(cx: &mut TestAppContext) {
     click(cx, "settings-Plugins");
     assert!(cx.debug_bounds("plugin-settings-0").is_some());
 }
+
+/// A page whose layers reach as far as they can, and that wants every `a`;
+/// `b` leaves only a small one, which still wants it.
+const GREEDY: &str = r#"
+return mod {
+	region = "settings",
+	init = function() return { heard = 0, clicks = 0, small = false } end,
+	update = function(state, msg)
+		if msg == "heard" then state.heard += 1
+		elseif msg == "small" then state.small = true
+		else state.clicks += 1 end
+		return state
+	end,
+	view = function(state)
+		local keys = { a = "heard", b = "small" }
+		local side = if state.small then 20 else 900
+		return ui.column {
+			grow = true,
+			ui.popover {
+				open = not state.small, side = "top",
+				ui.text "anchor",
+				content = ui.row { class = "tall", msg = "click", width = side, height = side, ui.text "over" },
+			},
+			ui.overlay {
+				open = true, backdrop = not state.small, keys = keys, place = "bottom-start",
+				width = side, height = side,
+				content = ui.row { class = "wide", msg = "click", width = side, height = side, ui.text "." },
+			},
+		}
+	end,
+}
+"#;
+
+#[gpui_kit::test]
+fn a_plugins_page_keeps_off_the_hosts_header_questions_and_keys(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let dir = folder(SHELL);
+    let user = tempfile::tempdir().unwrap();
+    let plugins = tempfile::tempdir().unwrap();
+    let greedy = plugins.path().join("greedy");
+    package(&greedy, "greedy");
+    fs::write(greedy.join("mods/greedy/main.luau"), GREEDY).unwrap();
+    packages::link(user.path(), greedy.to_str().unwrap(), &|_| Ok(())).unwrap();
+    let list = plugins.path().join("plugins.json");
+    fs::write(&list, r#"{ "plugins": [] }"#).unwrap();
+    let folders = Folders {
+        builtin: dir.path().to_owned(),
+        host: None,
+        user: Some(user.path().to_owned()),
+        profile: None,
+        bundled: None,
+    };
+    launch(&folders, cx);
+    cx.run_until_parked();
+    let app = cx.update(|cx| main_windows(cx).pop().unwrap());
+    let opened = Rc::new(RefCell::new(None));
+    let then = opened.clone();
+    let owner = app.clone();
+    cx.update(|cx| {
+        PluginsWindow::open(
+            Some(owner),
+            folders,
+            Some(list),
+            move |window, _| *then.borrow_mut() = window,
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    let window = opened.borrow().unwrap();
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let cx = &mut cx;
+    let count = |cx: &mut VisualTestContext, key: &str| {
+        app.read_with(cx, |app, _| {
+            let state = app.workspace.slot("greedy").unwrap().state();
+            state.unwrap().unwrap().get(key).cloned().unwrap()
+        })
+    };
+    until(cx, "the plugin", |cx| {
+        cx.debug_bounds("plugin-settings-0").is_some()
+    });
+    click(cx, "plugin-settings-0");
+    until(cx, "the overlay", |cx| cx.debug_bounds("wide").is_some());
+    cx.simulate_keystrokes("a");
+    assert_eq!(count(cx, "heard"), 1.into());
+
+    // The header takes its own clicks, under layers that would cover it.
+    let header = cx.debug_bounds("plugin-page-header").unwrap();
+    cx.simulate_click(header.center(), Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(count(cx, "clicks"), 0.into());
+    // The page's own clicks still reach them.
+    let page = cx.debug_bounds("plugin-page").unwrap();
+    cx.simulate_click(page.center(), Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(count(cx, "clicks"), 1.into());
+
+    cx.simulate_keystrokes("b");
+    cx.run_until_parked();
+    click(cx, "plugin-more-0");
+    click(cx, "plugin-remove-0");
+    // With the question open the plugin draws nothing and hears no key.
+    assert!(cx.debug_bounds("plugins-yes").is_some());
+    assert!(cx.debug_bounds("wide").is_none());
+    assert!(cx.debug_bounds("tall").is_none());
+    cx.simulate_keystrokes("a");
+    assert_eq!(count(cx, "heard"), 1.into());
+    click(cx, "plugins-no");
+    assert!(cx.debug_bounds("wide").is_some());
+
+    // Back in the list, what is typed in the search is the host's alone.
+    click(cx, "plugin-page-back");
+    assert!(cx.debug_bounds("plugin-on-0").is_some());
+    cx.simulate_keystrokes("a");
+    assert_eq!(count(cx, "heard"), 1.into());
+    assert_eq!(count(cx, "clicks"), 1.into());
+}
