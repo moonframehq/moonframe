@@ -35,7 +35,9 @@ mod unix {
             },
         };
         cx.spawn(async move |cx| {
-            while asked.next().await.is_some() {
+            while let Some(signal) = asked.next().await {
+                let name = low_level::signal_name(signal).unwrap_or("a signal");
+                tracing::info!("{name}: quitting (send it again to stop now)");
                 cx.update(crate::app::guard::quit);
             }
         })
@@ -56,7 +58,9 @@ mod unix {
     }
 
     /// Tells of the first of `signals` to arrive. The next one is handled
-    /// here, off the main thread, so it works on an app that hangs.
+    /// here, off the main thread, so it works on an app that hangs. The
+    /// thread never logs: a write to a stderr nobody reads can block, and
+    /// would keep it from that next signal.
     fn watch(signals: impl IntoIterator<Item = i32>) -> io::Result<mpsc::UnboundedReceiver<i32>> {
         let mut signals = Signals::new(signals)?;
         let (tell, asked) = mpsc::unbounded();
@@ -65,17 +69,12 @@ mod unix {
             .spawn(move || {
                 let mut leaving = false;
                 for signal in signals.forever() {
-                    let name = low_level::signal_name(signal).unwrap_or("a signal");
                     if leaving {
-                        tracing::warn!("{name} again: stopping now");
                         // Returns only if it fails.
-                        if let Err(error) = low_level::emulate_default_handler(signal) {
-                            tracing::error!("cannot stop on {name}: {error}");
-                            low_level::exit(128 + signal);
-                        }
+                        let _ = low_level::emulate_default_handler(signal);
+                        low_level::exit(128 + signal);
                     }
                     leaving = true;
-                    tracing::info!("{name}: quitting (send it again to stop now)");
                     let _ = tell.unbounded_send(signal);
                 }
             })?;
