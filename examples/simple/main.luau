@@ -73,6 +73,7 @@ type State = {
 	-- The panel on the right shows, where there is room for it: until the
 	-- user says, when it has a tab.
 	panel: boolean?,
+	panel_width: number?, -- as the user dragged it
 	-- The chats with an empty tab in it, and the tabs each has beside it.
 	blank: { [string]: { [string]: boolean } }?,
 	-- How often an agent asked for room, each once acted on by its size.
@@ -80,8 +81,6 @@ type State = {
 	-- The window has grown past the launcher, so closing Earlier Chats
 	-- leaves it as it is rather than giving the room back.
 	roomy: boolean,
-	-- The Accounts panel shows.
-	accounts: boolean?,
 	-- The Tools panel is open, so closing Earlier Chats keeps the room it
 	-- needs (components/mcp-servers).
 	tools: boolean,
@@ -587,10 +586,8 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg == "hide-window" or msg == "show-window" then
 		state.alone = msg == "hide-window"
 		state.history = false
-	elseif msg == "accounts-open" or msg == "accounts-closed" then
-		state.accounts = msg == "accounts-open"
 	elseif msg == "show-accounts" then
-		return state, { { to = "simple-accounts#accounts", msg = "open" } }
+		return state, { { to = "app:window", msg = { open = "settings-accounts" } } }
 	elseif msg == "tools-open" then
 		state.tools = true
 	elseif msg == "tools-closed" then
@@ -687,6 +684,8 @@ local function step(state: State, msg: any): (State?, { any }?)
 			state.roomy = true
 			return state, { { to = "app:grow", msg = { width = msg.width, height = CHAT.height } } }
 		end
+	elseif msg.msg == "resized" then
+		state.panel_width = msg.sizes[2]
 	elseif msg.msg == "query" then
 		state.query = msg.value or ""
 	elseif msg.opened or msg.copy then
@@ -902,44 +901,46 @@ return mod<<State>> {
 		local lights = ui.row { width = if mac then 76 else 0, shrink = false }
 		local toggle = has_sidebar and icon_button { icon = "panel-left", size = "small", tooltip = if sidebar then "Hide the sidebar" else "Show the sidebar", msg = { sidebar = not sidebar } }
 		local with_panel = math.max(beside_panel, (if sidebar then SIDEBAR else 0) + CHAT.width) + PANEL
+		-- Over the window and the panel alike.
+		local bar = ui.row {
+			class = "simple-bar",
+			state = if beside or panel then "joined" else nil,
+			drag = true,
+			height = 40,
+			shrink = false,
+			align = "center",
+			not sidebar and lights,
+			not sidebar and toggle,
+			not chat and not copy and not state.history and offered(all_chats(state, app), app),
+			ui.spacer(),
+			state.history and segmented { small = true, event = "past", selected = if state.shelf then "saved" else "chats", options = { { id = "chats", label = "Chats" }, { id = "saved", label = "Saved UIs", icon = "bookmark" } } },
+			title and not state.history and ui.text { title, size = "small", tone = "muted", truncate = true },
+			ui.spacer(),
+			there and state.alone and icon_button { icon = "eye", size = "small", tooltip = "Show the window again (⌘\\)", msg = "alone" },
+			window_places { id = "places", chat = chat and chat.chat, mod = if shown and written and chat then `window-{chat.window}` else nil, title = shown and shown.title, place = place, taken = around, room = ROOM.width, width = app.window.width, hidden = state.history },
+			chat and versions and ui_bookmark { id = `versions-{chat.n}`, hidden = state.history, chat = chat.chat, title = title_of(live, chat), mod = `window-{chat.window}`, version = versions, busy = working, icon = shown and shown.icon },
+			live and not state.history and chat_star { chat = live.id, on = live.favorite },
+			simple_ideas { id = "ideas", app = app, found = "ideas", topics = state.chats },
+			-- Drawn in Earlier Chats too, to hear an agent open them from there.
+			chat and chat_share { id = `share-{chat.n}`, hidden = state.history, chat = chat.chat, title = title_of(live, chat), mod = if written then `window-{chat.window}` else nil, mac = app.window.platform == "macos" },
+			chat and chat_export { id = `export-{chat.n}`, hidden = state.history, chat = chat.chat, title = title_of(live, chat), mac = app.window.platform == "macos" },
+			app.accounts and account_asks { accounts = app.accounts, chats = state.chats, live = (app.chat and app.chat.chats) or {} },
+			mcp_servers { id = "tools", mcp = app.mcp },
+			icon_button { icon = "history", size = "small", tooltip = "Earlier chats (⌘Y)", active = state.history, msg = "history" },
+			icon_button { icon = "square-pen", size = "small", tooltip = "New chat (⌘N)", msg = "new" },
+			icon_button { icon = "settings", size = "small", tooltip = if app.accounts and app.accounts.unsaved then "Settings: an account change is not saved" else "Settings (⌘,)", tone = if app.accounts and app.accounts.unsaved then "danger" else nil, to = "app:window", msg = { open = "settings-accounts" } },
+			has_panel and not launcher and icon_button {
+				icon = "panel-right",
+				size = "small",
+				tooltip = if panel then "Hide the panel" else "Show the panel",
+				-- Lit while it shows, and when an agent's tabs are behind it.
+				active = panel or agent_tabs,
+				msg = if panel then { panel = false } else { panel = true, width = with_panel },
+			},
+		}
 		local main = ui.column {
 			grow = true,
 			gap = "none",
-			ui.row {
-				class = "simple-bar",
-				state = if beside then "joined" else nil,
-				drag = true,
-				height = 40,
-				shrink = false,
-				align = "center",
-				not sidebar and lights,
-				not sidebar and toggle,
-				not chat and not copy and not state.history and offered(all_chats(state, app), app),
-				ui.spacer(),
-				state.history and segmented { small = true, event = "past", selected = if state.shelf then "saved" else "chats", options = { { id = "chats", label = "Chats" }, { id = "saved", label = "Saved UIs", icon = "bookmark" } } },
-				title and not state.history and ui.text { title, size = "small", tone = "muted", truncate = true },
-				ui.spacer(),
-				there and state.alone and icon_button { icon = "eye", size = "small", tooltip = "Show the window again (⌘\\)", msg = "alone" },
-				window_places { id = "places", chat = chat and chat.chat, mod = if shown and written and chat then `window-{chat.window}` else nil, title = shown and shown.title, place = place, taken = around, room = ROOM.width, width = app.window.width, hidden = state.history },
-				chat and versions and ui_bookmark { id = `versions-{chat.n}`, hidden = state.history, chat = chat.chat, title = title_of(live, chat), mod = `window-{chat.window}`, version = versions, busy = working, icon = shown and shown.icon },
-				live and not state.history and chat_star { chat = live.id, on = live.favorite },
-				simple_ideas { id = "ideas", app = app, found = "ideas", topics = state.chats },
-				-- Drawn in Earlier Chats too, to hear an agent open them from there.
-				chat and chat_share { id = `share-{chat.n}`, hidden = state.history, chat = chat.chat, title = title_of(live, chat), mod = if written then `window-{chat.window}` else nil, mac = app.window.platform == "macos" },
-				chat and chat_export { id = `export-{chat.n}`, hidden = state.history, chat = chat.chat, title = title_of(live, chat), mac = app.window.platform == "macos" },
-				app.accounts and account_asks { accounts = app.accounts, chats = state.chats, live = (app.chat and app.chat.chats) or {}, open = state.accounts },
-				mcp_servers { id = "tools", mcp = app.mcp },
-				icon_button { icon = "history", size = "small", tooltip = "Earlier chats (⌘Y)", active = state.history, msg = "history" },
-				icon_button { icon = "square-pen", size = "small", tooltip = "New chat (⌘N)", msg = "new" },
-				has_panel and not panel and icon_button {
-					icon = "panel-right",
-					size = "small",
-					tooltip = "Show the panel",
-					-- Lit when an agent's tabs are behind it.
-					active = agent_tabs,
-					msg = { panel = true, width = with_panel },
-				},
-			},
 			state.refused and ui.row { class = "simple-refused", shrink = false, justify = "center", ui.text { state.refused, size = "small", tone = "warning", wrap = true } },
 			body,
 			chat and versions and state_keeper { id = `keep-{chat.window}-{versions.current}-{if working then "on" else "off"}`, chat = chat.chat, mod = `window-{chat.window}`, version = versions.current },
@@ -968,26 +969,26 @@ return mod<<State>> {
 				ui.row { class = "simple-bar", drag = true, height = 40, shrink = false, align = "center", lights, ui.spacer(), toggle },
 				ui.region { name = "sidebar" },
 			},
-			ui.pane { min = 280, gap = "none", main },
 			ui.pane {
-				class = "simple-panel",
-				size = PANEL,
-				reset = PANEL,
-				min = 240,
-				max = 640,
-				fixed = true,
-				visible = panel,
-				lazy = true,
+				min = 280,
 				gap = "none",
-				side_panel {
-					id = "side",
-					plugins = regions.right or {},
-					titles = plugin_titles,
-					chat = chat and chat.chat,
-					blank = blank,
-					mod = window_mod,
-					listed = tabs,
-					hide = { panel = false },
+				bar,
+				ui.hsplit {
+					id = "panel",
+					resize = "resized",
+					ui.pane { min = 280, gap = "none", main },
+					ui.pane {
+						class = "simple-panel",
+						size = state.panel_width or PANEL,
+						reset = PANEL,
+						min = 240,
+						max = 640,
+						fixed = true,
+						visible = panel,
+						lazy = true,
+						gap = "none",
+						side_panel { id = "side", width = state.panel_width or PANEL, plugins = regions.right or {}, titles = plugin_titles, chat = chat and chat.chat, blank = blank, mod = window_mod, listed = tabs },
+					},
 				},
 			},
 		}

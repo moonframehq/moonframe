@@ -121,13 +121,17 @@ not installed, with the first agent that is.
   macOS asks once for the app. What the agent reads goes to the company that
   runs its model. Nobody can add or change an event. Like where you are, it
   needs the app's bundle (`providers/calendars`).
-- **Settings…** (⌘,) lists what Simple is connected to and who may read it,
-  with a switch for the agents and for each window, and Disconnect. Its other
-  page is the plugins. The app draws it, so no agent can change it.
+- **Settings…** (⌘,, or the gear in the title bar) has four pages: the
+  [accounts](#accounts) Simple is signed in to, its tools (the MCP servers the
+  plug button also lists), what it is connected to and who may read it, with a
+  switch for the agents and for each window, and Disconnect, and the plugins.
+  The first two are Simple's own (`mods/settings-accounts`,
+  `mods/settings-tools`, with `region = "settings"`), the others the app's. No
+  agent can change any of them.
 
 ## Accounts
 
-The key button in the title bar signs in to services, for now Fastmail (an API
+Settings, under Accounts, signs in to services, for now Fastmail (an API
 token) and Anthropic (an API key). A chat can then show your inbox, or a window
 can ask Claude.
 

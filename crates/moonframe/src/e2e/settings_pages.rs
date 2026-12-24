@@ -1,0 +1,69 @@
+//! A page the app brings to Settings: a mod of the `settings` region, drawn in
+//! the host's window, where its clicks reach it.
+
+use {super::*, moonframe_core::Data};
+
+const SHELL_ASKS: &str = r#"
+return mod {
+	update = function(state)
+		return state, { { to = "app:window", msg = { open = "accounts" } } }
+	end,
+	view = function() return ui.row { class = "open", msg = "open", ui.text "Settings" } end,
+}
+"#;
+
+const PAGE: &str = r#"
+return mod {
+	region = "settings",
+	tab = { title = "Accounts", icon = "key-round" },
+	init = function() return { clicks = 0 } end,
+	update = function(state)
+		state.clicks += 1
+		return state
+	end,
+	view = function(state)
+		return ui.row { class = "page", msg = "click", ui.text(`clicks {state.clicks}`) }
+	end,
+}
+"#;
+
+#[gpui_kit::test]
+fn an_apps_page_opens_in_settings_and_hears_its_clicks(cx: &mut TestAppContext) {
+    let dir = folder(SHELL_ASKS);
+    let page = dir.path().join("mods/accounts");
+    std::fs::create_dir_all(&page).unwrap();
+    std::fs::write(page.join("main.luau"), PAGE).unwrap();
+    let mut window = open_in(cx, dir);
+    let app = window.app.clone();
+    let titles: Vec<String> = app.read_with(window.cx, |app, _| {
+        app.settings_pages()
+            .into_iter()
+            .map(|page| page.title.to_string())
+            .collect()
+    });
+    assert_eq!(titles, ["Accounts"]);
+    window.click("open");
+    window.settle();
+    // Settings, not a window of the mod's own.
+    assert!(app.read_with(window.cx, |app, _| {
+        app.mod_window_handle("accounts").is_none()
+    }));
+    let windows = window.cx.update(|_, cx| cx.windows());
+    assert_eq!(windows.len(), 2);
+    let mut settings = VisualTestContext::from_window(windows[1], window.cx);
+    settings.run_until_parked();
+    assert!(settings.debug_bounds("settings-Accounts").is_some());
+    let bounds = settings.debug_bounds("page").unwrap();
+    settings.simulate_click(bounds.center(), Modifiers::default());
+    settings.run_until_parked();
+    assert_eq!(
+        app.read_with(&settings, |app, _| app
+            .workspace
+            .slot("accounts")
+            .unwrap()
+            .state()
+            .unwrap()
+            .unwrap()),
+        Data::map([("clicks", Data::Integer(1))])
+    );
+}

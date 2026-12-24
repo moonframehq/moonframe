@@ -1744,11 +1744,11 @@ A whole mod using it, with state: `app/components/demos/huddle-bar.luau`.
 | `msg` | message a click sends |
 | `size` | "normal" (32px, default) or "small" (26px) |
 | `to` | mod to send `msg` to, if not the drawing one |
-| `tone` | "danger" for a destructive action |
+| `tone` | "danger" for a destructive action, "accent" for something that is on |
 | `tooltip` | text shown under the pointer (also its name for the user) |
 | `variant` | "ghost" (default), "outline" or "solid" |
 
-**Styles:** `.icon-button` `.icon-button:hover` `.icon-button:selected` `.icon-button-badge` `.icon-button-danger` `.icon-button-danger:hover` `.icon-button-disabled` `.icon-button-outline` `.icon-button-outline:selected` `.icon-button-small` `.icon-button-solid` `.icon-button-solid:hover` `.icon-button-solid:selected`
+**Styles:** `.icon-button` `.icon-button:hover` `.icon-button:selected` `.icon-button-accent` `.icon-button-accent:hover` `.icon-button-badge` `.icon-button-danger` `.icon-button-danger:hover` `.icon-button-disabled` `.icon-button-outline` `.icon-button-outline:selected` `.icon-button-small` `.icon-button-solid` `.icon-button-solid:hover` `.icon-button-solid:selected`
 
 ```lua
 local icon_button = use "icon-button"

@@ -1,4 +1,5 @@
--- The tools button in Simple's bar, and its panel: the user's own MCP
+-- The tools button in Simple's bar and its panel, or with `page` the same
+-- list on a page of Settings: the user's own MCP
 -- servers (Linear, Notion, Playwright, a URL or a command), which every chat
 -- gets through Sheprd's gateway. The `mcp` provider keeps the list in
 -- Sheprd's settings, shared with Sheprd; signing in is Sheprd's, which keeps
@@ -10,7 +11,7 @@ local switch = use "switch"
 -- It grows the app's window to fit, and tells its parent as it opens and
 -- closes (`tools-open`, `tools-closed`): the shell knows what else needs the
 -- room, so it decides when the launcher gives it back.
-type Props = { mcp: any? }
+type Props = { mcp: any?, page: boolean? }
 
 type State = {
 	open: boolean,
@@ -206,9 +207,11 @@ return component {
 	when = "Simple's shell only: the `mcp` provider takes changes from its `managers`.",
 	props = {
 		["mcp"] = "`app.mcp`",
+		["page"] = "the list alone, for Settings, in place of the button",
 	},
 	styles = {
 		[".mcp-servers"] = { padding = 6 },
+		[".mcp-dot"] = { background = "accent", radius = 4 },
 		[".mcp-row"] = { padding = { 6, 8 }, radius = 8 },
 		[".mcp-row:hover"] = { background = "list-hover" },
 		[".mcp-target"] = { background = "background", border = true, border_color = "border", radius = 8, padding = { 6, 8 } },
@@ -234,7 +237,13 @@ return component {
 		return { open = false, target = state.target or "", busy = false, problem = nil, removing = nil }
 	end,
 
-	update = function(state: State, msg: any): (State?, { any }?)
+	update = function(state: State, msg: any, props: Props): (State?, { any }?)
+		-- The Settings page shows: what Sheprd says of each server now.
+		if msg == "look" then
+			state.problem = nil
+			state.removing = nil
+			return state, { { to = PROVIDER, msg = { look = true } } }
+		end
 		local closing = msg == "close" or (msg == "toggle" and state.open)
 		if closing then
 			state.open = false
@@ -290,7 +299,7 @@ return component {
 		return state, nil
 	end,
 
-	build = function(props: Props, state: State)
+	build = function(props: Props, state: State): any
 		local mcp = props.mcp
 		if mcp == nil then
 			-- A build without the `mcp` provider.
@@ -300,6 +309,32 @@ return component {
 		for _, server in mcp.servers or {} do
 			table.insert(rows, server_row(server, state))
 		end
+		local content = ui.column {
+			class = "mcp-servers",
+			gap = "small",
+			ui.row {
+				align = "center",
+				not props.page and ui.text { "Tools", weight = "semibold" },
+				ui.spacer(),
+				state.busy and ui.icon { name = "loader-circle", size = "small", spin = true },
+			},
+			ui.text {
+				"MCP servers every chat can use, here and in Sheprd. A chat already running may need starting again to see a new one.",
+				size = "small",
+				tone = "muted",
+				wrap = true,
+			},
+			not mcp.available and ui.text { mcp.error or "Sheprd's settings can't be read here.", size = "small", tone = "danger", wrap = true },
+			-- Scrolls past a few, so the field to add one stays in reach.
+			#rows > 0 and ui.column { gap = "none", scroll = true, max_height = if props.page then nil else 260, shrink = false, table.unpack(rows) },
+			mcp.available and adding(mcp, state),
+			not mcp.sheprd and ui.text { "Signing in to a server needs Sheprd, which keeps the sign-ins.", size = "small", tone = "muted", wrap = true },
+			state.problem and ui.text { state.problem, size = "small", tone = "danger", wrap = true },
+		}
+		if props.page then
+			return content
+		end
+		local on = (mcp.active or 0) > 0
 		return ui.popover {
 			open = state.open,
 			dismiss = "close",
@@ -308,35 +343,17 @@ return component {
 			gap = 6,
 			width = 380,
 			keys = { escape = "close" },
-			content = ui.column {
-				class = "mcp-servers",
-				gap = "small",
-				ui.row {
-					align = "center",
-					ui.text { "Tools", weight = "semibold" },
-					ui.spacer(),
-					state.busy and ui.icon { name = "loader-circle", size = "small", spin = true },
-				},
-				ui.text {
-					"MCP servers every chat can use, here and in Sheprd. A chat already running may need starting again to see a new one.",
+			content = content,
+			ui.row {
+				shrink = false,
+				icon_button {
+					icon = "plug",
 					size = "small",
-					tone = "muted",
-					wrap = true,
+					tooltip = if on then `Tools: {mcp.active} MCP servers` else "Tools: add MCP servers",
+					active = state.open,
+					msg = "toggle",
 				},
-				not mcp.available and ui.text { mcp.error or "Sheprd's settings can't be read here.", size = "small", tone = "danger", wrap = true },
-				-- Scrolls past a few, so the field to add one stays in reach.
-				#rows > 0 and ui.column { gap = "none", scroll = true, max_height = 260, shrink = false, table.unpack(rows) },
-				mcp.available and adding(mcp, state),
-				not mcp.sheprd and ui.text { "Signing in to a server needs Sheprd, which keeps the sign-ins.", size = "small", tone = "muted", wrap = true },
-				state.problem and ui.text { state.problem, size = "small", tone = "danger", wrap = true },
-			},
-			icon_button {
-				icon = "plug",
-				size = "small",
-				tooltip = if (mcp.active or 0) > 0 then `Tools: {mcp.active} MCP servers` else "Tools: add MCP servers",
-				active = state.open,
-				badge = if (mcp.active or 0) > 0 then tostring(mcp.active) else nil,
-				msg = "toggle",
+				on and ui.row { class = "mcp-dot", width = 7, height = 7, float = { top = 3, right = 3 } },
 			},
 		}
 	end,
