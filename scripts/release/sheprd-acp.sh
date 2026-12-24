@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fetches the sheprd-acp a released app ships beside its executable, so its
+# Fetches the sheprd-acp a released app ships inside its bundle, so its
 # `chat` provider runs agents on a machine without Sheprd, into OUT_DIR, and
 # prints its path. It is the one inside a pinned Sheprd release, checked
 # against the hash pinned here before anything in it is read: on macOS the

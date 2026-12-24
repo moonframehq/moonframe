@@ -80,16 +80,28 @@ pub(crate) fn bundled(home: Option<&Path>) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Where an app bundle ships the program, beside its own executable
-/// (`Contents/MacOS` on macOS, `bin` on Linux): a released app carries the
-/// one it was built against, so it chats on a machine without Sheprd.
+/// Where an app bundle ships the program: a released app carries the one it
+/// was built against, so it chats on a machine without Sheprd. On Linux it is
+/// among the app's own files (`share/<binary>`), as `bin` may be shared with
+/// other apps and Sheprd, and an update replaces only the app's own binary
+/// there; elsewhere it is beside the executable (`Contents/MacOS`).
 pub(crate) fn shipped(executable: Option<&Path>) -> Vec<PathBuf> {
     let Some(folder) = executable.and_then(Path::parent) else {
         return Vec::new();
     };
-    PROGRAMS
+    let files = folder
+        .parent()
+        .zip(executable.and_then(Path::file_name))
+        .map(|(prefix, name)| prefix.join("share").join(name));
+    files
         .iter()
-        .map(|program| folder.join(format!("{program}{}", std::env::consts::EXE_SUFFIX)))
+        .map(PathBuf::as_path)
+        .chain([folder])
+        .flat_map(|folder| {
+            PROGRAMS.iter().map(move |program| {
+                folder.join(format!("{program}{}", std::env::consts::EXE_SUFFIX))
+            })
+        })
         .collect()
 }
 
