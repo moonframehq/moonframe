@@ -365,9 +365,11 @@ pub(super) fn asks(contents: &Contents, writers: &[String]) -> Vec<String> {
                 );
             }
             if name.starts_with("components/") {
-                return format!(
-                    "{name}: takes the place of a component the app trusts to know where you are"
-                );
+                let what = match name.as_str() {
+                    "components/feed-reader" => "follow feeds for you, at any web address",
+                    _ => "know where you are",
+                };
+                return format!("{name}: takes the place of a component the app trusts to {what}");
             }
             format!(
                 "{name}: takes the place of a mod the app trusts to start agents, save files, \

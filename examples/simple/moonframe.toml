@@ -15,4 +15,14 @@ windows = false
 
 # Its chat is handed all of `app`, and reads these.
 [bundle.dynamic]
-providers = ["acp", "calendars", "chat", "connections", "location", "mcp", "places", "projects"]
+providers = [
+  "acp",
+  "calendars",
+  "chat",
+  "connections",
+  "feeds",
+  "location",
+  "mcp",
+  "places",
+  "projects",
+]

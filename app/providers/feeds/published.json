@@ -1,0 +1,11 @@
+{
+  "available": true,
+  "refreshing": false,
+  "unread": 1,
+  "feeds": [
+    { "id": "1", "title": "Field Notes", "host": "example.com", "site": "https://example.com/", "unread": 1 }
+  ],
+  "entries": [
+    { "id": "7", "feed": "1", "title": "A quiet page", "excerpt": "Reading without the noise.", "author": "Ada", "time": 1798099200, "read": false, "starred": false }
+  ]
+}
