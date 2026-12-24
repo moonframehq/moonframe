@@ -56,11 +56,12 @@ FEATURES = set(NATIVES.values()) | {
     "updates",
     "video",
     "wasm",
+    "web-view",
     # keep-sorted end
 }
 # The capabilities a wasm provider lists that are features of the same name.
 WASM_CAPABILITIES = {"exec", "files", "http", "secrets", "storage", "tcp"}
-SKIP = {".git", ".claude", ".DS_Store", ".moonframe-embedded", "target", "types",
+SKIP = {".git", ".claude", ".DS_Store", ".moonframe-embedded", "node_modules", "target", "types",
         "__pycache__", ".luaurc"}
 # The URL schemes no app may claim: RESERVED_SCHEMES in
 # crates/moonframe-packages/src/packages/manifest.rs, which a test compares.

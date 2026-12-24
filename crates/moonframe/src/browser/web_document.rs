@@ -94,8 +94,6 @@ pub struct WebDocumentView {
     #[cfg(all(feature = "browser", target_os = "macos"))]
     applied_dark: Option<bool>,
     #[cfg(all(feature = "browser", target_os = "macos"))]
-    bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    #[cfg(all(feature = "browser", target_os = "macos"))]
     alerts: Alerts,
 }
 
@@ -172,7 +170,6 @@ impl WebDocumentView {
                 applied: None,
                 applied_style: None,
                 applied_dark: None,
-                bounds: Rc::new(Cell::new(None)),
                 alerts: Alerts::default(),
             };
             if let Some(built) = sync_result.borrow_mut().take() {
@@ -235,6 +232,34 @@ impl WebDocumentView {
         native.call("replace", &payload);
         self.applied = Some(target);
     }
+}
+
+/// `native`'s page, filling its parent: a press outside it takes the
+/// keyboard back.
+#[cfg(all(feature = "browser", target_os = "macos"))]
+pub(crate) fn page_frame(
+    native: &Rc<native::Native>,
+    cx: &App,
+) -> Option<impl IntoElement + use<>> {
+    let page = native.native_view()?;
+    let focus_handle = page.focus_handle(cx);
+    let native = Rc::clone(native);
+    let tracker = canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture && !bounds.contains(&event.position) {
+                    if focus_handle.is_focused(window) {
+                        window.blur(cx);
+                    }
+                    native.blur();
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset_0();
+    Some(div().size_full().relative().child(page).child(tracker))
 }
 
 /// Routes a `build_warm_sealed` completion: while `WebDocumentView::new` is
@@ -320,35 +345,9 @@ impl Render for WebDocumentView {
                     .into_any_element();
             }
             if let Some(native) = &self.native
-                && let Some(nv) = native.native_view()
+                && let Some(page) = page_frame(native, cx)
             {
-                let bounds_cell = self.bounds.clone();
-                let focus_handle = nv.focus_handle(cx);
-                let native_for_blur = Rc::clone(native);
-                let tracker = canvas(
-                    move |bounds, _, _| bounds_cell.set(Some(bounds)),
-                    move |bounds, (), window, _| {
-                        let focus_handle = focus_handle.clone();
-                        let native_for_blur = Rc::clone(&native_for_blur);
-                        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-                            if phase == DispatchPhase::Capture && !bounds.contains(&event.position)
-                            {
-                                if focus_handle.is_focused(window) {
-                                    window.blur(cx);
-                                }
-                                native_for_blur.blur();
-                            }
-                        });
-                    },
-                )
-                .absolute()
-                .size_full();
-                return div()
-                    .size_full()
-                    .relative()
-                    .child(nv)
-                    .child(tracker)
-                    .into_any_element();
+                return page.into_any_element();
             }
             let _ = window;
             div().size_full().into_any_element()

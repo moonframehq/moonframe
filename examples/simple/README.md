@@ -127,6 +127,8 @@ not installed, with the first agent that is.
   beside the first, each with layers to show and hide. What you move, rename,
   draw or delete stays as the agent goes on; it sees the diagram as you left
   it, and what you selected, so "make this one red" works.
+- With the [Excalidraw plugin](../plugins/excalidraw), ask for a sketch and the
+  agent draws it in Excalidraw, where you draw too.
 - The map's "Go to My Location" button, under its zoom buttons, asks macOS
   where you are on each click, and marks it on the map. The position is not
   saved, and only the map of a chat's window hears it (`providers/location`). The button shows

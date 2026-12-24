@@ -1,0 +1,4 @@
+[plugin]
+description = "A drawing for each chat or project, which your agent can draw in too"
+miniature   = '{"mark":[{"icon":{"name":"pencil","ink":"accent"}}]}'
+title       = "Excalidraw"

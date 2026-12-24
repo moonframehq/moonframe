@@ -4,3 +4,5 @@
 # These are kept with CRLF, which their formats ask for.
 *.bat -text
 *.ics -text
+# Built by `just excalidraw`.
+examples/plugins/excalidraw/web/** linguist-generated

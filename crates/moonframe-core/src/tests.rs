@@ -138,6 +138,7 @@ mod view_diagnostics;
 mod viewport;
 mod views;
 mod virtual_list;
+mod web_view;
 mod window_panes;
 mod window_size;
 mod windows;

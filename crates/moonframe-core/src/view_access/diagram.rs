@@ -16,6 +16,10 @@ const LEFT_OUT: usize = 32;
 /// first. When they are too many, the selected ones go before the others and
 /// the last line counts those left out. Nil for another view, or one without a document of shapes.
 pub(super) fn outline(view: &View) -> Option<String> {
+    // What a package's page shows, in the words of the mod showing it.
+    if view.name == "web_view" {
+        return words(&view.props, "outline").map(str::to_owned);
+    }
     if view.name != "diagram" {
         return None;
     }

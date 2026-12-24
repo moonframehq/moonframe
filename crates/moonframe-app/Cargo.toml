@@ -104,6 +104,7 @@ default = [
   "usage",
   "video",
   "wasm",
+  "web-view",
   "words",
   # keep-sorted end
 ]
@@ -210,6 +211,7 @@ updates        = ["moonframe/updates"]
 usage          = ["moonframe/usage"]
 video          = ["moonframe/video"]
 wasm           = ["moonframe/wasm"]
+web-view       = ["moonframe/web-view"]
 words          = ["moonframe/words"]
 # keep-sorted end
 # A separate developer app. Its catalog and sources never enter the starter

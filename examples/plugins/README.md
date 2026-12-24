@@ -12,12 +12,15 @@ package of its own: one mod, and a provider where it needs one.
 | [Countdown](countdown) | Simple | The days until a trip or a deadline, in the line under the chat. |
 | [Review Queue](review-queue) | Starter | The pull requests that wait for you, with how their checks stand. |
 | [Tasks](tasks) | Starter | Your project's own commands as buttons: `just`, npm and `make`. |
+| [Excalidraw](excalidraw) | Starter, Simple | A drawing for each chat or project, which your agent can draw in too. |
 | [Weather](weather) | Simple | The week ahead in the places you pick, in the panel on the right. |
 | [Tic-tac-toe](tic-tac-toe) | Simple | A game for two, as an app in the activity bar. |
 | [Threads](../simple-threads) | Simple | Your chats in a sidebar, by what they need from you. |
 
 These plugins ship inside Moonframe and Simple, off by default: open
 **Plugins…** (or **Settings… → Plugins** in Simple) to install and turn them on.
+[Excalidraw](excalidraw) is the exception: at 4 MB it ships in neither, so link
+it from a checkout as below.
 
 To develop one in place from a checkout, and take it away again:
 

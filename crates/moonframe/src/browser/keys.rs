@@ -129,6 +129,22 @@ fn route(held: Held, key: &str) -> Route {
     }
 }
 
+/// Whether the page undoes and selects by the keys itself: what a
+/// `ui.web_view` shows may be no text WebKit could undo in, and its script
+/// (`web_view/host.js`) sees to the text.
+fn edits_itself(page: &objc2_app_kit::NSResponder) -> bool {
+    #[cfg(feature = "web-view")]
+    if let Some(view) = page.downcast_ref::<WKWebView>() {
+        // SAFETY: a property read on the page's view, on the main thread.
+        let url = unsafe { view.URL() };
+        return url
+            .and_then(|url| url.scheme())
+            .is_some_and(|scheme| scheme.to_string() == crate::web_view::SCHEME);
+    }
+    let _ = page;
+    false
+}
+
 /// Hands `event` to the page holding its window's keyboard, if a page does.
 /// Returns whether it did.
 fn deliver(event: &NSEvent) -> bool {
@@ -156,6 +172,9 @@ fn deliver(event: &NSEvent) -> bool {
                 .map(|key| key.to_string().to_lowercase())
                 .unwrap_or_default();
             match route(held, &key) {
+                Route::Edit(Edit::SelectAll | Edit::Undo | Edit::Redo) if edits_itself(&page) => {
+                    page.keyDown(event)
+                },
                 Route::Page => page.keyDown(event),
                 Route::App => return false,
                 Route::Edit(edit) => {

@@ -4,7 +4,7 @@
 
 use {
     super::{Cx, Draw, Painter, Place, problem, styling::*},
-    crate::hosted::Shown,
+    crate::hosted::{Home, Shown},
     gpui_kit::{component::ActiveTheme as _, *},
     moonframe_core::{Part, View},
 };
@@ -24,6 +24,7 @@ impl<'w> Draw<'w> for View {
             .look(&look, theme)
             .edges(look.base.border, &look.base, theme)
             .padded(&look.base.padding);
+        let (workspace, folder) = (painter.workspace, painter.folder(place.owner));
         let views = match painter.views.as_deref_mut() {
             Some(views) if !painter.preview => views,
             // A preview shows what goes there; it makes no view.
@@ -37,7 +38,20 @@ impl<'w> Draw<'w> for View {
                     .into_any_element();
             },
         };
-        match views.show(place.owner, &self.id, &self.name, &self.props) {
+        let home = || {
+            let folder = folder?;
+            // The one that holds it closest, as a package may be inside
+            // another; a mod outside them all is a package of its own.
+            let package = (workspace.roots().layers())
+                .filter(|layer| folder.starts_with(layer))
+                .max_by_key(|layer| layer.as_os_str().len())
+                .unwrap_or(folder);
+            Some(Home {
+                folder: folder.to_owned(),
+                package: package.to_owned(),
+            })
+        };
+        match views.show(place.owner, &self.id, &self.name, &self.props, home) {
             Shown::View(view) => {
                 // What the view's own box fades, the view fades with it.
                 let view =

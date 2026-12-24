@@ -54,7 +54,7 @@ fn the_folder_answers_its_own_files_and_nothing_else() {
 
 #[test]
 fn every_answer_runs_sandboxed_with_no_network() {
-    let policy = policy();
+    let policy = policy(ORIGIN);
     assert!(policy.starts_with("sandbox allow-scripts allow-modals allow-downloads;"));
     assert!(!policy.contains("allow-same-origin"));
     for directive in [

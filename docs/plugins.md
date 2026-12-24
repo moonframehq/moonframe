@@ -141,6 +141,14 @@ no permission for it:
 [Countdown](../examples/plugins/countdown) use it; the
 [other examples](../examples/plugins) show a tab, a list and a web request.
 
+## A page of its own
+
+A plugin can bring a web app, such as an editor, and show it with `ui.web_view`
+(macOS so far). The page is sandboxed: it loads from the plugin's own folder,
+has no network, and knows only what its mod tells it, so it needs no
+permission. [Excalidraw](../examples/plugins/excalidraw) is one, and the
+moonframe skill's "A page of your own" has how the two talk.
+
 ## Getting yours listed
 
 1. Make it with `moonframe mod new`, try it in the app with `moonframe

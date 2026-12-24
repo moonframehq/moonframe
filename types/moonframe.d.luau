@@ -3101,6 +3101,25 @@ export type DiagramProps = {
 	[string]: any,
 }
 
+-- `ui.web_view` (the `web-view` feature, macOS): a page this package brings,
+-- sandboxed and without the network. What it sends with `moonframe.send`
+-- arrives as `{ page = id, data = ... }` in `update`; what it keeps with
+-- `moonframe.keep`, the host saves by the mod and `id`.
+export type WebViewProps = {
+	id: string?,
+	class: Class?,
+	style: Style?,
+	-- The folder of its `index.html`, relative to this Luau file and inside
+	-- the same package.
+	folder: string,
+	-- What the page hears with `moonframe.listen`, again when it changes.
+	data: any,
+	-- What it shows, in words: what an agent's `look` reads.
+	outline: string?,
+	-- Loads the page again, once per new value.
+	reload: any,
+}
+
 -- `ui.html` (the `html` feature): an HTML document laid out by litehtml
 -- off the UI thread. No JavaScript, no network (only `data:` images show),
 -- no outside stylesheets; over 2 MiB or nested too deep it shows as plain
@@ -3657,6 +3676,7 @@ declare ui: {
 	view: (props: string | ViewProps) -> Element,
 	luau: (props: string | LuauProps) -> Element,
 	diagram: (props: DiagramProps) -> Element,
+	web_view: (props: WebViewProps) -> Element,
 	html: (props: HtmlProps) -> Element,
 	tracks: (props: TracksProps) -> Element,
 	input: (props: InputProps) -> Element,
