@@ -108,13 +108,15 @@ class RunnerChoice(unittest.TestCase):
         outputs = picked(context, **variables)
         return {(job, runner): runs_on(job, runner, outputs)
                 for job, runners in (("checks", ("macos-15", "ubuntu-24.04", "ubuntu-24.04-arm", "windows-2025")),
-                                     ("rune", ("macos-15", "ubuntu-24.04")))
+                                     ("rune", ("macos-15", "ubuntu-24.04")),
+                                     ("smoke", ("macos-15",)))
                 for runner in runners}
 
     def assert_ours(self, context):
         legs = self.legs(context)
         self.assertEqual(legs["checks", "macos-15"], json.loads(MACOS))
         self.assertEqual(legs["rune", "macos-15"], json.loads(MACOS))
+        self.assertEqual(legs["smoke", "macos-15"], json.loads(MACOS))
         self.assertEqual(legs["checks", "ubuntu-24.04-arm"], json.loads(LINUX_ARM))
         for leg in (("checks", "ubuntu-24.04"), ("checks", "windows-2025"), ("rune", "ubuntu-24.04")):
             self.assertEqual(legs[leg], leg[1], leg)
@@ -154,7 +156,7 @@ class RunnerChoice(unittest.TestCase):
         self.assertEqual(picked({"github.event_name": "push"}, macos='"tart"')["needs.changes.outputs.macos"], '"tart"')
 
     def test_self_hosted_jobs_clean_their_checkout_and_skip_the_hosted_cache(self):
-        for job in ("checks", "rune"):
+        for job in ("checks", "rune", "smoke"):
             text = JOBS[job]
             self.assertIn("clean: ${{ runner.environment != 'self-hosted' }}", text, job)
             self.assertIn("run: scripts/ci-clean-self-hosted.sh", text, job)

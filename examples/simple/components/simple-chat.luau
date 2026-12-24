@@ -5,7 +5,25 @@
 
 local agent_chat = use "agent-chat"
 
-type Props = { app: any, seat: number, window: number?, locates: boolean?, chat: string?, started: any, link: any, launcher: boolean?, room: any?, ideas: { any }?, saved: { any }?, seed: any, suggested: any }
+type Props = { app: any, seat: number, window: number?, locates: boolean?, chat: string?, started: any, link: any, launcher: boolean?, room: any?, ideas: { any }?, saved: { any }?, seed: any, suggested: any, blank: boolean? }
+
+-- Goes with each prompt while the panel has an empty tab. An earlier chat may
+-- have started before its brief told of tabs, so this says how.
+local BLANK = [==[The user has opened an empty tab in the panel beside this chat, for you to fill. If what they ask for now can be shown as a small view (figures, a chart, a table, a checklist, a map, a tool with sliders), show it there; otherwise just answer, and leave the tab be.
+To fill it, add a tab with a new id to `tab.props.tabs` in your window file, main.luau in your working folder, and draw it when `props.tab` is that id:
+```lua
+return mod {
+	tab = { title = "Trip", icon = "map", props = { tabs = { { id = "budget", title = "Budget" } } } },
+	agents = true,
+	view = function(state, app, props)
+		if props and props.tab == "budget" then
+			return ui.column { grow = true, scroll = true, padding = "large", gap = "normal", ui.text "What the trip costs" }
+		end
+		return ui.column {} -- the window beside the chat, as it was
+	end,
+}
+```
+Keep the window and the tabs already there. With no window yet, add `window = false` to `props`: only the tabs show. A tab is about 320 wide, and each keeps a `state` of its own. An id is letters, digits and `-`; the title is one or two words.]==]
 
 -- What the agent is told. {dir} is its working folder, {name} its window's
 -- mod, {check} the command that checks the app, {parts} where the
@@ -339,6 +357,7 @@ return component {
 		["saved"] = "`app.chat.saved`: UIs to start from, sent as `{ seed = id }`",
 		["seed"] = "the one a new chat starts from, { id, name, linked }: `linked` when it shows beside the chat already",
 		["ideas"] = "prompts to start from, { label, prompt }; simple starters without them",
+		["blank"] = "the panel shows an empty tab, which the agent is told it may fill",
 		["suggested"] = "a package's words for the message box, as `agent-chat` takes them",
 	},
 	example = { seat = 1 },
@@ -371,6 +390,7 @@ return component {
 			-- One whose agent was started again is still the same chat.
 			continued = true,
 			brief = brief(app, window, props.locates, props.seed),
+			context = if props.blank then BLANK else nil,
 			start = props.seed and { seed = props.seed.id, linked = props.seed.linked },
 			chip = props.seed and not props.seed.linked and { icon = "bookmark", label = props.seed.name, msg = { seed = false } } or nil,
 			agent = service and service.default,
