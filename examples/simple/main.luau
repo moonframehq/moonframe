@@ -71,6 +71,7 @@ type State = {
 	-- The panel on the right shows, where there is room for it: until the
 	-- user says, when it has a tab.
 	panel: boolean?,
+	panel_width: number?, -- as the user dragged it
 	-- The chats with an empty tab in it, and the tabs each has beside it.
 	blank: { [string]: { [string]: boolean } }?,
 	-- How often an agent asked for room, each once acted on by its size.
@@ -78,13 +79,9 @@ type State = {
 	-- The window has grown past the launcher, so closing Earlier Chats
 	-- leaves it as it is rather than giving the room back.
 	roomy: boolean,
-	-- The Accounts panel shows.
-	accounts: boolean?,
 	-- The Tools panel is open, so closing Earlier Chats keeps the room it
 	-- needs (components/mcp-servers).
 	tools: boolean,
-	-- So is the Settings dialog.
-	settings: boolean,
 	-- The `n` of the last `simple/open` acted on: a topic keeps its last
 	-- value, so a reload or the next launch hears it again.
 	heard: number,
@@ -130,9 +127,6 @@ local FAVORITES = 5
 local PLACES = "window-places#places"
 
 local MENUS: { { title: string, items: { any } } } = {
-	{ title = "app", items = {
-		{ label = "Settings…", msg = "settings", shortcut = "secondary-," },
-	} },
 	{ title = "File", items = {
 		{ label = "New Chat", msg = "new", shortcut = "secondary-n" },
 		{ label = "New Window", command = "new-window", shortcut = "secondary-shift-n" },
@@ -364,7 +358,7 @@ end
 -- The launcher gives back the room Earlier Chats or Tools grew it by, once
 -- neither shows, unless the user resized it since (`app:grow` keeps that).
 local function give_back(state: State): { any }?
-	if state.history or state.tools or state.settings or state.roomy or state.current ~= nil then
+	if state.history or state.tools or state.roomy or state.current ~= nil then
 		return nil
 	end
 	return { { to = "app:grow", msg = "back" } }
@@ -575,11 +569,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg == "find" then
 		return state, if state.history and not state.shelf then { { to = "chat-history#list", msg = "find" } } else nil
 	elseif msg == "settings" then
-		state.settings = true
-		return state, { { to = "app:grow", msg = CHAT }, { to = "chat-settings#settings", msg = "open" } }
-	elseif msg == "settings-closed" then
-		state.settings = false
-		return state, give_back(state)
+		return state, { { to = "app:window", msg = { open = "settings-chats" } } }
 	elseif msg == "begun" then
 		-- The new chat is drawn now, so it can be asked.
 		local prompt = state.begin
@@ -599,10 +589,8 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg == "hide-window" or msg == "show-window" then
 		state.alone = msg == "hide-window"
 		state.history = false
-	elseif msg == "accounts-open" or msg == "accounts-closed" then
-		state.accounts = msg == "accounts-open"
 	elseif msg == "show-accounts" then
-		return state, { { to = "simple-accounts#accounts", msg = "open" } }
+		return state, { { to = "app:window", msg = { open = "settings-accounts" } } }
 	elseif msg == "tools-open" then
 		state.tools = true
 	elseif msg == "tools-closed" then
@@ -627,7 +615,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif type(msg) ~= "table" then
 		return nil, nil
 	elseif type(msg.ask) == "table" then
-		-- What Earlier Chats and Settings ask the provider: only the shell may.
+		-- What Earlier Chats asks the provider: only the shell may.
 		return state, { { to = "provider:chat", msg = msg.ask } }
 	elseif msg.ask then
 		-- A question about an account, from the `accounts` provider, with what
@@ -637,8 +625,6 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif type(msg.reply) == "string" and string.match(msg.reply, "^history:") then
 		-- One that comes after the list closed is for nobody.
 		return state, if state.history and not state.shelf then { { to = "chat-history#list", msg = msg } } else nil
-	elseif type(msg.reply) == "string" and string.match(msg.reply, "^settings:") then
-		return state, { { to = "chat-settings#settings", msg = msg } }
 	elseif msg.reply == "favorites" then
 		state.favorites = if msg.ok then msg.rows or {} else state.favorites
 		return state, nil
@@ -727,6 +713,8 @@ local function step(state: State, msg: any): (State?, { any }?)
 		state.history = false
 		state.begin = msg.start_from
 		return state, nil
+	elseif msg.msg == "resized" then
+		state.panel_width = msg.sizes[2]
 	elseif msg.opened or msg.copy then
 		return state, open_shared(state, "copy", msg.opened or msg.copy)
 	elseif msg.delete_copy then
@@ -835,7 +823,6 @@ return mod<<State>> {
 		state.loading = nil
 		state.active = true
 		state.viewing, state.behind = nil, nil
-		state.settings = false
 		state.alone = state.alone == true
 		state.sidebar = state.sidebar ~= false
 		state.heard = state.heard or 0
@@ -958,26 +945,26 @@ return mod<<State>> {
 		local lights = ui.row { width = if mac then 76 else 0, shrink = false }
 		local toggle = has_sidebar and icon_button { icon = "panel-left", size = "small", tooltip = if sidebar then "Hide the sidebar" else "Show the sidebar", msg = { sidebar = not sidebar } }
 		local with_panel = math.max(beside_panel, (if sidebar then SIDEBAR else 0) + CHAT.width) + PANEL
+		-- Over the window and the panel alike.
+		local bar = simple_bar {
+			app = app,
+			left = not sidebar and ui.row { align = "center", lights, toggle },
+			favorites = if empty and not state.history then state.favorites else nil,
+			title = title,
+			joined = beside or panel,
+			hidden = there and state.alone,
+			places = { id = "places", chat = chat and chat.chat, mod = if shown and written and chat then `window-{chat.window}` else nil, title = shown and shown.title, place = place, taken = around, room = ROOM.width, width = app.window.width, hidden = state.history },
+			star = if live and not state.history then { id = live.id, on = live.favorite == true } else nil,
+			chat = if chat then { n = chat.n, id = chat.chat, title = title_of(live, chat), mod = if written then `window-{chat.window}` else nil } else nil,
+			listed = state.history,
+			shelf = state.shelf,
+			versions = if chat and versions then { version = versions, busy = working == true, icon = shown and shown.icon } else nil,
+			topics = state.chats,
+			panel = if has_panel then { open = panel, width = with_panel, lit = agent_tabs } else nil,
+		}
 		local main = ui.column {
 			grow = true,
 			gap = "none",
-			simple_bar {
-				app = app,
-				left = not sidebar and ui.row { align = "center", lights, toggle },
-				favorites = if empty and not state.history then state.favorites else nil,
-				title = title,
-				joined = beside,
-				hidden = there and state.alone,
-				places = { id = "places", chat = chat and chat.chat, mod = if shown and written and chat then `window-{chat.window}` else nil, title = shown and shown.title, place = place, taken = around, room = ROOM.width, width = app.window.width, hidden = state.history },
-				star = if live and not state.history then { id = live.id, on = live.favorite == true } else nil,
-				chat = if chat then { n = chat.n, id = chat.chat, title = title_of(live, chat), mod = if written then `window-{chat.window}` else nil } else nil,
-				listed = state.history,
-				shelf = state.shelf,
-				versions = if chat and versions then { version = versions, busy = working == true, icon = shown and shown.icon } else nil,
-				topics = state.chats,
-				accounts = state.accounts,
-				panel = if has_panel and not panel then { width = with_panel, lit = agent_tabs } else nil,
-			},
 			state.refused and ui.row { class = "simple-refused", shrink = false, justify = "center", ui.text { state.refused, size = "small", tone = "warning", wrap = true } },
 			body,
 			simple_helpers {
@@ -994,6 +981,6 @@ return mod<<State>> {
 			},
 			status and status_line { height = STATUS },
 		}
-		return simple_panes { main = main, lights = lights, toggle = toggle, sidebar = sidebar, panel = panel, sizes = { sidebar = SIDEBAR, panel = PANEL }, kinds = app.kinds, plugins = regions.right, chat = chat and chat.chat, blank = blank, mod = window_mod, listed = tabs }
+		return simple_panes { bar = bar, main = main, lights = lights, toggle = toggle, sidebar = sidebar, panel = panel, sizes = { sidebar = SIDEBAR, panel = PANEL }, panel_width = state.panel_width, kinds = app.kinds, plugins = regions.right, chat = chat and chat.chat, blank = blank, mod = window_mod, listed = tabs }
 	end,
 }

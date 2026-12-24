@@ -1,5 +1,6 @@
 -- The places of Earlier Chats, on its left: Recent, Favorites, the user's
--- folders, what others sent, and Examples at the bottom. A chat dragged onto
+-- folders, what others sent, and at the bottom Examples and a
+-- way to Settings. A chat dragged onto
 -- a folder moves there.
 
 local icon_button = use "icon-button"
@@ -22,7 +23,7 @@ return component {
 	category = "Simple",
 	icon = "folder",
 	description = "Recent, Favorites, folders and Examples, beside the chats they hold.",
-	when = "Simple's `chat-history` only: it hears `{ go = place }`, `{ onto = place, phase, carry }`, `new-folder`, `{ folder_menu = id }`, `{ pick = id }` and what is typed as a folder's name.",
+	when = "Simple's `chat-history` only: it hears `{ go = place }`, `{ onto = place, phase, carry }`, `new-folder`, `settings`, `{ folder_menu = id }`, `{ pick = id }` and what is typed as a folder's name.",
 	props = {
 		["place"] = "the place shown: `recent`, `favorites`, `received`, `examples` or a folder's id",
 		["unread"] = "how many of the user's chats are unread",
@@ -149,7 +150,13 @@ return component {
 					},
 				table.unpack(folders),
 			},
-			examples and not examples.hidden and place("examples", "sparkles", "Examples", if props.place == "examples" then examples.unread else (examples.unread or 0) > 0),
+			ui.row {
+				shrink = false,
+				align = "center",
+				gap = "small",
+				ui.column { grow = true, gap = "none", examples and not examples.hidden and place("examples", "sparkles", "Examples", if props.place == "examples" then examples.unread else (examples.unread or 0) > 0) },
+				icon_button { icon = "settings", size = "small", tooltip = "How long chats are kept", msg = "settings" },
+			},
 		}
 	end,
 }

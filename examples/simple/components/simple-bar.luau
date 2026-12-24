@@ -28,8 +28,7 @@ type Props = {
 	listed: boolean?,
 	shelf: boolean?,
 	topics: { any }?,
-	accounts: boolean?,
-	panel: { width: number, lit: boolean }?,
+	panel: { open: boolean, width: number, lit: boolean }?,
 }
 
 return component {
@@ -37,13 +36,13 @@ return component {
 	category = "Simple",
 	icon = "panel-top",
 	description = "The title of what shows, and the buttons for its window, its versions, sharing, tools, Earlier Chats, a new chat and the panel.",
-	when = "Simple's shell only: it hears `alone`, `history`, `new`, `{ past = <tab> }`, `{ favorite = id, on }`, `{ panel = true, width }` and what the buttons' own panels send.",
+	when = "Simple's shell only: it hears `alone`, `history`, `new`, `{ past = <tab> }`, `{ favorite = id, on }`, `{ panel = true, width }`, `{ panel = false }` and what the buttons' own panels send.",
 	props = {
 		["app"] = "the shell's `app`",
 		["left"] = "what comes before the title: room for the window's buttons, the sidebar's",
 		["favorites"] = "the favorites offered over a new chat, one click away",
 		["title"] = "the chat's",
-		["joined"] = "a window shows beside the chat: a line under the bar",
+		["joined"] = "a window shows beside the chat: or the panel: a line under the bar",
 		["hidden"] = "the chat's window is there and hidden",
 		["places"] = "what `window-places` draws: where the chat's views show",
 		["star"] = "the chat to mark as a favorite, and whether it is one",
@@ -52,8 +51,7 @@ return component {
 		["listed"] = "Earlier Chats shows, with its tabs in place of the title",
 		["shelf"] = "and in it the saved UIs",
 		["topics"] = "the user's chats, for new ideas and as who asks for an account",
-		["accounts"] = "the Accounts panel shows",
-		["panel"] = "the panel on the right is closed: how wide the window has to be for it, and whether an agent's tabs are in it",
+		["panel"] = "there is a panel on the right: whether it is open, how wide the window has to be for it, and whether an agent's tabs are in it",
 	},
 	example = { app = { window = {} }, title = "Three days in Lisbon" },
 
@@ -93,16 +91,17 @@ return component {
 			-- Drawn in Earlier Chats too, to hear an agent open them from there.
 			chat and chat_share { id = `share-{chat.n}`, hidden = props.listed, chat = chat.id, title = chat.title, mod = chat.mod, mac = mac },
 			chat and chat_export { id = `export-{chat.n}`, hidden = props.listed, chat = chat.id, title = chat.title, mac = mac },
-			app.accounts and account_asks { accounts = app.accounts, chats = props.topics or {}, live = (service and service.chats) or {}, open = props.accounts },
+			app.accounts and account_asks { accounts = app.accounts, chats = props.topics or {}, live = (service and service.chats) or {} },
 			mcp_servers { id = "tools", mcp = app.mcp },
 			history_button { open = props.listed, unread = history and history.unread, examples = service and service.examples },
 			icon_button { icon = "square-pen", size = "small", tooltip = "New chat (⌘N)", msg = "new" },
 			panel and icon_button {
 				icon = "panel-right",
 				size = "small",
-				tooltip = "Show the panel",
-				active = panel.lit,
-				msg = { panel = true, width = panel.width },
+				tooltip = if panel.open then "Hide the panel" else "Show the panel",
+				-- Lit while it shows, and when an agent's tabs are behind it.
+				active = panel.open or panel.lit,
+				msg = if panel.open then { panel = false } else { panel = true, width = panel.width },
 			},
 		}
 	end,

@@ -29,13 +29,14 @@ not installed, with the first agent that is.
   (SQLite full text, in `crates/moonframe-chat/src/history`).
 - Simple keeps its own copy of what was said, in `simple.sqlite` beside the
   chats' records, so a chat can be read after its agent deleted the session.
-  Chats stay for good unless you pick 30, 90 or 365 days in Settings, which
+  Chats stay for good unless you pick 30, 90 or 365 days in Settings, under Chats
+  (the gear in Earlier Chats leads there), which
   says how many that deletes before it does. Favorites and chats in folders
   stay either way, unless you turn that off there.
 - The star over a chat makes it a favorite: a click away over each new chat.
 - The examples (`examples/`) show what a chat can build. Their windows work, and
-  no agent runs until you start a chat of your own from one. Settings hides
-  them.
+  no agent runs until you start a chat of your own from one. Settings,
+  under Chats, hides them.
 - An empty chat has its agent started ahead, so the first prompt does not wait
   for it. One not used within ten minutes is ended, and typing starts another.
 - A new chat offers ideas to start from: simple starters at first, then a
@@ -134,13 +135,19 @@ not installed, with the first agent that is.
   macOS asks once for the app. What the agent reads goes to the company that
   runs its model. Nobody can add or change an event. Like where you are, it
   needs the app's bundle (`providers/calendars`).
-- **Settings…** (⌘,) lists what Simple is connected to and who may read it,
-  with a switch for the agents and for each window, and Disconnect. Its other
-  page is the plugins. The app draws it, so no agent can change it.
+- **Settings…** (⌘, or the app menu;
+  Ctrl-, on Linux and Windows) has five pages: the
+  [accounts](#accounts) Simple is signed in to, its tools (the MCP servers the
+  plug button also lists), how long chats are kept, what it is connected to and who may read it, with a
+  switch for the agents and for each window, and Disconnect, and the plugins.
+  The first three are Simple's own (`mods/settings-accounts`,
+  `mods/settings-tools`, `mods/settings-chats`, with `region = "settings"`), the others the app's. No
+  agent can change any of them, and no installed package can bring a mod whose
+  name starts with `settings-`.
 
 ## Accounts
 
-The key button in the title bar signs in to services, for now Fastmail (an API
+Settings, under Accounts, signs in to services, for now Fastmail (an API
 token) and Anthropic (an API key). A chat can then show your inbox, or a window
 can ask Claude.
 

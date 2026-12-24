@@ -1,17 +1,16 @@
--- Simple's settings: how long chats are kept, and whether the examples show.
+-- What Settings says of chats: how long they are kept, and whether the
+-- examples show.
 --
 -- A limit deletes chats, so what could delete any is only tried first: the
 -- chat provider says how many would go, and nothing changes until the user
 -- confirms. What can only keep more is done at once.
 
-local dialog = use "dialog"
 local dropdown = use "dropdown"
 local settings_row = use "settings-row"
 local switch = use "switch"
 
 type Keep = { days: number, favorites: boolean, filed: boolean }
 type State = {
-	open: boolean,
 	-- The list of limits is open.
 	picking: boolean,
 	-- What waits for the user, and how many chats it would delete once known.
@@ -36,7 +35,7 @@ local function keep_of(props: Props): Keep
 end
 
 local function ask(msg: any): { any }
-	return { { to = "parent", msg = { ask = msg } } }
+	return { { to = "provider:chat", msg = msg } }
 end
 
 local function plural(count: number): string
@@ -76,7 +75,7 @@ return component<<Props>> {
 	category = "Simple",
 	icon = "settings",
 	description = "How long Simple keeps chats, which it keeps whatever their age, and whether examples show. A limit says how many chats it would delete before it is set.",
-	when = "Simple's shell only: it hears `open`, and asks the chat provider through the shell with `{ ask = <message> }`. It tells the shell `settings-closed`.",
+	when = "Simple's page of Settings only (mods/settings-chats): the chat provider takes these changes from that mod alone. It hears `look` as the page shows.",
 	props = {
 		["keep"] = "`app.chat.history.keep`: { days, favorites, filed }",
 		["examples"] = "`app.chat.examples`",
@@ -87,15 +86,16 @@ return component<<Props>> {
 	example = { id = "example", keep = { days = 0, favorites = true, filed = true } },
 
 	init = function(previous: any)
-		return { open = false, picking = false, wanted = nil, count = nil, tried = (previous and previous.tried) or 0, problem = nil } :: State
+		return { picking = false, wanted = nil, count = nil, tried = (previous and previous.tried) or 0, problem = nil } :: State
 	end,
 
 	update = function(state: State, msg: any, props: Props)
-		if msg == "open" then
-			state.open = true
-		elseif msg == "close" then
-			state.open, state.picking, state.wanted, state.count, state.problem = false, false, nil, nil, nil
-			return state, { { to = "parent", msg = "settings-closed" } }
+		if msg == "look" then
+			-- What waited since the page last showed may be about more chats now.
+			if state.wanted then
+				state.tried += 1
+				return state, ask { keep_chats = state.wanted, id = `settings:try:{state.tried}` }
+			end
 		elseif msg == "limits" then
 			state.picking = not state.picking
 		elseif msg == "limits-away" then
@@ -133,9 +133,6 @@ return component<<Props>> {
 	end,
 
 	build = function(props: Props, state: State)
-		if not state.open then
-			return ui.row { width = 0, shrink = false }
-		end
 		local keep = state.wanted or keep_of(props)
 		local examples = props.examples
 		local warning: any = nil
@@ -160,37 +157,31 @@ return component<<Props>> {
 		end
 		local off = props.keep == nil
 		local never = keep.days == 0
-		return dialog {
-			open = true,
-			dismiss = "close",
-			title = "Settings",
-			size = "medium",
-			ui.column {
-				gap = "none",
-				settings_row {
-					title = "Delete old chats",
-					description = "Counted from the last message in each.",
-					dropdown { open = state.picking, toggle = "limits", dismiss = "limits-away", event = "limit", selected = tostring(keep.days), value = if keep.days ~= 0 and keep.days ~= 30 and keep.days ~= 90 and keep.days ~= 365 then `After {keep.days} days` else nil, options = LIMITS, width = 160, align = "end", disabled = off },
-				},
-				settings_row {
-					title = "Always keep favorites",
-					description = "However old they are.",
-					switch { on = keep.favorites, disabled = off or never, msg = { keep = "favorites", on = not keep.favorites } },
-				},
-				settings_row {
-					title = "Always keep chats in folders",
-					description = "Only chats you never filed are deleted.",
-					switch { on = keep.filed, disabled = off or never, msg = { keep = "filed", on = not keep.filed } },
-				},
-				settings_row {
-					title = "Show examples",
-					description = "Chats to try, in Earlier Chats.",
-					border = false,
-					switch { on = examples ~= nil and not examples.hidden, disabled = examples == nil, msg = { examples = examples ~= nil and examples.hidden == true } },
-				},
-				state.problem and ui.text { state.problem, size = "small", tone = "warning", wrap = true },
-				warning,
+		return ui.column {
+			gap = "none",
+			settings_row {
+				title = "Delete old chats",
+				description = "Counted from the last message in each.",
+				dropdown { open = state.picking, toggle = "limits", dismiss = "limits-away", event = "limit", selected = tostring(keep.days), value = if keep.days ~= 0 and keep.days ~= 30 and keep.days ~= 90 and keep.days ~= 365 then `After {keep.days} days` else nil, options = LIMITS, width = 160, align = "end", disabled = off },
 			},
+			settings_row {
+				title = "Always keep favorites",
+				description = "However old they are.",
+				switch { on = keep.favorites, disabled = off or never, msg = { keep = "favorites", on = not keep.favorites } },
+			},
+			settings_row {
+				title = "Always keep chats in folders",
+				description = "Only chats you never filed are deleted.",
+				switch { on = keep.filed, disabled = off or never, msg = { keep = "filed", on = not keep.filed } },
+			},
+			settings_row {
+				title = "Show examples",
+				description = "Chats to try, in Earlier Chats.",
+				border = false,
+				switch { on = examples ~= nil and not examples.hidden, disabled = examples == nil, msg = { examples = examples ~= nil and examples.hidden == true } },
+			},
+			state.problem and ui.text { state.problem, size = "small", tone = "warning", wrap = true },
+			warning,
 		}
 	end,
 }

@@ -1,17 +1,17 @@
--- The accounts button, with the chats named: who asks for an account, and
--- who may use one.
+-- The account questions, or with `page` the Settings list, with the chats
+-- named: who asks for an account, and who may use one.
 
 local simple_accounts = use "simple-accounts"
 
-type Props = { accounts: any, chats: { any }, live: { any }, open: boolean? }
+type Props = { accounts: any, chats: { any }, live: { any }, page: boolean? }
 
 -- Each chat's title by its window's mod. The shell draws as a chat streams,
--- so it is one pass, and none unless they show: in a question, or in the
--- open panel.
+-- so it is one pass, and none unless they show: in a question, or on the
+-- page.
 local function parties(props: Props): { [string]: string }
 	local titles: { [string]: string } = {}
 	local accounts = props.accounts
-	if #accounts.asks == 0 and not (props.open and #accounts.grants + #accounts.denied > 0) then
+	if #accounts.asks == 0 and not (props.page and #accounts.grants + #accounts.denied > 0) then
 		return titles
 	end
 	for _, chat in props.chats do
@@ -30,13 +30,13 @@ return component {
 	title = "Account Asks",
 	category = "Simple",
 	icon = "key-round",
-	description = "Simple's accounts button, its questions naming the chat that asks.",
-	when = "Simple's shell only.",
+	description = "Simple's account questions and list, naming the chat that asks.",
+	when = "Simple's shell and its Settings page only.",
 	props = {
 		["accounts"] = "the shell's `app.accounts`",
 		["chats"] = "the shell's own list of chats",
 		["live"] = "the records in `app.chat.chats`",
-		["open"] = "the panel shows",
+		["page"] = "the list, for Settings",
 	},
 	example = {
 		accounts = { services = {}, asks = {}, grants = {}, denied = {} },
@@ -45,6 +45,6 @@ return component {
 	},
 
 	build = function(props: Props)
-		return simple_accounts { id = "accounts", accounts = props.accounts, chats = parties(props) }
+		return simple_accounts { id = "accounts", accounts = props.accounts, chats = parties(props), page = props.page }
 	end,
 }

@@ -509,6 +509,8 @@ local function step(state: State, msg: any, props: Props): { any }
 		state.focus = true
 	elseif kind == "left" then
 		state.focus = false
+	elseif kind == "settings" then
+		return { { to = "parent", msg = "settings" } }
 	elseif kind == "read-all" then
 		return { act { read = true } }
 	elseif kind == "read-examples" then
@@ -615,7 +617,7 @@ return component<<Props>> {
 	category = "Simple",
 	icon = "history",
 	description = "Earlier Chats: folders on the left, chats by date, unread ones marked, and a search in all that was said.",
-	when = "Simple's shell only. It asks the chat provider through the shell with `{ ask = <message> }`, and tells it `{ open = row }`, `{ example = id }`, `{ copy = id }`, `{ delete_copy = id }`, `{ forget = id, cwd }` and `history` to close.",
+	when = "Simple's shell only. It asks the chat provider through the shell with `{ ask = <message> }`, and tells it `{ open = row }`, `{ example = id }`, `{ copy = id }`, `{ delete_copy = id }`, `{ forget = id, cwd }`, `settings` and `history` to close.",
 	props = {
 		["history"] = "`app.chat.history`: { revision, total, unread, folders, keep }",
 		["examples"] = "`app.chat.examples`",

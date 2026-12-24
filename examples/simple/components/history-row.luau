@@ -90,7 +90,7 @@ return component {
 					align = "center",
 					gap = "small",
 					ui.text { chat.title, truncate = true, weight = if bold then "semibold" else nil },
-					chat.favorite and ui.icon { name = "star", size = "small", tone = "accent" },
+					chat.favorite and ui.icon { name = "star-fill", size = "small", tone = "accent" },
 					ui.spacer(),
 					chat.working and ui.icon { name = "loader-circle", size = "small", spin = true },
 					props.folder and ui.text { props.folder, class = "history-tag", size = "small", tone = "muted" },

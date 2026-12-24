@@ -6,6 +6,8 @@ use {
     std::path::Path,
 };
 
+mod senders;
+
 pub(crate) type Seen = Arc<Mutex<Vec<Event>>>;
 
 pub(crate) fn host(settings: &str, dir: &Path) -> (Handle, Seen) {
@@ -56,52 +58,6 @@ pub(crate) fn chats(dir: &Path, settings: &str) -> (Chats, Handle, Seen) {
     chats.isolated = true;
     chats.start(&host).unwrap();
     (chats, host, seen)
-}
-
-#[test]
-fn only_starters_drive_chats() {
-    let dir = tempfile::tempdir().unwrap();
-    let (mut chats, host, seen) = chats(
-        dir.path(),
-        r#"{ "starters": ["chat"], "store": "STORE", "program": "/nowhere/herdr-acp" }"#,
-    );
-    chats.receive(
-        &host,
-        "other",
-        message(r#"{ "start": "claude", "id": "a" }"#),
-    );
-    let answer = &replies(&seen)[0];
-    assert_eq!(answer["ok"], false);
-    assert_eq!(answer["reply"], "a");
-    assert!(answer["error"].as_str().unwrap().contains("starters"));
-    // Nor may it show a chat: the chats shown are shared whole.
-    chats.receive(&host, "other", message(r#"{ "focus": "7", "id": "f" }"#));
-    assert_eq!(replies(&seen)[1]["ok"], false);
-    assert_eq!(lock(&chats.state).shown.rank("7"), None);
-    chats.receive(&host, "chat", message(r#"{ "focus": "7" }"#));
-    assert!(lock(&chats.state).shown.rank("7").is_some());
-    // A starter gets a chat, which fails without the program.
-    chats.receive(
-        &host,
-        "chat/composer#main",
-        message(r#"{ "start": "claude" }"#),
-    );
-    let answer = &replies(&seen)[2];
-    assert_eq!(answer["ok"], true, "{answer}");
-    let shared = published(&seen);
-    assert_eq!(shared["available"], false);
-    assert_eq!(shared["chats"][0]["owner"], "chat");
-    assert_eq!(shared["chats"][0]["status"], "failed");
-    // Another mod's chat is not its to close.
-    let id = answer["chat"].as_str().unwrap().to_owned();
-    chats.receive(
-        &host,
-        "other",
-        message(&format!(r#"{{ "close": "{id}" }}"#)),
-    );
-    assert_eq!(published(&seen)["chats"].as_array().unwrap().len(), 1);
-    chats.receive(&host, "chat", message(&format!(r#"{{ "close": "{id}" }}"#)));
-    assert_eq!(published(&seen)["chats"].as_array().unwrap().len(), 0);
 }
 
 #[test]

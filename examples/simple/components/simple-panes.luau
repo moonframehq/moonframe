@@ -1,16 +1,18 @@
 -- What packages and agents show around a chat: a package's sidebar on its
--- left, and the panel of tabs on its right. Always the same split, so the chat
+-- left, and the panel of tabs on its right, under the bar. Always the same split, so the chat
 -- stays where it is as they come and go.
 
 local side_panel = use "side-panel"
 
 type Props = {
+	bar: any,
 	main: any,
 	lights: any,
 	toggle: any,
 	sidebar: boolean,
 	panel: boolean,
 	sizes: { sidebar: number, panel: number },
+	panel_width: number?,
 	kinds: { any }?,
 	plugins: { string }?,
 	chat: string?,
@@ -24,14 +26,16 @@ return component {
 	category = "Simple",
 	icon = "columns-3",
 	description = "A chat with a package's sidebar on its left and the panel of tabs on its right.",
-	when = "Simple's shell only: it hears `{ panel = false }`.",
+	when = "Simple's shell only: it hears `resized` as the panel is dragged wider.",
 	props = {
-		["main"] = "the chat, its window and the bar over them",
+		["bar"] = "what is over the chat, its window and the panel",
+		["main"] = "the chat and its window",
 		["lights"] = "the room for the window's own buttons, over the sidebar",
 		["toggle"] = "the button that hides the sidebar",
 		["sidebar"] = "the sidebar shows",
 		["panel"] = "the panel shows",
 		["sizes"] = "how wide each starts",
+		["panel_width"] = "how wide the user dragged the panel",
 		["kinds"] = "the shell's `app.kinds`, for the plugins' titles",
 		["plugins"] = "the mods packages add to the region `right`",
 		["chat"] = "the `app.chat` chat shown, once started",
@@ -43,6 +47,7 @@ return component {
 
 	build = function(props: Props)
 		local sizes = props.sizes
+		local width = props.panel_width or sizes.panel
 		local plugins = props.plugins or {}
 		local titles: { [string]: string } = {}
 		for _, kind in props.kinds or {} do
@@ -66,26 +71,26 @@ return component {
 				ui.row { class = "simple-bar", drag = true, height = 40, shrink = false, align = "center", props.lights, ui.spacer(), props.toggle },
 				ui.region { name = "sidebar" },
 			},
-			ui.pane { min = 280, gap = "none", props.main },
 			ui.pane {
-				class = "simple-panel",
-				size = sizes.panel,
-				reset = sizes.panel,
-				min = 240,
-				max = 640,
-				fixed = true,
-				visible = props.panel,
-				lazy = true,
+				min = 280,
 				gap = "none",
-				side_panel {
-					id = "side",
-					plugins = plugins,
-					titles = titles,
-					chat = props.chat,
-					blank = props.blank,
-					mod = props.mod,
-					listed = props.listed,
-					hide = { panel = false },
+				props.bar,
+				ui.hsplit {
+					id = "panel",
+					resize = "resized",
+					ui.pane { min = 280, gap = "none", props.main },
+					ui.pane {
+						class = "simple-panel",
+						size = width,
+						reset = sizes.panel,
+						min = 240,
+						max = 640,
+						fixed = true,
+						visible = props.panel,
+						lazy = true,
+						gap = "none",
+						side_panel { id = "side", width = width, plugins = plugins, titles = titles, chat = props.chat, blank = props.blank, mod = props.mod, listed = props.listed },
+					},
 				},
 			},
 		}

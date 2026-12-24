@@ -10,7 +10,8 @@
 //!
 //! Messages (only from mods in provider.toml's `[settings] starters`, or
 //! component instances they drew; a chat obeys only the mod that started
-//! it). Each may carry an `id`, which its answer `{ reply = id, action, ok,
+//! it; those in `keepers` may send only `keep_chats` and `hide_examples`).
+//! Each may carry an `id`, which its answer `{ reply = id, action, ok,
 //! error? }` carries back to the sender:
 //! - `{ start = "<agent>", cwd?, load?, context? }` starts a chat in `cwd`
 //!   (`user:<path>`: in the user's own folder over the app, made if missing;
@@ -342,6 +343,8 @@ pub(crate) fn send_to(
 pub struct Chats {
     state: Shared,
     starters: Mods,
+    /// Mods that may only change what [`KEEPS`] names (`keepers`).
+    keepers: Mods,
     /// `[settings] keep`: chats kept, [`keep::DEFAULT`] when not set.
     keep: Option<usize>,
     program: Option<PathBuf>,
@@ -377,6 +380,7 @@ impl Native for Chats {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
         let settings = to_json(host.settings());
         self.starters = Mods::from_settings(host.settings(), "starters");
+        self.keepers = Mods::from_settings(host.settings(), "keepers");
         self.keep = keep::from_settings(&settings);
         self.list_only = (settings.get("list_only").and_then(Value::as_array))
             .cloned()
@@ -563,6 +567,9 @@ impl Drop for Chats {
     }
 }
 
+/// What a page of settings may change, without driving chats.
+const KEEPS: &[&str] = &["hide_examples", "keep_chats"];
+
 type Handled = Option<(&'static str, Result<Option<Value>, String>)>;
 
 impl Chats {
@@ -580,7 +587,8 @@ impl Chats {
         };
         // Focus too: the chats shown are shared whole, so a mod that could
         // show one could read any chat.
-        if !self.starters.allows(from) {
+        let keeps = KEEPS.contains(&action) && self.keepers.allows(from);
+        if !keeps && !self.starters.allows(from) {
             let why = format!(
                 "`{from}` may not drive chats: only the mods in providers/chat's `starters` may"
             );

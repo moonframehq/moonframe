@@ -1,13 +1,14 @@
 //! Earlier Chats in Simple (`examples/simple`), against what the chat
 //! provider answers (plans/simple-history.md): pages by date, search,
-//! folders, what is unread, and how long chats are kept.
+//! folders and what is unread; `settings` has how long chats are kept.
 use {
     super::*,
     crate::{AppLayer, Request, Room, Roots, SHELL, WindowState},
 };
 
+mod settings;
+
 const LIST: &str = "shell/chat-history#list";
-const SETTINGS: &str = "shell/chat-settings#settings";
 
 fn map<const N: usize>(fields: [(&'static str, Data); N]) -> Data {
     Data::map(fields)
@@ -136,8 +137,14 @@ fn sent(ws: &mut Workspace) -> Vec<Data> {
     let out = ws.take_outbox().into_iter();
     out.filter(|(to, ..)| to == "chat")
         .map(|(_, from, msg)| {
-            // Only the shell may drive it, and what it draws.
-            assert!(from == SHELL || from.starts_with("shell/"), "{from}");
+            // Only the shell may drive it, and what it draws. The page of
+            // Settings may say how long chats are kept, and hide the examples.
+            let page = msg.get("keep_chats").or(msg.get("hide_examples")).is_some()
+                && from == settings::PAGE;
+            assert!(
+                page || from == SHELL || from.starts_with("shell/"),
+                "{from}"
+            );
             msg
         })
         .collect()
@@ -153,6 +160,10 @@ fn asked(ws: &mut Workspace, key: &str) -> Data {
 }
 
 fn answer(ws: &mut Workspace, to: &Data, fields: &[(&'static str, Data)]) {
+    answer_to(ws, SHELL, to, fields);
+}
+
+fn answer_to(ws: &mut Workspace, who: &str, to: &Data, fields: &[(&'static str, Data)]) {
     let mut answer = std::collections::BTreeMap::from([
         ("reply".to_owned(), to.get("id").unwrap().clone()),
         ("ok".to_owned(), true.into()),
@@ -162,7 +173,7 @@ fn answer(ws: &mut Workspace, to: &Data, fields: &[(&'static str, Data)]) {
             .iter()
             .map(|(key, value)| ((*key).to_owned(), value.clone())),
     );
-    ws.send("provider:chat", SHELL, Data::Map(answer));
+    ws.send("provider:chat", who, Data::Map(answer));
     fine(ws);
 }
 
@@ -577,96 +588,6 @@ fn the_places_fold_away_in_a_narrow_window() {
 }
 
 #[test]
-fn a_limit_says_what_it_would_delete_and_waits_for_the_user() {
-    let (_user, mut ws) = simple();
-    ws.set_host("chat", service(1, 40, 0, 0));
-    ws.send(SHELL, SHELL, "settings".into());
-    fine(&ws);
-    assert!(says(&ws, SETTINGS, "Delete old chats"));
-    let send = |ws: &mut Workspace, msg: Data| {
-        sent(ws);
-        ws.send(SETTINGS, SETTINGS, msg);
-        fine(ws);
-    };
-    send(&mut ws, map([("limit", "30".into())]));
-    let first = asked(&mut ws, "keep_chats");
-    assert_eq!(first.get("confirm"), None);
-    send(&mut ws, map([("limit", "90".into())]));
-    let second = asked(&mut ws, "keep_chats");
-    let days = second.get("keep_chats").and_then(|keep| keep.get("days"));
-    assert_eq!(days, Some(&Data::Integer(90)));
-    assert_eq!(second.get("confirm"), None);
-    // Nothing to confirm before the count for this limit is there.
-    send(&mut ws, "confirm".into());
-    answer(&mut ws, &first, &[("would_delete", Data::Integer(30))]);
-    assert!(!says(&ws, SETTINGS, "Delete 30 Chats"));
-    assert!(sent(&mut ws).is_empty());
-    answer(&mut ws, &second, &[("would_delete", Data::Integer(12))]);
-    assert!(says(
-        &ws,
-        SETTINGS,
-        "12 chats are older than 90 days and would be deleted now."
-    ));
-    send(&mut ws, "cancel".into());
-    assert!(sent(&mut ws).is_empty());
-    assert!(!says(&ws, SETTINGS, "Delete 12 Chats"));
-    // Once more, and confirmed.
-    send(&mut ws, map([("limit", "90".into())]));
-    let tried = asked(&mut ws, "keep_chats");
-    answer(&mut ws, &tried, &[("would_delete", Data::Integer(12))]);
-    send(&mut ws, "confirm".into());
-    let set = asked(&mut ws, "keep_chats");
-    assert_eq!(set.get("confirm"), Some(&true.into()));
-    // Without a limit nothing can go, so nothing is asked.
-    send(
-        &mut ws,
-        map([("keep", "favorites".into()), ("on", false.into())]),
-    );
-    assert_eq!(
-        asked(&mut ws, "keep_chats").get("confirm"),
-        Some(&true.into())
-    );
-    send(&mut ws, map([("examples", false.into())]));
-    assert_eq!(
-        asked(&mut ws, "hide_examples").get("hide_examples"),
-        Some(&true.into())
-    );
-}
-
-#[test]
-fn with_a_limit_letting_favorites_go_waits_too() {
-    let (_user, mut ws) = simple();
-    let Data::Map(mut shared) = service(1, 40, 0, 0) else {
-        panic!("a map");
-    };
-    let Some(Data::Map(history)) = shared.get_mut("history") else {
-        panic!("a map");
-    };
-    let keep = map([
-        ("days", Data::Integer(90)),
-        ("favorites", true.into()),
-        ("filed", false.into()),
-    ]);
-    history.insert("keep".into(), keep);
-    ws.set_host("chat", Data::Map(shared));
-    ws.send(SHELL, SHELL, "settings".into());
-    let confirms = |ws: &mut Workspace, msg: Data| {
-        sent(ws);
-        ws.send(SETTINGS, SETTINGS, msg);
-        asked(ws, "keep_chats").get("confirm").is_some()
-    };
-    let keep = |what: &str, on: bool| map([("keep", what.into()), ("on", on.into())]);
-    assert!(!confirms(&mut ws, keep("favorites", false)));
-    // Still about the favorites, so a longer limit waits with it.
-    assert!(!confirms(&mut ws, map([("limit", "365".into())])));
-    // On its own it only keeps more.
-    assert!(!confirms(&mut ws, keep("filed", true)));
-    ws.send(SETTINGS, SETTINGS, "cancel".into());
-    ws.send(SETTINGS, SETTINGS, map([("limit", "365".into())]));
-    assert!(asked(&mut ws, "keep_chats").get("confirm").is_some());
-}
-
-#[test]
 fn the_provider_hears_which_chat_the_user_sees() {
     let (_user, mut ws) = opened();
     let seen = |ws: &mut Workspace| {
@@ -894,7 +815,6 @@ fn a_history_that_cannot_be_opened_says_why() {
     ]);
     ws.set_host("chat", shared);
     ws.send(SHELL, SHELL, "history".into());
-    ws.send(SHELL, SHELL, "settings".into());
     fine(&ws);
     assert!(says(&ws, LIST, "The disk is full."));
 }

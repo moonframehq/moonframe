@@ -1,8 +1,7 @@
 -- What Simple keeps drawn beside its chat and mostly out of sight: what opens
--- a copy, the settings, what asks for room, and what tells the shell that
+-- a copy, what asks for room, and what tells the shell that
 -- something changed.
 
-local chat_settings = use "chat-settings"
 local history_watch = use "history-watch"
 local make_room = use "make-room"
 local open_copy = use "open-copy"
@@ -25,7 +24,7 @@ return component {
 	title = "Simple Helpers",
 	category = "Simple",
 	icon = "wrench",
-	description = "The parts of Simple that show only when asked for: opening a copy, its settings, asking for room, and going back a version.",
+	description = "The parts of Simple that show only when asked for: opening a copy, asking for room, and going back a version.",
 	when = "Simple's shell only: it hears what those send, `begun` and `{ stale_favorites = true }`.",
 	props = {
 		["service"] = "`app.chat`",
@@ -48,7 +47,6 @@ return component {
 			props.keeper and state_keeper(props.keeper),
 			props.back and went_back(props.back),
 			open_copy { id = "open" },
-			chat_settings { id = "settings", keep = history and history.keep, examples = service and service.examples },
 			-- A few ids, taken in turn: each is kept as saved state.
 			props.fresh and history and history.revision and history_watch { id = `favorites-{history.revision % 97}`, msg = { stale_favorites = true } },
 			props.begin and history_watch { id = "begin", msg = "begun" },

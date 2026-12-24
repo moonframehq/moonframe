@@ -1,5 +1,6 @@
--- The accounts Simple is signed in to, and the questions about them: may
--- this chat use one, and may it make this one change. The `accounts`
+-- The accounts Simple is signed in to, shown as a page of Settings (`page`),
+-- and in the shell the questions about them: may this chat use one, and may
+-- it make this one change. The `accounts`
 -- provider keeps the tokens and makes the requests; here the user signs in,
 -- answers, and takes a yes back.
 --
@@ -13,11 +14,10 @@ local sign_in = use "sign-in"
 
 type Ask = { id: number, party: string, account: string, kind: string }
 
-type Props = { accounts: any, chats: { [string]: string }? }
+type Props = { accounts: any, chats: { [string]: string }?, page: boolean? }
 
 type State = {
-	-- The list shows, and in it this service.
-	open: boolean,
+	-- The service open in the list.
 	service: string?,
 	-- The question put off; it comes back with the button.
 	later: number?,
@@ -132,13 +132,10 @@ local function list(props: Props, state: State): any
 			ui.button { "Try again", small = true, variant = "outline", to = "provider:accounts", msg = { save = true } },
 		})
 	end
-	return dialog {
-		open = true,
-		dismiss = "close",
-		title = "Accounts",
-		subtitle = "Simple keeps these. Chats ask you before they use one, and never see a password or key.",
-		icon = "key-round",
-		ui.column { class = "simple-accounts-list", scroll = true, max_height = 400, gap = "small", table.unpack(rows) },
+	return ui.column {
+		gap = "small",
+		ui.text { "Simple keeps these. Chats ask you before they use one, and never see a password or key.", size = "small", tone = "muted", wrap = true },
+		table.unpack(rows),
 	}
 end
 
@@ -163,7 +160,7 @@ local function question(props: Props, ask: Ask, service: any): any
 		end
 	else
 		table.insert(body, ui.text { service.access, wrap = true })
-		table.insert(body, ui.text { "This lasts until you take it back under Accounts.", size = "small", tone = "muted", wrap = true })
+		table.insert(body, ui.text { "This lasts until you take it back in Settings, under Accounts.", size = "small", tone = "muted", wrap = true })
 	end
 	local function answer(allow: boolean): any
 		return { answer = ask.id, allow = allow }
@@ -198,11 +195,12 @@ return component {
 	title = "Simple Accounts",
 	category = "Simple",
 	icon = "key-round",
-	description = "Simple's accounts button: the services it is signed in to, which chats may use them, and the question before one does.",
-	when = "Simple's shell only: the `accounts` provider takes sign-ins and answers from no other mod.",
+	description = "The services Simple is signed in to and which chats may use them, as a Settings page; in the shell, the question before a chat does.",
+	when = "Simple's shell and its Settings page only: the `accounts` provider takes sign-ins and answers from no other mod.",
 	props = {
-		["accounts"] = "the shell's `app.accounts`",
+		["accounts"] = "the mod's `app.accounts`",
 		["chats"] = "each chat's title, by its window's mod",
+		["page"] = "the list, for Settings, in place of the questions",
 	},
 	styles = {
 		[".simple-accounts-chat"] = { padding = { 6, 12 } },
@@ -211,6 +209,7 @@ return component {
 		[".simple-accounts-text"] = { font = "mono", size = "small" },
 	},
 	example = {
+		page = true,
 		accounts = {
 			services = { { id = "fastmail", name = "Fastmail", icon = "mail", about = "Let windows read your mail", access = "It can read your mail.", methods = { { kind = "token" } }, auth = { status = "signed_out" } } },
 			asks = {},
@@ -219,26 +218,23 @@ return component {
 		},
 	},
 
-	init = function(previous: State?): (State, { any })
-		local state: State = previous or { open = false, pause = false, heard = 0 }
-		state.open = false
+	init = function(previous: State?, props: Props): (State, { any })
+		local state: State = previous or { pause = false, heard = 0 }
 		state.pause = false
 		state.later = nil
+		if props.page then
+			return state, {}
+		end
 		-- What it was told went with the last load of this file.
-		return state, { { to = "provider:accounts", msg = { details = true } }, { to = "parent", msg = "accounts-closed" } }
+		return state, { { to = "provider:accounts", msg = { details = true } } }
 	end,
 
 	update = function(state: State, msg: any, props: Props): (State?, { any }?)
 		if msg == "open" then
+			-- The question put off comes back.
 			state.later = nil
 			state.pause = false
-			state.open = true
-			-- The shell names the chats only while they show.
-			return state, { { to = "app:grow", msg = ROOM }, { to = "parent", msg = "accounts-open" } }
-		elseif msg == "close" then
-			state.open = false
-			state.service = nil
-			return state, { { to = "parent", msg = "accounts-closed" } }
+			return state, { { to = "app:grow", msg = ROOM } }
 		elseif msg == "resume" then
 			state.pause = false
 		elseif type(msg) ~= "table" then
@@ -248,6 +244,10 @@ return component {
 		elseif msg.later then
 			state.later = msg.later
 		elseif msg.ask then
+			-- The page asks nothing: the shell, which has the chat, does.
+			if props.page then
+				return nil, nil
+			end
 			-- Any question needs room; a launcher has none.
 			if msg.text then
 				details[msg.ask] = { what = tostring(msg.what), text = msg.text }
@@ -265,6 +265,9 @@ return component {
 	end,
 
 	build = function(props: Props, state: State)
+		if props.page then
+			return list(props, state)
+		end
 		local asks = props.accounts.asks or {}
 		local ask = next_ask(props, state)
 		local service = ask and find(props.accounts, ask.account)
@@ -280,13 +283,15 @@ return component {
 			}
 		elseif ask and service then
 			over = question(props, ask, service)
-		elseif state.open then
-			over = list(props, state)
 		end
-		return ui.row {
-			shrink = false,
-			icon_button { icon = "key-round", size = "small", tone = if props.accounts.unsaved then "danger" else nil, tooltip = if #asks > 0 then "A chat asks for an account" elseif props.accounts.unsaved then "Accounts: a change is not saved" else "Accounts", active = state.open or #asks > 0, msg = "open" },
-			over,
-		}
+		-- Only while there is something to say: a question put off, or a change
+		-- that is not saved, which Settings shows with a way to try again.
+		local button: any = nil
+		if #asks > 0 then
+			button = icon_button { icon = "key-round", size = "small", tooltip = "A chat asks for an account", active = true, msg = "open" }
+		elseif props.accounts.unsaved then
+			button = icon_button { icon = "key-round", size = "small", tooltip = "An account change is not saved", tone = "danger", to = "app:window", msg = { open = "settings-accounts" } }
+		end
+		return ui.row { shrink = false, button, over }
 	end,
 }

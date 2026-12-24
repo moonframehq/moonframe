@@ -843,7 +843,7 @@ fn menu_actions(cx: &mut App) {
                 app.close_devtools(cx);
             }
             app.rewatch(cx);
-            crate::host_menus::install(app.workspace.menus(), cx);
+            crate::host_menus::install_for(&app.workspace, cx);
             cx.notify();
         });
         on_front(cx, |app, cx| {
