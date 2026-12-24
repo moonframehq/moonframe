@@ -564,7 +564,7 @@ impl crate::State {
         let loaded = self
             .chats
             .iter()
-            .filter(|chat| chat.agent != recording::AGENT);
+            .filter(|chat| !recording::left_out(&chat.agent));
         loaded
             .map(|chat| chat.id.clone())
             .filter(|id| self.is_busy(id))

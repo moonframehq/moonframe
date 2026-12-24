@@ -3,19 +3,23 @@
 
   film.py SKILL_DIR FEATURE.json --machine NAME [screencast.py's options]
 
-Two things differ: no title card, and the take is copied over the virtual
-Mac's own network, in a second where the skill's chunks take many minutes.
+Three things differ: no title card, a take that stopped early is refused, and
+it is copied over the virtual Mac's own network, in a second where the skill's
+chunks take many minutes.
 """
+import json
 import re
 import subprocess
 import sys
 import time
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, sys.argv.pop(1) + "/scripts")
 import screencast  # noqa: E402
 
 PORT = "8765"
+# Filmed after the last scene: macOS drops up to the last 20 s of a recording.
+screencast.TAIL = 35.0
 
 
 def no_title(_text, _lang, path):
@@ -41,6 +45,13 @@ def pull(name, remote, local):
     theirs = screencast.sh(name, 'shasum -a 256 "$1"', remote).split()[0]
     if theirs != screencast.run("shasum", "-a", "256", str(local)).split()[0]:
         sys.exit("the copied movie does not match the guest's SHA-256")
+    # macOS sometimes drops a recording midway, or more of its end than TAIL,
+    # which would freeze the film. The scenes come after a warm-up.
+    scenes = json.loads(Path(sys.argv[1]).read_text())["segments"]
+    planned = screencast.WARMUP + sum(scene["hold"] for scene in scenes)
+    recorded = screencast.duration(local)
+    if recorded < planned:
+        sys.exit(f"the recording stopped after {recorded:.0f} s of {planned:.0f}: record it again")
 
 
 if __name__ == "__main__":

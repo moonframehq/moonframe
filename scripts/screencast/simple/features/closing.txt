@@ -1,1 +1,1 @@
-That's Simple. It works with your own agents, and you can change its UI just by asking.
+And that's just a small part of it. Your agent has more than two hundred components to work with, from charts and maps to spreadsheets, audio and video. And they're only a starting point. Change them, combine them, or create your own. Ask the agent, or write the Luau yourself. What your UI becomes is up to your imagination.

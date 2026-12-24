@@ -7,6 +7,12 @@ use {
 
 pub(super) const AGENT: &str = "Mockup";
 
+/// Whether the history leaves `agent`'s chats out. Scripted ones are not the
+/// user's, but in a build made to record, what is filmed has to list them.
+pub(super) fn left_out(agent: &str) -> bool {
+    agent == AGENT && !cfg!(feature = "chat-recording")
+}
+
 /// A validated absolute fixture path, only when explicitly configured.
 pub(super) fn configure(
     settings: &Value,

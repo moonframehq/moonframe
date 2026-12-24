@@ -96,9 +96,9 @@ def trip():
     time.sleep(0.5)
     say("I'll put it on a map.\n\n")
     window("trip", 1.6)
-    say("I opened a map from **San Francisco to Big Sur**, down Highway 1.\n\n"
-        "- **Saturday:** lunch in Monterey, a cliff walk at Point Lobos, then Bixby Bridge.\n"
-        "- **Sunday:** a slow morning in Big Sur, and home.\n\n"
+    say("I opened a map from San Francisco to Big Sur, down Highway 1.\n\n"
+        "- Saturday: lunch in Monterey, a cliff walk at Point Lobos, then Bixby Bridge.\n"
+        "- Sunday: a slow morning in Big Sur, and home.\n\n"
         "Click a stop for photos. Do you want one night there, or two?\n\n"
         "::next Add a budget in a tab beside the map\n::next Make it two nights")
 
@@ -107,13 +107,21 @@ def budget():
     time.sleep(0.4)
     window("trip-budget", 1.5)
     say("The budget is in a tab beside the map. Drag **Nights** and **People**, and it adds up again.\n\n"
-        "The prices are examples, so tell me yours.\n\n::next Add a packing list")
+        "The prices are examples, so tell me yours.\n\n"
+        "::next Add a packing list\n::next Find a cheaper hotel\n::next Look for a place to eat in Carmel")
 
 
 def packing():
     time.sleep(0.5)
     window("trip-packing", 1.6)
-    say("There's a packing list in its own tab. It's often foggy on that coast, so I put the warm things first.")
+    say("There's a packing list in its own tab. It's often foggy on that coast, so I put the warm things first.\n\n"
+        "::next Plan Sunday hour by hour")
+
+
+def sunday():
+    time.sleep(1.4)
+    window("trip-sunday", 1.5)
+    say("Sunday has its own tab: the beach in the morning, and home by five.")
 
 
 def rent():
@@ -154,6 +162,45 @@ def text():
     say("I added the text message before pickup. **Deliver** is where you put it.")
 
 
+def news():
+    time.sleep(0.4)
+    window("news", 1.3)
+    say("I opened a reader on NASA's blogs. It checks for new articles by itself.\n\n"
+        "Click one to read it, or name another site to follow.")
+
+
+def habits():
+    time.sleep(0.5)
+    window("habits", 1.6)
+    say("Your habit tracker is in the bar on the left, with five habits to start from.\n\n"
+        "Check off today's here or there. Tell me which habits you want instead.")
+
+
+# Only for the opening's grid (windows.py): no scene of the film shows these.
+def drums():
+    window("drums", 1.0)
+    say("Here's a slow, late-night groove at 96 bpm. Click a square to add or remove a hit.\n\n"
+        "Want it busier, or a second bar?", 4)
+
+
+def recipe():
+    window("recipe", 1.0)
+    say("Blueberry pancakes, for four. Drag **People** and the amounts follow.\n\n"
+        "Check off each step as you cook.", 4)
+
+
+def invoice():
+    window("invoice", 1.0)
+    say("The invoice is ready to check. Change the hours under it, and the total follows.\n\n"
+        "I set it due in 30 days. Is that what you agreed on?", 4)
+
+
+def colors():
+    window("colors", 1.0)
+    say("Five colors, from the kiln to the glaze. Click one to try it on the button and the card.\n\n"
+        "Kiln is the one to use for anything people click.", 4)
+
+
 def bakery():
     root = pathlib.Path(HOME, "Projects", "crumb")
     time.sleep(0.5)
@@ -175,11 +222,22 @@ def bakery():
         "Change the code yourself, or tell me what to change.")
 
 
+def page():
+    time.sleep(0.4)
+    window("bakery-page", 1.2)
+    say("The code is hidden, and still there. Your page is here now, with a terminal under it.\n\n"
+        "Tell me what to change on the page, or ask for the editor again.")
+
+
 # Whole phrases: the brief that goes with a chat's first prompt has many words.
 SCENES = [("IDEA:", ideas), ("room I'd rent out", room), ("two homes side by side", homes),
           ("Why is the sky blue", sky), ("Add a budget", budget), ("Add a packing list", packing),
+          ("Plan Sunday", sunday),
           ("weekend trip from San", trip), ("rent or buy a home", rent), ("text message when", text),
-          ("how an order moves", order), ("website for my bakery", bakery)]
+          ("how an order moves", order), ("website for my bakery", bakery),
+          ("Hide the code", page), ("news from NASA", news), ("habit tracker", habits),
+          ("drum pattern", drums), ("blueberry pancakes", recipe), ("invoice for the library", invoice),
+          ("colors for my pottery", colors)]
 
 
 def turn(request):

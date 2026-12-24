@@ -28,7 +28,7 @@ prepare.main()' "$skill/scripts/guest" --machine "$machine"
 
 mkdir "$stage/film" "$stage/serve"
 cp -R "$here/peer.py" "$here/reset.sh" "$here/sheprd-acp.sh" "$here/windows" "$here/site" \
-	"$here/../../../examples/simple-threads" "$stage/film/"
+	"$stage/film/"
 clang -O2 -arch arm64 -o "$stage/film/drag" "$here/drag.c" -framework ApplicationServices
 export COPYFILE_DISABLE=1
 tar -C "$stage" -czf "$stage/serve/film.tgz" film

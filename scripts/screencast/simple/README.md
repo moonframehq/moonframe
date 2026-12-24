@@ -1,6 +1,6 @@
 # The Simple film
 
-A four minute tour of Simple, voiced in English by ElevenLabs' Eric. The app
+A five and a half minute tour of Simple, voiced in English by ElevenLabs' Eric. The app
 is the real one, filmed in a virtual Mac. The agent is a script (`peer.py`), so
 each take is the same and needs no model; say so where the film is published.
 
@@ -10,6 +10,9 @@ each take is the same and needs no model; say so where the film is published.
 | `features/simple-tour.json` | What happens in each scene, and how long it lasts (`hold`). |
 | `features/closing.txt` | What is said over the closing screen. |
 | `peer.py`, `windows/`, `site/` | The scripted agent, the windows it writes, the bakery's page. |
+| `logos/` | The logos of the opening screen, and their terms. |
+| `wall.py` | The closing screen's wall of components. |
+| `windows.py` | Photographs the opening grid's windows that are not in the film. |
 | `prepare.sh` | Makes a virtual Mac ready. |
 | `make.sh` | Records, voices and adds the opening and closing screens. |
 
@@ -27,10 +30,17 @@ It needs the `feature-screencast` skill, `ffmpeg`, `magick`, and
 
    ```sh
    cargo build --release --locked -p moonframe-app --features chat-recording --target-dir target/rec
-   MOONFRAME_BINARY=target/rec/release/moonframe scripts/bundle-app.sh target/film simple
+   target/rec/release/moonframe --user target/film-user app link examples/simple --yes
+   MOONFRAME_USER=target/film-user MOONFRAME_BINARY=target/rec/release/moonframe \
+       scripts/bundle-app.sh target/film simple
    scripts/screencast/simple/prepare.sh SKILL_DIR NAME target/film/Simple.app
    ```
-3. `scripts/screencast/simple/make.sh SKILL_DIR NAME`
+
+   `target/film-user` is an empty profile: from your own, the plugins you
+   turned on would be part of the app.
+3. Build the Moonframe that draws the closing screen's components:
+   `cargo build --release --locked -p moonframe-app --features capture`
+4. `scripts/screencast/simple/make.sh SKILL_DIR NAME`
 
 Changed only the words? `make.sh SKILL_DIR NAME --skip-record` voices the last
 take again, in a few minutes. A sentence must end a second before its scene
@@ -41,8 +51,23 @@ does; it says which one is too long.
 - Clicks are in the screenshot's pixels and drags in points (half of them).
   They hold for this display size, menu bar and Dock: after a change to
   Simple's layout, look at a screenshot of each scene before recording.
-- The opening and closing grids are made of scenes of the film (`GRID` and `THEN` in `screens.py`).
-  After adding or removing a scene, change its numbers.
+- The opening grid shows 16 windows, all different (`GRID` and `THEN` in
+  `screens.py`): scenes of the film, by number, and windows photographed by
+  `windows.py`. The closing's map and diagram are scenes too (`TILES` in
+  `wall.py`). After adding or removing a scene, change their numbers. After
+  changing a photographed window, run `windows.py SKILL_DIR NAME` again.
+- The closing screen's other tiles are drawn from the components' own demos in
+  `app/components/demos`, each cut to the part `TILES` says: look at them
+  again after a change to a demo.
+- Two of its tiles say that components are only a start: `CHANGED` is what the
+  chart turns into at "Change them", and `your-own.luau` is a UI no component
+  draws, beside its code. The words `screens.py` waits for (`heard`) must stay
+  in `closing.txt`.
+- The news scene reads NASA's live feed (`windows/news.luau`) and opens its fourth
+  article. Look at the feed right before recording and set that scene's last
+  click to an article that starts with text: the reader leaves pictures blank.
+  Rows are 184 pixels apart. The habit tracker's `TODAY` is the day of the week, 1
+  being Monday.
 - A locked virtual Mac films its lock screen. Its display must stay awake:
   `prepare.sh` starts `caffeinate`, which ends when the Mac restarts.
 - On a busy computer scenes run longer than their `hold`, and leave pauses.

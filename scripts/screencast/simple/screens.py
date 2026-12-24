@@ -3,11 +3,13 @@
 
   screens.py SKILL_DIR IN.mp4 OUT.mp4 ICON.png
 
-Both are a grid of windows from the film around Simple's icon, over a blurred
-picture of the desktop. The opening covers the first two sentences: the
-windows come up one after the other, then each turns into another. The closing
-follows the last scene, with features/closing.txt spoken over it, which is
-added to the subtitles beside IN, written beside OUT.
+Both are around Simple's icon, over a blurred picture of the desktop. The
+opening is a grid of Simple's windows, all different, and covers the first two sentences:
+they come up one after the other, then each turns into another, and what
+Simple is made with shows under its name as it is said. The closing follows
+the last scene: a wall of components (wall.py) that fills as
+features/closing.txt is spoken, which is added to the subtitles beside IN,
+written beside OUT.
 """
 import re
 import subprocess
@@ -18,6 +20,7 @@ from pathlib import Path
 skill, film, out, icon = sys.argv[1:5]
 sys.path.insert(0, skill + "/scripts")
 import tts  # noqa: E402
+import wall  # noqa: E402
 
 VOICE = "elevenlabs:eric"
 FONT = "/System/Library/Fonts/SFNS.ttf"
@@ -25,11 +28,21 @@ FONT = "/System/Library/Fonts/SFNS.ttf"
 # Where the window is in the film's pixels, by its size: x, y, width, height.
 WINDOW = (252, 66, 1416, 912)
 SMALL = (552, 234, 816, 576)
-# The grid, by rows: a scene of the film, as it looks when that scene ends.
-GRID = [4, 6, 11, 19, None, 22, 14, 25, 7]
-# What each turns into in the opening.
-THEN = [9, 22, 13, 14, None, 25, 19, 6, 17]
+# The grid, by rows: a scene of the film, as it looks when that scene ends, or
+# a window photographed for it (windows.py). None is there twice, or is another
+# version of one that is.
+GRID = [4, 7, 12, 20, None, "recipe", "run", 27, "toast"]
+# What each turns into.
+THEN = ["drums", "colors", "move", "invoice", None, 21, 24, "offers", 5]
+WINDOWS = Path("target/film/windows")
 SMALL_SCENES = {4}  # before the window grew
+# What Simple is made with, as the second sentence names it.
+MADE_WITH = {
+    "Rust": "logos/rust.png",
+    "Moonframe": "../../../assets/icon.png",
+    "GPUI": "logos/gpui.png",
+    "Luau": "logos/luau.png",
+}
 TILE = (466, 300)
 GAP = 40
 BEFORE = 2.4  # how long before the next sentence: its clicks come ahead of it
@@ -37,7 +50,7 @@ BEFORE = 2.4  # how long before the next sentence: its clicks come ahead of it
 DEMO = 3  # the sentence the demo starts with, after the opening
 CROSS = 0.8  # from the opening to the film, and from the film to the closing
 STARTS = 0.7  # the closing's voice, after the film's last picture
-RESTS = 1.6  # the closing screen, after its voice
+RESTS = 2.6  # the closing screen, after its voice
 FADES = 0.8  # to black
 SAME = "fps=60,format=yuv420p,setsar=1,settb=1/60"
 
@@ -68,7 +81,10 @@ def tile(scene, cell):
     """A scene's window, small and with round corners, in its cell of the grid."""
     path, shot = work / f"{scene}-{cell}.png", work / f"{scene}.png"
     x, y, w, h = SMALL if scene in SMALL_SCENES else WINDOW
-    if not shot.exists():
+    if isinstance(scene, str):
+        magick(WINDOWS / f"{scene}.png", "-filter", "Lanczos", "-resize", "1920x1080!",
+               "-crop", f"{w}x{h}+{x}+{y}", "+repage", shot)
+    elif not shot.exists():
         ffmpeg("-ss", f"{starts[scene] - BEFORE:.3f}", "-i", film,
                "-vf", f"crop={w}:{h}:{x}:{y}", "-frames:v", "1", shot)
     magick("-size", "1920x1080", "xc:none",
@@ -87,15 +103,25 @@ def tile(scene, cell):
     return path
 
 
-def card(name, address):
-    """The middle of the grid: the icon, the name and maybe the address."""
-    path = work / f"{name}-card.png"
-    down = 0 if address else 24
-    words = ["-fill", "#ffffffc8", "-pointsize", "30", "-annotate", "+0+108", address]
+def card():
+    """The middle of the opening's grid: the icon and the name, over the logos."""
+    path = work / "card.png"
     magick("-size", "1920x1080", "xc:none", "(", icon, "-resize", "150x150", ")",
-           "-gravity", "center", "-geometry", f"+0{down - 76:+}", "-composite",
+           "-gravity", "center", "-geometry", "+0-92", "-composite",
            "-font", FONT, "-fill", "white", "-pointsize", "64",
-           "-annotate", f"+0+{48 + down}", "Simple", *(words if address else []), f"PNG32:{path}")
+           "-annotate", "+0+32", "Simple", f"PNG32:{path}")
+    return path
+
+
+def logo(name, place):
+    """A logo with its name, in its place of the row under the film's name."""
+    path = work / f"{name}-logo.png"
+    x = (place - (len(MADE_WITH) - 1) / 2) * 112
+    magick("-size", "1920x1080", "xc:none",
+           "(", Path(__file__).parent / MADE_WITH[name], "-trim", "-resize", "54x54", ")",
+           "-gravity", "center", "-geometry", f"{x:+.0f}+110", "-composite",
+           "-font", FONT, "-fill", "#ffffffc8", "-pointsize", "19",
+           "-annotate", f"{x:+.0f}+154", name, f"PNG32:{path}")
     return path
 
 
@@ -119,10 +145,14 @@ def screen(name, behind, seconds, layers):
 
 
 lines = Path(film).with_suffix(".srt").read_text().strip()
-starts = [int(h) * 3600 + int(m) * 60 + int(s) + int(ms) / 1000 for h, m, s, ms in
-          re.findall(r"^(\d+):(\d+):(\d+),(\d+) -->", lines, re.M)]
+times = [int(h) * 3600 + int(m) * 60 + int(s) + int(ms) / 1000 for h, m, s, ms in
+         re.findall(r"(\d+):(\d+):(\d+),(\d+)", lines)]
+starts, ends = times[::2], times[1::2]
 end = length(film)
 cells = [cell for cell, scene in enumerate(GRID) if scene]
+shown = [scene for scene in GRID + THEN if scene]
+if len(set(shown)) < len(shown):
+    sys.exit("a window is twice in the opening's grid: change GRID or THEN")
 
 # The first windows come up during the first sentence, and turn into others
 # during the second. The film is back before the demo's first key.
@@ -130,18 +160,51 @@ demo = starts[DEMO - 1] - 1.7
 first, second = starts[0] + 0.8, starts[1] + 0.4
 up = (starts[1] - 1.2 - first) / len(cells)
 turn = (demo - CROSS - 0.9 - second) / len(cells)
+spoken = lines.split("\n\n")[1].split("\n", 2)[2]
+
+
+def said(name):
+    """About when the second sentence says `name`: as far into it as in its text."""
+    voice = ends[1] - starts[1] - 1  # its subtitle stays a second longer
+    return starts[1] + voice * spoken.index(name) / len(spoken) - 0.4
+
+
 opening = screen("opening", demo, demo, [
-    (card("opening", ""), 0.1),
+    (card(), 0.1),
     *((tile(GRID[cell], cell), first + i * up) for i, cell in enumerate(cells)),
-    *((tile(THEN[cell], cell), second + i * turn) for i, cell in enumerate(cells))])
+    *((tile(THEN[cell], cell), second + i * turn) for i, cell in enumerate(cells)),
+    *((logo(name, i), said(name)) for i, name in enumerate(MADE_WITH))])
 
 text = (Path(__file__).parent / "features/closing.txt").read_text().strip()
 voice = work / "closing.mp3"
 tts.synthesize(VOICE, text, "en", voice, Path("target/screencasts/tts-cache"))
 extra = STARTS + length(voice) + RESTS + FADES
+
+
+def moment(scene):
+    """The whole picture of the film as a scene ends."""
+    path = work / f"{scene}-whole.png"
+    ffmpeg("-ss", f"{starts[scene] - BEFORE:.3f}", "-i", film, "-frames:v", "1", path)
+    return path
+
+
+def heard(words):
+    """About when the closing's voice says `words`."""
+    return CROSS + STARTS - 0.8 + length(voice) * text.index(words) / len(text)
+
+
+# The tiles come up as they are named, and those that are not before them.
+named = {name: heard(words) for name, words in (("Charts", "charts"), ("Maps", "maps"), ("Spreadsheets", "spreadsheets"),
+                            ("Audio editing", "audio"), ("Video editing", "video"),
+                            (wall.MINE, "create your own"))}
+others = [name for name in wall.TILES if name not in named]
+step = (min(named.values()) - 1.2) / len(others)
+when = {name: 1.0 + i * step for i, name in enumerate(others)} | named
+pictures = wall.tiles(moment, work)
 closing = screen("closing", end - 0.1, extra + CROSS, [
-    (card("closing", "moonframe.dev/simple"), 0.6),
-    *((tile(GRID[cell], cell), 0.78 + i * 0.18) for i, cell in enumerate(cells))])
+    (wall.middle(icon, "moonframe.dev/simple", work), 0.6),
+    *((pictures[name], at) for name, at in sorted(when.items(), key=lambda it: it[1])),
+    *((wall.tile(name, moment, work, changed=True), heard("Change them")) for name in wall.CHANGED)])
 
 delay = round((end + STARTS) * 1000)
 ffmpeg("-i", film, "-i", opening, "-i", closing, "-i", voice, "-filter_complex", f"""
@@ -158,5 +221,5 @@ ffmpeg("-i", film, "-i", opening, "-i", closing, "-i", voice, "-filter_complex",
        "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", out)
 
-when = f"{stamp(end + STARTS)} --> {stamp(end + STARTS + length(voice))}"
-Path(out).with_suffix(".srt").write_text(f"{lines}\n\n{len(starts) + 1}\n{when}\n{text}\n")
+spoken_at = f"{stamp(end + STARTS)} --> {stamp(end + STARTS + length(voice))}"
+Path(out).with_suffix(".srt").write_text(f"{lines}\n\n{len(starts) + 1}\n{spoken_at}\n{text}\n")
