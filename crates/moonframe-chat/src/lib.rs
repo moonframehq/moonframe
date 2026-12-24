@@ -120,6 +120,8 @@ mod project;
 mod publish;
 mod recording;
 mod room;
+#[cfg(unix)]
+mod scheduler;
 mod shown;
 mod start;
 mod store;
@@ -229,6 +231,8 @@ pub(crate) struct Pending {
 
 #[derive(Default)]
 pub(crate) struct State {
+    #[cfg(unix)]
+    scheduler: scheduler::Runtime,
     pub(crate) chats: Vec<Chat>,
     /// The chat started ahead of its first prompt, shared with no mod.
     pub(crate) warm: Option<warm::Warm>,
@@ -348,6 +352,8 @@ pub(crate) fn send_to(
 
 #[derive(Default)]
 pub struct Chats {
+    #[cfg(unix)]
+    scheduler: Option<scheduler::Bridge>,
     state: Shared,
     starters: Mods,
     /// Mods that may only change what [`KEEPS`] names (`keepers`).
@@ -485,6 +491,12 @@ impl Native for Chats {
             state.versions =
                 versions::Versions::restore(kept, moonframe_providers::editable(), cwds.as_deref());
         }
+        #[cfg(unix)]
+        if settings["scheduler"] == "schedules"
+            && let Some(store) = &self.store
+        {
+            self.scheduler = scheduler::Bridge::start(host, self.state.clone(), store);
+        }
         self.look_for_agents();
         lock(&self.state).dirty = true;
         self.publish(host);
@@ -496,6 +508,8 @@ impl Native for Chats {
         versions::watch(&self.state, host);
         self.send_held();
         self.drive_autos();
+        #[cfg(unix)]
+        self.tick_scheduler(host);
         self.tick_history(host);
         {
             let mut state = lock(&self.state);
@@ -509,6 +523,15 @@ impl Native for Chats {
 
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
         let message = to_json(&message);
+        #[cfg(unix)]
+        if message.get("scheduler").is_some() {
+            if from == "schedules"
+                && let Some(bridge) = &self.scheduler
+            {
+                bridge.ui(message);
+            }
+            return;
+        }
         if self.heard_hold((host.origin(), from.to_owned()), &message) {
             if message.get("closed").is_some() {
                 self.publish(host);
@@ -563,7 +586,13 @@ impl Drop for Chats {
         // A prompt sent just before still reaches its chat.
         connection::finish(lines);
         if let Some(warm) = warm {
+            #[cfg(unix)]
+            let id = warm.chat.id.clone();
             warm.end();
+            #[cfg(unix)]
+            if let Some(b) = &self.scheduler {
+                b.forget(&id)
+            }
         }
         for starting in self.recording_starts.drain(..) {
             let _ = starting.join();

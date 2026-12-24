@@ -55,6 +55,7 @@ members = [
   "crates/moonframe-projects",
   "crates/moonframe-providers",
   "crates/moonframe-rune",
+  "crates/moonframe-scheduler",
   "crates/moonframe-shell",
   "crates/moonframe-speech",
   "crates/moonframe-store",

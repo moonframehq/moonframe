@@ -63,6 +63,7 @@ return component {
 		local pin = props.pin
 		local service = app.chat
 		local history = service and service.history
+		local schedules = service and service.scheduler
 		local mac = app.window ~= nil and app.window.platform == "macos"
 		-- Each with the icon of the window its agent wrote.
 		local icons: { [string]: string? } = {}
@@ -109,6 +110,13 @@ return component {
 			chat and chat_export { id = `export-{chat.n}`, hidden = props.listed, chat = chat.id, title = chat.title, mac = mac },
 			app.accounts and account_asks { accounts = app.accounts, chats = props.topics or {}, live = (service and service.chats) or {} },
 			memories { id = "memories", memories = app.memories, titles = titles, name = "Simple", room = { width = 680, height = 640 }, opened = "tools-open", closed = "tools-closed" },
+			schedules and icon_button {
+				icon = "calendar-clock",
+				size = "small",
+				tooltip = if schedules.pending > 0 then "Review schedules" elseif schedules.unread then "New scheduled results" else "Schedules",
+				active = schedules.pending > 0 or schedules.unread or schedules.attention,
+				msg = { activity = "schedules" },
+			},
 			mcp_servers { id = "tools", mcp = app.mcp },
 			history_button { open = props.listed, unread = history and history.unread, examples = service and service.examples },
 			icon_button { icon = "square-pen", size = "small", tooltip = "New chat (⌘N)", msg = "new" },

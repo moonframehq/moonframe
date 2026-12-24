@@ -1,0 +1,286 @@
+# Running Moonframe Scheduler
+
+`moonframe-schedulerd` is a Unix service with a private socket, SQLite
+database and MCP stdio bridge. Multiple apps can share a process. It runs
+without GPUI, Luau, an ACP agent or a window. Closing a bridge leaves the
+service running. The same implementation runs as a standalone binary
+or through a Moonframe executable built with the Unix `chat` feature.
+An optional macOS LaunchAgent can supervise the standalone binary.
+
+## In Simple
+
+Open **View → Schedules**, choose **Enable schedules** and start a new
+chat. Existing agent processes keep their startup tool set. A chat needs
+a version of sheprd-acp with `--mcp-server` and guarded prompts.
+
+> Every day at 9 AM Pacific, check my followed feeds. Only wake this chat
+> when the headlines change. Summarize new releases.
+
+The agent proposes a calendar trigger with `source.latest` version 1,
+input `{"source":"simple-feeds"}`, and `wake_conversation` with
+`target: "current"` and `when: "changed"`. Simple publishes the first
+ten entry IDs and titles from its feed reader on completed refreshes.
+Reordering, a title change or removal can count as a change. Read and
+star flags are omitted. The protected local database keeps the most recent
+snapshot. The source is available once the feeds provider has published.
+For a fixed check every morning regardless of changes, use a reminder
+with a wake on success. For a reminder without an agent, choose **New**
+and leave the wake option off.
+
+Reviews expire in ten minutes. Only the guarded Schedules activity can
+enable or approve in Simple. A job expands to show its last twenty
+runs and delivery outcomes. **Run now**, **Pause**, **Resume** and
+**Delete** also go through review. The inbox combines local notifications
+and passive chat results labeled with their destination. A new result
+while open requests a generic desktop notification without its contents.
+The badge exposes only status and counts. The activity has no agent controls.
+
+Simple starts a detached service on demand and on returning to an enabled
+profile. No login item is installed. The service can run schedules after
+quit, using the last published snapshot. **Feed refresh and conversation
+delivery need Simple running.** Unclaimed results wait up to 24 hours.
+The receiver listens for invalidations and scans pending deliveries on
+startup and reconnect. A review binds the chat ID, agent, mode, model,
+work directory and session. After a restart, only a session that was
+running when the app closed can resume automatically. Simple rechecks
+its identity before sending an idle-only ACP BoundPrompt. User drafts,
+queued prompts, active turns, pending permissions and Auto take priority.
+Chats in modes that skip permission prompts cannot be approved for wakes.
+Simple suppresses its automatic window-edit allowance during scheduled turns.
+
+One authorized wake can submit one prompt. The host correlates the ACK,
+tagged user entry and matching turn summary. The wall limit bounds how
+long Simple waits for evidence. ACP has no turn-scoped cancel here, so
+an agent may run longer. A timeout or lost connection yields an unknown
+outcome and holds further deliveries. Check the conversation, then use
+**Review hold** to release future work. An ambiguous turn is never resent.
+
+The native provider setting is `scheduler = "schedules"`. The directory
+beside the profile chat store (normally
+`$XDG_STATE_HOME/moonframe/chat/simple.schedules`) holds the private socket,
+SQLite database, credentials and session pins. Treat the directory as
+sensitive. Simple uses the scope `simple`. Agent grants share schedule
+visibility within this profile and restrict targeted proposals to the
+issuing chat. Like all local file credentials, these require a trusted OS
+user. Never grant untrusted agents arbitrary access to the state folder.
+The embedded process entry point is `moonframe mcp scheduler` followed
+by the standalone arguments. Set `MOONFRAME_SCHEDULER_BIN` to use a
+standalone executable. The agent bridge receives only `mcp DIR --chat ID`
+and reads its scoped credential in that directory. Other apps can use
+the standalone protocol with their own receiver and scope.
+
+Run `cargo test --locked -p moonframe-chat --test peer` for the Unix
+end-to-end check. It uses a real daemon, stdio bridge, native provider
+and a synthetic ACP peer in a disposable profile.
+
+## Try it without touching any personal schedules
+
+From the workspace root, run `cargo test --locked -p moonframe-scheduler`.
+The process test needs Python 3 and its standard library. It starts a real
+daemon and clients in a disposable directory, kills and restarts the
+service, completes a simulated conversation turn and waits for a real
+timer. No external agent or account is involved.
+
+To run the service yourself, build it with
+`cargo build --locked -p moonframe-scheduler`. For a private development
+session use a fresh, short path on a local filesystem:
+
+```sh
+bin="$PWD/target/debug/moonframe-schedulerd"
+base="$(mktemp -d /tmp/moon-schedule.XXXXXX)"
+state="$base/state"
+operator="$("$bin" init "$state")"
+"$bin" serve "$state" &
+scheduler_pid=$!
+```
+
+Wait for the socket `$state/s` before connecting. Init creates the state
+directory with mode 0700 and writes the operator token once to stdout.
+Keep the token in protected storage for a persistent installation. Use
+the same state directory after restart. A file lock prevents a second
+writer. For a supervised process the program arguments are the absolute
+binary path, `serve` and the absolute state directory. No operator secret
+is needed to launch it. To stop this example use `kill "$scheduler_pid"`.
+Restart with `serve` again. Never initialize over existing state.
+
+### Optional macOS supervision
+
+Install a stable copy of the executable and initialize a persistent state
+directory first. Stop any foreground copy. Running
+`moonframe-schedulerd launchd DIR` prints a LaunchAgent plist using the
+current executable and absolute state directory. It contains no credential.
+Use a short private state path since macOS limits Unix socket path length.
+Review the printed paths before installing. Avoid a temporary worktree or
+build path for the installed program. For a new installation where
+`$bin` and `$state` point at those permanent locations:
+
+```sh
+plist="$HOME/Library/LaunchAgents/org.moonframe.scheduler.plist"
+mkdir -p "$HOME/Library/LaunchAgents"
+(set -C; "$bin" launchd "$state" > "$plist") &&
+  plutil -lint "$plist" &&
+  launchctl bootstrap "gui/$(id -u)" "$plist"
+```
+
+To stop supervision use
+`launchctl bootout "gui/$(id -u)/org.moonframe.scheduler"`. Move the plist
+out of LaunchAgents to disable future login starts. The database remains.
+
+### Pair clients
+
+The admin command reads a credential from the environment and accepts a
+JSON object or `-` for stdin. The latter avoids putting payloads in argv.
+Use a trusted launcher. Do not export the operator's credential globally,
+give it to a model, or put it in project settings. For example, from the
+same shell as above, using jq:
+
+```sh
+scheduler_admin() {
+  MOONFRAME_SCHEDULER_TOKEN="$operator" "$bin" admin "$state" demo "$@"
+}
+agent_grant="$(scheduler_admin grant '{"role":"agent"}')"
+agent_token="$(printf '%s' "$agent_grant" | jq -r .data.token)"
+```
+
+Configure the MCP host to spawn `moonframe-schedulerd mcp DIR`, injecting
+only that agent token as `MOONFRAME_SCHEDULER_TOKEN` in the bridge's
+environment. Keep `data.grant_id` to revoke the grant later. Use a separate
+`{"role":"receiver"}` grant for the host process implementing delivery.
+Neither role can approve a review. A direct local client can also connect
+to the socket, write `mcp SPACE token LF` once and then use the same MCP
+frames. Do not include the authentication line in stdio. The server closes
+unauthenticated connections. There is no network endpoint.
+
+The scope (here `demo`) is the isolation boundary. Every agent grant in
+one scope can read its schedules and reviews. Use separate scopes for
+distinct profiles, trust levels or private conversations. A scope has one
+logical receiver installation, with multiple clients possible. After the
+host binds a conversation, issue an agent grant with
+`{"role":"agent","current":"BINDING_ID"}` to resolve current to that
+binding and constrain its target choices. This does not hide other jobs
+in the same scope. Unbound agents can propose explicit targets from
+discovery. The person reviews all job changes.
+
+The local trust model assumes the operator protects the state directory
+and grants against other processes, including any agent with shell access.
+Local files contain plaintext plans and results. Do not expose the service
+to untrusted same-user code with filesystem or process inspection access.
+Revoking a grant with `scheduler_admin revoke '{"id":"GRANT_ID"}'` cuts off
+that client. Previously approved schedules belong to the scope. Pause
+or delete them separately, or revoke the target binding to stop new wakes.
+
+## Schedule an action
+
+Use MCP 2025-11-25 initialization, `notifications/initialized`, then
+`tools/list`. Call `schedule_actions` to discover actions, targets and the
+event stream. Each mutation uses a new opaque request_id. On a transport
+retry reuse the same ID and arguments. Read the review ID from
+`result.structuredContent.data.review_id`. Here is a tools/call example:
+
+```json
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{
+  "name":"schedule_propose","arguments":{
+    "request_id":"demo_daily_1",
+    "plan":{
+      "title":"Read the daily brief",
+      "trigger":{"kind":"calendar","days":"daily","time":"09:00","zone":"America/Los_Angeles"},
+      "action":{"id":"reminder","version":1,"input":{"message":"Read the daily brief"}},
+      "delivery":{"kind":"notify","when":"success"}
+    }
+  }
+}}
+```
+
+The person inspects `scheduler_admin reviews` and
+`scheduler_admin review '{"id":"REVIEW_ID"}'`, then chooses
+`scheduler_admin approve '{"id":"REVIEW_ID"}'` or the corresponding
+`decline` command. Reviews expire after ten minutes. The agent reads
+`schedule_review` to confirm the outcome. Edit by replacing the full plan
+and passing `replace` with job_id and if_revision. Pause, resume, delete
+and run-now use the same review boundary. Manual occurrences preserve
+cadence. An at trigger uses a UTC time, every accepts 60 to 2592000
+seconds, calendar accepts daily or weekdays like ["mon","wed"], and
+manual has no automatic run.
+
+The default after downtime is one catch-up check. With missed=skip,
+occurrences at least a minute late are skipped. Repeated local times run
+once. A missing local minute advances to the first valid minute. The
+service waits on the nearest deadline or IPC. It recalculates wall time
+at startup, on requests and on timer wake. It does not wake sleeping
+hardware. Where monotonic timers pause during suspend, a request or
+restart may be needed to notice an overdue check immediately.
+
+### Built-in actions and delivery
+
+- `reminder` returns its message on success. Local `notify` writes to the
+  durable operator inbox, readable with `scheduler_admin inbox`. No OS
+  banner or remote push is sent. Inbox and reviews show up to 20 entries
+  per page and accept an optional numeric offset.
+- `source.latest` compares a host-published monotonic version to the last
+  successful check. Publish an initial snapshot before creating the job.
+  For example, run
+  `scheduler_admin publish '{"id":"ci","version":1,"result":{"state":"running"}}'`.
+  Use `{"id":"source.latest","version":1,"input":{"source":"ci"}}`
+  in the plan. After approval the host can publish version 2 with a new
+  result. Multiple updates between checks collapse to the latest snapshot.
+  Set baseline=include_existing to count the first snapshot. Withdrawing
+  a source makes checks fail without advancing their saved version.
+  A host without a source version can use the operator operation
+  `snapshot` with `id` and `result`. A changed object advances the stored
+  version atomically. Equal objects keep the version across restarts.
+  Source versions continue increasing after withdrawal. The daemon does
+  not query GitHub, feeds or arbitrary URLs. The publisher supplies data.
+- `chat` and `publish` need a receiver. A wake additionally needs an
+  authorized host capable of enforcing the turn budget. The host must
+  store a stable local handle and generation, recheck the exact chat and
+  enforce the deadline, tool restrictions and stop state. Agent content
+  is labeled as untrusted result data after the approved instruction.
+  Simple implements the receiver in the native chat provider. Sheprd
+  integration and Wasm actions are separate work. This change adds no WIT
+  interfaces or general command execution.
+
+## Receiver integration
+
+Follow the [MCP and callback specification](../plans/scheduler-protocol.md)
+for the frames. The CI action in that design is illustrative. Substitute
+`source.latest` and a published source for a working watch. The receiver
+uses a second MCP connection independent of the agent. Register, bind,
+subscribe to the events resource, drain schedule_events and scan
+receiver_pending on every reconnect. An updated resource is a hint. Hosts
+without an active listener must reconnect to collect pending deliveries.
+The daemon does not start the host.
+
+Persist the delivery ID locally before accept. Wait behind user work.
+Authorize once immediately before using the result. Deduplicate submissions
+by delivery ID across restarts. If authorization is ambiguous, check
+receiver_status and retry the identical request only while valid.
+A chat wake requires started and completed receipts for the same turn.
+For a passive update, upsert by delivery ID and report a publication ID.
+If an authorized turn goes missing, inspect the host ledger. An unknown
+outcome leaves a durable hold visible through `scheduler_admin holds`.
+After reconciliation the operator can use
+`scheduler_admin release_hold '{"id":"DELIVERY_ID","binding_id":"BINDING_ID"}'`.
+This permits future deliveries and never resubmits the ambiguous one.
+
+Limits include 1 MiB per frame, 64 KiB per tool argument object, 32 KiB
+per plan or source result, 100 concurrent pending reviews per scope,
+512 live jobs per scope, 100 bindings, 24 hours for pending delivery,
+a 30-second lease and a 15-second dispatch window. Wakes reserve one
+turn, at most ten per binding per UTC day with a minute between starts.
+Metadata history lasts roughly 30 days. Successful mutation keys last
+31 days. List snapshots expire after five minutes. Run history pages use
+a descending sequence cursor with live delivery status. Keep cursors per
+grant. On cursor_gap rebuild state and resume at snapshot_cursor.
+
+## Maintaining the contract
+
+Edit `design/scheduler/protocol.py` and regenerate the embedded catalog.
+Runtime validation uses the same schemas for arguments and structured
+results. Python is not needed to run the service.
+
+```sh
+python3 -B design/scheduler/protocol.py embedded > crates/moonframe-scheduler/catalog.json
+uv run --no-project --with 'jsonschema[format]>=4.23,<5' python -B design/scheduler/check_protocol.py
+cargo test --locked -p moonframe-scheduler
+cargo clippy --locked -p moonframe-scheduler --all-targets --no-deps -- -D warnings
+```

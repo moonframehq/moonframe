@@ -11,6 +11,7 @@
 //!   moonframe mcp cabinet --dir FOLDER --token TOKEN
 //!   moonframe mcp location --socket PATH
 //!   moonframe mcp memories --socket PATH --agent NAME --window NAME
+//!   moonframe mcp scheduler <serve|init|mcp|admin> DIR ...
 
 #[cfg(any(feature = "diagram", feature = "tracks", feature = "fs"))]
 use std::path::PathBuf;
@@ -32,6 +33,14 @@ pub(crate) fn run_if_asked() -> Option<ExitCode> {
 fn run(words: &[String]) -> ExitCode {
     let mut words = words.iter();
     match words.next().map(String::as_str) {
+        #[cfg(all(unix, feature = "chat"))]
+        Some("scheduler") => match moonframe_scheduler::run(words.cloned().collect()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("scheduler: {error}");
+                ExitCode::FAILURE
+            },
+        },
         #[cfg(feature = "accounts")]
         Some("accounts") => accounts(&words.map(String::as_str).collect::<Vec<_>>()),
         #[cfg(any(feature = "acp", feature = "chat"))]

@@ -79,7 +79,7 @@ local function app_tile(props: Props, state: State, found: any): Element
 		width = 230,
 		side = "right",
 		items = items,
-		tile(props, found.id, found.icon, found.title, not found.kept and not props.seen[found.id]),
+		tile(props, found.id, found.icon, found.title, found.dot == true or (not found.kept and not props.seen[found.id])),
 	}
 end
 

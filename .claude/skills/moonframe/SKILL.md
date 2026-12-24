@@ -2638,6 +2638,25 @@ return mod {
 - The app's name in the menu bar is its title (`title` in moonframe.toml);
   menus and keys change when the shell reloads.
 
+## Background schedules
+
+For recurring checks outside the window, see `docs/scheduler.md`. The optional
+Unix service `moonframe-schedulerd` has separate agent and receiver MCP
+sessions. Discover `schedule_actions`, use `schedule_propose` or
+`schedule_watch`, and report a draft until `schedule_review` confirms
+approval. Only the person approves. Keep operator and receiver credentials
+out of agents, mods and shared MCP settings. The built-in `source.latest`
+checks a host-published snapshot. A conversation wake needs a paired host
+adapter that can resume that exact session. Simple opts in through
+`providers/chat/provider.toml` and its guarded `schedules` activity.
+Enable it in View → Schedules, then start a new chat. Use target
+`current` and `source.latest` with input `{"source":"simple-feeds"}`
+and `when="changed"` for ten recent followed-feed headlines. The app
+refreshes this snapshot while open. Check the receiver with
+`cargo test --locked -p moonframe-chat --test peer`. Keep the native
+identity checks and require an ACK, matching prompt and successful turn.
+No WIT change is needed.
+
 ## Agents that manage the app
 
 An agent the app runs (`app.acp`, `app.chat`) can do what the user can, where

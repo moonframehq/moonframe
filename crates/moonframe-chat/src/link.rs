@@ -74,6 +74,8 @@ fn run_with(
         };
         let gone = ended || !listens(address) || failures > RETRIES;
         let mut state = lock(shared);
+        #[cfg(unix)]
+        state.scheduler.disconnect(id);
         if state.detached {
             return;
         }
@@ -196,16 +198,20 @@ fn session(
                 chat.transcript = Some(*transcript);
                 chat.output_revisions.on_snapshot();
                 chat.phase = Phase::Live;
+                #[cfg(unix)]
+                state.scheduler.disconnect(id);
             },
-            ServerMessage::Change { change, cursor } => {
+            ServerMessage::Change { ref change, cursor } => {
                 let applied = chat
                     .transcript
                     .as_mut()
-                    .map(|transcript| transcript.apply(&change));
+                    .map(|transcript| transcript.apply(change));
                 match applied {
                     Some(Ok(())) => {
                         chat.cursor = Some(cursor);
-                        chat.output_revisions.on_change(&change);
+                        chat.output_revisions.on_change(change);
+                        #[cfg(unix)]
+                        state.scheduler.observe(id, &message);
                     },
                     // Out of step: start over from a snapshot.
                     Some(Err(_)) | None => {
@@ -216,8 +222,10 @@ fn session(
             },
             ServerMessage::Ack {
                 id: command,
-                rejected,
+                ref rejected,
             } => {
+                #[cfg(unix)]
+                state.scheduler.observe(id, &message);
                 if let Some(pending) = state.pending.remove(&command) {
                     let answer = match rejected {
                         Some(why) => json!({
@@ -240,6 +248,8 @@ fn session(
             | ServerMessage::Outline { .. } => {},
         }
         let builds = state.builds;
+        #[cfg(unix)]
+        let builds = builds && !state.scheduler.running(id);
         if let Some(chat) = state.chat_mut(id)
             && !answer_own(chat, builds, &mut answered)
         {

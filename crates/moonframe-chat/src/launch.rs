@@ -60,12 +60,35 @@ impl Chats {
                 .chat(&id)
                 .and_then(|chat| chat.settings.clone()),
         };
+        #[cfg(unix)]
+        let scheduler = self
+            .scheduler
+            .as_ref()
+            .filter(|_| {
+                !scripted
+                    && window.is_some()
+                    && lock(&shared).chat(&id).is_some_and(|c| c.owner == "shell")
+            })
+            .map(|b| b.home.clone());
         let spawned = thread::Builder::new()
             .name("chat-start".to_owned())
             .spawn(move || {
                 let cancelled = || {
                     let state = lock(&shared);
                     state.chat(&id).is_none() || (scripted && state.detached)
+                };
+                let servers = moonframe_providers::mcp::for_window(window.as_deref(), &agent);
+                #[cfg(unix)]
+                let servers = {
+                    let mut servers = servers;
+                    if let Some(home) = scheduler {
+                        match home.offer(&id) {
+                            Ok(Some(server)) => servers.push(server),
+                            Ok(None) => {},
+                            Err(error) => tracing::warn!("chat: cannot offer schedules: {error}"),
+                        }
+                    }
+                    servers
                 };
                 let started = program::spawn(
                     &program::Spawn {
@@ -79,10 +102,7 @@ impl Chats {
                         path: &path,
                         log: log.as_deref(),
                         // No run of the app's: the server stamps its own.
-                        mcp_servers: &moonframe_providers::mcp::for_window(
-                            window.as_deref(),
-                            &agent,
-                        ),
+                        mcp_servers: &servers,
                     },
                     |pid| {
                         if !lock(&shared).is_warm(&id) {
@@ -212,6 +232,10 @@ impl Chats {
         drop(state);
         versions::closed(&self.state, &[(chat.id.clone(), chat.cwd.clone())]);
         end_chat(&mut chat);
+        #[cfg(unix)]
+        if let Some(b) = &self.scheduler {
+            b.forget(id)
+        }
         if self
             .output_cache
             .as_ref()
