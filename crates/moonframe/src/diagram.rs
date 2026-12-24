@@ -22,6 +22,9 @@ mod export;
 #[cfg(all(test, feature = "capture"))]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod export_tests;
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod fit_tests;
 mod read;
 mod tell;
 // keep-sorted end
