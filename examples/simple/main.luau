@@ -406,11 +406,18 @@ local function open_saved(state: State, id: string): { any }
 	return { { to = "app:grow", msg = CHAT } }
 end
 
+-- Asks for a chat, which may be too old to be loaded, and to `wake` it: to
+-- start its agent again if that ended while the app was closed.
+local function loading(state: State, id: string, wake: boolean): any
+	state.loading = id
+	return { to = "provider:chat", msg = { open_past = id, wake = wake, id = "open-past" } }
+end
+
 -- Shows a chat, taking one that another window of the app started into this
 -- one's list, and asks for all of it: its view may be one already there, which
 -- another chat was in, and that asks only as it starts. `room_check` answers
 -- where there is no room for its window.
-local function open(state: State, chat: any): { any }
+local function open(state: State, chat: any, wake: boolean): { any }
 	for _, kept in state.chats do
 		if kept.chat == chat.chat then
 			chat = kept
@@ -428,6 +435,7 @@ local function open(state: State, chat: any): { any }
 	state.roomy = true
 	return {
 		{ to = "provider:chat", msg = { focus = chat.chat } },
+		loading(state, chat.chat, wake),
 		{ to = "app:grow", msg = CHAT },
 		{ to = "room-check#room", msg = "open" },
 	}
@@ -486,7 +494,7 @@ local function run(state: State, command: string, value: string): (State, { any 
 		return state, nil
 	end
 	if command == "show-chat" then
-		return state, open(state, { window = tonumber(number), chat = id })
+		return state, open(state, { window = tonumber(number), chat = id }, false)
 	elseif command == "delete-chat" then
 		return forget(state, id, tonumber(number))
 	elseif command == "add-favorite" or command == "remove-favorite" then
@@ -509,7 +517,7 @@ local function asked(state: State, ask: any): { any }?
 		fresh(state)
 		state.history = false
 	elseif type(ask.chat) == "string" and type(ask.window) == "number" then
-		return open(state, { window = ask.window, chat = ask.chat })
+		return open(state, { window = ask.window, chat = ask.chat }, false)
 	end
 	return nil
 end
@@ -526,13 +534,6 @@ local function shared(state: State): any
 		end
 	end
 	return { to = "topic:simple/chats", msg = { current = showing, titles = titles, heard = state.heard } }
-end
-
--- Asks for a chat the user opened, which may be too old to be loaded, and for
--- its agent to start again if that ended while the app was closed.
-local function waking(state: State, id: string): any
-	state.loading = id
-	return { to = "provider:chat", msg = { open_past = id, wake = true, id = "open-past" } }
 end
 
 -- Tells the provider which chat this window shows to a user who is there to see
@@ -563,7 +564,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 			local back = close_history(state)
 			local chat = current(state)
 			-- Its agent was left asleep, if the app reopened on the list.
-			return state, if chat then { waking(state, chat.chat) } else back
+			return state, if chat then { loading(state, chat.chat, true) } else back
 		end
 		return state, open_history(state)
 	elseif msg == "examples" then
@@ -739,9 +740,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 		if not number then
 			return state, nil
 		end
-		local sends = open(state, { window = number, chat = msg.open.chat, title = msg.open.title })
-		table.insert(sends, waking(state, msg.open.chat))
-		return state, sends
+		return state, open(state, { window = number, chat = msg.open.chat, title = msg.open.title }, true)
 	elseif msg.tight then
 		-- Its window asks for room again.
 		local chat = current(state)
@@ -847,7 +846,7 @@ return mod<<State>> {
 		local left = restored and current(state)
 		-- One behind Earlier Chats isn't seen, so its agent waits.
 		if left and not state.history then
-			table.insert(sends, waking(state, left.chat))
+			table.insert(sends, loading(state, left.chat, true))
 		end
 		if state.copy then
 			table.insert(sends, { to = "provider:chat", msg = { show_copy = state.copy } })

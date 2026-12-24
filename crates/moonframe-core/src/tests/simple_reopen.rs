@@ -191,12 +191,14 @@ fn only_the_user_wakes_a_chat() {
     let memory = Memory::default();
     let mut ws = launch(&memory);
     publish(&mut ws, &[("a", 1, false), ("b", 2, false)]);
-    let woken = |ws: &mut Workspace| {
+    // Either may be too old to be loaded, so it is asked for.
+    let loaded = |ws: &mut Workspace, wake: bool| {
         let sent = ws.take_outbox().into_iter();
-        sent.filter(|(_, _, msg)| msg.get("wake") == Some(&true.into()))
+        sent.filter(|(_, _, msg)| msg.get("wake") == Some(&wake.into()))
             .filter_map(|(_, _, msg)| msg.get("open_past").cloned())
             .collect::<Vec<_>>()
     };
+    let woken = |ws: &mut Workspace| loaded(ws, true);
     let value = Data::map([
         ("n", Data::Integer(1)),
         ("chat", "a".into()),
@@ -205,12 +207,18 @@ fn only_the_user_wakes_a_chat() {
     let asked = Data::map([("topic", "simple/open".into()), ("value", value)]);
     ws.send(SHELL, SHELL, asked);
     assert_eq!(shown(&ws), Some("1:a".into()));
+    assert_eq!(loaded(&mut ws, false), [Data::from("a")]);
     let (to, msg) = ws
         .agent_command(SHELL, "show_chat", Some("2:b"), false)
         .unwrap();
     ws.send(&to, &to, msg);
     assert_eq!(shown(&ws), Some("2:b".into()));
-    assert!(woken(&mut ws).is_empty());
+    let sent = ws.take_outbox();
+    let asks = |wake: bool| {
+        let wants = move |msg: &Data| msg.get("wake") == Some(&wake.into());
+        sent.iter().filter(|(_, _, msg)| wants(msg)).count()
+    };
+    assert_eq!((asks(false), asks(true)), (1, 0));
     ws.send(SHELL, SHELL, open("a", 1));
     assert_eq!(woken(&mut ws), [Data::from("a")]);
     ws.flush();
