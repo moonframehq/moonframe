@@ -50,6 +50,27 @@ fn state_saves_and_reads_back() {
 }
 
 #[test]
+fn states_under_a_prefix_are_forgotten_and_later_saves_kept() {
+    let store = Store::in_memory().unwrap();
+    store.save_state("mod:w#shown/a#1", &Data::Integer(1));
+    store.save_state("mod:w#shown/b#1", &Data::Integer(1));
+    store.flush();
+    // In one batch or several, the order is that of the calls.
+    store.save_state("mod:w#shown", &Data::Integer(2));
+    store.save_state("mod:w#shown2/a#1", &Data::Integer(2));
+    store.save_state("mod:w#shown/c#1", &Data::Integer(2));
+    store.forget_states("mod:w#shown/");
+    store.save_state("mod:w#shown/b#1", &Data::Integer(3));
+    store.flush();
+    let kept: Vec<_> = store.states_with_prefix("mod:w").into_iter().collect();
+    assert_eq!(kept, [
+        ("mod:w#shown".to_owned(), Data::Integer(2)),
+        ("mod:w#shown/b#1".to_owned(), Data::Integer(3)),
+        ("mod:w#shown2/a#1".to_owned(), Data::Integer(2)),
+    ]);
+}
+
+#[test]
 fn topics_save_and_list() {
     let store = Store::in_memory().unwrap();
     store.save_topic("tabs/main", &sample());

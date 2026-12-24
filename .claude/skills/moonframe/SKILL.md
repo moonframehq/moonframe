@@ -1120,8 +1120,8 @@ return ui.row { table.unpack(buttons) }
   to show: the window becomes at least that large, in points and within its
   screen, and never smaller than it is, easing there in 320ms (before
   `animation_speed`); a pane with a `transition` of that length and
-  `cubic-bezier(0.2, 0, 0, 1)` slides in with it. On macOS it moves up and
-  left as far as it takes to stay on its screen. A full-screen or maximized
+  `cubic-bezier(0.2, 0, 0, 1)` slides in with it. On macOS it grows around
+  its center, moved as far as it takes to stay on its screen. A full-screen or maximized
   window stays as it is. Ask once as the content first shows, not at each view, so
   a window the user made smaller stays so.
 - `app:zoom`, `msg` `{ scale = 1.25 }`: the page zoom of every window, 0.8

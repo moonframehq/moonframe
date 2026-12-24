@@ -199,7 +199,7 @@ fn read_states_with_prefix(connection: &Connection, prefix: &str) -> BTreeMap<St
 
 /// The smallest string greater than every string starting with `prefix`, under
 /// SQLite's UTF-8 binary ordering.
-fn next_prefix(prefix: &str) -> Option<String> {
+pub(crate) fn next_prefix(prefix: &str) -> Option<String> {
     let mut chars: Vec<char> = prefix.chars().collect();
     while let Some(last) = chars.pop() {
         let next =

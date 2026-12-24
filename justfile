@@ -72,16 +72,19 @@ app name="" *args:
         exit 1
     fi
     user="${MOONFRAME_USER:-$HOME/.local/share/moonframe/demo}"
-    build=(--quiet --release -p moonframe-app)
+    build=(--release -p moonframe-app)
     if [ "$name" = studio ] || [ "$name" = demo ]; then
         build+=(--features moondata)
     fi
+    echo "Building Moonframe for $name..." >&2
     cargo build "${build[@]}"
     bin=target/release/moonframe
     if ! grep -qs "url = \"$PWD/examples/$name\"" "$user/profiles/$name/packages.toml"; then
+        echo "Linking examples/$name..." >&2
         "$bin" --user "$user" app remove "$name" --force >/dev/null 2>&1 || true
         "$bin" --user "$user" app link "examples/$name" --yes >/dev/null
     fi
+    echo "Running Moonframe with profile $name..." >&2
     exec "$bin" --user "$user" --profile "$name" {{args}}
 
 # Open Pilot, the pi coding agent app: `just app pilot`.

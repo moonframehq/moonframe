@@ -189,6 +189,12 @@ impl Store {
         self.send(Write::Delete(Table::State, key.to_owned()));
     }
 
+    /// Drops every saved state whose key starts with `prefix`, after anything
+    /// saved before it.
+    pub fn forget_states(&self, prefix: &str) {
+        self.send(Write::ForgetStates(prefix.to_owned()));
+    }
+
     /// Every topic's last value.
     pub fn topics(&self) -> BTreeMap<String, Data> {
         self.readers.topics()
@@ -379,6 +385,10 @@ impl moonframe_core::Persist for Store {
 
     fn save_state(&self, key: &str, value: &Data) {
         Store::save_state(self, key, value);
+    }
+
+    fn forget_states(&self, prefix: &str) {
+        Store::forget_states(self, prefix);
     }
 
     fn topics(&self) -> BTreeMap<String, Data> {

@@ -1,0 +1,653 @@
+{
+ "id": "simple-tour",
+ "setup": [
+  [
+   "exec",
+   "sh \"$HOME/film/reset.sh\""
+  ],
+  [
+   "key",
+   "ctrl+fn+f"
+  ],
+  [
+   "wait",
+   1
+  ]
+ ],
+ "refront": [
+  [
+   "exec",
+   "sh \"$HOME/film/reset.sh\""
+  ]
+ ],
+ "segments": [
+  {
+   "actions": [
+    [
+     "wait",
+     1
+    ]
+   ],
+   "hold": 7.5
+  },
+  {
+   "actions": [
+    [
+     "wait",
+     1
+    ]
+   ],
+   "hold": 8.5
+  },
+  {
+   "actions": [
+    [
+     "wait",
+     0.5
+    ],
+    [
+     "type",
+     "Why is the "
+    ],
+    [
+     "type",
+     "sky blue?"
+    ]
+   ],
+   "hold": 6
+  },
+  {
+   "actions": [
+    [
+     "key",
+     "return"
+    ]
+   ],
+   "hold": 5.5
+  },
+  {
+   "actions": [
+    [
+     "click",
+     2165,
+     430
+    ],
+    [
+     "wait",
+     0.8
+    ],
+    [
+     "type",
+     "Plan a weekend "
+    ],
+    [
+     "type",
+     "trip from San "
+    ],
+    [
+     "type",
+     "Francisco to Big "
+    ],
+    [
+     "type",
+     "Sur, with the "
+    ],
+    [
+     "type",
+     "stops on a "
+    ],
+    [
+     "type",
+     "map."
+    ],
+    [
+     "wait",
+     0.4
+    ],
+    [
+     "key",
+     "return"
+    ]
+   ],
+   "hold": 13
+  },
+  {
+   "actions": [
+    [
+     "click",
+     1378,
+     1448
+    ]
+   ],
+   "hold": 6.5
+  },
+  {
+   "actions": [
+    [
+     "click",
+     2462,
+     1350
+    ]
+   ],
+   "hold": 8.5
+  },
+  {
+   "actions": [
+    [
+     "wait",
+     0.3
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" 1086 221 1221 221 1500"
+    ]
+   ],
+   "hold": 5.5
+  },
+  {
+   "actions": [
+    [
+     "click",
+     1482,
+     1417
+    ]
+   ],
+   "hold": 9
+  },
+  {
+   "actions": [
+    [
+     "click",
+     2094,
+     150
+    ],
+    [
+     "wait",
+     0.8
+    ],
+    [
+     "type",
+     "Should I rent "
+    ],
+    [
+     "type",
+     "or buy a "
+    ],
+    [
+     "type",
+     "home?"
+    ],
+    [
+     "wait",
+     0.4
+    ],
+    [
+     "key",
+     "return"
+    ]
+   ],
+   "hold": 10
+  },
+  {
+   "actions": [
+    [
+     "exec",
+     "\"$HOME/film/drag\" 287 611 353 611 1500"
+    ],
+    [
+     "wait",
+     0.5
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" 627 554 663 554 1300"
+    ]
+   ],
+   "hold": 7
+  },
+  {
+   "actions": [
+    [
+     "click",
+     2420,
+     1505
+    ],
+    [
+     "wait",
+     0.3
+    ],
+    [
+     "type",
+     "Add a spare "
+    ],
+    [
+     "type",
+     "room I'd rent "
+    ],
+    [
+     "type",
+     "out for $900 "
+    ],
+    [
+     "type",
+     "a month."
+    ],
+    [
+     "wait",
+     0.4
+    ],
+    [
+     "key",
+     "return"
+    ]
+   ],
+   "hold": 12
+  },
+  {
+   "actions": [
+    [
+     "wait",
+     1
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" 461 571 580 571 1600"
+    ]
+   ],
+   "hold": 7
+  },
+  {
+   "actions": [
+    [
+     "click",
+     2420,
+     1505
+    ],
+    [
+     "wait",
+     0.3
+    ],
+    [
+     "type",
+     "Now compare two "
+    ],
+    [
+     "type",
+     "homes side by "
+    ],
+    [
+     "type",
+     "side, and hide "
+    ],
+    [
+     "type",
+     "the settings I "
+    ],
+    [
+     "type",
+     "don't use."
+    ],
+    [
+     "wait",
+     0.4
+    ],
+    [
+     "key",
+     "return"
+    ]
+   ],
+   "hold": 12.5
+  },
+  {
+   "actions": [
+    [
+     "wait",
+     1
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" 682 391 629 391 1600"
+    ]
+   ],
+   "hold": 7.5
+  },
+  {
+   "actions": [
+    [
+     "click",
+     2665,
+     150
+    ],
+    [
+     "wait",
+     0.8
+    ],
+    [
+     "type",
+     "Help me write "
+    ],
+    [
+     "type",
+     "a toast for "
+    ],
+    [
+     "type",
+     "my sister Maya's "
+    ],
+    [
+     "type",
+     "wedding to Tom."
+    ],
+    [
+     "wait",
+     0.4
+    ],
+    [
+     "key",
+     "return"
+    ]
+   ],
+   "hold": 9
+  },
+  {
+   "actions": [
+    [
+     "click",
+     1600,
+     798
+    ],
+    [
+     "wait",
+     0.3
+    ],
+    [
+     "type",
+     " Cheers!"
+    ],
+    [
+     "wait",
+     0.5
+    ],
+    [
+     "click",
+     2420,
+     1505
+    ],
+    [
+     "type",
+     "When I had "
+    ],
+    [
+     "type",
+     "the flu, she "
+    ],
+    [
+     "type",
+     "drove six hours "
+    ],
+    [
+     "type",
+     "to bring me "
+    ],
+    [
+     "type",
+     "soup."
+    ],
+    [
+     "wait",
+     0.3
+    ],
+    [
+     "key",
+     "return"
+    ]
+   ],
+   "hold": 12
+  },
+  {
+   "actions": [
+    [
+     "click",
+     2665,
+     150
+    ],
+    [
+     "wait",
+     0.8
+    ],
+    [
+     "type",
+     "Build a website "
+    ],
+    [
+     "type",
+     "for my bakery, "
+    ],
+    [
+     "type",
+     "Crumb."
+    ],
+    [
+     "wait",
+     0.3
+    ],
+    [
+     "key",
+     "return"
+    ],
+    [
+     "wait",
+     2.8
+    ],
+    [
+     "click",
+     520,
+     1397
+    ]
+   ],
+   "hold": 12
+  },
+  {
+   "actions": [
+    [
+     "wait",
+     1
+    ]
+   ],
+   "hold": 8.5
+  },
+  {
+   "actions": [
+    [
+     "click",
+     2140,
+     1577
+    ],
+    [
+     "wait",
+     1.2
+    ],
+    [
+     "hover",
+     2215,
+     1505
+    ]
+   ],
+   "hold": 8.5
+  },
+  {
+   "actions": [
+    [
+     "key",
+     "escape"
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" release"
+    ],
+    [
+     "wait",
+     0.2
+    ],
+    [
+     "click",
+     2597,
+     150
+    ],
+    [
+     "wait",
+     2.2
+    ],
+    [
+     "type",
+     "big "
+    ],
+    [
+     "type",
+     "sur"
+    ],
+    [
+     "wait",
+     1
+    ],
+    [
+     "click",
+     2645,
+     242
+    ]
+   ],
+   "hold": 10
+  },
+  {
+   "actions": [
+    [
+     "wait",
+     0.2
+    ],
+    [
+     "click",
+     1500,
+     242
+    ]
+   ],
+   "hold": 7
+  },
+  {
+   "actions": [
+    [
+     "exec",
+     "\"$HOME/.local/bin/screencast-hover\" 80 2"
+    ],
+    [
+     "wait",
+     0.8
+    ],
+    [
+     "click",
+     160,
+     22,
+     "quiet"
+    ],
+    [
+     "wait",
+     0.8
+    ],
+    [
+     "click",
+     190,
+     215,
+     "quiet"
+    ],
+    [
+     "wait",
+     1.8
+    ],
+    [
+     "click",
+     2242,
+     605
+    ]
+   ],
+   "hold": 9
+  },
+  {
+   "actions": [
+    [
+     "wait",
+     0.3
+    ],
+    [
+     "click",
+     912,
+     342,
+     "quiet"
+    ],
+    [
+     "wait",
+     1
+    ],
+    [
+     "click",
+     612,
+     470
+    ]
+   ],
+   "hold": 7
+  },
+  {
+   "actions": [
+    [
+     "click",
+     2529,
+     150
+    ]
+   ],
+   "hold": 6
+  },
+  {
+   "actions": [
+    [
+     "key",
+     "escape"
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" release"
+    ],
+    [
+     "wait",
+     0.3
+    ],
+    [
+     "click",
+     2460,
+     150
+    ]
+   ],
+   "hold": 6.5
+  },
+  {
+   "actions": [
+    [
+     "key",
+     "escape"
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" release"
+    ],
+    [
+     "wait",
+     0.3
+    ],
+    [
+     "click",
+     612,
+     675
+    ]
+   ],
+   "hold": 7
+  }
+ ],
+ "teardown": []
+}

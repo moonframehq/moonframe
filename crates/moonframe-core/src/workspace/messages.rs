@@ -208,6 +208,11 @@ impl Workspace {
                             };
                             desktop.bind(generation);
                         }
+                        // Read now: the shell may close the window with this
+                        // same message.
+                        if let Request::WindowState(ask) = &mut request {
+                            ask.drawn = self.drawn_states(&ask.of);
+                        }
                         // What a window opens with reaches its mod now, in
                         // this cascade, so its first frame shows it.
                         if let Request::Window(WindowRequest::Open {
