@@ -69,7 +69,11 @@ return component {
 		[".chat-next-label"] = { color = "muted-foreground" },
 		[".chat-next-chip"] = { background = "secondary", radius = 8, padding = { 4, 10 }, border = true, border_color = "border" },
 		[".chat-next-chip:hover"] = { background = "muted" },
-		[".chat-next-chip:main"] = { background = "accent", color = "accent-foreground", border_color = "accent" },
+		[".chat-next-main"] = { background = "accent", color = "accent-foreground", border_color = "accent" },
+		[".chat-next-main:hover"] = { background = "accent/85" },
+		-- White reads on a dark window's light accent once that is deeper.
+		[".chat-next-main-dark"] = { background = "accent/68", color = "#ffffff", border_color = "accent/68" },
+		[".chat-next-main-dark:hover"] = { background = "accent/76" },
 		[".chat-next-band"] = { background = "accent/10", border = true, border_color = "accent/30", radius = 8, padding = { 4, 6, 4, 10 } },
 		[".chat-next-dot"] = { background = "accent", radius = 999 },
 		[".chat-next-dot:stopped"] = { background = "muted-foreground" },
@@ -97,6 +101,7 @@ return component {
 		local auto = props.auto
 		local offer = props.suggestions
 		local row: { any } = {}
+		local main = if app and app.dark then "chat-next-main-dark" else "chat-next-main"
 		-- Auto sends the first one itself.
 		if offer and not (auto and (auto.state == "working" or auto.state == "watching")) then
 			local editing = app and app.modifiers and app.modifiers.alt == true
@@ -115,8 +120,7 @@ return component {
 			end
 			for index, step in offer.steps do
 				table.insert(row, ui.row {
-					class = "chat-next-chip",
-					state = if index == 1 then "main" else nil,
+					class = if index == 1 then { "chat-next-chip", main } else "chat-next-chip",
 					gap = "small",
 					align = "center",
 					hug = true,

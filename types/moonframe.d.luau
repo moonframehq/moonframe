@@ -4672,8 +4672,8 @@ export type ZoomMsg = {
 
 -- What `{ to = "app:grow", msg = ... }` makes room for: the window becomes
 -- at least this wide and high, in points and within its screen, and never
--- smaller than it is, easing there. On macOS it moves up and left as far
--- as it takes to stay on its screen. `"back"` gives the room back once
+-- smaller than it is, easing there. On macOS it grows around its center,
+-- moved as far as it takes to stay on its screen. `"back"` gives the room back once
 -- what needed it is gone: the window eases to its size before the grows
 -- that made it larger, unless the user has resized it since.
 export type GrowMsg = {
