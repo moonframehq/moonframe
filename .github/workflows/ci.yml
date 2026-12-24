@@ -271,10 +271,11 @@ jobs:
         with:
           version: 0.17.0
           use-cache: false
-      # Zig's Git transport intermittently fails to unpack Aro on Windows.
+      # Zig's Git transport intermittently fails to unpack Aro on Windows, and
+      # to reach Codeberg on Linux.
       # Seed the same global cache Ghostty uses, with translate_c's exact pin.
       - name: Prefetch Ghostty's Aro dependency over HTTPS
-        if: runner.os == 'Windows'
+        if: runner.os != 'macOS'
         run: |
           rev=d0c8c4d9c55daa7ef6e40cf0f630a5b5e900989b
           expected=aro-0.0.0-JSD1QtuBNwCASyBtNF3pqTl_W3oAJQGEVyFAtrBSE_Pa
@@ -430,7 +431,8 @@ jobs:
     name: Load affected products
     needs: changes
     if: needs.changes.outputs.smoke != '[]'
-    runs-on: macos-15
+    # Our own Macs when the `changes` job picked them.
+    runs-on: ${{ fromJSON(needs.changes.outputs.macos) }}
     timeout-minutes: 90
     permissions:
       contents: read
@@ -438,6 +440,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Our own runners keep target/ between jobs, so the next build
+          # compiles only what changed; the step below cleans the rest.
+          clean: ${{ runner.environment != 'self-hosted' }}
+      - name: Clean the self-hosted checkout but its build
+        if: runner.environment == 'self-hosted'
+        run: scripts/ci-clean-self-hosted.sh
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: just@1.58.0
