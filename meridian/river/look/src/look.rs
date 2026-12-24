@@ -3,7 +3,7 @@ use {
     mlua::{Function, Lua, LuaOptions, StdLib, Table, Value, VmState},
     std::{
         cell::Cell,
-        collections::HashMap,
+        collections::{HashMap, HashSet},
         fmt, fs,
         io::Read,
         path::{Component, Path, PathBuf},
@@ -91,10 +91,11 @@ impl Drawing {
     }
 
     pub fn image_names(&self) -> Vec<String> {
+        let mut seen = HashSet::new();
         let mut names = Vec::new();
         for shape in &self.shapes {
             if let Kind::Image { src, .. } = &shape.kind
-                && !names.iter().any(|existing| existing == src)
+                && seen.insert(src.as_str())
             {
                 names.push(src.clone());
             }

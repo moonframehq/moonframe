@@ -7,7 +7,7 @@ use {
     super::{
         canvas::Canvas,
         desk::{Backdrop, Client, Desk, PendingLook, Place},
-        loader::{Done, Loader},
+        loader::{Done, Loader, QueueState},
         model::Stack,
         protocol::*,
     },
@@ -15,7 +15,11 @@ use {
     meridian_look::{
         App, Drawing, Frame, Look, Painted, Painter, PanelInfo, ScreenInfo, Tab, WindowInfo,
     },
-    std::{collections::HashMap, time::Instant},
+    std::{
+        collections::{HashMap, HashSet},
+        path::Path,
+        time::Instant,
+    },
     wayland_client::QueueHandle,
 };
 
@@ -60,34 +64,58 @@ impl Brush<'_> {
         {
             Ok(result) => result,
             Err(err) => {
-                canvas.waiting.clear();
-                canvas.needed.clear();
+                canvas.clear_wait();
                 println!("look failed: {err}");
                 return false;
             },
         };
-        for src in missing.iter().chain(&stale) {
-            self.loader.request_image(self.look.folder(), src);
+        let mut waiting = HashSet::new();
+        let mut overflow = false;
+        let mut failed = false;
+        for src in &missing {
+            match self.loader.request_image(self.look.folder(), src) {
+                QueueState::Pending => {
+                    waiting.insert(src.clone());
+                },
+                QueueState::Full => overflow = true,
+                QueueState::Failed => failed = true,
+            }
+        }
+        for src in &stale {
+            let _ = self.loader.request_image(self.look.folder(), src);
         }
         // Keep an already-shown good picture intact until replacement images load.
         if !missing.is_empty() && canvas.size != (0, 0) {
-            canvas.waiting = missing;
-            canvas.needed = drawing.image_names();
+            if failed {
+                canvas.clear_wait();
+            } else {
+                canvas.wait_for(
+                    waiting,
+                    overflow,
+                    &drawing,
+                    self.look.folder(),
+                    self.painter,
+                );
+            }
             return false;
         }
         // Once synchronised, a commit must follow, so prepare the memory first.
         match canvas.buffer(self.shm, picture, self.painter, self.qh) {
             Ok(buffer) => {
-                let needed = if missing.is_empty() {
-                    Vec::new()
+                if failed || (waiting.is_empty() && !overflow) {
+                    canvas.clear_wait();
                 } else {
-                    drawing.image_names()
-                };
+                    canvas.wait_for(
+                        waiting,
+                        overflow,
+                        &drawing,
+                        self.look.folder(),
+                        self.painter,
+                    );
+                }
                 canvas.drawing = drawing;
                 canvas.size = size;
                 canvas.dirty = false;
-                canvas.waiting = missing;
-                canvas.needed = needed;
                 sync(canvas);
                 canvas.show(&buffer, size);
                 let took = start.elapsed().as_micros();
@@ -197,10 +225,11 @@ impl Desk {
     /// Check that a replacement look can draw every part before swapping it in,
     /// and collect the picture names its drawings reference so they decode first.
     pub fn verify_look(&self, candidate: &Look) -> Result<Vec<String>, meridian_look::Error> {
+        let mut seen = HashSet::new();
         let mut images = Vec::new();
         let mut collect = |drawing: &Drawing| {
             for src in drawing.image_names() {
-                if !images.iter().any(|existing| existing == &src) {
+                if seen.insert(src.clone()) {
                     images.push(src);
                 }
             }
@@ -317,6 +346,7 @@ impl Desk {
                     result,
                 } => match result {
                     Ok(image) => {
+                        let size = image.data().len();
                         let changed = self.painter.insert_image(&folder, &src, image);
                         if folder != self.look.folder() {
                             continue;
@@ -326,6 +356,7 @@ impl Desk {
                                 &mut backdrop.canvas,
                                 &folder,
                                 &src,
+                                size,
                                 changed,
                                 &self.painter,
                             ) {
@@ -338,7 +369,7 @@ impl Desk {
                         }
                         for client in &mut self.clients {
                             if let Some((canvas, _)) = &mut client.frame
-                                && ready_for(canvas, &folder, &src, changed, &self.painter)
+                                && ready_for(canvas, &folder, &src, size, changed, &self.painter)
                             {
                                 client.drawn = None;
                                 canvas.dirty = true;
@@ -348,13 +379,27 @@ impl Desk {
                             }
                         }
                         if let Some(panel) = &mut self.panel
-                            && ready_for(&mut panel.canvas, &folder, &src, changed, &self.painter)
+                            && ready_for(
+                                &mut panel.canvas,
+                                &folder,
+                                &src,
+                                size,
+                                changed,
+                                &self.painter,
+                            )
                         {
                             panel.drawn = None;
                             panel.canvas.dirty = true;
                             redraw_visible = true;
                         }
-                        if ready_for(&mut self.cursor, &folder, &src, changed, &self.painter) {
+                        if ready_for(
+                            &mut self.cursor,
+                            &folder,
+                            &src,
+                            size,
+                            changed,
+                            &self.painter,
+                        ) {
                             self.cursor.dirty = true;
                             redraw_cursor = true;
                         }
@@ -376,6 +421,39 @@ impl Desk {
                         drop_wait(&mut self.cursor, &src);
                     },
                 },
+            }
+        }
+        if self.loader.has_image_capacity() {
+            for (i, backdrop) in self.backdrops.iter_mut().enumerate() {
+                if take_retry(&mut backdrop.canvas) {
+                    backdrop.drawn = None;
+                    backdrop.canvas.dirty = true;
+                    if visible_screens.contains(&i) {
+                        redraw_visible = true;
+                    }
+                }
+            }
+            for client in &mut self.clients {
+                if let Some((canvas, _)) = &mut client.frame
+                    && take_retry(canvas)
+                {
+                    client.drawn = None;
+                    canvas.dirty = true;
+                    if client.shown {
+                        redraw_visible = true;
+                    }
+                }
+            }
+            if let Some(panel) = &mut self.panel
+                && take_retry(&mut panel.canvas)
+            {
+                panel.drawn = None;
+                panel.canvas.dirty = true;
+                redraw_visible = true;
+            }
+            if take_retry(&mut self.cursor) {
+                self.cursor.dirty = true;
+                redraw_cursor = true;
             }
         }
         if redraw_cursor {
@@ -656,34 +734,44 @@ impl Desk {
 }
 
 fn drop_wait(canvas: &mut Canvas, src: &str) {
-    if canvas.waiting.iter().any(|name| name == src) {
-        canvas.waiting.clear();
-        canvas.needed.clear();
+    if canvas.waiting.contains(src) {
+        canvas.clear_wait();
     }
+}
+
+fn take_retry(canvas: &mut Canvas) -> bool {
+    if canvas.retry && canvas.waiting.is_empty() {
+        canvas.clear_wait();
+        return true;
+    }
+    false
 }
 
 fn ready_for(
     canvas: &mut Canvas,
-    folder: &std::path::Path,
+    folder: &Path,
     src: &str,
+    size: usize,
     changed: bool,
     painter: &Painter,
 ) -> bool {
-    if !canvas.needed.is_empty() && painter.images_exceed_limit(folder, &canvas.needed) {
-        println!("look failed: drawing pictures exceed the memory limit");
-        canvas.waiting.clear();
-        canvas.needed.clear();
+    if canvas.waiting.remove(src) {
+        if canvas.counted.insert(src.to_owned()) {
+            canvas.needed_bytes = canvas.needed_bytes.saturating_add(size);
+        }
+        if canvas.needed_bytes > painter.image_limit() {
+            println!("look failed: drawing pictures exceed the memory limit");
+            canvas.clear_wait();
+            return false;
+        }
+        if canvas.waiting.is_empty() {
+            canvas.clear_wait();
+            return true;
+        }
         return false;
     }
-    let waited = canvas.waiting.iter().any(|name| name == src);
-    if waited {
-        canvas.waiting.retain(|name| name != src);
-        return if canvas.waiting.is_empty() {
-            canvas.needed.clear();
-            true
-        } else {
-            false
-        };
+    if !canvas.waiting.is_empty() || canvas.retry {
+        return false;
     }
     changed
         && canvas.drawing.uses_image(src)

@@ -8,7 +8,7 @@ use {
         Metrics, Shaping, SwashCache, Weight, Wrap, fontdb,
     },
     std::{
-        collections::HashMap,
+        collections::{HashMap, HashSet},
         path::{Path, PathBuf},
         sync::Arc,
     },
@@ -33,8 +33,9 @@ struct CachedImage {
 }
 
 struct ImageCache {
-    entries: HashMap<(PathBuf, String), CachedImage>,
-    known_sizes: HashMap<(PathBuf, String), usize>,
+    entries: HashMap<PathBuf, HashMap<String, CachedImage>>,
+    known_sizes: HashMap<PathBuf, HashMap<String, usize>>,
+    known_count: usize,
     bytes: usize,
     limit: usize,
     clock: u64,
@@ -45,6 +46,7 @@ impl ImageCache {
         Self {
             entries: HashMap::new(),
             known_sizes: HashMap::new(),
+            known_count: 0,
             bytes: 0,
             limit,
             clock: 0,
@@ -52,28 +54,45 @@ impl ImageCache {
     }
 
     fn get(&mut self, folder: &Path, src: &str) -> Option<(Arc<Pixmap>, bool)> {
-        let key = (folder.to_path_buf(), src.to_owned());
-        let entry = self.entries.get_mut(&key)?;
+        let entry = self.entries.get_mut(folder)?.get_mut(src)?;
         self.clock += 1;
         entry.used = self.clock;
         Some((Arc::clone(&entry.map), entry.stale))
     }
 
-    fn record_size(&mut self, key: (PathBuf, String), size: usize) {
-        if self.known_sizes.len() >= MAX_KNOWN_SIZES && !self.known_sizes.contains_key(&key) {
-            self.known_sizes.clear();
+    fn known_size(&self, folder: &Path, src: &str) -> Option<usize> {
+        self.known_sizes.get(folder)?.get(src).copied()
+    }
+
+    fn record_size(&mut self, folder: &Path, src: &str, size: usize) {
+        let exists = self
+            .known_sizes
+            .get(folder)
+            .is_some_and(|map| map.contains_key(src));
+        if !exists {
+            if self.known_count >= MAX_KNOWN_SIZES {
+                self.known_sizes.clear();
+                self.known_count = 0;
+            }
+            self.known_count += 1;
         }
-        self.known_sizes.insert(key, size);
+        self.known_sizes
+            .entry(folder.to_path_buf())
+            .or_default()
+            .insert(src.to_owned(), size);
     }
 
     fn exceeds_limit(&self, folder: &Path, names: &[String]) -> bool {
+        let Some(folder_sizes) = self.known_sizes.get(folder) else {
+            return false;
+        };
+        let mut seen = HashSet::with_capacity(names.len());
         let mut total: usize = 0;
-        for (i, name) in names.iter().enumerate() {
-            if names[..i].iter().any(|prev| prev == name) {
+        for name in names {
+            if !seen.insert(name.as_str()) {
                 continue;
             }
-            let key = (folder.to_path_buf(), name.clone());
-            if let Some(&size) = self.known_sizes.get(&key) {
+            if let Some(&size) = folder_sizes.get(name.as_str()) {
                 total = total.saturating_add(size);
                 if total > self.limit {
                     return true;
@@ -85,12 +104,13 @@ impl ImageCache {
 
     fn insert(&mut self, folder: &Path, src: &str, map: Arc<Pixmap>) -> bool {
         let size = map.data().len();
-        let key = (folder.to_path_buf(), src.to_owned());
-        self.record_size(key.clone(), size);
+        self.record_size(folder, src, size);
         if size > self.limit {
             return false;
         }
-        if let Some(entry) = self.entries.get_mut(&key) {
+        if let Some(folder_entries) = self.entries.get_mut(folder)
+            && let Some(entry) = folder_entries.get_mut(src)
+        {
             self.clock += 1;
             entry.used = self.clock;
             entry.stale = false;
@@ -101,40 +121,52 @@ impl ImageCache {
                 return false;
             }
             self.bytes -= entry.map.data().len();
-            self.entries.remove(&key);
+            folder_entries.remove(src);
         }
         while self.bytes.saturating_add(size) > self.limit {
-            let Some(victim) = self
+            let Some((victim_folder, victim_src)) = self
                 .entries
                 .iter()
-                .min_by_key(|(_, entry)| entry.used)
-                .map(|(k, _)| k.clone())
+                .flat_map(|(f, map)| map.iter().map(move |(s, e)| (f, s, e.used)))
+                .min_by_key(|(_, _, used)| *used)
+                .map(|(f, s, _)| (f.clone(), s.clone()))
             else {
                 break;
             };
-            if let Some(removed) = self.entries.remove(&victim) {
-                self.bytes -= removed.map.data().len();
+            if let Some(folder_entries) = self.entries.get_mut(&victim_folder) {
+                if let Some(removed) = folder_entries.remove(&victim_src) {
+                    self.bytes -= removed.map.data().len();
+                }
+                if folder_entries.is_empty() {
+                    self.entries.remove(&victim_folder);
+                }
             }
         }
         self.clock += 1;
         self.bytes += size;
-        self.entries.insert(key, CachedImage {
-            used: self.clock,
-            stale: false,
-            map,
-        });
+        self.entries
+            .entry(folder.to_path_buf())
+            .or_default()
+            .insert(src.to_owned(), CachedImage {
+                used: self.clock,
+                stale: false,
+                map,
+            });
         true
     }
 
     fn mark_stale(&mut self) {
-        for entry in self.entries.values_mut() {
-            entry.stale = true;
+        for folder_entries in self.entries.values_mut() {
+            for entry in folder_entries.values_mut() {
+                entry.stale = true;
+            }
         }
     }
 
     fn clear(&mut self) {
         self.entries.clear();
         self.known_sizes.clear();
+        self.known_count = 0;
         self.bytes = 0;
     }
 }
@@ -378,6 +410,16 @@ impl Painter {
         self.images.insert(folder, src, image)
     }
 
+    /// Maximum decoded image bytes kept in the cache.
+    pub fn image_limit(&self) -> usize {
+        self.images.limit
+    }
+
+    /// Last known decoded RGBA size in bytes for a picture, even if evicted.
+    pub fn known_image_size(&self, folder: &Path, src: &str) -> Option<usize> {
+        self.images.known_size(folder, src)
+    }
+
     /// True if the combined known decoded sizes of `names` exceed the cache limit.
     pub fn images_exceed_limit(&self, folder: &Path, names: &[String]) -> bool {
         self.images.exceeds_limit(folder, names)
@@ -540,11 +582,13 @@ impl Painter {
             .ok_or_else(|| Error::new(format!("cannot draw {width}x{height}")))?;
         let mut missing = Vec::new();
         let mut stale = Vec::new();
-        for shape in &drawing.shapes {
-            let mut shape = shape.clone();
+        let mut seen_missing = HashSet::new();
+        let mut seen_stale = HashSet::new();
+        for raw in &drawing.shapes {
+            let mut shape = raw.clone();
             shape.x += origin.0 as f32;
             shape.y += origin.1 as f32;
-            match &shape.kind {
+            match &raw.kind {
                 Kind::Rect { radius } => {
                     if let Some(path) = rounded(&shape, *radius) {
                         outline(&mut map, &shape, &path, true);
@@ -590,12 +634,12 @@ impl Painter {
                             Some((image, false)) => self.picture(&mut map, &shape, &image, *tile),
                             Some((image, true)) => {
                                 self.picture(&mut map, &shape, &image, *tile);
-                                if !stale.iter().any(|name| name == src) {
+                                if seen_stale.insert(src.as_str()) {
                                     stale.push(src.clone());
                                 }
                             },
                             None => {
-                                if !missing.iter().any(|name| name == src) {
+                                if seen_missing.insert(src.as_str()) {
                                     missing.push(src.clone());
                                 }
                             },

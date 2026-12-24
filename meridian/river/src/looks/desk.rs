@@ -205,25 +205,21 @@ impl Desk {
             client.drawn = None;
             if let Some((canvas, _)) = &mut client.frame {
                 canvas.dirty = true;
-                canvas.waiting.clear();
-                canvas.needed.clear();
+                canvas.clear_wait();
             }
         }
         for backdrop in &mut self.backdrops {
             backdrop.drawn = None;
             backdrop.canvas.dirty = true;
-            backdrop.canvas.waiting.clear();
-            backdrop.canvas.needed.clear();
+            backdrop.canvas.clear_wait();
         }
         if let Some(panel) = &mut self.panel {
             panel.drawn = None;
             panel.canvas.dirty = true;
-            panel.canvas.waiting.clear();
-            panel.canvas.needed.clear();
+            panel.canvas.clear_wait();
         }
         self.cursor.dirty = true;
-        self.cursor.waiting.clear();
-        self.cursor.needed.clear();
+        self.cursor.clear_wait();
     }
 
     pub fn app_running(&self, index: usize) -> Option<u64> {

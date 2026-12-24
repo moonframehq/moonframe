@@ -9,7 +9,7 @@ use {
     },
     meridian_look::{Drawing, Painter, Pixmap},
     rustix::fs::{MemfdFlags, memfd_create},
-    std::{fs::File, io::Write, os::fd::AsFd},
+    std::{collections::HashSet, fs::File, io::Write, os::fd::AsFd, path::Path},
     wayland_client::{QueueHandle, protocol::wl_shm_pool::WlShmPool},
 };
 
@@ -22,10 +22,14 @@ pub struct Canvas {
     pub size: (i32, i32),
     /// Repaint even when the drawing matches, for reloaded files or images.
     pub dirty: bool,
-    /// Uncached images that a deferred repaint is waiting on.
-    pub waiting: Vec<String>,
-    /// Every distinct image referenced by the deferred drawing, to enforce the cache cap.
-    pub needed: Vec<String>,
+    /// Active or queued uncached images that a deferred repaint is waiting on.
+    pub waiting: HashSet<String>,
+    /// Distinct images already counted into `needed_bytes` for the deferred drawing.
+    pub counted: HashSet<String>,
+    /// Running total of decoded bytes for the deferred drawing, to enforce the cache cap in O(1).
+    pub needed_bytes: usize,
+    /// Some missing images could not enter the bounded queue yet; retry when slots open.
+    pub retry: bool,
 }
 
 impl Canvas {
@@ -36,8 +40,38 @@ impl Canvas {
             origin: (0, 0),
             size: (0, 0),
             dirty: false,
-            waiting: Vec::new(),
-            needed: Vec::new(),
+            waiting: HashSet::new(),
+            counted: HashSet::new(),
+            needed_bytes: 0,
+            retry: false,
+        }
+    }
+
+    pub fn clear_wait(&mut self) {
+        self.waiting.clear();
+        self.counted.clear();
+        self.needed_bytes = 0;
+        self.retry = false;
+    }
+
+    pub fn wait_for(
+        &mut self,
+        waiting: HashSet<String>,
+        retry: bool,
+        drawing: &Drawing,
+        folder: &Path,
+        painter: &Painter,
+    ) {
+        self.waiting = waiting;
+        self.retry = retry;
+        self.counted.clear();
+        self.needed_bytes = 0;
+        for name in drawing.image_names() {
+            if let Some(size) = painter.known_image_size(folder, &name)
+                && self.counted.insert(name)
+            {
+                self.needed_bytes = self.needed_bytes.saturating_add(size);
+            }
         }
     }
 
@@ -104,7 +138,6 @@ impl Canvas {
         self.size = (0, 0);
         self.drawing = Drawing::default();
         self.dirty = false;
-        self.waiting.clear();
-        self.needed.clear();
+        self.clear_wait();
     }
 }

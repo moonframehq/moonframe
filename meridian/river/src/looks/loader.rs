@@ -21,7 +21,17 @@ use {
     },
 };
 
-const MAX_QUEUED_IMAGES: usize = 64;
+const MAX_QUEUED_IMAGES: usize = 256;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QueueState {
+    /// Active on the worker or queued to decode.
+    Pending,
+    /// Queue is full; retry once slots open.
+    Full,
+    /// Already failed to decode for the current look generation.
+    Failed,
+}
 
 type StagedResult = Result<Vec<(String, Arc<Pixmap>)>, Error>;
 
@@ -136,10 +146,12 @@ pub struct Loader {
     image_gen: u64,
     latest_image: Arc<AtomicU64>,
     stage_budget: usize,
+    max_queued_images: usize,
     /// At most one on-demand image decode is in flight on the worker at a time,
     /// bounding decoded pixels held in the channel to a single image.
     active_image: Option<(PathBuf, String)>,
     queued_images: VecDeque<(PathBuf, String)>,
+    queued_set: HashSet<(PathBuf, String)>,
     failed: HashSet<(PathBuf, String)>,
 }
 
@@ -225,8 +237,10 @@ impl Loader {
             image_gen: 0,
             latest_image,
             stage_budget: MAX_IMAGE_BYTES,
+            max_queued_images: MAX_QUEUED_IMAGES,
             active_image: None,
             queued_images: VecDeque::new(),
+            queued_set: HashSet::new(),
             failed: HashSet::new(),
         })
     }
@@ -272,18 +286,23 @@ impl Loader {
         self.latest_image.store(self.image_gen, Ordering::Relaxed);
         self.active_image = None;
         self.queued_images.clear();
+        self.queued_set.clear();
         self.failed.clear();
+    }
+
+    pub fn has_image_capacity(&self) -> bool {
+        self.active_image.is_none() || self.queued_images.len() < self.max_queued_images
     }
 
     /// Queue a picture decode if it is not already running, queued, or known broken.
     /// Completed entries clear `active_image` on drain so evicted pictures can reload.
-    pub fn request_image(&mut self, folder: &Path, src: &str) {
+    pub fn request_image(&mut self, folder: &Path, src: &str) -> QueueState {
         let key = (folder.to_path_buf(), src.to_owned());
-        if self.failed.contains(&key)
-            || self.active_image.as_ref() == Some(&key)
-            || self.queued_images.contains(&key)
-        {
-            return;
+        if self.failed.contains(&key) {
+            return QueueState::Failed;
+        }
+        if self.active_image.as_ref() == Some(&key) || self.queued_set.contains(&key) {
+            return QueueState::Pending;
         }
         if self.active_image.is_none() {
             self.active_image = Some(key.clone());
@@ -292,9 +311,14 @@ impl Loader {
                 folder: key.0,
                 src: key.1,
             });
-        } else if self.queued_images.len() < MAX_QUEUED_IMAGES {
-            self.queued_images.push_back(key);
+            return QueueState::Pending;
         }
+        if self.queued_images.len() < self.max_queued_images {
+            self.queued_set.insert(key.clone());
+            self.queued_images.push_back(key);
+            return QueueState::Pending;
+        }
+        QueueState::Full
     }
 
     fn pump_image(&mut self) {
@@ -302,6 +326,7 @@ impl Loader {
             return;
         }
         while let Some(key) = self.queued_images.pop_front() {
+            self.queued_set.remove(&key);
             if self.failed.contains(&key) {
                 continue;
             }
@@ -400,25 +425,60 @@ mod tests {
 
         let mut loader = Loader::new()?;
         // Duplicate while in flight should only produce one result; after drain it can reload.
-        loader.request_image(&dir, "pic.png");
-        loader.request_image(&dir, "pic.png");
+        assert_eq!(loader.request_image(&dir, "pic.png"), QueueState::Pending);
+        assert_eq!(loader.request_image(&dir, "pic.png"), QueueState::Pending);
         let first = wait_done(&mut loader);
         assert_eq!(first.len(), 1);
         assert!(matches!(&first[0], Done::Image { result: Ok(_), .. }));
 
         // Simulate cache eviction: requesting the same picture again must succeed.
-        loader.request_image(&dir, "pic.png");
+        assert_eq!(loader.request_image(&dir, "pic.png"), QueueState::Pending);
         let second = wait_done(&mut loader);
         assert_eq!(second.len(), 1);
         assert!(matches!(&second[0], Done::Image { result: Ok(_), .. }));
 
-        // A missing picture fails once and is not retried until bump_images().
-        loader.request_image(&dir, "missing.png");
+        // A missing picture fails once and reports Failed until bump_images().
+        assert_eq!(
+            loader.request_image(&dir, "missing.png"),
+            QueueState::Pending
+        );
         let bad = wait_done(&mut loader);
         assert_eq!(bad.len(), 1);
         assert!(matches!(&bad[0], Done::Image { result: Err(_), .. }));
-        loader.request_image(&dir, "missing.png");
+        assert_eq!(
+            loader.request_image(&dir, "missing.png"),
+            QueueState::Failed
+        );
         assert!(loader.active_image.is_none());
+
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn queue_overflow_reports_full_and_reopens_capacity_on_drain()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("loader-full-{}", std::process::id()));
+        fs::create_dir_all(&dir)?;
+        for name in ["a.png", "b.png", "c.png"] {
+            write_png(&dir.join(name), 4, [10, 20, 30, 255])?;
+        }
+        let mut loader = Loader::new()?;
+        loader.max_queued_images = 1;
+        assert_eq!(loader.request_image(&dir, "a.png"), QueueState::Pending);
+        assert_eq!(loader.request_image(&dir, "b.png"), QueueState::Pending);
+        assert!(!loader.has_image_capacity());
+        assert_eq!(loader.request_image(&dir, "c.png"), QueueState::Full);
+
+        // Once the active decode completes and pumps the queued item, capacity reopens for c.png.
+        let _ = wait_done(&mut loader);
+        assert!(loader.has_image_capacity());
+        assert_eq!(loader.request_image(&dir, "c.png"), QueueState::Pending);
+        let mut decoded = 0;
+        while loader.active_image.is_some() || !loader.queued_images.is_empty() {
+            decoded += wait_done(&mut loader).len();
+        }
+        assert!(decoded >= 2);
 
         let _ = fs::remove_dir_all(&dir);
         Ok(())
