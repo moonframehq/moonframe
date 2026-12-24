@@ -14,12 +14,15 @@ use {
         collections::{HashSet, VecDeque},
         sync::{Arc, Mutex, PoisonError, mpsc},
         thread,
-        time::{Duration, SystemTime, UNIX_EPOCH},
+        time::{Duration, Instant, SystemTime, UNIX_EPOCH},
     },
 };
 
 /// Feeds fetched at once.
 const FETCHES: usize = 4;
+/// The least between two publications while feeds come in: each has every
+/// reader draw again, and a hundred feeds may all have news.
+const PUBLISH: Duration = Duration::from_secs(1);
 /// Seconds between two refreshes of all the feeds: they are others' servers.
 const REFRESH: i64 = 30;
 /// Addresses looked for at once, each on a thread, and those that wait.
@@ -59,8 +62,9 @@ pub(crate) struct Worker {
     refreshed: i64,
     /// Addresses to look for, with who asked and what the answer holds.
     waiting: VecDeque<(Asker, Value, String)>,
-    /// What the app was last told.
+    /// What the app was last told, and when.
     told: Value,
+    told_at: Option<Instant>,
 }
 
 impl Worker {
@@ -82,13 +86,20 @@ impl Worker {
             refreshed: 0,
             waiting: VecDeque::new(),
             told: Value::Null,
+            told_at: None,
         }
     }
 
     pub(crate) fn run(mut self, inbox: &mpsc::Receiver<Job>) {
+        // One of several feeds being fetched came in: more follow, the last of
+        // which is always told.
+        let mut coming = false;
         loop {
             self.ask(false);
-            self.tell();
+            let recent = self.told_at.is_some_and(|at| at.elapsed() < PUBLISH);
+            if !(coming && recent && !self.fetching.is_empty()) {
+                self.tell();
+            }
             let job = match self.nap() {
                 None => inbox.recv().ok(),
                 Some(nap) => match inbox.recv_timeout(nap) {
@@ -97,6 +108,7 @@ impl Worker {
                     Err(mpsc::RecvTimeoutError::Disconnected) => None,
                 },
             };
+            coming = matches!(job, Some(Job::Fetched(..)));
             match job {
                 None | Some(Job::Quit) => return,
                 Some(Job::Heard(asker, message)) => self.heard(asker, &message),
@@ -291,6 +303,7 @@ impl Worker {
         if shared != self.told {
             self.host.publish_json(&shared);
             self.told = shared;
+            self.told_at = Some(Instant::now());
         }
     }
 }

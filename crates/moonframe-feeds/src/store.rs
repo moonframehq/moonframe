@@ -12,8 +12,10 @@ use {
 
 /// Feeds followed at once: what is shared stays within what a provider may.
 pub(crate) const MAX_FEEDS: usize = 100;
-/// Entries shared, over all feeds, and starred ones beside them.
-const SHARED: usize = 600;
+/// Entries shared, over all feeds, and starred ones beside them. Every mod
+/// that reads them takes them in on the window's thread, within a frame
+/// (`feed_reader_cost` in moonframe-core).
+const SHARED: usize = 300;
 const STARRED: usize = 100;
 /// The longest a feed that fails goes unasked.
 const DAY: i64 = 24 * 3600;
@@ -563,7 +565,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .all(|feed| feed["unread"] == 6)
+                .all(|feed| feed["unread"] == 3)
         );
         // What the app takes from a provider.
         assert!(moonframe_providers::from_json(&shared).is_ok());
@@ -589,5 +591,47 @@ mod tests {
         assert_eq!(store.due(0, true).unwrap().len(), 1);
         store.same(id, 7).unwrap();
         assert_eq!(store.shared().unwrap()["feeds"][0]["error"], Value::Null);
+    }
+
+    /// On the provider's own threads, never the window's.
+    #[test]
+    #[ignore = "a timing, run by hand: cargo test --release -p moonframe-feeds full_store_cost -- --ignored --nocapture"]
+    fn full_store_cost() {
+        use std::time::Instant;
+        let folder = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&folder.path().join("feeds.sqlite")).unwrap();
+        let none = Validators::default();
+        let article = "<p>A paragraph with a <a href=\"/link\">link</a> in it.</p>".repeat(100);
+        let items: String = (0..MOST)
+            .map(|n| format!("<item><guid>{n}</guid><title>Entry {n}</title><description><![CDATA[{article}]]></description></item>"))
+            .collect();
+        let rss = format!("<rss version=\"2.0\"><channel><title>A</title>{items}</channel></rss>");
+        let time = |what: &str, run: &mut dyn FnMut(usize)| {
+            let mut times: Vec<f64> = (0..MAX_FEEDS)
+                .map(|n| {
+                    let start = Instant::now();
+                    run(n);
+                    start.elapsed().as_secs_f64() * 1e3
+                })
+                .collect();
+            times.sort_by(f64::total_cmp);
+            let (median, worst) = (times[MAX_FEEDS / 2], times[MAX_FEEDS - 1]);
+            eprintln!("{what}: median {median:.2} ms, worst {worst:.2} ms");
+        };
+        let url = |n: usize| format!("https://{n}.example/");
+        time("reading a feed of 50 articles", &mut |n| {
+            parse::feed(rss.as_bytes(), &url(n)).unwrap();
+        });
+        let read = parse::feed(rss.as_bytes(), "https://a.example/").unwrap();
+        time("keeping it", &mut |n| {
+            store.add(&url(n), &read, &none, 1000, 0).unwrap();
+        });
+        time("what is shared, of 100 feeds", &mut |_| {
+            assert_eq!(ids(&store.shared().unwrap()).len(), SHARED);
+        });
+        time("an article opened", &mut |n| {
+            store.set_read(n as i64 + 1, true).unwrap();
+            store.article(n as i64 + 1).unwrap().unwrap();
+        });
     }
 }

@@ -57,6 +57,8 @@ type State = {
 local MOST = 50
 local ROW = 92
 local SHORT = 56
+-- A feed's row in the sidebar.
+local FEED = 36
 local VIEWS = {
 	{ id = "all", title = "All articles", icon = "layers" },
 	{ id = "unread", title = "Unread", icon = "circle-dot" },
@@ -171,32 +173,35 @@ local function many(count: number): string
 end
 
 local function sidebar(feeds: any, state: State): Element
-	local rows: { Element } = {}
-	local function row(id: string, title: string, icon: string, count: number, problem: string?)
-		table.insert(
-			rows,
-			ui.row {
-				class = "feed-reader-feed",
-				align = "center",
-				selected = state.view == id,
-				msg = { view = id },
-				tooltip = problem,
-				shrink = false,
-				ui.icon { name = icon :: any, class = if problem then "feed-reader-problem" else "feed-reader-quiet" },
-				ui.text { title, truncate = true },
-				ui.spacer(),
-				count > 0 and ui.text { many(count), class = "feed-reader-count" },
-			}
-		)
-	end
+	-- Plain data: of a hundred feeds only the rows that show are drawn.
+	local rows: { any } = {}
 	for _, view in VIEWS do
-		row(view.id, view.title, view.icon, if view.id == "unread" then feeds.unread else 0)
+		table.insert(rows, { id = view.id, title = view.title, icon = view.icon, unread = if view.id == "unread" then feeds.unread else 0 })
 	end
 	if #feeds.feeds > 0 then
-		table.insert(rows, ui.text { "Feeds", class = "feed-reader-heading" })
+		table.insert(rows, { heading = "Feeds" })
 	end
 	for _, feed in feeds.feeds do
-		row(feed.id, feed.title, if feed.error then "triangle-alert" else "rss", feed.unread, feed.error)
+		table.insert(rows, { id = feed.id, title = feed.title, icon = if feed.error then "triangle-alert" else "rss", unread = feed.unread, problem = feed.error })
+	end
+	local function row(i: number): Element
+		local one = rows[i]
+		if one.heading then
+			return ui.text { one.heading, class = "feed-reader-heading" }
+		end
+		return ui.row {
+			key = one.id,
+			class = "feed-reader-feed",
+			align = "center",
+			height = FEED - 2,
+			selected = state.view == one.id,
+			msg = { view = one.id },
+			tooltip = one.problem,
+			ui.icon { name = one.icon :: any, class = if one.problem then "feed-reader-problem" else "feed-reader-quiet" },
+			ui.text { one.title, truncate = true },
+			ui.spacer(),
+			one.unread > 0 and ui.text { many(one.unread), class = "feed-reader-count" },
+		}
 	end
 	return ui.column {
 		class = "feed-reader-side",
@@ -238,7 +243,7 @@ local function sidebar(feeds: any, state: State): Element
 				disabled = state.busy or state.address:match "%S" == nil,
 			},
 		},
-		ui.column { class = "feed-reader-feeds", grow = true, scroll = true, gap = "none", table.unpack(rows) },
+		ui.column { class = "feed-reader-feeds", grow = true, gap = "none", ui.list { id = "feeds", count = #rows, row_height = FEED, row = row } },
 	}
 end
 
@@ -251,10 +256,11 @@ local function list(feeds: any, state: State, back: boolean, coming: { any }): E
 	for _, one in feeds.feeds do
 		names[one.id] = one.title
 	end
-	local unread = false
+	local unread, short = false, false
 	local at
 	for i, entry in shown do
 		unread = unread or not entry.read
+		short = short or entry.excerpt == ""
 		if entry.id == state.open then
 			at = i
 		end
@@ -263,6 +269,14 @@ local function list(feeds: any, state: State, back: boolean, coming: { any }): E
 	local function beside(row: number): any
 		local entry = shown[row]
 		return if entry then { open = entry.id, row = row } else nil
+	end
+
+	-- Asked for each row, so only when some are shorter.
+	local height: any = ROW
+	if short then
+		height = function(i: number): number
+			return tall(shown[i])
+		end
 	end
 
 	local body
@@ -284,9 +298,7 @@ local function list(feeds: any, state: State, back: boolean, coming: { any }): E
 		body = ui.list {
 			id = "entries",
 			count = #shown,
-			row_height = function(i)
-				return tall(shown[i])
-			end,
+			row_height = height,
 			scroll_to = state.reveal,
 			row = function(i)
 				local entry = shown[i]
@@ -467,10 +479,10 @@ return component {
 		[".feed-reader-article"] = { background = "background" },
 		[".feed-reader-bar"] = { height = 44, padding = { 0, 12 }, gap = 6, border = "bottom", border_color = "border" },
 		[".feed-reader-add"] = { padding = { 10, 12 }, gap = 8, border = "bottom", border_color = "border" },
-		[".feed-reader-feeds"] = { padding = { 8, 0 } },
+		[".feed-reader-feeds"] = { padding = { 8, 0, 0, 0 } },
 		[".feed-reader-coming"] = { padding = { 12, 18 } },
-		[".feed-reader-heading"] = { padding = { 12, 18, 4, 18 }, size = "small", weight = "medium", color = "muted-foreground" },
-		[".feed-reader-feed"] = { margin = { 0, 8 }, padding = { 6, 10 }, radius = 8, gap = 8 },
+		[".feed-reader-heading"] = { padding = { 8, 18, 0, 18 }, size = "small", weight = "medium", color = "muted-foreground" },
+		[".feed-reader-feed"] = { margin = { 0, 8 }, padding = { 0, 10 }, radius = 8, gap = 8 },
 		[".feed-reader-feed:hover"] = { background = "list-hover" },
 		[".feed-reader-feed:selected"] = { background = "list-active" },
 		[".feed-reader-quiet"] = { color = "muted-foreground" },

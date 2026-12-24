@@ -219,3 +219,30 @@ fn many_feeds_asked_for_at_once_all_come() {
             .is_some_and(|feeds| feeds.len() == 30)
     });
 }
+
+#[test]
+fn many_feeds_with_news_are_told_together() {
+    let folder = tempfile::tempdir().unwrap();
+    let (server, _) = serve();
+    let none = crate::fetch::Validators::default();
+    {
+        let mut store = Store::open(&folder.path().join("feeds.sqlite")).unwrap();
+        let empty = crate::parse::Feed {
+            title: "Old".to_owned(),
+            site: None,
+            items: Vec::new(),
+        };
+        // Due at once, and each will have news.
+        for n in 0..40 {
+            let url = format!("{server}/feed.xml?{n}");
+            store.add(&url, &empty, &none, 0, 0).unwrap();
+        }
+    }
+    let rig = Rig::new(folder.path());
+    rig.shared(|data| data["refreshing"] == false && data["unread"] == 40);
+    let told = rig.seen.lock().unwrap();
+    let told = told
+        .iter()
+        .filter(|event| matches!(event, Event::Published { .. }));
+    assert!(told.count() < 10, "not once for each");
+}
