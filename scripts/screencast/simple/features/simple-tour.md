@@ -45,40 +45,40 @@ en: You get a new control and a new line on the chart, and your numbers stay.
 en: You can replace the whole layout, too. Ask it to compare two homes, and to hide the settings you don't use.
 
 ## 15
-en: Each request builds on the last, until the UI fits your case.
+en: Every change is kept, so you can go back to an earlier version.
 
 ## 16
-en: Ask for a wedding toast, and the draft opens in a text editor.
+en: When you like a UI, save it under a name.
 
 ## 17
-en: Edit it yourself, or ask the agent to. Here, it rewrites the toast around a story.
+en: Then open it again beside a new chat, and keep changing it.
 
 ## 18
-en: Ask for a website, and Simple switches to a coding layout. In Ask First mode, the agent needs your approval to create the project.
+en: Ask for a diagram, and the agent draws one you can edit.
 
 ## 19
-en: You get the files, an editor, a terminal, and a preview of the page.
+en: Move things yourself, and the agent works around you. It adds a step, and your change stays.
 
 ## 20
-en: Choose what the agent can do without asking: approve each step, accept edits, or only plan.
+en: Ask for a website, and Simple switches to a coding layout. In Ask First mode, the agent needs your approval to create the project.
 
 ## 21
-en: Past chats are saved with their UI. Search them, and star the ones you use often.
+en: You get the files, an editor, and a terminal. There's no room left for the page, so it opens in its own window.
 
 ## 22
-en: Reopen one, and the map, the budget, and the packing list are still there.
+en: Choose what the agent can do without asking: approve each step, accept edits, or only plan.
 
 ## 23
-en: Plugins add features to Simple. Turn one on, and it loads without a restart.
+en: Past chats are saved with their UI. Search them, and star the ones you use often.
 
 ## 24
-en: This one adds a sidebar that lists all your chats.
+en: Reopen one, and the map, the budget, and the packing list are still there.
 
 ## 25
-en: Add an MCP server, and your chats can use its tools.
+en: Plugins add features to Simple. Turn this one on, and a sidebar lists all your chats.
 
 ## 26
-en: Export a chat with its files and UI, to share it with someone.
+en: Add an MCP server, and your chats can use its tools.
 
 ## 27
-en: Go back to any chat, and carry on where you left it.
+en: Send a copy of a chat, and someone else can open it in Simple, with its UI.

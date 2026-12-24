@@ -18,7 +18,13 @@ server=
 stage=$(mktemp -d)
 trap '[ -z "$server" ] || kill "$server"; rm -rf "$stage"' EXIT
 
-python3 "$skill/scripts/guest/prepare.py" --machine "$machine"
+# In smaller pieces than the skill's, which Sheprd refuses.
+python3 -B -c '
+import sys
+sys.path.insert(0, sys.argv.pop(1))
+import prepare
+prepare.CHUNK = 6_000
+prepare.main()' "$skill/scripts/guest" --machine "$machine"
 
 mkdir "$stage/film" "$stage/serve"
 cp -R "$here/peer.py" "$here/reset.sh" "$here/sheprd-acp.sh" "$here/windows" "$here/site" \
@@ -68,5 +74,10 @@ defaults write com.apple.dock show-recents -bool false
 defaults write com.apple.dock magnification -bool false
 defaults write NSGlobalDomain _HIHideMenuBar -bool false
 killall Dock
+# Once per copy of the app, macOS says that it runs in the background, which
+# would be over the film: the first launch is here, and the notice swiped away.
+sh "$HOME/film/reset.sh"
+sleep 3
+"$HOME/film/drag" 1330 90 1590 90 300
 ' "$host"
 echo "$machine is ready"

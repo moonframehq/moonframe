@@ -26,9 +26,9 @@ FONT = "/System/Library/Fonts/SFNS.ttf"
 WINDOW = (252, 66, 1416, 912)
 SMALL = (552, 234, 816, 576)
 # The grid, by rows: a scene of the film, as it looks when that scene ends.
-GRID = [4, 6, 11, 17, None, 19, 15, 24, 7]
+GRID = [4, 6, 11, 19, None, 22, 14, 25, 7]
 # What each turns into in the opening.
-THEN = [9, 19, 13, 15, None, 24, 11, 6, 17]
+THEN = [9, 22, 13, 14, None, 25, 19, 6, 17]
 SMALL_SCENES = {4}  # before the window grew
 TILE = (466, 300)
 GAP = 40

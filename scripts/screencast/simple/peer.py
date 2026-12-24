@@ -81,7 +81,7 @@ def ask(title, command):
 def ideas():
     say("IDEA: Weekend in Big Sur | Plan a weekend trip from San Francisco to Big Sur, with the stops on a map.\n"
         "IDEA: Rent or buy? | Should I rent or buy a home?\n"
-        "IDEA: A wedding toast | Help me write a toast for my sister Maya's wedding to Tom.\n"
+        "IDEA: Bakery orders | Draw how an order moves through my bakery.\n"
         "IDEA: A bakery website | Build a small website for my bakery, Crumb.", 9)
 
 
@@ -140,18 +140,18 @@ def homes():
         "and still use their values.\n\nChange a price to see which one comes out ahead.")
 
 
-def toast():
+def order():
     time.sleep(0.5)
-    window("toast", 1.6)
-    say("I put a first draft beside our chat, and you can type straight into it. The brackets mark "
-        "what only you can fill in.\n\nIf you tell me one thing, make it a story: when did she show up for you?")
+    window("order", 1.6)
+    say("Here's an order, from the website to the door. You can move, rename and add things yourself, "
+        "and I'll see the diagram as you left it.")
 
 
-def story():
-    time.sleep(0.6)
-    window("toast-story", 1.5)
-    say("That's the heart of it. I built the toast around the soup, and dropped the brackets.\n\n"
-        "Read it aloud once: it should take about a minute.")
+def text():
+    time.sleep(0.4)
+    tool("Look at the window", "read", 0.5)
+    window("order-text", 1.5)
+    say("I added the text message before pickup. **Deliver** is where you put it.")
 
 
 def bakery():
@@ -171,12 +171,15 @@ def bakery():
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     time.sleep(0.6)
     window("bakery", 1.2)
-    say("Your bakery has a page. The files are on the left, with an editor and a shell, and the page is beside them.\n\n"
+    say("Your bakery has a page. The files are on the left, with an editor and a shell, and the page is in a window of its own.\n\n"
         "Change the code yourself, or tell me what to change.")
 
 
-SCENES = [("IDEA:", ideas), ("spare room", room), ("two homes", homes), ("sky blue", sky), ("budget", budget), ("packing", packing), ("Big Sur", trip), ("rent or buy", rent),
-          ("six hours", story), ("toast", toast), ("bakery", bakery)]
+# Whole phrases: the brief that goes with a chat's first prompt has many words.
+SCENES = [("IDEA:", ideas), ("room I'd rent out", room), ("two homes side by side", homes),
+          ("Why is the sky blue", sky), ("Add a budget", budget), ("Add a packing list", packing),
+          ("weekend trip from San", trip), ("rent or buy a home", rent), ("text message when", text),
+          ("how an order moves", order), ("website for my bakery", bakery)]
 
 
 def turn(request):
