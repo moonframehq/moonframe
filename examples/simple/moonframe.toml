@@ -6,6 +6,7 @@ keep = []
 name = "simple"
 plugins = [
   # keep-sorted start
+  "../plugins/caffeine",
   "../plugins/checklist",
   "../plugins/countdown",
   "../plugins/focus-timer",

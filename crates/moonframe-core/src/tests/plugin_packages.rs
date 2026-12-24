@@ -270,6 +270,72 @@ fn a_countdown_shows_the_nearest_day_to_come() {
     assert!(words(&ws, "countdown").contains("January 2027"));
 }
 
+/// What the plugin asked `app:awake`: the screen's state, or nothing to let go.
+fn holds(ws: &mut Workspace) -> Vec<Option<bool>> {
+    (ws.take_requests().into_iter())
+        .filter_map(|(_, request)| match request {
+            Request::Awake(crate::Awake::Hold { display, .. }) => Some(Some(display)),
+            Request::Awake(crate::Awake::Release) => Some(None),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn caffeine_holds_until_told_until_chats_finish_or_for_a_time() {
+    let (_user, mut ws) = simple("caffeine");
+    assert_eq!(holds(&mut ws), []);
+    let cup = |ws: &mut Workspace, msg: Value| tell(ws, "caffeine", "caffeine", msg);
+    let chat = |ws: &mut Workspace, status: &str, turn: Option<&str>, waiting: bool| {
+        let view = turn.map(|status| json!({ "status": status }));
+        let chat = json!({ "id": "a", "owner": "shell", "status": status, "waiting": waiting, "view": view });
+        host(ws, "chat", json!({ "available": true, "chats": [chat] }));
+    };
+
+    // A click, and another; the screen may sleep if the user says so.
+    cup(&mut ws, json!("toggle"));
+    cup(&mut ws, json!({ "pick": "screen" }));
+    cup(&mut ws, json!("toggle"));
+    assert_eq!(holds(&mut ws), [Some(true), Some(false), None]);
+    cup(&mut ws, json!({ "pick": "screen" }));
+
+    // Nothing works, so there is nothing to wait for.
+    cup(&mut ws, json!({ "pick": "chats" }));
+    assert_eq!(holds(&mut ws), []);
+    chat(&mut ws, "live", Some("working"), false);
+    cup(&mut ws, json!({ "pick": "chats" }));
+    assert_eq!(holds(&mut ws), [Some(true)]);
+    // One connecting again likely still works.
+    chat(&mut ws, "reconnecting", None, false);
+    assert_eq!(holds(&mut ws), []);
+    chat(&mut ws, "live", Some("working"), true);
+    assert_eq!(holds(&mut ws), [None], "one that asks waits for the user");
+
+    // A click's hold outlasts the chats.
+    chat(&mut ws, "live", Some("working"), false);
+    cup(&mut ws, json!("toggle"));
+    chat(&mut ws, "live", Some("idle"), false);
+    assert_eq!(holds(&mut ws), [Some(true)]);
+
+    sent(&mut ws, "clock");
+    cup(&mut ws, json!({ "minutes": 60 }));
+    assert_eq!(sent(&mut ws, "clock"), [data(
+        json!({ "start": "caffeine", "seconds": 3600 })
+    )]);
+    let clock = "provider:clock";
+    let left = json!({ "clock": "caffeine", "left": 2400, "ends": 1_800_000_000 });
+    tell(&mut ws, clock, "caffeine", left);
+    assert_eq!(words(&ws, "caffeine"), "40 min");
+    holds(&mut ws);
+    let done = json!({ "clock": "caffeine", "done": true });
+    tell(&mut ws, clock, "caffeine", done.clone());
+    assert_eq!(holds(&mut ws), [None]);
+    // A timer that ends late does not end the next hold.
+    cup(&mut ws, json!("toggle"));
+    tell(&mut ws, clock, "caffeine", done);
+    assert_eq!(holds(&mut ws), [Some(true)]);
+}
+
 fn pull(number: u32, author: &str, reviewers: &[&str]) -> Value {
     json!({
         "number": number, "title": format!("Change {number}"), "state": "open", "draft": false,
