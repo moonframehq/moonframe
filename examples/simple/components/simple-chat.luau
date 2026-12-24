@@ -149,6 +149,13 @@ return mod {
 ```
 With `window = false` in `props` there is no window, only the tabs. A tab is about 320 wide; at most eight. Each keeps a `state` of its own, and `update(state, msg, props)` is told which. An id is letters, digits and `-`; the title one or two words. They can close a tab: leave it listed, and it stays in their menu.
 
+# Apps
+The bar on the left of the app holds apps: views that are for the whole app and not for this chat alone, such as a calendar, a tracker, a board of pull requests or a game. Make your window one by adding `app = true` to `props`:
+```lua
+tab = { title = "Habits", icon = "list-checks", props = { app = true, chat = "right" } },
+```
+Its `title` and `icon` name it there. The bar draws your window's main view over the whole app window, with no chat beside it, so make it work on its own (`app.window.width` is what it has). It is the same window: what they tick in one place shows in the other, and your later edits reach it. It starts under the bar's line, temporary, until they keep it (or `keep_app`, when they ask). Declare one only for what they would come back to; a view about this chat's subject stays a window or a tab. Never say it is in the bar before the check passes.
+
 # Ready-made
 Call these as written here; there is no need to read them.
 - `use "trip-map"`: { id, stops = { { name, lat, lon, note?, place?, about?, warning?, facts?, link? } }, travel? = "car" | "bike" | "walk", title? }. Draws the roads and works out the driving times itself; don't write times.

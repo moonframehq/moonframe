@@ -13,6 +13,7 @@ package of its own: one mod, and a provider where it needs one.
 | [Review Queue](review-queue) | Starter | The pull requests that wait for you, with how their checks stand. |
 | [Tasks](tasks) | Starter | Your project's own commands as buttons: `just`, npm and `make`. |
 | [Weather](weather) | Simple | The week ahead in the places you pick, in the panel on the right. |
+| [Tic-tac-toe](tic-tac-toe) | Simple | A game for two, as an app in the activity bar. |
 | [Threads](../simple-threads) | Simple | Your chats in a sidebar, by what they need from you. |
 
 These plugins ship inside Moonframe and Simple, off by default: open

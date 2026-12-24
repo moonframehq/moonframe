@@ -33,6 +33,7 @@ impl Chats {
             "examples": state.examples.shared(),
             "history": state.history.shared,
             "saved": state.versions.shared(),
+            "bar": state.bar.shared(),
             "versions": versions::shared(&state),
             "auto": auto::shared(&state),
         });

@@ -175,6 +175,20 @@ can ask Claude.
 - It keeps chats apart from each other, not from a program on your Mac:
   an agent you let run any command can do what you can.
 
+## The activity bar
+
+The bar on the left holds apps: views for the whole app, not for one chat. It
+shows once there is one, and the top bar and status line join it as a frame.
+
+- A chat's agent makes one by saying so in its window (`app = true` in
+  `tab.props`). It shows under the bar's line, the newest three, until you keep
+  it (the pin, or its menu).
+- The pin in the top bar keeps any chat's window. A kept app stays after its
+  chat is deleted, as its window was.
+- A plugin's mod of `region = "activity"` is above the line from the start.
+
+What is kept, and what you took off, is the same in every window of Simple.
+
 ## Plugins
 
 A package can add to Simple in three places, without changing it. A mod names

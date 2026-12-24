@@ -31,6 +31,8 @@ pub(crate) const ACTIONS: &[&str] = &[
     "auto",
     "resume",
     "favorite",
+    "keep_app",
+    "drop_app",
     "close",
     "export",
     "send_copy",

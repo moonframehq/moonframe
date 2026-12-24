@@ -105,6 +105,7 @@ mod shell;
 mod sign_in;
 mod simple;
 mod simple_accounts;
+mod simple_apps;
 mod simple_calendars;
 mod simple_copies;
 mod simple_examples;

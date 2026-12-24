@@ -19,6 +19,10 @@ return style {
 		[".simple-bar:joined"] = { border = "bottom", border_color = "border" },
 		[".pane-bar"] = { padding = { 0, 6, 0, 14 }, border = "bottom", border_color = "border" },
 		[".simple-refused"] = { padding = { 6, 16 } },
+		-- With an app in the activity bar: the top bar, the bar and the status
+		-- line are one frame around the rest.
+		[".simple-frame"] = { background = "secondary" },
+		[".simple-card"] = { background = "background", border = "all", border_color = "border", radius = 10 },
 		-- What packages add: a sidebar, a panel, a status line.
 		[".simple-sidebar"] = { background = "secondary/50" },
 		-- It slides as the window's panes do.

@@ -5,6 +5,8 @@
 local side_panel = use "side-panel"
 
 type Props = {
+	-- The frame has the bar, over the sidebar too.
+	framed: boolean?,
 	bar: any,
 	main: any,
 	lights: any,
@@ -29,6 +31,7 @@ return component {
 	when = "Simple's shell only: it hears `resized` as the panel is dragged wider.",
 	props = {
 		["bar"] = "what is over the chat, its window and the panel",
+		["framed"] = "the frame draws the bar instead (components/simple-frame)",
 		["main"] = "the chat and its window",
 		["lights"] = "the room for the window's own buttons, over the sidebar",
 		["toggle"] = "the button that hides the sidebar",
@@ -68,13 +71,13 @@ return component {
 				visible = props.sidebar,
 				lazy = true,
 				gap = "none",
-				ui.row { class = "simple-bar", drag = true, height = 40, shrink = false, align = "center", props.lights, ui.spacer(), props.toggle },
+				not props.framed and ui.row { class = "simple-bar", drag = true, height = 40, shrink = false, align = "center", props.lights, ui.spacer(), props.toggle },
 				ui.region { name = "sidebar" },
 			},
 			ui.pane {
 				min = 280,
 				gap = "none",
-				props.bar,
+				not props.framed and props.bar,
 				ui.hsplit {
 					id = "panel",
 					resize = "resized",
