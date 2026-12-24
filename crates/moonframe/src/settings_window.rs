@@ -1,9 +1,17 @@
-//! The app's Settings: what it is connected to and who may read it, and its
-//! plugins. The host owns this window, not a mod, so nothing an agent wrote
-//! can let itself read an account, or pass for this.
+//! The app's Settings: the pages the app brings, what it is connected to and
+//! who may read it, and its plugins. The host owns this window, not a mod, so
+//! nothing an agent wrote can let itself read an account, or pass for this.
+//!
+//! An app's page is one of its own mods with `region = "settings"`, named in
+//! the navigation by its `tab`. A package's or the user's mod is never one.
 
 use {
-    crate::{actions::Dismiss, paths::Folders, plugins_window::PluginsWindow},
+    crate::{
+        actions::Dismiss,
+        app::{MoonframeApp, window_state},
+        paths::Folders,
+        plugins_window::PluginsWindow,
+    },
     connections::ConnectionsPage,
     gpui_kit::{
         component::{ActiveTheme as _, Icon, Root},
@@ -11,6 +19,7 @@ use {
         *,
     },
     moonframe_connections::Connections,
+    moonframe_core::Titlebar,
     std::path::PathBuf,
 };
 
@@ -19,26 +28,30 @@ mod connections;
 const WIDTH: f32 = 860.;
 const HEIGHT: f32 = 560.;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Page {
     // keep-sorted start
+    /// The app's mod of this name.
+    App(SharedString),
     Connections,
     Plugins,
     // keep-sorted end
 }
 
-impl Page {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Connections => "Connections",
-            Self::Plugins => "Plugins",
-        }
-    }
+/// What the navigation shows of a page the app brings.
+#[derive(PartialEq)]
+pub(crate) struct AppPage {
+    pub(crate) name: SharedString,
+    pub(crate) title: SharedString,
+    pub(crate) icon: SharedString,
+}
 
-    fn icon(self) -> &'static str {
+impl Page {
+    /// Its name and icon in the navigation, for one the host draws.
+    fn shown(&self) -> (&'static str, &'static str) {
         match self {
-            Self::Connections => "icons/link.svg",
-            Self::Plugins => "icons/plug.svg",
+            Self::Plugins => ("Plugins", "icons/layout-dashboard.svg"),
+            Self::App(_) | Self::Connections => ("Connections", "icons/link.svg"),
         }
     }
 }
@@ -48,6 +61,12 @@ pub(crate) type Opened = (WindowHandle<Root>, WeakEntity<SettingsWindow>);
 
 pub(crate) struct SettingsWindow {
     page: Page,
+    /// The app whose pages these are.
+    app: Option<Entity<MoonframeApp>>,
+    /// The app's pages as the navigation last had them.
+    listed: Vec<AppPage>,
+    /// The app's page that was told it shows.
+    showing: Option<SharedString>,
     folders: Folders,
     /// A list of plugins to read instead of the published one.
     list: Option<PathBuf>,
@@ -60,6 +79,7 @@ pub(crate) struct SettingsWindow {
 impl SettingsWindow {
     pub(crate) fn open(
         page: Page,
+        app: Option<Entity<MoonframeApp>>,
         connections: Connections,
         folders: Folders,
         list: Option<PathBuf>,
@@ -83,7 +103,8 @@ impl SettingsWindow {
         crate::opening::window(
             options,
             move |window, cx| {
-                let view = cx.new(|cx| Self::new(page, connections, folders, list, window, cx));
+                let view =
+                    cx.new(|cx| Self::new(page, app, connections, folders, list, window, cx));
                 *making.borrow_mut() = Some(view.downgrade());
                 cx.new(|cx| Root::new(view, window, cx))
             },
@@ -98,14 +119,32 @@ impl SettingsWindow {
 
     fn new(
         page: Page,
+        app: Option<Entity<MoonframeApp>>,
         connections: Connections,
         folders: Folders,
         list: Option<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        if let Some(app) = &app {
+            // The app changes as a chat streams: draw only for what shows of
+            // it here, one of its pages or their names in the navigation.
+            cx.observe(app, |this, app, cx| {
+                let listed = app.read(cx).settings_pages();
+                if matches!(this.page, Page::App(_)) || listed != this.listed {
+                    this.listed = listed;
+                    cx.notify();
+                }
+            })
+            .detach();
+        }
+        cx.on_release(|this: &mut Self, cx| this.leave(cx)).detach();
+        let listed = app.as_ref().map(|app| app.read(cx).settings_pages());
         let mut this = Self {
-            page,
+            page: page.clone(),
+            app,
+            listed: listed.unwrap_or_default(),
+            showing: None,
             folders,
             list,
             connections: cx.new(|cx| ConnectionsPage::new(connections, cx)),
@@ -116,9 +155,25 @@ impl SettingsWindow {
         this
     }
 
+    /// Whether the pages are `app`'s.
+    pub(crate) fn belongs_to(&self, app: &Entity<MoonframeApp>) -> bool {
+        self.app.as_ref() == Some(app)
+    }
+
     pub(crate) fn show(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
-        self.page = page;
+        self.page = page.clone();
+        if self
+            .showing
+            .as_ref()
+            .is_some_and(|shown| page != Page::App(shown.clone()))
+        {
+            self.leave(cx);
+        }
         match (page, &self.plugins) {
+            (Page::App(name), _) => {
+                self.focus.focus(window, cx);
+                self.enter(name, window, cx);
+            },
             (Page::Connections, _) => self.focus.focus(window, cx),
             (Page::Plugins, Some(plugins)) => {
                 plugins.update(cx, |plugins, cx| plugins.focus_search(window, cx));
@@ -132,12 +187,36 @@ impl SettingsWindow {
         cx.notify();
     }
 
+    /// Tells the app's page `name` that it shows, as a mod's own window does.
+    fn enter(&mut self, name: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(app) = &self.app {
+            let state = window_state(Titlebar::System, window, cx);
+            app.update(cx, |app, cx| app.sync_mod_window(&name, Some(state), cx));
+            self.showing = Some(name);
+        }
+    }
+
+    fn leave(&mut self, cx: &mut App) {
+        if let (Some(app), Some(name)) = (&self.app, self.showing.take()) {
+            app.update(cx, |app, cx| app.sync_mod_window(&name, None, cx));
+        }
+    }
+
     fn navigation(&self, cx: &Context<Self>) -> Div {
         let theme = cx.theme();
-        // A sealed app keeps the plugins it was built with.
-        let pages = [Page::Connections, Page::Plugins]
+        let app = self.app.as_ref().map(|app| app.read(cx).settings_pages());
+        let app = app
             .into_iter()
-            .filter(|page| *page != Page::Plugins || !cfg!(feature = "sealed"));
+            .flatten()
+            .map(|page| (Page::App(page.name), page.title, page.icon));
+        // A sealed app keeps the plugins it was built with.
+        let host = [Page::Connections, Page::Plugins]
+            .into_iter()
+            .filter(|page| *page != Page::Plugins || !cfg!(feature = "sealed"))
+            .map(|page| {
+                let (label, icon) = page.shown();
+                (page, SharedString::from(label), SharedString::from(icon))
+            });
         div()
             .flex_none()
             .w(px(180.))
@@ -149,11 +228,12 @@ impl SettingsWindow {
             .bg(theme.sidebar)
             .border_r_1()
             .border_color(theme.border)
-            .children(pages.map(|page| {
+            .children(app.chain(host).map(|(page, label, icon)| {
                 let shown = page == self.page;
+                let selector = format!("settings-{label}");
                 div()
-                    .id(page.label())
-                    .debug_selector(move || format!("settings-{}", page.label()))
+                    .id(label.clone())
+                    .debug_selector(move || selector)
                     .h(px(32.))
                     .px(px(10.))
                     .flex()
@@ -164,25 +244,42 @@ impl SettingsWindow {
                     .when(!shown, |row| row.hover(|row| row.bg(theme.list_hover)))
                     .child(
                         Icon::default()
-                            .path(page.icon())
+                            .path(icon)
                             .size(px(15.))
                             .text_color(theme.muted_foreground),
                     )
-                    .child(page.label())
+                    .child(label)
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.show(page, window, cx);
+                        this.show(page.clone(), window, cx);
                     }))
             }))
     }
 }
 
 impl Render for SettingsWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        let page: AnyElement = match (self.page, &self.plugins) {
-            (Page::Plugins, Some(plugins)) => plugins.clone().into_any_element(),
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A reload can change where a mod comes from while its page shows.
+        if let (Page::App(name), Some(app)) = (&self.page, &self.app)
+            && !(app.read(cx).settings_pages().iter()).any(|page| page.name == *name)
+        {
+            self.leave(cx);
+            self.page = Page::Connections;
+        }
+        let mut pages = Vec::new();
+        let page: AnyElement = match (&self.page, &self.plugins, &self.app) {
+            (Page::App(name), _, Some(app)) => {
+                let (content, animating, browsed) =
+                    app.update(cx, |app, cx| app.mod_window_content(name, window, cx));
+                if animating {
+                    window.request_animation_frame();
+                }
+                pages = browsed;
+                content
+            },
+            (Page::Plugins, Some(plugins), _) => plugins.clone().into_any_element(),
             _ => self.connections.clone().into_any_element(),
         };
+        let theme = cx.theme();
         div()
             .key_context("Settings")
             .track_focus(&self.focus)
@@ -201,6 +298,15 @@ impl Render for SettingsWindow {
             .font_family(theme.font_family.clone())
             .text_size(theme.font_size)
             .child(self.navigation(cx))
-            .child(div().flex_1().min_w_0().h_full().child(page))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .child(page),
+            )
+            .child(crate::browser::presenter(pages))
     }
 }

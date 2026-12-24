@@ -4539,6 +4539,7 @@ export type App = {
 	audio: ProviderAudioPublished?,
 	clock: ProviderClockPublished?,
 	diagrams: ProviderDiagramsPublished?,
+	feeds: ProviderFeedsPublished?,
 	system: ProviderSystemPublished?,
 	t3: ProviderT3Published?,
 	words: ProviderWordsPublished?,
@@ -5141,6 +5142,57 @@ type ProviderDiagramsPublished = {
 	diagrams: { ProviderDiagramsShown },
 }
 type ProviderDiagramsMessage = { close: string }
+type ProviderFeedsFeed = {
+	id: string,
+	title: string,
+	-- "example.com": where it is from.
+	host: string,
+	-- "https://example.com": its site, never a page of it.
+	site: string?,
+	unread: number,
+	-- Why it could not be fetched last time.
+	error: string?,
+}
+type ProviderFeedsEntry = {
+	id: string,
+	-- Its feed's id.
+	feed: string,
+	title: string,
+	excerpt: string,
+	author: string?,
+	-- Unix seconds.
+	time: number,
+	read: boolean,
+	starred: boolean,
+}
+type ProviderFeedsPublished = {
+	available: boolean,
+	-- Why it is not available.
+	error: string?,
+	refreshing: boolean,
+	unread: number,
+	feeds: { ProviderFeedsFeed },
+	-- Newest first: a share of each feed's newest, and the starred.
+	entries: { ProviderFeedsEntry },
+}
+type ProviderFeedsMessage = { add: string, id: string? }
+	| { followed: string, id: string? }
+	| { open: string, id: string? }
+	| { read_all: boolean | string, id: string? }
+	| { refresh: boolean, id: string? }
+	| { remove: string, id: string? }
+	| { star: string, on: boolean, id: string? }
+	| { unread: string, id: string? }
+type ProviderFeedsArticle = {
+	id: string,
+	feed: string,
+	title: string,
+	author: string?,
+	time: number,
+	link: string?,
+	html: string,
+	text: string,
+}
 type ProviderSystemPublished = {
 	-- Fractions from 0 to 1.
 	cpu: number,
@@ -5282,6 +5334,7 @@ type SendMessages = {
 	["provider:audio"]: ProviderAudioMessage,
 	["provider:clock"]: ProviderClockMessage,
 	["provider:diagrams"]: ProviderDiagramsMessage,
+	["provider:feeds"]: ProviderFeedsMessage,
 	["provider:system"]: ProviderSystemMessage,
 	["provider:t3"]: ProviderT3Message,
 	["provider:words"]: ProviderWordsMessage,
@@ -6780,6 +6833,17 @@ type UseErrorStateProps = {
 	read retrying: boolean?,
 	read to: string?,
 }
+type UseFeedFollowProps = { read id: string, read url: string }
+type UseFeedReaderProps = {
+	read id: string?,
+	read compact: boolean?,
+	read sidebar: boolean?,
+	read follow: { any }?,
+	read height: number?,
+	read feeds: any,
+	read to: string?,
+}
+type UseFeedReaderState = any
 type UseFeedbackProps = {
 	read open: boolean?,
 	read dismiss: any,
@@ -9221,6 +9285,8 @@ type UseProps = {
 	["emoji-picker"]: UseEmojiPickerProps,
 	["empty-state"]: UseEmptyStateProps,
 	["error-state"]: UseErrorStateProps,
+	["feed-follow"]: UseFeedFollowProps,
+	["feed-reader"]: UseFeedReaderProps,
 	["feedback"]: UseFeedbackProps,
 	["file-card"]: UseFileCardProps,
 	["file-icon"]: UseFileIconProps,

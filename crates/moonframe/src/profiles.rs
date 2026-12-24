@@ -391,7 +391,7 @@ fn update(user: &Path, shipped: &[PathBuf], name: &str, yes: bool) -> Result<(),
     // With no app here, the profile is of one bundled elsewhere, or its app
     // is off: which mods it trusts is not known, so every mod is asked about.
     let known = packages::enabled_layers(&profile, true).1.is_some();
-    let updated = packages::print_update(&profile, None, &|contents| {
+    let updated = packages::print_update(&profile, None, &[], &|contents| {
         // The app may change its requirements; an update refuses a package
         // that changes its kind.
         let any = packages::all_mods(contents);
@@ -478,6 +478,22 @@ fn print_paths(user: &Path, name: &str) -> Result<(), String> {
     }
     for package in packages {
         println!("package\t{}", package.display());
+    }
+    for source in &manifest.plugins {
+        let Some(path) = packages::beside(Some(&app.path), source)? else {
+            return Err(format!(
+                "{}: `plugins` entry `{source}` must be a ./ or ../ path inside the app's repository",
+                app.path.display()
+            ));
+        };
+        if !path.is_dir() {
+            return Err(format!(
+                "{}: shipped plugin `{source}` not found at {}",
+                app.path.display(),
+                path.display()
+            ));
+        }
+        println!("plugin\t{}", path.display());
     }
     Ok(())
 }

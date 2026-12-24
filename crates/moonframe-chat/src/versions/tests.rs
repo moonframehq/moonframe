@@ -47,7 +47,12 @@ impl App {
             ..Editable::default()
         };
         let kept = Some(self.dir.path().join("kept"));
-        Versions::restore(kept, Some(&editable), &lock(&self.shared).chats)
+        let cwds: Vec<String> = lock(&self.shared)
+            .chats
+            .iter()
+            .map(|chat| chat.cwd.clone())
+            .collect();
+        Versions::restore(kept, Some(&editable), Some(&cwds))
     }
 
     fn chat(&self, id: &str, window: &str) {
@@ -267,7 +272,7 @@ fn a_saved_ui_stays_as_it_was_until_it_is_updated() {
     assert_eq!(listed["list"][0]["name"], "Runs");
     // It outlives its chat, whose versions do not.
     let chat = lock(&app.shared).chats.remove(0);
-    lock(&app.shared).versions.closed(&chat);
+    closed(&app.shared, &[(chat.id, chat.cwd)]);
     assert_eq!(app.text("saved-1/main.luau"), "a calendar with rain");
     let until = Instant::now() + Duration::from_secs(20);
     while app.dir.path().join("kept/window-1").exists() {
@@ -376,6 +381,38 @@ fn a_window_with_a_link_for_a_folder_is_not_written_through() {
     assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
     // And the window is as it was.
     assert_eq!(app.text("window-1/main.luau"), "a calendar");
+}
+
+/// With a history a chat leaves memory while its versions stay, and a version
+/// may still be being made of it as it goes.
+#[test]
+fn a_chat_that_only_left_memory_keeps_its_versions() {
+    let app = two_versions();
+    let (job, chat) = {
+        let mut state = lock(&app.shared);
+        let job = state.versions.job(&state.chats[0]).unwrap();
+        (job, state.chats.remove(0))
+    };
+    let index = app.dir.path().join("kept/window-1").join(INDEX);
+    let change = || change(&app.shared, &job, &Now::default(), |_, _, _| Ok(()));
+    change().unwrap();
+    assert!(index.exists());
+    let restored = |cwds: Option<&[String]>| {
+        let editable = Editable {
+            layers: vec![("user".to_owned(), app.dir.path().join("user"))],
+            ..Editable::default()
+        };
+        let kept = Some(app.dir.path().join("kept"));
+        Versions::restore(kept, Some(&editable), cwds).windows.len()
+    };
+    assert_eq!(restored(Some(std::slice::from_ref(&chat.cwd))), 1);
+    // The history could not be read, so nobody knows whose they are.
+    assert_eq!(restored(None), 1);
+    assert!(index.exists());
+    closed(&app.shared, &[(chat.id, chat.cwd)]);
+    change().unwrap();
+    assert!(!index.exists());
+    assert!(lock(&app.shared).versions.windows.is_empty());
 }
 
 /// Waits for the answer to `action`, asked with [`App::tell`].

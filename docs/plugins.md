@@ -28,7 +28,9 @@ Reading what is said in your chats, and putting a message in the chat's box, are
 asked about too (see [Your chats](#your-chats)).
 
 `moonframe mod install owner/repo` does the same from a terminal, and
-`moonframe mod update` fetches the latest of a plugin added without a commit.
+`moonframe mod update` fetches the latest of a plugin added without a commit. It also
+replaces a plugin that came with the app with the one the app ships now, asking
+first about anything new it wants to do; edits made to the installed copy are lost.
 An app built sealed has no Plugins… item.
 
 ## Where it shows

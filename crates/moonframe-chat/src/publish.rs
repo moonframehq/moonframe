@@ -1,0 +1,77 @@
+//! What the provider shares as `app.chat`.
+
+use {
+    crate::{Chats, auto, lock, missing, now_ms, project, room, versions},
+    moonframe_core::Data,
+    moonframe_providers::Handle,
+    serde_json::json,
+};
+
+impl Chats {
+    pub(crate) fn publish(&self, host: &Handle) {
+        let mut state = lock(&self.state);
+        if state.unsaved {
+            state.unsaved = false;
+            self.save(&state);
+            state.keep_records();
+        }
+        if !std::mem::take(&mut state.dirty) {
+            return;
+        }
+        let now = now_ms();
+        state.ticking = state.chats.iter().any(project::ticking);
+        state.published_ms = now;
+        let program = self.program.as_ref().map(|path| path.display().to_string());
+        let (copies, copies_entries) = state.copies.shared_data();
+        let mut published = json!({
+            "available": program.is_some(),
+            "program": program,
+            "agents": state.agents,
+            "default": missing::default(&self.default_agent, &state.agents),
+            "cwd": self.cwd.display().to_string(),
+            "chats": [],
+            "examples": state.examples.shared(),
+            "history": state.history.shared,
+            "saved": state.versions.shared(),
+            "versions": versions::shared(&state),
+            "auto": auto::shared(&state),
+        });
+        if !self.list_only.is_empty() {
+            published["list_only_mods"] = json!(self.list_only);
+        }
+        if self.program.is_none() {
+            published["reason"] = json!(
+                "sheprd-acp was not found: install Sheprd, or set `program` in \
+                 providers/chat"
+            );
+        }
+        if let Some(error) = &self.fixture_error {
+            published["warning"] = json!(error);
+        } else if let Some(missing) = &self.missing {
+            published["warning"] = json!(format!(
+                "`program` {} is not a file; sheprd-acp was looked for instead",
+                missing.display()
+            ));
+        }
+        let chats = room::share_with_reserved(
+            &state.chats,
+            &state.shown,
+            self.raw,
+            now,
+            &published,
+            copies_entries,
+        );
+        published["chats"] = json!(chats);
+        let controls = state.controls.clone();
+        drop(state);
+        match moonframe_providers::from_json(&published) {
+            Ok(Data::Map(mut fields)) => {
+                fields.insert("controls".to_owned(), controls);
+                fields.insert("copies".to_owned(), copies);
+                host.publish(Data::Map(fields));
+            },
+            Ok(data) => host.publish(data),
+            Err(problem) => host.fail(problem.to_string()),
+        }
+    }
+}

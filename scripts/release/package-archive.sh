@@ -20,6 +20,7 @@ mkdir -p "$root"
 cp "$binary" "$root/"
 cp LICENSE README.md "$root/"
 scripts/stage-app.sh "$root/app" >/dev/null
+scripts/stage-starter-plugins.sh "$root/plugins"
 # With no folder given, the binary must find the app beside it and load
 # every module of it, headlessly.
 "$root/$(basename "$binary")" --check --no-user

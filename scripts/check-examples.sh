@@ -15,6 +15,7 @@ trap 'rm -rf "$user"' EXIT
 
 found=0
 for manifest in examples/*/moonframe.toml; do
+    grep -q '^\[app\]' "$manifest" || continue
     app=$(basename "$(dirname "$manifest")")
     "$binary" --user "$user" app link "examples/$app" --yes >/dev/null
     "$binary" --user "$user" --profile "$app" --check | cut -c1-120

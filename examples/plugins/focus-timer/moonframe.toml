@@ -1,0 +1,4 @@
+[plugin]
+description = "Time to focus, then a break, in the status line"
+miniature   = '{"mark":[{"icon":{"name":"timer","ink":"muted-foreground"}},{"bar":{"width":0.2,"ink":"muted-foreground/40"}}]}'
+title       = "Focus Timer"

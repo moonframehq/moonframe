@@ -123,7 +123,11 @@ def main():
     args = parse_args()
     if not Path(args.binary).exists():
         sys.exit(f"viewbench: no {args.binary}; build it with: cargo build --release -p moonframe-app")
-    examples = sorted(path.parent.name for path in (REPO / "examples").glob("*/moonframe.toml"))
+    examples = sorted(
+        path.parent.name
+        for path in (REPO / "examples").glob("*/moonframe.toml")
+        if "[app]" in path.read_text()
+    )
     # Only names of apps here: never a path, which could reach outside.
     if args.app != "app" and args.app not in examples:
         sys.exit(f"viewbench: no example app named {args.app}; these are: {', '.join(examples)}")

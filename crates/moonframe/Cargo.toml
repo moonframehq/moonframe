@@ -110,6 +110,9 @@ crash = []
 # `ui.diagram`: diagrams drawn, laid out and edited by moonframe-diagram.
 # Off by default; the starter turns it on.
 diagram = ["dep:image", "dep:moonframe-diagram", "dep:moonframe-diagrams", "moonframe-diagram/view"]
+# The `feeds` native provider (`app.feeds`): RSS, Atom and JSON feeds the user
+# follows, for `use "feed-reader"`. Off by default; the starter turns it on.
+feeds = ["dep:moonframe-feeds"]
 # The `diskmap` native provider (`app.diskmap`): fast local disk-usage
 # scanning, squarified treemap layout and reclaimable findings on disktree.
 # Off by default; the starter turns it on.
@@ -367,6 +370,7 @@ moonframe-docs                = { optional = true, workspace = true }
 moonframe-documents           = { optional = true, workspace = true }
 moonframe-edit                = { optional = true, workspace = true }
 moonframe-edits               = { optional = true, workspace = true }
+moonframe-feeds               = { optional = true, workspace = true }
 moonframe-forge               = { optional = true, workspace = true }
 moonframe-fs                  = { optional = true, workspace = true }
 moonframe-git                 = { optional = true, workspace = true }

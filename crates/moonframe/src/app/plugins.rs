@@ -18,13 +18,17 @@ pub(super) fn on_actions(cx: &mut App) {
     });
     #[cfg(feature = "connections")]
     cx.on_action(|_: &ShowSettings, cx| {
-        // Its key works in every app; one with nothing connected has none.
-        if moonframe_connections::shared().is_empty() {
-            return;
-        }
+        use crate::settings_window::Page;
         if let Some(app) = hub::front(cx) {
             app.update(cx, |app, cx| {
-                app.show_settings(crate::settings_window::Page::Connections, cx);
+                let page = match app.settings_pages().into_iter().next() {
+                    Some(first) => Page::App(first.name),
+                    // Its key works in every app; one with nothing connected
+                    // and no page of its own has none.
+                    None if moonframe_connections::shared().is_empty() => return,
+                    None => Page::Connections,
+                };
+                app.show_settings(page, cx);
             });
         }
     });
@@ -67,6 +71,31 @@ impl MoonframeApp {
 
 #[cfg(feature = "connections")]
 impl MoonframeApp {
+    /// The pages the app brings to Settings: its own mods of the `settings`
+    /// region, in their order. A package's or the user's is never one.
+    pub(crate) fn settings_pages(&self) -> Vec<crate::settings_window::AppPage> {
+        let workspace = &self.workspace;
+        (workspace.region("settings").into_iter())
+            .filter(|name| workspace.shipped_module(name))
+            .filter_map(|name| {
+                let meta = workspace.slot(name)?.meta()?;
+                let tab = meta.tab.as_ref();
+                let title = (tab.and_then(|tab| tab.title.clone()))
+                    .or_else(|| meta.title.clone())
+                    .unwrap_or_else(|| name.to_owned());
+                let icon = tab.and_then(|tab| tab.icon.as_ref());
+                Some(crate::settings_window::AppPage {
+                    name: name.to_owned().into(),
+                    title: title.into(),
+                    icon: icon.map_or_else(
+                        || "icons/settings.svg".into(),
+                        |icon| format!("icons/{}.svg", icon.name()).into(),
+                    ),
+                })
+            })
+            .collect()
+    }
+
     /// Opens the app's Settings at `page`, or raises them there.
     pub(crate) fn show_settings(
         &mut self,
@@ -82,7 +111,7 @@ impl MoonframeApp {
         list: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) {
-        let (hub, folders) = (self.hub.clone(), self.folders.clone());
+        let (hub, folders, app) = (self.hub.clone(), self.folders.clone(), cx.entity());
         windows::after_opening(cx, move |cx| {
             let open = (hub.read(cx).plugins.clone())
                 .filter(|(settings, _)| windows::is_open(*settings, cx));
@@ -95,6 +124,7 @@ impl MoonframeApp {
             }
             crate::settings_window::SettingsWindow::open(
                 page,
+                Some(app),
                 moonframe_connections::shared().clone(),
                 folders,
                 list,

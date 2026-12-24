@@ -54,7 +54,7 @@ pub(crate) fn shown(
     raw: Option<usize>,
     now_ms: u64,
 ) -> Vec<(&'static str, Value)> {
-    let Some(whole) = &chat.transcript else {
+    let Some(whole) = chat.told() else {
         return Vec::new();
     };
     let mut view = prepare(whole, limits);

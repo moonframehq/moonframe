@@ -21,10 +21,10 @@ return style {
 		[".simple-refused"] = { padding = { 6, 16 } },
 		-- What packages add: a sidebar, a panel, a status line.
 		[".simple-sidebar"] = { background = "secondary/50" },
-		[".simple-panel"] = { background = "secondary/50" },
+		-- It slides as the window's panes do.
+		[".simple-panel"] = { background = "secondary/50", transition = "slide-fade 320ms cubic-bezier(0.2, 0, 0, 1)" },
 		[".simple-status"] = { padding = { 0, 14 }, border = "top", border_color = "border", size = "small", color = "muted-foreground" },
 		[".past-row"] = { padding = { 8, 10 }, radius = 8, gap = 8 },
-		[".past-reply"] = { line_height = 1.35 },
 		[".past-row:hover"] = { background = "list-hover" },
 		[".past-row:selected"] = { background = "secondary" },
 		[".past-search"] = { background = "card", border = "all", border_color = "border", radius = 12, padding = { 8, 12 } },

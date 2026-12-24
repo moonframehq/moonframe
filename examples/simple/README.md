@@ -21,8 +21,22 @@ not installed, with the first agent that is.
   `providers/chat`); it is sent nothing. A new window opens as the launcher.
 - On macOS, closing its last window leaves it open, its agents working: click
   its Dock icon to have the window back as it was. Cmd-Q quits.
-- The star over a chat makes it a favorite: a click away over each new chat,
-  first in Earlier Chats, and never dropped for being old.
+- Earlier Chats has every chat by date under Recent, whatever its folder, then
+  Favorites, your folders and the examples. Drag a chat onto a folder, or use
+  its `⋯` menu. A dot marks a chat whose agent finished while you were not
+  looking, and the button in the bar counts them.
+- Search there looks through every message of every chat, newest first
+  (SQLite full text, in `crates/moonframe-chat/src/history`).
+- Simple keeps its own copy of what was said, in `simple.sqlite` beside the
+  chats' records, so a chat can be read after its agent deleted the session.
+  Chats stay for good unless you pick 30, 90 or 365 days in Settings, under Chats
+  (the gear in Earlier Chats leads there), which
+  says how many that deletes before it does. Favorites and chats in folders
+  stay either way, unless you turn that off there.
+- The star over a chat makes it a favorite: a click away over each new chat.
+- The examples (`examples/`) show what a chat can build. Their windows work, and
+  no agent runs until you start a chat of your own from one. Settings,
+  under Chats, hides them.
 - An empty chat has its agent started ahead, so the first prompt does not wait
   for it. One not used within ten minutes is ended, and typing starts another.
 - A new chat offers ideas to start from: simple starters at first, then a
@@ -102,6 +116,13 @@ not installed, with the first agent that is.
   (your own day, week or month) and `project-window`
   (files, a code editor that saves as you leave a file, a shell). For anything
   else the agent uses the catalogue.
+- Ask for a site's news ("show me the New York Times") and the window is a
+  reader (`feed-reader`) that follows its feed and shows the articles, checked
+  every half hour while Simple is open. Its agent adds only what you
+  ask for. Ask for another and it joins the list;
+  the bin over a feed's articles drops it. The feeds you follow
+  are kept on this Mac and shared by all your chats (`providers/feeds`), and any
+  window can see their headlines.
 - Diagrams are the app's `diagram-board`: ask for another and it opens as a tab
   beside the first, each with layers to show and hide. What you move, rename,
   draw or delete stays as the agent goes on; it sees the diagram as you left
@@ -123,13 +144,19 @@ not installed, with the first agent that is.
   macOS asks once for the app. What the agent reads goes to the company that
   runs its model. Nobody can add or change an event. Like where you are, it
   needs the app's bundle (`providers/calendars`).
-- **Settings…** (⌘,) lists what Simple is connected to and who may read it,
-  with a switch for the agents and for each window, and Disconnect. Its other
-  page is the plugins. The app draws it, so no agent can change it.
+- **Settings…** (⌘, or the app menu;
+  Ctrl-, on Linux and Windows) has five pages: the
+  [accounts](#accounts) Simple is signed in to, its tools (the MCP servers the
+  plug button also lists), how long chats are kept, what it is connected to and who may read it, with a
+  switch for the agents and for each window, and Disconnect, and the plugins.
+  The first three are Simple's own (`mods/settings-accounts`,
+  `mods/settings-tools`, `mods/settings-chats`, with `region = "settings"`), the others the app's. No
+  agent can change any of them, and no installed package can bring a mod whose
+  name starts with `settings-`.
 
 ## Accounts
 
-The key button in the title bar signs in to services, for now Fastmail (an API
+Settings, under Accounts, signs in to services, for now Fastmail (an API
 token) and Anthropic (an API key). A chat can then show your inbox, or a window
 can ask Claude.
 
@@ -250,6 +277,8 @@ can ask: only the shell starts, prompts or deletes chats.
 | --- | --- |
 | Cmd-N | New chat |
 | Cmd-Y | Earlier chats, each with the icon of its window |
+| Cmd-F | Search them, while they show |
+| Cmd-, | Settings |
 | Shift-Cmd-Y | Saved UIs |
 | Cmd-\ | Only the chat |
 | Shift-Cmd-N | New window |

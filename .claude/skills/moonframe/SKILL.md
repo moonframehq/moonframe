@@ -3504,6 +3504,22 @@ ready one goes first unless `prefer` orders it. A mod that stops drawing `dictat
 listening (a closing dialog) sends `{ cancel = true }` itself, or the
 microphone stays on until `max_seconds`. `mods/feedback` is the example.
 
+`app.feeds` (feeds, native, the `feeds` feature, crates/moonframe-feeds): the
+RSS, Atom and JSON feeds the user follows. `use "feed-reader"` is the whole
+reader, and its `follow` lists feeds it follows by itself and opens on; the mod that draws
+it goes in `[settings] writers` (or the reader alone in `components`, as
+`window-*/feed-reader` in Simple), and any other is refused. It publishes `{ available, error?, refreshing, unread, feeds = { {
+id, title, host, site?, unread, error? } }, entries = { { id, feed, title,
+excerpt, author?, time, read, starred } } }`, newest first (a share of each
+feed's newest, and the starred), never a feed's own address. Messages, each
+answered `{ reply = id or the action, action, ok, error? }`: `{ add =
+"<website or feed address>", id? }` (with `feed`), `{ followed = "<address>" }` (with `address`, and `feed` when one
+is followed there), `{ open = entry }` (marks it
+read; with `article = { id, feed, title, author?, time, link?, html, text }`,
+`html` for `ui.html`), `{ unread = entry }`, `{ star = entry, on }`, `{ read_all
+= true | feed }`, `{ remove = feed }`, `{ refresh = true }`. `[settings]
+minutes` is how often each is asked. Only the public internet is reached.
+
 `app.shell` (shell, native, crates/moonframe-shell): shell commands a mod
 runs for the user, in their login shell, with output in colour as it
 comes. Only `[settings] runners` may `{ run = "<command>", id?, cwd? }`

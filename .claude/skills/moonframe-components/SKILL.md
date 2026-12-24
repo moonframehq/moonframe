@@ -430,6 +430,8 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`browser`](#browser) | Content | A web page in a pane, with browser chrome. Keep the page's `navigate` messages in state and pass the latest as `page`; the address bar navigates on its own. For a bare page without a bar use `ui.browser`. |
 | [`call-stage`](#call-stage) | Content | Main stage for a live voice/video call, team meeting or Slack huddle. Supports Grid and Spotlight layouts, video or screen-share slots, pinning participants, and a floating control dock. Pair with `voice-channel-item` and `huddle-bar`. |
 | [`chat-markdown`](#chat-markdown) | Content | A chat answer in markdown, including one still streaming in (pass `cursor` while it grows) or citing its sources with `[label](cite:source)` chips. For a whole document, a note or a README use `markdown` (drawn by the host, with links the mod handles); for a file to edit use `markdown-editor`; for plain text use `ui.text`; for a file's source use `code-view`; for ordered steps alone use `numbered-list`. |
+| [`feed-follow`](#feed-follow) | Content | `feed-reader` draws one for each feed in its `follow`; use that. |
+| [`feed-reader`](#feed-reader) | Content | Let the user follow blogs and news in a pane, a tab or an app of its own. The mod that draws it must be in providers/feeds's `writers`, and the build needs the `feeds` feature (on in the starter app). For a reader of your own design read `app.feeds` and message `provider:feeds`; for one web page use `browser`; for messages use `mail-row`. |
 | [`image-viewer`](#image-viewer) | Content | Looking at a picture closely: a scan, a photo, a screenshot, a render, with tools drawn over it (a crop frame, picked spots). The mod keeps `zoom` and `center`. For a picture at a fixed size use `ui.image`; for an avatar use `avatar`. |
 | [`markdown`](#markdown) | Content | Show markdown read-only: a README, notes, an agent's answer, release notes written in markdown. For editing a file use `markdown-editor`; for a chat answer streaming in, or one with source chips, use `chat-markdown`; for code alone use `code-view`; for one line of text use `ui.text`. |
 | [`markdown-editor`](#markdown-editor) | Content | Editing a markdown file of the project in a tab or a pane. For showing markdown without editing use `markdown`; for code read-only use `code-view`; for a short text field use `ui.input`. |
@@ -1238,6 +1240,59 @@ chat_markdown { text = "A reply with **bold**, _italic_ and `code` in the line, 
 
 A whole mod using it, with state: `app/components/demos/chat-markdown.luau`.
 
+#### `feed-follow`
+
+**Feed Follow.** Asks for a feed as it is first drawn, for the `feed-reader` around it; draws nothing.
+
+**When:** `feed-reader` draws one for each feed in its `follow`; use that.
+
+| Prop | Meaning |
+| --- | --- |
+| `id` | names the feed: another address, another id |
+| `url` | the feed's address, sent to what draws it as `{ wanted = url }` |
+
+```lua
+local feed_follow = use "feed-follow"
+
+feed_follow { id = "example", url = "https://example.com/feed.xml" }
+```
+
+#### `feed-reader`
+
+**Feed Reader.** A whole RSS, Atom and JSON feed reader: follow a website by its address, feeds with unread counts, their articles, and the one being read, with stars, mark all as read and open in the browser.
+
+**When:** Let the user follow blogs and news in a pane, a tab or an app of its own. The mod that draws it must be in providers/feeds's `writers`, and the build needs the `feeds` feature (on in the starter app). For a reader of your own design read `app.feeds` and message `provider:feeds`; for one web page use `browser`; for messages use `mail-row`.
+
+| Prop | Meaning |
+| --- | --- |
+| `compact` | one column, for a side panel: the feeds, the articles or the article, with a way back |
+| `feeds` | stands in for `app.feeds`, for a preview or a demo |
+| `follow` | feeds the window is about, a list of { url, title? } or addresses: each is followed as the reader shows, and the first opens; one the user unfollows here stays so |
+| `height` | fixed height in pixels; leave unset to fill the parent |
+| `id` | the instance's id, which keeps what is picked; one per reader in a mod (default "feed-reader") |
+| `sidebar` | false leaves out the feeds' own column, for a window under about 1,000 pixels: they open in place of the articles |
+| `to` | where its requests go (default "provider:feeds"; "parent" sends them to the mod, as a demo does) |
+
+**Styles:** `.feed-reader-add` `.feed-reader-article` `.feed-reader-bar` `.feed-reader-coming` `.feed-reader-count` `.feed-reader-entry` `.feed-reader-entry:hover` `.feed-reader-entry:selected` `.feed-reader-error` `.feed-reader-excerpt` `.feed-reader-feed` `.feed-reader-feed:hover` `.feed-reader-feed:selected` `.feed-reader-feeds` `.feed-reader-head` `.feed-reader-head-narrow` `.feed-reader-heading` `.feed-reader-list` `.feed-reader-meta` `.feed-reader-new` `.feed-reader-page` `.feed-reader-problem` `.feed-reader-quiet` `.feed-reader-read` `.feed-reader-side` `.feed-reader-star` `.feed-reader-title` `.feed-reader-trouble` `.feed-reader-unread` `.feed-reader-words` `.feed-reader-words-narrow`
+
+```lua
+local feed_reader = use "feed-reader"
+
+-- In a pane that fills its space. It follows, reads and stars by itself; list
+-- the mod in providers/feeds's `writers`:
+feed_reader { id = "news" }
+
+-- For a site the user asked for: it follows the feed and opens on it.
+feed_reader { id = "nyt", sidebar = false, follow = {
+	{ url = "https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml", title = "NYT Top Stories" },
+} }
+
+-- In a narrow side panel, one column at a time:
+feed_reader { id = "news", compact = true }
+```
+
+A whole mod using it, with state: `app/components/demos/feed-reader.luau`.
+
 #### `image-viewer`
 
 **Image Viewer.** A picture that fits its space and zooms about the pointer (pinch or ⌘-wheel), pans by wheel or drag, goes between fitted and 100 % on a double-click, with an optional zoom pill and things drawn over the picture.
@@ -1745,11 +1800,11 @@ A whole mod using it, with state: `app/components/demos/huddle-bar.luau`.
 | `msg` | message a click sends |
 | `size` | "normal" (32px, default) or "small" (26px) |
 | `to` | mod to send `msg` to, if not the drawing one |
-| `tone` | "danger" for a destructive action |
+| `tone` | "danger" for a destructive action, "accent" for something that is on |
 | `tooltip` | text shown under the pointer (also its name for the user) |
 | `variant` | "ghost" (default), "outline" or "solid" |
 
-**Styles:** `.icon-button` `.icon-button:hover` `.icon-button:selected` `.icon-button-badge` `.icon-button-danger` `.icon-button-danger:hover` `.icon-button-disabled` `.icon-button-outline` `.icon-button-outline:selected` `.icon-button-small` `.icon-button-solid` `.icon-button-solid:hover` `.icon-button-solid:selected`
+**Styles:** `.icon-button` `.icon-button:hover` `.icon-button:selected` `.icon-button-accent` `.icon-button-accent:hover` `.icon-button-badge` `.icon-button-danger` `.icon-button-danger:hover` `.icon-button-disabled` `.icon-button-outline` `.icon-button-outline:selected` `.icon-button-small` `.icon-button-solid` `.icon-button-solid:hover` `.icon-button-solid:selected`
 
 ```lua
 local icon_button = use "icon-button"
@@ -2346,7 +2401,7 @@ chat_message {
 
 #### `chat-next`
 
-**Chat Next.** An agent's suggested next messages as up to three chips over the composer, with the Auto switch that sends the first one by itself, and Auto's band while it is on.
+**Chat Next.** An agent's suggested next messages as up to three chips over the composer, with the Auto switch that sends the first one by itself, and Auto's band while it is on. Where the chips would wrap, a card shows the first and unfolds the rest.
 
 **When:** A chat of your own on the `chat` provider; `agent-chat` draws it already. For the ideas an empty chat starts with use `chat-empty`.
 
@@ -2357,7 +2412,7 @@ chat_message {
 | `shown` | sent to the module that draws it as it first shows; with an `id` made from the chat's, also as another chat takes its place |
 | `suggestions` | a chat view's `suggestions`: { entry, steps }; nil hides the chips |
 
-**Styles:** `.chat-next` `.chat-next-auto` `.chat-next-band` `.chat-next-chip` `.chat-next-chip:hover` `.chat-next-dot` `.chat-next-dot:stopped` `.chat-next-label` `.chat-next-main` `.chat-next-main:hover` `.chat-next-main-dark` `.chat-next-main-dark:hover`
+**Styles:** `.chat-next` `.chat-next-arrow` `.chat-next-auto` `.chat-next-band` `.chat-next-card` `.chat-next-chip` `.chat-next-chip:hover` `.chat-next-dot` `.chat-next-dot:stopped` `.chat-next-first` `.chat-next-foot` `.chat-next-label` `.chat-next-line` `.chat-next-line:hover` `.chat-next-main` `.chat-next-main:hover` `.chat-next-main-dark` `.chat-next-main-dark:hover` `.chat-next-more` `.chat-next-more:hover`
 
 ```lua
 local chat_next = use "chat-next"

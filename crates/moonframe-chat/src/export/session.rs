@@ -15,20 +15,34 @@ use {
 
 /// The conversation of the session `id`, a message per line.
 pub(super) fn claude(id: &str, home: Option<&Path>) -> Option<String> {
+    Some(conversation(&fs::read_to_string(file(id)?).ok()?, home))
+}
+
+/// Where Claude records its sessions, a folder for each it worked in.
+fn projects() -> Option<PathBuf> {
+    let root = std::env::var_os("CLAUDE_CONFIG_DIR")
+        .map(PathBuf::from)
+        .or_else(|| Some(std::env::home_dir()?.join(".claude")))?;
+    Some(root.join("projects"))
+}
+
+/// The record of the session `id`.
+pub(crate) fn file(id: &str) -> Option<PathBuf> {
     let named = !id.is_empty()
         && id
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
-    let root = std::env::var_os("CLAUDE_CONFIG_DIR")
-        .map(PathBuf::from)
-        .or_else(|| Some(std::env::home_dir()?.join(".claude")))?;
-    let path = fs::read_dir(root.join("projects"))
+    fs::read_dir(projects()?)
         .ok()
         .filter(|_| named)?
         .flatten()
         .map(|folder| folder.path().join(format!("{id}.jsonl")))
-        .find(|path| path.is_file())?;
-    Some(conversation(&fs::read_to_string(path).ok()?, home))
+        .find(|path| path.is_file())
+}
+
+/// Whether Claude records its sessions here, and has none called `id`.
+pub(crate) fn gone(id: &str) -> bool {
+    projects().is_some_and(|projects| projects.is_dir()) && file(id).is_none()
 }
 
 /// The messages in `record`, each with only what was said, cleaned.

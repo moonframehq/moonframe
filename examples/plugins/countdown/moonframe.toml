@@ -1,0 +1,4 @@
+[plugin]
+description = "The days until a trip or a deadline, in the line under the chat"
+miniature   = '{"mark":[{"icon":{"name":"hourglass","ink":"muted-foreground"}},{"bar":{"width":0.35,"ink":"muted-foreground/40"}}]}'
+title       = "Countdown"

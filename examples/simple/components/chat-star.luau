@@ -19,10 +19,10 @@ return component {
 	build = function(props: Props)
 		local on = props.on == true
 		return icon_button {
-			icon = "star",
+			icon = if on then "star-fill" else "star",
 			size = "small",
 			tooltip = if on then "Remove from favorites" else "Add to favorites",
-			active = on,
+			tone = if on then "accent" else nil,
 			msg = { favorite = props.chat, on = not on },
 		}
 	end,

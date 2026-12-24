@@ -62,7 +62,7 @@ impl MoonframeApp {
         let on = !crate::update::beta();
         crate::update::set_beta(on);
         // The menu shows the switch checked while it is on.
-        crate::host_menus::install(self.workspace.menus(), cx);
+        crate::host_menus::install_for(&self.workspace, cx);
         if on {
             self.show_toast("Beta Releases: updates include pre-releases", cx);
             self.check_for_updates(false, cx);

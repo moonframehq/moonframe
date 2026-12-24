@@ -59,6 +59,7 @@ default = [
   "docs",
   "documents",
   "exec",
+  "feeds",
   "files",
   "forge",
   "fs",
@@ -144,17 +145,20 @@ desktop = [
 ]
 diagram = ["moonframe/diagram"]
 diskmap = ["moonframe/diskmap"]
-displays = ["moonframe/displays"]
-dock = ["moonframe/dock"]
-docs = ["moonframe/docs"]
+# `app.feeds`, RSS, Atom and JSON feeds for `use "feed-reader"`; see
+# crates/moonframe.
+displays  = ["moonframe/displays"]
+dock      = ["moonframe/dock"]
+docs      = ["moonframe/docs"]
 documents = ["moonframe/documents"]
-exec = ["moonframe/exec"]
-files = ["moonframe/files"]
-forge = ["moonframe/forge"]
-fs = ["moonframe/fs"]
-ghostty = ["moonframe/ghostty"]
-git = ["moonframe/git"]
-location = ["moonframe/location"]
+exec      = ["moonframe/exec"]
+feeds     = ["moonframe/feeds"]
+files     = ["moonframe/files"]
+forge     = ["moonframe/forge"]
+fs        = ["moonframe/fs"]
+ghostty   = ["moonframe/ghostty"]
+git       = ["moonframe/git"]
+location  = ["moonframe/location"]
 # What draws the window: the same Luau on either, and a build names one. `gpui`
 # is the whole app, which any capability above brings in by itself. `rune` is
 # moonframe-rune, a smaller renderer (see the README), and wins if both are on:

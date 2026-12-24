@@ -120,6 +120,9 @@ pub(crate) fn bind_keys(cx: &mut App) {
         // A shell menu item with the same shortcut, bound later, wins.
         #[cfg(feature = "connections")]
         KeyBinding::new("cmd-,", ShowSettings, Some("MoonframeApp")),
+        // Where there is no app menu to choose it from.
+        #[cfg(all(feature = "connections", not(target_os = "macos")))]
+        KeyBinding::new("ctrl-,", ShowSettings, Some("MoonframeApp")),
         KeyBinding::new("escape", Dismiss, Some("Settings")),
         KeyBinding::new("cmd-w", Dismiss, Some("Settings")),
         KeyBinding::new("escape", Dismiss, Some("Plugins")),
@@ -161,9 +164,10 @@ pub(crate) fn menus(shell: &[AppMenu]) -> Vec<Menu> {
         MenuItem::separator(),
         MenuItem::action("New Window", NewWindow),
     ];
-    // Only an app that is, or can be, connected to something.
+    // Only an app with pages of its own there, or that is, or can be,
+    // connected to something.
     #[cfg(feature = "connections")]
-    if !moonframe_connections::shared().is_empty() {
+    if crate::host_menus::has_settings_pages() || !moonframe_connections::shared().is_empty() {
         app_items.push(MenuItem::action(settings_label(shell), ShowSettings));
     }
     // A sealed app keeps what it was built with.

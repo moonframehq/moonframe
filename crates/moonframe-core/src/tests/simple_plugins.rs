@@ -95,6 +95,8 @@ fn a_launcher_shows_none_and_its_button_makes_room() {
     let (_dir, mut ws) = simple(&["right", "status"]);
     sized(&mut ws, 680, 184);
     assert_eq!(shown(&ws), Vec::<String>::new());
+    let view = format!("{:?}", ws.slot(SHELL).unwrap().view());
+    assert!(view.contains("Show the panel"), "{view}");
     panel(&mut ws, true, 960);
     let asked = ws.take_requests();
     assert!(

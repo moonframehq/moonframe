@@ -73,7 +73,7 @@ impl MoonframeApp {
                 Some(appearance) if appearance != self.look.appearance => {
                     self.look.appearance = appearance;
                     show_appearance(appearance);
-                    crate::host_menus::install(self.workspace.menus(), cx);
+                    crate::host_menus::install_for(&self.workspace, cx);
                     changed = true;
                 },
                 Some(_) => {},
