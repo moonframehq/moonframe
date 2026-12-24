@@ -129,6 +129,7 @@ jobs:
     with:
       matrix: ${{ needs.validate.outputs.matrix }}
       ref: ${{ needs.validate.outputs.sha }}
+      artifact_prefix: release-
 
   sign-macos:
     name: Sign and notarize macOS
@@ -147,7 +148,7 @@ jobs:
       # No token or run-id: artifacts can only come from this workflow run.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ${{ inputs.app }}-macos-15
+          name: release-${{ inputs.app }}-macos-15
           path: unsigned
       - name: Sign and notarize the app (never launch it)
         env:
@@ -195,7 +196,7 @@ jobs:
       # No token or run-id: artifacts can only come from this workflow run.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ${{ inputs.app }}-windows-2025
+          name: release-${{ inputs.app }}-windows-2025
           path: unsigned
       - name: Unpack the zip
         shell: pwsh
@@ -319,9 +320,10 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: ${{ inputs.app }}-*
+          pattern: release-${{ inputs.app }}-*
+          # One folder per artifact, read below by exact name: anything else
+          # uploaded in the run (this runs inside CI's) is never shipped.
           path: packages
-          merge-multiple: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: needs.validate.outputs.macos_signed == 'true'
         with:
@@ -340,17 +342,16 @@ jobs:
           if [[ "$MACOS_SIGNED" == true ]]; then
             mv "signed/$dmg" dist/
           else
-            mv "packages/$dmg" dist/
+            mv "packages/release-$APP-macos-15/$dmg" dist/
           fi
-          for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
-            mv "packages/$PREFIX-$VERSION-$target.tar.gz" dist/
-          done
+          mv "packages/release-$APP-ubuntu-24.04/$PREFIX-$VERSION-x86_64-unknown-linux-gnu.tar.gz" dist/
+          mv "packages/release-$APP-ubuntu-24.04-arm/$PREFIX-$VERSION-aarch64-unknown-linux-gnu.tar.gz" dist/
           zip="$PREFIX-$VERSION-x86_64-pc-windows-msvc.zip"
           setup="$PREFIX-$VERSION-x86_64-pc-windows-msvc-setup.exe"
           if [[ "$WINDOWS_SIGNED" == true ]]; then
             mv "signed/$zip" "signed/$setup" dist/
           else
-            mv "packages/$zip" "packages/$setup" dist/
+            mv "packages/release-$APP-windows-2025/$zip" "packages/release-$APP-windows-2025/$setup" dist/
           fi
           (cd dist && sha256sum -- * > SHA256SUMS)
           cat dist/SHA256SUMS

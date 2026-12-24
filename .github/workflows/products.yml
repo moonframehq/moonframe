@@ -22,6 +22,13 @@ on:
         required: false
         type: string
         default: ''
+      # Prefix of the uploaded artifacts' names. A release runs inside CI's
+      # run of the push, beside CI's own package jobs: its artifacts need
+      # names of their own, or the two would clash and mix.
+      artifact_prefix:
+        required: false
+        type: string
+        default: ''
   workflow_dispatch:
     inputs:
       app:
@@ -128,6 +135,6 @@ jobs:
       - if: matrix.task == 'build' || matrix.task == 'package'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.app }}-${{ matrix.runner }}
+          name: ${{ inputs.artifact_prefix }}${{ matrix.app }}-${{ matrix.runner }}
           path: ${{ matrix.task == 'package' && format('apps/{0}/dist/*', matrix.app) || format('target/release/{0}{1}', matrix.app == 'msgvault' && 'msgvault-moonframe' || matrix.app, runner.os == 'Windows' && '.exe' || '') }}
           if-no-files-found: error
