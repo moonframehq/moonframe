@@ -464,6 +464,7 @@ access = "Web requests to Open-Meteo"
         let simple_plugins = bundled(&simple.bundled_plugins());
         let names: Vec<&str> = simple_plugins.iter().map(|p| p.title.as_str()).collect();
         assert_eq!(names, [
+            "Caffeine",
             "Checklist",
             "Countdown",
             "Focus Timer",

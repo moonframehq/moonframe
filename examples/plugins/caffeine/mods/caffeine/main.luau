@@ -71,7 +71,10 @@ end
 
 local function time_left(state: State): string
 	local minutes = math.ceil((state.left or 0) / 60)
-	return if minutes >= 60 then `{minutes // 60} h {minutes % 60} min` else `{minutes} min`
+	if minutes < 60 then
+		return `{minutes} min`
+	end
+	return if minutes % 60 == 0 then `{minutes // 60} h` else `{minutes // 60} h {minutes % 60} min`
 end
 
 local function hint(state: State, problem: string?): string
@@ -223,7 +226,7 @@ return mod<<State>> {
 			dismiss = "close",
 			side = "top",
 			align = "end",
-			width = 260,
+			width = 320,
 			ui.row {
 				class = class,
 				align = "center",
