@@ -443,6 +443,26 @@ The plan as first written:
   style.luau.
 - Screenshots in each PR (`just screenshot`, `just component-shot diagram`).
 
+### 8. Several diagrams, edited by a user and an agent (done)
+
+As built:
+
+- `diagram-board`: pages as tabs, layers on each, tools, undo and redo, over
+  `ui.diagram`. The pages are the parent's data; the user's changes are kept
+  beside it, by field with the value each replaced, so either may write
+  without undoing the other. Simple's agent is told to use it for every
+  diagram.
+- An agent's `look` lists the shapes and links of a `ui.diagram` as they are
+  now, and what is selected (`view_access/diagram.rs`).
+- Labels wrap closer to a box's edges and shrink to 84 % before they are cut,
+  the same in the view and in exports (`label.rs`).
+
+Not yet: opening and saving Excalidraw files. Excalidraw is MIT and its file a
+documented JSON, so its boxes, text and bound arrows can map to the model;
+freehand lines and pictures need node kinds of their own. The tldraw SDK is
+not open source and needs a license key in production, so only reading its
+files is worth weighing.
+
 ## Rules
 
 CLAUDE.md applies: 1,000-line files, new features in their own modules,

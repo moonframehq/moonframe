@@ -684,9 +684,49 @@ fn the_provider_hears_which_chat_the_user_sees() {
     assert!(ws.take_outbox().is_empty());
     ws.send("topic:app/window", SHELL, window(true));
     assert_eq!(seen(&mut ws), [Data::from("b")]);
+    // Behind the list it is not seen, but still open.
     ws.send(SHELL, SHELL, "history".into());
-    assert_eq!(seen(&mut ws), [Data::from(false)]);
+    let behind = asked(&mut ws, "viewing");
+    assert_eq!(
+        (behind.get("viewing"), behind.get("open")),
+        (Some(&false.into()), Some(&"b".into()))
+    );
+    ws.send(SHELL, SHELL, "new".into());
+    assert_eq!(
+        asked(&mut ws, "viewing").get("open"),
+        Some(&Data::from(false))
+    );
     fine(&ws);
+}
+
+#[test]
+fn a_page_asked_for_before_the_list_closed_is_not_the_next_ones() {
+    let (_user, mut ws) = opened();
+    tell(&mut ws, map([("go", "f1".into())]));
+    let folder = asked(&mut ws, "history");
+    assert_eq!(folder.get("history"), Some(&"f1".into()));
+    ws.send(SHELL, SHELL, "history".into());
+    ws.send(SHELL, SHELL, "history".into());
+    let recent = asked(&mut ws, "history");
+    assert_eq!(recent.get("history"), Some(&"recent".into()));
+    let rows = |id: &str| [("rows", Data::List(vec![row(id, 2, "Today")]))];
+    answer(&mut ws, &folder, &rows("late"));
+    assert!(!says(&ws, LIST, "Title of late"));
+    answer(&mut ws, &recent, &rows("right"));
+    assert_eq!(listed(&ws)[..2], ["Today", "Title of right"]);
+}
+
+#[test]
+fn saved_uis_are_a_tab_of_earlier_chats_and_leave_its_answers_alone() {
+    let (_user, mut ws) = opened();
+    ws.send(SHELL, SHELL, map([("past", "saved".into())]));
+    fine(&ws);
+    assert!(ws.slot(LIST).is_none());
+    // Asked for by the menu or the keys, the chats come back.
+    ws.send(SHELL, SHELL, "find".into());
+    ws.send(SHELL, SHELL, "examples".into());
+    fine(&ws);
+    assert!(says(&ws, LIST, "Plan a weekend"));
 }
 
 #[test]

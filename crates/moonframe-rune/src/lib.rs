@@ -28,6 +28,7 @@ mod dock;
 #[path = "../../moonframe/src/embed.rs"]
 #[allow(dead_code, reason = "shared with `moonframe`, which uses more of it")]
 mod embed;
+mod entries;
 mod fields;
 mod icons;
 mod inspect;
@@ -270,6 +271,7 @@ pub struct Ui {
     /// Open overlays and popovers, lowest first, as last drawn.
     pub(crate) layers: RefCell<Vec<keys::Layer>>,
     watching: Option<watch::Watching>,
+    pub(crate) entries: entries::EntryWatch,
     window_states: window_state::WindowStates,
     /// How long a capture still waits for shells to answer.
     settle: Option<Duration>,
@@ -358,8 +360,28 @@ impl Ui {
             },
             Request::WindowState(request) => {
                 let waker = self.waker.clone();
-                let mut workspace = self.workspace_mut();
-                self.window_states.ask(&mut workspace, from, request, waker)
+                let changed = {
+                    let mut workspace = self.shared.workspace_mut();
+                    self.window_states.ask(&mut workspace, from, request, waker)
+                };
+                if changed {
+                    self.touched.set(true);
+                }
+                changed
+            },
+            Request::WindowRestore(request) => {
+                if from.split('/').next() != Some(moonframe_core::SHELL) {
+                    self.shared.workspace_mut().refuse(
+                        from,
+                        Error::new(
+                            "`app:window-restore`: only the shell may change what a mod keeps",
+                        ),
+                    );
+                    return false;
+                }
+                self.workspace_mut()
+                    .restore_window(&request.of, &request.id, request.state);
+                true
             },
             Request::Appearance(appearance) => {
                 self.set_appearance(appearance);
@@ -393,6 +415,15 @@ impl Ui {
                 );
                 false
             },
+            Request::Window(WindowRequest::Pane(pane)) => {
+                self.workspace_mut().refuse_window_pane(
+                    from,
+                    &pane,
+                    Error::new("`app:window`: a mounted copy opens in a window on GPUI only"),
+                );
+                true
+            },
+            Request::Window(WindowRequest::ClosePane(_)) => false,
             Request::Window(WindowRequest::Close(name)) => {
                 self.close_mod_window(&name);
                 true
@@ -723,6 +754,7 @@ impl Ui {
             about_replaced: false,
             layers: RefCell::default(),
             watching: None,
+            entries: entries::EntryWatch::default(),
             window_states: window_state::WindowStates::default(),
             settle: None,
             cell_width: Cell::new(None),
@@ -850,6 +882,9 @@ fn polled(ui: &mut Ui, tx: &mut Tx) -> bool {
         changed = true;
     }
     changed |= ui.reload_changed();
+    if ui.is_main() {
+        changed |= ui.reconcile_entries();
+    }
     icons::attach_startup_waker(ui.waker.as_ref());
     let icons_version = icons::version();
     if ui.icons_version.replace(icons_version) != icons_version {
@@ -895,7 +930,10 @@ fn polled(ui: &mut Ui, tx: &mut Tx) -> bool {
             ui.about_replaced = menus::drop_system_about();
         }
         changed |= ui.take_events();
-        changed |= ui.window_states.take_ready(&mut ui.workspace_mut());
+        if ui.window_states.take_ready(&mut ui.shared.workspace_mut()) {
+            ui.touched.set(true);
+            changed = true;
+        }
         if ui.pending_event.is_some() {
             tx.wake_after(Duration::ZERO);
         }

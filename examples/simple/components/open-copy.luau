@@ -67,6 +67,9 @@ return component {
 			state.about = if msg.ok then msg else nil
 			return state, nil
 		elseif msg.action == "open_copy" then
+			if not state.busy then
+				return nil, nil
+			end
 			if msg.ok then
 				return { busy = false, waiting_pick = false }, { { to = "parent", msg = { opened = msg.copy } } }
 			end

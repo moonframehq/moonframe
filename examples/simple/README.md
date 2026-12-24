@@ -43,6 +43,20 @@ not installed, with the first agent that is.
   shows (`~/.config/moonframe/profiles/simple/ideas`), using the date, your
   recent chats and what it already knows of you; it uses no tools, and the
   chat ends once it answered (`components/simple-ideas.luau`).
+- The bookmark over a chat's window saves that UI under a name, and goes back
+  to how the window was: each turn that changed it is kept as a version, named
+  by what you asked, with what was ticked in it then. Going back needs no
+  confirmation, as the window it replaces is a version too, and **Undo** brings
+  it back. The newest 30 are kept, and go with their chat.
+- A saved UI stays as you saved it. When the window changes after that, the
+  bookmark has a dot: update the saved UI, save another, or go back to it.
+- **Saved UIs**, beside Chats under Earlier Chats (Shift-Cmd-Y), shows them all.
+  A click opens one beside a new chat, where changes can be saved back to it;
+  **Use in a New Chat**, or its button over a new chat's box, starts from a copy.
+  Deleting a chat leaves the UIs saved from it. Each is a mod, `saved-<number>`,
+  in the profile's `mods`.
+- **When Simple opens**, there too, picks what it starts with: where you left
+  off, a new chat, or a saved UI.
 - Each chat has a number, and its window is the mod `window-<number>` its
   agent writes in `~/.config/moonframe/profiles/simple/mods`. It reloads as it
   is saved. The chat is the shell's own, so a window that breaks never takes
@@ -101,6 +115,10 @@ not installed, with the first agent that is.
   (your own day, week or month) and `project-window`
   (files, a code editor that saves as you leave a file, a shell). For anything
   else the agent uses the catalogue.
+- Diagrams are the app's `diagram-board`: ask for another and it opens as a tab
+  beside the first, each with layers to show and hide. What you move, rename,
+  draw or delete stays as the agent goes on; it sees the diagram as you left
+  it, and what you selected, so "make this one red" works.
 - The map's "Go to My Location" button, under its zoom buttons, asks macOS
   where you are on each click, and marks it on the map. The position is not
   saved, and only the map of a chat's window hears it (`providers/location`). The button shows
@@ -193,8 +211,9 @@ For the date and timers a plugin has `app.clock`
 ### Tabs from the chat
 
 The chat's agent can open tabs in the panel too, after the plugins': ask for one
-("keep the budget in a tab"), or press `+` in the panel and it picks what to
-show from the chat.
+("keep the budget in a tab"), or press `+` in the panel for an empty tab and ask
+for what should fill it. `+` sends nothing itself; while the empty tab is open,
+your messages tell the agent it is there.
 
 - They are part of the one file the agent writes, the chat's window, so they
   need no other permission. The window lists them in `tab.props.tabs` and draws
@@ -203,6 +222,23 @@ show from the chat.
 - Each chat has its own. A new one comes to the front until you pick a tab
   yourself; then it gets a dot.
 - A closed one stays in the panel's menu, with the tabs that don't fit.
+
+### Panes and windows of their own
+
+A window can show more than one thing: a site's code, and the page it makes.
+
+- The agent lists what goes beside its window in `tab.props.panes`, each with
+  the narrowest it is of use (`min`), and draws each when its `view` is given
+  `props.pane`.
+- A pane goes beside the window while both fit. When they would be too narrow
+  it opens in a window of its own, next to the app's, and leaves the keyboard in
+  the chat.
+- The window button in the title bar moves any of a chat's views, its window,
+  a pane or a tab, to a window of its own and back, or hides a pane. Ask the
+  agent and it does the same (`open_in_window`, `put_beside`). What is typed,
+  loaded and running moves along.
+- Closing such a window puts its view back beside the chat, or hides a pane
+  there is no room for. Quitting leaves them open for the next launch.
 
 ### A sidebar
 
@@ -227,5 +263,6 @@ can ask: only the shell starts, prompts or deletes chats.
 | Cmd-Y | Earlier chats, each with the icon of its window |
 | Cmd-F | Search them, while they show |
 | Cmd-, | Settings |
+| Shift-Cmd-Y | Saved UIs |
 | Cmd-\ | Only the chat |
 | Shift-Cmd-N | New window |

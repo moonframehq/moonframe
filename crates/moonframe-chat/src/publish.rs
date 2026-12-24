@@ -1,7 +1,7 @@
 //! What the provider shares as `app.chat`.
 
 use {
-    crate::{Chats, auto, lock, missing, now_ms, project, room},
+    crate::{Chats, auto, lock, missing, now_ms, project, room, versions},
     moonframe_core::Data,
     moonframe_providers::Handle,
     serde_json::json,
@@ -32,6 +32,8 @@ impl Chats {
             "chats": [],
             "examples": state.examples.shared(),
             "history": state.history.shared,
+            "saved": state.versions.shared(),
+            "versions": versions::shared(&state),
             "auto": auto::shared(&state),
         });
         if !self.list_only.is_empty() {

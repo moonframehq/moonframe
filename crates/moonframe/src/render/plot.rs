@@ -228,6 +228,10 @@ fn paint_polyline(line: &Polyline, origin: Point<Pixels>, color: Hsla, window: &
     if corners.len() < 2 {
         return;
     }
+    if let Some(bar) = level(line, &corners) {
+        window.paint_quad(fill(bar, color));
+        return;
+    }
     let (length, half) = (
         (line.stroke * HEAD.0).max(LEAST_HEAD.0),
         (line.stroke * HEAD.1).max(LEAST_HEAD.1),
@@ -274,6 +278,17 @@ fn paint_polyline(line: &Polyline, origin: Point<Pixels>, color: Hsla, window: &
     if end_head && let [.., a, b] = corners[..] {
         paint_head(b, a, length, half, color, window);
     }
+}
+
+/// The box a plain line from left to right fills, which costs far less to
+/// paint than a path.
+fn level(line: &Polyline, corners: &[Point<Pixels>]) -> Option<Bounds<Pixels>> {
+    let &[from, to] = corners else {
+        return None;
+    };
+    let plain = from.y == to.y && from.x < to.x && !line.dashed && line.arrow.is_none();
+    let half = px(line.stroke / 2.0);
+    plain.then(|| Bounds::from_corners(point(from.x, from.y - half), point(to.x, to.y + half)))
 }
 
 /// A filled arrowhead with its tip at `tip`, pointing away from `from`.

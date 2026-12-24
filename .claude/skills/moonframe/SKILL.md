@@ -1078,8 +1078,8 @@ return ui.row { table.unpack(buttons) }
   to show: the window becomes at least that large, in points and within its
   screen, and never smaller than it is, easing there in 320ms (before
   `animation_speed`); a pane with a `transition` of that length and
-  `cubic-bezier(0.2, 0, 0, 1)` slides in with it. On macOS it moves up and
-  left as far as it takes to stay on its screen. A full-screen or maximized
+  `cubic-bezier(0.2, 0, 0, 1)` slides in with it. On macOS it grows around
+  its center, moved as far as it takes to stay on its screen. A full-screen or maximized
   window stays as it is. Ask once as the content first shows, not at each view, so
   a window the user made smaller stays so.
 - `app:zoom`, `msg` `{ scale = 1.25 }`: the page zoom of every window, 0.8
@@ -1457,6 +1457,35 @@ end,
   Close a mod's own window
   from its `update` with `{ close = "<mod>" }`: `app:command`
   `close-window` runs in the main window and would close that.
+- `app:window` with an `id`, `{ open = "<mod>", id = "<id>", props?,
+  title?, size?, focus?, closed? }`: a copy of the mod in a window of its
+  own, the same one `ui.mount { "<mod>", id = "<id>", props = ... }` draws
+  (from the asking module). So any pane made of a mounted mod can move out
+  of the main window: stop mounting it and ask for its window in the same
+  update, and it goes on as it was, with its state, its terminals and its
+  pages (a web page moves without loading again on macOS). To
+  bring it back, mount it again and send `{ close = "<mod>", id = "<id>" }`
+  in one update. The window opens beside the main one where there is room,
+  at `size` (kept within the screen); `focus = false` leaves the keyboard
+  where the user types, for a window that comes by itself. Asked again, the
+  window comes forward. `closed` is heard when the user closes it or `close`
+  does, and that update opens no window. Escape does not close it. It closes
+  with the main window, and `closed` is not heard then, so the state kept
+  says it was open: open it again from `init` when restored. At most 12 at
+  once: one refused sends `closed` at once, with `refused` (why) added, so
+  the view can be shown where it was. GPUI only.
+
+  ```lua
+  -- the page leaves the split for a window, live
+  if msg == "page out" then
+  	state.out = true
+  	return state, { { to = "app:window", msg = { open = "site", id = "page", title = "Website",
+  		size = { width = 1100, height = 760 }, closed = "page back" } } }
+  elseif msg == "page back" then
+  	state.out = false -- the view mounts { "site", id = "page" } again
+  	return state, { { to = "app:window", msg = { close = "site", id = "page" } } }
+  end
+  ```
 - `app:window` with a folder, `{ open = "/abs/path/to/mod", state =
   "scratch", title?, closed?, send?, size?, display?, fullscreen? }`: the
   mod in that folder (its `main.luau`, outside the app's folders, read and
@@ -1531,11 +1560,15 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
   package's name as the app knows it, and passes `{ n, text, by }` to its
   `agent-chat` as `suggested` (examples/simple/main.luau): it fills an empty
   box, or waits above one the user writes in. It never sends.
-- `app:window-state`, `msg` `{ mod, id?, reply }`, from the shell alone:
+- `app:window-state`, `msg` `{ mod, id?, sketch?, reply }`, from the shell alone:
   answers with `reply` plus `state`, what that mod and what it draws keep, to
   send with a copy of the window. `id` is its mounted copy, read as last saved
   when it is not drawn. A received mod starts from the `state.json` beside its
-  folder.
+  folder. With `sketch = true` the answer also has `sketch`, the window as a
+  small picture made of data (Simple's `ui-sketch` draws it).
+- `app:window-restore`, `msg` `{ mod, id, state }`, from the shell alone: that
+  mounted copy starts again from what `app:window-state` answered, as when a
+  window goes back to an earlier version. Without a `state` it starts as new.
 - `app:pdf`, `msg` `{ html | html_file | url, pdf, paper?, reply? }`: a page
   made into a PDF file, as a reader saves an article (macOS, with the
   `browser` feature). The page is `html` (text, up to 1 MiB), `html_file`

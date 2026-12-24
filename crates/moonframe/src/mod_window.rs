@@ -9,6 +9,7 @@
 //! forward (a non-activating panel on macOS), and closes once another
 //! window takes the keyboard from it.
 
+mod beside;
 mod panel;
 
 use {
@@ -30,6 +31,15 @@ use {
 const SIZE: (f32, f32) = (420., 560.);
 const MIN_SIZE: (f32, f32) = (280., 240.);
 
+/// How the window of a mounted copy of a mod differs from a tool's: Escape
+/// is for what it shows and does not close it, and it opens beside the main
+/// window rather than over it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Pane {
+    /// Whether it takes the keyboard as it opens.
+    pub(crate) focus: bool,
+}
+
 pub(crate) struct ModWindow {
     app: Entity<MoonframeApp>,
     /// The mod it shows.
@@ -42,6 +52,8 @@ pub(crate) struct ModWindow {
     /// loses it.
     panel: bool,
     keyed: bool,
+    /// Escape closes it.
+    dismissed: bool,
     /// Whether a `material` shows behind its layout, so it paints no
     /// background of its own; and that material, light or dark as the app.
     material: bool,
@@ -50,13 +62,15 @@ pub(crate) struct ModWindow {
 }
 
 impl ModWindow {
-    /// Opens the window titled `title`, at the size the mod asks for;
-    /// `then` gets the handle to raise or close it.
+    /// Opens the window titled `title`, at the size the mod asks for; that
+    /// of a `pane`, beside the main window, which is where it says. `then`
+    /// gets the handle to raise or close it.
     pub(crate) fn open(
         app: Entity<MoonframeApp>,
         name: String,
         title: String,
         sizing: ModWindowSize,
+        pane: Option<(Pane, Option<Bounds<Pixels>>)>,
         then: impl FnOnce(Option<WindowHandle<Root>>, &mut App) + 'static,
         cx: &mut App,
     ) {
@@ -64,9 +78,12 @@ impl ModWindow {
         // A panel fits the screen the pointer is on; another window, the
         // one it opens on.
         let at_pointer = sizing.place.panel.then(|| panel::pointer(cx)).flatten();
-        let screen = match &at_pointer {
-            Some((_, screen)) => Some(screen.visible_bounds().size),
-            None => display
+        let beside = (pane.and_then(|(_, main)| main))
+            .and_then(|main| Some((main, beside::screen(main, cx)?)));
+        let screen = match (&at_pointer, &beside) {
+            (Some((_, screen)), _) => Some(screen.visible_bounds().size),
+            (None, Some((_, screen))) => Some(screen.visible_bounds().size),
+            (None, None) => display
                 .clone()
                 .or_else(|| cx.primary_display())
                 .map(|display| display.bounds().size),
@@ -89,14 +106,20 @@ impl ModWindow {
                 Some(screen.id()),
                 panel::below(pointer, opens, screen.visible_bounds()),
             ),
-            (None, None) => (display_id, Bounds::centered(display_id, opens, cx)),
+            (None, None) => match beside {
+                Some((main, screen)) => (
+                    Some(screen.id()),
+                    beside::place(main, opens, screen.visible_bounds()),
+                ),
+                None => (display_id, Bounds::centered(display_id, opens, cx)),
+            },
         };
         let panel = sizing.place.panel;
         let (on_top, private) = (sizing.place.on_top, sizing.place.private);
         let material = crate::window_material::drawn(sizing.material);
         let dark = app.read(cx).dark();
         let options = WindowOptions {
-            focus: !crate::background(),
+            focus: !crate::background() && pane.is_none_or(|(pane, _)| pane.focus),
             display_id,
             window_bounds: Some(if sizing.place.fullscreen {
                 WindowBounds::Fullscreen(bounds)
@@ -158,8 +181,16 @@ impl ModWindow {
                         }),
                         cx.on_release(move |this, cx| {
                             this.app.update(cx, |app, cx| {
-                                app.sync_mod_window(&this.name, None, cx);
-                                app.mod_window_gone(id, cx);
+                                app.browsers.window_closing(id);
+                                // A pane's copy is let go after its opener
+                                // heard, who may show it again as it is.
+                                if pane.is_some() {
+                                    app.mod_window_gone(id, true, cx);
+                                    app.sync_mod_window(&this.name, None, cx);
+                                } else {
+                                    app.sync_mod_window(&this.name, None, cx);
+                                    app.mod_window_gone(id, false, cx);
+                                }
                             });
                         }),
                     ];
@@ -172,6 +203,7 @@ impl ModWindow {
                         zoomed: crate::zoom::scale(),
                         panel,
                         keyed: window.is_window_active(),
+                        dismissed: pane.is_none(),
                         material,
                         backdrop: (sizing.material).filter(|_| material).and_then(|material| {
                             crate::window_material::Backdrop::attach(window, material, dark)
@@ -230,7 +262,7 @@ impl Render for ModWindow {
             self.sync_window(window, cx);
         }
         let name = self.name.clone();
-        let (content, animating) = self
+        let (content, animating, pages) = self
             .app
             .update(cx, |app, cx| app.mod_window_content(&name, window, cx));
         if animating {
@@ -291,7 +323,7 @@ impl Render for ModWindow {
                     }
                     here
                 });
-                if !inspecting {
+                if !inspecting && this.dismissed {
                     window.remove_window();
                 }
             }))
@@ -303,8 +335,8 @@ impl Render for ModWindow {
             .font_family(theme.font_family.clone())
             .text_size(theme.font_size)
             .child(content)
-            // Covers its videos, as the main window's presenter does.
-            .child(crate::browser::presenter(Vec::new()))
+            // Its pages, and what covers its videos, as in the main window.
+            .child(crate::browser::presenter(pages))
             .child(crate::video::sweep())
     }
 }

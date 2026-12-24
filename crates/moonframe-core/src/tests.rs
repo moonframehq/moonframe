@@ -38,6 +38,7 @@ mod composer;
 mod composer_field;
 mod conformance;
 mod connect_card;
+mod diagram_board;
 mod diagram_editor;
 mod dictation;
 mod document;
@@ -106,11 +107,14 @@ mod simple_calendars;
 mod simple_copies;
 mod simple_examples;
 mod simple_history;
+mod simple_panes;
 mod simple_past;
 mod simple_plugins;
 mod simple_reopen;
+mod simple_saved;
 mod simple_tabs;
 mod simple_threads;
+mod sketch;
 mod split_resize;
 mod stack_measure;
 mod state;
@@ -131,6 +135,7 @@ mod view_diagnostics;
 mod viewport;
 mod views;
 mod virtual_list;
+mod window_panes;
 mod window_size;
 mod windows;
 mod words;
@@ -285,6 +290,11 @@ impl crate::Persist for Memory {
         let mut inner = self.0.borrow_mut();
         inner.0.insert(key.to_owned(), value.clone());
         inner.1 += 1;
+    }
+
+    fn forget_states(&self, prefix: &str) {
+        let mut inner = self.0.borrow_mut();
+        inner.0.retain(|key, _| !key.starts_with(prefix));
     }
 
     fn topics(&self) -> std::collections::BTreeMap<String, Data> {

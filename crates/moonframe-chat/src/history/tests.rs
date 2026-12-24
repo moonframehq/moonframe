@@ -1,7 +1,9 @@
 //! The history as a mod has it, through the provider's own messages.
 
+// keep-sorted start
 mod kept;
 mod said;
+// keep-sorted end
 
 use {
     super::*,
@@ -367,8 +369,8 @@ fn a_chat_the_app_runs_for_itself_is_not_in_it() {
         std::fs::create_dir(&folder).unwrap();
         folder
     });
-    assert_eq!(place::user("user:mods", &places[0]), Some(user.clone()));
-    assert_eq!(place::user("/elsewhere", &places[0]), None);
+    assert_eq!(place::over("user:mods", &places[0]), Some(user.clone()));
+    assert_eq!(place::over("/elsewhere", &places[0]), None);
     let mut app = App::open(dir.path(), SETTINGS);
     lock(&app.chats.state).history.places = Some((user, places[0].clone()));
     let start = |app: &mut App, folder: &Path| {
@@ -534,12 +536,16 @@ fn old_chats_go_only_once_the_user_confirmed() {
         state.chat_mut(&ids[5]).unwrap().phase = Phase::Live;
     }
     app.ask(json!({ "viewing": ids[4] }));
+    // One a window showed before, and shows no more, is as old as it is.
+    app.ask(json!({ "open_past": ids[3] }));
     let asked = app.ask(json!({ "keep_chats": pick(90, true) }));
     assert_eq!(asked["would_delete"], 2);
     assert_eq!(
         (&app.history()["total"], &app.history()["keep"]["days"]),
         (&json!(6), &json!(0))
     );
+    // Behind another window it is still open.
+    app.ask(json!({ "viewing": false, "open": ids[4] }));
     let done = app.ask(json!({ "keep_chats": pick(90, true), "confirm": true }));
     assert_eq!(done["deleted"], 2);
     let left = app.rows("recent");
@@ -582,7 +588,7 @@ fn chats_work_when_the_database_cannot_be_opened() {
 fn a_failed_resume_keeps_the_words_and_says_why() {
     let mut chat = room::tests::busy(0, 1, Phase::Ended("stopped".to_owned()));
     chat.session = Some("no-such-session".to_owned());
-    chat.hold();
+    chat.hold_words();
     chat.transcript = Some(Transcript::new("Claude"));
     chat.draw();
     assert!(
@@ -670,7 +676,7 @@ fn what_the_agent_does_not_tell_again_stays_shown() {
     {
         let mut state = lock(&app.chats.state);
         let chat = state.chat_mut(&id).unwrap();
-        chat.hold();
+        chat.hold_words();
         let mut transcript = Transcript::new("Claude");
         transcript.status = Status::Idle;
         for (n, kind) in [(1, user("Three")), (2, agent("Third"))] {

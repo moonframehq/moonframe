@@ -5,7 +5,9 @@
 
 use {
     super::*,
-    moonframe_core::{Error, SHELL, Selected, TextRequest, WindowStateRequest},
+    moonframe_core::{
+        Error, SHELL, Selected, TextRequest, WindowRestoreRequest, WindowStateRequest,
+    },
 };
 
 impl MoonframeApp {
@@ -55,10 +57,10 @@ impl MoonframeApp {
             return;
         }
         let Some(read_saved) = self.workspace.window_state_reader() else {
-            let state = self
+            let answer = self
                 .workspace
-                .window_state_with_saved(&request.of, Default::default());
-            self.deliver(from, request.answer(state), cx);
+                .answer_window_state(&request, Default::default());
+            self.deliver(from, answer, cx);
             return;
         };
         let from = from.to_owned();
@@ -69,10 +71,29 @@ impl MoonframeApp {
                 .spawn(async move { read_saved(&prefix) })
                 .await;
             let _ = this.update(cx, |app, cx| {
-                let state = app.workspace.window_state_with_saved(&request.of, saved);
-                app.deliver(&from, request.answer(state), cx);
+                let answer = app.workspace.answer_window_state(&request, saved);
+                app.deliver(&from, answer, cx);
             });
         })
         .detach();
+    }
+
+    /// Does the shell's `app:window-restore`, or a component's it drew.
+    pub(super) fn window_restore(
+        &mut self,
+        from: &str,
+        request: WindowRestoreRequest,
+        cx: &mut Context<Self>,
+    ) {
+        if from.split('/').next() != Some(SHELL) {
+            self.workspace.refuse(
+                from,
+                Error::new("`app:window-restore`: only the shell may change what a mod keeps"),
+            );
+            return;
+        }
+        self.workspace
+            .restore_window(&request.of, &request.id, request.state);
+        self.flush(from, cx);
     }
 }

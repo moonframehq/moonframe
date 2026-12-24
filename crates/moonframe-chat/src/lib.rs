@@ -64,6 +64,7 @@
 //!   window, are shared whole; the others share their last few entries. With
 //!   `[settings] wakes = true`, `wake = true` resumes one whose program ended
 //!   while the app was closed (see `wake`): only for what the user asked.
+//! - What `versions` lists: a window's versions, and the UIs saved from them.
 //! - Anything else looks for agents again and publishes.
 //!
 //! `app.chat` is `{ available, reason?, warning?, program, agents, default,
@@ -103,6 +104,7 @@ pub mod copy;
 mod examples;
 mod export;
 mod history;
+mod hold;
 mod keep;
 mod launch;
 mod link;
@@ -119,6 +121,7 @@ mod room;
 mod shown;
 mod start;
 mod store;
+mod versions;
 mod wake;
 mod warm;
 // keep-sorted end
@@ -138,9 +141,6 @@ use {
         time::{SystemTime, UNIX_EPOCH},
     },
 };
-
-/// Commands a chat holds until it attaches.
-const MAX_HELD: usize = 8;
 
 /// Makes the provider, for the app's registry.
 pub fn native() -> Box<dyn Native> {
@@ -174,7 +174,7 @@ pub(crate) struct Chat {
     pub(crate) output_revisions: output::Revisions,
     pub(crate) cursor: Option<Cursor>,
     pub(crate) writer: Option<connection::Line>,
-    /// Commands sent before it attached, sent as it does.
+    /// Commands that wait, in order (see `hold`).
     pub(crate) held: Vec<(CommandId, Command)>,
     pub(crate) closing: bool,
     /// The user keeps it: never dropped for being old.
@@ -254,6 +254,8 @@ pub(crate) struct State {
     pub(crate) examples: examples::Examples,
     /// Every chat there was, with `[settings] history`.
     pub(crate) history: history::History,
+    /// Versions of the chats' windows, and the UIs saved from them.
+    pub(crate) versions: versions::Versions,
     /// Auto, by chat.
     pub(crate) autos: auto::Autos,
 }
@@ -322,6 +324,17 @@ pub(crate) fn lock(shared: &Mutex<State>) -> MutexGuard<'_, State> {
 pub(crate) fn send(host: &Handle, to: &str, answer: &Value) {
     if let Ok(data) = moonframe_providers::from_json(answer) {
         host.send(to, data);
+    }
+}
+
+pub(crate) fn send_to(
+    host: &Handle,
+    origin: moonframe_providers::Origin,
+    to: &str,
+    answer: &Value,
+) {
+    if let Ok(data) = moonframe_providers::from_json(answer) {
+        host.send_to_origin(origin, to, data);
     }
 }
 
@@ -429,9 +442,12 @@ impl Native for Chats {
             Some(store) => Some(PathBuf::from(store)),
             None => state.map(|state| state.join("moonframe/chat").join(format!("{profile}.json"))),
         };
-        if on("history") {
-            self.open_history(host, &settings);
-        }
+        // Where the chats that are not loaded work, unless nobody can tell.
+        let unloaded = if on("history") {
+            self.open_history(host, &settings)
+        } else {
+            Some(Vec::new())
+        };
         self.restore(host);
         self.launched();
         let kept = self
@@ -448,6 +464,16 @@ impl Native for Chats {
             read,
             moonframe_providers::entries(),
         );
+        if on("versions") {
+            let kept = self.store.as_deref().map(versions::folder);
+            let mut state = lock(&self.state);
+            let cwds = unloaded.map(|mut cwds| {
+                cwds.extend(state.chats.iter().map(|chat| chat.cwd.clone()));
+                cwds
+            });
+            state.versions =
+                versions::Versions::restore(kept, moonframe_providers::editable(), cwds.as_deref());
+        }
         self.look_for_agents();
         lock(&self.state).dirty = true;
         self.publish(host);
@@ -455,6 +481,9 @@ impl Native for Chats {
     }
 
     fn tick(&mut self, host: &Handle) {
+        // Before anything starts the next turn.
+        versions::watch(&self.state, host);
+        self.send_held();
         self.drive_autos();
         self.tick_history(host);
         {
@@ -542,6 +571,7 @@ impl Chats {
         let action = ["focus"]
             .iter()
             .chain(commands::ACTIONS)
+            .chain(versions::ACTIONS)
             .copied()
             .find(|key| message.get(*key).is_some());
         let Some(action) = action else {
@@ -589,9 +619,7 @@ impl Chats {
                 )
                 .map(Some)
             },
-            "start" => self
-                .start_chat(host, owner, message)
-                .map(|(chat, cwd)| Some(json!({ "chat": chat, "cwd": cwd }))),
+            "start" => self.start_chat(host, owner, message).map(Some),
             "warm" => {
                 // Nothing waits on it: a chat it can't start ahead says why
                 // as it starts.
@@ -609,11 +637,13 @@ impl Chats {
                 message,
             ),
             "send_copy" | "read_copy" | "open_copy" | "show_copy" | "delete_copy" => {
-                let from = (from, owner, host.origin());
-                copies::handle(&self.state, host, from, action, message)
+                copies::handle(&self.state, host, (from, owner), action, message)
             },
             "show_example" | "read_examples" | "hide_examples" => {
                 lock(&self.state).examples.handle(action, message)
+            },
+            action if versions::ACTIONS.contains(&action) => {
+                versions::handle(&self.state, host, (from, owner), action, message)
             },
             "favorite" => keep::favorite(&self.state, owner, message),
             "close" => {
@@ -662,8 +692,8 @@ impl Chats {
         Some((action, result))
     }
 
-    /// Sends `command` from `from` to chat `id`, or holds it while the
-    /// chat is still starting; answered when the program acknowledges it.
+    /// Sends `command` from `from` to chat `id`, or holds it (see `hold`)
+    /// while the chat is not ready for it; answered when the program acknowledges it.
     fn command(
         &self,
         from: &str,
@@ -675,24 +705,26 @@ impl Chats {
         let mut state = lock(&self.state);
         let (command, answered) = auto::mark(&state, id, command);
         let suggests = state.suggests;
+        let waits = hold::waits(&state, id, &command);
         let chat = state
             .chat_mut(id)
             .filter(|chat| chat.owner == owner(from))
             .ok_or_else(|| "no such chat".to_owned())?;
         let command_id = CommandId::random();
         match chat.writer.as_mut() {
-            Some(writer) => {
+            Some(writer) if !waits && chat.held.is_empty() => {
                 if !link::command(writer, command_id, command, suggests) {
                     return Err("the chat's program did not take it".to_owned());
                 }
             },
-            None if matches!(chat.phase, Phase::Starting | Phase::Reconnecting) => {
-                if chat.held.len() >= MAX_HELD {
-                    return Err("the chat is still starting".to_owned());
-                }
-                chat.held.push((command_id, command));
+            None if !matches!(chat.phase, Phase::Starting | Phase::Reconnecting) => {
+                return Err("the chat is not running".to_owned());
             },
-            None => return Err("the chat is not running".to_owned()),
+            _ => {
+                if !chat.hold(command_id, command) {
+                    return Err("the chat is not ready yet".to_owned());
+                }
+            },
         }
         state.autos.answered(id, answered);
         state.pending.insert(command_id, Pending {

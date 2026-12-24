@@ -30,6 +30,7 @@ mod presenter;
 mod room;
 pub(crate) mod sealed;
 mod web_document;
+mod windows;
 // keep-sorted end
 
 #[cfg(all(feature = "video", target_os = "macos"))]
@@ -225,8 +226,8 @@ struct Report {
 pub(crate) struct Page {
     owner: String,
     generation: u64,
-    /// The frame an element last asked for it (see `Browsers::frame`).
-    asked: Cell<u64>,
+    /// When and where an element last asked for it.
+    asked: Cell<room::Asked>,
     outbox: Outbox,
     native: RefCell<Option<native::Native>>,
     /// Whether the page shows a `file` address, which is what lets it go
@@ -248,6 +249,9 @@ pub(crate) struct Page {
     blocking: blocking::Blocker,
     /// The window its view was built in, which a key it hands back reaches.
     window: Cell<Option<AnyWindowHandle>>,
+    /// The window that draws it while its view is still being built in
+    /// another (see `windows`).
+    wanted: Cell<Option<AnyWindowHandle>>,
     /// The focus a key it handed back found, until the window draws next.
     handoff: app_keys::Handoff,
 }
@@ -262,6 +266,9 @@ impl Page {
         window: &mut Window,
         cx: &mut App,
     ) {
+        if self.elsewhere(window.window_handle()) {
+            return self.come_to(window, cx);
+        }
         self.drawn.set(Some((bounds, visible)));
         let url = {
             let mut state = self.state.borrow_mut();
@@ -693,7 +700,7 @@ impl Browsers {
                     blocking::settle(page);
                 }
                 page.update(element);
-                page.asked.set(self.room.frame());
+                page.asked.set(self.room.asked());
                 return Ok(page.clone());
             }
             self.room.can_create(owner)?;
@@ -744,7 +751,7 @@ impl Browsers {
         let page = Rc::new(Page {
             owner: owner.to_owned(),
             generation,
-            asked: Cell::new(self.room.frame()),
+            asked: Cell::new(self.room.asked()),
             outbox: self.outbox(key.clone(), generation),
             native: RefCell::new(None),
             local: Arc::new(AtomicBool::new(false)),
@@ -763,6 +770,7 @@ impl Browsers {
             popups: popups::Popups::new(&element.popups),
             blocking: blocking::Blocker::new(element),
             window: Cell::new(None),
+            wanted: Cell::new(None),
             handoff: app_keys::Handoff::default(),
         });
         self.room.record_create(owner);

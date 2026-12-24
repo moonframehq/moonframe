@@ -65,6 +65,7 @@ mod page_width_bench;
 mod panel_window;
 mod paste;
 mod pick_block;
+mod pictures_frame_bench;
 mod plugins;
 mod project_editor;
 #[cfg(all(target_os = "linux", feature = "alacritty"))]
@@ -104,6 +105,7 @@ mod view_access;
 #[cfg(feature = "messaging")]
 mod window_agent;
 mod window_closed;
+mod window_panes;
 mod window_size;
 mod windows;
 mod wrapped_rows;

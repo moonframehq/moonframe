@@ -583,6 +583,8 @@ impl Workspace {
             }
         }
         mounted_mods.clear();
+        // What windows of their own show, whoever draws it or no longer does.
+        queue.extend(self.window_panes.values().cloned());
         let mut drawn = BTreeSet::new();
         while let Some((owner, instance)) = queue.pop() {
             let key = instance.key(&owner);
@@ -610,7 +612,10 @@ impl Workspace {
                 let restored = if owner.starts_with(DEMO) || scratch(&owner) || scratch(&key) {
                     None
                 } else {
-                    self.restore(&key)
+                    match self.returned.start(&key) {
+                        Some(state) => (state != Data::Nil).then_some(state),
+                        None => self.restore(&key),
+                    }
                 };
                 let slot = Slot {
                     restored,

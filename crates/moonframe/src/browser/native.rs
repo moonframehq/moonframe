@@ -41,8 +41,9 @@ mod platform {
     pub(crate) struct Native {
         /// Dropped before `view` so GPUI detaches its container and returns
         /// first responder before wry tears the WKWebView down.
+        /// `None` only between two windows (see `leave`).
         #[cfg(target_os = "macos")]
-        native_view: NativeView,
+        native_view: Option<NativeView>,
         view: wry::WebView,
         #[cfg(windows)]
         shown: Cell<bool>,
@@ -355,7 +356,7 @@ mod platform {
                     if web {
                         crate::browser::blocking::settle(&page);
                     }
-                    window.refresh();
+                    page.arrived(window, cx);
                 });
                 #[cfg(windows)]
                 {
@@ -371,7 +372,7 @@ mod platform {
                             .map(Native::new),
                         Err(error) => Err(error),
                     };
-                    let _ = cx.update(|window, _| {
+                    let _ = cx.update(|window, cx| {
                         page.built(built);
                         // WebView2 has no content rules: the document's
                         // policy and the refused navigations hold it.
@@ -382,7 +383,7 @@ mod platform {
                         if web {
                             crate::browser::blocking::settle(&page);
                         }
-                        window.refresh();
+                        page.arrived(window, cx);
                     });
                 }
             })
@@ -435,9 +436,41 @@ mod platform {
         /// The GPUI `NativeView` hosting this page, on macOS.
         pub(crate) fn native_view(&self) -> Option<NativeView> {
             #[cfg(target_os = "macos")]
-            return Some(self.native_view.clone());
+            return self.native_view.clone();
             #[cfg(not(target_os = "macos"))]
             None
+        }
+
+        /// Takes the page out of the window it is in, which is closing. Does
+        /// nothing on Windows, where the page closes with it: it is built
+        /// again where it is drawn next.
+        pub(crate) fn leave(&mut self) {
+            #[cfg(target_os = "macos")]
+            {
+                self.native_view = None;
+            }
+        }
+
+        /// Takes the page, as it is, from the window it is in to `window`.
+        /// On an error it is in neither, and has to be built again.
+        pub(crate) fn carry(&mut self, window: &mut Window, cx: &mut App) -> Result<(), String> {
+            #[cfg(target_os = "macos")]
+            {
+                // Its place in the window it leaves goes first: GPUI takes a
+                // view that is in no other hierarchy.
+                self.leave();
+                self.native_view = Some(macos::attach(&self.view, window, cx)?);
+            }
+            #[cfg(windows)]
+            {
+                use wry::WebViewExtWindows as _;
+                let _ = cx;
+                self.hide();
+                self.view
+                    .reparent(windows::parent(window)?.hwnd())
+                    .map_err(|error| error.to_string())?;
+            }
+            Ok(())
         }
 
         /// The page's WebKit view.
@@ -638,6 +671,22 @@ mod platform {
             // GPUI's NativeView hides and shows its own container view, so the
             // WKWebView inside it stays unhidden.
             let _ = view.set_visible(true);
+            let native_view = attach(&view, window, cx)?;
+            super::super::super::keys::install();
+            Ok(Native {
+                native_view: Some(native_view),
+                view,
+                zoom: Cell::new(1.0),
+            })
+        }
+
+        /// Puts `view` in `window` as a GPUI `NativeView`, out of whatever
+        /// it was in.
+        pub(super) fn attach(
+            view: &wry::WebView,
+            window: &mut Window,
+            cx: &mut App,
+        ) -> Result<NativeView, String> {
             let page: Retained<NSView> = Retained::into_super(Retained::into_super(view.webview()));
             page.removeFromSuperview();
             let ptr = NonNull::from(&*page).cast();
@@ -646,12 +695,7 @@ mod platform {
             let native_view =
                 unsafe { NativeView::new(ptr, window, cx) }.map_err(|error| error.to_string())?;
             native_view.set_background(cx.theme().background, cx);
-            super::super::super::keys::install();
-            Ok(Native {
-                native_view,
-                view,
-                zoom: Cell::new(1.0),
-            })
+            Ok(native_view)
         }
 
         /// Gives `page`'s view WebKit's content rules for a document, which
@@ -831,6 +875,12 @@ mod platform {
         /// cannot hold.
         pub(super) struct Parent(Win32WindowHandle);
 
+        impl Parent {
+            pub(super) fn hwnd(&self) -> isize {
+                self.0.hwnd.get()
+            }
+        }
+
         impl HasWindowHandle for Parent {
             fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
                 // SAFETY: the HWND was read from the open window in the poll
@@ -864,6 +914,12 @@ mod unsupported {
     impl Native {
         pub(crate) fn native_view(&self) -> Option<gpui_kit::NativeView> {
             None
+        }
+
+        pub(crate) fn leave(&mut self) {}
+
+        pub(crate) fn carry(&mut self, _: &mut Window, _: &mut App) -> Result<(), String> {
+            Ok(())
         }
 
         pub(crate) fn load(&self, _: &str) {}

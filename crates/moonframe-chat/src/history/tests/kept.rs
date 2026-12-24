@@ -471,3 +471,34 @@ fn words_kept_late_undo_nothing_that_changed_since() {
     assert_eq!(favorite, Some(true));
     assert_eq!(find(&worker.db, "some").len(), 1);
 }
+
+/// The agent let go of the start of a long chat while the database refused it.
+#[test]
+fn words_refused_twice_are_kept_from_the_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut worker = worker(dir.path());
+    let refuse = "CREATE TRIGGER refuse BEFORE INSERT ON chats
+                  BEGIN SELECT RAISE(ABORT, 'no room'); END";
+    worker.db.run(refuse, []).unwrap();
+    let mut first = said_by("a", NOW, &["One", "First", "Two", "Second"]);
+    first.title = Some("Numbers".to_owned());
+    first.seen = false;
+    worker.work(Job::Save(Box::new(first)));
+    let mut second = said_by("a", NOW, &["Two", "Second", "Three"]);
+    second.when = When::During;
+    second.seen = false;
+    worker.work(Job::Save(Box::new(second)));
+    assert_eq!(worker.unkept.len(), 1);
+    worker.db.run("DROP TRIGGER refuse", []).unwrap();
+    worker.keep(NOW);
+    let said = worker.db.messages(1).unwrap();
+    let said: Vec<&str> = said.iter().map(|said| said.text.as_str()).collect();
+    assert_eq!(said, ["One", "First", "Two", "Second", "Three"]);
+    let kept = worker
+        .db
+        .one("SELECT title, unread FROM chats", [], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+        })
+        .unwrap();
+    assert_eq!(kept, Some(("Numbers".to_owned(), true)));
+}

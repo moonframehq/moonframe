@@ -380,6 +380,7 @@ impl Chats {
             autos,
             chats,
             dirty,
+            versions,
             ..
         } = &mut *state;
         autos.on.retain(|id, _| {
@@ -390,6 +391,11 @@ impl Chats {
             running
         });
         for chat in chats.iter_mut().filter(|chat| chat.phase == Phase::Live) {
+            // The next turn changes the files this one is kept by, and what
+            // the user sent goes first.
+            if versions.waits(chat) || !chat.held.is_empty() {
+                continue;
+            }
             let held = autos.holds(&chat.id);
             let (Some(auto), Some(transcript)) = (autos.on.get_mut(&chat.id), &chat.transcript)
             else {
@@ -422,4 +428,4 @@ impl Chats {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
-mod tests;
+pub(crate) mod tests;

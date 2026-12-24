@@ -5,7 +5,7 @@
 
 use {
     super::*,
-    crate::entries::RECEIVED,
+    crate::{WindowStateRequest, entries::RECEIVED, sketch::sketch},
     std::{
         io::Read as _,
         sync::{
@@ -64,6 +64,52 @@ impl SentState {
     }
 }
 
+/// What the copies put back by `app:window-restore` start from next.
+#[derive(Default)]
+pub(super) struct Returned {
+    /// The state each part starts from, by key; `Nil` starts it as new.
+    states: BTreeMap<String, Data>,
+    /// The parts of each copy that started since it was put back. What is
+    /// saved for any other is from before, as saves are queued.
+    started: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl Returned {
+    /// What `key` starts from, once. `None` leaves it to what is saved.
+    pub(super) fn start(&mut self, key: &str) -> Option<Data> {
+        let state = self.states.remove(key);
+        let started = self.started.get_mut(copy_of(key));
+        let first = started.is_some_and(|started| started.insert(key.to_owned()));
+        state.or(first.then_some(Data::Nil))
+    }
+
+    /// Whether what is saved for `key` is from before its copy was put back.
+    fn outdates(&self, key: &str) -> bool {
+        self.started
+            .get(copy_of(key))
+            .is_some_and(|started| !started.contains(key))
+    }
+
+    /// Starts `copy` again from `states`, forgetting what an earlier one left.
+    fn put_back(&mut self, copy: String, states: BTreeMap<String, Data>) {
+        self.states.retain(|key, _| copy_of(key) != copy);
+        self.states.extend(states);
+        self.started.insert(copy, BTreeSet::new());
+    }
+}
+
+/// The mounted copy `key` is part of: `window-1#shown` of
+/// `window-1#shown/trip-map#trip`.
+fn copy_of(key: &str) -> &str {
+    key.split_once('/').map_or(key, |(copy, _)| copy)
+}
+
+/// Which part of the mod `name` the instance `key` is, if of it.
+fn part_of(name: &str, key: &str) -> Option<String> {
+    let rest = key.strip_prefix(name)?;
+    (rest.is_empty() || rest.starts_with(['#', '/'])).then(|| rest.to_owned())
+}
+
 impl Workspace {
     /// Prefix of saved state keys belonging to `name`, for reading them off
     /// the main thread via [`Self::window_state_reader`].
@@ -77,22 +123,58 @@ impl Workspace {
         self.persist.as_ref()?.prefix_reader()
     }
 
-    /// Combines background-loaded `saved` states for `name` with its preloaded
-    /// sent state and live in-memory instances, without any disk or SQLite I/O.
-    /// `None` when nothing is kept.
-    pub fn window_state_with_saved(
+    /// The answer to `request`, with `saved` what [`Self::window_state_reader`]
+    /// read for it. Reads no file or database.
+    pub fn answer_window_state(
+        &self,
+        request: &WindowStateRequest,
+        saved: BTreeMap<String, Data>,
+    ) -> Data {
+        let state = self.kept_states(&request.of, saved, request.drawn.clone());
+        let sketch = request
+            .sketch
+            .then(|| self.window_sketch(&request.of, request.id.as_deref()))
+            .flatten();
+        request.answer(state, sketch)
+    }
+
+    /// What the drawn parts of `name` keep now, by part, and those put back
+    /// but not drawn since. `Nil` is one that starts as new.
+    pub(super) fn drawn_states(&self, name: &str) -> BTreeMap<String, Data> {
+        let mut states: BTreeMap<String, Data> = self
+            .returned
+            .states
+            .iter()
+            .filter_map(|(key, state)| Some((part_of(name, key)?, state.clone())))
+            .collect();
+        let mods = self.mods.iter();
+        let instances = self
+            .instances
+            .iter()
+            .map(|(key, mounted)| (key, &mounted.slot));
+        for (key, slot) in mods.chain(instances) {
+            if let Some(part) = part_of(name, key)
+                && let Some(Ok(state)) = slot.state()
+            {
+                states.insert(part, state);
+            }
+        }
+        states
+    }
+
+    /// The states of `name` by part: those `drawn`, else those `saved`, else
+    /// what it was sent with. `None` when nothing is kept.
+    fn kept_states(
         &self,
         name: &str,
         saved: BTreeMap<String, Data>,
+        drawn: BTreeMap<String, Data>,
     ) -> Option<Data> {
-        let part = |key: &str| {
-            let rest = key.strip_prefix(name)?;
-            (rest.is_empty() || rest.starts_with(['#', '/'])).then(|| rest.to_owned())
-        };
         let mut states = BTreeMap::new();
         for (key, value) in saved {
             if let Some(module) = key.strip_prefix("mod:")
-                && let Some(part) = part(module)
+                && let Some(part) = part_of(name, module)
+                && !self.returned.outdates(module)
             {
                 states.insert(part, value);
             }
@@ -102,18 +184,7 @@ impl Workspace {
                 states.entry(part.clone()).or_insert(value);
             }
         }
-        let mods = self.mods.iter();
-        let drawn = self
-            .instances
-            .iter()
-            .map(|(key, mounted)| (key, &mounted.slot));
-        for (key, slot) in mods.chain(drawn) {
-            if let Some(part) = part(key)
-                && let Some(Ok(state)) = slot.state()
-            {
-                states.insert(part, state);
-            }
-        }
+        states.extend(drawn);
         states.retain(|_, state| *state != Data::Nil);
         (!states.is_empty()).then_some(Data::Map(states))
     }
@@ -122,7 +193,7 @@ impl Workspace {
     /// and any component it drew (including ones currently closed or unmounted)
     /// are included, with live instances taking precedence. `None` when
     /// nothing is kept. Live UI hosts should use [`Self::window_state_reader`]
-    /// on a background thread and [`Self::window_state_with_saved`].
+    /// on a background thread and [`Self::answer_window_state`].
     pub fn window_state(&self, name: &str, id: Option<&str>) -> Option<Data> {
         let mut saved = self
             .persist
@@ -140,7 +211,50 @@ impl Workspace {
                 saved.insert(key, value);
             }
         }
-        self.window_state_with_saved(name, saved)
+        self.kept_states(name, saved, self.drawn_states(name))
+    }
+
+    /// The copy `id` of `name`, or the mod itself when that is not drawn, as
+    /// a small picture: its icons and colors, with text as bars.
+    pub fn window_sketch(&self, name: &str, id: Option<&str>) -> Option<Data> {
+        let copy = id.and_then(|id| sketch(self, &format!("{name}#{id}")));
+        copy.or_else(|| sketch(self, name)).as_ref().map(data)
+    }
+
+    /// Starts the copy `id` of `name` again from `states`, what
+    /// [`Self::window_state`] said of it, with the files as they are now. A
+    /// part that `states` lacks starts as new, and one not drawn starts from
+    /// there as it is.
+    pub fn restore_window(&mut self, name: &str, id: &str, states: BTreeMap<String, Data>) {
+        let copy = format!("{name}#{id}");
+        // Those drawn now would keep their state as they are dropped.
+        let drawn: Vec<String> = self
+            .instances
+            .keys()
+            .filter(|key| copy_of(key) == copy)
+            .cloned()
+            .collect();
+        let mut starts = BTreeMap::from([(copy.clone(), Data::Nil)]);
+        for key in drawn {
+            self.instances.remove(&key);
+            starts.insert(key, Data::Nil);
+        }
+        for (part, state) in states {
+            let key = format!("{name}{part}");
+            if copy_of(&key) == copy {
+                starts.insert(key, state);
+            }
+        }
+        if let Some(persist) = &self.persist {
+            // A part neither drawn nor in `states` kept what it had later.
+            persist.forget_states(&format!("{}/", state_key(&copy)));
+            for (key, state) in &starts {
+                persist.save_state(&state_key(key), state);
+            }
+        }
+        self.returned.put_back(copy, starts);
+        // Its own files may have changed with it, before the app hears so.
+        self.settle();
     }
 
     /// The state the received `module` was sent with, from its preloaded entry.

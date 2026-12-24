@@ -33,6 +33,9 @@ type State = {
 	query: string,
 	-- Numbers the searches, so an answer to an older one is dropped.
 	seq: number,
+	-- Numbers the pages asked for, on from the last time the list was open: an
+	-- answer that comes after it closed is for none of its requests.
+	asked: number,
 	-- Return was pressed before the answer: open the first one found.
 	eager: boolean,
 	-- The search field takes the keyboard as this turns true.
@@ -77,7 +80,6 @@ local RAIL = 176
 local pages: Pages? = nil
 local coming: Pages? = nil
 local waiting: { id: string, more: boolean }? = nil
-local asked = 0
 -- The provider changed something while a request was under way.
 local again = false
 local hits: { seq: number, rows: { Row }, more: boolean }? = nil
@@ -157,10 +159,11 @@ local function add(to: Pages, rows: { Row }, next: any)
 	to.next = if to.count < DEPTH then next else nil
 end
 
-local function request(place: any, after: any, more: boolean): any
-	asked += 1
-	waiting = { id = `history:page:{asked}`, more = more }
-	return ask({ history = place, after = after, limit = PAGE }, `history:page:{asked}`)
+local function request(state: State, place: any, after: any, more: boolean): any
+	state.asked += 1
+	local id = `history:page:{state.asked}`
+	waiting = { id = id, more = more }
+	return ask({ history = place, after = after, limit = PAGE }, id)
 end
 
 -- Reads the place shown again, as far as it was read before.
@@ -173,7 +176,7 @@ local function refresh(state: State, props: Props): { any }
 	end
 	local want = if pages and pages.place == place then pages.count else 0
 	coming = fresh(place, want)
-	return { request(place, nil, false) }
+	return { request(state, place, nil, false) }
 end
 
 local function search(state: State): { any }
@@ -195,7 +198,7 @@ local function paged_in(state: State, msg: any, props: Props): { any }
 	end
 	add(to, msg.rows or {}, msg.next)
 	if not more and to.next ~= nil and to.count < to.want then
-		return { request(to.place, to.next, false) }
+		return { request(state, to.place, to.next, false) }
 	end
 	pages, coming = to, nil
 	return if again then refresh(state, props) else {}
@@ -473,7 +476,7 @@ local function step(state: State, msg: any, props: Props): { any }
 	local kind = if type(msg) == "table" then msg.msg else msg
 	if kind == "more" then
 		if pages and pages.next ~= nil and not waiting and pages.place == place_of(state, props) then
-			return { request(pages.place, pages.next, true) }
+			return { request(state, pages.place, pages.next, true) }
 		end
 	elseif kind == "query" then
 		state.query = msg.value or ""
@@ -642,6 +645,7 @@ return component<<Props>> {
 			place = nil,
 			query = "",
 			seq = kept.seq or 0,
+			asked = kept.asked or 0,
 			eager = false,
 			focus = true,
 			at = nil,

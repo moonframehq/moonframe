@@ -47,13 +47,7 @@ fn a_copy_sent_opens_and_stays_until_it_is_deleted() {
     let shared = state(dir.path(), &entries);
     let (host, seen) = shared_tests::host("{}", dir.path());
     let ask = |action: &'static str, message: Value| {
-        handle(
-            &shared,
-            &host,
-            ("shell/x#1", "shell", Origin::default()),
-            action,
-            &message,
-        )
+        handle(&shared, &host, ("shell/x#1", "shell"), action, &message)
     };
 
     let to = dir.path().join("trip");
@@ -67,32 +61,6 @@ fn a_copy_sent_opens_and_stays_until_it_is_deleted() {
     assert_eq!(sent["ok"], true, "{sent}");
     let path = sent["path"].as_str().unwrap().to_owned();
     assert!(path.ends_with("trip.simple"), "{path}");
-
-    // Only the window that asked hears of it.
-    let asked = Origin::from(Some(7));
-    let message = json!({ "read_copy": path });
-    handle(
-        &shared,
-        &host,
-        ("shell/x#1", "shell", asked),
-        "read_copy",
-        &message,
-    )
-    .unwrap();
-    let until = Instant::now() + Duration::from_secs(20);
-    let origin = loop {
-        let found = seen.lock().unwrap().iter().find_map(|event| match event {
-            moonframe_providers::Event::Sent { origin, .. } => Some(*origin),
-            _ => None,
-        });
-        if let Some(origin) = found {
-            break origin;
-        }
-        assert!(Instant::now() < until, "no answer");
-        thread::sleep(Duration::from_millis(5));
-    };
-    assert_eq!(origin, Some(7));
-    seen.lock().unwrap().clear();
 
     ask("read_copy", json!({ "read_copy": path, "id": path })).unwrap();
     let read = answered(&seen, "read_copy");
@@ -156,13 +124,7 @@ fn another_mods_chat_and_what_is_no_copy_are_refused() {
     let shared = state(dir.path(), &Entries::default());
     let (host, seen) = shared_tests::host("{}", dir.path());
     let ask = |owner: &str, action: &'static str, message: Value| {
-        handle(
-            &shared,
-            &host,
-            (owner, owner, Origin::default()),
-            action,
-            &message,
-        )
+        handle(&shared, &host, (owner, owner), action, &message)
     };
     assert!(ask("other", "send_copy", json!({ "send_copy": "a" })).is_err());
     assert!(ask("shell", "send_copy", json!({ "send_copy": "a", "to": "x" })).is_err());
@@ -246,7 +208,7 @@ fn concurrent_imports_cannot_exceed_max_kept() {
     handle(
         &shared,
         &host,
-        ("shell", "shell", Origin::default()),
+        ("shell", "shell"),
         "send_copy",
         &json!({ "send_copy": "a", "title": "Trip", "to": to }),
     )
@@ -307,7 +269,7 @@ fn appending_extension_never_replaces_an_unconfirmed_file() {
     handle(
         &shared,
         &host,
-        ("shell/x#1", "shell", Origin::default()),
+        ("shell/x#1", "shell"),
         "send_copy",
         &json!({ "send_copy": "a", "title": "Trip", "to": picked }),
     )
@@ -321,7 +283,7 @@ fn appending_extension_never_replaces_an_unconfirmed_file() {
     handle(
         &shared,
         &host,
-        ("shell/x#1", "shell", Origin::default()),
+        ("shell/x#1", "shell"),
         "send_copy",
         &json!({ "send_copy": "a", "title": "Trip", "to": existing }),
     )
@@ -483,4 +445,40 @@ fn a_message_larger_than_max_text_is_clipped_without_hiding_earlier_messages() {
     assert!(reply.len() <= MAX_MESSAGE_TEXT);
     assert!(reply.ends_with('…'));
     assert_eq!(shared[0]["earlier"], json!(0));
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_deletion_keeps_the_received_window_registered() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let kept = dir.path().join("kept");
+    let folder = kept.join("c1");
+    fs::create_dir_all(folder.join("window")).unwrap();
+    fs::write(folder.join("window/main.luau"), "return mod {}").unwrap();
+    fs::write(
+        folder.join(RECORD),
+        r#"{ "title": "Trip", "created": 1, "opened": 2, "window": true }"#,
+    )
+    .unwrap();
+    let entries = Entries::default();
+    let mut copies = Copies::restore(Some(kept.clone()), Some(entries.clone()));
+    assert!(entries.snapshot().contains_key("received:c1"));
+
+    // Make the copy folder and its parent non-writable so removal fails
+    // (skip the assertion if running as root where chmod does not block).
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+    fs::set_permissions(&kept, fs::Permissions::from_mode(0o555)).unwrap();
+    let result = copies.delete("c1");
+    fs::set_permissions(&kept, fs::Permissions::from_mode(0o755)).unwrap();
+    let _ = fs::set_permissions(&folder, fs::Permissions::from_mode(0o755));
+
+    if result.is_err() {
+        assert!(
+            entries.snapshot().contains_key("received:c1"),
+            "failed delete must leave received:c1 registered"
+        );
+        assert_eq!(copies.kept.len(), 1);
+    }
 }

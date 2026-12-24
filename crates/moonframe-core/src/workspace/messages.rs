@@ -208,6 +208,11 @@ impl Workspace {
                             };
                             desktop.bind(generation);
                         }
+                        // Read now: the shell may close the window with this
+                        // same message.
+                        if let Request::WindowState(ask) = &mut request {
+                            ask.drawn = self.drawn_states(&ask.of);
+                        }
                         // What a window opens with reaches its mod now, in
                         // this cascade, so its first frame shows it.
                         if let Request::Window(WindowRequest::Open {
@@ -220,6 +225,27 @@ impl Workspace {
                                 c.forward(queue.len(), 1);
                             }
                             queue.push_back((from.clone(), name.clone(), send.clone()));
+                        }
+                        // The copy stays mounted from here on, so moving it
+                        // to its window drops nothing.
+                        if let Request::Window(WindowRequest::Pane(pane)) = &request {
+                            // A preview opens no window.
+                            if from.starts_with(DEMO) {
+                                continue;
+                            }
+                            if let Err(error) = self.keep_window_pane(&from, &pane.instance) {
+                                // Who asked to hear it close hears that it
+                                // never opened, to show the copy elsewhere.
+                                if let Some(msg) = pane.refused(&error) {
+                                    if let Some(c) = &mut causes {
+                                        c.forward(queue.len(), 1);
+                                    }
+                                    queue.push_back((from.clone(), from.clone(), msg));
+                                } else if let Some(slot) = self.slot_mut(&from) {
+                                    slot.update_error = Some(error);
+                                }
+                                continue;
+                            }
                         }
                         self.requests.push((from, request));
                     },

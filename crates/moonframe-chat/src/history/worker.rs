@@ -10,7 +10,7 @@ use {
         retention::Keep,
         save::Words,
     },
-    crate::{Chat, Phase, Shared, keep, lock, now_ms, recording, wake},
+    crate::{Chat, Phase, Shared, keep, lock, now_ms, recording, versions, wake},
     moonframe_providers::Handle,
     serde_json::{Value, json},
     std::{
@@ -200,12 +200,15 @@ impl Worker {
                 self.keep(now);
             },
             Job::Save(words) => {
-                // All that was said comes each time, but with a title alone.
-                if !words.said.is_empty() {
-                    let id = &words.record.id;
-                    self.unkept.retain(|older| older.record.id != *id);
-                }
-                self.unkept.push(*words);
+                // What was refused before may have a start this one lacks, as
+                // its agent lets go of that: they are kept as one.
+                let id = &words.record.id;
+                let older = self.unkept.iter().position(|older| older.record.id == *id);
+                let words = match older {
+                    Some(at) => self.unkept.remove(at).then(*words),
+                    None => *words,
+                };
+                self.unkept.push(words);
                 self.keep(now);
             },
             Job::Working => self.changed = true,
@@ -311,18 +314,19 @@ impl Worker {
     }
 
     fn delete(&mut self, chats: &[i64]) -> Result<()> {
-        let ids = self.db.whole(|db| {
-            let mut ids = Vec::new();
+        let gone = self.db.whole(|db| {
+            let mut gone: Vec<(String, String)> = Vec::new();
             for n in chats {
-                ids.extend(db.one("SELECT id FROM chats WHERE n = ?", [n], |row| {
-                    row.get::<_, String>(0)
+                gone.extend(db.one("SELECT id, cwd FROM chats WHERE n = ?", [n], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
                 })?);
                 db.delete(*n)?;
             }
             db.set("purge", 1)?;
-            Ok(ids)
+            Ok(gone)
         })?;
-        self.deleted.extend(ids);
+        versions::closed(&self.shared, &gone);
+        self.deleted.extend(gone.into_iter().map(|(id, _)| id));
         self.unheard.retain(|(n, _)| !chats.contains(n));
         self.purge = true;
         self.changed = true;
@@ -538,11 +542,10 @@ fn replaced(job: &Job, waiting: &VecDeque<Job>) -> bool {
 }
 
 impl crate::State {
-    /// Whether the chat `id` runs, or a window shows it: neither goes for
-    /// being old.
+    /// Whether the chat `id` runs, or a window has it open: neither goes for
+    /// being old. Those shared whole for being shown last may.
     pub(super) fn is_busy(&self, id: &str) -> bool {
-        self.history.sees(id)
-            || self.shown.rank(id).is_some()
+        self.history.is_open(id)
             || self.chats.iter().any(|chat| {
                 chat.id == id && !matches!(chat.phase, Phase::Ended(_) | Phase::Failed(_))
             })

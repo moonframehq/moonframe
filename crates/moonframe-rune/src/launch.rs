@@ -495,7 +495,10 @@ impl Moonframe {
             .user
             .as_ref()
             .and_then(|_| persist::open(&backends, folders.profile.as_deref()));
-        let mut ui = Ui::open(folders.roots(), store);
+        let entries = moonframe_core::entries::Entries::default();
+        moonframe_providers::set_entries(entries.clone());
+        let mut ui = Ui::open(entries.apply(folders.roots()), store);
+        ui.entries = crate::entries::EntryWatch::new(entries);
         self.configure_capture(&mut ui);
         ui.terminals.backends = backends;
         ui.icon = folders.icon();
@@ -575,6 +578,7 @@ pub(crate) fn setup(ui: &mut Ui, waker: Waker) {
     if let Some(handle) = ui.app.clone() {
         ui.install_agent(move |drain| handle.update_if(drain));
     }
+    ui.entries.install(Arc::clone(&waker));
     let (notify, events) = provider_events(Arc::clone(&waker));
     let roots = ui.workspace().roots().clone();
     let wanted = ui.workspace().wanted_providers();

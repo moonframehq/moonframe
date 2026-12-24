@@ -30,16 +30,8 @@ pub(crate) fn own(cwd: &str, editable: Option<&Editable>) -> Result<PathBuf, Str
             "`cwd = \"{cwd}\"`: a path inside the user's folder, with no `..`"
         ));
     }
-    // The highest of the user's folders is the running app's own.
     let user = editable
-        .and_then(|editable| {
-            editable
-                .layers
-                .iter()
-                .rev()
-                .find(|(role, _)| role == "user")
-        })
-        .map(|(_, folder)| folder)
+        .and_then(user)
         .ok_or_else(|| format!("`cwd = \"{cwd}\"`: this app runs without a user's folder"))?;
     let folder = user.join(inner);
     if let Some(stem) = numbered(cwd) {
@@ -51,10 +43,18 @@ pub(crate) fn own(cwd: &str, editable: Option<&Editable>) -> Result<PathBuf, Str
 
 /// The user's folder over the app, given `folder`, which [`own`] made of
 /// `cwd` in it; None where a `cwd` names no place there.
-pub(crate) fn user(cwd: &str, folder: &Path) -> Option<PathBuf> {
+pub(crate) fn over(cwd: &str, folder: &Path) -> Option<PathBuf> {
     let inner = Path::new(cwd.strip_prefix(USER)?);
     let user = folder.ancestors().nth(inner.components().count())?;
     Some(user.to_owned())
+}
+
+/// The user's own folder over the running app: the highest of theirs.
+pub(crate) fn user(editable: &Editable) -> Option<&PathBuf> {
+    let mut layers = editable.layers.iter().rev();
+    layers
+        .find(|(role, _)| role == "user")
+        .map(|(_, folder)| folder)
 }
 
 /// What comes before the number in a `cwd` that asks for the next one:
@@ -76,12 +76,7 @@ pub(crate) fn named(context: String, cwd: &str, folder: &Path) -> String {
 /// `cwd` with links followed, when it is one mod's folder in the user's
 /// files over the app.
 pub(crate) fn window(cwd: &Path, editable: &Editable) -> Option<PathBuf> {
-    let (_, user) = editable
-        .layers
-        .iter()
-        .rev()
-        .find(|(role, _)| role == "user")?;
-    let mods = user.join("mods").canonicalize().ok()?;
+    let mods = user(editable)?.join("mods").canonicalize().ok()?;
     let cwd = cwd.canonicalize().ok()?;
     (cwd.parent() == Some(&mods)).then_some(cwd)
 }
@@ -92,7 +87,7 @@ pub(crate) fn is_window(cwd: &Path, editable: Option<&Editable>) -> bool {
 }
 
 /// Makes the folder `<stem><n>` in `parent`, past every number there.
-fn next(parent: &Path, stem: &str) -> Result<PathBuf, String> {
+pub(crate) fn next(parent: &Path, stem: &str) -> Result<PathBuf, String> {
     let failed = |error: std::io::Error| format!("{}: {error}", parent.display());
     std::fs::create_dir_all(parent).map_err(failed)?;
     let last = std::fs::read_dir(parent)

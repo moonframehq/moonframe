@@ -74,7 +74,7 @@ impl Chat {
 
     /// Before the agent starts again, which begins with an empty transcript:
     /// what is shown now stays until it told it all again.
-    pub(crate) fn hold(&mut self) {
+    pub(crate) fn hold_words(&mut self) {
         let shown = self.told().map(said::of).unwrap_or_default();
         if !shown.is_empty() {
             self.past.words = shown;

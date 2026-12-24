@@ -6,7 +6,9 @@
 //!   page of chats, newest first, and `{ search = text, folder?, .. }` for
 //!   those in which it was said;
 //! - `{ open_past = chat, wake? }` loads one, as `focus` shows one that is;
-//! - `{ viewing = chat | false }` says what the window shows, which is read;
+//! - `{ viewing = chat | false, open? }` says what the user sees in the window,
+//!   which is read, and with `open` the chat it has open behind another window
+//!   or a list, which is not: neither is deleted for being old;
 //! - `read`, `move`, `new_folder`, `rename_folder`, `delete_folder` and
 //!   `keep_chats`, as `folders` and `retention` have them.
 //!
@@ -147,8 +149,10 @@ pub(crate) struct History {
     jobs: Option<Sender<Job>>,
     /// `app.chat.history`.
     pub(crate) shared: Value,
-    /// What each window shows.
+    /// What the user sees in each window.
     viewing: Vec<((Origin, String), String)>,
+    /// What each has open, seen or not.
+    open: Vec<((Origin, String), String)>,
     /// The day the pages' headings are for.
     day: i32,
     wakes: Vec<Wake>,
@@ -191,11 +195,25 @@ impl History {
     /// A window closed, so it shows nothing, whichever mod said it did.
     pub(crate) fn closed(&mut self, window: Origin) {
         self.viewing.retain(|((at, _), _)| *at != window);
+        self.open.retain(|((at, _), _)| *at != window);
     }
 
-    /// Whether a window shows the chat `id`.
+    /// The mod of a window has `chat` open now, or none.
+    fn opens(&mut self, window: (Origin, String), chat: Option<&str>) {
+        self.open.retain(|(at, _)| *at != window);
+        if let Some(id) = chat {
+            self.open.push((window, id.to_owned()));
+        }
+    }
+
+    /// Whether the user sees the chat `id` in a window.
     pub(crate) fn sees(&self, id: &str) -> bool {
         self.viewing.iter().any(|(_, chat)| chat == id)
+    }
+
+    /// Whether a window has the chat `id` open, seen or not.
+    pub(crate) fn is_open(&self, id: &str) -> bool {
+        self.sees(id) || self.open.iter().any(|(_, chat)| chat == id)
     }
 
     /// Whether a chat in `cwd` is the app's own errand and not the user's: it
@@ -338,15 +356,16 @@ fn title(transcript: &Transcript) -> Option<String> {
 
 impl Chats {
     /// Opens the history, before the chats of the last launch are attached
-    /// to. Without it, chats work as in an app that keeps none.
-    pub(crate) fn open_history(&mut self, host: &Handle, settings: &Value) {
+    /// to. Without it, chats work as in an app that keeps none. The folders
+    /// its chats work in, or `None` when it can't be read.
+    pub(crate) fn open_history(&mut self, host: &Handle, settings: &Value) -> Option<Vec<String>> {
         let Some(store) = &self.store else {
-            return;
+            return Some(Vec::new());
         };
         let mut state = lock(&self.state);
         let opened = Db::open(&store.with_extension("sqlite"))
-            .and_then(|db| db.summary().map(|summary| (db, summary)));
-        let (db, summary) = match opened {
+            .and_then(|db| Ok((db.summary()?, db.cwds()?, db)));
+        let (summary, cwds, db) = match opened {
             Ok(opened) => opened,
             Err(error) => {
                 tracing::warn!("chat: no history: {error}");
@@ -355,7 +374,7 @@ impl Chats {
                     "keep": { "days": 0, "favorites": true, "filed": true },
                     "error": error.to_string(),
                 });
-                return;
+                return None;
             },
         };
         let (jobs, asked) = mpsc::channel();
@@ -380,7 +399,7 @@ impl Chats {
         state.history.places = settings
             .get("cwd")
             .and_then(Value::as_str)
-            .and_then(|cwd| place::user(cwd, &self.cwd))
+            .and_then(|cwd| place::over(cwd, &self.cwd))
             .map(|user| (user, self.cwd.clone()));
         let thread = thread::Builder::new()
             .name("chat-history".to_owned())
@@ -392,6 +411,7 @@ impl Chats {
             },
             Err(error) => tracing::warn!("chat: no history: {error}"),
         }
+        Some(cwds)
     }
 
     /// The chats of the last launch are back.
@@ -456,6 +476,8 @@ impl Chats {
         }
         if action == "viewing" {
             let window = (host.origin(), from.to_owned());
+            let open = message.get("open").and_then(Value::as_str);
+            state.history.opens(window.clone(), open);
             state.history.view(window, named);
             return Ok(Some(json!({})));
         }

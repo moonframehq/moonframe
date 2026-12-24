@@ -37,6 +37,32 @@ pub(crate) struct Words {
     pub(super) seen: bool,
 }
 
+impl Words {
+    /// These, which are not kept yet, and `newer` of the same chat, as one:
+    /// keeping it does what keeping both would.
+    pub(super) fn then(self, newer: Self) -> Self {
+        let merge = said::merge(&self.said, &newer.said);
+        let mut said = self.said;
+        said.truncate(merge.keep);
+        said.extend(merge.add);
+        // A turn that finished, or the first telling, still counts after a
+        // prompt or a title that came later.
+        let (when, seen) = match (self.when, newer.when) {
+            (When::Finished, When::Told) | (_, When::During) => {
+                (self.when, self.seen || newer.seen)
+            },
+            _ => (newer.when, newer.seen),
+        };
+        Self {
+            record: newer.record,
+            said,
+            title: newer.title.or(self.title),
+            when,
+            seen,
+        }
+    }
+}
+
 impl Db {
     pub(super) fn save(&self, words: &Words, now: u64) -> Result<()> {
         self.whole(|db| {

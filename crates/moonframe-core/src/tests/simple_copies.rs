@@ -93,7 +93,7 @@ fn a_copy_is_sent_with_what_its_window_keeps() {
     };
     assert_eq!(from, SHARE);
     let state = ws.window_state(&asked.of, asked.id.as_deref());
-    ws.send(SHARE, SHARE, asked.answer(state));
+    ws.send(SHARE, SHARE, asked.answer(state, None));
     let copy = sent(&mut ws, "send_copy");
     assert_eq!(copy.get("send_copy"), Some(&"a".into()));
     assert_eq!(copy.get("from"), Some(&"Ana".into()));
@@ -145,7 +145,7 @@ fn a_copy_is_sent_with_what_its_window_keeps() {
     ws.send(SHARE, SHARE, "toggle".into());
     ws.send(SHARE, SHARE, "open".into());
     let state = ws.window_state(&asked.of, asked.id.as_deref());
-    let mut answer = asked.answer(state);
+    let mut answer = asked.answer(state, None);
     if let Data::Map(fields) = &mut answer {
         fields.insert("to".into(), "/evil/ignored.simple".into());
     }
@@ -216,6 +216,19 @@ fn a_copy_is_kept_only_once_the_user_says_so_then_shows_with_its_window() {
         .add_received("c1", folder.path().join("c1/window"))
         .unwrap();
     let (_user, mut ws) = simple(&entries);
+    // An idle `open-copy` component ignores `open_copy` replies meant for another window.
+    ws.send(
+        OPEN,
+        OPEN,
+        map([
+            ("action", "open_copy".into()),
+            ("reply", "open_copy".into()),
+            ("ok", true.into()),
+            ("copy", "c1".into()),
+        ]),
+    );
+    assert!(ws.take_outbox().is_empty());
+
     ws.send(SHELL, SHELL, "open-copy".into());
     assert!(matches!(&ws.take_requests()[..], [(_, Request::Pick(_))]));
     let picked = map([

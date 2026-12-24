@@ -1,7 +1,7 @@
 //! What a window keeps goes along with a copy of it (`app:window-state`),
 //! and the one received starts from there.
 
-use {super::*, crate::entries::Entries};
+use {super::*, crate::entries::Entries, std::collections::BTreeMap};
 
 const LIST: &str = r#"
 local tally = use "tally"
@@ -190,4 +190,144 @@ fn a_window_someone_sent_draws_a_map_that_needs_no_key() {
         "{:?}",
         slot.view()
     );
+}
+
+#[test]
+fn a_window_goes_back_to_what_it_kept_and_the_files_it_had() {
+    let dir = app(&[("list", LIST), ("host", &host("list"))]);
+    write(dir.path(), "components/tally.luau", TALLY);
+    let memory = Memory::default();
+    let open = || Workspace::open_with(dir.path(), false, Some(Box::new(memory.clone())));
+    let mut ws = open();
+    ws.send("list#shown", "list#shown", "tick".into());
+    ws.send("list#shown/tally#t", "list#shown/tally#t", "add".into());
+    let Some(Data::Map(kept)) = ws.window_state("list", Some("shown")) else {
+        panic!("nothing kept")
+    };
+    ws.send("list#shown", "list#shown", "tick".into());
+    ws.send("list#shown/tally#t", "list#shown/tally#t", "add".into());
+    // The file is back before the app hears of it.
+    write(
+        dir.path(),
+        "mods/list/main.luau",
+        &LIST.replace("done {", "back {"),
+    );
+    ws.restore_window("list", "shown", kept);
+    assert!(text(&ws, "list#shown").contains("back 1"));
+    assert!(text(&ws, "list#shown/tally#t").contains("count 1"));
+    ws.flush();
+    assert!(text(&open(), "list#shown").contains("back 1"));
+    // With nothing to go back to, it starts as new.
+    ws.restore_window("list", "shown", BTreeMap::new());
+    assert!(text(&ws, "list#shown").contains("back 0"));
+    assert!(text(&ws, "list#shown/tally#t").contains("count 0"));
+}
+
+/// A list whose `tally` shows while it is open.
+const TOGGLED: &str = r#"
+local tally = use "tally"
+return mod {
+  init = function(previous) return previous or { open = true } end,
+  update = function(state) state.open = not state.open end,
+  view = function(state)
+    return ui.column { state.open and tally { id = "t" } or ui.text("closed") }
+  end,
+}
+"#;
+
+#[test]
+fn what_was_hidden_as_a_window_went_back_does_not_keep_what_came_later() {
+    let dir = app(&[("list", TOGGLED), ("host", &host("list"))]);
+    write(dir.path(), "components/tally.luau", TALLY);
+    let memory = Memory::default();
+    let open = || Workspace::open_with(dir.path(), false, Some(Box::new(memory.clone())));
+    let (list, tally) = ("list#shown", "list#shown/tally#t");
+    let mut ws = open();
+    let kept = BTreeMap::from([(
+        "#shown".to_owned(),
+        Data::map([("open", Data::Bool(false))]),
+    )]);
+    ws.send(tally, tally, "add".into());
+    ws.send(list, list, "close".into());
+    ws.flush();
+    assert!(ws.slot(tally).is_none());
+    // Saved by an instance whose id starts alike, which stays.
+    let other = Data::map([("count", Data::Integer(4))]);
+    crate::Persist::save_state(&memory, "mod:list#shown2/tally#t", &other);
+    ws.restore_window("list", "shown", kept.clone());
+    let Some(Data::Map(parts)) = ws.window_state("list", Some("shown")) else {
+        panic!("nothing kept")
+    };
+    assert!(!parts.contains_key("#shown/tally#t"), "{parts:?}");
+    ws.send(list, list, "open".into());
+    assert!(text(&ws, tally).contains("count 0"));
+    // What it does from then on is its own, across a close and a launch.
+    ws.send(tally, tally, "add".into());
+    ws.send(list, list, "close".into());
+    ws.send(list, list, "open".into());
+    assert!(text(&ws, tally).contains("count 1"));
+    ws.flush();
+    assert!(text(&open(), tally).contains("count 1"));
+    // And a launch before it is drawn again finds nothing either.
+    ws.restore_window("list", "shown", kept);
+    ws.flush();
+    let mut ws = open();
+    ws.send(list, list, "open".into());
+    assert!(text(&ws, tally).contains("count 0"));
+    let saved = crate::Persist::state(&memory, "mod:list#shown2/tally#t");
+    assert_eq!(saved, Some(other));
+}
+
+#[test]
+fn a_window_closed_as_it_is_asked_for_answers_with_all_it_drew() {
+    let shell = r#"
+return mod {
+  init = function() return { open = true } end,
+  update = function(state, msg)
+    if msg == "start" then
+      state.open = false
+      local ask = { mod = "list", id = "shown", reply = { kept = true } }
+      return state, { { to = "app:window-state", msg = ask } }
+    end
+  end,
+  view = function(state)
+    return if state.open then ui.mount { "list", id = "shown" } else ui.text "gone"
+  end,
+}
+"#;
+    let dir = app(&[("list", LIST)]);
+    write(dir.path(), "main.luau", shell);
+    write(dir.path(), "components/tally.luau", TALLY);
+    let mut ws = Workspace::open(dir.path(), false);
+    ws.send("list#shown/tally#t", "list#shown/tally#t", "add".into());
+    ws.send(SHELL, SHELL, "start".into());
+    assert!(ws.slot("list#shown").is_none());
+    let mut requests = ws.take_requests();
+    let Some((_, crate::Request::WindowState(request))) = requests.pop() else {
+        panic!("not asked")
+    };
+    // Nothing is saved yet: the answer has what was drawn.
+    let answer = ws.answer_window_state(&request, BTreeMap::new());
+    let tally = answer.get("state").and_then(|s| s.get("#shown/tally#t"));
+    let count = tally.and_then(|tally| tally.get("count"));
+    assert_eq!(count, Some(&Data::Integer(1)));
+}
+
+#[test]
+fn a_window_not_shown_yet_starts_from_what_it_is_given() {
+    let dir = app(&[("list", LIST)]);
+    write(dir.path(), "components/tally.luau", TALLY);
+    let mut ws = Workspace::open(dir.path(), false);
+    let kept = Data::map([("done", Data::Integer(7))]);
+    ws.restore_window(
+        "list",
+        "shown",
+        BTreeMap::from([("#shown".to_owned(), kept)]),
+    );
+    write(dir.path(), "mods/host/main.luau", &host("list"));
+    ws.reload();
+    assert!(text(&ws, "list#shown").contains("done 7"));
+    // As a picture, for a list of versions.
+    let sketch = format!("{:?}", ws.window_sketch("list", Some("shown")).unwrap());
+    assert!(sketch.contains("marks"), "{sketch}");
 }

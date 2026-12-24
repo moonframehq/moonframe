@@ -4,6 +4,7 @@
 use {
     crate::{
         Chats, Phase, attach, end_chat, history::Ask, lock, missing, place, program, recording,
+        versions,
     },
     moonframe_providers::Handle,
     serde_json::{Value, json},
@@ -172,7 +173,7 @@ impl Chats {
                 return Err(why);
             }
             if keeps {
-                chat.hold();
+                chat.hold_words();
             }
             chat.phase = Phase::Starting;
             chat.cursor = None;
@@ -209,6 +210,7 @@ impl Chats {
         }
         state.unsaved |= chat.agent != recording::AGENT;
         drop(state);
+        versions::closed(&self.state, &[(chat.id.clone(), chat.cwd.clone())]);
         end_chat(&mut chat);
         if self
             .output_cache

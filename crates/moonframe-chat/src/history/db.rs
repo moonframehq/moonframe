@@ -244,6 +244,11 @@ impl Db {
         Ok(changed > 0)
     }
 
+    /// The folders the chats work in.
+    pub(super) fn cwds(&self) -> Result<Vec<String>> {
+        self.all("SELECT DISTINCT cwd FROM chats", [], |row| row.get(0))
+    }
+
     pub(super) fn messages(&self, chat: i64) -> Result<Vec<Said>> {
         self.all(
             "SELECT user, text, files, guest FROM messages WHERE chat = ? ORDER BY at",

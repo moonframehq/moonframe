@@ -2785,6 +2785,8 @@ export type Polyline = {
 	-- Corners in order, flat: { x1, y1, x2, y2, ... }, in pixels.
 	points: { number },
 	color: string?,
+	-- Its width, 0.5 to 4096: a straight line may be as wide as a box, for a
+	-- picture of many boxes in one element.
 	stroke: number?,
 	dashed: boolean?,
 	-- Rounds each corner by this many pixels, as an elbow connector does.
@@ -4670,8 +4672,8 @@ export type ZoomMsg = {
 
 -- What `{ to = "app:grow", msg = ... }` makes room for: the window becomes
 -- at least this wide and high, in points and within its screen, and never
--- smaller than it is, easing there. On macOS it moves up and left as far
--- as it takes to stay on its screen. `"back"` gives the room back once
+-- smaller than it is, easing there. On macOS it grows around its center,
+-- moved as far as it takes to stay on its screen. `"back"` gives the room back once
 -- what needed it is gone: the window eases to its size before the grows
 -- that made it larger, unless the user has resized it since.
 export type GrowMsg = {
@@ -4806,11 +4808,23 @@ export type TextMsg = {
 -- What `{ to = "app:window-state", msg = ... }` asks, from the shell alone:
 -- what the mod `mod` and what it draws keep, to send with a copy of it. Its
 -- mounted copy `id` counts as last saved when it is not drawn. The shell
--- hears `reply` back with `state` added, when there is any.
+-- hears `reply` back with `state` added, when there is any, and with
+-- `sketch = true` a small picture of the window: its boxes, icons and colors
+-- as data, with no word of its text.
 export type WindowStateMsg = {
 	mod: string,
 	id: string?,
+	sketch: boolean?,
 	reply: Data,
+}
+
+-- What `{ to = "app:window-restore", msg = ... }` asks, from the shell alone:
+-- the mounted copy `id` of the mod `mod` starts again from `state`, as
+-- `app:window-state` answered it, or as new without one.
+export type WindowRestoreMsg = {
+	mod: string,
+	id: string,
+	state: Data,
 }
 
 -- What `{ to = "app:suggest", msg = ... }` puts in the box of the chat the
@@ -4866,6 +4880,15 @@ export type EditMsg = {
 -- another window takes the keyboard (a capture card a shortcut brings up).
 -- `on_top = true` keeps it above every other app's windows, and
 -- `private = true` leaves it out of screen captures and sharing (macOS).
+--
+-- `{ open = "<mod>", id = "<id>", props? }` opens a copy of the mod in a
+-- window of its own: the one `ui.mount { "<mod>", id = "<id>" }` draws, so
+-- what a view mounted moves there as it is, and back once the view mounts
+-- it again and `{ close = "<mod>", id = "<id>" }` closes the window. It
+-- opens beside the main window and closes with it, `closed` unheard then;
+-- `focus = false` leaves the keyboard where it is. At most 12 at once, and
+-- none on Rune: one refused sends `closed` at once, with `refused` saying
+-- why.
 export type WindowMsg =
 	string
 	| {
@@ -4885,7 +4908,16 @@ export type WindowMsg =
 		send: Data?,
 		size: { width: number, height: number }?,
 	}
-	| { close: string }
+	| {
+		open: string,
+		id: string,
+		props: Data?,
+		title: string?,
+		size: { width: number, height: number }?,
+		focus: boolean?,
+		closed: Data?,
+	}
+	| { close: string, id: string? }
 
 -- What the Developer tools (mods/devtools, and only it) ask with
 -- `{ to = "app:devtools", msg = ... }`: where they show; a Luau file of the
@@ -4914,7 +4946,7 @@ export type DevtoolsMsg =
 -- `"app:zoom"` (`msg` a `ZoomMsg`), `"app:grow"` (`msg` a `GrowMsg`), `"app:allow-http"` (`msg` an `AllowHttpMsg`), `"app:allow-files"` (`msg` an `AllowFilesMsg`),
 -- `"app:edit"` (`msg` an `EditMsg`), `"app:window"` (`msg` a `WindowMsg`),
 -- `"app:devtools"` (`msg` a `DevtoolsMsg`), `"app:capture"` (`msg` a `CaptureMsg`), `"app:share"` (`msg` a `ShareMsg`), `"app:selection"` (`msg` a `SelectionMsg`), `"app:accessibility"` (`msg` an `AccessibilityMsg`), `"app:status-item"` (`msg` a
--- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:suggest"` (`msg` a `SuggestMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`), `"app:window-state"` (`msg` a `WindowStateMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
+-- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:suggest"` (`msg` a `SuggestMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`), `"app:window-restore"` (`msg` a `WindowRestoreMsg`), `"app:window-state"` (`msg` a `WindowStateMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
 export type Send = {
 	to: string,
 	msg: Data,
@@ -5629,6 +5661,8 @@ type UseAgentChatProps = {
 	read warm: boolean?,
 	read placeholder: string?,
 	read suggestions: { any }?,
+	read start: any,
+	read chip: { read icon: string?, read label: string, read msg: any }?,
 	read suggested: any,
 	read title: string?,
 	read started: any,
@@ -6081,6 +6115,8 @@ type UseChatEmptyProps = {
 	read suggestions: { UseChatEmptySuggestion }?,
 	read compact: boolean?,
 }
+type UseChatFilesChip = any
+type UseChatFilesProps = { read files: { string }, read start: UseChatFilesChip? }
 type UseChatMarkProps = { read row: any }
 type UseChatMarkdownProps = {
 	read text: string?,
@@ -6478,6 +6514,17 @@ type UseDayStripProps = {
 	read event: string?,
 	read to: string?,
 }
+type UseDiagramBoardItem = any
+type UseDiagramBoardLayer = any
+type UseDiagramBoardPage = any
+type UseDiagramBoardProps = { read id: string, read pages: { UseDiagramBoardPage }? }
+type UseDiagramBoardChange = any
+type UseDiagramBoardRecord = any
+type UseDiagramBoardRecords = any
+type UseDiagramBoardGiven = any
+type UseDiagramBoardTab = any
+type UseDiagramBoardStep = any
+type UseDiagramBoardState = any
 type UseDiagramCardProps = {
 	read diagram: any,
 	read height: number?,
@@ -9096,6 +9143,7 @@ type UseProps = {
 	["chat-composer"]: UseChatComposerProps,
 	["chat-controls"]: UseChatControlsProps,
 	["chat-empty"]: UseChatEmptyProps,
+	["chat-files"]: UseChatFilesProps,
 	["chat-mark"]: UseChatMarkProps,
 	["chat-markdown"]: UseChatMarkdownProps,
 	["chat-message"]: UseChatMessageProps,
@@ -9136,6 +9184,7 @@ type UseProps = {
 	["date-picker"]: UseDatePickerProps,
 	["date-tile"]: UseDateTileProps,
 	["day-strip"]: UseDayStripProps,
+	["diagram-board"]: UseDiagramBoardProps,
 	["diagram-card"]: UseDiagramCardProps,
 	["diagram"]: UseDiagramProps,
 	["dialog"]: UseDialogProps,

@@ -50,8 +50,8 @@ impl WindowStates {
             return false;
         }
         let Some(read_saved) = workspace.window_state_reader() else {
-            let state = workspace.window_state_with_saved(&request.of, BTreeMap::new());
-            workspace.send(from, from, request.answer(state));
+            let answer = workspace.answer_window_state(&request, BTreeMap::new());
+            workspace.send(from, from, answer);
             return true;
         };
         let sender = self.sender.clone();
@@ -76,20 +76,20 @@ impl WindowStates {
             });
         if let Err(error) = spawned {
             tracing::warn!("rune: cannot read saved window state off thread: {error}");
-            let state = workspace.window_state_with_saved(&fallback.of, BTreeMap::new());
-            workspace.send(from, from, fallback.answer(state));
+            let answer = workspace.answer_window_state(&fallback, BTreeMap::new());
+            workspace.send(from, from, answer);
             return true;
         }
         false
     }
 
-    /// Delivers any completed background reads, merging them with current live
-    /// state on the UI thread.
+    /// Delivers any completed background reads, merging them with what was
+    /// drawn as each was asked, on the UI thread.
     pub(crate) fn take_ready(&self, workspace: &mut Workspace) -> bool {
         let mut changed = false;
         while let Ok(ready) = self.receiver.try_recv() {
-            let state = workspace.window_state_with_saved(&ready.request.of, ready.saved);
-            workspace.send(&ready.from, &ready.from, ready.request.answer(state));
+            let answer = workspace.answer_window_state(&ready.request, ready.saved);
+            workspace.send(&ready.from, &ready.from, answer);
             changed = true;
         }
         changed
@@ -168,7 +168,9 @@ mod tests {
         let request = WindowStateRequest {
             of: "window-1".into(),
             id: Some("shown".into()),
+            sketch: false,
             reply: Data::map([("kept", Data::Bool(true))]),
+            drawn: BTreeMap::new(),
         };
         assert!(!states.ask(&mut ws, "other", request.clone(), None));
         assert!(ws.slot("other").unwrap().error().is_some());
@@ -185,5 +187,17 @@ mod tests {
         assert!(delivered);
         let drawn = format!("{:?}", ws.slot(SHELL).unwrap().view().unwrap());
         assert!(drawn.contains('4'), "{drawn}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn idle_poll_with_no_window_state_replies_does_not_redraw() {
+        let dir =
+            crate::tests::folder(r#"return mod { view = function() return ui.text("idle") end }"#);
+        let mut window = crate::tests::open(dir.path());
+        window.poll = Some(crate::poll);
+        window.frame(crate::tests::FRAME);
+        assert!(!window.update_if(|ui, tx| crate::poll(ui, 0.125, tx)));
+        assert!(!window.state.touched.get());
     }
 }

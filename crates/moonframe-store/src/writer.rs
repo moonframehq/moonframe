@@ -9,7 +9,7 @@
 #[cfg(test)]
 use std::sync::atomic::{AtomicU64, Ordering};
 use {
-    crate::{BUSY_TIMEOUT, Error, Table},
+    crate::{BUSY_TIMEOUT, Error, Table, reader::next_prefix},
     rusqlite::{Connection, TransactionBehavior, params},
     std::{
         collections::BTreeMap,
@@ -42,6 +42,8 @@ pub(crate) enum Write {
     Delete(Table, String),
     /// Answers once everything sent before it is written.
     Flush(Sender<()>),
+    /// Drops every state whose key starts with this.
+    ForgetStates(String),
     #[cfg(test)]
     InspectPragmas(Sender<(i64, i64)>),
     Set(Table, String, String),
@@ -224,6 +226,8 @@ fn run_writer(mut connection: Connection, writes: &Receiver<Write>, shutdown: &S
         };
 
         let mut latest: BTreeMap<(Table, String), Option<String>> = BTreeMap::new();
+        // Dropped before `latest` is written, which holds only what came after.
+        let mut forgotten: Vec<String> = Vec::new();
         let mut done = Vec::new();
         #[cfg(test)]
         let mut pragma_queries = Vec::new();
@@ -236,6 +240,12 @@ fn run_writer(mut connection: Connection, writes: &Receiver<Write>, shutdown: &S
                     latest.insert((table, key), None);
                 },
                 Write::Flush(answer) => done.push(answer),
+                Write::ForgetStates(prefix) => {
+                    latest.retain(|(table, key), _| {
+                        *table != Table::State || !key.starts_with(&prefix)
+                    });
+                    forgotten.push(prefix);
+                },
                 #[cfg(test)]
                 Write::InspectPragmas(answer) => pragma_queries.push(answer),
             }
@@ -244,12 +254,13 @@ fn run_writer(mut connection: Connection, writes: &Receiver<Write>, shutdown: &S
         let batch_bytes: usize = latest
             .iter()
             .map(|((_, key), value)| key.len() + value.as_ref().map_or(0, String::len))
+            .chain(forgotten.iter().map(String::len))
             .sum();
 
-        let committed = if latest.is_empty() {
+        let committed = if latest.is_empty() && forgotten.is_empty() {
             false
         } else {
-            match commit(&mut connection, &latest) {
+            match commit(&mut connection, &forgotten, &latest) {
                 Ok(()) => true,
                 Err(error) => {
                     tracing::warn!("cannot save state: {error}");
@@ -346,6 +357,7 @@ fn run_writer(mut connection: Connection, writes: &Receiver<Write>, shutdown: &S
 
 fn commit(
     connection: &mut Connection,
+    forgotten: &[String],
     latest: &BTreeMap<(Table, String), Option<String>>,
 ) -> rusqlite::Result<()> {
     let now = SystemTime::now()
@@ -354,6 +366,16 @@ fn commit(
             i64::try_from(since.as_secs()).unwrap_or(i64::MAX)
         });
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    for prefix in forgotten {
+        match next_prefix(prefix) {
+            Some(upper) => transaction
+                .prepare_cached("DELETE FROM state WHERE key >= ?1 AND key < ?2")?
+                .execute([prefix, &upper])?,
+            None => transaction
+                .prepare_cached("DELETE FROM state WHERE key >= ?1")?
+                .execute([prefix])?,
+        };
+    }
     for ((table, key), value) in latest {
         match (table, value) {
             (Table::State, Some(value)) => {

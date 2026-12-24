@@ -643,7 +643,7 @@ fn commands_wait_for_a_starting_chat_and_answer_their_sender() {
         origin: None,
     };
     let from = "chat/agent-chat#main";
-    for _ in 0..MAX_HELD {
+    for _ in 0..hold::MAX_HELD {
         let sent = chats.command(from, "new", prompt(), json!("p"), "prompt");
         assert_eq!(sent, Ok(None), "answered as it attaches");
     }
@@ -663,7 +663,7 @@ fn commands_wait_for_a_starting_chat_and_answer_their_sender() {
             .is_err()
     );
     let state = lock(&chats.state);
-    assert_eq!(state.chat("new").unwrap().held.len(), MAX_HELD);
+    assert_eq!(state.chat("new").unwrap().held.len(), hold::MAX_HELD);
     assert!(state.pending.values().all(|pending| pending.to == from));
 }
 

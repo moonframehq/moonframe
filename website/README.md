@@ -54,6 +54,9 @@ A component without a picture shows a pointer to the app instead.
 The Apps link opens [the collection](https://moonframe.dev/apps/). Each
 featured app has a static page at `/<id>/`. Edit `website/apps.json` in
 display order, then regenerate with Python 3.11 or newer from the repo root.
+Each app's `headline` follows its name in the page and social card title, and
+`summary` (at most 155 characters) is its description there: both say what the
+app is.
 
 ```sh
 python3 website/tools/apps.py

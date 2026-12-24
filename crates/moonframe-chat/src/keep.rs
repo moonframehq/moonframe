@@ -49,7 +49,7 @@ fn unload(state: &mut State, keep: usize) {
             break;
         }
         let chat = &state.chats[at];
-        let shown = state.shown.rank(&chat.id).is_some() || state.history.sees(&chat.id);
+        let shown = state.shown.rank(&chat.id).is_some() || state.history.is_open(&chat.id);
         if !shown
             && chat.agent != recording::AGENT
             && matches!(chat.phase, Phase::Ended(_) | Phase::Failed(_))

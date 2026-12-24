@@ -19,13 +19,13 @@ use {
     crate::{
         Shared,
         copy::{Copy, Message, Source},
-        export, lock, now_ms, place,
+        export, lock, now_ms, place, send_to,
     },
     moonframe_core::{
         Data,
         entries::{Entries, RECEIVED},
     },
-    moonframe_providers::{Handle, Origin},
+    moonframe_providers::Handle,
     serde::{Deserialize, Serialize},
     serde_json::{Value, json},
     std::{
@@ -286,10 +286,10 @@ impl Copies {
 
     fn delete(&mut self, id: &str) -> Result<Option<Value>, String> {
         let folder = self.folder_of(id)?;
+        fs::remove_dir_all(&folder).map_err(|error| format!("{}: {error}", folder.display()))?;
         if let Some(entries) = &self.entries {
             entries.remove_entry(RECEIVED, id);
         }
-        fs::remove_dir_all(&folder).map_err(|error| format!("{}: {error}", folder.display()))?;
         self.kept.retain(|kept| kept.id != id);
         self.windows.retain(|(_, shown)| shown != id);
         self.shown.retain(|shown| shown.id != id);
@@ -308,20 +308,19 @@ impl Copies {
     }
 }
 
-/// Does the `action` of `message`, sent by `from` of the mod `owner` in the
-/// window `asked`. What reads or writes a whole copy is done on a thread,
-/// which answers that window alone.
+/// Does the `action` of `message`, sent by `from` of the mod `owner`. What
+/// reads or writes a whole copy is done on a thread, which answers.
 pub(crate) fn handle(
     shared: &Shared,
     host: &Handle,
-    (from, owner, asked): (&str, &str, Origin),
+    (from, owner): (&str, &str),
     action: &'static str,
     message: &Value,
 ) -> Result<Option<Value>, String> {
     let named = message.get(action).and_then(Value::as_str);
     let named = named.ok_or_else(|| format!("`{action}` is a string"))?;
     let work: Box<dyn FnOnce(&Shared) -> Result<Value, String> + Send> = match action {
-        "show_copy" => return lock(shared).copies.show(named, asked.window()),
+        "show_copy" => return lock(shared).copies.show(named, host.origin().window()),
         "delete_copy" => return lock(shared).copies.delete(named),
         "send_copy" => {
             let sent = Sent::of(shared, (from, owner), named, message)?;
@@ -340,6 +339,7 @@ pub(crate) fn handle(
         },
     };
     let reply = message.get("id").cloned().unwrap_or_else(|| json!(action));
+    let origin = host.origin();
     let (shared, host, from) = (shared.clone(), host.clone(), from.to_owned());
     thread::Builder::new()
         .name("chat-copy".to_owned())
@@ -355,9 +355,7 @@ pub(crate) fn handle(
             answer["reply"] = reply;
             // Listed before the shell hears it is there.
             host.wake();
-            if let Ok(answer) = moonframe_providers::from_json(&answer) {
-                host.send_to_origin(asked, &from, answer);
-            }
+            send_to(&host, origin, &from, &answer);
         })
         .map_err(|error| error.to_string())?;
     Ok(None)

@@ -55,7 +55,7 @@ fn settle(cx: &mut App) {
 
 /// Makes a window count as still opening while `during` runs: a test's own
 /// open before anything else can happen.
-#[cfg(test)]
+#[cfg(all(test, unix, feature = "markdown"))]
 pub(crate) fn while_opening(
     cx: &mut gpui_kit::TestAppContext,
     during: impl FnOnce(&mut gpui_kit::TestAppContext),

@@ -138,6 +138,7 @@ impl MoonframeApp {
             // The workspace answers it before it gets here.
             Request::Suggest(_) => {},
             Request::Text(request) => self.text_request(from, request, cx),
+            Request::WindowRestore(request) => self.window_restore(from, request, cx),
             Request::WindowState(request) => self.window_state(from, request, cx),
             Request::Grow(room) => {
                 let style = self.workspace.stylesheet();
