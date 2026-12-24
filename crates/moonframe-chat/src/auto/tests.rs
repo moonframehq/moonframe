@@ -358,3 +358,46 @@ fn a_prompt_another_mod_may_not_send_leaves_auto_as_it_was() {
         assert!(next(&state.autos.on["c1"], &ready).1.is_some());
     }
 }
+
+/// The provider keeping versions, with the chat `c1` of `shell` after a turn
+/// not looked at yet, and the program's end of its connection.
+pub(crate) fn windowed(
+    dir: &std::path::Path,
+) -> (
+    Chats,
+    moonframe_providers::Handle,
+    sheprd_client::private_endpoint::Reader,
+) {
+    std::fs::create_dir_all(dir.join("user/mods")).unwrap();
+    let editable = moonframe_providers::Editable {
+        layers: vec![("user".to_owned(), dir.join("user"))],
+        ..Default::default()
+    };
+    let (host, _seen) = crate::tests::host("{}", dir);
+    let chats = provider();
+    let ((_, writer), (server, _)) = crate::connection::pair();
+    {
+        let mut state = lock(&chats.state);
+        let kept = Some(dir.join("kept"));
+        state.versions = crate::versions::Versions::restore(kept, Some(&editable), &[]);
+        state.chats[0].transcript = Some(chat(&[prompt("Go".to_owned()), agent("Add stops")]));
+        state.chats[0].writer = Some(writer);
+        state.suggests = true;
+    }
+    (chats, host, server)
+}
+
+#[test]
+fn a_step_waits_until_the_window_is_kept_as_the_turn_left_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (chats, host, _server) = windowed(dir.path());
+    let on = json!({ "auto": true, "chat": "c1" });
+    chats.set_auto(view(None, "shell"), "c1", &on).unwrap();
+    let working = || shared(&lock(&chats.state))["c1"]["state"] == "working";
+    // The turn ended after the versions were last looked at.
+    chats.drive_autos();
+    assert!(!working());
+    crate::versions::watch(&chats.state, &host);
+    chats.drive_autos();
+    assert!(working());
+}

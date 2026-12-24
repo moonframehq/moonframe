@@ -152,9 +152,18 @@ fn session(
         if state.detached {
             return false;
         }
+        let waits = state
+            .chat(id)
+            .is_some_and(|chat| state.versions.waits(chat));
         if let Some(chat) = state.chat_mut(id) {
-            // What was sent while it started goes first.
-            for (command_id, held) in std::mem::take(&mut chat.held) {
+            // What was sent while it started goes first, unless it waits for
+            // its window too.
+            let ready = if waits {
+                Vec::new()
+            } else {
+                std::mem::take(&mut chat.held)
+            };
+            for (command_id, held) in ready {
                 if !command(&mut writer, command_id, held, suggests) {
                     return false;
                 }
