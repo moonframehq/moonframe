@@ -23,29 +23,9 @@ fn window(tabs: &str, more: &str) -> String {
 const BUDGET: &str = "{ id = 'budget', title = 'Budget' }";
 const PACKING: &str = "{ id = 'packing', title = 'Packing' }";
 
-/// What `+` asks for.
-const ASK: &str = "Show me this in a tab.";
-
 /// The chat `a`, whose agent is `doing`, up to its entry `newest`.
 fn chat(ws: &mut Workspace, doing: &str, newest: &str) {
-    chat_on(ws, doing, newest, ASK, &[]);
-}
-
-/// The same, on the prompt `last` and with others `waiting`.
-fn chat_on(ws: &mut Workspace, doing: &str, newest: &str, last: &str, waiting: &[&str]) {
-    let text = |text: &str| Data::map([("type", "user".into()), ("text", text.into())]);
-    let view = Data::map([
-        ("status", doing.into()),
-        ("newest", newest.into()),
-        (
-            "rows",
-            Data::List(vec![text(last), Data::map([("type", "answer".into())])]),
-        ),
-        (
-            "queue",
-            Data::List(waiting.iter().map(|waits| text(waits)).collect()),
-        ),
-    ]);
+    let view = Data::map([("status", doing.into()), ("newest", newest.into())]);
     let chat = Data::map([
         ("id", "a".into()),
         ("owner", SHELL.into()),
@@ -202,82 +182,128 @@ fn a_chat_without_tabs_shows_the_panel_only_when_asked() {
     assert_eq!(words(&ws)[0], "No tabs yet");
 }
 
-#[test]
-fn plus_asks_the_agent_and_waits_for_its_tab() {
-    let (dir, mut ws) = on_chat(&[], None);
-    sized(&mut ws, 1000, 480);
+/// The panel of a chat without a window, after a click on its `+`.
+fn plus(source: Option<&str>) -> (tempfile::TempDir, Workspace) {
+    let (dir, mut ws) = on_chat(&[], source);
+    sized(&mut ws, 1500, 760);
     ws.send(SHELL, SHELL, Data::map([("panel", true.into())]));
     ws.take_outbox();
-    let ask = Data::map([("newest", "e1".into()), ("count", Data::Integer(0))]);
-    ws.send(PANEL, PANEL, Data::map([("ask", ask)]));
+    ws.send(PANEL, PANEL, Data::map([("add", true.into())]));
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    (dir, ws)
+}
+
+/// What goes to the agent with a prompt the user sends.
+fn context(ws: &mut Workspace) -> Option<String> {
+    ws.take_outbox();
+    let talk = "shell/agent-chat#talk-1";
+    ws.send(talk, talk, Data::map([("suggest", "What it costs".into())]));
     let sent = ws.take_outbox();
-    let (to, from, msg) = (sent.iter())
+    let (_, _, msg) = (sent.iter())
         .find(|(_, _, msg)| msg.get("prompt").is_some())
-        .unwrap();
-    // The shell's, so the provider takes it (`starters`).
-    assert_eq!((to.as_str(), from.as_str()), ("chat", PANEL));
-    assert_eq!(msg.get("chat"), Some(&"a".into()));
-    assert!(matches!(msg.get("context"), Some(Data::String(how)) if how.contains("props.tab")));
-    assert_eq!(words(&ws)[..2], ["New tab", "Building a tab"]);
-    // Still, while the agent works.
+        .expect("a prompt is sent");
+    match msg.get("context") {
+        Some(Data::String(text)) => Some(text.to_string()),
+        _ => None,
+    }
+}
+
+#[test]
+fn plus_opens_an_empty_tab_and_asks_nothing() {
+    let (dir, mut ws) = plus(None);
+    assert_eq!(words(&ws)[..2], ["New tab", "Empty tab"]);
+    let sent = ws.take_outbox();
+    assert!(
+        sent.iter().all(|(_, _, msg)| msg.get("prompt").is_none()),
+        "{sent:?}"
+    );
+    // Still there as the agent works on something else.
     chat(&mut ws, "working", "e2");
-    assert_eq!(words(&ws)[0], "New tab");
+    assert_eq!(words(&ws)[..2], ["New tab", "Empty tab"]);
+    // The agent's next tab takes its place.
     save(&dir, &mut ws, Some(&window(BUDGET, "window = false")));
     assert_eq!(words(&ws), ["Budget"]);
     assert_eq!(front(&ws).as_deref(), Some("chat-budget"));
 }
 
 #[test]
-fn an_agent_that_opens_no_tab_leaves_none() {
-    let (_dir, mut ws) = on_chat(&[], None);
-    sized(&mut ws, 1000, 480);
-    ws.send(SHELL, SHELL, Data::map([("panel", true.into())]));
-    let ask = Data::map([("newest", "e1".into()), ("count", Data::Integer(0))]);
-    ws.send(PANEL, PANEL, Data::map([("ask", ask)]));
-    chat(&mut ws, "working", "e2");
-    chat(&mut ws, "idle", "e3");
+fn the_agent_is_told_of_an_empty_tab_while_there_is_one() {
+    let (_dir, mut ws) = plus(None);
+    assert!(context(&mut ws).is_some_and(|told| told.contains("props.tab")));
+    click(&mut ws, "close", "blank");
     assert_eq!(words(&ws)[0], "No tabs yet");
-    // Nor does it wait for one again as the agent does something else.
-    chat_on(&mut ws, "working", "e4", "And the weather?", &[]);
-    assert_eq!(words(&ws)[0], "No tabs yet");
+    assert_eq!(context(&mut ws), None);
 }
 
 #[test]
-fn a_tab_asked_for_while_the_agent_works_waits_its_turn() {
-    let (_dir, mut ws) = on_chat(&[], None);
-    sized(&mut ws, 1000, 480);
-    ws.send(SHELL, SHELL, Data::map([("panel", true.into())]));
-    let ask = Data::map([("newest", "e1".into()), ("count", Data::Integer(0))]);
-    ws.send(PANEL, PANEL, Data::map([("ask", ask)]));
-    chat_on(&mut ws, "working", "e2", "And the weather?", &[ASK]);
-    assert_eq!(words(&ws)[0], "New tab");
+fn an_empty_tab_opens_beside_the_agent_s() {
+    let (dir, mut ws) = plus(Some(&window(BUDGET, "")));
+    assert_eq!(words(&ws)[..3], ["Budget", "New tab", "Empty tab"]);
+    // A second click opens no other.
+    ws.send(PANEL, PANEL, Data::map([("add", true.into())]));
+    assert_eq!(words(&ws)[..3], ["Budget", "New tab", "Empty tab"]);
+    let two = window(&format!("{BUDGET}, {PACKING}"), "");
+    save(&dir, &mut ws, Some(&two));
+    assert_eq!(words(&ws), ["Budget", "Packing"]);
+    assert_eq!(front(&ws).as_deref(), Some("chat-packing"));
 }
 
 #[test]
-fn a_reply_is_about_the_chat_that_asked() {
-    let (_dir, mut ws) = on_chat(&[], None);
-    sized(&mut ws, 1000, 480);
-    ws.send(SHELL, SHELL, Data::map([("panel", true.into())]));
-    ws.take_outbox();
-    let ask = Data::map([("newest", "e1".into()), ("count", Data::Integer(0))]);
-    ws.send(PANEL, PANEL, Data::map([("ask", ask)]));
-    let sent = ws.take_outbox();
-    let id = (sent.iter())
-        .find_map(|(_, _, msg)| msg.get("prompt").and(msg.get("id")))
-        .unwrap();
-    // Another chat shows by the time the agent turns out to be gone.
-    let other = Data::map([("chat", "b".into()), ("window", Data::Integer(8))]);
-    ws.send(SHELL, SHELL, Data::map([("open", other)]));
-    let failed = Data::map([
-        ("reply", id.clone()),
-        ("ok", false.into()),
-        ("error", "It ended.".into()),
-    ]);
-    ws.send(PANEL, PANEL, failed);
-    assert!(!words(&ws).contains(&"It ended.".to_owned()));
-    let first = Data::map([("chat", "a".into()), ("window", Data::Integer(7))]);
-    ws.send(SHELL, SHELL, Data::map([("open", first)]));
-    assert_eq!(words(&ws)[..2], ["It ended.", "No tabs yet"]);
+fn a_filled_tab_moved_to_a_window_leaves_no_empty_one() {
+    let (dir, mut ws) = plus(None);
+    save(&dir, &mut ws, Some(&window(BUDGET, "window = false")));
+    assert_eq!(words(&ws), ["Budget"]);
+    let places = "shell/window-places#places";
+    let out = Data::map([("place", "tab-budget".into()), ("at", "window".into())]);
+    ws.send(places, places, out);
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    assert_eq!(words(&ws)[0], "No tabs yet");
+    assert_eq!(context(&mut ws), None);
+}
+
+#[test]
+fn a_tab_the_panel_does_not_take_leaves_the_empty_one() {
+    let mut tabs: Vec<_> = (0..8)
+        .map(|n| format!("{{ id = 't{n}', title = 'T{n}' }}"))
+        .collect();
+    let (dir, mut ws) = plus(Some(&window(&tabs.join(", "), "")));
+    let waits = |ws: &Workspace| words(ws).contains(&"Empty tab".to_owned());
+    assert!(waits(&ws));
+    // A ninth, and one whose id is no id.
+    for more in [BUDGET, "{ id = '../x', title = 'X' }"] {
+        tabs.push(more.into());
+        save(&dir, &mut ws, Some(&window(&tabs.join(", "), "")));
+        assert!(waits(&ws));
+    }
+}
+
+/// What Simple draws each time its chat streams, with the panel open. Run by
+/// hand:
+/// `cargo test --release -p moonframe-core panel_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "a timing, run by hand"]
+fn panel_cost() {
+    const ROUNDS: usize = 1000;
+    let tabs: Vec<_> = (0..8)
+        .map(|n| format!("{{ id = 't{n}', title = 'T{n}' }}"))
+        .collect();
+    for (name, source) in [("no tabs", None), ("8 tabs", Some(tabs.join(", ")))] {
+        let source = source.map(|tabs| window(&tabs, ""));
+        let (_dir, mut ws) = on_chat(&[], source.as_deref());
+        sized(&mut ws, 1500, 760);
+        ws.send(SHELL, SHELL, Data::map([("panel", true.into())]));
+        let mut took = Vec::new();
+        for round in 0..ROUNDS + 50 {
+            let started = std::time::Instant::now();
+            chat(&mut ws, "working", &format!("e{round}"));
+            if round >= 50 {
+                took.push(started.elapsed());
+            }
+        }
+        took.sort();
+        let (p50, p95) = (took[ROUNDS / 2], took[ROUNDS * 95 / 100]);
+        println!("{name}: p50 {p50:?}, p95 {p95:?}");
+    }
 }
 
 #[test]

@@ -2,7 +2,8 @@
 -- then those the chat's agent opened. The agent lists its tabs in its window's
 -- `tab.props.tabs` and draws each one when its `view` is mounted with
 -- `props.tab` (components/simple-chat tells it how), so they are part of the
--- one file it may write. `+` asks the agent for one.
+-- one file it may write. `+` opens an empty one, which the next the agent
+-- adds takes the place of; the shell tells the agent it is there.
 
 local icon_button = use "icon-button"
 local menu = use "menu"
@@ -15,12 +16,9 @@ type Props = {
 	-- The plugins' mods, and what each calls its tab, by mod.
 	plugins: { string },
 	titles: { [string]: string }?,
-	-- The chat shown, once started, whether its agent can be asked, the
-	-- prompts it is at or has waiting, and the newest entry of the chat.
+	-- The chat shown, once started, and whether it has an empty tab.
 	chat: string?,
-	live: boolean?,
-	prompts: { string }?,
-	newest: string?,
+	blank: boolean?,
 	-- The chat's window, and the tabs it lists.
 	mod: string?,
 	listed: any,
@@ -33,47 +31,22 @@ type Kept = {
 	front: string?,
 	seen: { [string]: boolean },
 	closed: { [string]: boolean },
-	-- What the chat was as `+` was clicked, until its answer.
-	asked: { newest: string?, count: number }?,
-	-- Why the agent could not be asked.
-	error: string?,
 }
 
 type State = { chats: { [string]: Kept }, menu: boolean }
 
 local NEW = ""
-local BUILDING = "building"
+local BLANK = "blank"
 -- Tabs on the strip; the others are in its menu.
 local ROOM = 3
 -- Tabs an agent may list.
 local MOST = 8
 
--- How a reply names the chat it is about, as another may show by then.
-local REPLY = "side-panel:"
-
-local ASK = "Show me this in a tab."
--- For the agent alone, as an earlier chat was started without it.
-local HOW = [==[The user pressed + over the side panel: they want what you are discussing as a small live view in a tab of it, beside this chat. Pick what would help most (figures, a chart, a table, a tool with sliders, a checklist) and build it now, without asking first.
-Tabs are part of your one window file, main.luau in your working folder. Add one to `tab.props.tabs`, and draw it when `props.tab` is its id:
-```lua
-return mod {
-	tab = { title = "Trip", icon = "map", props = { tabs = { { id = "budget", title = "Budget" } } } },
-	agents = true,
-	view = function(state, app, props)
-		if props and props.tab == "budget" then
-			return ui.column { grow = true, scroll = true, padding = "large", gap = "normal", ui.text "What the trip costs" }
-		end
-		return ui.column {} -- the window beside the chat, as it was
-	end,
-}
-```
-Keep the window and the tabs already there. With no window yet, add `window = false` to `props`: only the tabs show. A tab is about 320 wide, and each keeps a `state` of its own. An id is letters, digits and `-`; the title is one or two words.]==]
-
 local function kept(state: State, chat: string?): Kept
 	local key = chat or NEW
 	local found = state.chats[key]
 	if not found then
-		local fresh: Kept = { front = nil, seen = {}, closed = {}, asked = nil }
+		local fresh: Kept = { front = nil, seen = {}, closed = {} }
 		state.chats[key] = fresh
 		return fresh
 	end
@@ -111,15 +84,6 @@ local function plugins(props: Props): { Tab }
 	return out
 end
 
--- Whether the agent is still at what `+` asked for.
-local function building(props: Props, keep: Kept, count: number): boolean
-	local asked = keep.asked
-	if not asked or count > asked.count then
-		return false
-	end
-	return props.live == true and (props.newest == asked.newest or table.find(props.prompts or {}, ASK) ~= nil)
-end
-
 type Shown = { open: { Tab }, closed: { Tab }, front: string? }
 
 -- The tabs to show and the one in front, from what a chat keeps.
@@ -136,9 +100,9 @@ local function shown(props: Props, keep: Kept): Shown
 			front = tab.id
 		end
 	end
-	if building(props, keep, #own) then
-		table.insert(open, { id = BUILDING, title = "New tab" })
-		front = BUILDING
+	if props.blank then
+		table.insert(open, { id = BLANK, title = "New tab" })
+		front = front or BLANK
 	end
 	for _, tab in open do
 		if tab.id == keep.front then
@@ -148,14 +112,19 @@ local function shown(props: Props, keep: Kept): Shown
 	return { open = open, closed = closed, front = front }
 end
 
-local function hint(icon: any, title: string, about: string, spin: boolean?): Element
+-- Tells the shell, which keeps whether the chat has an empty tab.
+local function blank(props: Props, open: boolean): { any }
+	return { { to = "parent", msg = { blank = { chat = props.chat, open = open } } } }
+end
+
+local function hint(icon: any, title: string, about: string): Element
 	return ui.column {
 		grow = true,
 		align = "center",
 		justify = "center",
 		gap = "small",
 		style = { padding = 24 },
-		ui.icon { name = icon, tone = "muted", spin = spin },
+		ui.icon { name = icon, tone = "muted" },
 		ui.text { title, weight = "medium" },
 		ui.text { about, size = "small", tone = "muted", wrap = true },
 	}
@@ -165,15 +134,13 @@ return component {
 	title = "Side Panel",
 	category = "Simple",
 	icon = "panel-right",
-	description = "The panel on the right: a tab for each plugin and for each view the chat's agent opened, and + to ask for one.",
+	description = "The panel on the right: a tab for each plugin and for each view the chat's agent opened, and + for an empty one it can fill.",
 	when = "Simple's shell only.",
 	props = {
 		["plugins"] = "the mods of the `right` region",
 		["titles"] = "what those call their tabs, by mod",
 		["chat"] = "the chat shown, once started",
-		["live"] = "its agent can be asked for a tab",
-		["prompts"] = "the prompts its agent is at or has waiting",
-		["newest"] = "the chat's newest entry",
+		["blank"] = "it has an empty tab, opened with +",
 		["mod"] = "the chat's window, once written",
 		["listed"] = "the tabs it lists: { id, title }",
 		["hide"] = "sent to the shell by the button that hides the panel",
@@ -203,21 +170,15 @@ return component {
 			end
 			keep.front, keep.closed[msg.select], keep.seen[msg.select] = msg.select, nil, true
 			state.menu = false
-		elseif msg.close == BUILDING then
-			keep.asked = nil
+		elseif msg.close == BLANK then
+			return state, blank(props, false)
 		elseif msg.close then
 			keep.closed[msg.close] = true
-		elseif msg.ask and props.chat then
-			keep.asked = msg.ask
-			keep.front = BUILDING
-			keep.error = nil
-			return state, { { to = "provider:chat", msg = { prompt = ASK, context = HOW, chat = props.chat, id = REPLY .. props.chat } } }
-		elseif type(msg.reply) == "string" and string.sub(msg.reply, 1, #REPLY) == REPLY then
-			if not msg.ok then
-				local of = kept(state, string.sub(msg.reply, #REPLY + 1))
-				of.asked = nil
-				of.error = msg.error or "The agent could not be asked."
-			end
+		elseif msg.add and props.chat then
+			keep.front = BLANK
+			state.menu = false
+			-- One at a time: another click brings it back to the front.
+			return state, if props.blank then nil else blank(props, true)
 		else
 			return nil, nil
 		end
@@ -225,10 +186,8 @@ return component {
 	end,
 
 	build = function(props: Props, state: State)
-		local keep: Kept = state.chats[props.chat or props.mod or NEW] or { front = nil, seen = {}, closed = {}, asked = nil } :: Kept
+		local keep: Kept = state.chats[props.chat or props.mod or NEW] or { front = nil, seen = {}, closed = {} } :: Kept
 		local now = shown(props, keep)
-		local own = #listed(props)
-		local busy = building(props, keep, own)
 
 		-- The first few, and always the one in front.
 		local strip: { any }, more: { any } = {}, {}
@@ -247,7 +206,7 @@ return component {
 					label = tab.title,
 					tooltip = tab.title,
 					closable = agents and tab.id == now.front,
-					status = if tab.id == BUILDING then "working" elseif agents and keep.front and tab.id ~= now.front and not keep.seen[tab.id] then "done" else nil,
+					status = if tab.id ~= BLANK and agents and keep.front and tab.id ~= now.front and not keep.seen[tab.id] then "done" else nil,
 				})
 			else
 				table.insert(more, { id = tab.id, label = tab.title })
@@ -265,14 +224,14 @@ return component {
 
 		local body: any
 		local front = now.front
-		if front == BUILDING then
-			body = hint("loader-circle", "Building a tab", "The agent picks what to show from your chat.", true)
+		if front == BLANK then
+			body = hint("layout-dashboard", "Empty tab", "Ask the agent to fill it with widgets.")
 		elseif front and string.sub(front, 1, 7) == "plugin-" then
 			body = ui.mount(string.sub(front, 8))
 		elseif front then
 			body = ui.mount { props.mod :: string, id = front, props = { tab = string.sub(front, 6) } }
 		elseif props.chat then
-			body = hint("panel-right", "No tabs yet", "Press + and the agent shows what you are talking about here.")
+			body = hint("panel-right", "No tabs yet", "Press + to open an empty one.")
 		else
 			body = hint("panel-right", "No tabs yet", "Start a chat, and its agent can show things here.")
 		end
@@ -301,14 +260,11 @@ return component {
 				props.chat and icon_button {
 					icon = "plus",
 					size = "small",
-					-- Not over the tab it just opened.
-					tooltip = if busy then nil else "Ask the agent for a tab",
-					disabled = busy or not props.live,
-					msg = { ask = { newest = props.newest, count = own } },
+					tooltip = "New tab",
+					msg = { add = true },
 				},
 				icon_button { icon = "panel-right", size = "small", tooltip = "Hide the panel", msg = "hide" },
 			},
-			keep.error and ui.text { keep.error, size = "small", tone = "danger", wrap = true, style = { padding = { 0, 14, 8, 14 } } },
 			body,
 		}
 	end,

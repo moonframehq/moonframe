@@ -82,6 +82,9 @@ pub(crate) struct Versions {
     saved: Vec<Saved>,
     /// The last entry of each chat as its files were last looked at.
     looked: HashMap<String, u64>,
+    /// The chats whose files are being kept, by the last entry that ended the
+    /// turn.
+    keeping: HashMap<String, u64>,
     /// Held while files are read and written, never with the state's lock
     /// already taken.
     work: Arc<Mutex<()>>,
@@ -326,6 +329,18 @@ impl Versions {
             .flatten()
     }
 
+    /// Whether the window `chat` writes is not kept yet as its last turn left
+    /// it, so that no other starts and changes the files being read. [`watch`]
+    /// wakes the provider once it is.
+    pub(crate) fn waits(&self, chat: &Chat) -> bool {
+        if self.places.is_none() {
+            return false;
+        }
+        let last = chat.transcript.as_ref().and_then(|t| t.entries.last());
+        let unseen = last.is_some_and(|last| self.looked.get(&chat.id) != Some(&last.id.0));
+        self.keeping.contains_key(&chat.id) || (unseen && !working(chat))
+    }
+
     fn job(&self, chat: &Chat) -> Result<Job, String> {
         Ok(Job {
             places: self.places.clone().ok_or("this app keeps no versions")?,
@@ -396,6 +411,7 @@ pub(crate) fn watch(shared: &Shared, host: &Handle) {
     let State {
         chats, versions, ..
     } = &mut *state;
+    let mut ended = Vec::new();
     for chat in chats.iter() {
         let Some(last) = chat.transcript.as_ref().and_then(|t| t.entries.last()) else {
             continue;
@@ -407,14 +423,48 @@ pub(crate) fn watch(shared: &Shared, host: &Handle) {
         let Ok(job) = versions.job(chat) else {
             continue;
         };
-        let (shared, host) = (Arc::clone(shared), host.clone());
-        thread::spawn(move || {
-            let kept = change(&shared, &job, &Now::default(), |_, _, _| Ok(()));
-            match kept {
-                Ok(()) => host.wake(),
-                Err(error) => tracing::debug!("chat: no version kept: {error}"),
-            }
-        });
+        versions.keeping.insert(chat.id.clone(), last.id.0);
+        ended.push((job, chat.id.clone(), last.id.0));
+    }
+    drop(state);
+    for (job, chat, entry) in ended {
+        let keeping = Keeping {
+            shared: Arc::clone(shared),
+            host: host.clone(),
+            chat,
+            entry,
+        };
+        let spawned = thread::Builder::new()
+            .name("chat-versions".to_owned())
+            .spawn(move || {
+                let kept = change(&keeping.shared, &job, &Now::default(), |_, _, _| Ok(()));
+                if let Err(error) = kept {
+                    tracing::debug!("chat: no version kept: {error}");
+                }
+            });
+        if let Err(error) = spawned {
+            tracing::warn!("chat: no version kept: {error}");
+        }
+    }
+}
+
+/// A turn whose files are being kept, until dropped.
+struct Keeping {
+    shared: Shared,
+    host: Handle,
+    chat: String,
+    entry: u64,
+}
+
+impl Drop for Keeping {
+    fn drop(&mut self) {
+        let mut state = lock(&self.shared);
+        let keeping = &mut state.versions.keeping;
+        if keeping.get(&self.chat) == Some(&self.entry) {
+            keeping.remove(&self.chat);
+        }
+        drop(state);
+        self.host.wake();
     }
 }
 
@@ -665,18 +715,11 @@ fn go_back(
 }
 
 fn use_saved(shared: &Shared, job: &Job, now: &Now, chat: &str) -> Result<Value, String> {
-    let saved = {
-        let state = lock(shared);
-        let id = state
-            .versions
-            .windows
-            .get(&job.window)
-            .and_then(|window| window.saved.clone())
-            .ok_or("this window is not saved")?;
-        state.versions.saved(&id)?.clone()
-    };
-    let files = saved.files(&job.places.mods)?;
     let answer = change(shared, job, now, |job, window, _| {
+        // Read here, where no update of it is half done.
+        let id = window.saved.clone().ok_or("this window is not saved")?;
+        let saved = lock(shared).versions.saved(&id)?.clone();
+        let files = saved.files(&job.places.mods)?;
         let replaced = window.current.clone();
         let mut same = window.list.iter().rev().filter(|kept| {
             kept.saved.as_ref() == Some(&saved.id)
@@ -701,7 +744,8 @@ fn use_saved(shared: &Shared, job: &Job, now: &Now, chat: &str) -> Result<Value,
             "version": window.current, "replaced": replaced,
         }))
     })?;
-    tell_agent(&mut lock(shared), chat, &saved.name);
+    let title = answer["title"].as_str().unwrap_or_default();
+    tell_agent(&mut lock(shared), chat, title);
     Ok(answer)
 }
 
@@ -803,6 +847,9 @@ fn put(shared: &Shared, saved: &Saved) {
 }
 
 fn rename(shared: &Shared, id: &str, name: String) -> Result<Value, String> {
+    // Read once no update of it is half done, which this would undo.
+    let work = Arc::clone(&lock(shared).versions.work);
+    let _work = work.lock().unwrap_or_else(PoisonError::into_inner);
     let (mut saved, places) = one(shared, id)?;
     saved.name = name;
     saved.write(&places.mods)?;
@@ -811,6 +858,8 @@ fn rename(shared: &Shared, id: &str, name: String) -> Result<Value, String> {
 }
 
 fn delete(shared: &Shared, id: &str) -> Result<Value, String> {
+    let work = Arc::clone(&lock(shared).versions.work);
+    let _work = work.lock().unwrap_or_else(PoisonError::into_inner);
     // Only what is listed: an id is never made into a path otherwise.
     let (saved, places) = one(shared, id)?;
     let folder = saved.folder(&places.mods);
@@ -849,6 +898,9 @@ impl Seed {
         let Some(id) = message.get("seed").and_then(Value::as_str) else {
             return Ok(None);
         };
+        // Its files and what it kept are of the same update.
+        let work = Arc::clone(&lock(shared).versions.work);
+        let _work = work.lock().unwrap_or_else(PoisonError::into_inner);
         let (saved, places) = one(shared, id)?;
         Ok(Some(Self {
             files: saved.files(&places.mods)?,

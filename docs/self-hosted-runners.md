@@ -1,7 +1,8 @@
 # Self-hosted runners
 
 A free organization runs at most five hosted macOS jobs at once, and every
-CI run asks for two (`checks` and `rune` on `macos-15`). With many pull
+CI run asks for two or three (`checks`, `rune` and, when an app may be
+affected, `smoke` on `macos-15`). With many pull
 requests open at once, runs waited for a macOS runner long after Linux and
 Windows had finished, and the ARM Linux leg built cold every time, its cache
 left out to keep the others under GitHub's 10 GB. Our own machines take
@@ -19,13 +20,13 @@ of runner labels:
 ```
 
 The `changes` job picks the runners once per run, and `checks`, `rune`,
-and the apps' test legs in `products.yml` read them: the `macos-15` legs go
-to runners with every label in `CI_MACOS_RUNNER`, the `ubuntu-24.04-arm`
-legs to `CI_LINUX_ARM_RUNNER`. Everything else stays hosted: x86_64 Linux
-(the `features` shards, `lint`, the small jobs), Windows, the apps' build
-and package legs, `package.yml` and `release.yml`, which make what a
-release ships, and Moonmail's macOS test, whose S/MIME step needs a
-disposable Mac.
+`smoke` (Load affected products), and the apps' test legs in
+`products.yml` read them: the `macos-15` legs go to runners with every
+label in `CI_MACOS_RUNNER`, the `ubuntu-24.04-arm` legs to
+`CI_LINUX_ARM_RUNNER`. Everything else stays hosted: x86_64 Linux (the
+`features` shards, `lint`, the small jobs), Windows, the apps' build and
+package legs, `package.yml` and `release.yml`, which make what a release
+ships, and Moonmail's macOS test, whose S/MIME step needs a disposable Mac.
 
 | Run | macOS and ARM Linux legs |
 |---|---|

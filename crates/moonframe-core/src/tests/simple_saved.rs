@@ -115,9 +115,9 @@ fn settle(ws: &mut Workspace) -> Vec<Data> {
         for (from, request) in requests {
             match request {
                 Request::WindowState(asked) => {
-                    let state = ws.window_state(&asked.of, asked.id.as_deref());
-                    let sketch = ws.window_sketch(&asked.of, asked.id.as_deref());
-                    ws.send(&from, &from, asked.answer(state, sketch));
+                    // As when what was just drawn is not written yet.
+                    let answer = ws.answer_window_state(&asked, Default::default());
+                    ws.send(&from, &from, answer);
                 },
                 Request::WindowRestore(asked) => {
                     ws.restore_window(&asked.of, &asked.id, asked.state);
@@ -269,6 +269,28 @@ fn a_window_that_moved_on_offers_to_update_what_it_is_saved_as() {
 #[test]
 fn simple_opens_with_the_saved_ui_picked_and_its_first_prompt_starts_a_chat_on_it() {
     let user = folder();
+    // Each with a component that keeps a state of its own.
+    for name in ["window-2", "saved-1"] {
+        let source = TICKS
+            .replace(
+                "return ui.text",
+                "return ui.column { step { id = \"s\" }, ui.text",
+            )
+            .replace("ticked}`)", "ticked}`) }")
+            .replace("NAME", name);
+        let source = format!("local step = use \"step\"\n{source}");
+        write(user.path(), &format!("mods/{name}/main.luau"), &source);
+    }
+    write(
+        user.path(),
+        "components/step.luau",
+        r#"return component {
+  title = "Step",
+  init = function(previous) return previous or { at = 0 } end,
+  update = function(state) state.at += 1 end,
+  build = function(_, state) return ui.text(`step {state.at}`) end,
+}"#,
+    );
     let memory = Memory::default();
     let mut ws = launch(user.path(), &memory);
     show(&mut ws);
@@ -283,6 +305,8 @@ fn simple_opens_with_the_saved_ui_picked_and_its_first_prompt_starts_a_chat_on_i
     assert!(text(&ws, "saved-1#shown").contains("ticked 0"));
     assert!(ws.slot("window-1#shown").is_none());
     ws.send("saved-1#shown", "saved-1#shown", "tick".into());
+    let step = "saved-1#shown/step#s";
+    ws.send(step, step, "next".into());
     let seat = "shell/agent-chat#talk-3".to_owned();
     ws.send(&seat, &seat, map([("suggest", "Plan tomorrow".into())]));
     let sent = settle(&mut ws);
@@ -303,6 +327,7 @@ fn simple_opens_with_the_saved_ui_picked_and_its_first_prompt_starts_a_chat_on_i
     settle(&mut ws);
     // What was ticked before the chat began goes on in its own window.
     assert!(text(&ws, "window-2#shown").contains("window-2 ticked 1"));
+    assert!(text(&ws, "window-2#shown/step#s").contains("step 1"));
 }
 
 #[test]

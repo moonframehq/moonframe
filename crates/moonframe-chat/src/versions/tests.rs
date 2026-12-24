@@ -377,3 +377,79 @@ fn a_window_with_a_link_for_a_folder_is_not_written_through() {
     // And the window is as it was.
     assert_eq!(app.text("window-1/main.luau"), "a calendar");
 }
+
+/// Waits for the answer to `action`, asked with [`App::tell`].
+fn answered(app: &App, action: &str) -> Value {
+    let until = Instant::now() + Duration::from_secs(20);
+    loop {
+        let replies = shared_tests::replies(&app.seen);
+        if let Some(found) = replies.into_iter().find(|reply| reply["action"] == action) {
+            return found;
+        }
+        assert!(Instant::now() < until, "no answer to {action}");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_saved_ui_renamed_or_deleted_during_an_update_loses_nothing() {
+    let app = two_versions();
+    app.ask(
+        "save_ui",
+        json!({ "save_ui": "a", "name": "Runs", "state": state(1) }),
+    );
+    let work = Arc::clone(&lock(&app.shared).versions.work);
+    // An update is half done.
+    let updating = work.lock().unwrap();
+    let mut saved = lock(&app.shared).versions.saved("saved-1").unwrap().clone();
+    let rename = json!({ "rename_ui": "saved-1", "name": "Races" });
+    app.tell("rename_ui", &rename).unwrap();
+    thread::sleep(Duration::from_millis(50));
+    saved.state = Some(state(2));
+    put(&app.shared, &saved);
+    drop(updating);
+    assert_eq!(answered(&app, "rename_ui")["ok"], true);
+    lock(&app.shared).versions = app.restored();
+    let kept = lock(&app.shared).versions.saved("saved-1").unwrap().clone();
+    assert_eq!((kept.name.as_str(), kept.state), ("Races", Some(state(2))));
+
+    let work = Arc::clone(&lock(&app.shared).versions.work);
+    let updating = work.lock().unwrap();
+    let delete = json!({ "delete_ui": "saved-1" });
+    app.tell("delete_ui", &delete).unwrap();
+    thread::sleep(Duration::from_millis(50));
+    // Not taken from under the update, which would write part of it again.
+    assert_eq!(app.text("saved-1/main.luau"), "a calendar");
+    drop(updating);
+    assert_eq!(answered(&app, "delete_ui")["ok"], true);
+    assert!(!app.mods().join("saved-1").exists());
+}
+
+#[test]
+fn a_chat_waits_until_its_window_is_kept_as_the_turn_left_it() {
+    let app = App::new();
+    plan(&app);
+    let waits = || {
+        let state = lock(&app.shared);
+        state.versions.waits(&state.chats[0])
+    };
+    let until = Instant::now() + Duration::from_secs(20);
+    while waits() {
+        assert!(Instant::now() < until, "the plan is still being kept");
+        thread::sleep(Duration::from_millis(5));
+    }
+    // The next turn waits from the moment this one ended until it is kept.
+    app.file("window-1/main.luau", "a calendar");
+    lock(&app.shared).chats[0].transcript = Some(transcript("idle", &["Plan", "Calendar"]));
+    assert!(waits());
+    let work = Arc::clone(&lock(&app.shared).versions.work);
+    let busy = work.lock().unwrap();
+    watch(&app.shared, &app.host);
+    assert!(waits());
+    drop(busy);
+    app.turn(&["Plan", "Calendar"], 2);
+    while waits() {
+        assert!(Instant::now() < until, "the calendar is still being kept");
+        thread::sleep(Duration::from_millis(5));
+    }
+}

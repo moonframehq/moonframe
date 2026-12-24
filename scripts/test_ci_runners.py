@@ -118,13 +118,15 @@ class RunnerChoice(unittest.TestCase):
         outputs = picked(context, **variables)
         return {(job, runner): runs_on(job, runner, outputs)
                 for job, runners in (("checks", ("macos-15", "ubuntu-24.04", "ubuntu-24.04-arm", "windows-2025")),
-                                     ("rune", ("macos-15", "ubuntu-24.04")))
+                                     ("rune", ("macos-15", "ubuntu-24.04")),
+                                     ("smoke", ("macos-15",)))
                 for runner in runners}
 
     def assert_ours(self, context):
         legs = self.legs(context)
         self.assertEqual(legs["checks", "macos-15"], json.loads(MACOS))
         self.assertEqual(legs["rune", "macos-15"], json.loads(MACOS))
+        self.assertEqual(legs["smoke", "macos-15"], json.loads(MACOS))
         self.assertEqual(legs["checks", "ubuntu-24.04-arm"], json.loads(LINUX_ARM))
         for leg in (("checks", "ubuntu-24.04"), ("checks", "windows-2025"), ("rune", "ubuntu-24.04")):
             self.assertEqual(legs[leg], leg[1], leg)
@@ -187,7 +189,7 @@ class RunnerChoice(unittest.TestCase):
         self.assertIn("linux_arm: ${{ needs.changes.outputs.linux_arm }}", passed)
 
     def test_self_hosted_jobs_clean_their_checkout_and_skip_the_hosted_cache(self):
-        for job, text in (("checks", JOBS["checks"]), ("rune", JOBS["rune"]), ("product", PRODUCT)):
+        for job, text in (("checks", JOBS["checks"]), ("rune", JOBS["rune"]), ("smoke", JOBS["smoke"]), ("product", PRODUCT)):
             self.assertIn("clean: ${{ runner.environment != 'self-hosted' }}", text, job)
             self.assertIn("run: scripts/ci-clean-self-hosted.sh", text, job)
             for cache in re.findall(r"- uses: Swatinem/rust-cache@.*\n(.*)\n", text):

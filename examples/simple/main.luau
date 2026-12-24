@@ -73,6 +73,8 @@ type State = {
 	-- The panel on the right shows, where there is room for it: until the
 	-- user says, when it has a tab.
 	panel: boolean?,
+	-- The chats with an empty tab in it, and the tabs each has beside it.
+	blank: { [string]: { [string]: boolean } }?,
 	-- How often an agent asked for room, each once acted on by its size.
 	room: number?,
 	-- The window has grown past the launcher, so closing Earlier Chats
@@ -96,7 +98,7 @@ type State = {
 	ideas: { any }?,
 	-- Where each chat's views show, by chat and view: components/window-places
 	-- says.
-	placed: { [string]: { views: { any }, panes: { any }, out: { [string]: boolean } } },
+	placed: { [string]: { views: { any }, panes: { any }, tabs: { [string]: boolean }?, out: { [string]: boolean } } },
 	-- What a package last suggested sending, for the chat shown then.
 	suggested: { n: number, seat: number, text: string, by: string }?,
 }
@@ -177,22 +179,6 @@ local function records(app: any): { [string]: any }
 		by_id[chat.id] = chat
 	end
 	return by_id
-end
-
--- The prompts a chat's agent is at or has waiting.
-local function prompts(view: any): { string }
-	local out: { string } = {}
-	for _, queued in (view and view.queue) or {} do
-		table.insert(out, queued.text)
-	end
-	local rows = (view and view.status == "working" and view.rows) or {}
-	for index = #rows, 1, -1 do
-		if rows[index].type == "user" then
-			table.insert(out, rows[index].text)
-			break
-		end
-	end
-	return out
 end
 
 -- A chat's name: its session's, as in its record `live`, else how it began.
@@ -640,6 +626,14 @@ local function step(state: State, msg: any): (State?, { any }?)
 		end
 	elseif msg.placed then
 		state.placed = msg.placed
+		for chat, had in state.blank or {} do
+			local now: any = if msg.placed[chat] then msg.placed[chat].tabs else {}
+			for tab in now do
+				-- A new one takes the empty one's place, for good.
+				now = if had[tab] then now else nil
+			end
+			(state.blank :: any)[chat] = now
+		end
 	elseif msg.place then
 		return state, { { to = PLACES, msg = msg } }
 	elseif msg.msg == "place-window" or msg.msg == "place-beside" then
@@ -683,6 +677,10 @@ local function step(state: State, msg: any): (State?, { any }?)
 			state.roomy = true
 			return state, { { to = "app:grow", msg = { width = CHAT.width + SIDEBAR, height = CHAT.height } } }
 		end
+	elseif msg.blank then
+		local blank = state.blank or {}
+		blank[msg.blank.chat] = if msg.blank.open then (state.placed[msg.blank.chat] or {} :: any).tabs or {} else nil
+		state.blank = blank
 	elseif msg.panel ~= nil then
 		state.panel = msg.panel == true
 		if state.panel then
@@ -887,7 +885,8 @@ return mod<<State>> {
 		local mac = app.window.platform == "macos" and not app.window.fullscreen
 		local title = if chat then title_of(live, chat) elseif copy then copy.title elseif opened then opened.name else nil
 
-		local talk = simple_chat { app = app, launcher = launcher, room = "room", seat = n, window = chat and chat.window, locates = app.location ~= nil and app.location.available == true, chat = chat and chat.chat, started = { started = n }, link = "link", ideas = state.ideas, suggested = if state.suggested and state.suggested.seat == n then state.suggested else nil, saved = app.chat and app.chat.saved, seed = seed and { id = seed.id, name = seed.name, linked = opened ~= nil } or nil }
+		local blank = chat ~= nil and state.blank ~= nil and state.blank[chat.chat] ~= nil
+		local talk = simple_chat { app = app, blank = blank and panel, launcher = launcher, room = "room", seat = n, window = chat and chat.window, locates = app.location ~= nil and app.location.available == true, chat = chat and chat.chat, started = { started = n }, link = "link", ideas = state.ideas, suggested = if state.suggested and state.suggested.seat == n then state.suggested else nil, saved = app.chat and app.chat.saved, seed = seed and { id = seed.id, name = seed.name, linked = opened ~= nil } or nil }
 		local working = live and live.view and live.view.status == "working"
 		-- What shows around the chat leaves it this wide.
 		local middle = (app.window.width or ROOM.width) - (if sidebar then SIDEBAR else 0) - (if panel then PANEL else 0)
@@ -985,9 +984,7 @@ return mod<<State>> {
 					plugins = regions.right or {},
 					titles = plugin_titles,
 					chat = chat and chat.chat,
-					live = live ~= nil and live.status == "live",
-					prompts = prompts(live and live.view),
-					newest = live and live.view and live.view.newest,
+					blank = blank,
 					mod = window_mod,
 					listed = tabs,
 					hide = { panel = false },
