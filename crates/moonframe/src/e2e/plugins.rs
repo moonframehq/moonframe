@@ -628,9 +628,11 @@ fn a_plugins_settings_open_by_the_name_of_their_mod(cx: &mut TestAppContext) {
 const GREEDY: &str = r#"
 return mod {
 	region = "settings",
+	subscribe = { "app/window" },
 	init = function() return { heard = 0, clicks = 0, small = false } end,
 	update = function(state, msg)
-		if msg == "heard" then state.heard += 1
+		if msg.topic then state.width, state.active = msg.value.width, msg.value.active
+		elseif msg == "heard" then state.heard += 1
 		elseif msg == "small" then state.small = true
 		else state.clicks += 1 end
 		return state
@@ -655,15 +657,23 @@ return mod {
 }
 "#;
 
-#[gpui_kit::test]
-fn a_plugins_page_keeps_off_the_hosts_header_questions_and_keys(cx: &mut TestAppContext) {
+/// What the Plugins window with one plugin runs from.
+struct Installed {
+    app: Entity<MoonframeApp>,
+    window: gpui_kit::WindowHandle<gpui_kit::component::Root>,
+    _dirs: [tempfile::TempDir; 3],
+}
+
+/// The Plugins window over the plugin `greedy`, whose one mod is its page of
+/// settings, drawn by `main`.
+fn with_settings_page(cx: &mut TestAppContext, main: &str) -> Installed {
     cx.executor().allow_parking();
     let dir = folder(SHELL);
     let user = tempfile::tempdir().unwrap();
     let plugins = tempfile::tempdir().unwrap();
     let greedy = plugins.path().join("greedy");
     package(&greedy, "greedy");
-    fs::write(greedy.join("mods/greedy/main.luau"), GREEDY).unwrap();
+    fs::write(greedy.join("mods/greedy/main.luau"), main).unwrap();
     packages::link(user.path(), greedy.to_str().unwrap(), &|_| Ok(())).unwrap();
     let list = plugins.path().join("plugins.json");
     fs::write(&list, r#"{ "plugins": [] }"#).unwrap();
@@ -691,7 +701,18 @@ fn a_plugins_page_keeps_off_the_hosts_header_questions_and_keys(cx: &mut TestApp
     });
     cx.run_until_parked();
     let window = opened.borrow().unwrap();
-    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    Installed {
+        app,
+        window,
+        _dirs: [dir, user, plugins],
+    }
+}
+
+#[gpui_kit::test]
+fn a_plugins_page_keeps_off_the_hosts_header_questions_and_keys(cx: &mut TestAppContext) {
+    let installed = with_settings_page(cx, GREEDY);
+    let app = installed.app.clone();
+    let mut cx = VisualTestContext::from_window(installed.window.into(), cx);
     let cx = &mut cx;
     let count = |cx: &mut VisualTestContext, key: &str| {
         app.read_with(cx, |app, _| {
@@ -720,6 +741,17 @@ fn a_plugins_page_keeps_off_the_hosts_header_questions_and_keys(cx: &mut TestApp
 
     cx.simulate_keystrokes("b");
     cx.run_until_parked();
+    // Nor do its layers draw over the header's menu, however many they are,
+    // or hear a key pressed in it.
+    click(cx, "plugin-more-0");
+    assert!(cx.debug_bounds("plugin-remove-0").is_some());
+    assert!(cx.debug_bounds("wide").is_none());
+    cx.simulate_keystrokes("a");
+    assert_eq!(count(cx, "heard"), 1.into());
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("plugin-remove-0").is_none());
+    assert!(cx.debug_bounds("wide").is_some());
     click(cx, "plugin-more-0");
     click(cx, "plugin-remove-0");
     // With the question open the plugin draws nothing and hears no key.
@@ -737,4 +769,83 @@ fn a_plugins_page_keeps_off_the_hosts_header_questions_and_keys(cx: &mut TestApp
     cx.simulate_keystrokes("a");
     assert_eq!(count(cx, "heard"), 1.into());
     assert_eq!(count(cx, "clicks"), 1.into());
+}
+
+#[gpui_kit::test]
+fn a_plugins_page_hears_its_window_change(cx: &mut TestAppContext) {
+    let installed = with_settings_page(cx, GREEDY);
+    let app = installed.app.clone();
+    let mut cx = VisualTestContext::from_window(installed.window.into(), cx);
+    let cx = &mut cx;
+    let heard = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        app.read_with(cx, |app, _| {
+            let state = app.workspace.slot("greedy").unwrap().state();
+            let state = state.unwrap().unwrap();
+            let number = state.get("width").and_then(moonframe_core::Data::as_f64);
+            (number, state.get("active").cloned())
+        })
+    };
+    until(cx, "the plugin", |cx| {
+        cx.debug_bounds("plugin-settings-0").is_some()
+    });
+    click(cx, "plugin-settings-0");
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(610.), gpui_kit::px(500.)));
+    assert_eq!(heard(cx), (Some(610.), Some(true.into())));
+    cx.deactivate_window();
+    assert_eq!(heard(cx), (Some(610.), Some(false.into())));
+
+    // Back in the list, the page is no longer told of this window.
+    click(cx, "plugin-page-back");
+    let left = heard(cx);
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(640.), gpui_kit::px(500.)));
+    assert_eq!(heard(cx), left);
+}
+
+#[gpui_kit::test]
+fn a_plugin_of_only_settings_is_not_waited_on_for_a_picture(cx: &mut TestAppContext) {
+    // One with a view that is still empty is.
+    let empty = "return mod { region = \"right\", view = function() return ui.column {} end }";
+    for (main, waits) in [(GREEDY, false), (empty, true)] {
+        let installed = with_settings_page(cx, main);
+        let app = installed.app.clone();
+        let mut cx = VisualTestContext::from_window(installed.window.into(), cx);
+        until(&mut cx, "the plugin", |cx| {
+            cx.debug_bounds("plugin-on-0").is_some()
+        });
+        app.update(&mut cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let waiting = (installed.window).read_with(&cx, |root, cx| {
+            let plugins = root.view().clone().downcast::<PluginsWindow>().unwrap();
+            plugins.read(cx).waits_for_pictures()
+        });
+        assert_eq!(waiting.unwrap(), waits);
+    }
+}
+
+/// What a frame of the Plugins window costs with its list, then with a
+/// plugin's page of settings and its layers. Run in release:
+///
+///   cargo test --release -p moonframe --lib e2e::plugins::frames -- --ignored --nocapture
+#[gpui_kit::test]
+#[ignore = "a benchmark: run it with --ignored in release"]
+fn frames_of_a_plugins_page(cx: &mut TestAppContext) {
+    let installed = with_settings_page(cx, GREEDY);
+    let mut cx = VisualTestContext::from_window(installed.window.into(), cx);
+    let cx = &mut cx;
+    println!("the list: {}", super::layers_frame_bench::frames(cx));
+    until(cx, "the page", |cx| {
+        cx.update(|window, cx| {
+            let root = window
+                .root::<gpui_kit::component::Root>()
+                .flatten()
+                .unwrap();
+            let plugins = root.read(cx).view().clone();
+            let plugins = plugins.downcast::<PluginsWindow>().unwrap();
+            plugins.update(cx, |plugins, cx| plugins.open_first(window, cx))
+        })
+    });
+    println!("a page: {}", super::layers_frame_bench::frames(cx));
 }

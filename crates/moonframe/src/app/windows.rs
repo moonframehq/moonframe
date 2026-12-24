@@ -377,12 +377,19 @@ impl MoonframeApp {
     }
 
     /// Forgets what a mod drew in the window `id`, which the host now uses
-    /// for something of its own: its keys, above all, which it would go on
-    /// hearing.
+    /// for something of its own: its keys, which it would go on hearing, and
+    /// its web pages, which would stay over what the host draws.
     pub(crate) fn mod_left_window(&mut self, id: WindowId) {
+        self.forget_keys(id);
+        self.browsers.leave_window(id);
+        crate::render::unconfine(id);
+    }
+
+    /// Forgets the keys the mod in the window `id` wants, until it is drawn
+    /// there again.
+    pub(crate) fn forget_keys(&mut self, id: WindowId) {
         self.key_layers.remove(&id);
         self.focus_keys.remove(&id);
-        crate::render::unconfine(id);
     }
 
     /// Does what a frame drawn in `window` left to do: keeps the keys of

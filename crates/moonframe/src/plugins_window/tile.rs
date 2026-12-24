@@ -105,6 +105,14 @@ impl PluginsWindow {
             if brought || plugin.mods.is_empty() {
                 continue;
             }
+            // One that only brings settings never has a view to draw.
+            let only_settings = apps.first().is_some_and(|app| {
+                let settings = app.read(cx).workspace.region("settings");
+                (plugin.mods.iter()).all(|name| settings.contains(&name.as_str()))
+            });
+            if only_settings {
+                continue;
+            }
             let drawn = apps.first().and_then(|app| {
                 let workspace = &app.read(cx).workspace;
                 (plugin.mods.iter()).find_map(|name| Miniature::of(workspace, name))
@@ -125,6 +133,12 @@ impl PluginsWindow {
             None => (apps.first())
                 .map(|app| cx.observe(app, |this: &mut Self, _, cx| this.draw_pictures(cx))),
         };
+    }
+
+    /// Whether the app still wakes this window for a picture.
+    #[cfg(all(test, unix, feature = "markdown"))]
+    pub(crate) fn waits_for_pictures(&self) -> bool {
+        self.waiting.is_some()
     }
 
     /// The square for the plugin `id`.

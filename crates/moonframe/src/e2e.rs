@@ -40,6 +40,7 @@ mod input_marks;
 mod input_placeholders;
 mod inspect_context;
 mod key_once;
+mod layers_frame_bench;
 mod list_leaving;
 mod list_range;
 mod list_rows;

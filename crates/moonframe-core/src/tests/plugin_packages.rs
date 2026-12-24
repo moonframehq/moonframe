@@ -724,6 +724,16 @@ fn a_plugins_settings_change_the_plugin() {
     }
     assert_eq!(state(&ws, "focus-timer", "left"), Some(Data::Integer(2400)));
     assert_eq!(state(&ws, page, "work"), Some(Data::Integer(50)));
+    // And told as the time it was, not as the new length.
+    ws.take_requests();
+    tell(
+        &mut ws,
+        "provider:clock",
+        "focus-timer",
+        json!({ "clock": "focus", "done": true }),
+    );
+    let told = format!("{:?}", ws.take_requests());
+    assert!(told.contains("40 minutes of focus done."), "{told}");
 
     let (_user, mut ws) = simple("weather");
     let page = "weather-settings";

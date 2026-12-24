@@ -89,7 +89,7 @@ pub(crate) use divider::kept as dividers_kept;
 pub(crate) use viewer::forget_window;
 pub(crate) use {
     carry::cancel as cancel_carry,
-    confined::{confine, unconfine},
+    confined::{confine, flatten, unconfine},
     divider::{
         closed as dividers_closed, frame_drawn as dividers_drawn, keystroke as divider_keystroke,
     },

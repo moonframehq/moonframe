@@ -8,12 +8,20 @@ use {
         AnyElement, App, Bounds, ContentMask, Element, ElementId, GlobalElementId,
         InspectorElementId, IntoElement, LayoutId, Pixels, Window, WindowId, point,
     },
-    std::{cell::RefCell, collections::HashMap, panic::Location},
+    std::{
+        cell::RefCell,
+        collections::{HashMap, HashSet},
+        panic::Location,
+    },
 };
 
 thread_local! {
     /// The part of each window its mods may draw in, where not all of it.
     static AREAS: RefCell<HashMap<WindowId, Bounds<Pixels>>> = RefCell::new(HashMap::new());
+    /// The windows whose mods draw no layers now: a menu of the host's is
+    /// open there, which a layer could otherwise draw over, or take the
+    /// clicks of.
+    static FLAT: RefCell<HashSet<WindowId>> = RefCell::new(HashSet::new());
 }
 
 /// Where the mods in `window` may draw: all of it unless confined.
@@ -31,6 +39,19 @@ fn confined_to(window: &Window) -> Option<Bounds<Pixels>> {
 /// Lets mods draw in all of the window `id` again.
 pub(crate) fn unconfine(id: WindowId) {
     AREAS.with_borrow_mut(|areas| areas.remove(&id));
+    flatten(id, false);
+}
+
+/// Keeps the layers of the mods in the window `id` from drawing, or lets
+/// them again, from its next frame.
+pub(crate) fn flatten(id: WindowId, flat: bool) {
+    FLAT.with_borrow_mut(|windows| {
+        if flat {
+            windows.insert(id);
+        } else {
+            windows.remove(&id);
+        }
+    });
 }
 
 /// `child`, a mod's view, with its layers kept within its own box for as
@@ -54,6 +75,14 @@ pub(crate) struct Confined {
     child: AnyElement,
     /// Its own box is the area, rather than one already set.
     sets_area: bool,
+}
+
+impl Confined {
+    /// Whether it is a layer that does not draw now.
+    fn is_held(&self, window: &Window) -> bool {
+        let id = window.window_handle().window_id();
+        !self.sets_area && FLAT.with_borrow(|windows| windows.contains(&id))
+    }
 }
 
 impl Element for Confined {
@@ -87,6 +116,9 @@ impl Element for Confined {
         window: &mut Window,
         cx: &mut App,
     ) {
+        if self.is_held(window) {
+            return;
+        }
         if self.sets_area {
             let id = window.window_handle().window_id();
             let last = AREAS.with_borrow_mut(|areas| areas.insert(id, bounds));
@@ -109,6 +141,9 @@ impl Element for Confined {
         window: &mut Window,
         cx: &mut App,
     ) {
+        if self.is_held(window) {
+            return;
+        }
         let mask = confined_to(window).map(|bounds| ContentMask { bounds });
         window.with_content_mask(mask, |window| self.child.paint(window, cx));
     }

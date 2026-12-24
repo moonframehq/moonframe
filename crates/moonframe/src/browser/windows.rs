@@ -30,6 +30,21 @@ impl Browsers {
     }
 }
 
+impl Browsers {
+    /// Hides the pages in `window`, which goes on without the mod that drew
+    /// them: no [`presenter`](super::presenter) of its hides them there. One
+    /// drawn again shows again.
+    pub(crate) fn leave_window(&self, window: WindowId) {
+        for page in self.pages.values() {
+            let there = (page.window.get()).is_some_and(|of| of.window_id() == window);
+            if there && let Some(view) = &*page.native.borrow() {
+                view.blur();
+                view.hide();
+            }
+        }
+    }
+}
+
 impl Page {
     /// Whether its view is in `window`, or in none yet.
     pub(crate) fn is_in(&self, window: Option<WindowId>) -> bool {

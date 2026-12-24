@@ -479,6 +479,9 @@ impl PluginsWindow {
                     }),
                 )
             });
+        let more = more.on_open_change(cx.listener(|this, open: &bool, _, cx| {
+            this.menu_changed(*open, cx);
+        }));
         let switch = div()
             .debug_selector(move || format!("plugin-on-{index}"))
             .child(

@@ -13,8 +13,12 @@ pub(super) struct Page {
     asked: Option<String>,
     /// The mod that was told it shows.
     showing: Option<String>,
+    /// The zoom it was told of: at another the window's size reads otherwise.
+    zoomed: f32,
     /// The window a mod's view was last drawn in, until it is not.
     drawn: Option<WindowId>,
+    /// Whether the header's menu is open, which drops over the page.
+    menu: bool,
     /// Hears the app draw, only while a page shows.
     heard: Option<Subscription>,
 }
@@ -60,6 +64,19 @@ impl PluginsWindow {
         self.page.plugin = Some(plugin);
         self.hear_app(cx);
         self.focus.focus(window, cx);
+    }
+
+    /// Opens the first settings there are, for a test that cannot click: a
+    /// release build finds no element by its name. Returns whether they show.
+    #[cfg(all(test, unix, feature = "markdown"))]
+    pub(crate) fn open_first(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let first = (self.installed.iter()).find(|plugin| self.settings_of(plugin, cx).is_some());
+        if self.page.plugin.is_none()
+            && let Some(id) = first.map(|plugin| plugin.id.clone())
+        {
+            self.open_page(id, window, cx);
+        }
+        self.page.drawn.is_some()
     }
 
     /// Shows the settings the mod `name` draws, once the plugins are read.
@@ -110,6 +127,12 @@ impl PluginsWindow {
         cx.notify();
     }
 
+    /// The menu beside a plugin's switch opened or closed.
+    pub(super) fn menu_changed(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.page.menu = open;
+        cx.notify();
+    }
+
     /// Tells the mod shown that it no longer is.
     pub(super) fn leave_page(&mut self, cx: &mut App) {
         self.undraw(cx);
@@ -138,12 +161,18 @@ impl PluginsWindow {
             return;
         }
         self.leave_page(cx);
-        if let Some(name) = shown
+        self.page.showing = shown;
+        self.sync_page(window, cx);
+    }
+
+    /// Tells the mod shown of its window: the size, and whether it is active.
+    pub(super) fn sync_page(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if let Some(name) = &self.page.showing
             && let Some(app) = self.app.as_ref().and_then(WeakEntity::upgrade)
         {
+            self.page.zoomed = crate::zoom::scale();
             let state = window_state(Titlebar::System, window, cx);
-            app.update(cx, |app, cx| app.sync_mod_window(&name, Some(state), cx));
-            self.page.showing = Some(name);
+            app.update(cx, |app, cx| app.sync_mod_window(name, Some(state), cx));
         }
     }
 
@@ -155,6 +184,8 @@ impl PluginsWindow {
         // It comes and goes with the plugin's switch.
         if name != self.page.showing {
             cx.defer_in(window, |this, window, cx| this.enter_page(window, cx));
+        } else if name.is_some() && self.page.zoomed != crate::zoom::scale() {
+            cx.defer_in(window, |this, window, cx| this.sync_page(window, cx));
         }
         let (content, pages) = match name {
             // Nothing of a plugin's shows, or hears a key, beside a question.
@@ -182,7 +213,9 @@ impl PluginsWindow {
                         .flex_1()
                         .min_h_0()
                         .overflow_hidden()
-                        .child(content),
+                        .child(content)
+                        // Nor does a web page.
+                        .children(self.page.menu.then(crate::browser::cover)),
                 )
                 .child(crate::browser::presenter(pages)),
         )
@@ -197,7 +230,14 @@ impl PluginsWindow {
         if animating {
             window.request_animation_frame();
         }
-        self.page.drawn = Some(window.window_handle().window_id());
+        let id = window.window_handle().window_id();
+        self.page.drawn = Some(id);
+        // Under the header's menu lies the page alone: no layer of the
+        // plugin's draws over it, and no key pressed in it reaches the plugin.
+        crate::render::flatten(id, self.page.menu);
+        if self.page.menu {
+            app.update(cx, |app, _| app.forget_keys(id));
+        }
         // Its popovers and overlays too stay off the host's header.
         let content = crate::render::confine(content).into_any_element();
         (content, pages)

@@ -99,7 +99,7 @@ pub(crate) struct PluginsWindow {
     /// The plugin whose settings show instead of the list.
     page: page::Page,
     focus: FocusHandle,
-    _heard: [Subscription; 3],
+    _heard: [Subscription; 4],
 }
 
 impl PluginsWindow {
@@ -177,11 +177,15 @@ impl PluginsWindow {
         });
         // What a plugin draws may have changed behind this window.
         let raised = cx.observe_window_activation(window, |this, window, cx| {
+            this.sync_page(window, cx);
             if window.is_window_active() {
                 this.draw_pictures(cx);
                 // As may whether it has settings.
                 cx.notify();
             }
+        });
+        let sized = cx.observe_window_bounds(window, |this, window, cx| {
+            this.sync_page(window, cx);
         });
         cx.on_release(|this: &mut Self, cx| this.leave_page(cx))
             .detach();
@@ -204,7 +208,7 @@ impl PluginsWindow {
             app: app.map(|app| app.downgrade()),
             page: page::Page::default(),
             focus: cx.focus_handle(),
-            _heard: [changes, entered, raised],
+            _heard: [changes, entered, raised, sized],
         };
         this.read_bundled(cx);
         this.load(cx);

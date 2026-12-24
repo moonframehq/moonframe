@@ -21,6 +21,9 @@ type State = {
 	left: number,
 	ends: number?,
 	minutes: { [Phase]: number },
+	-- How long the phase begun last is, in minutes: `minutes` may change
+	-- while it runs.
+	length: number?,
 	-- Work finished on `day` (the clock's), to count the day's.
 	finished: number,
 	day: number?,
@@ -97,6 +100,9 @@ return mod<<State>> {
 		elseif msg == "close" then
 			state.open = false
 		elseif msg == "start" then
+			if state.status == "idle" then
+				state.length = state.minutes[state.phase]
+			end
 			return begin(state, state.left)
 		elseif msg == "pause" and state.status == "running" then
 			state.status = "paused"
@@ -143,7 +149,7 @@ return mod<<State>> {
 							msg = {
 								id = "focus-timer",
 								title = if worked then "Time for a break" else "Break over",
-								body = if worked then `{state.minutes.work} minutes of focus done.` else "Ready for the next one?",
+								body = if worked then `{state.length or state.minutes.work} minutes of focus done.` else "Ready for the next one?",
 							},
 						},
 					}
