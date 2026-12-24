@@ -87,30 +87,24 @@ fn a_click_sends_a_suggestion_once_and_editing_keeps_it_in_the_box() {
     let mut ws = app(dir.path());
     let chips = said(&ws);
     assert!(
-        chips.contains("Add stops") && chips.contains("Two days"),
+        chips.contains("Add stops") && chips.contains("1 more"),
         "{chips}"
     );
 
     let pick = |key: &str| Data::map([(key, "Add stops".into()), ("entry", "e2".into())]);
     ws.send(NEXT, CHAT, pick("edit_next"));
     assert_eq!(sent(&mut ws, "prompt"), []);
-    assert!(
-        !said(&ws).contains("Two days"),
-        "a draft puts the chips away"
-    );
+    assert!(!said(&ws).contains("1 more"), "a draft puts the chips away");
     ws.send(
         CHAT,
         CHAT,
         Data::map([("msg", "draft".into()), ("value", "".into())]),
     );
-    assert!(said(&ws).contains("Two days"));
+    assert!(said(&ws).contains("1 more"));
 
     ws.send(NEXT, CHAT, pick("suggest"));
     assert_eq!(sent(&mut ws, "prompt"), [Data::from("Add stops")]);
-    assert!(
-        !said(&ws).contains("Two days"),
-        "gone before the turn starts"
-    );
+    assert!(!said(&ws).contains("1 more"), "gone before the turn starts");
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
 
@@ -268,14 +262,91 @@ fn auto_is_turned_on_and_says_where_it_stands() {
         band.contains("step 2 of 10") && band.contains("Turn off"),
         "{band}"
     );
-    assert!(!band.contains("Two days"), "Auto sends the first itself");
+    assert!(!band.contains("1 more"), "Auto sends the first itself");
     ws.set_host("chat", service(stage("held")));
     assert!(said(&ws).contains("being written"), "{}", said(&ws));
     ws.set_host("chat", service(stage("stopped")));
     let band = said(&ws);
+    assert!(band.contains("Resume") && band.contains("1 more"), "{band}");
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
+fn suggestions_fold_into_a_card_where_their_chips_do_not_fit() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = app(dir.path());
+    let room = |width: i64| Data::map([("room", true.into()), ("width", width.into())]);
+
+    ws.send(NEXT, NEXT, room(200));
+    let card = said(&ws);
     assert!(
-        band.contains("Resume") && band.contains("Two days"),
-        "{band}"
+        card.contains("Add stops") && card.contains("1 more") && !card.contains("Two days"),
+        "{card}"
     );
+
+    ws.send(NEXT, NEXT, Data::map([("open", "e2".into())]));
+    let open = said(&ws);
+    for words in ["Add stops", "Two days", "Auto", "Put these away"] {
+        assert!(open.contains(words), "{words}: {open}");
+    }
+
+    ws.send(NEXT, NEXT, room(800));
+    let chips = said(&ws);
+    assert!(
+        chips.contains("Two days") && !chips.contains("chat-next-card"),
+        "{chips}"
+    );
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+/// What a chat takes to draw an answer's suggestions as they arrive, where
+/// they fit on a line and where they do not. Run by hand:
+/// `cargo test --release -p moonframe-core --lib suggestions_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "a timing, run by hand"]
+fn suggestions_cost() {
+    const ROUNDS: usize = 2000;
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = app(dir.path());
+    let arrived = |round: usize| {
+        let steps = [
+            format!("Add a budget in a tab beside the map, take {round}"),
+            "Make it two nights".to_owned(),
+            "Show places to eat on the way".to_owned(),
+        ];
+        let suggestions = Data::map([
+            ("entry", format!("e{round}").as_str().into()),
+            (
+                "steps",
+                Data::List(steps.iter().map(|step| step.as_str().into()).collect()),
+            ),
+        ]);
+        let mut service = service(Data::Nil);
+        if let Data::Map(fields) = &mut service
+            && let Some(Data::List(chats)) = fields.get_mut("chats")
+            && let Some(Data::Map(chat)) = chats.first_mut()
+            && let Some(Data::Map(view)) = chat.get_mut("view")
+        {
+            view.insert("suggestions".to_owned(), suggestions);
+        }
+        service
+    };
+    for (name, width) in [("a wide chat", 900), ("a narrow chat", 320)] {
+        let room = Data::map([("room", true.into()), ("width", width.into())]);
+        ws.send(NEXT, NEXT, room);
+        let mut took = Vec::new();
+        for round in 0..ROUNDS + 50 {
+            let service = arrived(round);
+            let started = std::time::Instant::now();
+            ws.set_host("chat", service);
+            if round >= 50 {
+                took.push(started.elapsed());
+            }
+        }
+        assert!(said(&ws).contains(&format!("take {}", ROUNDS + 49)));
+        took.sort();
+        let (p50, p95) = (took[ROUNDS / 2], took[ROUNDS * 95 / 100]);
+        println!("{name}: p50 {p50:?}, p95 {p95:?}");
+    }
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }

@@ -6,12 +6,15 @@
 use {
     super::{
         super::{
-            Contents, DIR, Entry, List, consent, contents::Asking, manifest, replaced, writers_over,
+            Approve, Contents, DIR, Entry, List, consent, contents::Asking, manifest, replaced,
+            writers_over,
         },
-        DECLINED, Listing, OwnIcon, alone, asks,
+        DECLINED, Listing, OwnIcon, TITLE, WORDS, alone, asks, fits,
     },
     moonframe_core::Miniature,
     std::{
+        collections::BTreeSet,
+        ffi::OsStr,
         fs, io,
         path::{Path, PathBuf},
     },
@@ -53,10 +56,14 @@ fn read_listing(folder: &Path) -> Option<Listing> {
     }
     let title = meta
         .title
-        .filter(|text| !text.trim().is_empty())
+        .filter(|text| fits(text, TITLE))
         .unwrap_or_else(|| title_case(name));
-    let description = meta.description.unwrap_or_default();
-    let access = meta.access.filter(|text| !text.trim().is_empty());
+    // Held to what the reviewed list's words are.
+    let description = meta
+        .description
+        .filter(|text| fits(text, WORDS))
+        .unwrap_or_default();
+    let access = meta.access.filter(|text| fits(text, WORDS));
     let icon = OwnIcon::read(folder)
         .inspect_err(|problem| tracing::warn!("{}: {problem}", folder.display()))
         .ok()
@@ -218,16 +225,116 @@ fn rewrite_dep_table(deps: &mut toml::Table, base: &Path) -> bool {
     changed
 }
 
+/// Replaces the copy of the shipped plugin `name` at `folder` with the one in
+/// `shipped`, once `approve` allows it; false, with nothing asked or changed,
+/// where they are the same or the app ships it no longer.
+pub(in super::super) fn refresh(
+    folder: &Path,
+    name: &str,
+    shipped: &[PathBuf],
+    approve: Approve,
+) -> Result<bool, String> {
+    let Some(source) = shipped
+        .iter()
+        .find(|source| source.file_name().is_some_and(|own| own == name))
+    else {
+        return Ok(false);
+    };
+    let failed = |error: io::Error| format!("{}: {error}", folder.display());
+    // Beside the plugin's folder, which is a live layer: the new version
+    // reaches it whole, and only once approved.
+    let beside = |what: &str| folder.with_file_name(format!(".{what}-{}", std::process::id()));
+    let (incoming, outgoing) = (beside("incoming"), beside("outgoing"));
+    let _ = fs::remove_dir_all(&incoming);
+    let _ = fs::remove_dir_all(&outgoing);
+    let done = (|| {
+        copy_plugin(source, &incoming)
+            .map_err(|error| format!("cannot copy {}: {error}", source.display()))?;
+        // As installing does, so a copy is compared with what it would be.
+        resolve_cargo_paths(source, &incoming)?;
+        if folder.is_dir() && same(&incoming, folder).map_err(failed)? {
+            return Ok(false);
+        }
+        let mut contents = Contents::read_bundled(&incoming, name)?;
+        contents.placed(folder);
+        if contents.app.is_some() {
+            return Err(format!("{name} is now an app, not a plugin"));
+        }
+        approve(&contents)?;
+        let had = folder.is_dir();
+        if had {
+            fs::rename(folder, &outgoing).map_err(failed)?;
+        }
+        fs::rename(&incoming, folder).map_err(|error| {
+            if had {
+                let _ = fs::rename(&outgoing, folder);
+            }
+            failed(error)
+        })?;
+        Ok(true)
+    })();
+    let _ = fs::remove_dir_all(&incoming);
+    if done.is_ok() {
+        let _ = fs::remove_dir_all(&outgoing);
+    }
+    done
+}
+
+/// Whether the plugin at `copy` holds what the one at `source` does. The
+/// lockfile a build wrote in the copy is no difference.
+fn same(source: &Path, copy: &Path) -> io::Result<bool> {
+    let (shipped, own) = (plugin_files(source)?, plugin_files(copy)?);
+    if own.iter().any(|file| {
+        !shipped.contains(file) && file.file_name().is_none_or(|name| name != "Cargo.lock")
+    }) {
+        return Ok(false);
+    }
+    for file in &shipped {
+        if !own.contains(file) || fs::read(source.join(file))? != fs::read(copy.join(file))? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The files of the plugin at `folder` that [`copy_plugin`] copies, or
+/// refuses, relative to it.
+fn plugin_files(folder: &Path) -> io::Result<BTreeSet<PathBuf>> {
+    let mut found = BTreeSet::new();
+    let mut within = vec![PathBuf::new()];
+    while let Some(inside) = within.pop() {
+        for entry in fs::read_dir(folder.join(&inside))? {
+            let entry = entry?;
+            if left_out(&entry.file_name()) {
+                continue;
+            }
+            let path = inside.join(entry.file_name());
+            if entry.file_type()?.is_dir() {
+                within.push(path);
+            } else {
+                found.insert(path);
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// Whether a plugin's copy goes without `name`: git's, an agent's or a
+/// build's.
+fn left_out(name: &OsStr) -> bool {
+    matches!(
+        name.to_str(),
+        Some(".claude" | ".git" | "target" | ".DS_Store" | ".moonframe-embedded")
+    )
+}
+
 /// Copies a plugin folder without git/build artifacts, refusing symlinks.
 fn copy_plugin(from: &Path, to: &Path) -> io::Result<()> {
     fs::create_dir_all(to)?;
     for entry in fs::read_dir(from)? {
         let entry = entry?;
         let name = entry.file_name();
-        if matches!(
-            name.to_str(),
-            Some(".claude" | ".git" | "target" | ".DS_Store" | ".moonframe-embedded")
-        ) {
+        if left_out(&name) {
             continue;
         }
         let kind = entry.file_type()?;
@@ -370,7 +477,7 @@ access = "Web requests to Open-Meteo"
         );
 
         // `update` treats bundled plugins without calling git.
-        let updated = packages::update(&own, None, &|_| Ok(())).unwrap();
+        let updated = packages::update(&own, None, &[], &|_| Ok(())).unwrap();
         assert!(
             updated
                 .iter()
@@ -433,6 +540,106 @@ access = "Web requests to Open-Meteo"
     }
 
     #[test]
+    fn an_update_replaces_a_plugin_with_the_one_the_app_ships_now() {
+        let dir = tempfile::tempdir().unwrap();
+        let own = dir.path().join("own");
+        let notes = dir.path().join("shipped/notes");
+        let shipped = [notes.clone()];
+        let shell =
+            |says: &str| format!("return mod {{ view = function() return ui.text '{says}' end }}");
+        write(&notes, "mods/notes/main.luau", shell("one").as_bytes());
+        write(&notes, "mods/old/main.luau", shell("old").as_bytes());
+        let listing = bundled(&shipped).pop().unwrap();
+        plugins::install(&own, &[], &listing, &|_| true).unwrap();
+
+        let copy = own.join("packages/bundled/notes");
+        let main = copy.join("mods/notes/main.luau");
+        let update = |approve: Approve| {
+            let mut done = packages::update(&own, None, &shipped, approve).unwrap();
+            done.pop().unwrap().1
+        };
+        // A build's lockfile in the copy is not a new version.
+        write(&copy, "Cargo.lock", b"");
+        assert_eq!(update(&|_| Ok(())), Ok(Updated::Bundled));
+        assert!(copy.join("Cargo.lock").is_file());
+
+        // Refused, it stays as it was; allowed, it is the new one, whole.
+        write(&notes, "mods/notes/main.luau", shell("two").as_bytes());
+        fs::remove_dir_all(notes.join("mods/old")).unwrap();
+        assert_eq!(update(&|_| Err("no".to_owned())), Err("no".to_owned()));
+        assert_eq!(fs::read_to_string(&main).unwrap(), shell("one"));
+        assert_eq!(
+            update(&|contents| {
+                assert_eq!(contents.at, copy, "its answers stay its own");
+                Ok(())
+            }),
+            Ok(Updated::Refreshed)
+        );
+        assert_eq!(fs::read_to_string(&main).unwrap(), shell("two"));
+        assert!(!copy.join("mods/old").exists());
+        assert_eq!(update(&|_| Ok(())), Ok(Updated::Bundled));
+        let left = fs::read_dir(own.join("packages/bundled")).unwrap().count();
+        assert_eq!(left, 1, "nothing left beside it");
+
+        // One the app ships no longer keeps the copy there is.
+        let done = packages::update(&own, None, &[], &|_| Ok(())).unwrap();
+        assert_eq!(done[0].1, Ok(Updated::Bundled));
+        assert!(main.is_file());
+    }
+
+    /// Installing makes a crate's relative paths absolute, as they would
+    /// lead nowhere from the copy.
+    #[test]
+    fn an_update_keeps_the_paths_of_a_crate_from_a_checkout() {
+        let dir = tempfile::tempdir().unwrap();
+        let own = dir.path().join("own");
+        let weather = dir.path().join("shipped/weather");
+        let shipped = [weather.clone()];
+        write(dir.path(), "guest/Cargo.toml", b"");
+        let provider = "providers/weather/provider.toml";
+        write(&weather, provider, b"kind = 'wasm'\ncapabilities = []\n");
+        write(
+            &weather,
+            "providers/weather/Cargo.toml",
+            b"[dependencies]\nguest = { path = '../../../../guest' }\n",
+        );
+        let listing = bundled(&shipped).pop().unwrap();
+        plugins::install(&own, &[], &listing, &|_| true).unwrap();
+        let manifest = own.join("packages/bundled/weather/providers/weather/Cargo.toml");
+        let installed = fs::read_to_string(&manifest).unwrap();
+        let guest = dir.path().join("guest").canonicalize().unwrap();
+        let path = |text: &str| {
+            let table: toml::Table = text.parse().unwrap();
+            PathBuf::from(table["dependencies"]["guest"]["path"].as_str().unwrap())
+        };
+        assert_eq!(path(&installed), guest);
+
+        let update = || {
+            let done = packages::update(&own, None, &shipped, &|_| Ok(()));
+            done.unwrap().pop().unwrap().1
+        };
+        assert_eq!(update(), Ok(Updated::Bundled), "unchanged");
+        write(&weather, "providers/weather/src/lib.rs", b"// new\n");
+        assert_eq!(update(), Ok(Updated::Refreshed));
+        assert_eq!(path(&fs::read_to_string(&manifest).unwrap()), guest);
+    }
+
+    #[test]
+    fn words_unfit_to_show_are_left_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let plugin = dir.path().join("two-words");
+        let long = "x".repeat(WORDS + 1);
+        let words = format!(
+            "[plugin]\ntitle = \"Safe\\u202Eetis\"\ndescription = \"{long}\"\naccess = \"a\\nb\"\n"
+        );
+        write(&plugin, "moonframe.toml", words.as_bytes());
+        let listing = bundled(&[plugin]).pop().unwrap();
+        assert_eq!(listing.title, "Two Words");
+        assert_eq!(listing.description, "");
+        assert_eq!(listing.access, None);
+    }
+
+    #[test]
     fn bundled_install_refuses_unexpected_binaries() {
         let dir = tempfile::tempdir().unwrap();
         let own = dir.path().join("own");
@@ -464,6 +671,7 @@ access = "Web requests to Open-Meteo"
         let simple_plugins = bundled(&simple.bundled_plugins());
         let names: Vec<&str> = simple_plugins.iter().map(|p| p.title.as_str()).collect();
         assert_eq!(names, [
+            "Caffeine",
             "Checklist",
             "Countdown",
             "Focus Timer",

@@ -300,7 +300,7 @@ mod tests {
         // Edited in place: it now reaches another host too.
         write(&source, "'http'", "['api.example.com', 'evil.example.net']");
         let asked = std::cell::Cell::new(0);
-        let updated = super::super::update(&user, None, &|contents| {
+        let updated = super::super::update(&user, None, &[], &|contents| {
             assert_eq!(contents.asking, Asking::Recheck);
             choose(contents, &user, false, &mut |_, _, _| {
                 asked.set(asked.get() + 1);

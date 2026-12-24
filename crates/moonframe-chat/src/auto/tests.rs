@@ -379,7 +379,7 @@ pub(crate) fn windowed(
     {
         let mut state = lock(&chats.state);
         let kept = Some(dir.join("kept"));
-        state.versions = crate::versions::Versions::restore(kept, Some(&editable), &[]);
+        state.versions = crate::versions::Versions::restore(kept, Some(&editable), Some(&[]));
         state.chats[0].transcript = Some(chat(&[prompt("Go".to_owned()), agent("Add stops")]));
         state.chats[0].writer = Some(writer);
         state.suggests = true;

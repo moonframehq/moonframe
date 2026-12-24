@@ -32,6 +32,7 @@ members = [
   "crates/moonframe-documents",
   "crates/moonframe-edit",
   "crates/moonframe-edits",
+  "crates/moonframe-feeds",
   "crates/moonframe-forge",
   "crates/moonframe-frames",
   "crates/moonframe-fs",
@@ -96,6 +97,8 @@ anstream = "1"
 anstyle  = "1"
 block2   = "0.6"
 futures  = "0.3"
+# Reads RSS, Atom and JSON feeds (moonframe-feeds).
+feed-rs = { default-features = false, version = "2.3" }
 # Pure-Rust git history per note in moonframe-notes (no libgit2 C dependency).
 gix = { default-features = false, features = ["index", "sha1"], version = "0.91" }
 # GPUI itself, on the version gpui-kit uses, for capture and headless tests.
@@ -182,6 +185,7 @@ moonframe-docs        = { path = "crates/moonframe-docs" }
 moonframe-documents   = { path = "crates/moonframe-documents" }
 moonframe-edit        = { default-features = false, path = "crates/moonframe-edit" }
 moonframe-edits       = { path = "crates/moonframe-edits" }
+moonframe-feeds       = { path = "crates/moonframe-feeds" }
 moonframe-forge       = { path = "crates/moonframe-forge" }
 moonframe-frames      = { path = "crates/moonframe-frames" }
 moonframe-fs          = { path = "crates/moonframe-fs" }

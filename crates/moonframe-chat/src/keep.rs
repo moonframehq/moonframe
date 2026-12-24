@@ -1,5 +1,6 @@
 //! `[settings] keep`: how many chats are remembered before the oldest ended
-//! ones are dropped, and the favorites, which never are.
+//! ones are dropped, and the favorites, which never are. With a `history` it
+//! says only how many are loaded.
 use {
     super::{Chat, Phase, Shared, State, lock, recording},
     serde_json::{Value, json},
@@ -21,6 +22,10 @@ pub(super) fn from_settings(settings: &Value) -> Option<usize> {
 /// so many of them leave the others their room.
 pub(super) fn trim(state: &mut State, scripted: bool, keep: Option<usize>) {
     let keep = keep.unwrap_or(DEFAULT);
+    if !scripted && state.history.on() {
+        unload(state, keep);
+        return;
+    }
     let counts = |chat: &Chat| !chat.favorite && (chat.agent == recording::AGENT) == scripted;
     while state.chats.iter().filter(|chat| counts(chat)).count() > keep {
         let Some(at) = state.chats.iter().rposition(|chat| {
@@ -29,6 +34,29 @@ pub(super) fn trim(state: &mut State, scripted: bool, keep: Option<usize>) {
             break;
         };
         state.chats.remove(at);
+    }
+}
+
+/// With a history, nothing is lost by leaving memory, so the oldest ended
+/// chats past `keep` do, favorites too, but none that a window shows.
+fn unload(state: &mut State, keep: usize) {
+    let mut over = state.chats.len().saturating_sub(keep);
+    if !state.history.holds() {
+        return;
+    }
+    for at in (0..state.chats.len()).rev() {
+        if over == 0 {
+            break;
+        }
+        let chat = &state.chats[at];
+        let shown = state.shown.rank(&chat.id).is_some() || state.history.is_open(&chat.id);
+        if !shown
+            && chat.agent != recording::AGENT
+            && matches!(chat.phase, Phase::Ended(_) | Phase::Failed(_))
+        {
+            state.chats.remove(at);
+            over -= 1;
+        }
     }
 }
 
@@ -45,12 +73,13 @@ pub(super) fn favorite(
         .and_then(Value::as_bool)
         .ok_or_else(|| "`on` is true or false".to_owned())?;
     let mut state = lock(shared);
+    let bounded = !state.history.on();
     let marked = state.chats.iter().filter(|chat| chat.favorite).count();
     let chat = id
         .and_then(|id| state.chat_mut(id))
         .filter(|chat| chat.owner == owner)
         .ok_or_else(|| "no such chat".to_owned())?;
-    if on && !chat.favorite && marked >= MOST {
+    if bounded && on && !chat.favorite && marked >= MOST {
         return Err(format!(
             "There are already {MOST} favorites. Remove one to add another."
         ));

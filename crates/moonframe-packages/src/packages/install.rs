@@ -4,6 +4,7 @@ use {
     super::{
         App, Contents, DIR, Entry, List,
         git::{checkout, git, head, resolve, short},
+        plugins::refresh,
         source::{Source, expand_home, package_name},
     },
     std::{
@@ -144,17 +145,25 @@ fn link_as(
 #[derive(Debug, PartialEq)]
 pub(crate) enum Updated {
     Current(String),
-    Moved { from: String, to: String },
+    Moved {
+        from: String,
+        to: String,
+    },
     Linked,
+    /// Shipped with the app, and the same as what it ships now.
     Bundled,
+    /// Shipped with the app, and replaced with what it ships now.
+    Refreshed,
 }
 
 /// Fetches each named package, or all of them, and checks out the latest
-/// of what it follows. A package whose new version `approve` refuses stays
-/// where it was.
+/// of what it follows; a plugin shipped with the app is copied again from
+/// its folder in `bundled` where that has changed. A package whose new
+/// version `approve` refuses stays where it was.
 pub(crate) fn update(
     user: &Path,
     query: Option<&str>,
+    bundled: &[PathBuf],
     approve: Approve,
 ) -> Result<Vec<(String, Result<Updated, String>)>, String> {
     let list = List::read(user)?;
@@ -173,8 +182,12 @@ pub(crate) fn update(
                 // providers' capabilities are checked again, never its code.
                 recheck(&folder, name, false, approve).map(|()| Updated::Linked)
             } else if entry.bundled {
-                // Copied from the app bundle; not a git repository.
-                recheck(&folder, name, true, approve).map(|()| Updated::Bundled)
+                // Copied from the app; not a git repository.
+                match refresh(&folder, name, bundled, approve) {
+                    Ok(true) => Ok(Updated::Refreshed),
+                    Ok(false) => recheck(&folder, name, true, approve).map(|()| Updated::Bundled),
+                    Err(problem) => Err(problem),
+                }
             } else {
                 let links = list.links_inside(&folder);
                 match update_one(&folder, name, entry.reference.as_deref(), &links, approve) {
