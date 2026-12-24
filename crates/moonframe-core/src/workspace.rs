@@ -37,7 +37,6 @@ mod text;
 mod windows;
 // keep-sorted end
 
-pub(crate) use scope::read_style;
 pub use {
     agents::{AgentOffer, agent_mod},
     ahead::ReadAhead,
@@ -52,6 +51,7 @@ pub use {
     incremental::{PreparedCatalogue, PreparedShell, ShellLoader, ShellReload},
     preview::InertView,
 };
+pub(crate) use {scope::read_style, sent_state::SentState};
 
 use {
     crate::{
@@ -184,7 +184,7 @@ pub struct Workspace {
     /// Where state outlives the app; nothing is saved without it.
     persist: Option<Box<dyn Persist>>,
     /// What instances start from next (`app:window-restore`), by key.
-    returned: BTreeMap<String, Data>,
+    returned: sent_state::Returned,
     /// The last value published on each topic (`to = "topic:<name>"`).
     topics: BTreeMap<String, Data>,
     /// What views last got as `app`.
@@ -502,7 +502,7 @@ impl Workspace {
                 .map(|persist| persist.topics())
                 .unwrap_or_default(),
             persist,
-            returned: BTreeMap::new(),
+            returned: sent_state::Returned::default(),
             app: Rc::new(AppData::new()),
             versions: Versions::default(),
             limited: limited::Limited::default(),

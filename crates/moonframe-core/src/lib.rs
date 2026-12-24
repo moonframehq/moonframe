@@ -74,7 +74,7 @@ pub use {
     miniature::{Card, Ink, Miniature, Piece},
     module::{Meta, agents::AgentCommand},
     node::*,
-    persist::Persist,
+    persist::{Persist, PrefixReader},
     pick_report::{PickReport, Sends},
     read::MAX_DOCUMENT,
     request::{

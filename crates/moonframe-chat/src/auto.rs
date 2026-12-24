@@ -297,8 +297,9 @@ pub(crate) fn mark(state: &State, id: &str, mut command: Command) -> (Command, O
 }
 
 impl Chats {
-    /// Takes what a view says of its draft, and a window's closing: news
-    /// that is shared with no one, so it is neither answered nor published.
+    /// Takes what a view says of its draft, and a window's closing: news that
+    /// is not answered. Only a closing may change what is shared, as the copy
+    /// the window showed goes with it.
     pub(crate) fn heard_hold(&self, view: View, message: &Value) -> bool {
         // The app itself, which no mod can pass for: its names are not empty.
         if view.1.is_empty() && message.get("closed").is_some() {
@@ -307,6 +308,9 @@ impl Chats {
                 .autos
                 .holds
                 .retain(|(_, (origin, _))| *origin != view.0);
+            if state.copies.closed(view.0.window()) {
+                state.dirty = true;
+            }
             return true;
         }
         let Some(held) = message.get("auto_hold").and_then(Value::as_bool) else {
@@ -375,6 +379,7 @@ impl Chats {
             autos,
             chats,
             dirty,
+            versions,
             ..
         } = &mut *state;
         autos.on.retain(|id, _| {
@@ -385,6 +390,11 @@ impl Chats {
             running
         });
         for chat in chats.iter_mut().filter(|chat| chat.phase == Phase::Live) {
+            // The next turn changes the files this one is kept by, and what
+            // the user sent goes first.
+            if versions.waits(chat) || !chat.held.is_empty() {
+                continue;
+            }
             let held = autos.holds(&chat.id);
             let (Some(auto), Some(transcript)) = (autos.on.get_mut(&chat.id), &chat.transcript)
             else {
@@ -417,4 +427,4 @@ impl Chats {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
-mod tests;
+pub(crate) mod tests;

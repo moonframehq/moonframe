@@ -185,6 +185,8 @@ pub struct Meta {
     pub title: Option<String>,
     /// Offered as a kind of tab: tab bars mount an instance of it per tab.
     pub tab: Option<TabKind>,
+    /// Sanitized `tab.props` kept for a confined received mod, outside `app.kinds`.
+    pub received_props: Option<Data>,
     /// The size of its own window (`window = { size, min_size }`), when it
     /// opens in one.
     pub window: Option<ModWindowSize>,
@@ -327,6 +329,7 @@ impl Definition {
                 order: fields.get("order")?.unwrap_or(0),
                 title: fields.get("title")?,
                 tab: fields.get("tab")?,
+                received_props: None,
                 window: if shell {
                     None
                 } else {

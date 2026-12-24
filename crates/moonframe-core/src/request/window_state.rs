@@ -27,6 +27,9 @@ pub struct WindowStateRequest {
     pub sketch: bool,
     /// What comes back, with `state` added.
     pub reply: Data,
+    /// What the parts drawn as it was asked kept then, by part. The workspace
+    /// fills it.
+    pub drawn: BTreeMap<String, Data>,
 }
 
 impl WindowStateRequest {
@@ -122,5 +125,6 @@ pub(super) fn window_state(msg: &Data) -> Result<WindowStateRequest, Error> {
             .get("reply")
             .cloned()
             .ok_or_else(|| fail("needs a `reply`, the message the answer comes back in"))?,
+        drawn: BTreeMap::new(),
     })
 }

@@ -80,6 +80,7 @@ mod mods;
 pub mod native;
 mod options;
 mod outbox;
+mod picked;
 mod portable;
 mod process;
 pub mod program;
@@ -127,6 +128,7 @@ pub use {
     mods::{Components, Mods, owner},
     native::{Handle, Native, Natives, Origin},
     options::{ProviderOptions, check_entry},
+    picked::{grant_save, take_save},
     portable::Portable,
     publication::Accepted,
     tcp_access::{TCP, TcpAccess},

@@ -99,6 +99,7 @@ mod connection;
 mod copies;
 pub mod copy;
 mod export;
+mod hold;
 mod keep;
 mod link;
 mod missing;
@@ -134,9 +135,6 @@ use {
     },
 };
 
-/// Commands a chat holds until it attaches.
-const MAX_HELD: usize = 8;
-
 /// Makes the provider, for the app's registry.
 pub fn native() -> Box<dyn Native> {
     Box::new(Chats::default())
@@ -169,7 +167,7 @@ pub(crate) struct Chat {
     pub(crate) output_revisions: output::Revisions,
     pub(crate) cursor: Option<Cursor>,
     pub(crate) writer: Option<connection::Line>,
-    /// Commands sent before it attached, sent as it does.
+    /// Commands that wait, in order (see `hold`).
     pub(crate) held: Vec<(CommandId, Command)>,
     pub(crate) closing: bool,
     /// The user keeps it: never dropped for being old.
@@ -315,6 +313,17 @@ pub(crate) fn send(host: &Handle, to: &str, answer: &Value) {
     }
 }
 
+pub(crate) fn send_to(
+    host: &Handle,
+    origin: moonframe_providers::Origin,
+    to: &str,
+    answer: &Value,
+) {
+    if let Ok(data) = moonframe_providers::from_json(answer) {
+        host.send_to_origin(origin, to, data);
+    }
+}
+
 #[derive(Default)]
 pub struct Chats {
     state: Shared,
@@ -438,8 +447,9 @@ impl Native for Chats {
     }
 
     fn tick(&mut self, host: &Handle) {
-        // Before Auto starts the next turn.
+        // Before anything starts the next turn.
         versions::watch(&self.state, host);
+        self.send_held();
         self.drive_autos();
         {
             let mut state = lock(&self.state);
@@ -454,6 +464,9 @@ impl Native for Chats {
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
         let message = to_json(&message);
         if self.heard_hold((host.origin(), from.to_owned()), &message) {
+            if message.get("closed").is_some() {
+                self.publish(host);
+            }
             return;
         }
         let reply = message.get("id").cloned();
@@ -535,7 +548,11 @@ impl Chats {
             return Some((action, Err(why)));
         }
         if let Some(chat) = text("focus") {
-            lock(&self.state).shown.show(chat);
+            {
+                let mut state = lock(&self.state);
+                state.shown.show(chat);
+                state.copies.unpin(host.origin().window());
+            }
             if message.get("wake") == Some(&Value::Bool(true)) {
                 self.wake(host, owner(from), chat);
             }
@@ -800,8 +817,8 @@ impl Chats {
         Ok(Some(json!({ "chat": id })))
     }
 
-    /// Sends `command` from `from` to chat `id`, or holds it while the
-    /// chat is still starting; answered when the program acknowledges it.
+    /// Sends `command` from `from` to chat `id`, or holds it (see `hold`)
+    /// while the chat is not ready for it; answered when the program acknowledges it.
     fn command(
         &self,
         from: &str,
@@ -813,24 +830,26 @@ impl Chats {
         let mut state = lock(&self.state);
         let (command, answered) = auto::mark(&state, id, command);
         let suggests = state.suggests;
+        let waits = hold::waits(&state, id, &command);
         let chat = state
             .chat_mut(id)
             .filter(|chat| chat.owner == owner(from))
             .ok_or_else(|| "no such chat".to_owned())?;
         let command_id = CommandId::random();
         match chat.writer.as_mut() {
-            Some(writer) => {
+            Some(writer) if !waits && chat.held.is_empty() => {
                 if !link::command(writer, command_id, command, suggests) {
                     return Err("the chat's program did not take it".to_owned());
                 }
             },
-            None if matches!(chat.phase, Phase::Starting | Phase::Reconnecting) => {
-                if chat.held.len() >= MAX_HELD {
-                    return Err("the chat is still starting".to_owned());
-                }
-                chat.held.push((command_id, command));
+            None if !matches!(chat.phase, Phase::Starting | Phase::Reconnecting) => {
+                return Err("the chat is not running".to_owned());
             },
-            None => return Err("the chat is not running".to_owned()),
+            _ => {
+                if !chat.hold(command_id, command) {
+                    return Err("the chat is not ready yet".to_owned());
+                }
+            },
         }
         state.autos.answered(id, answered);
         state.pending.insert(command_id, Pending {
@@ -865,6 +884,7 @@ impl Chats {
         state.ticking = state.chats.iter().any(project::ticking);
         state.published_ms = now;
         let program = self.program.as_ref().map(|path| path.display().to_string());
+        let (copies_data, copies_entries) = state.copies.shared_data();
         let mut published = json!({
             "available": program.is_some(),
             "program": program,
@@ -872,7 +892,6 @@ impl Chats {
             "default": missing::default(&self.default_agent, &state.agents),
             "cwd": self.cwd.display().to_string(),
             "chats": [],
-            "copies": state.copies.shared(),
             "saved": state.versions.shared(),
             "versions": versions::shared(&state),
             "auto": auto::shared(&state),
@@ -894,13 +913,21 @@ impl Chats {
                 missing.display()
             ));
         }
-        let chats = room::share(&state.chats, &state.shown, self.raw, now, &published);
+        let chats = room::share_with_reserved(
+            &state.chats,
+            &state.shown,
+            self.raw,
+            now,
+            &published,
+            copies_entries,
+        );
         published["chats"] = json!(chats);
         let controls = state.controls.clone();
         drop(state);
         match moonframe_providers::from_json(&published) {
             Ok(Data::Map(mut fields)) => {
                 fields.insert("controls".to_owned(), controls);
+                fields.insert("copies".to_owned(), copies_data);
                 host.publish(Data::Map(fields));
             },
             Ok(data) => host.publish(data),

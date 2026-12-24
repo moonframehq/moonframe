@@ -1,0 +1,10 @@
+{
+  "app": "~/Apps/Simple.app",
+  "process": "moonframe",
+  "variants": {"default": {"args": [], "crop": 1.0}},
+  "default_variant": "default",
+  "guest_width": 3200,
+  "point_scale": 2,
+  "launch_wait": 5,
+  "fill_key": ""
+}

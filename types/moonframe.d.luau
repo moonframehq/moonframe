@@ -4508,6 +4508,8 @@ export type App = {
 	usage: Usage?,
 	-- What tab bars can open: each component and mod with a `tab` entry.
 	kinds: { TabKind },
+	-- Sanitized `tab.props` of confined `received:*` mods, outside `app.kinds`.
+	received: { [string]: any }?,
 	-- The stylesheet's `looks`: which look each kind of component takes.
 	looks: { [string]: string },
 	-- Each provider with a types.luau beside its provider.toml (`system`,
@@ -4671,8 +4673,8 @@ export type ZoomMsg = {
 
 -- What `{ to = "app:grow", msg = ... }` makes room for: the window becomes
 -- at least this wide and high, in points and within its screen, and never
--- smaller than it is, easing there. On macOS it moves up and left as far
--- as it takes to stay on its screen. `"back"` gives the room back once
+-- smaller than it is, easing there. On macOS it grows around its center,
+-- moved as far as it takes to stay on its screen. `"back"` gives the room back once
 -- what needed it is gone: the window eases to its size before the grows
 -- that made it larger, unless the user has resized it since.
 export type GrowMsg = {

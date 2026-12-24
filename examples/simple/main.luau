@@ -569,8 +569,14 @@ end
 local function step(state: State, msg: any): (State?, { any }?)
 	state.refused = nil
 	if msg == "new" then
+		local had_copy = state.copy ~= nil
 		fresh(state)
-		return state, close_history(state)
+		local sends = close_history(state)
+		if had_copy then
+			sends = sends or {}
+			table.insert(sends, { to = "provider:chat", msg = { show_copy = "" } })
+		end
+		return state, sends
 	elseif msg == "history" then
 		state.query = ""
 		if state.history then
@@ -821,34 +827,31 @@ return mod<<State>> {
 				chat = kept
 			end
 		end
-		local shown = chat and window_of(app, chat.window)
-		local place = (shown and shown.props) or {}
-		-- An agent may show only tabs, and no window of the chat's own.
+		local copy = entry(app, "copies", state.copy)
 		local written = chat ~= nil and has_window(app, chat.window)
+		local shown = chat and window_of(app, chat.window)
+		-- A saved UI beside a new chat, unless it was deleted since.
+		local opened: any = not chat and not copy and entry(app, "saved", state.opened)
+		if opened and not table.find(app.mods, opened.id) then
+			opened = nil
+		end
+		local window_mod = if copy and copy.window and table.find(app.mods, `received:{copy.id}`) ~= nil then `received:{copy.id}` elseif written and chat then `window-{chat.window}` elseif opened then opened.id else nil
+		local opened_kind = opened and kind_of(app, opened.id)
+		local raw_place = if copy and window_mod then app.received and app.received[window_mod] elseif opened then opened_kind and opened_kind.props else shown and shown.props
+		local place = if type(raw_place) == "table" then raw_place else {}
 		-- What of it is not in windows of its own (components/window-places).
 		local placed = written and chat and state.placed[chat.chat]
 		local out: { [string]: boolean } = if placed then placed.out else {}
 		local panes: { any } = if placed then placed.panes else {}
-		local main_view = written and place.window ~= false and not out.main
+		local main_view = if opened then true else window_mod ~= nil and place.window ~= false and not out.main
 		local tabs: { any } = {}
-		for _, tab in if written and type(place.tabs) == "table" then place.tabs else {} do
+		for _, tab in if window_mod ~= nil and type(place.tabs) == "table" then place.tabs else {} do
 			if type(tab) ~= "table" or not out[`tab-{tab.id}`] then
 				table.insert(tabs, tab)
 			end
 		end
+		-- An agent may show only tabs, and no window of the chat's own.
 		local there = main_view or #panes > 0
-		local copy = entry(app, "copies", state.copy)
-		if copy then
-			there = copy.window and table.find(app.mods, `received:{copy.id}`) ~= nil
-		end
-		-- A saved UI beside a new chat, unless it was deleted since.
-		local opened: any = not chat and not copy and entry(app, "saved", state.opened)
-		if opened and table.find(app.mods, opened.id) then
-			local kind = kind_of(app, opened.id)
-			there, place = true, (kind and kind.props) or {}
-		else
-			opened = nil
-		end
 		local seed: any = if opened then opened else not chat and not copy and entry(app, "saved", state.seed)
 		local versions = chat and written and versions_of(app, chat)
 		local beside = there and not state.alone and not state.history
@@ -889,16 +892,13 @@ return mod<<State>> {
 		-- What shows around the chat leaves it this wide.
 		local middle = (app.window.width or ROOM.width) - (if sidebar then SIDEBAR else 0) - (if panel then PANEL else 0)
 		local body: any
+		local around_now = { width = (if sidebar then SIDEBAR else 0) + (if panel then PANEL else 0), height = if status then STATUS else 0, wanted = around }
 		if state.history then
 			body = if state.shelf then saved_uis { id = "saved", start = state.start, kinds = app.kinds, width = middle } else past(state, app)
 		elseif copy then
-			body = chat_stage { app = app, n = `copy-{copy.id}`, mod = `received:{copy.id}`, talk = received_chat { copy = copy, link = "link" }, there = there, shown = beside, place = {}, taken = { width = if sidebar then SIDEBAR else 0, height = if status then STATUS else 0, wanted = around }, roomy = ROOM, chat = CHAT }
+			body = chat_stage { app = app, n = `copy-{copy.id}`, mod = window_mod, talk = received_chat { copy = copy, link = "link" }, there = there, shown = beside, place = place, taken = around_now, roomy = ROOM, chat = CHAT }
 		else
-			body = chat_stage { app = app, n = n, room = chat and chat.room, mod = if chat then `window-{chat.window}` elseif opened then opened.id else nil, talk = talk, there = there, main = not chat or main_view, panes = panes, shown = beside, place = place, roomy = ROOM, chat = CHAT, taken = {
-				width = (if sidebar then SIDEBAR else 0) + (if panel then PANEL else 0),
-				height = if status then STATUS else 0,
-				wanted = around,
-			} }
+			body = chat_stage { app = app, n = n, room = chat and chat.room, mod = if chat then `window-{chat.window}` elseif opened then opened.id else nil, talk = talk, there = there, main = not chat or main_view, panes = panes, shown = beside, place = place, roomy = ROOM, chat = CHAT, taken = around_now }
 		end
 		local lights = ui.row { width = if mac then 76 else 0, shrink = false }
 		local toggle = has_sidebar and icon_button { icon = "panel-left", size = "small", tooltip = if sidebar then "Hide the sidebar" else "Show the sidebar", msg = { sidebar = not sidebar } }
@@ -950,7 +950,7 @@ return mod<<State>> {
 			room_check { id = "room", tight = middle <= CHAT.width },
 			state.room and make_room { id = `asked-{state.room}`, width = ROOM.width + around, height = ROOM.height + (if has_status then STATUS else 0) },
 			-- As a chat's first tab shows; its window asks for more itself.
-			chat and agent_tabs and wanted and not there and make_room { id = `room-{n}-{chat.room or 0}`, width = with_panel, height = CHAT.height },
+			window_mod and agent_tabs and wanted and not there and make_room { id = `room-{if copy then `copy-{copy.id}` else n}-{(chat and chat.room) or 0}`, width = with_panel, height = CHAT.height },
 			status and status_line { height = STATUS },
 		}
 		-- Always the same split, so the chat stays where it is as they come.
@@ -988,7 +988,7 @@ return mod<<State>> {
 					live = live ~= nil and live.status == "live",
 					prompts = prompts(live and live.view),
 					newest = live and live.view and live.view.newest,
-					mod = if written and chat then `window-{chat.window}` else nil,
+					mod = window_mod,
 					listed = tabs,
 					hide = { panel = false },
 				},

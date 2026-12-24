@@ -275,10 +275,25 @@ impl crate::Persist for Memory {
         self.0.borrow().0.get(key).cloned()
     }
 
+    fn states_with_prefix(&self, prefix: &str) -> std::collections::BTreeMap<String, Data> {
+        self.0
+            .borrow()
+            .0
+            .iter()
+            .filter(|(key, _)| key.starts_with(prefix))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect()
+    }
+
     fn save_state(&self, key: &str, value: &Data) {
         let mut inner = self.0.borrow_mut();
         inner.0.insert(key.to_owned(), value.clone());
         inner.1 += 1;
+    }
+
+    fn forget_states(&self, prefix: &str) {
+        let mut inner = self.0.borrow_mut();
+        inner.0.retain(|key, _| !key.starts_with(prefix));
     }
 
     fn topics(&self) -> std::collections::BTreeMap<String, Data> {
