@@ -1,0 +1,120 @@
+//! Simple's activity bar (`examples/simple/components/simple-apps`, `app-rail`
+//! and `simple-frame`): what it holds, and what shows over the chats.
+use {
+    super::{
+        simple_plugins::{simple, sized},
+        *,
+    },
+    crate::SHELL,
+};
+
+const RAIL: &str = "shell/app-rail#rail";
+
+fn names(list: &[&str]) -> Data {
+    Data::List(list.iter().map(|name| Data::from(*name)).collect())
+}
+
+/// The chat `a`, whose window is `window-7`, with `kept` and `hidden` apps.
+fn chats(ws: &mut Workspace, kept: &[&str], hidden: &[&str]) {
+    let chat = Data::map([
+        ("id", "a".into()),
+        ("owner", SHELL.into()),
+        ("cwd", "/mods/window-7".into()),
+        ("status", "live".into()),
+    ]);
+    let bar = Data::map([("kept", names(kept)), ("hidden", names(hidden))]);
+    let service = Data::map([
+        ("available", true.into()),
+        ("chats", Data::List(vec![chat])),
+        ("bar", bar),
+    ]);
+    ws.set_host("chat", service);
+}
+
+fn window(dir: &tempfile::TempDir, ws: &mut Workspace, props: &str) {
+    let source = format!(
+        "return mod {{ tab = {{ title = 'Habits', props = {{ {props} }} }},
+            view = function() return ui.text 'habits' end }}"
+    );
+    write(&dir.path().join("user"), "mods/window-7/main.luau", &source);
+    ws.reload();
+    sized(ws, 1100, 700);
+}
+
+fn has_rail(ws: &Workspace) -> bool {
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    ws.slot(RAIL).is_some()
+}
+
+#[test]
+fn without_an_app_there_is_no_bar() {
+    let (dir, mut ws) = simple(&[]);
+    chats(&mut ws, &[], &[]);
+    window(&dir, &mut ws, "");
+    assert!(!has_rail(&ws));
+}
+
+#[test]
+fn a_window_that_says_it_is_an_app_brings_the_bar() {
+    let (dir, mut ws) = simple(&[]);
+    chats(&mut ws, &[], &[]);
+    window(&dir, &mut ws, "app = true");
+    assert!(has_rail(&ws));
+    // Taken off, it stays off.
+    chats(&mut ws, &[], &["window-7"]);
+    sized(&mut ws, 1100, 700);
+    assert!(!has_rail(&ws));
+}
+
+#[test]
+fn a_kept_window_and_a_plugin_bring_the_bar() {
+    let (dir, mut ws) = simple(&[]);
+    chats(&mut ws, &["window-7"], &[]);
+    window(&dir, &mut ws, "");
+    assert!(has_rail(&ws));
+    let (_dir, mut ws) = simple(&["activity"]);
+    chats(&mut ws, &[], &[]);
+    sized(&mut ws, 1100, 700);
+    assert!(has_rail(&ws));
+}
+
+#[test]
+fn a_launcher_is_too_low_for_the_bar() {
+    let (_dir, mut ws) = simple(&["activity"]);
+    sized(&mut ws, 680, 184);
+    assert!(!has_rail(&ws));
+}
+
+#[test]
+fn an_app_picked_shows_and_is_dropped_by_taking_it_off() {
+    let (dir, mut ws) = simple(&[]);
+    chats(&mut ws, &[], &[]);
+    window(&dir, &mut ws, "app = true");
+    let app = |ws: &Workspace| {
+        let state = ws.slot(SHELL).unwrap().state().unwrap().unwrap();
+        state.get("app").cloned()
+    };
+    ws.send(SHELL, SHELL, Data::map([("activity", "window-7".into())]));
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    assert_eq!(app(&ws), Some(Data::from("window-7")));
+    ws.send(SHELL, SHELL, Data::map([("drop", "window-7".into())]));
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    assert!(matches!(app(&ws), None | Some(Data::Nil)));
+}
+
+#[test]
+fn a_plugin_s_app_taken_off_leaves_the_bar_to_add_it_back_from() {
+    let (_dir, mut ws) = simple(&["activity"]);
+    chats(&mut ws, &[], &["in-activity"]);
+    sized(&mut ws, 1100, 700);
+    assert!(has_rail(&ws));
+    for msg in [("menu", ""), ("act", "back-in-activity")] {
+        ws.send(RAIL, RAIL, Data::map([(msg.0, msg.1.into())]));
+        assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    }
+    let asked = ws.take_outbox();
+    assert!(
+        format!("{asked:?}").contains("keep_app"),
+        "nothing asked the provider to keep it: {asked:?}"
+    );
+}

@@ -37,6 +37,7 @@ A mod says where it goes with `region`. An app offers the places it has:
 
 | `region` | In the starter app | In Simple |
 |---|---|---|
+| `activity` | | an app in the activity bar, over the whole window |
 | `status`, `status-right` | the status bar's left or right end | the same, in a line under the chat |
 | `right` | the right sidebar | a tab of the panel on the right |
 | `left`, `bottom`, `main` | the left sidebar, the bottom panel, the middle | |
@@ -46,6 +47,14 @@ One that uses only `status`, `status-right` and `right` can list both apps:
 `"apps": ["moonframe", "simple"]`. A mod in a region an app lacks does not show
 there. See [Simple's README](../examples/simple/README.md#plugins) for what it
 shares with plugins.
+
+## An app in Simple
+
+A mod with `region = "activity"` gets an icon in Simple's activity bar, named
+and drawn from its `tab = { title, icon }`, and draws over the whole window
+while it is picked: a calendar, a tracker, a game. It starts above the bar's
+line, and **Remove from Activity Bar** takes it off without removing the
+plugin. See [Tic-tac-toe](../examples/plugins/tic-tac-toe).
 
 ## Your chats
 

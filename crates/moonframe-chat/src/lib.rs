@@ -94,6 +94,7 @@
 // keep-sorted start
 mod asks;
 mod auto;
+mod bar;
 mod commands;
 mod connection;
 mod copies;
@@ -244,6 +245,8 @@ pub(crate) struct State {
     pub(crate) versions: versions::Versions,
     /// Auto, by chat.
     pub(crate) autos: auto::Autos,
+    /// The apps kept in the activity bar, and those taken off it.
+    pub(crate) bar: bar::Bar,
 }
 
 impl State {
@@ -600,6 +603,7 @@ impl Chats {
                 versions::handle(&self.state, host, (from, owner), action, message)
             },
             "favorite" => keep::favorite(&self.state, owner, message),
+            "keep_app" | "drop_app" => bar::handle(&self.state, action, message),
             "close" => self.close(host, owner, text("close").unwrap_or_default()),
             "auto" => {
                 let view = (host.origin(), from.to_owned());
@@ -893,6 +897,7 @@ impl Chats {
             "cwd": self.cwd.display().to_string(),
             "chats": [],
             "saved": state.versions.shared(),
+            "bar": state.bar.shared(),
             "versions": versions::shared(&state),
             "auto": auto::shared(&state),
         });
