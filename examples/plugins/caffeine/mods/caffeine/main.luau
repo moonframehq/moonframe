@@ -7,9 +7,6 @@
 
 local menu = use "menu"
 
--- The timer's name at the clock.
-local TIMER = "caffeine"
-
 type Mode = "off" | "on" | "chats" | "timer"
 
 type State = {
@@ -21,6 +18,8 @@ type State = {
 	working: { [string]: boolean },
 	-- Of a "timer": what was picked, what is left and its end (unix seconds).
 	minutes: number?,
+	-- Counts the timers started, to tell them apart.
+	run: number,
 	left: number?,
 	ends: number?,
 }
@@ -35,18 +34,25 @@ local function hold(state: State): any
 	return { to = "app:awake", msg = { hold = true, display = state.screen, reason = "Caffeine is on" } }
 end
 
+-- The timer's name at the clock: one for each run, as the end of the one
+-- before may still be on its way when the next starts.
+local function timer(state: State): string
+	return `caffeine-{state.run}`
+end
+
 -- Moves to `mode`, with what the app and its clock must hear.
 local function turn(state: State, mode: Mode, minutes: number?): (State, { any })
 	local sends: { any } = {}
-	if state.mode == "timer" and mode ~= "timer" then
-		table.insert(sends, send "provider:clock" { stop = TIMER })
+	if state.mode == "timer" then
+		table.insert(sends, send "provider:clock" { stop = timer(state) })
 	end
 	state.mode = mode
 	state.minutes = minutes
 	state.left = if minutes then minutes * 60 else nil
 	state.ends = nil
 	if minutes then
-		table.insert(sends, send "provider:clock" { start = TIMER, seconds = minutes * 60 })
+		state.run += 1
+		table.insert(sends, send "provider:clock" { start = timer(state), seconds = minutes * 60 })
 	end
 	table.insert(sends, if mode == "off" then { to = "app:awake", msg = { hold = false } } else hold(state))
 	return state, sends
@@ -57,9 +63,11 @@ end
 local function at_work(service: any, before: { [string]: boolean }): { [string]: boolean }
 	local working: { [string]: boolean } = {}
 	for _, chat in (service and service.chats) or {} do
-		if chat.status == "live" and chat.view then
-			-- One that asks waits for the user, who may be long.
-			if chat.view.status == "working" and not chat.waiting then
+		-- One that asks waits for the user, who may be long.
+		if chat.waiting then
+			continue
+		elseif chat.status == "live" and chat.view then
+			if chat.view.status == "working" then
 				working[chat.id] = true
 			end
 		elseif (chat.status == "live" or chat.status == "starting" or chat.status == "reconnecting") and before[chat.id] then
@@ -147,6 +155,7 @@ return mod<<State>> {
 		state.mode = state.mode or "off"
 		state.screen = state.screen ~= false
 		state.working = state.working or {}
+		state.run = state.run or 0
 		if restored then
 			state.working = {}
 		end
@@ -159,7 +168,7 @@ return mod<<State>> {
 		-- A reload: asking again for what is held changes nothing.
 		local sends = { hold(state) }
 		if state.mode == "timer" and state.ends then
-			table.insert(sends, send "provider:clock" { start = TIMER, ends = state.ends })
+			table.insert(sends, send "provider:clock" { start = timer(state), ends = state.ends })
 		elseif state.mode == "timer" then
 			return turn(state, "timer", state.minutes)
 		end
@@ -181,9 +190,10 @@ return mod<<State>> {
 			if state.mode == "chats" and next(state.working) == nil then
 				return turn(state, "off")
 			end
-		elseif msg.clock == TIMER then
-			-- What it said before a stop reached it is old news.
-			if state.mode ~= "timer" then
+		elseif msg.clock then
+			-- What it said before a stop reached it is old news, as is the
+			-- end of an earlier timer.
+			if state.mode ~= "timer" or msg.clock ~= timer(state) then
 				return
 			elseif msg.done or msg.error then
 				return turn(state, "off")

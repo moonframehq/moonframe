@@ -310,6 +310,13 @@ fn caffeine_holds_until_told_until_chats_finish_or_for_a_time() {
     assert_eq!(holds(&mut ws), []);
     chat(&mut ws, "live", Some("working"), true);
     assert_eq!(holds(&mut ws), [None], "one that asks waits for the user");
+    // Too much to share at once leaves out what a chat shows, not that it asks.
+    chat(&mut ws, "live", Some("working"), false);
+    cup(&mut ws, json!({ "pick": "chats" }));
+    chat(&mut ws, "live", None, false);
+    assert_eq!(holds(&mut ws), [Some(true)]);
+    chat(&mut ws, "live", None, true);
+    assert_eq!(holds(&mut ws), [None]);
 
     // A click's hold outlasts the chats.
     chat(&mut ws, "live", Some("working"), false);
@@ -320,19 +327,29 @@ fn caffeine_holds_until_told_until_chats_finish_or_for_a_time() {
     sent(&mut ws, "clock");
     cup(&mut ws, json!({ "minutes": 60 }));
     assert_eq!(sent(&mut ws, "clock"), [data(
-        json!({ "start": "caffeine", "seconds": 3600 })
+        json!({ "start": "caffeine-1", "seconds": 3600 })
     )]);
     let clock = "provider:clock";
-    let left = json!({ "clock": "caffeine", "left": 2400, "ends": 1_800_000_000 });
+    let left = json!({ "clock": "caffeine-1", "left": 2400, "ends": 1_800_000_000 });
     tell(&mut ws, clock, "caffeine", left);
     assert_eq!(words(&ws, "caffeine"), "40 min");
     holds(&mut ws);
-    let done = json!({ "clock": "caffeine", "done": true });
-    tell(&mut ws, clock, "caffeine", done.clone());
+    let done = |run: u32| json!({ "clock": format!("caffeine-{run}"), "done": true });
+    // One picked as the last ended: its end is not the new one's.
+    cup(&mut ws, json!({ "minutes": 30 }));
+    assert_eq!(sent(&mut ws, "clock"), [
+        data(json!({ "stop": "caffeine-1" })),
+        data(json!({ "start": "caffeine-2", "seconds": 1800 })),
+    ]);
+    holds(&mut ws);
+    tell(&mut ws, clock, "caffeine", done(1));
+    assert_eq!(holds(&mut ws), []);
+    assert_eq!(words(&ws, "caffeine"), "30 min");
+    tell(&mut ws, clock, "caffeine", done(2));
     assert_eq!(holds(&mut ws), [None]);
     // A timer that ends late does not end the next hold.
     cup(&mut ws, json!("toggle"));
-    tell(&mut ws, clock, "caffeine", done);
+    tell(&mut ws, clock, "caffeine", done(2));
     assert_eq!(holds(&mut ws), [Some(true)]);
 }
 
