@@ -98,6 +98,10 @@ impl Layout {
         self.screens.front().map(|s| s.id)
     }
 
+    pub fn screen_count(&self) -> usize {
+        self.screens.len()
+    }
+
     pub fn focused(&self) -> Option<WindowId> {
         self.focused
     }
