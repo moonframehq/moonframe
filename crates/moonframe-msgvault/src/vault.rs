@@ -225,7 +225,7 @@ impl Vault {
             return Err(format!("`query` takes 1 to {LONGEST} characters"));
         }
         self.allowed()?;
-        let place = self.read(window, &text, afresh, true)?;
+        let place = self.read(window, &text, afresh, None)?;
         let state = self.lock();
         let board = state
             .boards
@@ -236,13 +236,14 @@ impl Vault {
     }
 
     /// Reads the archive for `text`, a year at a time. Answers the list's
-    /// serial and the search's place in it.
+    /// serial and the search's place in it. `again` is the serial of the list
+    /// a search of an earlier run is for, which no other list gets.
     fn read(
         &self,
         window: &str,
         text: &str,
         afresh: bool,
-        keep: bool,
+        again: Option<u64>,
     ) -> Result<(u64, usize), String> {
         let first = self.first_year();
         let today = Local::now().date_naive();
@@ -256,6 +257,14 @@ impl Vault {
             // Turned off since.
             if !state.kept.allowed {
                 return Err("the user turned this off: talk with them first".to_owned());
+            }
+            // Its chat is gone, or the user stopped the ones before it.
+            if let Some(serial) = again
+                && !state.boards.get(window).is_some_and(|board| {
+                    board.serial == serial && !board.stop.load(Ordering::SeqCst)
+                })
+            {
+                return Err("the list is another by now".to_owned());
             }
             state.make_room(window);
             state.serial += 1;
@@ -277,7 +286,7 @@ impl Vault {
                 asks.iter().map(|(year, _)| *year).collect(),
             );
             let begun = (board.serial, place, Arc::clone(&board.stop));
-            if keep {
+            if again.is_none() {
                 state.keep(window);
             }
             state.tell(&self.host, window);
@@ -418,28 +427,30 @@ impl Vault {
                 .flatten();
             // Its list is there from now on, so that a second view of the
             // chat does not read it all again.
-            if kept.is_some() {
+            let again = kept.map(|kept| {
                 state.make_room(window);
                 state.serial += 1;
-                let board = Board::new(state.serial);
-                state.boards.insert(window.to_owned(), board);
-            }
+                let serial = state.serial;
+                state.boards.insert(window.to_owned(), Board::new(serial));
+                (kept, serial)
+            });
             // The others hear whether the chat's window shows it now.
             state.tell(&self.host, window);
-            kept
+            again
         };
         // Searched before the app was closed: read again, as only what was
         // searched for is kept.
-        if let Some(kept) = again {
+        if let Some((kept, serial)) = again {
             let (vault, window) = (Arc::clone(self), window.to_owned());
             self.later(move || {
                 for query in &kept.queries {
-                    if vault.read(&window, query, false, false).is_err() {
+                    if vault.read(&window, query, false, Some(serial)).is_err() {
                         return;
                     }
                 }
                 let mut state = vault.lock();
                 if let Some(board) = state.boards.get_mut(&window)
+                    && board.serial == serial
                     && board.pick.is_none()
                 {
                     board.pick = kept.pick.filter(|id| board.has(*id));

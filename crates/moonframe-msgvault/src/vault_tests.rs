@@ -275,3 +275,30 @@ fn a_search_stops_and_the_next_one_runs() {
     set.vault.quit();
     new.join().unwrap().unwrap();
 }
+
+#[test]
+fn searches_of_an_earlier_run_end_with_their_chat_or_a_stop() {
+    for gone in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut kept = Kept::read(dir.path().join("msgvault.json"));
+        kept.allowed = true;
+        kept.keep(Searched {
+            window: WINDOW.to_owned(),
+            queries: vec!["a".to_owned(), "b".to_owned()],
+            pick: None,
+        });
+        let (began, begins) = mpsc::sync_channel(1);
+        let set = again(Box::new(Slow(began)), &[], kept, dir);
+        watch(&set, WINDOW, WINDOW);
+        begins.recv_timeout(Duration::from_secs(10)).unwrap();
+        if gone {
+            set.vault.forget(WINDOW);
+        } else {
+            set.vault.stop(WINDOW);
+        }
+        // The second is not searched for.
+        assert!(begins.recv_timeout(Duration::from_millis(300)).is_err());
+        assert_eq!(set.vault.lock().boards.contains_key(WINDOW), !gone);
+        set.vault.quit();
+    }
+}

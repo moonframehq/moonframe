@@ -10,6 +10,8 @@ use std::{
 /// Opened with a click. Anything else is only saved: a window asks for this,
 /// and an agent wrote the window, so nothing that could run is opened.
 const SHOWN: &[&str] = &["gif", "heic", "jpeg", "jpg", "pdf", "png", "txt", "webp"];
+#[cfg(target_os = "macos")]
+const QUARANTINE: &str = "com.apple.quarantine";
 /// How many of one name are kept beside each other.
 const SAME: u32 = 1_000;
 
@@ -53,7 +55,12 @@ pub(crate) fn save(folder: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, S
         });
         match OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(mut file) => {
-                file.write_all(bytes).map_err(failed)?;
+                // Marked while still empty, so its bytes never are without.
+                let saved = mark(&path).and_then(|()| file.write_all(bytes).map_err(failed));
+                if let Err(error) = saved {
+                    let _ = fs::remove_file(&path);
+                    return Err(error);
+                }
                 return Ok(path);
             },
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {},
@@ -61,6 +68,29 @@ pub(crate) fn save(folder: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, S
         }
     }
     Err(format!("{name}: too many files have this name"))
+}
+
+/// Marks the file at `path` as come from elsewhere, as a browser does, so
+/// that macOS checks what is in it before it runs.
+#[cfg(target_os = "macos")]
+fn mark(path: &Path) -> Result<(), String> {
+    let now = chrono::Utc::now().timestamp();
+    let marked = Command::new("/usr/bin/xattr")
+        .args(["-w", QUARANTINE, &format!("0081;{now:x};Moonframe;")])
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    match marked {
+        Ok(status) if status.success() => Ok(()),
+        _ => Err("macOS could not mark the file as downloaded, so it was not saved".to_owned()),
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn mark(_path: &Path) -> Result<(), String> {
+    Ok(())
 }
 
 /// Shows the file at `path` in the system's app for it.
@@ -108,6 +138,19 @@ mod tests {
         let second = save(dir.path(), "a.pdf", b"2").unwrap();
         assert_eq!(fs::read(first).unwrap(), b"1");
         assert_eq!(second.file_name().unwrap(), "a 2.pdf");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_knows_it_came_from_elsewhere() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = save(dir.path(), "run.command", b"echo").unwrap();
+        let mark = Command::new("/usr/bin/xattr")
+            .args(["-p", QUARANTINE])
+            .arg(file)
+            .output()
+            .unwrap();
+        assert!(String::from_utf8_lossy(&mark.stdout).starts_with("0081;"));
     }
 
     #[test]
