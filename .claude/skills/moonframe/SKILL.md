@@ -2436,7 +2436,10 @@ a-z, 0-9, `-` and `_`, unique among its siblings) stays itself as its
 siblings come and go. Give it a `transition` rule and it plays in when its key
 appears, and when the key goes its last drawing stays where it was, playing
 out without taking clicks. `slide` grows or shrinks it along its parent's
-axis (from its measured size), `fade` fades it, `slide-fade` does both. Its
+axis (from its measured size), `fade` fades it, `slide-fade` does both. `pop`
+is for an icon or an icon button: it fades in where it is as its icons grow
+from their middle, a little past their size with a curve that goes past 1
+(`"pop 340ms cubic-bezier(0.3, 1.5, 0.6, 1)"`). Its
 container must already be on screen: what a container holds as it first
 appears simply is there. Tabs do this (`.tabs-tab` has
 `transition = "slide-fade fast ease-out"`); key the items of any list that
@@ -3533,6 +3536,28 @@ read; with `article = { id, feed, title, author?, time, link?, html, text }`,
 `html` for `ui.html`), `{ unread = entry }`, `{ star = entry, on }`, `{ read_all
 = true | feed }`, `{ remove = feed }`, `{ refresh = true }`. `[settings]
 minutes` is how often each is asked. Only the public internet is reached.
+
+`app.memories` (memories, native, the `memories` feature,
+crates/moonframe-memories): what the user and their agents want remembered, in
+one file all the user's apps share; each memory is for every app or this one.
+To add memories to an app with chats: ship `providers/memories/provider.toml`
+(`kind = "native"`, `start = "always"`, `[settings] managers = ["shell"]`, as
+examples/simple does) and draw `memories { id = "memories", memories =
+app.memories, name = "<App>" }` in the shell's bar. Its button pops up with
+the first memory and has a dot when an agent saved one since. The rest comes by itself:
+the `chat` provider's new chats are told what is pinned with their first
+prompt, agents get `memory_search`, `memory_add`, `memory_update` and
+`memory_forget`, and `agent-chat` shows their use as `memory-lines`. What an
+agent adds or corrects is `waiting` until the user keeps it, in the chat or the
+panel: no other chat finds it before. It
+publishes `{ available, error?, tools, count, list = { { id, text, every,
+pinned, waiting, agent?, window?, time } } }`, pinned first, then those that
+wait, then newest. Only
+`managers` send, each answered `{ reply = id or the action, action, ok, error?
+}`: `{ add = { text, every?, pinned? } }` (with `memory`), `{ change = memory,
+text?, every?, pinned? }` (which keeps it too), `{ keep = memory }`, `{ forget = memory }`, `{ restore = memory }`,
+`{ search = "<words>" }` (with `found`, ids) and `{ look = true }`, which reads
+what other apps changed.
 
 `app.shell` (shell, native, crates/moonframe-shell): shell commands a mod
 runs for the user, in their login shell, with output in colour as it

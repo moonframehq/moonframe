@@ -38,6 +38,7 @@ providers = [
   "location",
   "machines",
   "mcp",
+  "memories",
   "places",
   "projects",
 ]

@@ -586,6 +586,7 @@ fn commands_wait_for_a_starting_chat_and_answer_their_sender() {
         session: None,
         phase,
         context: None,
+        fresh: false,
         settings: None,
         transcript: None,
         output_revisions: output::Revisions::default(),
@@ -653,6 +654,7 @@ fn the_start_context_goes_only_with_the_first_prompt_even_one_with_its_own() {
             session: None,
             phase: Phase::Starting,
             context: Some("You help with mail.".to_owned()),
+            fresh: true,
             settings: None,
             transcript: None,
             output_revisions: output::Revisions::default(),
@@ -664,18 +666,26 @@ fn the_start_context_goes_only_with_the_first_prompt_even_one_with_its_own() {
             past: history::Past::default(),
         });
     }
-    chats.receive(
-        &host,
-        "chat",
-        message(r#"{ "prompt": "hi", "chat": "new", "context": "Its own" }"#),
-    );
+    // What the user pinned goes with it too, and with no later one. By
+    // thread, as the other tests' chats have none.
+    thread_local!(static PINNED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    PINNED.set(true);
+    moonframe_providers::mcp::offer_words(|| PINNED.get().then(|| "No mushrooms.".to_owned()));
+    for prompt in [
+        r#"{ "prompt": "hi", "chat": "new", "context": "Its own" }"#,
+        r#"{ "prompt": "again", "chat": "new" }"#,
+    ] {
+        chats.receive(&host, "chat", message(prompt));
+    }
     assert!(replies(&seen).is_empty(), "held, answered as it attaches");
     assert_eq!(chats.start_context("chat", "new"), None);
     let state = lock(&chats.state);
-    let Command::Prompt { text, .. } = &state.chat("new").unwrap().held[0].1 else {
-        panic!("not a prompt")
+    let held = |index: usize| match &state.chat("new").unwrap().held[index].1 {
+        Command::Prompt { text, .. } => moonframe_chat_view::unframe(text),
+        _ => panic!("not a prompt"),
     };
-    assert_eq!(moonframe_chat_view::unframe(text), (Some("Its own"), "hi"));
+    assert_eq!(held(0), (Some("Its own\n\nNo mushrooms."), "hi"));
+    assert_eq!(held(1), (None, "again"));
 }
 
 #[test]
@@ -926,6 +936,7 @@ fn only_a_live_chat_working_keeps_its_clock_ticking() {
             session: None,
             phase,
             context: None,
+            fresh: false,
             settings: None,
             transcript: Some(transcript),
             output_revisions: output::Revisions::default(),

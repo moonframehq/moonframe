@@ -139,6 +139,7 @@ mod studio_window;
 mod terminal;
 mod theme_picker;
 mod themes;
+mod trace;
 #[cfg(feature = "tracks")]
 mod tracks;
 mod variants;

@@ -233,6 +233,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         let layers = std::mem::take(&mut launch.log_layers);
         tracing_subscriber::registry()
             .with((!layers.is_empty()).then_some(layers))
+            .with(crate::trace::layer())
             .with(
                 tracing_subscriber::fmt::layer()
                     .with_writer(std::io::stderr)

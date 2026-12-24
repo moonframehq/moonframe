@@ -11,6 +11,13 @@ impl Render for MoonframeApp {
         tracing::trace!(target: "moonframe::interaction",
             at_us=%moonframe_core::perf::unix_micros(), renderer="gpui", stage="build_entry",
             window=window.window_handle().window_id().as_u64());
+        // GPUI lays out and paints what this returns after it: the gap
+        // after this span on the main thread's track is GPUI's.
+        let _span = moonframe_core::span!(
+            "frame.build",
+            window = window.window_handle().window_id().as_u64()
+        )
+        .entered();
         #[cfg(all(feature = "fs", target_os = "macos"))]
         {
             self.file_surface.preview.sync(&self.workspace, window);

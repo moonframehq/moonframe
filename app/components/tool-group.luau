@@ -14,6 +14,8 @@ type Props = {
 	diagrams: { any }?,
 	-- Which group draws each diagram's card: its id to that group's key.
 	cards: { [string]: string }?,
+	memories: any?,
+	chat: string?,
 }
 
 -- Lucide icons for herdr's tool kinds.
@@ -190,6 +192,15 @@ local function diagram_cards(group: any, diagrams: { any }?, owners: { [string]:
 	return cards, drawn
 end
 
+local memory_lines = use "memory-lines"
+
+-- Whether a call is one of `moonframe mcp memories`' tools, by any agent's
+-- name for it, and went as asked: a failed one stays a line of the group.
+local function is_memory_call(item: any): boolean
+	local title = item.title or ""
+	return item.type == "tool" and item.status ~= "failed" and string.find(title, "moonframe%-memories") ~= nil and string.find(title, "memory_", 1, true) ~= nil
+end
+
 return component {
 	title = "Tool Group",
 	category = "Data",
@@ -205,6 +216,8 @@ return component {
 		["to"] = "mod to send it to, if not the drawing one",
 		["diagrams"] = "`app.diagrams.diagrams`: the diagrams its `diagram_*` calls showed (`group.diagrams`, each drawn while the run that showed it here is its latest writer) draw as cards, open or folded, in place of the calls",
 		["cards"] = "which group draws each diagram's card, its id to the group's `key`: a chat passes the first group to show it, so a diagram draws once however many groups change it",
+		["memories"] = "`app.memories`: its `memory_*` calls draw as quiet lines (`memory-lines`), in place of the group when it has no others",
+		["chat"] = "the chat's id, which with the group's `key` names those lines",
 	},
 	styles = {
 		[".tool-group"] = { border = true, border_color = "border", radius = 10, gap = 0 },
@@ -248,6 +261,22 @@ return component {
 		local group = props.group or {}
 		local items: { any } = {}
 		local cards, drawn = diagram_cards(group, props.diagrams, props.cards)
+		local recalled: { any } = {}
+		-- Claude finds the tools it was given with a call of its own first.
+		local finding = 0
+		if props.memories then
+			for _, item in group.items or {} do
+				if is_memory_call(item) then
+					table.insert(recalled, item)
+				elseif item.type == "tool" and item.title == "ToolSearch" and item.status == "done" then
+					finding += 1
+				end
+			end
+		end
+		local lines = #recalled > 0 and memory_lines { id = `memories-{props.chat or ""}-{group.key}`, calls = recalled, memories = props.memories }
+		if lines and #recalled + finding == group.count then
+			return lines
+		end
 		if props.open then
 			if (group.more or 0) > 0 then
 				table.insert(items, ui.text { `{group.more} earlier calls`, size = "small", tone = "muted" })
@@ -257,6 +286,8 @@ return component {
 				if id and drawn[id] then
 					-- Drawn as its card instead; a failed call, or one whose
 					-- diagram draws elsewhere or not at all, stays a line.
+				elseif lines and is_memory_call(item) then
+					-- Under the group, as lines of their own.
 				elseif item.type == "tool" then
 					table.insert(items, call_line(item, props))
 				elseif item.gist and item.gist ~= "" then
@@ -272,7 +303,7 @@ return component {
 		end
 		local added, removed = totals(group.files or {})
 		local running = group.status == "running"
-		return ui.column {
+		local box = ui.column {
 			class = "tool-group",
 			ui.row {
 				class = "tool-group-head",
@@ -296,5 +327,6 @@ return component {
 			#cards > 0 and ui.column { class = "tool-group-cards", table.unpack(cards) },
 			#items > 0 and ui.column { class = "tool-group-body", table.unpack(items) },
 		}
+		return if lines then ui.column { gap = "small", box, lines } else box
 	end,
 }

@@ -137,6 +137,8 @@ impl Chats {
     fn list(&mut self, state: &mut State, mut chat: Chat, ask: &Ask) -> (String, String) {
         let (id, cwd) = (chat.id.clone(), chat.cwd.clone());
         let asked = ask.cwd.as_deref().unwrap_or("");
+        // One that goes on was told in its time.
+        chat.fresh = ask.load.is_none();
         let context = ask.context.clone();
         chat.context = context.map(|context| place::named(context, asked, Path::new(&cwd)));
         state.chats.insert(0, chat);

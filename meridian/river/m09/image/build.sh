@@ -54,7 +54,8 @@ awk -F: '$1 == "meridian" && $2 ~ /^[!*]/ { locked = 1 } END { exit !locked }' \
 
 if [ "$profile" = m10 ]; then
     apk add --no-cache e2fsprogs
-    apk -p "$guest" --no-cache add gtk+3.0 py3-cairo py3-gobject3 adwaita-icon-theme
+    apk -p "$guest" --no-cache add gtk+3.0 py3-cairo py3-gobject3 adwaita-icon-theme \
+        font-inter
     dest=$guest/opt/meridian
     mv "$dest/session.py" "$dest/base_session.py"
     for file in session.py shell.py apps.py home.sh; do
@@ -93,6 +94,12 @@ for entry in APPS:
         shutil.copyfile(source, target)
         target.chmod(0o644)
 PYTHON
+    install -m 0644 "$lab/m16/session.py" "$dest/looks_session.py"
+    for file in desktop.json foot.ini shellrc; do
+        install -m 0644 "$lab/m16/$file" "$dest/$file"
+    done
+    cp -R "$lab/meridian/river/looks" "$dest/looks"
+    chmod -R u=rwX,go=rX "$dest/looks"
     # Run against an empty throwaway home, before creating the real disk.
     mv "$guest/home/meridian" "$work/empty-home"
     mkdir -m 0700 "$guest/home/meridian"
