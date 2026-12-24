@@ -22,6 +22,9 @@ pub trait Persist {
         None
     }
     fn save_state(&self, key: &str, value: &Data);
+    /// Drops every saved state whose key starts with `prefix`, after the saves
+    /// before it.
+    fn forget_states(&self, _prefix: &str) {}
     /// Every topic's last value.
     fn topics(&self) -> BTreeMap<String, Data>;
     fn save_topic(&self, name: &str, value: &Data);

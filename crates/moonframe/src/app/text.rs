@@ -56,18 +56,11 @@ impl MoonframeApp {
             );
             return;
         }
-        let sketch_for = |workspace: &Workspace, request: &WindowStateRequest| {
-            request
-                .sketch
-                .then(|| workspace.window_sketch(&request.of, request.id.as_deref()))
-                .flatten()
-        };
         let Some(read_saved) = self.workspace.window_state_reader() else {
-            let state = self
+            let answer = self
                 .workspace
-                .window_state_with_saved(&request.of, Default::default());
-            let sketch = sketch_for(&self.workspace, &request);
-            self.deliver(from, request.answer(state, sketch), cx);
+                .answer_window_state(&request, Default::default());
+            self.deliver(from, answer, cx);
             return;
         };
         let from = from.to_owned();
@@ -78,9 +71,8 @@ impl MoonframeApp {
                 .spawn(async move { read_saved(&prefix) })
                 .await;
             let _ = this.update(cx, |app, cx| {
-                let state = app.workspace.window_state_with_saved(&request.of, saved);
-                let sketch = sketch_for(&app.workspace, &request);
-                app.deliver(&from, request.answer(state, sketch), cx);
+                let answer = app.workspace.answer_window_state(&request, saved);
+                app.deliver(&from, answer, cx);
             });
         })
         .detach();

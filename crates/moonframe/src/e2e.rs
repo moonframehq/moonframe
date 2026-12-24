@@ -65,6 +65,7 @@ mod page_width_bench;
 mod panel_window;
 mod paste;
 mod pick_block;
+mod pictures_frame_bench;
 mod plugins;
 mod project_editor;
 #[cfg(all(target_os = "linux", feature = "alacritty"))]
