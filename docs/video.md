@@ -175,9 +175,11 @@ return state, { { to = "app:guard", msg = { release = true } } }
 ```
 
 `{ hold = false }` stops holding. Past `timeout` from the first attempt, the
-next attempt goes through, so a stuck mod can't trap the user. Quitting from
-the Dock or logging out goes around it: GPUI gives no way to refuse those,
-which is one more reason to keep capture safe in the engine.
+next attempt goes through, so a stuck mod can't trap the user. Ctrl-C, `kill`
+and the terminal closing (SIGINT, SIGTERM, SIGHUP, SIGQUIT) ask as quit does,
+and a second one stops the app at once. Quitting from the Dock or logging out
+goes around it: GPUI gives no way to refuse those, which is one more reason to
+keep capture safe in the engine.
 
 A `kind = "process"` provider sees stdin close, has `stop-grace` seconds (0.25
 by default, up to 30) to leave, then gets SIGTERM, then 0.25 s, then a kill.

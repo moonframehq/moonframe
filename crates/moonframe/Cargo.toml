@@ -461,6 +461,11 @@ secrecy           = { optional = true, workspace = true }
 # `protocol` answers a folder app's pages from its folder.
 wry = { features = ["protocol"], optional = true, workspace = true }
 
+# The signals that ask a window to leave (signals.rs).
+[target.'cfg(unix)'.dependencies]
+libc.workspace        = true
+signal-hook.workspace = true
+
 # The Developer tools read and save relative to a folder opened and checked
 # once, so no link swapped in after the check leads them out of the app.
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
