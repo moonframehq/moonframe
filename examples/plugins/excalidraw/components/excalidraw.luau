@@ -109,7 +109,7 @@ return component {
 		end
 		return ui.column {
 			grow = true,
-			gap = "sm",
+			gap = "small",
 			ui.text { class = "muted", `Not shown: {left} loose {if left == 1 then "line" else "lines"}. Only the Excalidraw editor draws them, on macOS.` },
 			canvas,
 		}
