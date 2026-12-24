@@ -139,9 +139,12 @@ pub enum Miniature {
 
 impl Miniature {
     /// The mod `name`'s view as `workspace` last drew it; none when it
-    /// draws nothing.
+    /// draws nothing, or only its plugin's settings.
     pub fn of(workspace: &Workspace, name: &str) -> Option<Self> {
         let slot = workspace.slot(name)?;
+        if slot.meta()?.region.as_deref() == Some("settings") {
+            return None;
+        }
         let mut reader = Reader {
             workspace,
             cards: Vec::new(),

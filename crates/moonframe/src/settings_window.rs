@@ -3,7 +3,8 @@
 //! nothing an agent wrote can let itself read an account, or pass for this.
 //!
 //! An app's page is one of its own mods with `region = "settings"`, named in
-//! the navigation by its `tab`. A package's or the user's mod is never one.
+//! the navigation by its `tab`. A package's or the user's mod is never one:
+//! a plugin's shows within Plugins, under a header the host draws.
 
 use {
     crate::{
@@ -35,6 +36,8 @@ pub(crate) enum Page {
     App(SharedString),
     Connections,
     Plugins,
+    /// The settings an installed plugin brings, in its mod of this name.
+    PluginSettings(SharedString),
     // keep-sorted end
 }
 
@@ -50,7 +53,7 @@ impl Page {
     /// Its name and icon in the navigation, for one the host draws.
     fn shown(&self) -> (&'static str, &'static str) {
         match self {
-            Self::Plugins => ("Plugins", "icons/layout-dashboard.svg"),
+            Self::PluginSettings(_) | Self::Plugins => ("Plugins", "icons/layout-dashboard.svg"),
             Self::App(_) | Self::Connections => ("Connections", "icons/link.svg"),
         }
     }
@@ -138,7 +141,14 @@ impl SettingsWindow {
             })
             .detach();
         }
-        cx.on_release(|this: &mut Self, cx| this.leave(cx)).detach();
+        let id = window.window_handle().window_id();
+        cx.on_release(move |this: &mut Self, cx| {
+            this.leave(cx);
+            if let Some(app) = &this.app {
+                app.update(cx, |app, _| app.host_window_closing(id));
+            }
+        })
+        .detach();
         let listed = app.as_ref().map(|app| app.read(cx).settings_pages());
         let mut this = Self {
             page: page.clone(),
@@ -161,7 +171,11 @@ impl SettingsWindow {
     }
 
     pub(crate) fn show(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
-        self.page = page.clone();
+        // A plugin's settings are a page within Plugins.
+        self.page = match &page {
+            Page::PluginSettings(_) => Page::Plugins,
+            page => page.clone(),
+        };
         if self
             .showing
             .as_ref()
@@ -169,22 +183,43 @@ impl SettingsWindow {
         {
             self.leave(cx);
         }
-        match (page, &self.plugins) {
-            (Page::App(name), _) => {
+        match page {
+            Page::App(name) => {
+                self.hide_plugins(cx);
                 self.focus.focus(window, cx);
                 self.enter(name, window, cx);
             },
-            (Page::Connections, _) => self.focus.focus(window, cx),
-            (Page::Plugins, Some(plugins)) => {
-                plugins.update(cx, |plugins, cx| plugins.focus_search(window, cx));
+            Page::Connections => {
+                self.hide_plugins(cx);
+                self.focus.focus(window, cx);
             },
-            // It takes the focus as it is made.
-            (Page::Plugins, None) => {
-                let (folders, list) = (self.folders.clone(), self.list.clone());
-                self.plugins = Some(cx.new(|cx| PluginsWindow::new(folders, list, window, cx)));
+            Page::Plugins => {
+                let plugins = self.plugins(window, cx);
+                plugins.update(cx, |plugins, cx| plugins.show_list(window, cx));
+            },
+            Page::PluginSettings(name) => {
+                let plugins = self.plugins(window, cx);
+                plugins.update(cx, |plugins, cx| plugins.ask_page(&name, window, cx));
             },
         }
         cx.notify();
+    }
+
+    fn plugins(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<PluginsWindow> {
+        if let Some(plugins) = &self.plugins {
+            return plugins.clone();
+        }
+        let (app, folders, list) = (self.app.clone(), self.folders.clone(), self.list.clone());
+        let plugins = cx.new(|cx| PluginsWindow::new(app, folders, list, window, cx));
+        self.plugins = Some(plugins.clone());
+        plugins
+    }
+
+    /// Ends the plugin's settings another page takes the place of.
+    fn hide_plugins(&self, cx: &mut Context<Self>) {
+        if let Some(plugins) = &self.plugins {
+            plugins.update(cx, |plugins, cx| plugins.close_page(cx));
+        }
     }
 
     /// Tells the app's page `name` that it shows, as a mod's own window does.

@@ -21,6 +21,9 @@ type State = {
 	left: number,
 	ends: number?,
 	minutes: { [Phase]: number },
+	-- How long the phase begun last is, in minutes: `minutes` may change
+	-- while it runs.
+	length: number?,
 	-- Work finished on `day` (the clock's), to count the day's.
 	finished: number,
 	day: number?,
@@ -32,6 +35,11 @@ local LENGTHS: { [Phase]: { number } } = {
 }
 
 local NAMES: { [Phase]: string } = { work = "Focus", rest = "Break" }
+
+-- What the settings page (`focus-timer-settings`) shows; kept by the app.
+local function lengths_now(state: State): any
+	return { to = "topic:focus-timer/lengths", msg = { work = state.minutes.work, rest = state.minutes.rest } }
+end
 
 local function shown(left: number): string
 	return if left > 60 then `{math.ceil(left / 60)} min` else `{math.ceil(left)} s`
@@ -79,11 +87,11 @@ return mod<<State>> {
 			-- The clock forgets as the app quits: it takes the same end again,
 			-- or says at once that it has passed.
 			if state.ends then
-				return state, { send "provider:clock" { start = TIMER, ends = state.ends } }
+				return state, { send "provider:clock" { start = TIMER, ends = state.ends }, lengths_now(state) }
 			end
 			state.status = "paused"
 		end
-		return state
+		return state, { lengths_now(state) }
 	end,
 
 	update = function(state, msg, _props)
@@ -92,6 +100,9 @@ return mod<<State>> {
 		elseif msg == "close" then
 			state.open = false
 		elseif msg == "start" then
+			if state.status == "idle" then
+				state.length = state.minutes[state.phase]
+			end
 			return begin(state, state.left)
 		elseif msg == "pause" and state.status == "running" then
 			state.status = "paused"
@@ -103,10 +114,15 @@ return mod<<State>> {
 		elseif type(msg) ~= "table" then
 			return
 		elseif msg.minutes then
+			-- The settings page names the phase; the sheet sets the one shown.
+			local phase: Phase = if msg.phase == "work" or msg.phase == "rest" then msg.phase else state.phase
 			local minutes = tonumber(msg.minutes)
-			if minutes and minutes > 0 and state.status == "idle" then
-				state.minutes[state.phase] = minutes
-				state.left = minutes * 60
+			if minutes and minutes >= 1 and minutes <= 180 and (msg.phase or state.status == "idle") then
+				state.minutes[phase] = math.floor(minutes)
+				if state.status == "idle" and phase == state.phase then
+					state.left = state.minutes[phase] * 60
+				end
+				return state, { lengths_now(state) }
 			end
 		elseif msg.clock == TIMER then
 			if msg.stopped then
@@ -133,7 +149,7 @@ return mod<<State>> {
 							msg = {
 								id = "focus-timer",
 								title = if worked then "Time for a break" else "Break over",
-								body = if worked then `{state.minutes.work} minutes of focus done.` else "Ready for the next one?",
+								body = if worked then `{state.length or state.minutes.work} minutes of focus done.` else "Ready for the next one?",
 							},
 						},
 					}

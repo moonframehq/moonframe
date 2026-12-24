@@ -50,7 +50,7 @@ impl MoonframeApp {
     /// [`Self::show_plugins`], on the plugins in `list` if one is named.
     #[cfg(not(feature = "connections"))]
     pub(crate) fn show_plugins_in(&mut self, list: Option<PathBuf>, cx: &mut Context<Self>) {
-        let (hub, folders) = (self.hub.clone(), self.folders.clone());
+        let (hub, folders, app) = (self.hub.clone(), self.folders.clone(), cx.entity());
         // After this update, as for the component browser.
         windows::after_opening(cx, move |cx| {
             let open = (hub.read(cx).plugins).filter(|plugins| windows::is_open(*plugins, cx));
@@ -59,6 +59,7 @@ impl MoonframeApp {
                     let _ = plugins.update(cx, |_, window, _| window.activate_window());
                 },
                 None => crate::plugins_window::PluginsWindow::open(
+                    Some(app),
                     folders,
                     list,
                     move |plugins, cx| hub.update(cx, |hub, _| hub.plugins = plugins),
@@ -69,8 +70,31 @@ impl MoonframeApp {
     }
 }
 
+impl MoonframeApp {
+    /// The mod that draws the settings of the installed plugin in `folder`:
+    /// its own, of the `settings` region.
+    pub(crate) fn plugin_settings(&self, folder: &Path) -> Option<&str> {
+        let workspace = &self.workspace;
+        (workspace.region("settings").into_iter())
+            .find(|name| workspace.package_of(name) == Some(folder))
+    }
+}
+
 #[cfg(feature = "connections")]
 impl MoonframeApp {
+    /// The page of Settings the mod `name` draws, if it is one.
+    pub(crate) fn settings_page(&self, name: &str) -> Option<crate::settings_window::Page> {
+        use crate::settings_window::Page;
+        if self.settings_pages().iter().any(|page| page.name == name) {
+            return Some(Page::App(name.to_owned().into()));
+        }
+        let workspace = &self.workspace;
+        let plugins = !cfg!(feature = "sealed")
+            && workspace.region("settings").contains(&name)
+            && workspace.package_of(name).is_some();
+        plugins.then(|| Page::PluginSettings(name.to_owned().into()))
+    }
+
     /// The pages the app brings to Settings: its own mods of the `settings`
     /// region, in their order. A package's or the user's is never one.
     pub(crate) fn settings_pages(&self) -> Vec<crate::settings_window::AppPage> {

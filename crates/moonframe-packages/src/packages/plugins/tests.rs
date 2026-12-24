@@ -84,6 +84,7 @@ fn a_plugin_of_luau_alone_installs_without_asking() {
     assert_eq!(found, [Plugin {
         id: "local/threads".into(),
         name: "threads".into(),
+        folder: own.join("packages/local/threads"),
         enabled: true,
         link: false,
         needed: false,

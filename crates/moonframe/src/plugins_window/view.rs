@@ -132,7 +132,7 @@ impl PluginsWindow {
             .into_any_element()
     }
 
-    fn note(text: impl Into<SharedString>, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn note(text: impl Into<SharedString>, cx: &Context<Self>) -> AnyElement {
         div()
             .text_sm()
             .text_color(cx.theme().muted_foreground)
@@ -409,12 +409,28 @@ impl PluginsWindow {
                     .into_any_element(),
             );
         }
-        let controls = if plugin.needed {
+        let controls = div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .children(self.settings_button(index, plugin, title, cx))
+            .child(self.controls(index, plugin, title, cx));
+        Self::row(self.tile(&plugin.id, cx), title, beside, lines, controls)
+    }
+
+    /// What turns it off or removes it, if the user may.
+    pub(super) fn controls(
+        &self,
+        index: usize,
+        plugin: &Plugin,
+        title: &str,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        if plugin.needed {
             Self::note(format!("Part of {}", crate::title()), cx)
         } else {
             self.installed_controls(index, plugin, title, cx)
-        };
-        Self::row(self.tile(&plugin.id, cx), title, beside, lines, controls)
+        }
     }
 
     /// A menu, with Remove, and the switch.
@@ -463,6 +479,9 @@ impl PluginsWindow {
                     }),
                 )
             });
+        let more = more.on_open_change(cx.listener(|this, open: &bool, _, cx| {
+            this.menu_changed(*open, cx);
+        }));
         let switch = div()
             .debug_selector(move || format!("plugin-on-{index}"))
             .child(
@@ -657,11 +676,16 @@ fn empty(title: &str, hint: &str, cx: &Context<PluginsWindow>) -> Div {
 }
 
 impl Render for PluginsWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let page = self.page(window, cx);
+        let paged = page.is_some();
         let query = self.search.read(cx).value().trim().to_lowercase();
-        let mut rows = self.installed(&query, cx);
-        rows.extend(self.available(&query, cx));
-        if rows.is_empty() {
+        let mut rows = Vec::new();
+        if !paged {
+            rows.extend(self.installed(&query, cx));
+            rows.extend(self.available(&query, cx));
+        }
+        if rows.is_empty() && !paged {
             let (title, hint) = if query.is_empty() {
                 ("No plugins here", "")
             } else {
@@ -682,7 +706,7 @@ impl Render for PluginsWindow {
             .text_color(theme.foreground)
             .font_family(theme.font_family.clone())
             .text_size(theme.font_size)
-            .child(self.header(cx))
+            .when(!paged, |view| view.child(self.header(cx)))
             .when_some(self.problem.clone(), |view, problem| {
                 view.child(
                     div()
@@ -695,16 +719,19 @@ impl Render for PluginsWindow {
                         .child(problem),
                 )
             })
-            .child(
-                div()
-                    .id("plugins-rows")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px_3()
-                    .pb_3()
-                    .children(rows),
-            )
+            .children(page)
+            .when(!paged, |view| {
+                view.child(
+                    div()
+                        .id("plugins-rows")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .px_3()
+                        .pb_3()
+                        .children(rows),
+                )
+            })
             .children(self.question(cx))
     }
 }

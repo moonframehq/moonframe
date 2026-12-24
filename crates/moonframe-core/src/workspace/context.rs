@@ -114,6 +114,12 @@ impl Workspace {
             .and_then(Slot::source)
             .is_some_and(|source| self.roots.is_shipped(source))
     }
+
+    /// The folder of the installed package the module `name` comes from, if
+    /// it comes from one.
+    pub fn package_of(&self, name: &str) -> Option<&Path> {
+        self.roots.package_of(self.slot(name)?.source()?)
+    }
 }
 
 /// Whether the module `owner` is `asker` or kept under it: a component it

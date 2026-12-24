@@ -385,6 +385,13 @@ impl Roots {
         self.in_app_layer(source) && self.layer_of(source).is_some_and(|layer| !layer.user)
     }
 
+    /// The folder of the package `source` is in, if it is in one.
+    pub(crate) fn package_of(&self, source: &Path) -> Option<&Path> {
+        self.layer_of(source)
+            .filter(|layer| layer.role == Role::Package)
+            .map(|layer| layer.path.as_path())
+    }
+
     /// The deepest layer holding `source`.
     fn layer_of(&self, source: &Path) -> Option<&Layer> {
         self.layers
