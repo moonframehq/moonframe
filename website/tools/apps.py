@@ -105,7 +105,7 @@ def directory(entries, releases):
 {others}
   </div>
 </section>"""
-    return page("apps", "The collection · Moonframe apps", description, entries[0]["image"],
+    return page("apps", "Desktop apps for macOS, Windows and Linux · Moonframe", description, entries[0]["image"],
                 entries[0]["alt"], body)
 
 
@@ -365,7 +365,7 @@ def product(app):
     <button type="button" class="next">Next →</button>
   </div>
 </dialog>"""
-    return page(slug, f"{title} · Moonframe apps", app["intro"], app["image"],
+    return page(slug, f"{title} · {escape(app['headline'])}", escape(app["summary"]), app["image"],
                 app["alt"], body)
 
 

@@ -10,6 +10,8 @@
       "missing": ["exe"],
       "category": "Desktop maps",
       "intro": "A desktop atlas for finding new places, tracing routes and wandering at street level.",
+      "headline": "Desktop map app for places and routes",
+      "summary": "A desktop map app for macOS, Windows and Linux: find places, plan walks, rides and drives, and look around at street level.",
       "features": [
         ["Find a stop", "Search for coffee nearby. Open a pin for photos, a description and details from OpenStreetMap."],
         ["Choose a route", "Plan a walk, a bike ride or a drive. Follow the route along the streets and save places for later."],
@@ -29,6 +31,8 @@
       "id": "commonplace",
       "category": "Notes & research",
       "intro": "Keep your journal, sources and linked notes in a folder of Markdown files you can open anywhere.",
+      "headline": "Markdown notes and journal app",
+      "summary": "A notes app for your journal, sources and linked notes, kept in a folder of Markdown files you can open anywhere.",
       "features": [
         ["Capture a thought", "Write in today’s journal. Keep loose ideas in the inbox until you know where they belong."],
         ["Follow the links", "Read a note beside the pages that mention it. Open several in tabs to compare sources."],
@@ -49,6 +53,8 @@
       "id": "daybook",
       "category": "Daily planner",
       "intro": "Give today a little shape. Keep tasks, events and notes together, with an inbox for everything else.",
+      "headline": "Daily planner for tasks, events and notes",
+      "summary": "A daily planner for your desktop: tasks, events and notes together, with an inbox for everything else.",
       "features": [
         ["Start with today", "See what’s scheduled alongside the things you want to get done. Bring tasks over from the inbox."],
         ["Look ahead", "Open the month to check upcoming events and see where there’s room."],
@@ -67,6 +73,8 @@
       "id": "folio",
       "category": "Markdown editor",
       "intro": "Write in plain Markdown. Keep a sentence, a paragraph or the whole page in focus.",
+      "headline": "Distraction-free Markdown editor",
+      "summary": "A Markdown editor for your desktop that keeps a sentence, a paragraph or the whole page in focus.",
       "features": [
         ["Find a draft", "Search the library or star the documents you return to most. Restore discarded drafts from the Trash."],
         ["Stay on the line", "Dim the surrounding text in focus mode. Turn on typewriter mode to keep the current line centered."],
@@ -85,6 +93,8 @@
       "category": "File browser",
       "since": "1.11.0",
       "intro": "Browse your files in icons, a list, columns or a gallery. Press Space to preview a file.",
+      "headline": "File manager for your desktop",
+      "summary": "A file manager with icon, list, column and gallery views, Space to preview a file, and a map of what takes space.",
       "features": [
         ["Pick a view", "Switch between icons, a sortable list, Miller columns and a gallery with a filmstrip. Each folder remembers how you left it."],
         ["Look before you open", "Press Space for Quick Look on images, text, code and more. Open folders in tabs and keep each one’s history."],
@@ -105,6 +115,8 @@
       "category": "Chat that builds",
       "since": "1.11.0",
       "intro": "One small chat that becomes the app you need. Say what you’re doing, and your agent builds the window for it.",
+      "headline": "A chat that builds the app you need",
+      "summary": "A desktop chat app that becomes what you need: say what you’re doing, and your agent builds the window for it.",
       "features": [
         ["Start with a question", "It opens as one small chat. When a few sentences are enough, a chat is all it stays."],
         ["Get an app made for it", "A calculator, a board, a quiz, an editor, a map. The agent builds the window while you talk, and it works: drag, type, tick."],
