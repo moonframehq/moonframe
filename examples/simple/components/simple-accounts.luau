@@ -284,11 +284,14 @@ return component {
 		elseif ask and service then
 			over = question(props, ask, service)
 		end
-		return ui.row {
-			shrink = false,
-			-- Only while one waits: the way back to a question put off.
-			#asks > 0 and icon_button { icon = "key-round", size = "small", tooltip = "A chat asks for an account", active = true, msg = "open" },
-			over,
-		}
+		-- Only while there is something to say: a question put off, or a change
+		-- that is not saved, which Settings shows with a way to try again.
+		local button: any = nil
+		if #asks > 0 then
+			button = icon_button { icon = "key-round", size = "small", tooltip = "A chat asks for an account", active = true, msg = "open" }
+		elseif props.accounts.unsaved then
+			button = icon_button { icon = "key-round", size = "small", tooltip = "An account change is not saved", tone = "danger", to = "app:window", msg = { open = "settings-accounts" } }
+		end
+		return ui.row { shrink = false, button, over }
 	end,
 }

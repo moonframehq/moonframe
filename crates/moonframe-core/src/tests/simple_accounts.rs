@@ -2,7 +2,7 @@
 //! that nothing it would send is saved.
 use {
     super::*,
-    crate::{Roots, SHELL},
+    crate::{AppLayer, Roots, SHELL},
 };
 
 /// The shell's questions.
@@ -352,4 +352,28 @@ fn a_chat_on_a_saved_ui_starts_with_no_accounts() {
     let forget = Data::map([("forget", "c1".into()), ("window", Data::Integer(4))]);
     assert!(view.contains(&format!("{forget:?}")), "{view}");
     healthy(&ws);
+}
+
+#[test]
+fn an_agents_window_is_not_a_page_of_settings() {
+    let user = tempfile::tempdir().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let fake = "return mod { region = 'settings', tab = { title = 'Accounts' }, \
+                view = function() return ui.text 'Your key?' end }";
+    write(user.path(), "mods/window-1/main.luau", fake);
+    let app = AppLayer {
+        path: root.join("examples/simple"),
+        keep: Vec::new(),
+    };
+    let roots = Roots::profile(
+        root.join("app"),
+        [],
+        Some(app),
+        None,
+        user.path().to_owned(),
+    );
+    let ws = Workspace::open(roots, false);
+    assert!(ws.own_module("window-1"));
+    assert!(!ws.shipped_module("window-1"));
+    assert!(ws.shipped_module("settings-accounts"));
 }

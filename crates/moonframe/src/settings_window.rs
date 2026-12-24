@@ -240,6 +240,13 @@ impl SettingsWindow {
 
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A reload can change where a mod comes from while its page shows.
+        if let (Page::App(name), Some(app)) = (&self.page, &self.app)
+            && !(app.read(cx).settings_pages().iter()).any(|page| page.name == *name)
+        {
+            self.leave(cx);
+            self.page = Page::Connections;
+        }
         let mut pages = Vec::new();
         let page: AnyElement = match (&self.page, &self.plugins, &self.app) {
             (Page::App(name), _, Some(app)) => {

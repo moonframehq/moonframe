@@ -44,6 +44,8 @@ struct Layer {
     plugin: Option<Grants>,
     /// For a package.
     replaces: Replaces,
+    /// The user's own folder, or a profile's: where they and agents write.
+    user: bool,
 }
 
 /// What an installed package may do beyond drawing, by its mods and the
@@ -120,6 +122,15 @@ impl Layer {
             plugin: (role == Role::Package).then(Grants::default),
             role,
             replaces: Replaces::These(BTreeSet::new()),
+            user: false,
+        }
+    }
+
+    /// The user's own folder: an app folder, but not one that shipped.
+    fn user(path: PathBuf) -> Self {
+        Self {
+            user: true,
+            ..Self::new(path, Role::App)
         }
     }
 
@@ -225,7 +236,7 @@ impl Roots {
                     .into_iter()
                     .map(|path| Layer::new(path, Role::Package)),
             )
-            .chain(user.map(|path| Layer::new(path, Role::App)))
+            .chain(user.map(Layer::user))
             .collect();
         Self::from_layers(layers)
     }
@@ -255,7 +266,7 @@ impl Roots {
             )
             .chain(app.map(|app| Layer::new(app.path, Role::App)))
             .chain(global.map(|path| Layer::new(path, Role::Style)))
-            .chain([Layer::new(profile, Role::App)])
+            .chain([Layer::user(profile)])
             .collect();
         Self::from_layers(layers)
     }
@@ -281,7 +292,7 @@ impl Roots {
                 .into_iter()
                 .map(|path| Layer::new(path, Role::Package)),
         )
-        .chain(user.map(|path| Layer::new(path, Role::App)))
+        .chain(user.map(Layer::user))
         .collect();
         Self::from_layers(layers)
     }
@@ -363,6 +374,13 @@ impl Roots {
     pub fn in_app_layer(&self, source: &Path) -> bool {
         self.layer_of(source)
             .is_some_and(|layer| matches!(layer.role, Role::App | Role::Toolbox(_)))
+    }
+
+    /// Whether `source` shipped with an app: in one of
+    /// [`Roots::app_layers`], and not the user's folder, where agents write
+    /// too.
+    pub fn is_shipped(&self, source: &Path) -> bool {
+        self.in_app_layer(source) && self.layer_of(source).is_some_and(|layer| !layer.user)
     }
 
     /// The deepest layer holding `source`.

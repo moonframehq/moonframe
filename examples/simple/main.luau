@@ -928,7 +928,6 @@ return mod<<State>> {
 			mcp_servers { id = "tools", mcp = app.mcp },
 			icon_button { icon = "history", size = "small", tooltip = "Earlier chats (⌘Y)", active = state.history, msg = "history" },
 			icon_button { icon = "square-pen", size = "small", tooltip = "New chat (⌘N)", msg = "new" },
-			icon_button { icon = "settings", size = "small", tooltip = if app.accounts and app.accounts.unsaved then "Settings: an account change is not saved" else "Settings (⌘,)", tone = if app.accounts and app.accounts.unsaved then "danger" else nil, to = "app:window", msg = { open = "settings-accounts" } },
 			has_panel and not launcher and icon_button {
 				icon = "panel-right",
 				size = "small",

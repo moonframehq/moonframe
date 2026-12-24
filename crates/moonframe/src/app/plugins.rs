@@ -76,7 +76,7 @@ impl MoonframeApp {
     pub(crate) fn settings_pages(&self) -> Vec<crate::settings_window::AppPage> {
         let workspace = &self.workspace;
         (workspace.region("settings").into_iter())
-            .filter(|name| workspace.own_module(name))
+            .filter(|name| workspace.shipped_module(name))
             .filter_map(|name| {
                 let meta = workspace.slot(name)?.meta()?;
                 let tab = meta.tab.as_ref();

@@ -121,7 +121,8 @@ not installed, with the first agent that is.
   macOS asks once for the app. What the agent reads goes to the company that
   runs its model. Nobody can add or change an event. Like where you are, it
   needs the app's bundle (`providers/calendars`).
-- **Settings…** (⌘,, or the gear in the title bar) has four pages: the
+- **Settings…** (⌘, or the app menu;
+  Ctrl-, on Linux and Windows) has four pages: the
   [accounts](#accounts) Simple is signed in to, its tools (the MCP servers the
   plug button also lists), what it is connected to and who may read it, with a
   switch for the agents and for each window, and Disconnect, and the plugins.

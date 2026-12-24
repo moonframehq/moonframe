@@ -120,6 +120,9 @@ pub(crate) fn bind_keys(cx: &mut App) {
         // A shell menu item with the same shortcut, bound later, wins.
         #[cfg(feature = "connections")]
         KeyBinding::new("cmd-,", ShowSettings, Some("MoonframeApp")),
+        // Where there is no app menu to choose it from.
+        #[cfg(all(feature = "connections", not(target_os = "macos")))]
+        KeyBinding::new("ctrl-,", ShowSettings, Some("MoonframeApp")),
         KeyBinding::new("escape", Dismiss, Some("Settings")),
         KeyBinding::new("cmd-w", Dismiss, Some("Settings")),
         KeyBinding::new("escape", Dismiss, Some("Plugins")),
