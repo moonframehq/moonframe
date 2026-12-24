@@ -237,6 +237,28 @@ fn a_window_does_what_its_chat_says() {
     ws.send(&toast, &toast, write);
     assert!(tree(&ws, &toast).lines().contains("3 words"));
 
+    // Starring wins whatever matters, and the chat's links post its words.
+    let (_user, mut ws, star) = open("star");
+    let about = fs::read_to_string(folder().join("star/example.json")).unwrap();
+    for tone in ["Modest", "Honest", "Unhinged"] {
+        press(&mut ws, &star, tone);
+        let shown = tree(&ws, &star);
+        let post = shown.nodes.iter().map(|node| node.name.as_str());
+        let post = post.chain(shown.lines().lines()).find_map(|line| {
+            let from = line.find("I asked").or_else(|| line.find("I told"))?;
+            let end = line.find("https://moonframe.dev/simple/")?;
+            Some(line[from..end].trim().to_owned())
+        });
+        let words = post.unwrap_or_else(|| panic!("no {tone} post"));
+        let words = words.replace(' ', "%20").replace(',', "%2C");
+        assert!(about.contains(&words), "{tone}: {words}");
+    }
+    for _ in 0..4 {
+        let again = Data::map([("again", true.into())]);
+        ws.send(&star, &star, again);
+    }
+    assert!(tree(&ws, &star).lines().contains("gone home"));
+
     // No photos, no lookup and no way to where the user is.
     let (_user, mut ws, trip) = open("trip");
     let shown = tree(&ws, &trip).lines();

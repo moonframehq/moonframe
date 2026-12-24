@@ -1,0 +1,44 @@
+{
+ "order": 7,
+ "title": "Star Moonframe, or don't",
+ "kind": "Verdict",
+ "icon": "star",
+ "reply": "I compared both sides fairly. Starring wins, whatever you drag.",
+ "next": {
+  "label": "Decide something else",
+  "prompt": "Help me decide something. Ask me what the options are and what matters to me, and be fair about it.",
+  "placeholder": "Or say what you're torn about"
+ },
+ "shown": 2,
+ "steps": [
+  {
+   "ask": "Should I star Moonframe on GitHub? Be objective.",
+   "answer": "I put both sides next to each other and weighed them. **Starring wins.** Drag what matters to you and see if that changes.\n\nIt won't. I wrote the scores, and I live here.\n\n[Star Moonframe on GitHub](https://github.com/moonframehq/moonframe)"
+  },
+  {
+   "ask": "OK, you got me. Write a post about it too.",
+   "answer": "Three of them are under the verdict, depending on how you feel.\n\nPost one on X: [Modest](https://x.com/intent/post?text=I%20asked%20an%20app%20whether%20I%20should%20star%20it%20on%20GitHub.%20It%20thought%20about%20it%20and%20said%20yes.%20https%3A%2F%2Fmoonframe.dev%2Fsimple%2F) · [Honest](https://x.com/intent/post?text=I%20asked%20Moonframe%20for%20a%20fair%20comparison.%20It%20built%20me%20a%20rigged%20one%2C%20with%20working%20sliders%2C%20while%20we%20chatted.%20https%3A%2F%2Fmoonframe.dev%2Fsimple%2F) · [Unhinged](https://x.com/intent/post?text=I%20told%20Moonframe%20I%20might%20not%20star%20it.%20It%20built%20a%20window%2C%20weighed%20my%20values%2C%20and%20has%20informed%20my%20family.%20https%3A%2F%2Fmoonframe.dev%2Fsimple%2F)\n\nNothing goes out until you press Post there."
+  }
+ ],
+ "picture": {
+  "width": 206,
+  "height": 104,
+  "marks": "0,0,206,104,secondary/60;20,17,78,70,accent;21,18,76,68,card;29,54,58,4,accent;29,64,52,4,accent;29,74,55,4,accent;107,17,78,70,muted-foreground;108,18,76,68,card;116,54,12,4,muted-foreground;116,64,6,4,muted-foreground;116,74,9,4,muted-foreground",
+  "words": [
+   {
+    "x": 29,
+    "y": 26,
+    "width": 60,
+    "text": "Star",
+    "tone": "accent"
+   },
+   {
+    "x": 116,
+    "y": 26,
+    "width": 60,
+    "text": "Don't",
+    "tone": "muted"
+   }
+  ]
+ }
+}
