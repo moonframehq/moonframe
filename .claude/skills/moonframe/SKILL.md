@@ -3526,6 +3526,21 @@ read; with `article = { id, feed, title, author?, time, link?, html, text }`,
 = true | feed }`, `{ remove = feed }`, `{ refresh = true }`. `[settings]
 minutes` is how often each is asked. Only the public internet is reached.
 
+**Listings.** List what has dates, names and titles with `use "listing"`, not
+rows of your own: from its `items`, or from a provider that searches
+(`source = "provider:<name>"`, as `examples/simple/providers/msgvault`).
+A source hears `{ watch = true }`, `{ leave = true }`, `{ open = id }`,
+`{ save | show = { id, file } }`, `{ look = "comfortable" | "console" }`,
+`{ stop = true }` and, from a `listing-card`, `{ window = true }` with its
+`board`. It answers `{ listing = { state, afresh?, rows, hits, searches,
+first, last, pick?, full?, look, beside?, error? } }`, with each row once
+(`{ id, from, subject, text, sent, year, day, date, size, files }`) and
+`afresh` when the list starts over; `state` is "ready", "empty", "asking",
+"refused", "off" or "unavailable". Then `{ message = { id, ... } }` for one
+opened, `{ file = { id, place, name, opened?, error? } }` and `{ made = {
+window, error? } }`. `use "account-mail"` fills a listing with the mail of an
+account in the `accounts` provider.
+
 `app.shell` (shell, native, crates/moonframe-shell): shell commands a mod
 runs for the user, in their login shell, with output in colour as it
 comes. Only `[settings] runners` may `{ run = "<command>", id?, cwd? }`

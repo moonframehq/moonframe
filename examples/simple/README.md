@@ -155,6 +155,12 @@ not installed, with the first agent that is.
   agent marks the best match. What it reads goes to the company that runs its
   model; the list itself is not saved, and is searched again when you come
   back (`providers/msgvault`).
+- Mail in an account you signed in to (Fastmail) shows in the same list:
+  "show my inbox", or "find the washing machine invoice in my Fastmail", which
+  reads a year at a time too. It is the app's `account-mail`. Messages open
+  there without being marked as read; their files are only named, as the
+  provider can't fetch them yet. The agent uses the same `listing` for
+  whatever else it lists, such as invoices or issues.
 - **Settings…** (⌘, or the app menu;
   Ctrl-, on Linux and Windows) has five pages: the
   [accounts](#accounts) Simple is signed in to, its tools (the MCP servers the

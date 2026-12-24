@@ -700,7 +700,7 @@ impl Inner {
             news["beside"] = json!(beside);
             match from_json(&news) {
                 Ok(news) => {
-                    host.send_to_origin(view.origin, &view.from, Data::map([("mail", news)]));
+                    host.send_to_origin(view.origin, &view.from, Data::map([("listing", news)]));
                 },
                 Err(error) => tracing::warn!("msgvault: {error}"),
             }
@@ -718,7 +718,7 @@ impl Inner {
 }
 
 /// Whether the view `from` shows in the chat's own window, or a pane of it:
-/// `window-3#shown/mail-window#mail`. The mod itself, `window-3`, is there
+/// `window-3#shown/listing#mail`. The mod itself, `window-3`, is there
 /// while no window shows it.
 fn in_window(from: &str, window: &str) -> bool {
     agent_mod(from)

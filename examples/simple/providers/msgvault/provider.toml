@@ -4,8 +4,8 @@
 #
 # `app.msgvault = { available, error? }` says whether it can, and nothing
 # more, as every mod reads `app`. A chat's own window sends `{ watch = true }`
-# and hears `{ mail = { state, searches, rows, ... } }`: what that chat's
-# agent found, as it comes (components/mail-window, components/mail-card). A
+# and hears `{ listing = { state, searches, rows, ... } }`: what that chat's
+# agent found, as it comes (the app's `listing` and `listing-card`). A
 # native provider: Rust built into the app (crates/moonframe-msgvault, the
 # `msgvault` feature).
 interval = 60.0

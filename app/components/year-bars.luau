@@ -1,4 +1,4 @@
--- The archive, a piece a year: how much of it a search has read, and what it
+-- A list's years, a piece each: how much of it a search has read, and what it
 -- found where. As bars, or with `cells` as one line of cells, darker where
 -- there is more. It fits the width it is given, however many years there are.
 
@@ -12,6 +12,7 @@ type Props = {
 	picked: number?,
 	width: number,
 	cells: boolean?,
+	noun: string?,
 	to: string?,
 }
 
@@ -32,8 +33,8 @@ local function bar(props: Props, year: number, wide: number, most: number, every
 		align = "center",
 		msg = if hits > 0 then { year = year } else nil,
 		to = props.to,
-		tooltip = `{year}: {if hits == 1 then "1 message" else `{hits} messages`}`,
-		class = "mail-years-bar",
+		tooltip = `{year}: {hits} {props.noun or "message"}{if hits == 1 then "" else "s"}`,
+		class = "year-bars-bar",
 		selected = props.picked == year,
 		ui.column {
 			height = TALL + 18,
@@ -91,7 +92,7 @@ local function cell(props: Props, year: number, wide: number): any
 		justify = "center",
 		msg = if hits > 0 then { year = year } else nil,
 		to = props.to,
-		tooltip = `{year}: {if hits == 1 then "1 message" else `{hits} messages`}`,
+		tooltip = `{year}: {hits} {props.noun or "message"}{if hits == 1 then "" else "s"}`,
 		style = {
 			gap = 3,
 			background = shade :: any,
@@ -105,26 +106,27 @@ local function cell(props: Props, year: number, wide: number): any
 end
 
 return component {
-	title = "Mail Years",
-	category = "Simple",
+	title = "Year Bars",
+	category = "Lists",
 	icon = "chart-column",
-	description = "An archive's years as bars or as one line of cells: which a search has read, which it reads, and what it found in each.",
-	when = "Over a list of mail that is searched a year at a time, as `mail-window` does.",
+	description = "A list's years as bars or as one line of cells: which a search has read, which it reads, and what it found in each.",
+	when = "Over a list that goes back years, or is searched a year at a time; `listing` has it built in. For other quantities use `bar-chart`.",
 	props = {
 		["first"] = "the oldest year",
 		["last"] = "the newest",
-		["counts"] = "messages found, by year",
+		["counts"] = "how many there are, by year",
 		["running"] = "a search is at work: those older than `reading` show as not read",
 		["reading"] = "the year being read",
 		["picked"] = "the one the list is filtered by",
 		["width"] = "the pixels it has",
 		["cells"] = "one line of cells instead of bars",
+		["noun"] = "what is counted, in the tooltips (default \"message\")",
 		["to"] = "mod to send `{ year }` to, if not the drawing one",
 	},
 	styles = {
-		[".mail-years-bar"] = { radius = 6, padding = { 2, 0 } },
-		[".mail-years-bar:hover"] = { background = "list-hover" },
-		[".mail-years-bar:selected"] = { background = "accent/10" },
+		[".year-bars-bar"] = { radius = 6, padding = { 2, 0 } },
+		[".year-bars-bar:hover"] = { background = "list-hover" },
+		[".year-bars-bar:selected"] = { background = "accent/10" },
 	},
 	example = { first = 2012, last = 2026, counts = { [2026] = 2, [2024] = 3, [2022] = 4, [2021] = 11 }, running = true, reading = 2017, width = 480 },
 

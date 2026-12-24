@@ -160,7 +160,7 @@ impl Native for Msgvault {
             ("state", Data::from("unavailable")),
             ("error", problem.into()),
         ]);
-        host.send(from, Data::map([("mail", told)]));
+        host.send(from, Data::map([("listing", told)]));
     }
 }
 
@@ -393,15 +393,15 @@ mod tests {
     #[test]
     fn a_window_shows_its_own_chat_and_the_shell_any() {
         let asked = || Some("window-7".to_owned());
-        assert_eq!(board_of("shell/mail-card#a", asked()), asked());
+        assert_eq!(board_of("shell/listing-card#a", asked()), asked());
         assert_eq!(board_of("shell", None), None);
         assert_eq!(board_of("shell", Some("notes".to_owned())), None);
         // Whatever it asks for.
         assert_eq!(
-            board_of("window-3#pane-mail/mail-window#mail", asked()).as_deref(),
+            board_of("window-3#pane-mail/listing#mail", asked()).as_deref(),
             Some("window-3")
         );
-        assert_eq!(board_of("received:abc/mail-window", asked()), None);
+        assert_eq!(board_of("received:abc/listing", asked()), None);
         assert_eq!(board_of("saved-1", asked()), None);
     }
 

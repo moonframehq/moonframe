@@ -1,34 +1,39 @@
-//! What Simple shows of its agent's msgvault searches (`examples/simple`):
-//! `mail-window` in a chat's window, and the card in the chat.
+//! `listing`: from a provider that searches, as Simple's msgvault does, with
+//! its card in a chat; from `items`; and filled by `account-mail`.
 use {
     super::*,
     crate::{AppLayer, Roots, SHELL},
 };
 
-const WINDOW: &str = "shell/mail-window#mail";
+const WINDOW: &str = "shell/listing#mail";
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// The window's list alone, drawn by a shell of its own.
-fn window() -> (tempfile::TempDir, Workspace) {
+/// A shell that draws `view`, a component of the app's.
+fn drawn(view: &str) -> (tempfile::TempDir, Workspace) {
     let user = tempfile::tempdir().unwrap();
     write(
         user.path(),
         "main.luau",
-        r#"local mail_window = use "mail-window"
-        return mod { view = function() return mail_window { id = "mail" } end }"#,
+        &format!(
+            r#"local listing, account_mail = use "listing", use "account-mail"
+return mod {{
+    init = function(previous) return previous or {{ heard = {{}} }} end,
+    update = function(state, msg) table.insert(state.heard, msg) end,
+    view = function() return {view} end,
+}}"#
+        ),
     );
-    let roots = [
-        root().join("app"),
-        root().join("examples/projects"),
-        root().join("examples/simple"),
-        user.path().to_owned(),
-    ];
+    let roots = [root().join("app"), user.path().to_owned()];
     let ws = Workspace::open(Roots::new(roots), false);
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
     (user, ws)
+}
+
+fn window() -> (tempfile::TempDir, Workspace) {
+    drawn(r#"listing { id = "mail", source = "provider:msgvault" }"#)
 }
 
 /// What the provider was sent, with who asked.
@@ -99,7 +104,7 @@ fn mail(look: &str) -> Data {
         ),
         ("hits", Data::List(vec![hit(1, 2), hit(1, 1), hit(2, 1)])),
     ];
-    Data::map([("mail", Data::map(fields))])
+    Data::map([("listing", Data::map(fields))])
 }
 
 #[test]
@@ -193,10 +198,10 @@ fn it_says_why_there_is_no_list() {
         ("empty", "Nothing searched yet"),
         ("asking", "May the agent"),
         ("off", "Turn it on in Settings"),
-        ("unavailable", "No mail to show"),
+        ("unavailable", "Nothing to show"),
     ] {
         let told = Data::map([("state", state.into()), ("afresh", true.into())]);
-        hear(&mut ws, WINDOW, Data::map([("mail", told)]));
+        hear(&mut ws, WINDOW, Data::map([("listing", told)]));
         assert!(text(&ws, WINDOW).contains(says), "{state}");
     }
 }
@@ -280,7 +285,7 @@ fn a_chat_shows_its_search_and_opens_it_in_its_window() {
         .clone();
     assert_eq!(crate::agent_mod(&card), SHELL, "{card}");
     hear(&mut ws, &card, mail("comfortable"));
-    assert!(text(&ws, &card).contains("Show all 2 in a window"));
+    assert!(text(&ws, &card).contains("Show all 2"));
     ws.send(&card, &card, "all".into());
     assert_eq!(asked(&mut ws)[0].1, board(("window", true.into())));
     // One the agent uses for something else says so.
@@ -307,4 +312,184 @@ fn a_chat_that_searched_nothing_has_no_card() {
             .iter()
             .any(|(_, msg)| msg.get("watch").is_some())
     );
+}
+
+const ROWS: &str = r#"{
+    { id = "a", from = "Power", subject = "March", text = "58.75", sent = "2025-03-13", body = "All of March." },
+    { id = "b", from = "Air", subject = "Lisbon", text = "212.00", sent = "2026-09-02", unread = true },
+}"#;
+
+fn state(ws: &Workspace, slot: &str) -> String {
+    format!("{:?}", ws.slot(slot).unwrap().state().unwrap())
+}
+
+#[test]
+fn any_app_lists_its_own_rows() {
+    let (_user, mut ws) = drawn(&format!(
+        r#"listing {{ id = "x", items = {ROWS}, words = {{ one = "invoice", who = "SHOP" }} }}"#
+    ));
+    let list = "shell/listing#x";
+    let view = text(&ws, list);
+    assert!(view.contains("2 invoices") && view.contains("2 Sep 2026"));
+    // The newest is on top, and one with a `body` opens by itself.
+    ws.send(list, list, Data::map([("move", Data::Integer(1))]));
+    ws.send(list, list, Data::map([("move", Data::Integer(1))]));
+    ws.send(list, list, "enter".into());
+    assert!(text(&ws, list).contains("All of March."));
+    assert!(state(&ws, SHELL).contains("open"), "its app hears it too");
+    // Where no provider keeps the look, the listing does.
+    ws.send(list, list, "look".into());
+    let view = text(&ws, list);
+    assert!(view.contains("SHOP") && !view.contains("save file"));
+}
+
+#[test]
+fn another_mod_cannot_drive_a_listing() {
+    let (_user, mut ws) = window();
+    hear(&mut ws, WINDOW, mail("comfortable"));
+    asked(&mut ws);
+    ws.send("window-9", WINDOW, Data::map([("open", Data::Integer(1))]));
+    assert!(asked(&mut ws).is_empty());
+}
+
+const BOX: &str = "shell/account-mail#in";
+
+/// What `account-mail` asked last, answered with `answers`, the JMAP calls'.
+fn answer(ws: &mut Workspace, answers: &str) -> String {
+    let sent: Vec<Data> = ws
+        .take_outbox()
+        .into_iter()
+        .filter(|(to, ..)| to == "accounts")
+        .map(|(.., msg)| msg)
+        .collect();
+    let ask = sent.last().expect("it asks").clone();
+    let body: serde_json::Value = serde_json::from_str(answers).unwrap();
+    let body = data(&body);
+    let told = Data::map([
+        ("reply", ask.get("id").unwrap().clone()),
+        ("ok", true.into()),
+        ("status", Data::Integer(200)),
+        ("body", body),
+    ]);
+    ws.send("provider:accounts", BOX, told);
+    format!("{ask:?}")
+}
+
+fn data(value: &serde_json::Value) -> Data {
+    match value {
+        serde_json::Value::Null => Data::Nil,
+        serde_json::Value::Bool(on) => (*on).into(),
+        serde_json::Value::Number(number) => Data::Integer(number.as_i64().unwrap()),
+        serde_json::Value::String(text) => text.as_str().into(),
+        serde_json::Value::Array(list) => Data::List(list.iter().map(data).collect()),
+        serde_json::Value::Object(map) => {
+            Data::map(map.iter().map(|(key, value)| (key.clone(), data(value))))
+        },
+    }
+}
+
+const SESSION: &str = r#"{ "primaryAccounts": { "urn:ietf:params:jmap:mail": "u1" } }"#;
+
+fn found(id: &str, sent: &str) -> String {
+    format!(
+        r#"{{ "methodResponses": [["Email/query", {{ "ids": ["{id}"] }}, "rows-ids"], ["Email/get", {{ "list": [{{
+            "id": "{id}", "subject": "Subject {id}", "from": [{{ "name": "Ada", "email": "ada@example.com" }}],
+            "receivedAt": "{sent}", "preview": "Hello", "size": 84000, "hasAttachment": true, "keywords": {{}} }}] }}, "rows"]] }}"#
+    )
+}
+
+#[test]
+fn an_accounts_inbox_is_a_listing() {
+    let (_user, mut ws) = drawn(r#"account_mail { id = "in" }"#);
+    let list = format!("{BOX}/listing#list");
+    assert!(text(&ws, &list).contains("Reading your mail"));
+    assert!(answer(&mut ws, SESSION).contains("/jmap/session"));
+    let inbox = r#"{ "methodResponses": [["Mailbox/query", { "ids": ["m1"] }, "a"]] }"#;
+    assert!(answer(&mut ws, inbox).contains("Mailbox/query"));
+    assert!(answer(&mut ws, &found("e1", "2026-03-14T17:22:00Z")).contains("inMailbox"));
+    let view = text(&ws, &list);
+    assert!(view.contains("Subject e1") && view.contains("1 message"));
+    ws.send(&list, &list, Data::map([("open", "e1".into())]));
+    let message = r#"{ "methodResponses": [["Email/get", { "list": [{ "id": "e1", "subject": "Subject e1",
+        "from": [{ "name": "Ada", "email": "ada@example.com" }], "receivedAt": "2026-03-14T17:22:00Z",
+        "textBody": [{ "partId": "1", "type": "text/html" }],
+        "bodyValues": { "1": { "value": "<style>p { color: red }</style><p>Fish &amp; chips</p>" } },
+        "attachments": [{ "name": "menu.pdf", "size": 84000 }] }] }, "a"]] }"#;
+    let ask = answer(&mut ws, message);
+    assert!(ask.contains("fetchTextBodyValues") && !ask.contains("/set"));
+    let view = text(&ws, &list);
+    assert!(
+        view.contains("Fish & chips") && view.contains("menu.pdf") && !view.contains("color: red")
+    );
+    // Its mail is nowhere in what is saved to disk.
+    for slot in [BOX, &list] {
+        let state = state(&ws, slot);
+        assert!(
+            !state.contains("Subject") && !state.contains("Fish"),
+            "{state}"
+        );
+    }
+}
+
+#[test]
+fn an_accounts_search_reads_a_year_at_a_time() {
+    let (_user, mut ws) = drawn(
+        r#"account_mail { id = "in", search = { 'from:ada "washing machine"' }, pick = "e1" }"#,
+    );
+    let list = format!("{BOX}/listing#list");
+    answer(&mut ws, SESSION);
+    let span = r#"{ "methodResponses": [
+        ["Email/get", { "list": [{ "id": "e2", "receivedAt": "2025-05-01T00:00:00Z" }] }, "oldest"],
+        ["Email/get", { "list": [{ "id": "e1", "receivedAt": "2026-02-01T00:00:00Z" }] }, "newest"]] }"#;
+    answer(&mut ws, span);
+    assert!(text(&ws, &list).contains("Reading 2026"));
+    let ask = answer(&mut ws, &found("e1", "2026-02-01T00:00:00Z"));
+    for part in [
+        "washing machine",
+        "ada",
+        "2026-01-01T00:00:00Z",
+        "2027-01-01T00:00:00Z",
+    ] {
+        assert!(ask.contains(part), "{part}: {ask}");
+    }
+    let view = text(&ws, &list);
+    assert!(view.contains("Reading 2025") && view.contains("1 of 2 years"));
+    assert!(view.contains("Subject e1"));
+    let ask = answer(&mut ws, &found("e2", "2025-05-01T00:00:00Z"));
+    assert!(ask.contains("2025-01-01T00:00:00Z"));
+    let view = text(&ws, &list);
+    assert!(view.contains("2 messages found"), "{view}");
+    // The match opens by itself, and says so when it can't be read.
+    let refused = r#"{ "methodResponses": [["error", { "type": "serverFail" }, "a"]] }"#;
+    assert!(answer(&mut ws, refused).contains("fetchTextBodyValues"));
+    assert!(text(&ws, &list).contains("serverFail"));
+}
+
+#[test]
+fn an_accounts_search_stops_and_says_what_went_wrong() {
+    let (_user, mut ws) = drawn(r#"account_mail { id = "in", search = "a" }"#);
+    let list = format!("{BOX}/listing#list");
+    let refused = Data::map([
+        ("ok", false.into()),
+        ("error", "the user said no".into()),
+        (
+            "reply",
+            Data::map([("step", "session".into()), ("run", Data::Integer(1))]),
+        ),
+    ]);
+    ws.send("provider:accounts", BOX, refused.clone());
+    assert!(text(&ws, &list).contains("the user said no"));
+    ws.send(&list, &list, "refresh".into());
+    // An answer to what was asked before says nothing of this.
+    ws.send("provider:accounts", BOX, refused);
+    assert!(text(&ws, &list).contains("Reading your mail"));
+    answer(&mut ws, SESSION);
+    let span = r#"{ "methodResponses": [
+        ["Email/get", { "list": [{ "id": "e", "receivedAt": "2024-05-01T00:00:00Z" }] }, "oldest"],
+        ["Email/get", { "list": [{ "id": "e", "receivedAt": "2026-02-01T00:00:00Z" }] }, "newest"]] }"#;
+    answer(&mut ws, span);
+    ws.send(&list, &list, "stop".into());
+    answer(&mut ws, &found("e1", "2026-02-01T00:00:00Z"));
+    assert!(text(&ws, &list).contains("stopped after 1 year"));
+    assert!(ws.take_outbox().is_empty(), "it reads no further");
 }

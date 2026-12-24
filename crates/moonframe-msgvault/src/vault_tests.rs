@@ -75,7 +75,7 @@ fn watch(set: &Set, from: &str, window: &str) {
 #[test]
 fn a_view_follows_a_search_through_the_years() {
     let set = set(Box::new(Sample), &[true]);
-    watch(&set, "window-1/mail-window#mail", WINDOW);
+    watch(&set, "window-1/listing#mail", WINDOW);
     let told = set.vault.search(WINDOW, "lave-linge", false).unwrap();
     assert!(
         told.contains("Darty") && told.contains("in 19 years"),
@@ -84,7 +84,7 @@ fn a_view_follows_a_search_through_the_years() {
     let heard: Vec<Value> = set
         .heard()
         .into_iter()
-        .filter_map(|(_, told)| told.get("mail").cloned())
+        .filter_map(|(_, told)| told.get("listing").cloned())
         .collect();
     let states: Vec<&str> = heard
         .iter()
@@ -131,7 +131,7 @@ fn a_no_stands_and_shows_nothing() {
     assert!(set.vault.search(WINDOW, "a", false).is_err());
     assert!(set.vault.message(1).is_err());
     assert_eq!(set.asked.lock().unwrap().len(), 1);
-    assert_eq!(set.heard().last().unwrap().1["mail"]["state"], "refused");
+    assert_eq!(set.heard().last().unwrap().1["listing"]["state"], "refused");
 }
 
 #[test]
@@ -139,10 +139,10 @@ fn turned_off_everything_found_goes() {
     let set = set(Box::new(Sample), &[true]);
     set.vault.search(WINDOW, "lave-linge", false).unwrap();
     watch(&set, "window-1", WINDOW);
-    assert_eq!(set.heard().last().unwrap().1["mail"]["state"], "ready");
+    assert_eq!(set.heard().last().unwrap().1["listing"]["state"], "ready");
     set.vault.allow(false, false).unwrap();
     let heard = set.heard();
-    let off = &heard.last().unwrap().1["mail"];
+    let off = &heard.last().unwrap().1["listing"];
     assert_eq!((&off["state"], off.get("rows")), (&json!("off"), None));
     let told = set.vault.search(WINDOW, "lave-linge", false);
     assert!(told.unwrap_err().contains("turned this off"));
@@ -190,7 +190,7 @@ fn a_chat_finds_its_searches_again() {
     watch(&next, "window-1#shown", WINDOW);
     watch(&next, WINDOW, WINDOW);
     let picked = loop {
-        let mail = next.next("mail");
+        let mail = next.next("listing");
         if !mail["pick"].is_null() {
             break mail;
         }
@@ -200,7 +200,7 @@ fn a_chat_finds_its_searches_again() {
     assert_eq!(picked["searches"][0]["state"], "done");
     // Another chat that gets its number does not.
     next.vault.forget(WINDOW);
-    assert_eq!(next.heard().last().unwrap().1["mail"]["state"], "empty");
+    assert_eq!(next.heard().last().unwrap().1["listing"]["state"], "empty");
     assert!(next.vault.lock().kept.board(WINDOW).is_none());
 }
 
@@ -209,20 +209,20 @@ fn a_chat_hears_whether_its_window_shows_the_list() {
     let set = set(Box::new(Sample), &[]);
     let beside = |set: &Set| -> Vec<Value> {
         let heard = set.heard();
-        let card = heard.iter().filter(|(to, _)| to == "shell/mail-card#c");
-        card.map(|(_, told)| told["mail"]["beside"].clone())
+        let card = heard.iter().filter(|(to, _)| to == "shell/listing-card#c");
+        card.map(|(_, told)| told["listing"]["beside"].clone())
             .collect()
     };
-    watch(&set, "shell/mail-card#c", WINDOW);
+    watch(&set, "shell/listing-card#c", WINDOW);
     assert_eq!(beside(&set), [false]);
     // The mod is loaded, and nothing shows it.
-    watch(&set, "window-1/mail-window#mail", WINDOW);
+    watch(&set, "window-1/listing#mail", WINDOW);
     assert_eq!(beside(&set), [false]);
-    watch(&set, "window-1#shown/mail-window#mail", WINDOW);
+    watch(&set, "window-1#shown/listing#mail", WINDOW);
     assert_eq!(beside(&set), [true]);
     let origin = set.vault.host.origin();
     set.vault
-        .leave("window-1#shown/mail-window#mail", origin, WINDOW);
+        .leave("window-1#shown/listing#mail", origin, WINDOW);
     assert_eq!(beside(&set), [false]);
 }
 

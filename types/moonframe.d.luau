@@ -5661,6 +5661,17 @@ type UseAccordionProps = {
 	read event: string?,
 	read to: string?,
 }
+type UseAccountMailProps = {
+	read id: string?,
+	read account: string?,
+	read search: any,
+	read pick: string?,
+	read look: string?,
+	read limit: number?,
+	read to: string?,
+}
+type UseAccountMailState = any
+type UseAccountMailMail = any
 type UseAccountRowProps = {
 	read name: string,
 	read icon: string?,
@@ -5738,6 +5749,7 @@ type UseAgentChatProps = {
 	read start: any,
 	read chip: { read icon: string?, read label: string, read msg: any }?,
 	read suggested: any,
+	read card: { read key: string, read element: any }?,
 	read title: string?,
 	read started: any,
 	read link: any,
@@ -7269,6 +7281,28 @@ type UseListProps = {
 	read selected: string?,
 	read to: string?,
 }
+type UseListingCardProps = { read id: string?, read source: string?, read board: string?, read made: any, read items: { any }?, read searches: { any }?, read pick: any, read look: string?, read full: boolean?, read words: any }
+type UseListingCardState = any
+type UseListingComfortableProps = { read held: any, read state: any, read rows: { any }, read open: any, read width: number, read words: any, read name: string?, read refresh: boolean? }
+type UseListingConsoleProps = { read held: any, read state: any, read rows: { any }, read open: any, read width: number, read words: any, read name: string?, read refresh: boolean? }
+type UseListingProps = {
+	read id: string?,
+	read source: string?,
+	read items: { any }?,
+	read message: any,
+	read saved: any,
+	read searches: { any }?,
+	read hits: { any }?,
+	read first: number?,
+	read last: number?,
+	read full: boolean?,
+	read pick: any,
+	read look: string?,
+	read words: any,
+	read empty: { read title: string, read message: string?, read icon: string? }?,
+	read refresh: boolean?,
+}
+type UseListingState = any
 type UseLoadingProps = {
 	read text: string?,
 	read detail: string?,
@@ -9193,11 +9227,24 @@ type UseWritingStatsProps = {
 	read to: string?,
 	read tooltip: string?,
 }
+type UseYearBarsProps = {
+	read first: number,
+	read last: number,
+	read counts: { [number]: number },
+	read reading: number?,
+	read running: boolean?,
+	read picked: number?,
+	read width: number,
+	read cells: boolean?,
+	read noun: string?,
+	read to: string?,
+}
 
 -- Each component's Props by its name.
 type UseProps = {
 	["about"]: UseAboutProps,
 	["accordion"]: UseAccordionProps,
+	["account-mail"]: UseAccountMailProps,
 	["account-row"]: UseAccountRowProps,
 	["action-tiles"]: UseActionTilesProps,
 	["activity-bar"]: UseActivityBarProps,
@@ -9322,6 +9369,10 @@ type UseProps = {
 	["lightbox"]: UseLightboxProps,
 	["line-chart"]: UseLineChartProps,
 	["list"]: UseListProps,
+	["listing-card"]: UseListingCardProps,
+	["listing-comfortable"]: UseListingComfortableProps,
+	["listing-console"]: UseListingConsoleProps,
+	["listing"]: UseListingProps,
 	["loading"]: UseLoadingProps,
 	["mail-row"]: UseMailRowProps,
 	["markdown-editor"]: UseMarkdownEditorProps,
@@ -9462,6 +9513,7 @@ type UseProps = {
 	["week-calendar"]: UseWeekCalendarProps,
 	["workspace-rail"]: UseWorkspaceRailProps,
 	["writing-stats"]: UseWritingStatsProps,
+	["year-bars"]: UseYearBarsProps,
 }
 
 -- The Props of the component `name`, or `any` for a name it does not

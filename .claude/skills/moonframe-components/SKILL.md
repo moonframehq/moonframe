@@ -415,6 +415,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 
 | Component | Category | Use it for |
 | --- | --- | --- |
+| [`account-mail`](#account-mail) | Accounts | Showing the user's own mail from an account in the `accounts` provider. It asks for it, holds it and draws it: write no requests of your own for that. For mail from anywhere else fill a `listing`. |
 | [`account-row`](#account-row) | Accounts | A settings page or panel listing what the app can connect to (mail, model providers, forges), one row each. The mod keeps which is open and draws that service's `sign-in` as the child. For any other setting use `settings-row`. |
 | [`sign-in`](#sign-in) | Accounts | Connecting an account: a mail server, a model provider, a forge. Put it in a `dialog`, a settings page, or under an `account-row`. The provider at `to` keeps the sign-in and publishes `auth`; the mod drawing this must be one it takes sign-ins from. For GitHub and GitLab use `forge-sign-in`. |
 | [`agent-run`](#agent-run) | Agents | Show what an agent started through `app.acp` is doing or did, with Stop and the answers to its permission questions. For the Send feedback dialog, which lists runs with this, use `feedback`; for a chat transcript use `chat-message`. |
@@ -601,12 +602,18 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`variant-grid`](#variant-grid) | Layout | Showing the user several versions of a whole app or screen at once so they can pick one: `moonframe variants open` builds a throwaway mod around it. For small ideas drawn live from components use `mockups`; for choices inside the app use `choice-cards`. |
 | [`activity-feed`](#activity-feed) | Lists | An inbox of conversation activity (mentions, thread replies, reactions, invites, pins) in a chat or workspace app. For system error/success/info alerts use `notification-drawer`; for email rows use `mail-row`; for chronological audit events use `timeline`. |
 | [`board-card`](#board-card) | Lists | Items in a `kanban-column`: deals, tickets, tasks, candidates. For a row in a list use `task-row` or `list`; for a pull request use `pr-row`. |
+| [`console-lines`](#console-lines) | Lists | Inside `listing`, or for a dense view of your own that should look like its console. |
 | [`document-row`](#document-row) | Lists | The list of documents in a writing or notes app (drafts, articles, notes), stacked in a scrolling column beside the editor. For mail use `mail-row`; for tasks use `task-row`; for files in folders use `tree` or `file-tree`; for a plain row use `list`. |
 | [`group-header`](#group-header) | Lists | A heading inside a list that groups its rows by state or owner ("Needs you 3", "Waiting 3", a machine with its online dot). For a sidebar's own sections use `sidebar-section`; for a heading over arbitrary content use `section`; for nested rows use `tree`. |
 | [`kanban-column`](#kanban-column) | Lists | Each stage of a kanban board (deals, tickets, tasks by status); put several in a row that scrolls sideways and fill them with `board-card`. For a list grouped by status without columns use `group-header` over rows. |
 | [`level-row`](#level-row) | Lists | Rows of a breakdown where each part is read on its own scale: leads by status, a funnel's stages, tickets by priority. For parts of one whole with shares use `ratio-row` or `share-bar`; for one fraction with a percentage use `meter`; for a quota use `usage-bar`. |
 | [`list`](#list) | Lists | A plain selectable list of rows with label, detail and badge. For rich rows (status, icons, two lines) use `agent-row`, `workspace-row` or `tree`. |
-| [`mail-row`](#mail-row) | Lists | Each row of an inbox or a mailbox's message list; stack them in a `ui.list` (rows of one height) or a scrolling column, under `segmented` category tabs. For tasks use `task-row`; for pull requests use `pr-row`; for a plain selectable row use `list`; for the open message's header use `message-header`. |
+| [`listing`](#listing) | Lists | Whenever something is listed that has dates, names and titles: mail, messages, invoices, orders, issues, search results. For the user's own mail use `account-mail`, which fills one by itself; for the few first rows in a chat or a card use `listing-card`; for a grid of values to sort or edit use `data-table`; for one row in a list of your own use `mail-row`. |
+| [`listing-card`](#listing-card) | Lists | In a chat, a dashboard or a popover, where a whole `listing` is too much. For the whole list use `listing`. |
+| [`listing-comfortable`](#listing-comfortable) | Lists | Inside `listing` only, which switches to it. |
+| [`listing-console`](#listing-console) | Lists | Inside `listing` only, which switches to it. |
+| [`listing-data`](#listing-data) | Lists | Inside `listing` and `listing-card` only, or a listing of your own look. |
+| [`mail-row`](#mail-row) | Lists | Each row of an inbox of your own design (a whole one, with filters, an open message and keys, is `listing`); stack them in a `ui.list` (rows of one height) or a scrolling column, under `segmented` category tabs. For tasks use `task-row`; for pull requests use `pr-row`; for a plain selectable row use `list`; for the open message's header use `message-header`. |
 | [`member-list`](#member-list) | Lists | Show who is in a channel, workspace or team alongside a conversation. Pass `groups` for role sections (Admins, Members) or flat `members` to auto-group into Online and Offline. Use `member-row` for a standalone row. |
 | [`member-row`](#member-row) | Lists | List people in a right-hand member sidebar, channel roster, DM switcher or search results. Group several with `member-list`; show full details on click with `profile-card`. |
 | [`ratio-row`](#ratio-row) | Lists | Lists of parts of a whole: where signups came from, top countries, devices, tiers. Stack them in a column; give `share` for the bar under each. For a bar of all the parts at once use `share-bar`; for a data grid use `table`. |
@@ -615,6 +622,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`t3-thread`](#t3-thread) | Lists | Use for one thread from app.t3 in a project sidebar or session overview. Set expanded to show its worktree, provider and update time. |
 | [`task-row`](#task-row) | Lists | Rows of tasks, to-dos, habits or events in a planner, an inbox or a day view; stack them in a column under `section` headings. For a plain selectable row use `list`; for pull requests use `pr-row`. |
 | [`tree`](#tree) | Lists | Nested rows: a file tree in a review, worktrees under a repository, agents and their sub-agents. For flat rows use `list`; for a heading over a group of rows use `group-header`; for one foldable block use `collapsible`. |
+| [`year-bars`](#year-bars) | Lists | Over a list that goes back years, or is searched a year at a time; `listing` has it built in. For other quantities use `bar-chart`. |
 | [`call-pip`](#call-pip) | Messaging | Floated in the corner of a 1-to-1 messaging app while a call is active. For multi-participant meeting grids use `call-stage`. Needs the `messaging` Cargo feature (on in the starter app). |
 | [`channel-browser`](#channel-browser) | Messaging | Browsing and joining public or private channels and groups in a team-chat workspace. For the active channel list in the left sidebar use `channel-row`. |
 | [`channel-header`](#channel-header) | Messaging | The top bar above a team-chat message stream in Slack, Discord, or Teams. For email message headers use `message-header`; for window chrome use `title-bar`. |
@@ -684,6 +692,32 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`terminal`](#terminal) | Terminals | A live shell (alacritty engine) filling its space: a pane, a bottom panel. |
 
 ### Accounts
+
+#### `account-mail`
+
+**Account Mail.** The mail of an account the user signed in to, such as Fastmail: the inbox, or a search through all its years with its progress, as a `listing` with the open message beside it.
+
+**When:** Showing the user's own mail from an account in the `accounts` provider. It asks for it, holds it and draws it: write no requests of your own for that. For mail from anywhere else fill a `listing`.
+
+| Prop | Meaning |
+| --- | --- |
+| `account` | the account's id in `accounts` (default "fastmail"), one that speaks JMAP |
+| `id` | an id of its own |
+| `limit` | how many messages of the inbox (default 200) |
+| `look` | "comfortable" (default) or "console" |
+| `pick` | the id of the message that answers what was asked: marked, and opened |
+| `search` | words to search all mail for, one text or a list of them, with from: to: cc: subject: body: has:attachment after:2024-01-31 before: and "exact words"; without it, the inbox |
+| `to` | where its requests go (default "provider:accounts"; "parent" sends them to the mod, as a demo does) |
+
+```lua
+local account_mail = use "account-mail"
+account_mail { id = "inbox" }
+
+-- What a search finds, a year at a time:
+account_mail { id = "found", search = { "washing machine", "from:darty has:attachment" } }
+```
+
+A whole mod using it, with state: `app/components/demos/account-mail.luau`.
 
 #### `account-row`
 
@@ -6602,6 +6636,18 @@ local board_card = use "board-card"
 board_card { amount = "$98,000", badge = "At risk", badge_tone = "danger", date = "Nov 13", owner = "TO", subtitle = "Platform renewal", title = "Lumen Retail", tone = "danger" }
 ```
 
+#### `console-lines`
+
+**Console Lines.** The functions that draw a dense console look: lines, bars and key hints in a monospace font.
+
+**When:** Inside `listing`, or for a dense view of your own that should look like its console.
+
+```lua
+local console_lines = use "console-lines"
+
+console_lines { shows = true }
+```
+
 #### `document-row`
 
 **Document Row.** A document in a library list: bold title, a two-line excerpt, the date it changed and its word count, a star for favourites; selectable.
@@ -6749,11 +6795,138 @@ list { rows = { { badge = "3", detail = "~/code/app", id = "main", label = "main
 
 A whole mod using it, with state: `app/components/demos/list.luau`.
 
+#### `listing`
+
+**Listing.** A list to look through: bars of its years, an inbox of rows and the one opened beside them, with filters, find, keys, search progress and files. Comfortable, or a dense console. It draws `items`, or follows a provider that searches.
+
+**When:** Whenever something is listed that has dates, names and titles: mail, messages, invoices, orders, issues, search results. For the user's own mail use `account-mail`, which fills one by itself; for the few first rows in a chat or a card use `listing-card`; for a grid of values to sort or edit use `data-table`; for one row in a list of your own use `mail-row`.
+
+| Prop | Meaning |
+| --- | --- |
+| `empty` | what to say while there are no rows and no search runs: { title, message?, icon? } |
+| `first` | the oldest year, when it is not the oldest row's |
+| `full` | there are more than these |
+| `hits` | which search found what: { search's place, row's id } each |
+| `id` | an id of its own |
+| `items` | the rows: { id, from, subject, text?, sent? ("2026-03-14", or with a time), body?, unread?, files? (a paperclip), size? }. Newest first by `sent`; without it, as given. `body` is all of it, shown when opened |
+| `last` | the newest year |
+| `look` | "comfortable" (default) or "console", until the user picks one |
+| `message` | the open one where `body` won't do: the parent hears { open = id } and answers with { id, subject, from, email?, to?, cc?, date?, text, cut?, files?, error? }; `files` are { name, size, opens?, saves? } |
+| `pick` | the id of the row to mark as the best match |
+| `refresh` | a button, and `r`, that send "refresh" |
+| `saved` | what became of files, by "<id>:<place>": { name, opened?, error? }, after the parent heard { save = { id, file } } or { show = ... } |
+| `searches` | what was searched for: { text, state (running, done, stopped, failed), found, read, years, reading?, more?, seconds?, error? }; the one running shows its progress, and Stop sends "stop" |
+| `source` | instead of `items`, a provider that sends them, such as "provider:msgvault" |
+| `words` | what rows are called: { one = "invoice", many?, title? (the console's), who? (its FROM), what? (its SUBJECT), source? } |
+
+```lua
+local listing = use "listing"
+listing {
+	id = "invoices",
+	words = { one = "invoice", who = "SHOP", what = "FOR" },
+	items = {
+		{ id = "a1", from = "Harbour Power", subject = "March electricity", text = "64.20", sent = "2026-03-14", body = "Your March bill is 64.20." },
+	},
+}
+
+-- Where opening one takes asking for it, `update` hears { open = id }:
+listing { id = "orders", items = rows, message = state.opened }
+```
+
+A whole mod using it, with state: `app/components/demos/listing.luau`.
+
+#### `listing-card`
+
+**Listing Card.** The first rows of a `listing`, the best match on top: how far its search is, and a button to show them all.
+
+**When:** In a chat, a dashboard or a popover, where a whole `listing` is too much. For the whole list use `listing`.
+
+| Prop | Meaning |
+| --- | --- |
+| `board` | with `source`, whose list: a chat's window, `window-<number>` |
+| `full` | there are more than these |
+| `id` | one of its own |
+| `items` | the rows, as `listing` takes them; the parent hears "all" when all are asked for |
+| `look` | "comfortable" (default) or "console" |
+| `made` | with `source`, a send { to, msg } for when the window with all of them is there |
+| `pick` | the id of the best match |
+| `searches` | as `listing` takes them; the one running shows its progress |
+| `source` | instead of `items`, a provider that sends them |
+| `words` | what rows are called, as `listing` takes it |
+
+**Styles:** `.listing-card` `.listing-card-all` `.listing-card-all:hover` `.listing-card-console` `.listing-card-head`
+
+```lua
+local listing_card = use "listing-card"
+
+listing_card { id = "example", items = { { from = "Harbour Power", id = 1, sent = "2026-03-14", subject = "March electricity", text = "64.20, paid by card" }, { from = "Northwind Air", id = 2, sent = "2025-09-02", subject = "Lisbon, two seats", text = "212.00, paid by card" } }, words = { one = "invoice" } }
+```
+
+#### `listing-comfortable`
+
+**Listing Comfortable.** The comfortable look of a `listing`: a bar a year, an inbox of rows and the open one.
+
+**When:** Inside `listing` only, which switches to it.
+
+| Prop | Meaning |
+| --- | --- |
+| `held` | what `listing-data` holds |
+| `name` | what the list is of |
+| `open` | the row open |
+| `refresh` | it has a refresh button |
+| `rows` | the rows that pass its filters |
+| `state` | the listing's own state |
+| `width` | the pixels it has |
+| `words` | what rows are called, as `listing` takes it |
+
+**Styles:** `.listing-comfortable-beside` `.listing-comfortable-file` `.listing-comfortable-head` `.listing-comfortable-search` `.listing-comfortable-search:hover` `.listing-comfortable-search:selected`
+
+```lua
+local listing_comfortable = use "listing-comfortable"
+
+listing_comfortable { held = { about = { first = 2024, last = 2026, searches = {  } }, by_id = {  }, files = {  }, heard = 0, hits = {  }, last = {  }, open = {  }, rows = {  } }, rows = {  }, state = {  }, width = 600 }
+```
+
+#### `listing-console`
+
+**Listing Console.** The console look of a `listing`: a dense monospace line a row, moved through by keys.
+
+**When:** Inside `listing` only, which switches to it.
+
+| Prop | Meaning |
+| --- | --- |
+| `held` | what `listing-data` holds |
+| `name` | what the list is of |
+| `open` | the row open |
+| `refresh` | it can be refreshed |
+| `rows` | the rows that pass its filters |
+| `state` | the listing's own state |
+| `width` | the pixels it has |
+| `words` | what rows are called, as `listing` takes it |
+
+```lua
+local listing_console = use "listing-console"
+
+listing_console { held = { about = { first = 2024, last = 2026, searches = {  } }, by_id = {  }, files = {  }, heard = 0, hits = {  }, last = {  }, open = {  }, rows = {  } }, rows = {  }, state = {  }, width = 600 }
+```
+
+#### `listing-data`
+
+**Listing Data.** The functions that hold, filter and count what a `listing` shows; it draws nothing.
+
+**When:** Inside `listing` and `listing-card` only, or a listing of your own look.
+
+```lua
+local listing_data = use "listing-data"
+
+listing_data { shows = true }
+```
+
 #### `mail-row`
 
 **Mail Row.** A message in a mailbox: avatar with an unread dot, sender, thread count, star and time, a status pill before the subject, a preview line and the account; the chosen one has an accent bar.
 
-**When:** Each row of an inbox or a mailbox's message list; stack them in a `ui.list` (rows of one height) or a scrolling column, under `segmented` category tabs. For tasks use `task-row`; for pull requests use `pr-row`; for a plain selectable row use `list`; for the open message's header use `message-header`.
+**When:** Each row of an inbox of your own design (a whole one, with filters, an open message and keys, is `listing`); stack them in a `ui.list` (rows of one height) or a scrolling column, under `segmented` category tabs. For tasks use `task-row`; for pull requests use `pr-row`; for a plain selectable row use `list`; for the open message's header use `message-header`.
 
 | Prop | Meaning |
 | --- | --- |
@@ -7093,6 +7266,33 @@ tree { selected = state.selected, guides = true, nodes = {
 ```
 
 A whole mod using it, with state: `app/components/demos/tree.luau`.
+
+#### `year-bars`
+
+**Year Bars.** A list's years as bars or as one line of cells: which a search has read, which it reads, and what it found in each.
+
+**When:** Over a list that goes back years, or is searched a year at a time; `listing` has it built in. For other quantities use `bar-chart`.
+
+| Prop | Meaning |
+| --- | --- |
+| `cells` | one line of cells instead of bars |
+| `counts` | how many there are, by year |
+| `first` | the oldest year |
+| `last` | the newest |
+| `noun` | what is counted, in the tooltips (default "message") |
+| `picked` | the one the list is filtered by |
+| `reading` | the year being read |
+| `running` | a search is at work: those older than `reading` show as not read |
+| `to` | mod to send `{ year }` to, if not the drawing one |
+| `width` | the pixels it has |
+
+**Styles:** `.year-bars-bar` `.year-bars-bar:hover` `.year-bars-bar:selected`
+
+```lua
+local year_bars = use "year-bars"
+
+year_bars {}
+```
 
 ### Messaging
 

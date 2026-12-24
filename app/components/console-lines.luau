@@ -1,5 +1,5 @@
--- The pieces of the console look: one monospace line a message, inverse bars
--- and key hints. `mail_lines {}` gives the functions.
+-- The pieces of the console look: one monospace line a row, inverse bars
+-- and key hints. `console_lines {}` gives the functions.
 
 local SIZE = 11.5
 -- How high a line is.
@@ -22,7 +22,7 @@ local function rule(...: any): any
 	return ui.row { height = HIGH, shrink = false, align = "center", style = { gap = 8, padding = { 0, 8 }, background = "secondary" }, ... }
 end
 
-type Look = { narrow: boolean?, size: boolean?, pick: number?, selected: number? }
+type Look = { narrow: boolean?, size: boolean?, pick: any, selected: any, who: string?, what: string? }
 
 local function message(row: any, look: Look, index: number, msg: any): any
 	local on = look.selected == row.id
@@ -40,14 +40,14 @@ local function message(row: any, look: Look, index: number, msg: any): any
 			background = if on then "accent" elseif index % 2 == 0 then "muted-foreground/5" else nil,
 			color = if on then "accent-foreground" else nil,
 		},
-		cell(8, if pick then "★" else "", if on then nil else "accent", "bold"),
+		cell(8, if pick then "★" elseif row.unread then "•" else "", if on then nil else "accent", "bold"),
 		cell(58, row.date or "", quiet),
-		cell(if look.narrow then 84 else 104, row.from, nil, if pick then "bold" else "medium"),
+		cell(if look.narrow then 84 else 104, row.from or "", nil, if pick then "bold" else "medium"),
 		ui.row {
 			grow = true,
 			style = { gap = 8, clip = true },
-			ui.row { shrink = look.narrow == true, hug = true, max_width = 420, mono(row.subject, nil, if pick then "bold" else nil) },
-			not look.narrow and ui.row { grow = true, mono(row.text, quiet) },
+			ui.row { shrink = look.narrow == true, hug = true, max_width = 420, mono(row.subject or "", nil, if pick then "bold" else nil) },
+			not look.narrow and ui.row { grow = true, mono(row.text or "", quiet) },
 		},
 		cell(8, if row.files then "@" else "", quiet),
 		look.size and cell(36, row.size or "", quiet, nil, true),
@@ -58,8 +58,8 @@ local function columns(look: Look): any
 	return rule(
 		cell(8, ""),
 		cell(58, "DATE", "muted"),
-		cell(if look.narrow then 84 else 104, "FROM", "muted"),
-		ui.row { grow = true, mono(if look.narrow then "SUBJECT" else "SUBJECT / TEXT", "muted") },
+		cell(if look.narrow then 84 else 104, look.who or "FROM", "muted"),
+		ui.row { grow = true, mono(if look.narrow or look.what then look.what or "SUBJECT" else "SUBJECT / TEXT", "muted") },
 		cell(8, "@", "muted"),
 		look.size and cell(36, "SIZE", "muted", nil, true)
 	)
@@ -110,15 +110,15 @@ end
 local all = { SIZE = SIZE, HIGH = HIGH, mono = mono, cell = cell, strip = strip, rule = rule, message = message, columns = columns, query = query, tally = tally, keys = keys }
 
 return component {
-	title = "Mail Lines",
-	category = "Simple",
+	title = "Console Lines",
+	category = "Lists",
 	icon = "rows-4",
-	description = "The functions that draw the console look of a list of mail: lines, bars and key hints in a monospace font.",
-	when = "Inside `mail-window` and `mail-card` only.",
+	description = "The functions that draw a dense console look: lines, bars and key hints in a monospace font.",
+	when = "Inside `listing`, or for a dense view of your own that should look like its console.",
 	props = {},
 	example = { shows = true },
 
 	build = function(props: any): any
-		return if props.shows then strip(mono("MSGVAULT", nil, "bold"), mono "37 found") else all
+		return if props.shows then strip(mono("ORDERS", nil, "bold"), mono "37 found") else all
 	end,
 }

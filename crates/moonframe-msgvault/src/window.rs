@@ -7,13 +7,13 @@ use {
 };
 
 /// As its agent would write it, which may change it later.
-const SOURCE: &str = r#"local mail_window = use "mail-window"
+const SOURCE: &str = r#"local listing = use "listing"
 
 return mod {
 	tab = { title = "Mail", icon = "mail", props = { chat = "right", width = 380 } },
 	agents = true,
 	view = function()
-		return mail_window { id = "mail" }
+		return listing { id = "mail", source = "provider:msgvault" }
 	end,
 }
 "#;
@@ -46,7 +46,7 @@ pub(crate) fn make(app: Option<&Editable>, name: &str) -> Result<(), String> {
             .map_err(|error| format!("{}: {error}", folder.display())),
         Err(error) if error.kind() == ErrorKind::AlreadyExists => {
             let shows = fs::read_to_string(folder.join("main.luau"))
-                .is_ok_and(|source| source.contains("mail-window"));
+                .is_ok_and(|source| source.contains("provider:msgvault"));
             if shows {
                 return Ok(());
             }
