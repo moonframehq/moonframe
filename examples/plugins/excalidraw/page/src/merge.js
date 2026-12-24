@@ -16,6 +16,8 @@ const LOOK = [
 ];
 // Between an arrow's end and the shape it points at.
 const GAP = 6;
+// How Excalidraw rounds each shape's corners, where it does.
+const ROUND = { rectangle: { type: 3 }, diamond: { type: 2 } };
 // Most bytes the outline takes, as `ui.diagram`'s.
 const MOST = 16 * 1024;
 
@@ -147,6 +149,57 @@ class Scene {
     }
   }
 
+  /** The ends of lines tied to `id`, for `tie` once it is drawn anew. */
+  ties(id) {
+    return [...this.by.values()].flatMap((line) =>
+      ["startBinding", "endBinding"]
+        .filter((side) => !line.isDeleted && line[side]?.elementId === id)
+        .map((side) => ({ line: line.id, side, binding: line[side] })));
+  }
+
+  tie(id, ties) {
+    for (const { line, side, binding } of ties) this.patch(line, { [side]: binding });
+    const bound = [...new Set(ties.map((t) => t.line))].map((line) => ({ id: line, type: "arrow" }));
+    if (bound.length) {
+      this.patch(id, { boundElements: [...(this.by.get(id).boundElements ?? []), ...bound] });
+      this.moved.add(id);
+    }
+  }
+
+  /** Puts the elements `listed` in that order. When the agent `reordered`
+   * them they trade places among themselves; if not, only the `fresh` ones
+   * move, under the listed one that comes next. The user's stay where they
+   * are, and a label goes with what it is on. */
+  restack(listed, fresh, reordered) {
+    const on = new Map();
+    const units = [];
+    for (const id of this.order) {
+      const { containerId } = this.by.get(id);
+      if (containerId && this.by.has(containerId)) {
+        on.set(containerId, [...(on.get(containerId) ?? []), id]);
+      } else units.push(id);
+    }
+    let order;
+    if (reordered) {
+      const ours = new Set(listed);
+      let next = 0;
+      order = units.map((id) => (ours.has(id) ? listed[next++] : id));
+    } else {
+      const under = new Map();
+      let held = [];
+      for (const id of listed) {
+        if (fresh.has(id)) held.push(id);
+        else {
+          under.set(id, held);
+          held = [];
+        }
+      }
+      order = units.filter((id) => !fresh.has(id)).flatMap((id) => [...(under.get(id) ?? []), id]);
+      order.push(...held);
+    }
+    this.order = order.flatMap((id) => [id, ...(on.get(id) ?? [])]);
+  }
+
   /** Runs a line to where the shapes at its ends are now. */
   route(id) {
     const line = this.live(id);
@@ -229,6 +282,8 @@ function wrong(item, listed, scene) {
   if (typeof item?.id !== "string" || !/^[\w:-]{1,64}$/.test(item.id)) {
     return "an element needs an `id` of letters, digits, - and _";
   }
+  // Excalidraw looks ids up in plain objects, where these are always there.
+  if (item.id in Object.prototype) return `${item.id}: that id can't be used, take another`;
   if (!SHAPES.has(item.type) && !LINES.has(item.type) && item.type !== "text") {
     return `${item.id}: no type \`${item.type}\``;
   }
@@ -273,6 +328,13 @@ function create(scene, item, make) {
   }
 }
 
+/** Makes the shape `id` a `type`, keeping its place, words and arrows. */
+function reshape(scene, id, type) {
+  const { roundness } = scene.live(id);
+  scene.patch(id, { type, roundness: roundness ? ROUND[type] ?? null : null });
+  scene.moved.add(id);
+}
+
 /** Writes the fields of `item` that differ from `last` over the drawing. */
 function revise(scene, item, last, make) {
   const { id } = item;
@@ -314,37 +376,46 @@ function revise(scene, item, last, make) {
 }
 
 /**
- * The drawing `elements` once an agent that last listed `given` (by id)
- * lists `next`, and drops the user's own elements named in `remove`.
+ * The drawing `elements` once an agent that last listed `given` lists `next`,
+ * and drops the user's own elements named in `remove`. The `given` it returns
+ * is for the next call.
  * `make` is Excalidraw's `convertToExcalidrawElements`, keeping ids.
  */
 export function apply(elements, given, next, remove, make) {
   const scene = new Scene(elements);
+  const lasts = new Map(given.map((item) => [item.id, item]));
   const listed = new Set(next.map((item) => item?.id));
   const problems = [];
-  const kept = {};
-  for (const id of Object.keys(given)) {
+  const kept = new Map();
+  const fresh = new Set();
+  for (const id of lasts.keys()) {
     if (!listed.has(id)) scene.drop(id);
   }
   for (const id of remove) scene.drop(id);
   // Lines last: what they join has to be there.
   const lines = (item) => (LINES.has(item?.type) ? 1 : 0);
   for (const item of [...next].sort((a, b) => lines(a) - lines(b))) {
-    const problem = wrong(item, listed, scene) ?? (kept[item.id] ? `${item.id}: listed twice` : null);
+    const last = lasts.get(item?.id);
+    const problem = wrong(item, listed, scene) ?? (kept.has(item.id) ? `${item.id}: listed twice` : null);
     if (problem) {
       problems.push(problem);
-      if (given[item?.id]) kept[item.id] = given[item.id];
+      if (last && !kept.has(item.id)) kept.set(item.id, last);
       continue;
     }
-    const last = given[item.id];
     const live = scene.live(item.id);
-    kept[item.id] = item;
+    kept.set(item.id, item);
     if (last && !live) continue; // The user deleted it.
-    if (live && live.type === item.type) {
+    if (live && SHAPES.has(live.type) && SHAPES.has(item.type)) {
+      if (item.type !== live.type && item.type !== last?.type) reshape(scene, item.id, item.type);
+      revise(scene, item, last ?? {}, make);
+    } else if (live?.type === item.type) {
       revise(scene, item, last ?? {}, make);
     } else {
+      const ties = live && !LINES.has(item.type) ? scene.ties(item.id) : [];
       if (live) scene.drop(item.id);
+      else fresh.add(item.id);
       create(scene, item, make);
+      scene.tie(item.id, ties);
     }
   }
   for (const line of scene.all()) {
@@ -352,7 +423,11 @@ export function apply(elements, given, next, remove, make) {
       scene.route(line.id);
     }
   }
-  return { elements: scene.all(), given: kept, problems };
+  const order = [...listed].filter((id) => kept.has(id));
+  const before = [...lasts.keys()].filter((id) => kept.has(id));
+  const reordered = !same(before, order.filter((id) => lasts.has(id)));
+  if (fresh.size || reordered) scene.restack(order.filter((id) => scene.live(id)), fresh, reordered);
+  return { elements: scene.all(), given: order.map((id) => kept.get(id)), problems };
 }
 
 /** What the drawing shows, in words, for an agent: one line an element,
@@ -360,6 +435,7 @@ export function apply(elements, given, next, remove, make) {
 export function outline(elements, selected, given, problems = []) {
   const live = elements.filter((e) => !e.isDeleted);
   const by = new Map(live.map((e) => [e.id, e]));
+  const ours = new Set(given.map((item) => item.id));
   const label = (e) => {
     const bound = (e.boundElements ?? []).find((b) => b.type === "text" && by.has(b.id));
     const text = bound ? by.get(bound.id) : e.type === "text" ? e : null;
@@ -373,7 +449,7 @@ export function outline(elements, selected, given, problems = []) {
     if (from || to) line += ` ${from ?? "?"} -> ${to ?? "?"}`;
     else line += ` at ${n(e.x)},${n(e.y)} size ${n(e.width)}x${n(e.height)}`;
     if (e.backgroundColor && e.backgroundColor !== "transparent") line += ` fill ${e.backgroundColor}`;
-    if (!given[e.id]) line += " theirs";
+    if (!ours.has(e.id)) line += " theirs";
     if (selected[e.id]) line += " selected";
     return line;
   });

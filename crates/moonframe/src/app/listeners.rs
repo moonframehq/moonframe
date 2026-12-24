@@ -57,8 +57,8 @@ pub(super) fn flush_on_quit(cx: &mut Context<MoonframeApp>) {
     cx.on_app_quit(|app, _| {
         app.workspace.flush();
         app.browsers.flush();
-        #[cfg(all(feature = "excalidraw", target_os = "macos"))]
-        crate::excalidraw::flush();
+        #[cfg(all(feature = "web-view", target_os = "macos"))]
+        crate::web_view::flush();
         async {}
     })
     .detach();

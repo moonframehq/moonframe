@@ -62,8 +62,6 @@ mod drop_corner;
 mod e2e;
 mod edit_menu;
 mod embed;
-#[cfg(all(feature = "excalidraw", target_os = "macos"))]
-mod excalidraw;
 #[cfg(feature = "profiler")]
 mod frame_log;
 mod front_selection;
@@ -145,6 +143,8 @@ mod video;
 mod video;
 mod view_access;
 mod web_page;
+#[cfg(all(feature = "web-view", target_os = "macos"))]
+mod web_view;
 mod window_flags;
 mod window_material;
 mod zoom;

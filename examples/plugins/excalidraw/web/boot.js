@@ -3,7 +3,6 @@
 // those bytes in place of it. One without (the Chinese one, left out of the
 // bundle) falls back to the system's.
 (() => {
-  if (window.origin !== "null") throw new Error("not in an opaque origin");
   const Face = window.FontFace;
   const bytes = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
   window.FontFace = function (family, source, descriptors) {

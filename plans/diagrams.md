@@ -457,7 +457,7 @@ As built:
 - Labels wrap closer to a box's edges and shrink to 84 % before they are cut,
   the same in the view and in exports (`label.rs`).
 
-### 9. Excalidraw (done, macOS)
+### 9. Excalidraw (done, macOS, as a plugin)
 
 For sketches, freehand, pictures and the hand-drawn look, the real editor
 rather than an imitation: `diagram-board` stays what an agent uses for a
@@ -465,32 +465,31 @@ structured diagram.
 
 As built:
 
-- The `excalidraw` component over `ui.excalidraw`, a native view behind the
-  `excalidraw` feature (on in the starter): Excalidraw 0.18.1 from
-  `crates/moonframe/third_party/excalidraw`, pinned and with its licenses,
-  1.5 MB in the app. Where there is none (Linux, Windows) the component draws
-  the same elements on a `diagram-board`.
-- Its page is under a folder app's policy (opaque origin, no network, no
-  fonts: they come as bytes), on a scheme of its own. `ui.browser` gained
-  nothing.
-- The host keeps the drawing (`excalidraw/store.rs`): 1,000 labelled boxes
-  are 1.1 MB, past what a mod may hold. The page sends the elements that
-  changed, and a thread of the drawing's own saves them as a plain
-  `.excalidraw` file.
-- A mod lists `elements`; the page writes only the fields that changed in
-  that list since the last one (`merge.js`). Excalidraw's own
-  `reconcileElements` takes whole elements, which loses one side's change
-  when both touched the same shape.
+- A plugin, `examples/plugins/excalidraw`: Excalidraw 0.18.1 (pinned, with its
+  licenses, 3.8 MB), the `excalidraw` component and a tab. No app carries any
+  of it until it is installed. Simple tells its agent of it only then.
+- Under it, `ui.web_view` (the `web-view` feature, on in the starter): a page
+  any package brings, under a folder app's policy (opaque origin, no network),
+  that talks with its mod. Where there is none (Linux, Windows) the component
+  draws the same elements on a `diagram-board`.
+- The host keeps the drawing (`web_view/store.rs`): 1,000 labelled boxes are
+  1.1 MB, past what a mod may hold. The page keeps each element by name, so
+  only those that changed are sent, to a thread that saves them.
+- A mod lists `elements`; the page writes only the fields that changed in that
+  list since the last one (`merge.js`). Excalidraw's own `reconcileElements`
+  takes whole elements, which loses one side's change when both touched the
+  same shape.
 - An agent's `look` reads an outline the page writes, as a board's.
 - At most four pages at once, each a process of 100 MB or more: the one out
-  of sight longest goes, and comes back from its file.
+  of sight longest closes, and comes back from what it kept.
 - Measured in a release build with 900 labelled boxes: a drag costs the main
-  thread under 0.1 ms per report, an agent's edit about 1.5 ms, an idle
-  drawing no frames. WebKit makes a web view on the main thread only: about
-  130 ms for the app's first, 50 ms for each after it, once per page.
+  thread under 0.5 ms each time the outline changes, an agent's edit about
+  1.2 ms, an idle drawing no frames. WebKit makes a web view on the main
+  thread only: about 125 ms for the app's first, 50 ms for each after it,
+  each time a page opens.
 
 Not yet: Windows (its web view has to be placed and hidden by hand, as
-`ui.browser`'s), importing an `.excalidraw` file into `ui.diagram`, frames and
+`ui.browser`'s), a repository of its own to install the plugin from, importing an `.excalidraw` file into `ui.diagram`, frames and
 pictures from an agent. The tldraw SDK is not open source and needs a license
 key in production, so only reading its files is worth weighing.
 

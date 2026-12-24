@@ -392,7 +392,7 @@ mod platform {
 
     impl Native {
         /// Builds a view of the host's own, as `builder` says.
-        #[cfg(all(feature = "excalidraw", target_os = "macos"))]
+        #[cfg(all(feature = "web-view", target_os = "macos"))]
         pub(crate) fn build(
             builder: WebViewBuilder<'static>,
             window: &mut Window,
@@ -491,7 +491,7 @@ mod platform {
         }
 
         /// Whether the page is on no screen: hidden, or in no window.
-        #[cfg(all(feature = "excalidraw", target_os = "macos"))]
+        #[cfg(all(feature = "web-view", target_os = "macos"))]
         pub(crate) fn hidden(&self) -> bool {
             let view = self.web_view();
             view.window().is_none() || view.isHiddenOrHasHiddenAncestor()

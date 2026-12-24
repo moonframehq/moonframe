@@ -687,33 +687,47 @@ ui.browser {
   it in the system browser.
 - **In the component browser** it shows its address and loads nothing.
 
-## Excalidraw
+## A page of your own
 
-`use "excalidraw"` is the Excalidraw editor, for a user and an agent to draw
-in together (macOS; elsewhere it draws its elements on a `diagram-board`):
+`ui.web_view` shows a page your package brings, for what Luau can't draw and a
+web app can: an editor, a chart library. macOS so far: draw something else
+where `app.capabilities["web-view"]` is false.
 
 ```lua
-local excalidraw = use "excalidraw"
-excalidraw {
-	id = "plan",                      -- the app keeps the drawing under it
-	elements = {
-		{ id = "cart", type = "rectangle", x = 0, y = 0, width = 170, height = 80, label = "Cart" },
-		{ id = "till", type = "ellipse", x = 320, y = 0, width = 170, height = 80, label = "Till" },
-		{ id = "pays", type = "arrow", from = "cart", to = "till" },
-	},
+ui.web_view {
+	id = "plan",               -- the host keeps what the page keeps under it
+	folder = "../web",         -- its index.html; relative to this file, in this package
+	data = { boxes = state.boxes },
+	outline = state.outline,   -- what it shows, in words: what an agent's `look` reads
 }
+-- in `update`: what the page sends
+if msg.page == "plan" then state.outline = msg.data.outline end
 ```
 
-- **The drawing is the app's**, not the mod's state: a scene is soon past
-  10,000 values. `elements` is what the mod wants in it. Only what changed in
-  that list since the last time is written, so what the user moved, renamed,
-  drew or deleted stays until the mod changes that same field.
-- **What the mod learns** is an outline in words, which `look` shows an
-  agent, with `theirs` for what the user drew and `selected`.
-- **Files:** the editor's own menu opens and exports `.excalidraw`, PNG and
-  SVG. A drawing the app keeps is such a file too, in the app's state.
-- **Limits:** four drawings have a page at once; one out of sight gives its
-  page up for a fifth, and is there again when shown.
+The page includes the host's script, `<script src="moonframe.js"></script>`
+before its own, and has `window.moonframe`:
+
+- `listen(fn)`: hears `data`, what it is now and each new one.
+- `send(value)`: arrives as `{ page = id, data = value }`. Up to 1 MB and
+  10,000 values, 120 a second.
+- `kept` and `keep({ name: value })`: values saved across launches, up to
+  64 MB; null forgets one. Name many small ones and keep those that changed:
+  only they cross over and mods never hold them, so this is the place for a
+  document too big for state.
+
+- **Sandbox:** a folder app's (see `ui.browser`): scripts, styles and pictures
+  from the folder only, no network, no module scripts, no font files (make a
+  `FontFace` from bytes), no `localStorage`. It learns only what its mod tells
+  it, so a plugin needs no permission for one. Files it makes ask where to be
+  saved.
+- **An idle page must stop drawing**: no `requestAnimationFrame` loop while
+  nothing moves.
+- **Dark:** the page gets the app's look as `prefers-color-scheme`.
+- **Working on it:** give `reload` a new value to load the page again.
+- **Limits:** four pages at once, each a process of 100 MB or more; one out of
+  sight closes for a fifth and opens again when shown, so keep what matters.
+
+`examples/plugins/excalidraw` is a whole one.
 
 ## Documents
 

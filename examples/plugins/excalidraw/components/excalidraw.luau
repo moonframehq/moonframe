@@ -1,14 +1,16 @@
 -- The Excalidraw editor, for a user and an agent (or any module) to draw in
 -- together: sketches, freehand, pictures, the hand-drawn look.
 --
--- The host keeps the drawing, as a scene is soon past what a mod may hold.
+-- The page (`web/`, built from `page/`) keeps the drawing with the host, as a
+-- scene is soon past what a mod may hold.
 -- `elements` says what the parent wants in it, and only what the parent
 -- changed there since the last time is written, so the user's changes stay.
 -- What comes back is an outline in words, handed to the view again so that
 -- an agent's `look` reads it.
 --
--- A build without the editor (Linux, Windows) draws the elements on a
--- `diagram-board`, where the user's changes are kept apart from these.
+-- Where there is no `ui.web_view` (Linux, Windows) this draws them on a
+-- `diagram-board`, where the user's changes are kept apart from these. It
+-- joins shapes but draws no loose lines, so it says how many it leaves out.
 
 local board = use "diagram-board"
 
@@ -23,10 +25,11 @@ type State = { outline: string? }
 
 local KINDS: { [string]: string } = { rectangle = "box", ellipse = "ellipse", diamond = "diamond", text = "text" }
 
--- The elements a `diagram-board` can draw: shapes, words, and arrows between
--- them.
-local function page(props: Props): any
+-- The elements a `diagram-board` can draw (shapes, words, and arrows between
+-- them), and how many others there are.
+local function page(props: Props): (any, number)
 	local shapes: { Item }, links: { Item } = {}, {}
+	local left = 0
 	for _, item in props.elements or {} do
 		local kind = KINDS[item.type]
 		if kind then
@@ -44,9 +47,11 @@ local function page(props: Props): any
 		elseif item.from and item.to then
 			local link: Item = { id = item.id, from = item.from, to = item.to, label = item.label, dashed = item.strokeStyle == "dashed" }
 			table.insert(links, link)
+		else
+			left += 1
 		end
 	end
-	return { id = "drawing", title = "Drawing", shapes = shapes, links = links, remove = props.remove }
+	return { id = "drawing", title = "Drawing", shapes = shapes, links = links, remove = props.remove }, left
 end
 
 return component {
@@ -75,20 +80,38 @@ return component {
 	end,
 
 	update = function(state: State, msg: any)
-		if type(msg) == "table" and type(msg.outline) == "string" then
-			state.outline = msg.outline
+		local said = if type(msg) == "table" and type(msg.data) == "table" then msg.data else {}
+		if type(said.outline) == "string" then
+			state.outline = said.outline
+		elseif type(said.link) == "string" and string.match(said.link, "^https?://") then
+			return state, { { to = "app:open", msg = said.link } }
 		end
 		return state
 	end,
 
 	build = function(props: Props, state: State, app: any)
-		if app and app.capabilities and app.capabilities.excalidraw then
+		if app and app.capabilities and app.capabilities["web-view"] then
 			return ui.column {
 				grow = true,
 				gap = "none",
-				ui.excalidraw { id = props.id, elements = props.elements, remove = props.remove, show = props.show, outline = state.outline },
+				ui.web_view {
+					id = props.id,
+					folder = "../web",
+					data = { id = props.id, elements = props.elements, remove = props.remove, show = props.show },
+					outline = state.outline,
+				},
 			}
 		end
-		return board { id = `excalidraw-{props.id}`, pages = { page(props) } }
+		local drawn, left = page(props)
+		local canvas = board { id = `excalidraw-{props.id}`, pages = { drawn } }
+		if left == 0 then
+			return canvas
+		end
+		return ui.column {
+			grow = true,
+			gap = "sm",
+			ui.text { class = "muted", `Not shown: {left} loose {if left == 1 then "line" else "lines"}. Only the Excalidraw editor draws them, on macOS.` },
+			canvas,
+		}
 	end,
 }

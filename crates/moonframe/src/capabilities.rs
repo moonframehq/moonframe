@@ -40,7 +40,6 @@ fn compiled() -> std::collections::BTreeMap<String, bool> {
         "dock",
         "docs",
         "documents",
-        "excalidraw",
         "exec",
         "files",
         "forge",
@@ -94,12 +93,13 @@ fn compiled() -> std::collections::BTreeMap<String, bool> {
         "usage",
         "video",
         "wasm",
+        "web-view",
         "words",
         // keep-sorted end
     ];
     // Its web view is macOS's so far.
     if !cfg!(target_os = "macos") {
-        compiled.insert("excalidraw".to_owned(), false);
+        compiled.insert("web-view".to_owned(), false);
     }
     compiled
 }

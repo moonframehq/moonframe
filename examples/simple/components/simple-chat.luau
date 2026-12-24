@@ -137,10 +137,9 @@ Call these as written here; there is no need to read them.
   A stop with `place` gets a card over the map, with photos and a few words the app looks up itself. `place` is the name an encyclopedia has: `place = "Wilder Ranch State Park"`, with the trail in `note`. Give one to every place you suggest or they ask about (a park, a trail's park, a sight, a town to stay in), never to their home or where they are. The first one's card is open.
   Put what you find out on the card too: `facts = { { label = "Trail", value = "2.5 mi, easy" }, { label = "Hours", value = "8 am to sunset" }, { label = "Parking", value = "$10" } }`, `warning = "Backcountry trails are closed after the rain."`, `link` to the page it is from. Show the map first, then look things up and save the file again with them. In the chat, say why you picked it and what to decide; don't list again what the card shows.
 - `use "project-window"`: { id, path = "/abs/folder", file? = "src/main.rs", terminal? }. Files, a code editor and a shell. They can type in the files, which are saved as they leave one, so read a file again before you change it. Your own changes to the files show by themselves. The folder must be a git repository directly in one of ~/code, ~/dev, ~/src, ~/Projects or ~/work: put new projects in the first that exists (else make ~/code), and create it before you write the window. Use `tab = { title = "Code", icon = "code", props = { chat = "right", width = 380 } }`.
-- `use "diagram-board"`, for any diagram but a sketch: { id, pages = { { id, title, shapes = { { id, kind = "box" | "pill" | "diamond" | "ellipse" | "text" | "sticky", x, y, w, h, label, fill? = "#c7d2fe", layer? } }, links = { { id, from, to, label?, dashed? } }, layers? = { { id, title, hidden? } } } } }. Each page is a tab, and a new one comes to the front: another diagram is another page here, not another window or panel tab. It brings its own tools, tabs, layers and undo: add none and keep no state for it. Sizes are pixels; leave 60 or more between shapes for the links, and 130 by 56 for a few words. Use `layers` for what they may want to hide, bottom first. For a quick picture nobody edits, a page takes `mermaid = "flowchart LR\n a --> b"` in place of shapes and links, and is laid out for you.
+- `use "diagram-board"`, for any diagram: { id, pages = { { id, title, shapes = { { id, kind = "box" | "pill" | "diamond" | "ellipse" | "text" | "sticky", x, y, w, h, label, fill? = "#c7d2fe", layer? } }, links = { { id, from, to, label?, dashed? } }, layers? = { { id, title, hidden? } } } } }. Each page is a tab, and a new one comes to the front: another diagram is another page here, not another window or panel tab. It brings its own tools, tabs, layers and undo: add none and keep no state for it. Sizes are pixels; leave 60 or more between shapes for the links, and 130 by 56 for a few words. Use `layers` for what they may want to hide, bottom first. For a quick picture nobody edits, a page takes `mermaid = "flowchart LR\n a --> b"` in place of shapes and links, and is laid out for you.
   They edit it too, and their changes are not in your file. `look` at the window before you change a diagram: it lists every shape as it is now, theirs with ids like `u3`, and which are selected ("this one"). What they moved or renamed stays theirs until your file changes that same field, so keep ids, and to move one of them write its new x and y. Link to one of theirs by its id, take it over by listing it in `shapes`, or drop it with `remove = { "u3" }` on the page.
-- `use "excalidraw"`, the Excalidraw editor, when they ask for it, for a sketch, a whiteboard, a wireframe, or to draw freehand: { id, elements = { { id, type = "rectangle" | "ellipse" | "diamond", x, y, width, height, label?, backgroundColor? = "#a5d8ff" }, { id, type = "text", x, y, text, fontSize? }, { id, type = "arrow" | "line", from, to, label? } }, remove? }. It brings its own tools, undo, Open and Export. Leave 100 or more between shapes for the arrows. They draw in it too, and it is kept by `id`: as with a board, `look` first (it lists every element, `theirs` those they drew, and `selected`), keep ids, and change only the fields you mean to: what they changed stays until you change that same field.
-- `use "calendar-window"`: { id, view? = "day" | "week" | "month" }. The user's own calendar, live. It fetches the events itself: write none in the file. {calendars}
+{sketches}- `use "calendar-window"`: { id, view? = "day" | "week" | "month" }. The user's own calendar, live. It fetches the events itself: write none in the file. {calendars}
 
 # Everything else there is
 {parts}
@@ -209,6 +208,10 @@ Show what is loading and what went wrong. State is saved to disk, so keep only w
 
 ]==]
 
+-- With the Excalidraw plugin installed (examples/plugins/excalidraw).
+local SKETCHES = [==[- `use "excalidraw"`, the Excalidraw editor they installed, in place of `diagram-board` when they ask for it, for a sketch, a whiteboard, a wireframe, or to draw freehand: { id, elements = { { id, type = "rectangle" | "ellipse" | "diamond", x, y, width, height, label?, backgroundColor? = "#a5d8ff" }, { id, type = "text", x, y, text, fontSize? }, { id, type = "arrow" | "line", from, to, label? } }, remove? }. It brings its own tools, undo, Open and Export. Leave 100 or more between shapes for the arrows. They draw in it too, and it is kept by `id`: as with a board, `look` first (it lists every element, `theirs` those they drew, and `selected`), keep ids, and change only the fields you mean to: what they changed stays until you change that same field.
+]==]
+
 -- Whether the window is there yet: a chat may start on a copy of a saved UI.
 local EMPTY = "It isn't there yet, and its folder is empty: write it straight away. While it is missing, only the chat shows."
 local SEEDED = [[It is there already: a copy of a window they saved earlier, "{saved}", with what they ticked and typed in it. Read it first. Then fit it to what they ask here: keep its layout and how it works, and change what it is about. The saved one stays as it is.]]
@@ -221,11 +224,13 @@ local function brief(app: any, name: string, locates: boolean?, seed: any): stri
 	-- shell, and the user is asked about a command they can't judge.
 	local parts = "Components are files, used by name with `use \"name\"`."
 	local others: { string } = {}
+	local sketches = false
 	for _, layer in target.layers or {} do
 		if layer.role == "toolbox" then
 			parts ..= ` Every one named below is {layer.path}/components/<name>.luau.`
 		elseif layer.role == "package" then
 			table.insert(others, `{layer.path}/components`)
+			sketches = sketches or string.match(layer.path, "excalidraw[^/]*$") ~= nil
 		end
 	end
 	if #others > 0 then
@@ -241,6 +246,7 @@ local function brief(app: any, name: string, locates: boolean?, seed: any): stri
 		schedule = if shares then CALENDARS else NO_CALENDARS,
 		check = target.check or "(no check command: read your file again instead)",
 		parts = parts,
+		sketches = if sketches then SKETCHES else "",
 		there = EMPTY,
 	}
 	if seed then

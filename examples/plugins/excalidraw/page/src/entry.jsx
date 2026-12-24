@@ -1,10 +1,12 @@
-// The page `ui.excalidraw` shows: Excalidraw, and what passes between it and
-// the host (crates/moonframe/src/excalidraw.rs).
+// The page the `excalidraw` component shows in a `ui.web_view`: Excalidraw,
+// and what passes between it and the component (`window.moonframe`).
 //
-// - scene.js, served by the host, holds the drawing kept for it.
-// - Out, over `window.ipc`: `ready`; the elements that changed, never the
-//   whole drawing; the outline an agent reads; a link the user clicked.
-// - In: `window.__moonframeExcalidraw.give`, what the mod lists.
+// - Kept: each element as `e/<id>` and each picture as `f/<id>`, so a change
+//   costs what changed, never the whole drawing; `look`, its background and
+//   grid; and `given`, what the mod listed last, so the next launch still
+//   tells what the user changed from what the mod did.
+// - Sent: `{ outline }`, the drawing in words, and `{ link }`, one clicked.
+// - Heard: `{ id, elements, remove, show }`, the component's props.
 import React from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -19,18 +21,18 @@ const SETTLE = 120;
 const LONGEST = 1000;
 const OUTLINE = 300;
 
-const scene = window.__moonframeScene ?? {};
-const tell = (message) => window.ipc.postMessage(JSON.stringify(message));
-const make = (list) => convertToExcalidrawElements(list, { regenerateIds: false });
+const { kept, keep, listen, send } = window.moonframe;
+const list = (value) => (Array.isArray(value) ? value : []);
+const make = (items) => convertToExcalidrawElements(items, { regenerateIds: false });
 
 let api = null;
 let begun = false;
-let given = scene.given ?? {};
+let given = list(kept.given);
 let problems = [];
 let waiting = null; // What the mod lists, held while the user is mid-gesture.
 let told = "";
 const sent = new Map(); // id -> versionNonce the host has
-const files = new Set(Object.keys(scene.files ?? {}));
+const files = new Set();
 let look = "";
 
 const lookOf = (state) => ({
@@ -38,6 +40,29 @@ const lookOf = (state) => ({
   gridModeEnabled: Boolean(state.gridModeEnabled),
   gridSize: state.gridSize,
 });
+
+/** What was kept, as Excalidraw takes it. What the user deleted, and pictures
+ * nothing shows, are let go of here: until now they could be undone. */
+function scene() {
+  const all = (prefix) => Object.entries(kept)
+    .filter(([name]) => name.startsWith(prefix))
+    .map(([name, value]) => [name.slice(2), value]);
+  // Excalidraw's order, a key that sorts as text; none goes last.
+  const order = (e) => e.index ?? "~";
+  const elements = all("e/").map(([, e]) => e).filter((e) => !e.isDeleted)
+    .sort((a, b) => (order(a) < order(b) ? -1 : order(a) > order(b) ? 1 : 0));
+  const here = new Set(elements.map((e) => e.id));
+  const used = new Set(elements.map((e) => e.fileId));
+  const old = [
+    ...all("e/").filter(([id]) => !here.has(id)).map(([id]) => `e/${id}`),
+    ...all("f/").filter(([id]) => !used.has(id)).map(([id]) => `f/${id}`),
+  ];
+  if (old.length) keep(Object.fromEntries(old.map((name) => [name, null])));
+  const pictures = Object.fromEntries(all("f/"));
+  for (const id of Object.keys(pictures)) files.add(id);
+  return { elements, appState: kept.look ?? {}, files: pictures, scrollToContent: true };
+}
+const initialData = scene();
 
 /** Runs `run` once calls stop for `wait`, or `longest` after the first. */
 function settled(run, wait, longest = Infinity) {
@@ -61,23 +86,27 @@ function save(extra) {
   const elements = api.getSceneElementsIncludingDeleted();
   const out = { ...extra };
   const changes = elements.filter((e) => sent.get(e.id) !== e.versionNonce);
-  if (changes.length) out.elements = changes;
+  for (const e of changes) out[`e/${e.id}`] = e;
   if (sent.size + changes.length > elements.length) {
     const here = new Set(elements.map((e) => e.id));
     const gone = [...sent.keys()].filter((id) => !here.has(id));
-    if (gone.length) out.gone = gone;
-    for (const id of gone) sent.delete(id);
+    for (const id of gone) {
+      out[`e/${id}`] = null;
+      sent.delete(id);
+    }
   }
   for (const e of changes) sent.set(e.id, e.versionNonce);
   const fresh = Object.entries(api.getFiles()).filter(([id]) => !files.has(id));
-  if (fresh.length) out.files = Object.fromEntries(fresh);
-  for (const [id] of fresh) files.add(id);
+  for (const [id, file] of fresh) {
+    out[`f/${id}`] = file;
+    files.add(id);
+  }
   const state = lookOf(api.getAppState());
   if (JSON.stringify(state) !== look) {
     look = JSON.stringify(state);
     out.look = state;
   }
-  if (Object.keys(out).length) tell(out);
+  if (Object.keys(out).length) keep(out);
 }
 
 const saving = settled(() => save(), SETTLE, LONGEST);
@@ -87,7 +116,7 @@ const telling = settled(() => {
   const text = outline(api.getSceneElementsIncludingDeleted(), picked, given, problems);
   if (text === told) return;
   told = text;
-  tell({ outline: text });
+  send({ outline: text });
 }, OUTLINE);
 
 const busy = (state) =>
@@ -106,25 +135,39 @@ function take() {
   if (done.elements.length !== before.length || done.elements.some((e, at) => e !== before[at])) {
     // Not the user's doing, so not theirs to undo.
     api.updateScene({ elements: done.elements, captureUpdate: CaptureUpdateAction.NEVER });
-    if (!before.some((e) => !e.isDeleted)) show();
+    if (!before.some((e) => !e.isDeleted)) showAll();
   }
   if (changes) save({ given });
   telling.later();
 }
 
-function show() {
+function showAll() {
   setTimeout(() => {
     api.scrollToContent(undefined, { fitToViewport: true, viewportZoomFactor: 0.8, maxZoom: 1 });
   });
 }
 
-window.__moonframeExcalidraw = {
-  give(next) {
+let rename = null;
+let name = "Drawing";
+let shown;
+let heard = "";
+listen((data) => {
+  if (data?.id && data.id !== name) {
+    name = data.id;
+    rename?.(name);
+  }
+  // Said again when only `show` is new.
+  const next = { elements: list(data?.elements), remove: list(data?.remove) };
+  const text = JSON.stringify(next);
+  if (text !== heard) {
+    heard = text;
     waiting = next;
     if (begun) take();
-  },
-  show,
-};
+  }
+  const show = JSON.stringify(data?.show);
+  if (begun && show !== shown) showAll();
+  shown = show;
+});
 
 /** Excalidraw's first change says it has the scene. (Not a frame: a window
  * that is covered gets none, and an agent draws in it all the same.) */
@@ -132,7 +175,6 @@ function begin() {
   begun = true;
   for (const e of api.getSceneElementsIncludingDeleted()) sent.set(e.id, e.versionNonce);
   look = JSON.stringify(lookOf(api.getAppState()));
-  tell({ ready: true });
   take();
 }
 
@@ -163,6 +205,11 @@ const dark = matchMedia("(prefers-color-scheme: dark)");
 
 function Page() {
   const [theme, setTheme] = React.useState(dark.matches ? "dark" : "light");
+  const [title, setTitle] = React.useState(name);
+  React.useEffect(() => {
+    rename = setTitle;
+    setTitle(name);
+  }, []);
   React.useEffect(() => {
     const follow = () => setTheme(dark.matches ? "dark" : "light");
     dark.addEventListener("change", follow);
@@ -172,13 +219,13 @@ function Page() {
   return (
     <Excalidraw
       theme={theme}
-      name={scene.name ?? "Drawing"}
-      initialData={{ elements: scene.elements ?? [], appState: scene.appState ?? {}, files: scene.files ?? {}, scrollToContent: true }}
+      name={title}
+      initialData={initialData}
       excalidrawAPI={(ready) => { api = ready; }}
       onChange={onChange}
       onLinkOpen={(element, event) => {
         event.preventDefault();
-        if (element.link) tell({ link: element.link });
+        if (element.link) send({ link: element.link });
       }}
       handleKeyboardGlobally
       validateEmbeddable={false}

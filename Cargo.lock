@@ -8441,7 +8441,6 @@ dependencies = [
  "block2 0.6.2",
  "core-graphics-types 0.2.0",
  "dispatch2",
- "flate2",
  "futures",
  "gpui",
  "gpui-kit",

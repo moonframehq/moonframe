@@ -58,7 +58,6 @@ default = [
   "dock",
   "docs",
   "documents",
-  "excalidraw",
   "exec",
   "files",
   "forge",
@@ -104,6 +103,7 @@ default = [
   "usage",
   "video",
   "wasm",
+  "web-view",
   "words",
   # keep-sorted end
 ]
@@ -148,7 +148,6 @@ displays = ["moonframe/displays"]
 dock = ["moonframe/dock"]
 docs = ["moonframe/docs"]
 documents = ["moonframe/documents"]
-excalidraw = ["moonframe/excalidraw"]
 exec = ["moonframe/exec"]
 files = ["moonframe/files"]
 forge = ["moonframe/forge"]
@@ -208,6 +207,7 @@ updates        = ["moonframe/updates"]
 usage          = ["moonframe/usage"]
 video          = ["moonframe/video"]
 wasm           = ["moonframe/wasm"]
+web-view       = ["moonframe/web-view"]
 words          = ["moonframe/words"]
 # keep-sorted end
 # A separate developer app. Its catalog and sources never enter the starter

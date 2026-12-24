@@ -524,15 +524,15 @@ impl Moonframe {
 }
 
 /// The views every app has: `ui.diagram`'s, with the `diagram` feature,
-/// the `excalidraw` component's, with `excalidraw`,
+/// `ui.web_view`'s, with `web-view`,
 /// `ui.html`'s, with `html`, and `ui.tracks`'s, with `tracks`.
 pub(crate) fn built_in_views() -> Registry {
     #[allow(unused_mut)]
     let mut views = Registry::default();
     #[cfg(feature = "diagram")]
     crate::diagram::register(&mut views);
-    #[cfg(all(feature = "excalidraw", target_os = "macos"))]
-    crate::excalidraw::register(&mut views);
+    #[cfg(all(feature = "web-view", target_os = "macos"))]
+    crate::web_view::register(&mut views);
     #[cfg(feature = "html")]
     crate::html::register(&mut views);
     #[cfg(feature = "tracks")]

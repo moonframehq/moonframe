@@ -54,7 +54,7 @@ pub(crate) const ORIGIN: &str = "http://moonframe-app.app";
 /// The host-owned probe path that verifies the web view applies our CSP
 /// `sandbox` (giving the document an opaque `"null"` origin) before any file
 /// from the folder is served.
-const PROBE_PATH: &str = "/.moonframe-probe";
+pub(crate) const PROBE_PATH: &str = "/.moonframe-probe";
 const PROBE_HTML: &[u8] = b"<!DOCTYPE html><title></title>";
 
 /// The page a folder app opens on once its sandbox is verified.

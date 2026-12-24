@@ -1,5 +1,6 @@
-//! The `excalidraw` component: what it hands the editor and what an agent
-//! reads of it, and the board it draws where there is no editor.
+//! `ui.web_view`, through the plugin that shows one, `examples/plugins/
+//! excalidraw`: what it hands its page and hears of it, what an agent reads,
+//! and what it draws in a build without web views.
 
 use {super::*, std::collections::BTreeMap};
 
@@ -16,14 +17,21 @@ fn open(editor: bool) -> (Workspace, tempfile::TempDir) {
     let folder = dir.path().join("mods/window");
     fs::create_dir_all(&folder).unwrap();
     fs::write(folder.join("main.luau"), WINDOW).unwrap();
-    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let plugin = root.join("examples/plugins/excalidraw");
     let ws = Workspace::open_with_capabilities(
-        crate::Roots::profile(app, [], None, None, dir.path().to_owned()),
+        crate::Roots::profile(
+            root.join("app"),
+            [plugin],
+            None,
+            None,
+            dir.path().to_owned(),
+        ),
         false,
         None,
         BTreeMap::from([
             ("diagram".to_owned(), true),
-            ("excalidraw".to_owned(), editor),
+            ("web-view".to_owned(), editor),
         ]),
     );
     (ws, dir)
@@ -36,13 +44,38 @@ fn look(ws: &Workspace) -> Option<String> {
 }
 
 #[test]
-fn an_agent_reads_the_outline_the_editor_sends() {
+fn a_page_gets_the_mods_data_and_an_agent_reads_what_it_says() {
     let (mut ws, _dir) = open(true);
     assert_eq!(look(&ws), None);
     let key = "window/excalidraw#plan";
+    let Some(Node::Stack(column)) = ws.slot(key).unwrap().view() else {
+        panic!("a column is drawn");
+    };
+    let [Node::View(view)] = &column.children[..] else {
+        panic!("a view fills it");
+    };
+    assert_eq!((view.name.as_str(), view.id.as_str()), ("web_view", "plan"));
+    assert_eq!(view.props.get("folder"), Some(&Data::from("../web")));
+    let elements = view.props.get("data").and_then(|data| data.get("elements"));
+    assert!(matches!(elements, Some(Data::List(list)) if list.len() == 3));
     let outline = "1 elements\ncart rectangle \"Cart\" at 9,0 size 100x40 selected";
-    ws.send(key, key, Data::map([("outline", Data::from(outline))]));
+    let said = |data| Data::map([("page", Data::from("plan")), ("data", data)]);
+    ws.send(
+        key,
+        key,
+        said(Data::map([("outline", Data::from(outline))])),
+    );
     assert_eq!(look(&ws).as_deref(), Some(outline));
+    // A link goes to the browser, unless it is no web address.
+    ws.take_requests();
+    for link in ["https://acme.example", "file:///etc/passwd"] {
+        ws.send(key, key, said(Data::map([("link", Data::from(link))])));
+    }
+    let opened = ws.take_requests();
+    assert!(
+        matches!(&opened[..], [(_, crate::Request::Open(url))] if url == "https://acme.example"),
+        "{opened:?}"
+    );
     assert!(ws.slot(key).unwrap().error().is_none());
 }
 
@@ -59,4 +92,11 @@ fn a_build_without_the_editor_draws_a_board() {
         "{look}"
     );
     assert!(look.contains(r#"pays cart -> till "pays""#), "{look}");
+}
+
+#[test]
+fn the_plugin_keeps_a_drawing_for_each_project() {
+    let (ws, _dir) = open(true);
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    assert!(ws.slot("excalidraw").is_some(), "its tab is not there");
 }

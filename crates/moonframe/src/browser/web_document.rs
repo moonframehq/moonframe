@@ -284,7 +284,7 @@ fn route_ready<T>(
 /// the system browser: only explicit `http`/`https` URLs without embedded
 /// credentials, whitespace, or control characters are permitted.
 #[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
-pub(crate) fn allowed_external_url(raw: &str) -> Option<String> {
+fn allowed_external_url(raw: &str) -> Option<String> {
     if !moonframe_core::is_remote_url(raw) {
         return None;
     }

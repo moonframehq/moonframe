@@ -1,8 +1,6 @@
-// Builds dist/ from the packages package-lock.json pins; see UPSTREAM.md.
-import { createHash } from "node:crypto";
+// Builds ../web from the packages package-lock.json pins; see UPSTREAM.md.
 import fs from "node:fs";
 import path from "node:path";
-import { gzipSync } from "node:zlib";
 import { build } from "esbuild";
 
 const here = import.meta.dirname;
@@ -50,7 +48,7 @@ const result = await build({
   metafile: true,
   define: {
     "process.env.NODE_ENV": '"production"',
-    "import.meta.url": '"moonframe-excalidraw://app/"',
+    "import.meta.url": '"moonframe-web-view://page/"',
   },
   loader: { ".woff2": "empty" },
   plugins: [moonframe],
@@ -74,16 +72,13 @@ const files = {
   "fonts.js": Buffer.from(`window.__moonframeFonts=${JSON.stringify(fonts)};`),
   "index.html": read("index.html"),
 };
-const dist = path.join(here, "dist");
-fs.rmSync(dist, { recursive: true, force: true });
-fs.mkdirSync(dist);
-const sums = [];
+const web = path.join(here, "../web");
+fs.rmSync(web, { recursive: true, force: true });
+fs.mkdirSync(web);
 for (const [name, bytes] of Object.entries(files)) {
-  // The sum is of the file, not of its gzip, which differs by zlib.
-  sums.push(`${createHash("sha256").update(bytes).digest("hex")}  ${name}`);
-  fs.writeFileSync(path.join(dist, `${name}.gz`), gzipSync(bytes, { level: 9 }));
+  fs.writeFileSync(path.join(web, name), bytes);
+  console.log(name, bytes.length);
 }
-fs.writeFileSync(path.join(dist, "SHA256SUMS"), `${sums.join("\n")}\n`);
 
 // The licenses of the fonts and of every package with a line in the bundle.
 // Some publish theirs in their repository only: licenses/ has those.
@@ -112,9 +107,6 @@ const list = [
   ["Font: Comic Shanns", { license: "MIT", text: own("comic-shanns") }],
   ...[...packages].sort(([a], [b]) => (a < b ? -1 : 1)),
 ];
-fs.writeFileSync(path.join(here, "LICENSES.txt"), `${list
+fs.writeFileSync(path.join(web, "LICENSES.txt"), `${list
   .map(([title, { license, text }]) => `${title} (${license})\n${"-".repeat(60)}\n${text}`)
-  .join("\n\n\n")}\n`);
-for (const [name, bytes] of Object.entries(files)) {
-  console.log(name, bytes.length, fs.statSync(path.join(dist, `${name}.gz`)).size);
-}
+  .join("\n\n\n")}\n`.replaceAll("\r\n", "\n"));

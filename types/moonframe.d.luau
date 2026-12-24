@@ -3101,24 +3101,23 @@ export type DiagramProps = {
 	[string]: any,
 }
 
--- `ui.excalidraw` (the `excalidraw` feature, macOS): the Excalidraw editor.
--- The host keeps the drawing by the mod and `id`, and the page writes only
--- what changed in `elements` since they were last given, so what the user
--- drew or changed stays. The mod hears `{ outline }`, the drawing in words:
--- give it back as `outline` and an agent's `look` reads it. The `excalidraw`
--- component does that.
-export type ExcalidrawProps = {
+-- `ui.web_view` (the `web-view` feature, macOS): a page this package brings,
+-- sandboxed and without the network. What it sends with `moonframe.send`
+-- arrives as `{ page = id, data = ... }` in `update`; what it keeps with
+-- `moonframe.keep`, the host saves by the mod and `id`.
+export type WebViewProps = {
 	id: string?,
 	class: Class?,
 	style: Style?,
-	-- See the `excalidraw` component's `elements`.
-	elements: { any }?,
-	-- Ids of the user's own elements to take away.
-	remove: { string }?,
+	-- The folder of its `index.html`, relative to this Luau file and inside
+	-- the same package.
+	folder: string,
+	-- What the page hears with `moonframe.listen`, again when it changes.
+	data: any,
+	-- What it shows, in words: what an agent's `look` reads.
 	outline: string?,
-	-- Shows the whole drawing, once per new value.
-	show: any,
-	[string]: any,
+	-- Loads the page again, once per new value.
+	reload: any,
 }
 
 -- `ui.html` (the `html` feature): an HTML document laid out by litehtml
@@ -3677,7 +3676,7 @@ declare ui: {
 	view: (props: string | ViewProps) -> Element,
 	luau: (props: string | LuauProps) -> Element,
 	diagram: (props: DiagramProps) -> Element,
-	excalidraw: (props: ExcalidrawProps) -> Element,
+	web_view: (props: WebViewProps) -> Element,
 	html: (props: HtmlProps) -> Element,
 	tracks: (props: TracksProps) -> Element,
 	input: (props: InputProps) -> Element,
@@ -6781,14 +6780,6 @@ type UseErrorStateProps = {
 	read retrying: boolean?,
 	read to: string?,
 }
-type UseExcalidrawItem = any
-type UseExcalidrawProps = {
-	read id: string,
-	read elements: { UseExcalidrawItem }?,
-	read remove: { string }?,
-	read show: any,
-}
-type UseExcalidrawState = any
 type UseFeedbackProps = {
 	read open: boolean?,
 	read dismiss: any,
@@ -9230,7 +9221,6 @@ type UseProps = {
 	["emoji-picker"]: UseEmojiPickerProps,
 	["empty-state"]: UseEmptyStateProps,
 	["error-state"]: UseErrorStateProps,
-	["excalidraw"]: UseExcalidrawProps,
 	["feedback"]: UseFeedbackProps,
 	["file-card"]: UseFileCardProps,
 	["file-icon"]: UseFileIconProps,

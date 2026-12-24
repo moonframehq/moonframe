@@ -11,6 +11,7 @@ package of its own: one mod, and a provider where it needs one.
 | [Countdown](countdown) | Simple | The days until a trip or a deadline, in the line under the chat. |
 | [Review Queue](review-queue) | Starter | The pull requests that wait for you, with how their checks stand. |
 | [Tasks](tasks) | Starter | Your project's own commands as buttons: `just`, npm and `make`. |
+| [Excalidraw](excalidraw) | Starter, Simple | A drawing for each chat or project, which your agent can draw in too. |
 | [Weather](weather) | Simple | The week ahead in the places you pick, in the panel on the right. |
 | [Threads](../simple-threads) | Simple | Your chats in a sidebar, by what they need from you. |
 

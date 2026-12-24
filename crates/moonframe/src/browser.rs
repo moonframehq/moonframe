@@ -37,9 +37,9 @@ mod windows;
 pub(crate) use presenter::covers;
 #[cfg(test)]
 use presenter::{press_hits_page, shows};
+#[cfg(all(feature = "web-view", target_os = "macos"))]
+pub(crate) use web_document::page_frame;
 pub use web_document::{WebDocumentPages, WebDocumentSlot, WebDocumentView};
-#[cfg(all(feature = "excalidraw", target_os = "macos"))]
-pub(crate) use web_document::{allowed_external_url, page_frame};
 pub(crate) use {
     popups::web_window,
     presenter::{cover, presenter, snap},
@@ -655,9 +655,9 @@ impl Browsers {
     /// Keeps folder apps' storage in `folder`; none keeps it while each
     /// page is open only.
     pub(crate) fn keeping_storage(mut self, folder: Option<PathBuf>) -> Self {
-        #[cfg(all(feature = "excalidraw", target_os = "macos"))]
+        #[cfg(all(feature = "web-view", target_os = "macos"))]
         if let Some(folder) = &folder {
-            crate::excalidraw::keep_in(folder.join("excalidraw"));
+            crate::web_view::keep_in(folder.join("pages"));
         }
         self.storage = folder;
         self

@@ -20,7 +20,7 @@ const CART = { id: "cart", type: "rectangle", x: 0, y: 0, width: 100, height: 40
 const TILL = { id: "till", type: "ellipse", x: 300, y: 0, width: 100, height: 40 };
 const PAYS = { id: "pays", type: "arrow", from: "cart", to: "till", label: "pays" };
 const give = (before, next, remove = []) => apply(before.elements, before.given, next, remove, make);
-const EMPTY = { elements: [], given: {} };
+const EMPTY = { elements: [], given: [] };
 const get = (drawing, id) => drawing.elements.find((e) => e.id === id);
 const user = (drawing, id, fields) => ({
   ...drawing, elements: drawing.elements.map((e) => (e.id === id ? changed(e, fields) : e)),
@@ -80,7 +80,7 @@ test("what the user deleted stays deleted; what the agent drops goes with its ar
 
 test("the user's own elements stay, are taken over by id, or removed", () => {
   const theirs = make([{ id: "u1", type: "freedraw", x: 5, y: 5, width: 9, height: 9 }, { ...CART, id: "u2", label: undefined }]);
-  let drawing = { elements: theirs, given: {} };
+  let drawing = { elements: theirs, given: [] };
   drawing = give(drawing, [CART, { id: "u2", type: "rectangle", x: 9, y: 0 }]);
   assert.equal(get(drawing, "u1").isDeleted, false);
   assert.equal(get(drawing, "u2").x, 9);
@@ -122,7 +122,55 @@ test("the outline says whose, what is selected, and stays within its bytes", () 
     "u1 freedraw at 5,5 size 9x9 theirs selected",
   ].join("\n"));
   const many = Array.from({ length: 2000 }, (_, i) => ({ ...drawing.elements[1], id: `é${i}` }));
-  const text = outline(many, { é1999: true }, {});
+  const text = outline(many, { é1999: true }, []);
   assert.ok(Buffer.byteLength(text) <= 16 * 1024);
   assert.match(text, /é1999 .* selected\n… \d+ more$/);
+});
+
+const order = (drawing) => drawing.elements.filter((e) => !e.isDeleted).map((e) => e.id);
+
+test("a shape of another type keeps its place, its words and its arrows", () => {
+  let drawing = user(give(EMPTY, [CART, TILL, PAYS]), "cart", { y: 100, roundness: { type: 3 } });
+  drawing = give(drawing, [{ ...CART, type: "diamond" }, TILL, PAYS]);
+  const [cart, pays] = [get(drawing, "cart"), get(drawing, "pays")];
+  assert.deepEqual([cart.type, cart.y, cart.roundness], ["diamond", 100, { type: 2 }]);
+  assert.equal(pays.startBinding.elementId, "cart");
+  assert.deepEqual(cart.boundElements.map((b) => b.id), ["cart:label", "pays"]);
+  assert.equal(get(drawing, "cart:label").isDeleted, false);
+  // One the user made another type stays so.
+  drawing = user(drawing, "till", { type: "rectangle" });
+  drawing = give(drawing, [{ ...CART, type: "diamond" }, { ...TILL, x: 310 }, PAYS]);
+  assert.deepEqual([get(drawing, "till").type, get(drawing, "till").x], ["rectangle", 310]);
+  // Words in place of a shape are another element, under the same arrows.
+  drawing = give(drawing, [{ id: "cart", type: "text", text: "Cart", x: 0, y: 0 }, TILL, PAYS]);
+  assert.equal(get(drawing, "cart").type, "text");
+  assert.equal(get(drawing, "cart:label").isDeleted, true);
+  assert.equal(get(drawing, "pays").startBinding.elementId, "cart");
+  assert.deepEqual(get(drawing, "cart").boundElements.map((b) => b.id), ["pays"]);
+});
+
+test("elements stack as listed, around the user's own", () => {
+  const theirs = make([{ id: "u1", type: "freedraw", x: 5, y: 5, width: 9, height: 9 }]);
+  let drawing = give(EMPTY, [PAYS, CART, TILL]);
+  assert.deepEqual(order(drawing), ["pays", "pays:label", "cart", "cart:label", "till"]);
+  drawing.elements.splice(4, 0, ...theirs);
+  drawing = give(drawing, [TILL, PAYS, CART]);
+  assert.deepEqual(order(drawing), ["till", "pays", "pays:label", "u1", "cart", "cart:label"]);
+  // A new one goes under the next listed, the last on top.
+  const [a, b] = ["a", "b"].map((id) => ({ ...TILL, id }));
+  drawing = give(drawing, [TILL, a, PAYS, CART, b]);
+  assert.deepEqual(order(drawing), ["till", "a", "pays", "pays:label", "u1", "cart", "cart:label", "b"]);
+  // The user's own order stays until the agent changes its own.
+  drawing.elements.reverse();
+  const reversed = order(drawing);
+  drawing = give(drawing, [{ ...TILL, x: 9 }, a, PAYS, CART, b]);
+  assert.deepEqual(order(drawing), reversed);
+  drawing = give(drawing, [a, TILL, PAYS, CART, b]);
+  assert.deepEqual(order(drawing).filter((id) => !id.includes(":")), ["a", "till", "u1", "pays", "cart", "b"]);
+});
+
+test("an id every object has is refused, not taken for one listed twice", () => {
+  const drawing = give(EMPTY, [CART, { ...TILL, id: "constructor" }]);
+  assert.deepEqual(drawing.problems, ["constructor: that id can't be used, take another"]);
+  assert.deepEqual(drawing.given, [CART]);
 });
