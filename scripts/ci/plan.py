@@ -334,6 +334,9 @@ def plan(files=None, *, nightly=False):
             flags.update(["ui", "catalogue", "repository"])
             examples.add("*")
             select(PRODUCTS, "ui")
+        elif path == "app/plugins.toml":
+            flags.update(["repository", "build"])
+            packages.update(PACKAGE)
         elif path == "app/.luaurc":
             flags.update(["ui", "types", "catalogue"])
             examples.add("*")
