@@ -1,0 +1,5 @@
+[plugin]
+access      = "Runs your project's commands in your shell"
+description = "Your project's own commands as buttons: just, npm and make"
+miniature   = '{"page":[{"lines":[[{"bar":{"width":0.2,"ink":"muted-foreground/70"}}]]},{"lines":[[{"icon":{"name":"terminal","ink":"muted-foreground"}}]]},{"lines":[[{"bar":{"width":0.31,"ink":"muted-foreground/70"}}]]},{"lines":[[{"bar":{"width":1.0,"ink":"muted-foreground/40"}}]]}]}'
+title       = "Tasks"

@@ -4,6 +4,7 @@ use {
     super::{
         App, Contents, DIR, Entry, List,
         git::{checkout, git, head, resolve, short},
+        plugins::refresh,
         source::{Source, expand_home, package_name},
     },
     std::{
@@ -71,6 +72,7 @@ pub fn install(user: &Path, source: &str, approve: Approve) -> Result<(String, C
         url: source.url,
         reference: source.reference,
         link: false,
+        bundled: false,
         enabled: true,
     });
     // Unlisted, the folder would only block the next install.
@@ -132,6 +134,7 @@ fn link_as(
         url,
         reference: None,
         link: true,
+        bundled: false,
         enabled: true,
     });
     list.write(user)?;
@@ -142,16 +145,25 @@ fn link_as(
 #[derive(Debug, PartialEq)]
 pub(crate) enum Updated {
     Current(String),
-    Moved { from: String, to: String },
+    Moved {
+        from: String,
+        to: String,
+    },
     Linked,
+    /// Shipped with the app, and the same as what it ships now.
+    Bundled,
+    /// Shipped with the app, and replaced with what it ships now.
+    Refreshed,
 }
 
 /// Fetches each named package, or all of them, and checks out the latest
-/// of what it follows. A package whose new version `approve` refuses stays
-/// where it was.
+/// of what it follows; a plugin shipped with the app is copied again from
+/// its folder in `bundled` where that has changed. A package whose new
+/// version `approve` refuses stays where it was.
 pub(crate) fn update(
     user: &Path,
     query: Option<&str>,
+    bundled: &[PathBuf],
     approve: Approve,
 ) -> Result<Vec<(String, Result<Updated, String>)>, String> {
     let list = List::read(user)?;
@@ -168,7 +180,14 @@ pub(crate) fn update(
             let updated = if entry.link {
                 // Used in place, so edits reach it without an update: its
                 // providers' capabilities are checked again, never its code.
-                recheck(&folder, name, approve).map(|()| Updated::Linked)
+                recheck(&folder, name, false, approve).map(|()| Updated::Linked)
+            } else if entry.bundled {
+                // Copied from the app; not a git repository.
+                match refresh(&folder, name, bundled, approve) {
+                    Ok(true) => Ok(Updated::Refreshed),
+                    Ok(false) => recheck(&folder, name, true, approve).map(|()| Updated::Bundled),
+                    Err(problem) => Err(problem),
+                }
             } else {
                 let links = list.links_inside(&folder);
                 match update_one(&folder, name, entry.reference.as_deref(), &links, approve) {
@@ -176,7 +195,7 @@ pub(crate) fn update(
                     // about where unanswered (installed before answers were
                     // kept) or changed.
                     Ok(Updated::Current(at)) => {
-                        recheck(&folder, name, approve).map(|()| Updated::Current(at))
+                        recheck(&folder, name, false, approve).map(|()| Updated::Current(at))
                     },
                     other => other,
                 }
@@ -188,8 +207,12 @@ pub(crate) fn update(
 
 /// Asks about the capabilities of the package at `folder` that are not
 /// answered about the reach they have now; never about its code.
-fn recheck(folder: &Path, name: &str, approve: Approve) -> Result<(), String> {
-    let mut contents = Contents::read(folder, name)?;
+fn recheck(folder: &Path, name: &str, bundled: bool, approve: Approve) -> Result<(), String> {
+    let mut contents = if bundled {
+        Contents::read_bundled(folder, name)?
+    } else {
+        Contents::read(folder, name)?
+    };
     contents.asking = super::contents::Asking::Recheck;
     contents.placed(folder);
     approve(&contents)
@@ -316,7 +339,11 @@ pub fn installed(user: &Path) -> Result<Vec<Installed>, String> {
             Installed {
                 commit: head(&folder).ok().map(|commit| short(&commit)),
                 contents: if folder.is_dir() {
-                    Contents::read(&folder, &name)
+                    if entry.bundled {
+                        Contents::read_bundled(&folder, &name)
+                    } else {
+                        Contents::read(&folder, &name)
+                    }
                 } else {
                     Err(format!("{} is missing", folder.display()))
                 },

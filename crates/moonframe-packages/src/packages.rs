@@ -90,6 +90,9 @@ struct Entry {
     /// A folder used in place rather than a clone, for developing a package.
     #[serde(default, skip_serializing_if = "is_false")]
     link: bool,
+    /// Copied from the app's own shipped plugins rather than cloned from git.
+    #[serde(default, skip_serializing_if = "is_false")]
+    bundled: bool,
     #[serde(default = "enabled")]
     enabled: bool,
 }
@@ -338,6 +341,7 @@ const GATE_KEYS: &[&str] = &[
     "editors",
     "files",
     "folders",
+    "keepers",
     "managers",
     "openers",
     "owners",
@@ -388,6 +392,11 @@ const GATED: &[(&str, &str, &[&str])] = &[
         "docs",
         include_str!("../../../app/providers/docs/provider.toml"),
         &["writers"],
+    ),
+    (
+        "feeds",
+        include_str!("../../../app/providers/feeds/provider.toml"),
+        &["components", "writers"],
     ),
     (
         "files",

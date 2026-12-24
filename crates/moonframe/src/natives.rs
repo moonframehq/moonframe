@@ -31,6 +31,7 @@ pub(crate) fn natives() -> Natives {
         ("diskmap", diskmap),
         ("docs", docs),
         ("edit", edit),
+        ("feeds", feeds),
         ("files", files),
         ("fs", fs),
         ("git", git),
@@ -111,6 +112,16 @@ fn connections() -> Box<dyn Native> {
 
 #[cfg(not(feature = "connections"))]
 fn connections() -> Box<dyn Native> {
+    Box::new(LeftOut)
+}
+
+#[cfg(feature = "feeds")]
+fn feeds() -> Box<dyn Native> {
+    moonframe_feeds::native()
+}
+
+#[cfg(not(feature = "feeds"))]
+fn feeds() -> Box<dyn Native> {
     Box::new(LeftOut)
 }
 
@@ -436,6 +447,7 @@ fn words() -> Box<dyn Native> {
         feature = "diskmap",
         feature = "docs",
         feature = "documents",
+        feature = "feeds",
         feature = "forge",
         feature = "git",
         feature = "location",
@@ -515,6 +527,7 @@ mod tests {
             "diskmap",
             "docs",
             "edit",
+            "feeds",
             "files",
             "git",
             "github",

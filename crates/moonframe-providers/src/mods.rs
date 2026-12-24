@@ -44,6 +44,56 @@ impl<S: Into<String>> FromIterator<S> for Mods {
     }
 }
 
+/// Components a provider's settings name (`components`), each `<mod>/<component>`:
+/// `window-*/trip-map` is the `trip-map` that a mod `window-<number>` draws
+/// itself.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Components(Vec<String>);
+
+impl Components {
+    /// The names listed under `key` in `settings`, as [`Mods::from_settings`].
+    pub fn from_settings(settings: &Data, key: &str) -> Self {
+        Self(Mods::from_settings(settings, key).0)
+    }
+
+    /// Whether the sender `from` is a component in the list.
+    pub fn allows(&self, from: &str) -> bool {
+        self.0.iter().any(|listed| names(listed, from))
+    }
+}
+
+impl<S: Into<String>> FromIterator<S> for Components {
+    fn from_iter<I: IntoIterator<Item = S>>(names: I) -> Self {
+        Self(names.into_iter().map(Into::into).collect())
+    }
+}
+
+/// Whether `listed`, `<mod>/<component>`, names the component a message is
+/// from: `window-*/trip-map` does `window-1#shown/trip-map#trip`, where the
+/// `*` is a number. The mod draws it itself, so another mod that draws the
+/// same component does not borrow the right. An external entry
+/// (`acme:notes`) and a scratch window (`scratch:notes`) may bring a mod and
+/// a component of any name, so they never match.
+fn names(listed: &str, from: &str) -> bool {
+    let bare = |key: &str| key.split('#').next().unwrap_or(key).to_owned();
+    let (Some((owner, component)), Some((from_owner, from_component))) =
+        (listed.split_once('/'), from.split_once('/'))
+    else {
+        return false;
+    };
+    // One drawn deeper (`a/b#1/c#2`) belongs to what is between.
+    if from.contains(':') || from_component.contains('/') || bare(from_component) != component {
+        return false;
+    }
+    let from_owner = bare(from_owner);
+    match owner.strip_suffix('*') {
+        Some(prefix) => from_owner.strip_prefix(prefix).is_some_and(|number| {
+            !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+        }),
+        None => from_owner == owner,
+    }
+}
+
 /// The mod a sender is or belongs to: `editor/markdown-editor#main` is
 /// `editor`. A mod instance stays itself (`editor#2`), so it matches no
 /// mod's name.

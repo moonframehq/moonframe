@@ -1,0 +1,21 @@
+# RSS, Atom and JSON feeds the user follows, shared as `app.feeds`: the feeds
+# and their newest entries, with what is unread and starred (see
+# crates/moonframe-feeds, the `feeds` feature). `use "feed-reader"` is the
+# whole reader. Kept in the app's state folder; every mod can read which
+# feeds are followed, but never a feed's own address.
+# A native provider: Rust built into the app, reaching only the public
+# internet. It starts once a mod reads or asks it.
+interval = 60.0
+kind     = "native"
+
+[settings]
+# How often each feed is asked for news, in minutes (at least 5).
+minutes = 30
+# The mods that may follow feeds and read articles, with the components they
+# draw; any other is refused. Add the mod that draws `feed-reader`: in an
+# installed app, copy this folder to ~/.config/moonframe/providers/feeds and
+# edit the copy.
+writers = ["feeds"]
+# Components that may, each as `<mod>/<component>`, where the mod itself may not:
+# `window-*/feed-reader` is the reader a mod `window-<number>` draws.
+components = []

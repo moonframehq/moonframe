@@ -2,10 +2,21 @@
 # A small chat for a quick idea, whose agent builds the window it needs: a map
 # for a trip, files and a terminal for a project.
 # `moonframe --profile simple` opens it.
-keep     = []
-name     = "simple"
+keep = []
+name = "simple"
+plugins = [
+  # keep-sorted start
+  "../plugins/caffeine",
+  "../plugins/checklist",
+  "../plugins/countdown",
+  "../plugins/focus-timer",
+  "../plugins/notes",
+  "../plugins/weather",
+  "../simple-threads",
+  # keep-sorted end
+]
 requires = ["../projects"]
-title    = "Simple"
+title = "Simple"
 
 [release]
 cask        = "moonframe-simple"
@@ -13,6 +24,18 @@ description = "Small chat whose agent builds the window you need beside it"
 # Chats need a Unix system for now.
 windows = false
 
-# Its chat is handed all of `app`, and reads these.
+# Its chat is handed all of `app`, and reads these. An agent's window uses the
+# reader, which nothing here does.
 [bundle.dynamic]
-providers = ["acp", "calendars", "chat", "connections", "location", "mcp", "places", "projects"]
+components = ["feed-reader"]
+providers = [
+  "acp",
+  "calendars",
+  "chat",
+  "connections",
+  "feeds",
+  "location",
+  "mcp",
+  "places",
+  "projects",
+]

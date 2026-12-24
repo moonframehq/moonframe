@@ -119,7 +119,11 @@ def main():
     args = parse_args()
     if not Path(args.binary).exists():
         sys.exit(f"idlebench: no {args.binary}; build it with: cargo build --release -p moonframe-app --features profiler")
-    examples = sorted(path.parent.name for path in (REPO / "examples").glob("*/moonframe.toml"))
+    examples = sorted(
+        path.parent.name
+        for path in (REPO / "examples").glob("*/moonframe.toml")
+        if "[app]" in path.read_text()
+    )
     names = ["app", *examples] if args.all else list(args.apps) or ["app"]
     # Only names of apps here: never a path, which could reach outside.
     unknown = [name for name in names if name != "app" and name not in examples]

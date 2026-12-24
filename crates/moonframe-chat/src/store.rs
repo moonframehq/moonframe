@@ -84,7 +84,7 @@ impl Chats {
             if running && let Some(endpoint) = &endpoint {
                 attach_to.push((id.clone(), endpoint.clone()));
             }
-            state.chats.push(Chat {
+            let mut chat = Chat {
                 created: record
                     .get("created")
                     .and_then(Value::as_u64)
@@ -104,7 +104,10 @@ impl Chats {
                 },
                 favorite: record.get("favorite") == Some(&Value::Bool(true)),
                 ..Chat::starting(id, owner, agent, cwd)
-            });
+            };
+            // Only a chat the history doesn't have yet is told so by this.
+            chat.past.old = true;
+            state.chats.push(chat);
         }
         drop(state);
         for (id, endpoint) in attach_to {

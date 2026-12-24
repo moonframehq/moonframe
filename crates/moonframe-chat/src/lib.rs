@@ -10,7 +10,8 @@
 //!
 //! Messages (only from mods in provider.toml's `[settings] starters`, or
 //! component instances they drew; a chat obeys only the mod that started
-//! it). Each may carry an `id`, which its answer `{ reply = id, action, ok,
+//! it; those in `keepers` may send only `keep_chats` and `hide_examples`).
+//! Each may carry an `id`, which its answer `{ reply = id, action, ok,
 //! error? }` carries back to the sender:
 //! - `{ start = "<agent>", cwd?, load?, context? }` starts a chat in `cwd`
 //!   (`user:<path>`: in the user's own folder over the app, made if missing;
@@ -57,6 +58,9 @@
 //! - `{ export = chat, note?, title?, to?, show? }` zips all of it (see `export`).
 //! - `send_copy`, `read_copy`, `open_copy`, `show_copy` and `delete_copy`:
 //!   chats to send to someone, and theirs (see `copies`).
+//! - `history`, `search`, `open_past`, `viewing`, `read`, `move`, the folders'
+//!   and `keep_chats`: every chat there was, for an app that keeps them (see
+//!   `history`).
 //! - `{ focus = chat, wake? }`: a chat a view shows. The last four shown, in any
 //!   window, are shared whole; the others share their last few entries. With
 //!   `[settings] wakes = true`, `wake = true` resumes one whose program ended
@@ -99,9 +103,12 @@ mod commands;
 mod connection;
 mod copies;
 pub mod copy;
+mod examples;
 mod export;
+mod history;
 mod hold;
 mod keep;
+mod launch;
 mod link;
 mod missing;
 mod offers;
@@ -110,6 +117,7 @@ mod own;
 mod place;
 mod program;
 mod project;
+mod publish;
 mod recording;
 mod room;
 mod shown;
@@ -129,7 +137,7 @@ use {
     std::{
         collections::HashMap,
         ffi::OsString,
-        path::{Path, PathBuf},
+        path::PathBuf,
         sync::{Arc, Mutex, MutexGuard, PoisonError},
         thread,
         time::{SystemTime, UNIX_EPOCH},
@@ -173,6 +181,8 @@ pub(crate) struct Chat {
     pub(crate) closing: bool,
     /// The user keeps it: never dropped for being old.
     pub(crate) favorite: bool,
+    /// What the history has of it.
+    pub(crate) past: history::Past,
 }
 
 impl Chat {
@@ -198,6 +208,7 @@ impl Chat {
             held: Vec::new(),
             closing: false,
             favorite: false,
+            past: history::Past::default(),
         }
     }
 }
@@ -241,6 +252,10 @@ pub(crate) struct State {
     pub(crate) suggests: bool,
     /// Chats someone sent.
     pub(crate) copies: copies::Copies,
+    /// The chats the app ships to try.
+    pub(crate) examples: examples::Examples,
+    /// Every chat there was, with `[settings] history`.
+    pub(crate) history: history::History,
     /// Versions of the chats' windows, and the UIs saved from them.
     pub(crate) versions: versions::Versions,
     /// Auto, by chat.
@@ -331,6 +346,8 @@ pub(crate) fn send_to(
 pub struct Chats {
     state: Shared,
     starters: Mods,
+    /// Mods that may only change what [`KEEPS`] names (`keepers`).
+    keepers: Mods,
     /// `[settings] keep`: chats kept, [`keep::DEFAULT`] when not set.
     keep: Option<usize>,
     program: Option<PathBuf>,
@@ -366,6 +383,7 @@ impl Native for Chats {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
         let settings = to_json(host.settings());
         self.starters = Mods::from_settings(host.settings(), "starters");
+        self.keepers = Mods::from_settings(host.settings(), "keepers");
         self.keep = keep::from_settings(&settings);
         self.list_only = (settings.get("list_only").and_then(Value::as_array))
             .cloned()
@@ -431,17 +449,37 @@ impl Native for Chats {
             Some(store) => Some(PathBuf::from(store)),
             None => state.map(|state| state.join("moonframe/chat").join(format!("{profile}.json"))),
         };
+        // Where the chats that are not loaded work, unless nobody can tell.
+        let unloaded = if on("history") {
+            self.open_history(host, &settings)
+        } else {
+            Some(Vec::new())
+        };
         self.restore(host);
+        self.launched();
         let kept = self
             .store
             .as_ref()
             .map(|store| store.with_extension("copies"));
         lock(&self.state).copies = copies::Copies::restore(kept, moonframe_providers::entries());
+        let read = self
+            .store
+            .as_ref()
+            .map(|store| store.with_extension("examples.json"));
+        lock(&self.state).examples = examples::Examples::restore(
+            &examples::folder(host.dir()),
+            read,
+            moonframe_providers::entries(),
+        );
         if on("versions") {
             let kept = self.store.as_deref().map(versions::folder);
             let mut state = lock(&self.state);
+            let cwds = unloaded.map(|mut cwds| {
+                cwds.extend(state.chats.iter().map(|chat| chat.cwd.clone()));
+                cwds
+            });
             state.versions =
-                versions::Versions::restore(kept, moonframe_providers::editable(), &state.chats);
+                versions::Versions::restore(kept, moonframe_providers::editable(), cwds.as_deref());
         }
         self.look_for_agents();
         lock(&self.state).dirty = true;
@@ -454,6 +492,7 @@ impl Native for Chats {
         versions::watch(&self.state, host);
         self.send_held();
         self.drive_autos();
+        self.tick_history(host);
         {
             let mut state = lock(&self.state);
             if state.ticking && now_ms().saturating_sub(state.published_ms) >= 1000 {
@@ -512,6 +551,7 @@ impl Drop for Chats {
             .filter_map(|chat| chat.writer.take())
             .collect();
         let warm = state.warm.take();
+        let history = state.close_history();
         drop(state);
         for mut chat in recordings {
             end_chat(&mut chat);
@@ -524,8 +564,14 @@ impl Drop for Chats {
         for starting in self.recording_starts.drain(..) {
             let _ = starting.join();
         }
+        if let Some(thread) = history {
+            history::finish(thread);
+        }
     }
 }
+
+/// What a page of settings may change, without driving chats.
+const KEEPS: &[&str] = &["hide_examples", "keep_chats"];
 
 type Handled = Option<(&'static str, Result<Option<Value>, String>)>;
 
@@ -544,7 +590,8 @@ impl Chats {
         };
         // Focus too: the chats shown are shared whole, so a mod that could
         // show one could read any chat.
-        if !self.starters.allows(from) {
+        let keeps = KEEPS.contains(&action) && self.keepers.allows(from);
+        if !keeps && !self.starters.allows(from) {
             let why = format!(
                 "`{from}` may not drive chats: only the mods in providers/chat's `starters` may"
             );
@@ -554,6 +601,7 @@ impl Chats {
             {
                 let mut state = lock(&self.state);
                 state.shown.show(chat);
+                state.fill(chat);
                 state.copies.unpin(host.origin().window());
             }
             if message.get("wake") == Some(&Value::Bool(true)) {
@@ -567,6 +615,9 @@ impl Chats {
             return Some((action, Err(why)));
         }
         let result = match action {
+            _ if self.asks_history(action, message) => {
+                self.ask_history(host, (from, owner), action, message)
+            },
             "tool_output" => {
                 let page = message.get("page").and_then(Value::as_u64).unwrap_or(0);
                 output::page(
@@ -599,12 +650,18 @@ impl Chats {
             "send_copy" | "read_copy" | "open_copy" | "show_copy" | "delete_copy" => {
                 copies::handle(&self.state, host, (from, owner), action, message)
             },
+            "show_example" | "read_examples" | "hide_examples" => {
+                lock(&self.state).examples.handle(action, message)
+            },
             action if versions::ACTIONS.contains(&action) => {
                 versions::handle(&self.state, host, (from, owner), action, message)
             },
             "favorite" => keep::favorite(&self.state, owner, message),
             "keep_app" | "drop_app" => bar::handle(&self.state, action, message),
-            "close" => self.close(host, owner, text("close").unwrap_or_default()),
+            "close" => {
+                let id = text("close").unwrap_or_default();
+                self.close(host, (from, owner), id, message)
+            },
             "auto" => {
                 let view = (host.origin(), from.to_owned());
                 self.set_auto(view, text("chat").unwrap_or_default(), message)
@@ -645,180 +702,6 @@ impl Chats {
             },
         };
         Some((action, result))
-    }
-
-    /// Starts the chat's program on a thread, then attaches to it.
-    fn launch(&mut self, host: &Handle, id: &str, agent: &str, cwd: &Path, load: Option<String>) {
-        let Some(program) = self.program.clone() else {
-            let mut state = lock(&self.state);
-            if let Some(chat) = state.chat_mut(id) {
-                chat.phase = Phase::Failed("sheprd-acp is not installed".to_owned());
-            }
-            return;
-        };
-        let shared = Arc::clone(&self.state);
-        let host = host.clone();
-        let launched = id;
-        let (id, agent, cwd, path) = (
-            id.to_owned(),
-            agent.to_owned(),
-            cwd.to_owned(),
-            self.path.clone(),
-        );
-        let scripted = agent == recording::AGENT;
-        let log = self.store.as_ref().filter(|_| !scripted).and_then(|store| {
-            let dir = store.parent()?.join("logs");
-            std::fs::create_dir_all(&dir).ok()?;
-            Some(dir.join(format!("{id}.log")))
-        });
-        let fixture = self.fixture.clone().filter(|_| scripted);
-        let asks = self.asks;
-        // The mod its agent writes, for the tools that speak for it.
-        let window = moonframe_providers::editable()
-            .and_then(|editable| place::window(&cwd, editable))
-            .and_then(|window| Some(window.file_name()?.to_str()?.to_owned()));
-        // A session that continues keeps its own.
-        let settings = match load {
-            Some(_) => None,
-            None => lock(&self.state)
-                .chat(&id)
-                .and_then(|chat| chat.settings.clone()),
-        };
-        let spawned = thread::Builder::new()
-            .name("chat-start".to_owned())
-            .spawn(move || {
-                let cancelled = || {
-                    let state = lock(&shared);
-                    state.chat(&id).is_none() || (scripted && state.detached)
-                };
-                let started = program::spawn(
-                    &program::Spawn {
-                        program: &program,
-                        fixture: fixture.as_deref(),
-                        agent: &agent,
-                        cwd: &cwd,
-                        load: load.as_deref(),
-                        settings: settings.as_deref(),
-                        asks,
-                        path: &path,
-                        log: log.as_deref(),
-                        // No run of the app's: the server stamps its own.
-                        mcp_servers: &moonframe_providers::mcp::for_window(
-                            window.as_deref(),
-                            &agent,
-                        ),
-                    },
-                    |pid| {
-                        if !lock(&shared).is_warm(&id) {
-                            return;
-                        }
-                        let process = program::Process::of(pid);
-                        let mut state = lock(&shared);
-                        if let Some(warm) = &mut state.warm
-                            && warm.chat.id == id
-                        {
-                            warm.process = process;
-                            state.unsaved = true;
-                            host.wake();
-                        }
-                    },
-                    cancelled,
-                );
-                // Asked before the lock is taken, as it runs the program.
-                let started = started.map_err(|error| {
-                    if scripted {
-                        return error;
-                    }
-                    missing::why(error, &agent, &program, &path, log.as_deref(), &cancelled)
-                });
-                let mut state = lock(&shared);
-                // Closed meanwhile, or the provider is gone: nothing would
-                // know of the program, so it ends.
-                let detached = state.detached;
-                let Some(chat) = state.chat_mut(&id).filter(|_| !detached) else {
-                    if let Ok((pid, _)) = started {
-                        program::end(pid);
-                    }
-                    return;
-                };
-                match started {
-                    Ok((pid, endpoint)) => {
-                        chat.pid = Some(pid);
-                        chat.endpoint = Some(endpoint.clone());
-                        chat.phase = Phase::Reconnecting;
-                        state.unsaved |= !scripted;
-                        state.touch(&id);
-                        drop(state);
-                        attach(shared, host, id, endpoint);
-                    },
-                    Err(error) => {
-                        chat.phase = Phase::Failed(error.clone());
-                        chat.held.clear();
-                        state.settle(&host, &id, &error);
-                        state.touch(&id);
-                    },
-                }
-            });
-        match spawned {
-            Ok(starting) if scripted => {
-                self.recording_starts.retain(|thread| !thread.is_finished());
-                self.recording_starts.push(starting);
-            },
-            Ok(starting) => {
-                if let Some(warm) = &mut lock(&self.state).warm
-                    && warm.chat.id == launched
-                {
-                    warm.starting = Some(starting);
-                }
-            },
-            Err(error) => tracing::warn!("chat: cannot start a chat: {error}"),
-        }
-    }
-
-    fn resume(&mut self, host: &Handle, owner: &str, id: &str) -> Result<Option<Value>, String> {
-        let (agent, cwd, session) = {
-            let mut state = lock(&self.state);
-            let chat = state
-                .chat_mut(id)
-                .filter(|chat| chat.owner == owner)
-                .ok_or_else(|| "no such chat".to_owned())?;
-            if !matches!(chat.phase, Phase::Ended(_) | Phase::Failed(_)) {
-                return Err("the chat is still running".to_owned());
-            }
-            chat.phase = Phase::Starting;
-            chat.cursor = None;
-            (
-                chat.agent.clone(),
-                PathBuf::from(&chat.cwd),
-                chat.session.clone(),
-            )
-        };
-        self.launch(host, id, &agent, &cwd, session);
-        Ok(Some(json!({ "chat": id })))
-    }
-
-    fn close(&mut self, host: &Handle, owner: &str, id: &str) -> Result<Option<Value>, String> {
-        let mut state = lock(&self.state);
-        let at = state
-            .chats
-            .iter()
-            .position(|chat| chat.id == id && chat.owner == owner)
-            .ok_or_else(|| "no such chat".to_owned())?;
-        let mut chat = state.chats.remove(at);
-        chat.closing = true;
-        state.versions.closed(&chat);
-        state.settle(host, id, "the chat was closed");
-        state.unsaved |= chat.agent != recording::AGENT;
-        drop(state);
-        end_chat(&mut chat);
-        if self
-            .output_cache
-            .as_ref()
-            .is_some_and(|cached| cached.chat_id() == id)
-        {
-            self.output_cache = None;
-        }
-        Ok(Some(json!({ "chat": id })))
     }
 
     /// Sends `command` from `from` to chat `id`, or holds it (see `hold`)
@@ -873,71 +756,6 @@ impl Chats {
             .chat(id)
             .filter(|chat| chat.owner == owner)
             .and_then(|chat| chat.context.clone())
-    }
-
-    fn publish(&self, host: &Handle) {
-        let mut state = lock(&self.state);
-        if state.unsaved {
-            state.unsaved = false;
-            self.save(&state);
-        }
-        if !std::mem::take(&mut state.dirty) {
-            return;
-        }
-        let now = now_ms();
-        state.ticking = state.chats.iter().any(project::ticking);
-        state.published_ms = now;
-        let program = self.program.as_ref().map(|path| path.display().to_string());
-        let (copies_data, copies_entries) = state.copies.shared_data();
-        let mut published = json!({
-            "available": program.is_some(),
-            "program": program,
-            "agents": state.agents,
-            "default": missing::default(&self.default_agent, &state.agents),
-            "cwd": self.cwd.display().to_string(),
-            "chats": [],
-            "saved": state.versions.shared(),
-            "bar": state.bar.shared(),
-            "versions": versions::shared(&state),
-            "auto": auto::shared(&state),
-        });
-        if !self.list_only.is_empty() {
-            published["list_only_mods"] = json!(self.list_only);
-        }
-        if self.program.is_none() {
-            published["reason"] = json!(
-                "sheprd-acp was not found: install Sheprd, or set `program` in \
-                 providers/chat"
-            );
-        }
-        if let Some(error) = &self.fixture_error {
-            published["warning"] = json!(error);
-        } else if let Some(missing) = &self.missing {
-            published["warning"] = json!(format!(
-                "`program` {} is not a file; sheprd-acp was looked for instead",
-                missing.display()
-            ));
-        }
-        let chats = room::share_with_reserved(
-            &state.chats,
-            &state.shown,
-            self.raw,
-            now,
-            &published,
-            copies_entries,
-        );
-        published["chats"] = json!(chats);
-        let controls = state.controls.clone();
-        drop(state);
-        match moonframe_providers::from_json(&published) {
-            Ok(Data::Map(mut fields)) => {
-                fields.insert("controls".to_owned(), controls);
-                fields.insert("copies".to_owned(), copies_data);
-                host.publish(Data::Map(fields));
-            },
-            Ok(data) => host.publish(data),
-            Err(problem) => host.fail(problem.to_string()),
-        }
     }
 }
 

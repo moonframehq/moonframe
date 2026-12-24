@@ -80,6 +80,16 @@ pub fn editable() -> Option<&'static Editable> {
     EDITABLE.get()
 }
 
+/// `path` as a person or an agent's tools read it: without the `\\?\` that
+/// Windows puts before a resolved one, after which `/` separates nothing.
+pub fn readable(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    match text.strip_prefix(r"\\?\") {
+        Some(plain) if cfg!(windows) && plain.get(1..3) == Some(r":\") => PathBuf::from(plain),
+        _ => path.to_owned(),
+    }
+}
+
 static ENTRIES: OnceLock<Entries> = OnceLock::new();
 
 /// Hands native providers the app's entries, for the windows they add; set
@@ -91,16 +101,6 @@ pub fn set_entries(entries: Entries) {
 /// The app's entries, once the host said.
 pub fn entries() -> Option<Entries> {
     ENTRIES.get().cloned()
-}
-
-/// `path` as a person or an agent's tools read it: without the `\\?\` that
-/// Windows puts before a resolved one, after which `/` separates nothing.
-pub fn readable(path: &Path) -> PathBuf {
-    let text = path.to_string_lossy();
-    match text.strip_prefix(r"\\?\") {
-        Some(plain) if cfg!(windows) && plain.get(1..3) == Some(r":\") => PathBuf::from(plain),
-        _ => path.to_owned(),
-    }
 }
 
 /// The git repository holding `folder`, if any.

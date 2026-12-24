@@ -1,0 +1,12 @@
+# RSS, Atom and JSON feeds the user follows, for a window that shows the news
+# (app/components/feed-reader). One list for every chat: a feed followed in one
+# is there in the next. A native provider: Rust built into the app
+# (crates/moonframe-feeds, the `feeds` feature).
+interval = 60.0
+kind     = "native"
+
+[settings]
+minutes = 30
+# Only the reader a chat's window draws, `window-<number>`, may ask: it
+# follows the feeds the agent lists for what the user asked to see.
+components = ["window-*/feed-reader"]

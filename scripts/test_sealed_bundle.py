@@ -119,6 +119,9 @@ class PlanTests(unittest.TestCase):
         repo = Path(__file__).resolve().parent.parent
         plan = Plan(repo / "app", repo / "examples/simple", [repo / "examples/projects"])
         self.assertLessEqual({"calendars", "connections", "mcp-servers"}, plan.chosen["features"])
+        # Only the windows its agents write use the reader, and what it draws with.
+        self.assertLessEqual({"feed-reader", "feed-follow", "notice"}, plan.chosen["components"])
+        self.assertLessEqual({"feeds", "html"}, plan.chosen["features"])
 
     def test_document_capabilities_can_be_requested_explicitly(self):
         for feature in ("math", "syntax"):
