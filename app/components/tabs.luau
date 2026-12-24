@@ -19,6 +19,7 @@ type Tab = {
 	carry_end: any,
 	accept: any,
 	drop_over: boolean?,
+	drop_side: string?,
 }
 
 type Props = {
@@ -105,7 +106,7 @@ return component {
 	description = "A tab strip in several looks (pills, underline, outline, cards, compact, classic, square, curved, browser) with icons, agent status, badges, close and add buttons; tabs grow in as they open and shrink away as they close.",
 	when = "Switch between open documents, terminals or agent sessions, or between views of one panel. For 2 to 4 settings choices use `segmented`; for joined action buttons use `button-group`; for onboarding steps use `pager`.",
 	props = {
-		["tabs"] = "list of { id, label, icon?, status? (\"working\" spinner, \"blocked\", \"done\", \"idle\" dot), badge? (count or text), closable? (false: never a ×), pinned? (pin instead of ×), tooltip?, msg? (sent instead of the select message), carry?, carry_label?, carry_end?, accept?, drop_over? }",
+		["tabs"] = "list of { id, label, icon?, status? (\"working\" spinner, \"blocked\", \"done\", \"idle\" dot), badge? (count or text), closable? (false: never a ×), pinned? (pin instead of ×), tooltip?, msg? (sent instead of the select message), carry?, carry_label?, carry_end?, accept?, drop_over?, drop_side? (\"left\" or \"right\": a line where a carried tab would land) }",
 		["selected"] = "id of the selected tab",
 		["variant"] = "\"pills\" (default), \"underline\", \"outline\", \"cards\", \"compact\", \"classic\", \"square\" \"curved\" (the selected tab joins what is under the strip: put the strip right on top of a card of the same color) or \"browser\" (grey fixed-width tabs, the selected one white and raised: give `width`); or any look a stylesheet defines with `.tabs-<look>` and `.tabs-<look>-tab` rules",
 		["add"] = "message for a + button after the tabs; no button when unset",
@@ -136,6 +137,7 @@ return component {
 		[".tabs-add"] = { padding = { 5, 7 }, radius = 7, color = "muted-foreground" },
 		[".tabs-add:hover"] = { background = "list-hover", color = "foreground" },
 		[".tabs-drop"] = { background = "accent/18", border = "all", border_color = "accent" },
+		[".tabs-drop-line"] = { background = "accent", radius = 1 },
 		[".tabs-badge"] = { padding = { 0, 5 }, radius = 8, background = "muted-foreground/15", color = "muted-foreground", size = "small" },
 		[".tabs-dot"] = { radius = 3, background = "muted-foreground/50" },
 		[".tabs-dot-blocked"] = { background = "warning" },
@@ -286,6 +288,11 @@ tabs {
 				closable and close_control(props, tab, id),
 				joined and shoulder("left"),
 				joined and shoulder("right"),
+				tab.drop_side and ui.row {
+					class = "tabs-drop-line",
+					float = if tab.drop_side == "right" then { top = 2, bottom = 2, right = 0 } else { top = 2, bottom = 2, left = 0 },
+					width = 2,
+				},
 			}
 		end
 		if props.add ~= nil then

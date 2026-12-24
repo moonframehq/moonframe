@@ -29,6 +29,8 @@ return mod {
 
 #[gpui_kit::test]
 fn an_apps_page_opens_in_settings_and_hears_its_clicks(cx: &mut TestAppContext) {
+    // Settings reads its connections on a thread of its own.
+    cx.executor().allow_parking();
     let dir = folder(SHELL_ASKS);
     let page = dir.path().join("mods/accounts");
     std::fs::create_dir_all(&page).unwrap();

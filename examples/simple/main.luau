@@ -983,7 +983,7 @@ return mod<<State>> {
 				-- As a chat's first tab shows; its window asks for more itself.
 				tabs = if window_mod and agent_tabs and wanted and not there then { id = `room-{if copy then `copy-{copy.id}` elseif example then `example-{example.id}` else n}-{(chat and chat.room) or 0}`, width = with_panel, height = CHAT.height } else nil,
 			},
-			status and status_line { height = STATUS },
+			status and status_line { id = "status", height = STATUS, left = regions.status or {}, right = regions["status-right"] or {} },
 		}
 		return simple_panes { bar = bar, main = main, lights = lights, toggle = toggle, sidebar = sidebar, panel = panel, sizes = { sidebar = SIDEBAR, panel = PANEL }, panel_width = state.panel_width, kinds = app.kinds, plugins = regions.right, chat = chat and chat.chat, blank = blank, mod = window_mod, listed = tabs }
 	end,

@@ -92,6 +92,7 @@ mod secret_input;
 mod settings;
 #[cfg(feature = "connections")]
 mod settings_pages;
+mod simple_drag;
 mod spinner;
 mod split_resize;
 mod stack_anchor;
