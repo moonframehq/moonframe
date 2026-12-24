@@ -43,7 +43,7 @@ mod platform {
         /// first responder before wry tears the WKWebView down.
         /// `None` only between two windows (see `leave`).
         #[cfg(target_os = "macos")]
-        native_view: Option<NativeView>,
+        native_view: std::cell::RefCell<Option<NativeView>>,
         view: wry::WebView,
         #[cfg(windows)]
         shown: Cell<bool>,
@@ -446,7 +446,7 @@ mod platform {
         /// The GPUI `NativeView` hosting this page, on macOS.
         pub(crate) fn native_view(&self) -> Option<NativeView> {
             #[cfg(target_os = "macos")]
-            return self.native_view.clone();
+            return self.native_view.borrow().clone();
             #[cfg(not(target_os = "macos"))]
             None
         }
@@ -457,8 +457,15 @@ mod platform {
         pub(crate) fn leave(&mut self) {
             #[cfg(target_os = "macos")]
             {
-                self.native_view = None;
+                *self.native_view.get_mut() = None;
             }
+        }
+
+        /// [`leave`](Self::leave), while a frame may still hold the page.
+        #[cfg(all(feature = "web-view", target_os = "macos"))]
+        pub(crate) fn detach(&self) {
+            let place = self.native_view.take();
+            drop(place);
         }
 
         /// Takes the page, as it is, from the window it is in to `window`.
@@ -469,7 +476,7 @@ mod platform {
                 // Its place in the window it leaves goes first: GPUI takes a
                 // view that is in no other hierarchy.
                 self.leave();
-                self.native_view = Some(macos::attach(&self.view, window, cx)?);
+                *self.native_view.get_mut() = Some(macos::attach(&self.view, window, cx)?);
             }
             #[cfg(windows)]
             {
@@ -699,7 +706,7 @@ mod platform {
             let native_view = attach(&view, window, cx)?;
             super::super::super::keys::install();
             Ok(Native {
-                native_view: Some(native_view),
+                native_view: std::cell::RefCell::new(Some(native_view)),
                 view,
                 zoom: Cell::new(1.0),
             })

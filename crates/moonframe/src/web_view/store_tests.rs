@@ -114,6 +114,38 @@ fn a_page_opened_again_has_what_the_last_one_kept() {
 }
 
 #[test]
+fn a_page_leaving_is_heard_out_and_the_next_has_what_it_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("plan.json");
+    let home = Home {
+        folder: dir.path().to_owned(),
+        package: dir.path().to_owned(),
+    };
+    let (sender, _told) = futures::channel::mpsc::unbounded();
+    let again = || {
+        Store::open(
+            Some(file.clone()),
+            home.clone(),
+            "page".to_owned(),
+            sender.clone(),
+        )
+    };
+    let leaving = again().unwrap();
+    let mut settled = leaving.settled();
+    leaving.leave();
+    let next = again().unwrap();
+    assert!(again().is_err(), "the next one has the file");
+    leaving.report(r#"{"keep":{"last":1}}"#.to_owned());
+    assert!(settled.try_recv().unwrap().is_none());
+    leaving.report(r#"{"settled":true}"#.to_owned());
+    futures::executor::block_on(settled).unwrap();
+    drop(leaving);
+    let (tell, told) = mpsc::channel();
+    next.run(move |kept| tell.send(kept.json()).unwrap());
+    assert_eq!(told.recv().unwrap(), r#"{"last":1}"#);
+}
+
+#[test]
 fn a_page_is_in_the_package_that_shows_it() {
     let dir = tempfile::tempdir().unwrap();
     let package = dir.path().join("draw");

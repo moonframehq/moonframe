@@ -16,18 +16,19 @@
 //! This is no `ui.browser`, whose pages no mod can talk to.
 
 // keep-sorted start
+mod leaving;
 mod page;
 mod store;
 // keep-sorted end
 
-pub(crate) use {page::SCHEME, store::flush};
+pub(crate) use page::SCHEME;
 
 use {
     crate::{
         browser::{native::Native, page_frame},
         hosted::{Home, HostView, Messenger, Registry, ViewInit},
     },
-    futures::StreamExt as _,
+    futures::{StreamExt as _, future::LocalBoxFuture},
     gpui_kit::{component::ActiveTheme as _, *},
     moonframe_core::Data,
     std::{
@@ -61,6 +62,23 @@ pub(crate) fn keep_in(folder: PathBuf) {
     let _ = FOLDER.set(folder);
 }
 
+/// Saves what is left of every page, as the app exits.
+pub(crate) fn flush() {
+    leaving::end();
+    store::flush();
+}
+
+/// Done once every page has kept what it still gathered, half a second at
+/// most: quitting waits for it. `None` when no page is open.
+pub(crate) fn settled(cx: &App) -> Option<LocalBoxFuture<'static, ()>> {
+    let open: Vec<_> = PAGED.with_borrow(|paged| {
+        (paged.iter())
+            .filter_map(|paged| paged.view.upgrade()?.read(cx).open())
+            .collect()
+    });
+    leaving::all_settled(&open, cx)
+}
+
 /// Registers the view as `web_view`.
 pub(crate) fn register(registry: &mut Registry) {
     registry.insert("web_view", PageView::new);
@@ -80,6 +98,8 @@ struct PageView {
     id: String,
     store: Result<Arc<Store>, String>,
     page: Option<Rc<Native>>,
+    /// The window the page was built in.
+    window: Option<WindowId>,
     building: bool,
     /// The page listens.
     ready: bool,
@@ -100,6 +120,7 @@ struct PageView {
     home: Option<Home>,
     messenger: Messenger,
     _told: Task<()>,
+    _closing: Subscription,
 }
 
 impl PageView {
@@ -112,6 +133,24 @@ impl PageView {
                 }
             }
         });
+        // GPUI takes a page out of its window, which AppKit frees soon after
+        // it closed: it has to be out by then.
+        let this = cx.weak_entity();
+        let closing = cx.on_window_closed(move |cx, closed| {
+            let _ = this.update(cx, |view, _| {
+                if let Some(page) = view.page.as_ref().filter(|_| view.window == Some(closed)) {
+                    page.detach();
+                }
+            });
+        });
+        // Its window or its tab closed, or the mod shows it no more.
+        cx.on_release(|view, cx| {
+            if let Some(open) = view.open() {
+                view.page = None;
+                leaving::leave(open, cx);
+            }
+        })
+        .detach();
         let prop = |key| init.props().get(key).cloned();
         let (id, messenger) = (init.id().to_owned(), init.messenger());
         let home = init.home().cloned();
@@ -128,6 +167,7 @@ impl PageView {
             id,
             store,
             page: None,
+            window: None,
             building: false,
             ready: false,
             crowded: false,
@@ -142,7 +182,34 @@ impl PageView {
             home,
             messenger,
             _told: task,
+            _closing: closing,
         }
+    }
+
+    /// The page and its store, when it can be told to keep what it has.
+    fn open(&self) -> Option<leaving::Open> {
+        let page = self.page.as_ref().filter(|_| self.ready)?;
+        Some((page.clone(), self.store.as_ref().ok()?.clone()))
+    }
+
+    /// Lets go of the page once it has kept what it had, for another.
+    fn replace(&mut self, cx: &mut Context<Self>) {
+        let open = self.open();
+        self.close(cx);
+        let Some(open) = open else {
+            return;
+        };
+        self.building = true;
+        let answered = leaving::ask(&open, cx.background_executor());
+        cx.spawn(async move |this, cx| {
+            answered.await;
+            drop(open);
+            let _ = this.update(cx, |view, cx| {
+                view.building = false;
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Lets go of the page; the next draw builds another.
@@ -215,6 +282,7 @@ impl PageView {
         match page::build(store, window, cx) {
             Ok(page) => {
                 self.page = Some(Rc::new(page));
+                self.window = Some(window.window_handle().window_id());
                 self.dark = None;
                 PAGED.with_borrow_mut(|paged| {
                     paged.push(Paged {
@@ -315,7 +383,7 @@ impl HostView for PageView {
             self.folder = folder.cloned();
             self.reload = reload.cloned();
             self.problem = None;
-            self.close(cx);
+            self.replace(cx);
         }
         cx.notify();
     }

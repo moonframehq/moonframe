@@ -21,7 +21,7 @@ const SETTLE = 120;
 const LONGEST = 1000;
 const OUTLINE = 300;
 
-const { kept, keep, listen, send } = window.moonframe;
+const { kept, keep, leaving, listen, send } = window.moonframe;
 const list = (value) => (Array.isArray(value) ? value : []);
 const make = (items) => convertToExcalidrawElements(items, { regenerateIds: false });
 
@@ -79,7 +79,7 @@ function settled(run, wait, longest = Infinity) {
     clearTimeout(timer);
     timer = setTimeout(now, Math.max(0, Math.min(wait, first + longest - at)));
   };
-  return { later, flush: () => timer && now() };
+  return { later, now };
 }
 
 function save(extra) {
@@ -182,7 +182,8 @@ function onChange(elements, state) {
   if (!api || state.isLoading) return;
   if (!begun) queueMicrotask(() => begun || begin());
   else if (waiting && !busy(state)) queueMicrotask(take);
-  if (begun) saving.later();
+  // A gesture's many steps gather; what it ends in is kept at once.
+  if (begun) busy(state) ? saving.later() : saving.now();
   telling.later();
 }
 
@@ -199,7 +200,12 @@ addEventListener("keydown", (event) => {
   document.execCommand(command);
 }, true);
 
-addEventListener("pagehide", () => saving.flush());
+leaving(() => {
+  if (!begun) return;
+  // Words still being typed are the drawing's once their field lets go.
+  document.activeElement?.blur();
+  saving.now();
+});
 
 const dark = matchMedia("(prefers-color-scheme: dark)");
 

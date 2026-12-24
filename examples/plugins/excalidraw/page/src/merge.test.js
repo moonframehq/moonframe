@@ -174,3 +174,12 @@ test("an id every object has is refused, not taken for one listed twice", () => 
   assert.deepEqual(drawing.problems, ["constructor: that id can't be used, take another"]);
   assert.deepEqual(drawing.given, [CART]);
 });
+
+test("a line's size follows the points given", () => {
+  const line = { id: "l", type: "line", x: 0, y: 0, points: [[0, 0], [100, 0]] };
+  const size = (drawing) => [get(drawing, "l").width, get(drawing, "l").height];
+  let drawing = give(EMPTY, [line]);
+  assert.deepEqual(size(drawing), [100, 0]);
+  drawing = give(drawing, [{ ...line, points: [[0, 0], [400, 200], [-50, 20]] }]);
+  assert.deepEqual(size(drawing), [450, 200]);
+});

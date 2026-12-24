@@ -4,6 +4,7 @@
   const tell = (message) => window.ipc.postMessage(JSON.stringify(message));
   const kept = JSON.parse(KEPT);
   let hear = null;
+  let leave = null;
   let data;
   let given = false;
   const moonframe = {
@@ -24,12 +25,24 @@
       hear = heard;
       if (given) hear(data);
     },
+    // Calls `fn` as the page is about to go (its window or tab closes, the
+    // app quits): what it keeps then is saved, but it must keep it at once.
+    leaving(fn) { leave = fn; },
   };
   Object.defineProperty(moonframe, "__give", {
     value(next) {
       data = next;
       given = true;
       hear?.(data);
+    },
+  });
+  Object.defineProperty(moonframe, "__leave", {
+    value() {
+      try {
+        leave?.();
+      } finally {
+        tell({ settled: true });
+      }
     },
   });
   Object.defineProperty(window, "moonframe", { value: Object.freeze(moonframe) });

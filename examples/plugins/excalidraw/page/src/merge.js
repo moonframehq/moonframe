@@ -54,6 +54,12 @@ export function edge(shape, to) {
   return [cx + dx * reach, cy + dy * reach];
 }
 
+/** How far a line's points reach. */
+function span(points) {
+  const [xs, ys] = [points.map((p) => p[0]), points.map((p) => p[1])];
+  return { width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) };
+}
+
 /** The fields of a straight line between two points. */
 function between(a, b) {
   const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
@@ -218,11 +224,9 @@ class Scene {
       if (from) points[0] = edge(from, points[1]);
       if (to) points[points.length - 1] = edge(to, points[points.length - 2]);
       const [x, y] = points[0];
-      const [xs, ys] = [points.map((p) => p[0]), points.map((p) => p[1])];
       this.patch(id, {
         x, y,
-        width: Math.max(...xs) - Math.min(...xs),
-        height: Math.max(...ys) - Math.min(...ys),
+        ...span(points),
         points: points.map((p) => [p[0] - x, p[1] - y]),
       });
     }
@@ -318,7 +322,7 @@ function create(scene, item, make) {
   } else {
     const at = [item.x ?? 0, item.y ?? 0];
     const line = item.points
-      ? { x: at[0], y: at[1], points: item.points }
+      ? { x: at[0], y: at[1], points: item.points, ...span(item.points) }
       : between(at, [at[0] + (item.width ?? 100), at[1] + (item.height ?? 0)]);
     const [made] = make([{ ...line, ...look, id: item.id, type: item.type }]);
     scene.put({ ...made, ...line, id: item.id, boundElements: null, startBinding: null, endBinding: null });
@@ -356,7 +360,7 @@ function revise(scene, item, last, make) {
     return;
   }
   if (LINES.has(item.type)) {
-    if (differs("points")) scene.patch(id, { points: item.points });
+    if (differs("points")) scene.patch(id, { points: item.points, ...span(item.points) });
     if (!same(item.from, last.from) || !same(item.to, last.to)) {
       scene.bind(id, item.from, item.to);
       scene.route(id);

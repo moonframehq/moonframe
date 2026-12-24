@@ -714,6 +714,8 @@ before its own, and has `window.moonframe`:
   64 MB; null forgets one. Name many small ones and keep those that changed:
   only they cross over and mods never hold them, so this is the place for a
   document too big for state.
+- `leaving(fn)`: `fn` runs as the page is about to go (its window or tab
+  closes, the app quits). Keep there, at once, what you gather before keeping.
 
 - **Sandbox:** a folder app's (see `ui.browser`): scripts, styles and pictures
   from the folder only, no network, no module scripts, no font files (make a

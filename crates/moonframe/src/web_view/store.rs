@@ -7,7 +7,7 @@
 
 use {
     crate::{browser::folder::storage::storage_file, hosted::Home},
-    futures::channel::mpsc::UnboundedSender,
+    futures::channel::{mpsc::UnboundedSender, oneshot},
     moonframe_core::Data,
     moonframe_providers::from_json,
     serde::Deserialize,
@@ -19,7 +19,7 @@ use {
         path::{Path, PathBuf},
         sync::{
             Arc, LazyLock, Mutex, PoisonError, Weak,
-            atomic::{AtomicUsize, Ordering},
+            atomic::{AtomicBool, AtomicUsize, Ordering},
             mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError},
         },
         time::{Duration, Instant},
@@ -73,11 +73,17 @@ pub(super) fn file(folder: &Path, owner: &str, id: &str) -> PathBuf {
 /// the last one left.
 struct InUse {
     page: Weak<Store>,
+    /// The page is going away ([`super::leaving`]): another may open.
+    leaving: Arc<AtomicBool>,
     /// Disconnects as that thread ends, with everything saved.
     saved: Receiver<()>,
 }
 
 impl InUse {
+    fn shown(&self) -> bool {
+        self.page.strong_count() > 0 && !self.leaving.load(Ordering::Relaxed)
+    }
+
     fn ended(&self) -> bool {
         self.page.strong_count() == 0
             && matches!(self.saved.try_recv(), Err(TryRecvError::Disconnected))
@@ -121,6 +127,7 @@ pub(super) struct Store {
     asks: Sender<Ask>,
     told: UnboundedSender<Told>,
     waiting: Arc<AtomicUsize>,
+    leaving: Arc<AtomicBool>,
 }
 
 impl Store {
@@ -136,7 +143,7 @@ impl Store {
         let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
         open.retain(|_, open| !open.ended());
         let used = file.as_ref().and_then(|file| open.get(file));
-        if used.is_some_and(|open| open.page.strong_count() > 0) {
+        if used.is_some_and(InUse::shown) {
             return Err("it is open in another window".to_owned());
         }
         // The page before may still be saving: its thread ends first, however
@@ -163,12 +170,31 @@ impl Store {
             asks,
             told,
             waiting,
+            leaving: Arc::default(),
         });
         if let Some(file) = file {
             let page = Arc::downgrade(&store);
-            open.insert(file, InUse { page, saved });
+            let leaving = store.leaving.clone();
+            open.insert(file, InUse {
+                page,
+                leaving,
+                saved,
+            });
         }
         Ok(store)
+    }
+
+    /// The page is going away: its file may be opened again, by one that
+    /// waits for what this one still saves.
+    pub(super) fn leave(&self) {
+        self.leaving.store(true, Ordering::Relaxed);
+    }
+
+    /// Answers once the page says it has kept all it had, and that is here.
+    pub(super) fn settled(&self) -> oneshot::Receiver<()> {
+        let (done, settled) = oneshot::channel();
+        self.run(move |kept| kept.settling.push(done));
+        settled
     }
 
     pub(super) fn tell(&self, told: Told) {
@@ -233,6 +259,7 @@ fn keep(mut kept: Kept, asked: &Receiver<Ask>, waiting: &AtomicUsize) {
 #[serde(default)]
 struct Report {
     ready: bool,
+    settled: bool,
     keep: Map<String, Value>,
     #[serde(deserialize_with = "some")]
     send: Option<Value>,
@@ -252,6 +279,8 @@ pub(super) struct Kept {
     values: BTreeMap<String, String>,
     bytes: usize,
     sent: Option<Instant>,
+    /// Who waits for the page to say it has kept all it had.
+    settling: Vec<oneshot::Sender<()>>,
     /// The last save failed, or could not be tried.
     unsaved: bool,
 }
@@ -265,6 +294,7 @@ impl Kept {
             values: BTreeMap::new(),
             bytes: 0,
             sent: None,
+            settling: Vec::new(),
             unsaved: false,
         };
         if let Err(error) = kept.load() {
@@ -351,6 +381,11 @@ impl Kept {
         }
         for (name, value) in report.keep {
             changed |= self.set(name, &value);
+        }
+        if report.settled {
+            for done in self.settling.drain(..) {
+                let _ = done.send(());
+            }
         }
         changed
     }
