@@ -48,7 +48,7 @@ type Props = {
 	-- How wide the app's window is now.
 	width: number?,
 	hidden: boolean?,
-	kept: boolean?,
+	keep: { id: string, on: boolean }?,
 }
 
 type View = { key: string, title: string, where: string?, min: number, order: number, width: number, height: number, props: any }
@@ -289,7 +289,7 @@ return component {
 		["room"] = "how wide the app's window grows for a chat's window, without those",
 		["width"] = "how wide the app's window is now",
 		["hidden"] = "draw no button",
-		["kept"] = "the window is kept in the activity bar",
+		["keep"] = "the chat's window, to keep in the activity bar, and whether it is kept; there even when it names no `tab`, and so has no view to move",
 	},
 	styles = {
 		[".window-places"] = { padding = 6, gap = 2 },
@@ -414,17 +414,21 @@ return component {
 				})
 			end
 		end
-		if #rows > 0 then
-			table.insert(rows, ui.row { class = "window-places-line", height = 1, shrink = false })
+		local movable = #rows > 0
+		local keep = props.keep
+		if keep then
+			if movable then
+				table.insert(rows, ui.row { class = "window-places-line", height = 1, shrink = false })
+			end
 			table.insert(rows, ui.row {
 				key = "keep",
 				class = "window-keep",
 				align = "center",
 				to = "parent",
-				msg = if props.kept then { drop = props.mod } else { keep = props.mod },
+				msg = if keep.on then { drop = keep.id } else { keep = keep.id },
 				ui.text { "Keep in Activity Bar", truncate = true },
 				ui.spacer(),
-				switch { on = props.kept, small = true },
+				switch { on = keep.on, small = true },
 			})
 		end
 		return ui.row {
@@ -443,7 +447,7 @@ return component {
 				icon_button {
 					icon = "picture-in-picture-2",
 					size = "small",
-					tooltip = if state.open then nil elseif hidden then "Show what is hidden, or move it to a window" else "Move it to a window, or keep it in the activity bar",
+					tooltip = if state.open then nil elseif not movable then "Keep it in the activity bar" elseif hidden then "Show what is hidden, or move it to a window" else "Move it to a window, or keep it in the activity bar",
 					-- Lit while something is out of sight.
 					active = state.open or hidden,
 					msg = "toggle",

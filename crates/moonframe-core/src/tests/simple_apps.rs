@@ -119,11 +119,9 @@ fn a_plugin_s_app_taken_off_leaves_the_bar_to_add_it_back_from() {
     );
 }
 
-#[test]
-fn a_chat_s_window_is_kept_from_the_menu_of_where_it_shows() {
-    let (dir, mut ws) = simple(&[]);
-    chats(&mut ws, &[], &[]);
-    window(&dir, &mut ws, "");
+/// Opens the chat's menu of where its window shows, and clicks its switch
+/// both ways.
+fn keeps_and_drops(mut ws: Workspace) {
     let (to, msg) = ws
         .agent_command(SHELL, "show_chat", Some("7:a"), false)
         .unwrap();
@@ -150,6 +148,25 @@ fn a_chat_s_window_is_kept_from_the_menu_of_where_it_shows() {
         assert!(asked.contains(asks), "{asks}: {asked}");
     }
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
+fn a_chat_s_window_is_kept_from_the_menu_of_where_it_shows() {
+    let (dir, mut ws) = simple(&[]);
+    chats(&mut ws, &[], &[]);
+    window(&dir, &mut ws, "");
+    keeps_and_drops(ws);
+}
+
+#[test]
+fn a_window_that_names_no_tab_can_be_kept_too() {
+    let (dir, mut ws) = simple(&[]);
+    chats(&mut ws, &[], &[]);
+    let source = "return mod { view = function() return ui.text 'habits' end }";
+    write(&dir.path().join("user"), "mods/window-7/main.luau", source);
+    ws.reload();
+    sized(&mut ws, 1100, 700);
+    keeps_and_drops(ws);
 }
 
 #[test]
