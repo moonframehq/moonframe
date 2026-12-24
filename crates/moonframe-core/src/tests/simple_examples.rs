@@ -1,0 +1,359 @@
+//! The example chats Simple ships (`examples/simple/examples`): each window
+//! runs confined, as the app hosts it, and works when it is used; the cards
+//! and the conversation ask the shell for what the user picks.
+
+use {
+    super::*,
+    crate::{
+        AppLayer, Roots, SHELL,
+        entries::Entries,
+        view_access::{Acting, ViewAct, ViewTree},
+    },
+    std::collections::BTreeSet,
+};
+
+/// A shell of the test's own: it draws `VIEW` and notes what it hears.
+const LISTENS: &str = r#"
+local example_chat = use "example-chat"
+local example_gallery = use "example-gallery"
+return mod {
+  init = function() return { heard = {} } end,
+  update = function(state, msg) table.insert(state.heard, msg) end,
+  view = function(state, app)
+    local examples = app.chat and app.chat.examples or { list = {} }
+    return VIEW
+  end,
+}
+"#;
+
+fn folder() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/simple/examples")
+}
+
+fn ids() -> Vec<String> {
+    let mut ids: Vec<String> = fs::read_dir(folder())
+        .unwrap()
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .map(|entry| entry.file_name().into_string().unwrap())
+        .collect();
+    ids.sort();
+    assert!(!ids.is_empty());
+    ids
+}
+
+/// Simple with `view` as its shell, and the windows of `hosted` confined.
+fn simple(view: &str, hosted: &[String]) -> (tempfile::TempDir, Workspace) {
+    let user = tempfile::tempdir().unwrap();
+    write(user.path(), "main.luau", &LISTENS.replace("VIEW", view));
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let app = AppLayer {
+        path: root.join("examples/simple"),
+        keep: Vec::new(),
+    };
+    let roots = Roots::profile(
+        root.join("app"),
+        [root.join("examples/projects")],
+        Some(app),
+        None,
+        user.path().to_owned(),
+    );
+    let entries = Entries::default();
+    for id in hosted {
+        entries
+            .add_received(&format!("example-{id}"), folder().join(id).join("window"))
+            .unwrap();
+    }
+    let mut ws = Workspace::open(entries.apply(roots), false);
+    ws.set_host("chat", service(&[]));
+    (user, ws)
+}
+
+/// `app.chat` with the examples as the provider shares them, those of `read`
+/// opened, and what was said in each.
+fn service(read: &[&str]) -> Data {
+    let list: Vec<serde_json::Value> = ids()
+        .iter()
+        .map(|id| {
+            let about = fs::read(folder().join(id).join("example.json")).unwrap();
+            let about: serde_json::Value = serde_json::from_slice(&about).unwrap();
+            let mut example = about.clone();
+            example["id"] = id.as_str().into();
+            example["following"] = "after".into();
+            example["unread"] = (!read.contains(&id.as_str())).into();
+            example["messages"] = about["steps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|step| {
+                    [
+                        serde_json::json!({ "who": "user", "text": step["ask"] }),
+                        serde_json::json!({ "who": "agent", "text": step["answer"] }),
+                    ]
+                })
+                .collect();
+            example
+        })
+        .collect();
+    let unread = list.len() - read.len();
+    data(&serde_json::json!({
+        "available": true, "default": "claude", "cwd": "/mods", "chats": [],
+        "examples": { "hidden": false, "unread": unread, "list": list },
+    }))
+}
+
+fn data(value: &serde_json::Value) -> Data {
+    match value {
+        serde_json::Value::Null => Data::Nil,
+        serde_json::Value::Bool(value) => Data::Bool(*value),
+        serde_json::Value::Number(value) => value
+            .as_i64()
+            .map_or_else(|| Data::Number(value.as_f64().unwrap()), Data::Integer),
+        serde_json::Value::String(value) => value.as_str().into(),
+        serde_json::Value::Array(values) => Data::List(values.iter().map(data).collect()),
+        serde_json::Value::Object(fields) => Data::Map(
+            fields
+                .iter()
+                .map(|(key, value)| (key.clone(), data(value)))
+                .collect(),
+        ),
+    }
+}
+
+fn tree(ws: &Workspace, name: &str) -> ViewTree {
+    ws.view_tree(name, &|_| true, &|_, _| None).unwrap()
+}
+
+/// Clicks `reference` of `name`, whether or not it takes one.
+fn click(ws: &mut Workspace, name: &str, reference: &str) -> bool {
+    let Ok(Acting::Send { owner, action }) =
+        ws.view_act(name, &|_| true, reference, &ViewAct::Click)
+    else {
+        return false;
+    };
+    ws.dispatch(&owner, &action);
+    true
+}
+
+/// Clicks what is called `label`.
+fn press(ws: &mut Workspace, name: &str, label: &str) {
+    let tree = tree(ws, name);
+    let found = tree.nodes.iter().find(|node| node.name.contains(label));
+    let found = found.unwrap_or_else(|| panic!("no {label} in {}", tree.lines()));
+    let reference = found.reference.clone();
+    assert!(click(ws, name, &reference), "{label} takes no click");
+}
+
+fn heard(ws: &Workspace) -> Vec<Data> {
+    match ws
+        .slot(SHELL)
+        .unwrap()
+        .state()
+        .unwrap()
+        .unwrap()
+        .get("heard")
+    {
+        Some(Data::List(heard)) => heard.to_vec(),
+        _ => Vec::new(),
+    }
+}
+
+fn state(ws: &Workspace, name: &str) -> String {
+    format!("{:?}", ws.slot(name).unwrap().state().unwrap())
+}
+
+/// Nothing went wrong, and nothing left the window. What it tried to send
+/// out would be its problem, and what it may not draw a mark in its place.
+fn sound(ws: &mut Workspace, what: &str) {
+    assert!(ws.problems().is_empty(), "{what}: {:?}", ws.problems());
+    assert!(ws.take_outbox().is_empty(), "{what}");
+    assert!(ws.take_requests().is_empty(), "{what}");
+}
+
+#[test]
+fn every_control_of_every_window_works_confined() {
+    for id in ids() {
+        let name = format!("received:example-{id}");
+        let shown = format!("{name}#shown");
+        let view = format!(r#"ui.mount {{ "{name}", id = "shown", props = {{ shown = true }} }}"#);
+        let (_user, mut ws) = simple(&view, std::slice::from_ref(&id));
+        ws.take_outbox();
+        ws.take_requests();
+        sound(&mut ws, &id);
+        // Each control as it is drawn, and those a click brings. One that
+        // goes on forever, as the next card does, is used a few times.
+        let mut used = BTreeSet::new();
+        for _ in 0..80 {
+            let next = tree(&ws, &shown)
+                .nodes
+                .into_iter()
+                .map(|node| (node.name, node.reference))
+                .find(|control| !used.contains(control));
+            let Some(control) = next else {
+                break;
+            };
+            click(&mut ws, &shown, &control.1);
+            sound(&mut ws, &format!("{id}: {}", control.0));
+            used.insert(control);
+        }
+        assert!(ws.slot(&shown).unwrap().view().is_some(), "{id}");
+    }
+}
+
+#[test]
+fn a_window_does_what_its_chat_says() {
+    let open = |id: &str| {
+        let shown = format!("received:example-{id}#shown");
+        let view = format!(r#"ui.mount {{ "received:example-{id}", id = "shown" }}"#);
+        let (user, mut ws) = simple(&view, &[id.to_owned()]);
+        ws.take_outbox();
+        (user, ws, shown)
+    };
+    let (_user, mut ws, offers) = open("offers");
+    assert!(tree(&ws, &offers).lines().contains("74%"));
+    let weigh = |value| Data::map([("weigh", "time".into()), ("value", Data::Integer(value))]);
+    ws.send(&offers, &offers, weigh(0));
+    assert!(!tree(&ws, &offers).lines().contains("74%"));
+
+    let (_user, mut ws, run) = open("run");
+    press(&mut ws, &run, "10");
+    assert!(state(&ws, &run).contains("race") || state(&ws, &run).contains("long"));
+
+    // Cards are clicked on: a confined window can't be dragged in.
+    let (_user, mut ws, board) = open("move");
+    assert!(tree(&ws, &board).lines().contains("2 of 9 done"));
+    assert!(tree(&ws, &board).lines().contains("Click a card"));
+    press(&mut ws, &board, "Sell the old sofa");
+    assert!(tree(&ws, &board).lines().contains("3 of 9 done"));
+
+    let (_user, mut ws, verbs) = open("verbs");
+    press(&mut ws, &verbs, "tuve");
+    assert!(tree(&ws, &verbs).lines().contains("1 right so far"));
+    press(&mut ws, &verbs, "Next verb");
+    assert!(tree(&ws, &verbs).lines().contains("nosotros"));
+
+    let (_user, mut ws, toast) = open("toast");
+    let write = Data::map([("write", true.into()), ("value", "To the soup".into())]);
+    ws.send(&toast, &toast, write);
+    assert!(tree(&ws, &toast).lines().contains("3 words"));
+
+    // No photos, no lookup and no way to where the user is.
+    let (_user, mut ws, trip) = open("trip");
+    let shown = tree(&ws, &trip).lines();
+    assert!(shown.contains("Highway 1 closes"), "{shown}");
+    assert!(
+        shown.contains("(a guess)") && !shown.contains("Photo"),
+        "{shown}"
+    );
+    press(&mut ws, &trip, "McWay Falls");
+    assert!(
+        tree(&ws, &trip)
+            .lines()
+            .contains("the beach itself is closed")
+    );
+    sound(&mut ws, "trip");
+}
+
+#[test]
+fn the_cards_open_an_example_and_mark_or_hide_them_all() {
+    let (_user, mut ws) = simple("example_gallery { examples = examples.list }", &[]);
+    ws.take_outbox();
+    let titles = tree(&ws, SHELL).lines();
+    assert_eq!(
+        titles.matches("not opened yet").count(),
+        ids().len(),
+        "{titles}"
+    );
+    press(&mut ws, SHELL, "Compare two job offers");
+    press(&mut ws, SHELL, "Mark all as read");
+    press(&mut ws, SHELL, "Hide the examples");
+    assert_eq!(heard(&ws), [
+        Data::map([("example", "offers".into())]),
+        "read-examples".into(),
+        Data::map([("hide_examples", true.into())]),
+    ]);
+    // Once all are read there is nothing to mark.
+    let all = ids();
+    let all: Vec<&str> = all.iter().map(String::as_str).collect();
+    ws.set_host("chat", service(&all));
+    let read = tree(&ws, SHELL).lines();
+    assert!(!read.contains("Mark all as read") && !read.contains("not opened yet"));
+    sound(&mut ws, "gallery");
+}
+
+#[test]
+fn an_example_ends_in_a_chat_of_ones_own() {
+    let view = r#"example_chat { example = examples.list[2], link = "link" }"#;
+    let (_user, mut ws) = simple(view, &[]);
+    ws.take_outbox();
+    // The second by name: the job offers.
+    assert_eq!(ids()[1], "offers");
+    let shown = tree(&ws, SHELL).lines();
+    assert!(shown.contains("Example · made with 2 messages"), "{shown}");
+    press(&mut ws, SHELL, "Compare my offers");
+    press(&mut ws, SHELL, "Next example");
+    let field = "shell/example-field#field-offers";
+    // Nothing typed, nothing sent.
+    ws.send(field, field, "send".into());
+    let typed = |msg: &str| Data::map([("msg", msg.into()), ("value", " Two flats ".into())]);
+    ws.send(field, field, typed("draft"));
+    ws.send(field, field, "send".into());
+    ws.send(field, field, typed("send"));
+    let heard = heard(&ws);
+    let start = |words: &str| Data::map([("start_from", words.into())]);
+    assert!(matches!(
+        heard[0].get("start_from"),
+        Some(Data::String(prompt)) if prompt.contains("job offers")
+    ));
+    assert_eq!(heard[1..], [
+        Data::map([("example", "after".into())]),
+        start("Two flats"),
+        start("Two flats"),
+    ]);
+    // Never an agent: the shell alone starts one.
+    sound(&mut ws, "example chat");
+}
+
+#[test]
+fn a_new_chat_offers_the_examples_until_one_is_opened() {
+    let view = r#"use "simple-chat" { app = app, seat = 1, launcher = true }"#;
+    let talk = "shell/agent-chat#talk-1";
+    let (_user, mut ws) = simple(view, &[]);
+    let see = format!("See {} examples", ids().len());
+    let offered = |ws: &Workspace| tree(ws, talk).lines().contains(&see);
+    assert!(offered(&ws));
+    press(&mut ws, talk, &see);
+    assert_eq!(heard(&ws), ["examples".into()]);
+    ws.set_host("chat", service(&["offers"]));
+    assert!(!offered(&ws));
+
+    let with = |key: &str, value: Data| {
+        let Data::Map(mut chat) = service(&[]) else {
+            unreachable!()
+        };
+        chat.insert(key.to_owned(), value);
+        Data::Map(chat)
+    };
+    let chat = |cwd: &str| {
+        let chat = Data::map([("id", "a".into()), ("cwd", cwd.into())]);
+        with("chats", Data::List(vec![chat]))
+    };
+    ws.set_host("chat", chat("/mods/window-1"));
+    assert!(!offered(&ws));
+    // The hidden one that finds ideas at each launch is no chat of theirs.
+    ws.set_host("chat", chat("/ideas"));
+    assert!(offered(&ws));
+    ws.set_host(
+        "chat",
+        with("history", Data::map([("total", Data::Integer(3))])),
+    );
+    assert!(!offered(&ws));
+    let Some(Data::Map(mut examples)) = service(&[]).get("examples").cloned() else {
+        unreachable!()
+    };
+    examples.insert("hidden".to_owned(), true.into());
+    ws.set_host("chat", with("examples", Data::Map(examples)));
+    assert!(!offered(&ws));
+    ws.set_host("chat", service(&[]));
+    assert!(offered(&ws));
+}

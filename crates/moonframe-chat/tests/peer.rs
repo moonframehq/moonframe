@@ -9,7 +9,8 @@
 use {
     herdr_chat_protocol::{
         Change, ClientMessage, Command, Cursor, ENDPOINT_ENV, EndpointId, Entry, EntryId,
-        EntryKind, ServerMessage, Transcript, VERSION, endpoint_address, read_frame, write_frame,
+        EntryKind, ServerMessage, Status, Transcript, VERSION, endpoint_address, read_frame,
+        write_frame,
     },
     moonframe_providers::{Event, Handle, Native, from_json, to_json},
     serde_json::{Value, json},
@@ -78,6 +79,7 @@ fn serve(args: &[String]) {
     thread::spawn(move || agent.wait());
     let listener = Listener::bind(&endpoint_address(&endpoint).unwrap()).unwrap();
     let mut transcript = Transcript::new("Claude");
+    transcript.status = Status::Idle;
     let mut cursor = Cursor::new_epoch();
     loop {
         let (mut reader, mut writer, _closer) = listener.accept().unwrap().split().unwrap();
@@ -98,20 +100,34 @@ fn serve(args: &[String]) {
                     id,
                     command: Command::Prompt { text, .. },
                 } => {
-                    cursor.seq += 1;
-                    let change = Change::Push {
-                        entry: Entry {
-                            id: EntryId(cursor.seq),
-                            kind: EntryKind::Agent {
-                                text: format!("heard {text}"),
-                            },
+                    let heard = format!("heard {text}");
+                    let said = [
+                        EntryKind::User {
+                            text,
+                            files: 0,
+                            note: None,
+                            guest: None,
                         },
-                    };
-                    transcript.apply(&change).unwrap();
-                    vec![
-                        ServerMessage::Change { change, cursor },
-                        ServerMessage::Ack { id, rejected: None },
-                    ]
+                        EntryKind::Agent { text: heard },
+                    ];
+                    let status = |status| Change::Status { status };
+                    let mut changes = vec![status(Status::Working)];
+                    let next = transcript.entries.len() as u64 + 1;
+                    for (kind, id) in said.into_iter().zip(next..) {
+                        let id = EntryId(id);
+                        changes.push(Change::Push {
+                            entry: Entry { id, kind },
+                        });
+                    }
+                    changes.push(status(Status::Idle));
+                    let mut answers = Vec::new();
+                    for change in changes {
+                        cursor.seq += 1;
+                        transcript.apply(&change).unwrap();
+                        answers.push(ServerMessage::Change { change, cursor });
+                    }
+                    answers.push(ServerMessage::Ack { id, rejected: None });
+                    answers
                 },
                 _ => Vec::new(),
             };
@@ -155,7 +171,7 @@ impl App {
     fn open(folder: &Path) -> Self {
         let settings = json!({
             "starters": ["shell"], "program": std::env::current_exe().unwrap(),
-            "cwd": folder, "store": folder.join("chats.json"),
+            "cwd": folder, "store": folder.join("chats.json"), "history": true,
         });
         let seen: Arc<Mutex<Vec<Event>>> = Arc::default();
         let events: moonframe_providers::Events = {
@@ -204,6 +220,17 @@ impl App {
         });
     }
 
+    /// Waits until the history counts `total` chats, `unread` of them unread.
+    fn counts(&mut self, total: u64, unread: u64) {
+        self.wait("the history", move |event| {
+            let Event::Published { data, .. } = event else {
+                return None;
+            };
+            let history = &to_json(data)["history"];
+            (history["total"] == total && history["unread"] == unread).then_some(())
+        });
+    }
+
     fn last(&self) -> Value {
         let seen = self.seen.lock().unwrap();
         let last = seen.iter().rev().find_map(|event| match event {
@@ -224,6 +251,7 @@ fn a_chat_starts_answers_outlives_the_app_and_ends(folder: &Path) {
     app.send(&json!({ "prompt": "one", "chat": chat }));
     assert_eq!(app.answer("prompt")["ok"], true);
     app.shows("heard one");
+    app.counts(1, 1);
     let agent = app.wait("the agent runs", |_| {
         std::fs::read_to_string(folder.join(AGENT)).ok()
     });
@@ -238,6 +266,19 @@ fn a_chat_starts_answers_outlives_the_app_and_ends(folder: &Path) {
     app.shows("heard two");
     assert_eq!(app.answer("prompt")["ok"], true);
 
+    // What was said before the app quit and since is found by its words.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        app.seen.lock().unwrap().clear();
+        app.send(&json!({ "search": "one two" }));
+        let found = app.answer("search");
+        if found["hits"][0]["chat"] == chat {
+            assert_eq!(found["hits"][0]["title"], "one");
+            break;
+        }
+        assert!(Instant::now() < deadline, "{found}");
+    }
+
     // Closing it ends the program and the agent under it.
     app.send(&json!({ "close": chat }));
     assert_eq!(app.answer("close")["ok"], true);
@@ -246,4 +287,5 @@ fn a_chat_starts_answers_outlives_the_app_and_ends(folder: &Path) {
         assert!(Instant::now() < deadline, "closing left the agent running");
         thread::sleep(Duration::from_millis(20));
     }
+    app.counts(0, 0);
 }
