@@ -8,10 +8,11 @@
 -- the mods in its `managers`.
 
 local icon_button = use "icon-button"
+local memory_find = use "memory-find"
 local search_field = use "search-field"
 local switch = use "switch"
 
-type Memory = { id: string, text: string, every: boolean, pinned: boolean, waiting: boolean?, agent: string?, window: string?, time: number? }
+type Memory = { id: string, text: string, every: boolean, pinned: boolean, waiting: boolean?, instead: string?, agent: string?, window: string?, time: number? }
 
 type Props = {
 	id: string?,
@@ -52,14 +53,6 @@ local MOST = 100
 
 local function tell(props: Props, msg: any): any
 	return { to = props.to or "provider:memories", msg = msg }
-end
-
--- After a change, what is found is searched anew.
-local function again(state: State, props: Props, reply: any): { any }?
-	if state.found and reply.ok and reply.action ~= "search" and reply.action ~= "look" then
-		return { tell(props, { search = state.query }) }
-	end
-	return nil
 end
 
 local function edit(state: State, id: string?, text: string, every: boolean)
@@ -116,6 +109,7 @@ local function row(memory: Memory, state: State, props: Props): Element
 			grow = true,
 			gap = "none",
 			ui.text { memory.text, wrap = true },
+			memory.waiting and memory.instead and ui.text { `Instead of: {memory.instead}`, size = "small", tone = "muted", wrap = true },
 			ui.text { `{if memory.every then "Every app" else props.name or "This app"} · {from}`, size = "small", tone = "muted", truncate = true },
 		},
 		ui.row {
@@ -336,7 +330,6 @@ memories { id = "memories", memories = app.memories, name = "Simple" }
 			else
 				state.problem = msg.error
 			end
-			return state, again(state, props, msg)
 		elseif msg.action == "search" and msg.ok then
 			-- One for words typed since is on its way.
 			if msg.search == state.query then
@@ -344,7 +337,6 @@ memories { id = "memories", memories = app.memories, name = "Simple" }
 			end
 		elseif msg.reply ~= nil then
 			state.problem = if msg.ok then nil else msg.error
-			return state, again(state, props, msg)
 		elseif msg.edit then
 			local memory = find(props, state, msg.edit)
 			if memory then
@@ -428,6 +420,8 @@ memories { id = "memories", memories = app.memories, name = "Simple" }
 				cancel = "clear",
 			},
 			state.editing == NEW and editor(state, props),
+			-- What is found is searched anew once any memory changed.
+			state.found and memory_find { id = `again-{memories.revision}`, ask = { search = state.query }, to = props.to },
 			#rows > 0 and ui.column { gap = "none", scroll = true, max_height = 360, shrink = false, table.unpack(rows) },
 			#rows == 0 and state.editing ~= NEW and memories.available and ui.column {
 				align = "center",

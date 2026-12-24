@@ -421,7 +421,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`diagram-card`](#diagram-card) | Agents | In a chat or an agent run, for the `app.diagrams` entry its `diagram_*` tool calls showed (`tool-group` and `agent-run` draw it from their `diagrams` prop). For a diagram the mod owns use `ui.diagram`; for Mermaid in an answer a ```mermaid fence draws by itself. |
 | [`feedback`](#feedback) | Agents | Let the user ask for a change to the app itself, from inside it, and follow what the agent does (`app.acp`). For one run on its own use `agent-run`; for a plain form use `dialog`; for chatting with an agent use `composer`. |
 | [`memories`](#memories) | Agents | In the bar of an app with chats that has the `memories` provider (`app.memories`); the mod that draws it must be in the provider's `managers`. `agent-chat` shows what a chat recalled and saved by itself. |
-| [`memory-find`](#memory-find) | Agents | Inside a component that names memories by id, as `memory-lines` does. |
+| [`memory-find`](#memory-find) | Agents | Inside a component that shows older memories, as `memory-lines` does; put `app.memories.revision` in its id to ask again as they change. |
 | [`memory-lines`](#memory-lines) | Agents | `tool-group` draws it for the `memory_*` calls in it, given `memories = app.memories`; for the whole list use `memories`. |
 | [`accordion`](#accordion) | Containers | A stack of foldable sections of the same kind: a merge request's checks, files and activity, or groups of settings. The mod decides whether opening one closes the others. For one foldable block use `collapsible`; for sidebar groups use `sidebar-section`; for switching between views use `tabs`. |
 | [`card`](#card) | Containers | A titled box around related content inside a panel or page; for a whole sidebar section use `ui.panel`, for a plain heading use `section`. |
@@ -906,18 +906,18 @@ memories { id = "memories", memories = app.memories, name = "Simple" }
 
 **Memory Find.** Asks for memories `app.memories` is too short to list, once, and tells its parent; draws nothing.
 
-**When:** Inside a component that names memories by id, as `memory-lines` does.
+**When:** Inside a component that shows older memories, as `memory-lines` does; put `app.memories.revision` in its id to ask again as they change.
 
 | Prop | Meaning |
 | --- | --- |
-| `id` | names it: one for each set of ids |
-| `ids` | the memories to find; at most 100 |
+| `ask` | what it asks the provider: `{ get = ids }`, at most 100, or `{ search = words }` |
+| `id` | names it: one for each question, and revision |
 | `to` | where it asks (default "provider:memories") |
 
 ```lua
 local memory_find = use "memory-find"
 
-memory_find { id = "example", ids = { "1" }, to = "demo" }
+memory_find { ask = { get = { "1" } }, id = "example", to = "demo" }
 ```
 
 #### `memory-lines`

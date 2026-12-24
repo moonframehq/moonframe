@@ -53,7 +53,12 @@ ALTER TABLE memories ADD COLUMN replaces INTEGER;
 ",
 ];
 
-const FIELDS: &str = "id, text, app, pinned, writer, source, updated, waiting, replaces";
+/// The last two are of the one it corrects, while that is still to go.
+const FIELDS: &str = "id, text, app, pinned, writer, source, updated, waiting, replaces,
+    (SELECT old.text FROM memories old WHERE old.id = memories.replaces AND memories.waiting
+        AND old.forgotten IS NULL AND NOT old.pinned
+        AND (old.app IS NULL OR old.app = memories.app)),
+    (SELECT old.app IS NULL FROM memories old WHERE old.id = memories.replaces)";
 /// Those the app `?1` has: its own, and those for every app.
 const HERE: &str = "forgotten IS NULL AND (app IS NULL OR app = ?1)";
 
@@ -74,6 +79,9 @@ pub(crate) struct Memory {
     pub(crate) waiting: bool,
     /// The one this corrects, which goes once the user keeps this.
     pub(crate) replaces: Option<i64>,
+    /// What that one says, and whether it is for every app, as this will be:
+    /// the user agrees to both as they keep this.
+    pub(crate) corrects: Option<(String, bool)>,
 }
 
 /// What to keep anew; an agent's waits for the user.
@@ -281,14 +289,20 @@ impl std::ops::Deref for Writer<'_> {
 
 impl Writer<'_> {
     /// Keeps `new`; its id, and whether it is new. The same words again are
-    /// the memory that is there.
+    /// the memory that is there; but a correction that says what another
+    /// memory does still has one to replace, so it waits as any.
     pub(crate) fn add(&self, new: New, now: i64) -> Told<(i64, bool)> {
         let text = words::clean(new.text)?;
         let known = self
             .db
             .query_row(
-                &format!("SELECT id FROM memories WHERE {HERE} AND text = ?2 COLLATE NOCASE"),
-                params![self.app, text],
+                &format!(
+                    "SELECT id FROM memories WHERE {HERE} AND CASE WHEN ?3 IS NULL
+                         THEN text = ?2 COLLATE NOCASE
+                         ELSE text = ?2 AND (id = ?3 OR (waiting AND replaces = ?3)) END
+                     ORDER BY waiting, id LIMIT 1"
+                ),
+                params![self.app, text, new.replaces],
                 |row| row.get(0),
             )
             .optional()
@@ -335,12 +349,23 @@ impl Writer<'_> {
             .filter(|_| was.waiting)
             .and_then(|old| self.get(old).ok())
             .filter(|old| !old.pinned);
+        // Kept, it takes the place of one that says the same.
+        let twin = if was.waiting {
+            self.twin(&was, &text)?
+        } else {
+            None
+        };
         let app = match (change.every, &replaced) {
             (Some(true), _) => None,
             (Some(false), _) => Some(self.app.clone()),
             (None, Some(old)) => old.app.clone(),
             (None, None) => was.app,
         };
+        // What the user pinned for one app is not told to every app for it.
+        let twin = twin.filter(|twin| !twin.pinned || twin.app.is_none() || app.is_some());
+        let (app, pinned) = twin.as_ref().map_or((app.clone(), pinned), |twin| {
+            (app.clone().and(twin.app.clone()), pinned || twin.pinned)
+        });
         // Pinning it is no news about it: it keeps its place in the list.
         let same = text == was.text;
         let updated = if same {
@@ -361,7 +386,28 @@ impl Writer<'_> {
                 params![id, text, app, pinned, updated, writer],
             )
             .map_err(told)?;
-        replaced.map_or(Ok(()), |old| self.forget(old.id, now))
+        for old in replaced.iter().chain(&twin) {
+            self.forget(old.id, now)?;
+        }
+        Ok(())
+    }
+
+    /// The memory that says `text`, but for `memory`, what it corrects, and
+    /// one that waits to correct another.
+    fn twin(&self, memory: &Memory, text: &str) -> Told<Option<Memory>> {
+        self.db
+            .query_row(
+                &format!(
+                    "SELECT {FIELDS} FROM memories
+                     WHERE {HERE} AND id NOT IN (?2, ?4) AND text = ?3 COLLATE NOCASE
+                       AND NOT (waiting AND replaces IS NOT NULL)
+                     ORDER BY waiting, id LIMIT 1"
+                ),
+                params![self.app, memory.id, text, memory.replaces.unwrap_or(0)],
+                read,
+            )
+            .optional()
+            .map_err(told)
     }
 
     /// Forgets one, for now: [`Writer::restore`] brings it back.
@@ -449,6 +495,9 @@ fn read(row: &Row) -> Result<Memory> {
         updated: row.get(6)?,
         waiting: row.get(7)?,
         replaces: row.get(8)?,
+        corrects: row
+            .get::<_, Option<String>>(9)?
+            .zip(row.get::<_, Option<bool>>(10)?),
     })
 }
 

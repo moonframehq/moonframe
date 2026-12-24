@@ -2,18 +2,21 @@
 //! changes from the mods its settings name, and answers agents' tools on a
 //! socket only the user can open. Nothing polls.
 //!
-//! `app.memories` is `{ available, error?, tools, count, list = { {
-//! id, text, every, pinned, waiting, agent?, window?, time } } }`: the pinned
+//! `app.memories` is `{ available, error?, tools, count, revision, list = { {
+//! id, text, every, pinned, waiting, instead?, agent?, window?, time } } }`: the pinned
 //! first, those that wait, then the newest. What an agent saves is `waiting`
-//! until the user keeps it: no other chat is told of it, nor finds it. Messages, each answered `{ reply = id or the action,
-//! action, ok, error? }`, only from the mods in `[settings] managers`:
+//! until the user keeps it: no other chat is told of it, nor finds it.
+//! `instead` is what the one it corrects says, forgotten as this is kept, and
+//! `every` is then that one's. Messages, each answered `{ reply = id or the
+//! action, action, ok, error? }`, only from the mods in `[settings] managers`:
 //! - `{ add = { text, every?, pinned? } }` (with `memory`, its id)
 //! - `{ change = "<id>", text?, every?, pinned? }`
 //! - `{ keep = "<id>" }`: one that waits; a change keeps it too.
 //! - `{ forget = "<id>" }`, `{ restore = "<id>" }`: for 30 days.
 //! - `{ search = "<words>" }` (with `found`, whole ones, the best first)
 //! - `{ get = { "<id>", ... } }` (with `found`, those there are, and `asked`):
-//!   the list holds only the newest.
+//!   the list holds only the newest. `revision` is another number once any
+//!   changed, listed or not, so what was found can be asked for again.
 //! - `{ look = true }`: shares them again, as another app may have changed them.
 
 use {
@@ -31,6 +34,7 @@ use {
     },
     serde_json::{Value, json},
     std::{
+        cell::Cell,
         path::{Path, PathBuf},
         sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
         time::{Duration, SystemTime, UNIX_EPOCH},
@@ -106,6 +110,8 @@ struct Shelf {
     store: Store,
     host: Handle,
     tools: bool,
+    /// Another number once any memory changed.
+    revision: Cell<i64>,
 }
 
 struct Memories {
@@ -134,6 +140,7 @@ impl Memories {
             store,
             host: host.clone(),
             tools: false,
+            revision: Cell::new(now()),
         }));
         let asked = Arc::clone(&shelf);
         // Without the tools, the user's own memories still work.
@@ -149,7 +156,7 @@ impl Memories {
             },
             Err(error) => tracing::info!("memories: no tools for agents: {error}"),
         }
-        lock(&shelf).share()?;
+        lock(&shelf).share(false)?;
         if let Ok(mut slot) = SHELF.lock() {
             *slot = Arc::downgrade(&shelf);
         }
@@ -201,25 +208,31 @@ impl Shelf {
     /// may have changed them, which is shared here too.
     fn words(&self) -> Result<Option<String>, String> {
         if self.store.moved()? {
-            self.share()?;
+            self.share(true)?;
         }
         Ok(brief(&self.store.list(SHARED)?, self.tools))
     }
 
     /// Shares what was just written; that it was stands even if it can't.
     fn shared(&self) {
-        if let Err(error) = self.share() {
+        if let Err(error) = self.share(true) {
             tracing::warn!("memories: cannot share a change: {error}");
         }
     }
 
-    fn share(&self) -> Result<(), String> {
+    /// Shares them; `changed` if they are known to be, as another app may
+    /// have changed them too.
+    fn share(&self, changed: bool) -> Result<(), String> {
+        if self.store.moved()? || changed {
+            self.revision.set(self.revision.get() + 1);
+        }
         let list = self.store.list(SHARED)?;
         let shown: Vec<Value> = list.iter().map(shown).collect();
         self.host.publish_json(&json!({
             "available": true,
             "tools": self.tools,
             "count": self.store.count()?,
+            "revision": self.revision.get(),
             "list": shown,
         }));
         Ok(())
@@ -282,7 +295,7 @@ impl Shelf {
                 return Ok(json!({ "found": found, "search": asked }));
             },
             _ => {
-                self.share()?;
+                self.share(false)?;
                 return Ok(json!({}));
             },
         };
@@ -357,6 +370,10 @@ impl Shelf {
                 let old = given("id")?;
                 let (old, id, fresh) = store.write(|store| {
                     let old = own(store, old)?;
+                    // Its own proposal gives its place to the new one.
+                    if old.waiting {
+                        store.forget(old.id, now())?;
+                    }
                     let new = New {
                         text,
                         writer: Some(writer),
@@ -369,16 +386,18 @@ impl Shelf {
                         ..New::default()
                     };
                     let (id, fresh) = store.add(new, now())?;
-                    if fresh && old.waiting {
-                        store.forget(old.id, now())?;
-                    }
-                    Ok((old.id, id, fresh))
+                    Ok((old, id, fresh))
                 })?;
                 if !fresh {
                     return Ok(format!("Noted already, as {id}.\n{}", named(&[id])));
                 }
+                let stays = if old.waiting {
+                    format!("It takes the place of {}, and the chat asks", old.id)
+                } else {
+                    format!("{} stays until it is kept: the chat asks", old.id)
+                };
                 format!(
-                    "Noted, as {id}. {old} stays until the user keeps the new one, which the chat asks them.\n{}",
+                    "Noted, as {id}. {stays} the user whether to; don't ask as well.\n{}",
                     named(&[id])
                 )
             },
@@ -404,12 +423,14 @@ fn named(ids: &[i64]) -> String {
 }
 
 fn shown(memory: &Memory) -> Value {
+    let corrects = memory.corrects.as_ref();
     json!({
         "id": memory.id.to_string(),
         "text": memory.text,
-        "every": memory.app.is_none(),
+        "every": corrects.map_or(memory.app.is_none(), |(_, every)| *every),
         "pinned": memory.pinned,
         "waiting": memory.waiting,
+        "instead": corrects.map(|(text, _)| text),
         "agent": memory.writer,
         "window": memory.source,
         "time": memory.updated,

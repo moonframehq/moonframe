@@ -229,6 +229,61 @@ fn a_correction_replaces_once_it_is_kept() {
 }
 
 #[test]
+fn a_correction_to_what_another_says_leaves_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store(&dir, "simple");
+    let correct = |old, text| {
+        let new = New {
+            replaces: Some(old),
+            ..by_agent(text)
+        };
+        store.add(new, 2).unwrap()
+    };
+    let keep = |id| store.change(id, Change::default(), 3).unwrap();
+    let (tea, _) = store.add(new("Likes tea"), 1).unwrap();
+    let coffee = New {
+        every: true,
+        pinned: true,
+        ..new("Likes coffee")
+    };
+    store.add(coffee, 1).unwrap();
+    let (id, fresh) = correct(tea, "Likes coffee");
+    assert!(fresh);
+    assert_eq!(correct(tea, "Likes coffee"), (id, false));
+    keep(id);
+    // It is as the one that said so was.
+    let list = store.list(9).unwrap();
+    assert_eq!(list.len(), 1);
+    assert!(list[0].id == id && list[0].pinned && list[0].app.is_none());
+
+    // Only the case differs.
+    let (runs, _) = store.add(new("likes runs"), 4).unwrap();
+    assert_eq!(correct(runs, "likes runs"), (runs, false));
+    let (id, _) = correct(runs, "Likes runs");
+    keep(id);
+    assert_eq!(texts(store.list(9).unwrap()), [
+        "Likes coffee",
+        "Likes runs"
+    ]);
+
+    // Pinned for this app, it is not told to every app for that.
+    let own = New {
+        pinned: true,
+        ..new("Eats late")
+    };
+    store.add(own, 5).unwrap();
+    let every = New {
+        every: true,
+        ..new("Eats early")
+    };
+    let (early, _) = store.add(every, 5).unwrap();
+    let (id, _) = correct(early, "Eats late");
+    keep(id);
+    assert!(!store.get(id).unwrap().pinned);
+    assert_eq!(store.search("eats", 9, true).unwrap().len(), 2);
+}
+
+#[test]
 fn what_was_forgotten_comes_back_only_if_there_is_room() {
     let dir = tempfile::tempdir().unwrap();
     let store = store(&dir, "simple");

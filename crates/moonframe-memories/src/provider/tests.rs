@@ -225,3 +225,75 @@ fn what_is_too_old_to_be_shared_is_still_found_whole() {
     assert_eq!(got["asked"][1], "9999");
     assert_eq!(rig.tells("window-1", json!({ "get": [id] }))["ok"], false);
 }
+
+#[test]
+fn a_correction_shows_what_keeping_it_does() {
+    let mut rig = rig();
+    let add = json!({ "add": { "text": "Big hotels", "every": true } });
+    let old = rig.tells("shell", add)["memory"].clone();
+    let id: i64 = old.as_str().unwrap().parse().unwrap();
+    rig.agent("memory_update", json!({ "id": id, "text": "Small hotels" }))
+        .unwrap();
+    let waits = |rig: &Rig| {
+        let list = rig.list();
+        shown(list.iter().find(|memory| memory.waiting).unwrap())
+    };
+    let proposed = waits(&rig);
+    assert_eq!(proposed["instead"], "Big hotels");
+    assert_eq!(proposed["every"], true);
+    // Pinned since, the old one stays, and the new is for this app alone.
+    rig.tells("shell", json!({ "change": old, "pinned": true }));
+    let proposed = waits(&rig);
+    assert_eq!(proposed["instead"], Value::Null);
+    assert_eq!(proposed["every"], false);
+    rig.tells("shell", json!({ "keep": proposed["id"] }));
+    assert_eq!(rig.list().len(), 2);
+}
+
+#[test]
+fn a_proposal_can_be_corrected_when_no_more_may_wait() {
+    let rig = rig();
+    let mut refused = false;
+    for index in 0..100 {
+        let add = json!({ "text": format!("Fact {index}") });
+        refused |= rig.agent("memory_add", add).is_err();
+    }
+    let before = rig.list();
+    assert!(refused);
+    let update = json!({ "id": before[0].id, "text": "Another fact" });
+    rig.agent("memory_update", update).unwrap();
+    let texts: Vec<String> = rig.list().into_iter().map(|one| one.text).collect();
+    assert_eq!(texts.len(), before.len());
+    assert!(texts.contains(&"Another fact".to_owned()) && !texts.contains(&before[0].text));
+}
+
+#[test]
+fn an_edited_correction_stays_for_every_app() {
+    let mut rig = rig();
+    let add = json!({ "add": { "text": "Likes tea", "every": true } });
+    let old = rig.tells("shell", add)["memory"].clone();
+    rig.agent("memory_update", json!({ "id": old, "text": "Likes cocoa" }))
+        .unwrap();
+    let proposed = shown(rig.list().iter().find(|one| one.waiting).unwrap());
+    // As the panel's editor sends what it was shown.
+    let save =
+        json!({ "change": proposed["id"], "text": "Likes hot cocoa", "every": proposed["every"] });
+    rig.tells("shell", save);
+    let list = rig.list();
+    assert_eq!(list.len(), 1);
+    assert_eq!(
+        (list[0].text.as_str(), &list[0].app),
+        ("Likes hot cocoa", &None)
+    );
+}
+
+#[test]
+fn the_revision_tells_of_every_change() {
+    let mut rig = rig();
+    let revision = |rig: &Rig| lock(rig.memories.shelf.as_ref().unwrap()).revision.get();
+    let first = revision(&rig);
+    rig.tells("shell", json!({ "look": true }));
+    assert_eq!(revision(&rig), first, "nothing changed");
+    rig.agent("memory_add", json!({ "text": "Runs" })).unwrap();
+    assert_ne!(revision(&rig), first);
+}

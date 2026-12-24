@@ -7398,7 +7398,7 @@ type UseMemoriesProps = {
 	read to: string?,
 }
 type UseMemoriesState = any
-type UseMemoryFindProps = { read id: string?, read ids: { string }, read to: string? }
+type UseMemoryFindProps = { read id: string?, read ask: any, read to: string? }
 type UseMemoryLinesProps = { read id: string?, read calls: { any }, read memories: any?, read to: string? }
 type UseMemoryLinesState = any
 type UseMentionChipProps = {

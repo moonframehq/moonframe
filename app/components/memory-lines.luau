@@ -9,6 +9,9 @@ type Props = { id: string?, calls: { any }, memories: any?, to: string? }
 
 local memory_find = use "memory-find"
 
+-- What the provider looks up at once.
+local ASKED = 100
+
 type State = {
 	-- Those too old for `app.memories`, as the provider found them; false
 	-- for one that is gone.
@@ -124,14 +127,6 @@ return component {
 			if msg.ok and msg.action == "change" then
 				state.editing = nil
 			end
-			-- What it changed may not be listed either.
-			local ids: { string } = {}
-			for id in state.known do
-				table.insert(ids, id)
-			end
-			if #ids > 0 then
-				return state, { tell(props, { get = ids }) }
-			end
 		else
 			return nil, nil
 		end
@@ -140,27 +135,34 @@ return component {
 
 	build = function(props: Props, state: State): any
 		local texts: { [string]: string } = {}
-		local waiting: { [string]: boolean } = {}
+		local waiting: { [string]: any } = {}
 		local listed: { any } = (props.memories and props.memories.list) or {}
 		local function know(memory: any)
 			texts[memory.id] = memory.text
-			waiting[memory.id] = memory.waiting == true
+			waiting[memory.id] = if memory.waiting then memory else nil
 		end
 		for _, memory in listed do
 			know(memory)
 		end
 		-- Not listed, one is gone, unless there are more than are listed.
-		local missing: { string } = {}
+		-- What is known of those is asked again at each revision.
+		local old: { string } = {}
+		local missing: { [string]: boolean } = {}
 		if ((props.memories and props.memories.count) or 0) > #listed then
 			for _, call in props.calls do
 				for _, id in ids_of(call) do
-					local known = state.known[id]
-					if texts[id] == nil and known then
-						know(known)
-					elseif texts[id] == nil and known == nil and not table.find(missing, id) then
-						table.insert(missing, id)
+					if texts[id] == nil and #old < ASKED and not table.find(old, id) then
+						table.insert(old, id)
 					end
 				end
+			end
+		end
+		for _, id in old do
+			local known = state.known[id]
+			if known then
+				know(known)
+			elseif known == nil then
+				missing[id] = true
 			end
 		end
 		local lines: { any } = {}
@@ -197,14 +199,14 @@ return component {
 				end
 				table.insert(lines, ui.column { class = "memory-line-found", table.unpack(words) })
 			end
-		elseif searched and #missing == 0 then
+		elseif searched and next(missing) == nil then
 			table.insert(lines, line("brain", "Nothing remembered about this"))
 		end
 		for _, call in props.calls do
 			local title = call.title or ""
 			local id = ids_of(call)[1]
 			local added = string.find(title, "memory_add", 1, true) ~= nil
-			if id and table.find(missing, id) then
+			if id and missing[id] then
 				-- Being found.
 			elseif id and call.status == "done" and (added or string.find(title, "memory_update", 1, true)) then
 				local text = texts[id]
@@ -217,7 +219,10 @@ return component {
 						ui.button { "Save", small = true, variant = "primary", msg = "save" },
 					})
 				elseif text and waiting[id] then
-					-- All of it: this is what the user agrees to.
+					-- All of it, what it replaces and where: this is what the
+					-- user agrees to.
+					local where = if waiting[id].every then "in every app" else "in this app"
+					local instead = waiting[id].instead
 					table.insert(lines, ui.row {
 						class = "memory-line-waiting",
 						align = "center",
@@ -225,8 +230,9 @@ return component {
 						ui.column {
 							grow = true,
 							gap = "none",
-							ui.text { if added then "Remember this for later chats?" else "Remember this instead?", size = "small", tone = "muted" },
+							ui.text { `Remember this for later chats {where}?`, size = "small", tone = "muted" },
 							ui.text { text, size = "small", wrap = true },
+							instead and ui.text { `Instead of: {instead}`, size = "small", tone = "muted", wrap = true },
 						},
 						ui.row {
 							shrink = false,
@@ -255,8 +261,8 @@ return component {
 				end
 			end
 		end
-		if #missing > 0 then
-			table.insert(lines, memory_find { id = `find-{table.concat(missing, "-")}`, ids = missing, to = props.to })
+		if #old > 0 then
+			table.insert(lines, memory_find { id = `find-{props.memories.revision}-{table.concat(old, "-")}`, ask = { get = old }, to = props.to })
 		end
 		if state.problem then
 			table.insert(lines, ui.text { state.problem, size = "small", tone = "danger", wrap = true })

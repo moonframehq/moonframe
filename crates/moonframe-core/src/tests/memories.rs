@@ -286,7 +286,25 @@ fn what_an_agent_saves_is_asked_whole_in_the_chat_and_the_panel() {
     }
     assert!(shown(&ws, PANEL).contains("For you to keep"));
     let view = shown(&ws, LINES);
-    assert!(view.contains("Remember this for later chats?") && !view.contains("Remembered:"));
+    assert!(
+        view.contains("Remember this for later chats in this app?")
+            && !view.contains("Remembered:")
+    );
+    // Keeping a correction forgets another, which may be for every app.
+    let mut corrects = memory("2", "Small hotels.", false, Some("window-3"));
+    if let Data::Map(fields) = &mut corrects {
+        fields.insert("waiting".to_owned(), true.into());
+        fields.insert("instead".to_owned(), "Big hotels.".into());
+        fields.insert("every".to_owned(), true.into());
+    }
+    ws.set_host("memories", published(vec![corrects]));
+    for (slot, scope) in [(LINES, "in every app?"), (PANEL, "Every app")] {
+        let view = shown(&ws, slot);
+        assert!(
+            view.contains("Instead of: Big hotels.") && view.contains(scope),
+            "{slot}"
+        );
+    }
     ws.set_host("memories", waits(false));
     assert!(!shown(&ws, PANEL).contains("For you to keep"));
     assert!(shown(&ws, LINES).contains("Remembered: Small hotels."));
@@ -297,11 +315,15 @@ fn memories_too_old_to_be_listed_are_found_and_drawn() {
     let dir = tempfile::tempdir().unwrap();
     let mut ws = app(dir.path());
     // Three there are, and one is listed.
-    let mut few = published(vec![memory("7", "Newest.", false, None)]);
-    if let Data::Map(fields) = &mut few {
-        fields.insert("count".to_owned(), 3.into());
-    }
-    ws.set_host("memories", few);
+    let few = |revision: i64| {
+        let mut few = published(vec![memory("7", "Newest.", false, None)]);
+        if let Data::Map(fields) = &mut few {
+            fields.insert("count".to_owned(), 3.into());
+            fields.insert("revision".to_owned(), revision.into());
+        }
+        few
+    };
+    ws.set_host("memories", few(1));
     let asked = ws.take_outbox();
     let (_, from, msg) = asked
         .iter()
@@ -343,7 +365,27 @@ fn memories_too_old_to_be_listed_are_found_and_drawn() {
     assert!(shown(&ws, PANEL).contains("Trains, not flights."));
     asks(&mut ws, PANEL, Data::map([("edit", "1".into())]));
     assert!(shown(&ws, PANEL).contains("Cancel"));
-    // Once changed, it is searched anew.
-    let sent = asks(&mut ws, PANEL, answer("save", vec![("ok", true.into())]));
-    assert_eq!(sent[0].get("search"), Some(&"old".into()));
+    // Once any changed, wherever that was, both ask anew.
+    ws.take_outbox();
+    ws.set_host("memories", few(1));
+    assert!(ws.take_outbox().is_empty(), "nothing changed");
+    ws.set_host("memories", few(2));
+    let asked = ws.take_outbox();
+    let search = |msg: &Data| msg.get("search") == Some(&"old".into());
+    assert!(asked.iter().any(|(_, _, msg)| search(msg)));
+    let (_, from, msg) = asked
+        .iter()
+        .find(|(_, _, msg)| msg.get("get").is_some())
+        .unwrap();
+    assert!(
+        shown(&ws, LINES).contains("Small hotels."),
+        "until answered"
+    );
+    let gone = answer("get", vec![
+        ("ok", true.into()),
+        ("found", Data::List(Vec::new())),
+        ("asked", msg.get("get").unwrap().clone()),
+    ]);
+    ws.send("provider:memories", from, gone);
+    assert!(!shown(&ws, LINES).contains("Small hotels."));
 }
