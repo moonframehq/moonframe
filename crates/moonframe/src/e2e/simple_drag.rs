@@ -15,6 +15,8 @@ return mod {
 				status_line { id = "status", height = 28, left = { "one", "two" }, right = { "three" } } } },
 			ui.row { class = "narrow", width = 100, ui.column { grow = true,
 				status_line { id = "narrow", height = 28, left = { "four", "five" }, right = {} } } },
+			ui.row { class = "narrow-right", width = 120, ui.column { grow = true,
+				status_line { id = "narrow-right", height = 28, left = {}, right = { "six", "seven" } } } },
 		})
 	end,
 }"#;
@@ -32,7 +34,9 @@ fn open_simple(cx: &mut TestAppContext) -> Window<'_> {
             }
         }
     }
-    for name in ["one", "two", "three", "four", "five", "notes", "tasks"] {
+    for name in [
+        "one", "two", "three", "four", "five", "six", "seven", "notes", "tasks",
+    ] {
         let mods = dir.path().join("mods").join(name);
         std::fs::create_dir_all(&mods).unwrap();
         let source = format!(
@@ -91,6 +95,10 @@ fn a_widget_without_room_is_below_the_line(cx: &mut TestAppContext) {
     let line = window.bounds("narrow");
     assert!(window.bounds("w-four").top() < line.bottom());
     assert!(window.bounds("w-five").top() >= line.bottom());
+    // At the right end, what fits stays against the edge.
+    let line = window.bounds("narrow-right");
+    assert!(window.bounds("w-seven").top() >= line.bottom());
+    assert!(window.bounds("w-six").right() >= line.right() - px(10.));
 }
 
 #[gpui_kit::test]

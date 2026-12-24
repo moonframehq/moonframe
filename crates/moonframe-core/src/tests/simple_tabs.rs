@@ -191,6 +191,12 @@ fn plugins_keep_their_order_in_every_chat() {
     sized(&mut ws, 1500, 760);
     drop_tab(&mut ws, "plugin-notes", "plugin-in-right", 0.2);
     assert_eq!(words(&ws), ["Notes", "In right"]);
+    // The one that showed still does, though it was only there as the first.
+    assert_eq!(front(&ws).as_deref(), Some("in-right"));
+    drop_tab(&mut ws, "plugin-in-right", "plugin-notes", 0.2);
+    assert_eq!(front(&ws).as_deref(), Some("in-right"));
+    drop_tab(&mut ws, "plugin-in-right", "plugin-notes", 0.8);
+    assert_eq!(front(&ws).as_deref(), Some("in-right"));
     save(&dir, &mut ws, Some(&window(BUDGET, "")));
     let started = Data::map([
         ("started", Data::Integer(1)),
@@ -200,6 +206,8 @@ fn plugins_keep_their_order_in_every_chat() {
     ]);
     ws.send(SHELL, SHELL, started);
     assert_eq!(words(&ws), ["Notes", "In right", "Budget"]);
+    // An agent's tab still comes to the front by itself.
+    assert_eq!(front(&ws).as_deref(), Some("chat-budget"));
 }
 
 #[test]

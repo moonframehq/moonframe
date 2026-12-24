@@ -112,7 +112,7 @@ return component {
 		end
 
 		-- One end. Those that don't fit wrap below the line and are cut off.
-		local function group(names: { string }): Element
+		local function group(names: { string }, justify: "start" | "end"): Element
 			local widgets: { any } = {}
 			for _, name in names do
 				if table.find(props.left, name) or table.find(props.right, name) then
@@ -130,7 +130,7 @@ return component {
 					})
 				end
 			end
-			return ui.row { wrap = true, align = "center", gap = "none", style = { clip = true }, table.unpack(widgets) }
+			return ui.row { wrap = true, align = "center", justify = justify, gap = "none", style = { clip = true }, table.unpack(widgets) }
 		end
 
 		return ui.row {
@@ -138,9 +138,9 @@ return component {
 			height = props.height,
 			shrink = false,
 			gap = "none",
-			group(left),
+			group(left, "start"),
 			ui.row { grow = true, accept = { widget_drop = SPACE }, line(SPACE) },
-			group(right),
+			group(right, "end"),
 		}
 	end,
 }

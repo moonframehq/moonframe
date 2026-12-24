@@ -35,6 +35,9 @@ type Kept = {
 	closed: { [string]: boolean },
 	-- As the user dragged them; none until then.
 	order: { string }?,
+	-- The plugin that showed, unpicked, as they were dragged: it stays, rather
+	-- than whichever is first now.
+	stays: string?,
 }
 
 type State = {
@@ -160,7 +163,9 @@ local function shown(props: Props, state: State, keep: Kept): Shown
 			table.insert(closed, tab)
 		elseif tab then
 			table.insert(open, tab)
-			first = first or (if is_plugin(id) then id else nil)
+			if is_plugin(id) and (not first or id == keep.stays) then
+				first = id
+			end
 		end
 	end
 	front = front or first or (if props.blank then BLANK else nil)
@@ -195,6 +200,10 @@ local function dragged(state: State, keep: Kept, msg: any, props: Props)
 	if msg.phase == "over" then
 		state.over = { id = target, after = after, last = last }
 		return
+	end
+	local front = shown(props, state, keep).front
+	if front and is_plugin(front) then
+		keep.stays = front
 	end
 	table.remove(ids, from)
 	table.insert(ids, (table.find(ids, target) :: number) + (if after then 1 else 0), id)
