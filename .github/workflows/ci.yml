@@ -202,6 +202,9 @@ jobs:
       - name: Test the T3 process provider
         if: needs.changes.outputs.t3 == 'true'
         run: just test-t3
+      - name: Test the machines process provider
+        if: needs.changes.outputs.types == 'true'
+        run: just test-machines
       - name: Test the Moondata runtime and Studio provider
         if: needs.changes.outputs.moondata == 'true'
         run: python3 -B -m unittest discover -s examples/studio/providers/data

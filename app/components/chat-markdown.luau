@@ -4,7 +4,9 @@
 -- `**`, `_` or backtick not closed yet in the last paragraph already styles
 -- what follows it, so an answer reads right as it grows, and a dot follows the
 -- last word. What an agent told of Sheprd's chat marks writes reads too:
--- `:big[214 of 214]` is drawn larger.
+-- `:big[214 of 214]` is drawn larger. A line that is only a link to a
+-- Sheprd virtual machine, `[vm-ubuntu](machine:default)`, shows its screen
+-- there, live while it is on screen (`machine-screen`).
 
 type Props = {
 	text: string?,
@@ -12,6 +14,7 @@ type Props = {
 	link: any,
 	to: string?,
 	tooltips: { [string]: string }?,
+	id: string?,
 }
 
 -- Sizes a span may be set at, as `:big[214 of 214]`.
@@ -341,6 +344,50 @@ local function growing(text: string): string
 	return `{kept}{closing} [](cursor:)`
 end
 
+local machine_screen = use "machine-screen"
+
+-- A machine named in a link: letters, digits, `.`, `_` and `-`.
+type Part = { text: string?, machine: string?, label: string? }
+
+-- `text` cut where a line is only a link to a machine, outside code; nil
+-- when there is none, which is most answers.
+local function machine_parts(text: string): { Part }?
+	if not string.find(text, "](machine:", 1, true) then
+		return nil
+	end
+	local parts: { Part } = {}
+	local kept: { string } = {}
+	local fence: string? = nil
+	local found = false
+	for _, line in string.split(text, "\n") do
+		local mark = string.match(line, "^%s*(```+)") or string.match(line, "^%s*(~~~+)")
+		local label, name = string.match(line, "^%s*%[([^%]]*)%]%(machine:([%w%._%-]+)%)%s*$")
+		if fence then
+			if mark and string.sub(mark, 1, 1) == string.sub(fence, 1, 1) and #mark >= #fence then
+				fence = nil
+			end
+		elseif mark then
+			fence = mark
+		elseif name then
+			found = true
+			if #kept > 0 then
+				table.insert(parts, { text = table.concat(kept, "\n") })
+				table.clear(kept)
+			end
+			table.insert(parts, { machine = name, label = label })
+			continue
+		end
+		table.insert(kept, line)
+	end
+	if not found then
+		return nil
+	end
+	if #kept > 0 then
+		table.insert(parts, { text = table.concat(kept, "\n") })
+	end
+	return parts
+end
+
 local SAMPLE = [[A reply with **bold**, _italic_ and `code` in the line, a :big[larger] word, a [link](https://example.com) and a source chip [Loomwell +1](cite:loomwell).
 
 | Term | Emphasis |
@@ -362,26 +409,55 @@ return component {
 	description = "Markdown drawn as rich text: bold, italic, code and links in the line, headings, lists, tables, code blocks, quotes, source chips, and words set larger with `:big[…]` (or `small`, `huge`, `giant`).",
 	when = "A chat answer in markdown, including one still streaming in (pass `cursor` while it grows) or citing its sources with `[label](cite:source)` chips. For a whole document, a note or a README use `markdown` (drawn by the host, with links the mod handles); for a file to edit use `markdown-editor`; for plain text use `ui.text`; for a file's source use `code-view`; for ordered steps alone use `numbered-list`.",
 	props = {
-		["text"] = "the markdown; a `[label](cite:source)` link draws a source chip",
+		["text"] = "the markdown; a `[label](cite:source)` link draws a source chip, and a line that is only `[label](machine:NAME)` that Sheprd virtual machine's screen, live",
 		["cursor"] = "the text is still being written: new words fade in, open marks style what follows them, and a dot follows the last word",
 		["link"] = "message a link click sends, with `url` added, as `markdown` sends it",
 		["to"] = "mod to send `link` to, if not the drawing one",
+		["id"] = "keeps the machines it shows apart from another answer's in the same mod (a message's id)",
 		["tooltips"] = "what a link to each address shows on hover, `{ [url] = text }`, over the link's own title (`[text](url \"title\")`): where a wrapped address leads",
 	},
 	styles = {
 		[".chat-markdown"] = { padding = 0 },
+		[".chat-markdown-machine"] = { border = "all", border_color = "border", radius = 10, clip = true },
 	},
 	example = { text = SAMPLE },
 
 	build = function(props: Props)
-		local text = marked(props.text or "")
-		return ui.markdown {
-			class = "chat-markdown",
-			text = if props.cursor then growing(text) else text,
-			stream = props.cursor,
-			link = props.link,
-			to = if props.link then props.to else nil,
-			tooltips = props.tooltips,
-		}
+		local function markdown(text: string, last: boolean): any
+			text = marked(text)
+			return ui.markdown {
+				class = "chat-markdown",
+				text = if props.cursor and last then growing(text) else text,
+				stream = props.cursor and last,
+				link = props.link,
+				to = if props.link then props.to else nil,
+				tooltips = props.tooltips,
+			}
+		end
+		local text = props.text or ""
+		local parts = machine_parts(text)
+		if not parts then
+			return markdown(text, true)
+		end
+		local items: { any } = {}
+		for i, part in parts do
+			if part.machine then
+				table.insert(items, ui.column {
+					class = "chat-markdown-machine",
+					height = 300,
+					max_width = 720,
+					shrink = false,
+					machine_screen {
+						id = `{props.id or "answer"}-{i}-{part.machine}`,
+						name = part.machine,
+						title = if part.label and part.label ~= "" then part.label else nil,
+						compact = true,
+					},
+				})
+			else
+				table.insert(items, markdown(part.text or "", i == #parts))
+			end
+		end
+		return ui.column { gap = "normal", table.unpack(items) }
 	end,
 }

@@ -1,0 +1,4 @@
+[plugin]
+description = "Your Sheprd virtual machines, each live, as an app in the activity bar"
+miniature   = '{"mark":[{"icon":{"name":"monitor","ink":"accent"}}]}'
+title       = "VMs"

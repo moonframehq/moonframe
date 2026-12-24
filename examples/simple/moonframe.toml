@@ -10,6 +10,7 @@ plugins = [
   "../plugins/checklist",
   "../plugins/countdown",
   "../plugins/focus-timer",
+  "../plugins/machines",
   "../plugins/notes",
   "../plugins/weather",
   "../simple-threads",
@@ -25,9 +26,9 @@ description = "Small chat whose agent builds the window you need beside it"
 windows = false
 
 # Its chat is handed all of `app`, and reads these. An agent's window uses the
-# reader, which nothing here does.
+# reader and a machine's screen, which nothing here does.
 [bundle.dynamic]
-components = ["feed-reader"]
+components = ["feed-reader", "machine-screen"]
 providers = [
   "acp",
   "calendars",
@@ -35,6 +36,7 @@ providers = [
   "connections",
   "feeds",
   "location",
+  "machines",
   "mcp",
   "places",
   "projects",

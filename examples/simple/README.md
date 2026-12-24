@@ -177,6 +177,26 @@ can ask Claude.
 - It keeps chats apart from each other, not from a program on your Mac:
   an agent you let run any command can do what you can.
 
+## Virtual machines
+
+A chat's agent can work in one of [Sheprd](https://sheprd.dev)'s virtual
+machines, to try an install in a clean system or an app on another OS, and you
+watch its screen live. You say where it shows, and can move it whenever you
+like:
+
+- as the chat's window, the usual for a task you will watch;
+- as a tab of the panel on the right, beside a window you keep in sight;
+- as a card in the agent's answer, `[vm-ubuntu](machine:default)` on a line of
+  its own, for a quick look;
+- with all your machines in the VMs app of the activity bar (the
+  [VMs plugin](../plugins/machines)).
+
+Each is `machine-screen`: the screen, a Live pill, the machine's size, Start or
+Suspend, and Take control, after which your clicks and keys go to the machine
+instead of the agent's. Its `ui.machine` captures frames only while it shows,
+from `sheprd machine screenshot`, so a hidden tab or a closed panel costs
+nothing. The `machines` provider lists them.
+
 ## The activity bar
 
 The bar on the left holds apps: views for the whole app, not for one chat. It

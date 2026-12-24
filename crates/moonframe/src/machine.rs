@@ -1,0 +1,427 @@
+//! `ui.machine`: a Sheprd virtual machine's screen, live. The elements
+//! drawn are kept here, on the main thread, by window and path: each frame
+//! notes which of them it painted on screen, and only a machine some
+//! element shows is captured (see [`capture`]). A worker's news wakes only
+//! the views showing that machine. With `control`, the pointer, the wheel
+//! and keys go to the guest through [`control`].
+
+mod capture;
+mod command;
+mod control;
+mod geometry;
+
+pub(crate) use {
+    capture::{Snapshot, Status},
+    command::Target,
+    geometry::{NOTCH, placed},
+};
+
+use {
+    crate::app::MoonframeApp,
+    command::Act,
+    futures::{StreamExt as _, channel::mpsc::UnboundedSender},
+    geometry::{Held, Press},
+    gpui_kit::*,
+    moonframe_core::MachineFit,
+    std::{
+        cell::RefCell,
+        collections::{HashMap, HashSet, VecDeque},
+        sync::Arc,
+    },
+};
+
+/// Pictures kept after a newer one replaced them, as the GPU may still be
+/// drawing them.
+const OLD_PICTURES: usize = 2;
+/// Pointer travel, in pixels, past which a press and release is a drag.
+const DRAG: f32 = 4.;
+
+/// What a worker tells the main thread.
+pub(crate) enum Event {
+    /// A new frame or state: the views showing it draw again.
+    Changed(Target),
+    /// No element shows it any more and its worker ended: its pictures go.
+    Stopped(Target),
+}
+
+/// What an element is drawn with, as its view says now.
+pub(crate) struct Setup {
+    pub(crate) window: WindowId,
+    pub(crate) target: Target,
+    pub(crate) fps: f32,
+    /// The view to notify: its live view, else the app.
+    pub(crate) entity: EntityId,
+    pub(crate) control: bool,
+    pub(crate) fit: MachineFit,
+}
+
+/// A press on the guest's screen, until it is released.
+#[derive(Clone, Copy)]
+struct Pressed {
+    right: bool,
+    at: Point<Pixels>,
+    guest: (u32, u32),
+}
+
+/// A `ui.machine` drawn in some window.
+struct Element {
+    setup: Setup,
+    focus: FocusHandle,
+    /// The window's sweep it was last painted in.
+    swept: u64,
+    /// Some of it was on screen when last painted.
+    visible: bool,
+    bounds: Bounds<Pixels>,
+    /// The guest's screen size it was last painted with.
+    screen: (u32, u32),
+    /// What its mod was last told of the stream.
+    told: Option<Told>,
+    pressed: Option<Pressed>,
+    /// Scrolling not yet worth a notch, across and down.
+    scrolled: (f32, f32),
+}
+
+/// A stream's state, as an element's `state` message tells it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Told {
+    pub(crate) status: Status,
+    pub(crate) size: (u32, u32),
+}
+
+/// The pictures of a machine the windows have drawn.
+#[derive(Default)]
+struct Pictures {
+    current: Option<Arc<RenderImage>>,
+    old: VecDeque<Arc<RenderImage>>,
+}
+
+#[derive(Default)]
+struct State {
+    elements: HashMap<String, Element>,
+    sweeps: HashMap<WindowId, u64>,
+    pictures: HashMap<Target, Pictures>,
+    events: Option<UnboundedSender<Event>>,
+}
+
+thread_local! {
+    static STATE: RefCell<State> = RefCell::default();
+}
+
+/// Starts hearing workers, once: what they say wakes the views showing
+/// their machine.
+pub(crate) fn listen(cx: &Context<MoonframeApp>) {
+    let open = STATE.with_borrow(|state| state.events.as_ref().is_some_and(|e| !e.is_closed()));
+    if open {
+        return;
+    }
+    let (sender, mut events) = futures::channel::mpsc::unbounded::<Event>();
+    STATE.with_borrow_mut(|state| state.events = Some(sender));
+    cx.spawn(async move |_, cx| {
+        while let Some(event) = events.next().await {
+            cx.update(|cx| match event {
+                Event::Changed(target) => {
+                    let views: HashSet<EntityId> = STATE.with_borrow(|state| {
+                        state
+                            .elements
+                            .values()
+                            .filter(|element| element.setup.target == target)
+                            .map(|element| element.setup.entity)
+                            .collect()
+                    });
+                    for view in views {
+                        cx.notify(view);
+                    }
+                },
+                Event::Stopped(target) => {
+                    let gone = STATE.with_borrow_mut(|state| state.pictures.remove(&target));
+                    for picture in gone
+                        .into_iter()
+                        .flat_map(|p| p.old.into_iter().chain(p.current))
+                    {
+                        cx.drop_image(picture, None);
+                    }
+                },
+            });
+        }
+    })
+    .detach();
+}
+
+/// Notes the element `key` as its view draws it; its focus, kept across
+/// frames.
+pub(crate) fn drawn(key: &str, setup: Setup, cx: &App) -> FocusHandle {
+    STATE.with_borrow_mut(|state| {
+        if let Some(element) = state.elements.get_mut(key) {
+            element.setup = setup;
+            return element.focus.clone();
+        }
+        let focus = cx.focus_handle();
+        state.elements.insert(key.to_owned(), Element {
+            setup,
+            focus: focus.clone(),
+            swept: 0,
+            visible: false,
+            bounds: Bounds::default(),
+            screen: (0, 0),
+            told: None,
+            pressed: None,
+            scrolled: (0., 0.),
+        });
+        focus
+    })
+}
+
+/// Notes the element `key` painted at `bounds`, `visible` or not, and
+/// gives what to draw, and what its mod is to be told if that changed.
+pub(crate) fn painted(
+    key: &str,
+    bounds: Bounds<Pixels>,
+    visible: bool,
+) -> Option<(Snapshot, Option<Told>)> {
+    let (target, shown) = STATE.with_borrow_mut(|state| {
+        let window = state.elements.get(key)?.setup.window;
+        let sweep = state.sweeps.get(&window).copied().unwrap_or_default();
+        let element = state.elements.get_mut(key)?;
+        element.swept = sweep;
+        element.visible = visible;
+        element.bounds = bounds;
+        let target = element.setup.target.clone();
+        Some((target.clone(), state.shown(&target)))
+    })?;
+    let shared = capture::shared(&target);
+    if let Some(events) = STATE.with_borrow(|state| state.events.clone()) {
+        shared.show(shown, &events);
+    }
+    let snapshot = shared.snapshot();
+    let told = Told {
+        status: snapshot.status.clone(),
+        size: snapshot.size,
+    };
+    let news = STATE.with_borrow_mut(|state| {
+        let element = state.elements.get_mut(key)?;
+        element.screen = snapshot.size;
+        (element.told.as_ref() != Some(&told)).then(|| {
+            element.told = Some(told.clone());
+            told
+        })
+    });
+    Some((snapshot, news))
+}
+
+impl State {
+    /// The most frames a second the visible elements showing `target` ask
+    /// for; `None` when none shows it.
+    fn shown(&self, target: &Target) -> Option<f32> {
+        self.elements
+            .values()
+            .filter(|element| element.visible && element.setup.target == *target)
+            .map(|element| element.setup.fps)
+            .reduce(f32::max)
+    }
+
+    /// Tells the workers of `targets` how they are shown now.
+    fn reshow(&self, targets: HashSet<Target>) {
+        let Some(events) = &self.events else {
+            return;
+        };
+        for target in targets {
+            capture::shared(&target).show(self.shown(&target), events);
+        }
+    }
+}
+
+/// `frame` is what `target` shows now: the pictures it replaced go once
+/// the GPU is done with them.
+pub(crate) fn picture(
+    target: &Target,
+    frame: &Arc<RenderImage>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let gone = STATE.with_borrow_mut(|state| {
+        let pictures = state.pictures.entry(target.clone()).or_default();
+        let same = pictures
+            .current
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, frame));
+        if !same && let Some(old) = pictures.current.replace(frame.clone()) {
+            pictures.old.push_back(old);
+        }
+        let extra = pictures.old.len().saturating_sub(OLD_PICTURES);
+        pictures.old.drain(..extra).collect::<Vec<_>>()
+    });
+    for picture in gone {
+        cx.drop_image(picture, Some(window));
+    }
+}
+
+/// Draws nothing; forgets the window's machines this frame and the one
+/// before did not paint (a tab that closed, a pane that went). Goes last
+/// in the window.
+pub(crate) fn sweep() -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        |_, _, window, _| {
+            let id = window.window_handle().window_id();
+            STATE.with_borrow_mut(|state| {
+                let sweep = state.sweeps.entry(id).or_default();
+                let now = *sweep;
+                *sweep += 1;
+                let mut gone = HashSet::new();
+                state.elements.retain(|_, element| {
+                    let stale = element.setup.window == id && element.swept + 1 < now;
+                    if stale {
+                        gone.insert(element.setup.target.clone());
+                    }
+                    !stale
+                });
+                state.reshow(gone);
+            });
+        },
+    )
+    .absolute()
+}
+
+/// Lets go of the machines of a window that closed.
+pub(crate) fn window_closed(id: WindowId) {
+    STATE.with_borrow_mut(|state| {
+        state.sweeps.remove(&id);
+        let mut gone = HashSet::new();
+        state.elements.retain(|_, element| {
+            let closed = element.setup.window == id;
+            if closed {
+                gone.insert(element.setup.target.clone());
+            }
+            !closed
+        });
+        state.reshow(gone);
+    });
+}
+
+/// The controlled element `key`, its target and the guest pixel under
+/// `position`, if it is over the guest's screen.
+fn at(key: &str, position: Point<Pixels>) -> Option<(Target, Option<(u32, u32)>)> {
+    STATE.with_borrow(|state| {
+        let element = state.elements.get(key).filter(|e| e.setup.control)?;
+        let origin = element.bounds.origin;
+        let size = element.bounds.size;
+        let pixel = geometry::guest_pixel(
+            element.setup.fit,
+            element.screen,
+            (f32::from(size.width), f32::from(size.height)),
+            (
+                f32::from(position.x - origin.x),
+                f32::from(position.y - origin.y),
+            ),
+        );
+        Some((element.setup.target.clone(), pixel))
+    })
+}
+
+/// A press on the element `key`: where a click or drag starts. Whether it
+/// landed on the guest's screen.
+pub(crate) fn press(key: &str, position: Point<Pixels>, right: bool) -> bool {
+    let Some((_, Some(guest))) = at(key, position) else {
+        return false;
+    };
+    STATE.with_borrow_mut(|state| {
+        if let Some(element) = state.elements.get_mut(key) {
+            element.pressed = Some(Pressed {
+                right,
+                at: position,
+                guest,
+            });
+        }
+    });
+    true
+}
+
+/// The press on `key` released at `position`: a click where it went
+/// down, or a drag to where it came up.
+pub(crate) fn release(key: &str, position: Point<Pixels>, clicks: usize) {
+    let pressed = STATE.with_borrow_mut(|state| state.elements.get_mut(key)?.pressed.take());
+    let (Some(pressed), Some((target, here))) = (pressed, at(key, position)) else {
+        return;
+    };
+    let moved = f32::from(position.x - pressed.at.x).hypot(f32::from(position.y - pressed.at.y));
+    let act = if moved < DRAG {
+        Act::Click {
+            x: pressed.guest.0,
+            y: pressed.guest.1,
+            right: pressed.right,
+            double: clicks == 2,
+        }
+    } else if let Some(to) = here {
+        Act::Drag {
+            from: pressed.guest,
+            to,
+            right: pressed.right,
+        }
+    } else {
+        return;
+    };
+    control::send(&target, act);
+}
+
+/// The pointer moving over `key` with no button down.
+pub(crate) fn hover(key: &str, position: Point<Pixels>) {
+    let held =
+        STATE.with_borrow(|state| state.elements.get(key).is_some_and(|e| e.pressed.is_some()));
+    if held {
+        return;
+    }
+    if let Some((target, Some((x, y)))) = at(key, position) {
+        control::send(&target, Act::Move { x, y });
+    }
+}
+
+/// The wheel turned `delta` pixels (positive: content down and right, as
+/// GPUI gives it) over `key` at `position`.
+pub(crate) fn wheel(key: &str, position: Point<Pixels>, delta: Point<Pixels>) {
+    let Some((target, Some((x, y)))) = at(key, position) else {
+        return;
+    };
+    let turned = STATE.with_borrow_mut(|state| {
+        let element = state.elements.get_mut(key)?;
+        // The guest scrolls down for a positive notch: the content up.
+        let (dx, across) = geometry::notches(element.scrolled.0 - f32::from(delta.x));
+        let (dy, down) = geometry::notches(element.scrolled.1 - f32::from(delta.y));
+        element.scrolled = (across, down);
+        Some((dx, dy))
+    });
+    if let Some((dx, dy)) = turned
+        && (dx, dy) != (0, 0)
+    {
+        control::send(&target, Act::Scroll { x, y, dx, dy });
+    }
+}
+
+/// A key typed while a controlled machine in `window` has focus goes to
+/// its guest, and nowhere else. Whether one took it.
+pub(crate) fn keystroke(keystroke: &Keystroke, window: &Window) -> bool {
+    let id = window.window_handle().window_id();
+    let target = STATE.with_borrow(|state| {
+        state
+            .elements
+            .values()
+            .find(|e| e.setup.control && e.setup.window == id && e.focus.is_focused(window))
+            .map(|e| e.setup.target.clone())
+    });
+    let Some(target) = target else {
+        return false;
+    };
+    let modifiers = keystroke.modifiers;
+    let held = Held {
+        cmd: modifiers.platform,
+        control: modifiers.control,
+        alt: modifiers.alt,
+        shift: modifiers.shift,
+        function: modifiers.function,
+    };
+    match geometry::press(&keystroke.key, keystroke.key_char.as_deref(), held) {
+        Some(Press::Text(text)) => control::send(&target, Act::Type(text)),
+        Some(Press::Key(key)) => control::send(&target, Act::Key(key)),
+        None => return false,
+    }
+    true
+}

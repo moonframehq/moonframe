@@ -3528,6 +3528,36 @@ export type VideoProps = {
 	[number]: string,
 }
 
+-- `ui.machine { name = "default" }`: a Sheprd virtual machine's screen,
+-- live, captured only while it shows. With `control`, clicks, drags, the
+-- wheel and (once clicked) keys and typed text go to the guest.
+export type MachineProps = {
+	class: Class?,
+	style: Style?,
+	state: string?,
+	-- The Sheprd machine's name.
+	name: string,
+	-- Another computer's machine: its host id or label (`--host`).
+	host: string?,
+	control: boolean?,
+	fit: ("contain" | "cover")?,
+	-- Frames a second at most, 0.2 to 10 (default 10).
+	fps: number?,
+	-- Sent as the stream changes, with `state` ("connecting" | "live" |
+	-- "unavailable") added, `reason` when unavailable, and `width` and
+	-- `height` (guest pixels) when live.
+	status: Data?,
+	id: string?,
+	width: number?,
+	height: number?,
+	grow: boolean?,
+	tooltip: string?,
+	context: Data?,
+	copy: string?,
+	to: string?,
+	[number]: string,
+}
+
 -- Where a `ui.map` gets its tiles. `openstreetmap`, the `carto-*` maps and
 -- the `vector-*` maps need no key; the others need the provider's API key in
 -- `key`. The `vector-*` maps are OpenFreeMap vector tiles drawn on the GPU by
@@ -3673,6 +3703,7 @@ declare ui: {
 	browser: (props: string | BrowserProps) -> Element,
 	document: (props: string | DocumentProps) -> Element,
 	video: (props: string | VideoProps) -> Element,
+	machine: (props: string | MachineProps) -> Element,
 	view: (props: string | ViewProps) -> Element,
 	luau: (props: string | LuauProps) -> Element,
 	diagram: (props: DiagramProps) -> Element,
@@ -4540,6 +4571,7 @@ export type App = {
 	clock: ProviderClockPublished?,
 	diagrams: ProviderDiagramsPublished?,
 	feeds: ProviderFeedsPublished?,
+	machines: ProviderMachinesPublished?,
 	system: ProviderSystemPublished?,
 	t3: ProviderT3Published?,
 	words: ProviderWordsPublished?,
@@ -5193,6 +5225,32 @@ type ProviderFeedsArticle = {
 	html: string,
 	text: string,
 }
+type ProviderMachinesMachine = {
+	name: string,
+	-- "running", "stopped", "suspended", "starting"…, as Sheprd says.
+	state: string,
+	cpus: number?,
+	-- Gigabytes of memory, and of disk it takes.
+	memory: number?,
+	disk: number?,
+	-- Its screen, such as "2560x1600".
+	display: string,
+	-- "unreserved", or who holds it.
+	reservation: string,
+	reserved: boolean,
+}
+type ProviderMachinesPublished = {
+	available: boolean,
+	reason: string?,
+	-- "0 of 29 in use, 29 available".
+	slots: string?,
+	machines: { ProviderMachinesMachine },
+	-- The command running now, such as "start default".
+	busy: string?,
+	-- What the last command that failed said.
+	error: string?,
+}
+type ProviderMachinesMessage = { start: string } | { claim: string } | { release: string } | { suspend: string } | "refresh"
 type ProviderSystemPublished = {
 	-- Fractions from 0 to 1.
 	cpu: number,
@@ -5335,6 +5393,7 @@ type SendMessages = {
 	["provider:clock"]: ProviderClockMessage,
 	["provider:diagrams"]: ProviderDiagramsMessage,
 	["provider:feeds"]: ProviderFeedsMessage,
+	["provider:machines"]: ProviderMachinesMessage,
 	["provider:system"]: ProviderSystemMessage,
 	["provider:t3"]: ProviderT3Message,
 	["provider:words"]: ProviderWordsMessage,

@@ -83,6 +83,11 @@ mod key_repeat;
 mod keys;
 mod launch;
 mod live;
+#[cfg(feature = "machine")]
+mod machine;
+#[cfg(not(feature = "machine"))]
+#[path = "machine_left_out.rs"]
+mod machine;
 mod mcp;
 mod mockup;
 mod mod_window;

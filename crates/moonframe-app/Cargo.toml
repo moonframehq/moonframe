@@ -72,6 +72,7 @@ default = [
   "html",
   "http",
   "location",
+  "machine",
   "map",
   "markdown",
   "math",
@@ -169,6 +170,7 @@ herdr-core     = ["moonframe/herdr-core"]
 hotkey         = ["moonframe/hotkey"]
 html           = ["moonframe/html"]
 http           = ["moonframe/http"]
+machine        = ["moonframe/machine"]
 map            = ["moonframe/map"]
 map-benchmark  = ["moonframe/map-benchmark"]
 map-vector     = ["moonframe/map-vector"]

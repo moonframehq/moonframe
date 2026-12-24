@@ -107,6 +107,8 @@ tokens! {
         Document = "document",
         /// A `ui.video`'s box.
         Video = "video",
+        /// A `ui.machine`'s box, around a virtual machine's screen.
+        Machine = "machine",
         View = "view",
         /// A `ui.luau`'s box, around its code or what it draws.
         Luau = "luau",
