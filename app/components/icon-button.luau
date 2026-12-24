@@ -34,7 +34,7 @@ return component {
 		["active"] = "show it pressed, for a toggle that is on",
 		["badge"] = "a small count or dot text beside the icon",
 		["disabled"] = "greys it out and ignores clicks",
-		["tone"] = "\"danger\" for a destructive action",
+		["tone"] = "\"danger\" for a destructive action, \"accent\" for something that is on",
 		["to"] = "mod to send `msg` to, if not the drawing one",
 	},
 	styles = {
@@ -47,6 +47,8 @@ return component {
 		[".icon-button-solid:hover"] = { background = "muted-foreground/25" },
 		[".icon-button-solid:selected"] = { background = "accent", color = "accent-foreground" },
 		[".icon-button-small"] = { radius = 6, size = "small" },
+		[".icon-button-accent"] = { color = "accent" },
+		[".icon-button-accent:hover"] = { color = "accent" },
 		[".icon-button-danger"] = { color = "danger" },
 		[".icon-button-danger:hover"] = { background = "danger/12", color = "danger" },
 		[".icon-button-disabled"] = { opacity = 0.4 },
@@ -77,7 +79,9 @@ icon_button { icon = "delete", tooltip = "Delete", msg = "delete", size = "small
 		if small then
 			table.insert(class, "icon-button-small")
 		end
-		if props.tone == "danger" then
+		if props.tone == "accent" then
+			table.insert(class, "icon-button-accent")
+		elseif props.tone == "danger" then
 			table.insert(class, "icon-button-danger")
 		end
 		if props.disabled then

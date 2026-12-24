@@ -22,7 +22,8 @@ type Props = {
 	-- The chat's window, and the tabs it lists.
 	mod: string?,
 	listed: any,
-	hide: any,
+	-- The panel's width, which it keeps as it slides.
+	width: number?,
 }
 
 -- What the panel keeps of one chat's tabs, or of `NEW` without one.
@@ -143,7 +144,7 @@ return component {
 		["blank"] = "it has an empty tab, opened with +",
 		["mod"] = "the chat's window, once written",
 		["listed"] = "the tabs it lists: { id, title }",
-		["hide"] = "sent to the shell by the button that hides the panel",
+		["width"] = "held as the panel slides, so nothing in it wraps anew",
 	},
 	example = { id = "example", plugins = {} },
 
@@ -156,9 +157,7 @@ return component {
 
 	update = function(state: State, msg: any, props: Props): (State?, { any }?)
 		local keep = kept(state, props.chat or props.mod)
-		if msg == "hide" then
-			return state, { { to = "parent", msg = props.hide } }
-		elseif msg == "menu" then
+		if msg == "menu" then
 			state.menu = not state.menu
 		elseif type(msg) ~= "table" then
 			return nil, nil
@@ -238,10 +237,12 @@ return component {
 
 		return ui.column {
 			grow = true,
+			width = props.width,
+			shrink = false,
 			gap = "none",
 			ui.row {
 				class = "simple-bar",
-				drag = true,
+				state = "joined",
 				height = 40,
 				shrink = false,
 				align = "center",
@@ -263,7 +264,6 @@ return component {
 					tooltip = "New tab",
 					msg = { add = true },
 				},
-				icon_button { icon = "panel-right", size = "small", tooltip = "Hide the panel", msg = "hide" },
 			},
 			body,
 		}

@@ -337,3 +337,15 @@ fn an_agent_asks_for_room_for_the_panel_too() {
         );
     }
 }
+
+/// So it slides from the width the user left it at, and holds it as it goes.
+#[test]
+fn the_panel_keeps_the_width_the_user_dragged_it_to() {
+    let (_dir, mut ws) = on_chat(&["right"], None);
+    let sizes = Data::List(vec![Data::Integer(700), Data::Integer(420)]);
+    let dragged = Data::map([("msg", "resized".into()), ("sizes", sizes)]);
+    ws.send(SHELL, SHELL, dragged);
+    let shell = format!("{:?}", ws.slot(SHELL).unwrap().view());
+    assert!(shell.contains("size: Some(420.0)"), "{shell}");
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}

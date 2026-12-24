@@ -52,10 +52,10 @@ return component {
 					working and ui.icon { name = "loader-circle", size = "small", spin = true },
 					ui.text { props.kind, size = "small", tone = "muted" },
 					icon_button {
-						icon = "star",
+						icon = if props.favorite then "star-fill" else "star",
 						size = "small",
 						tooltip = if props.favorite then "Remove from favorites" else "Add to favorites",
-						active = props.favorite,
+						tone = if props.favorite then "accent" else nil,
 						msg = { favorite = id, on = not props.favorite },
 					},
 					icon_button { icon = "trash-2", size = "small", tooltip = "Delete this chat", msg = { forget = id, window = props.chat.window } },

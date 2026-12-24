@@ -8,5 +8,6 @@ interval     = 1.0
 kind         = "native"
 
 [settings]
-# Who signs in and answers for you: the shell alone, which no agent can click.
-accounts = ["shell"]
+# Who signs in and answers for you: the shell and its Settings page, both
+# `guarded`, which no agent can click.
+accounts = ["settings-accounts", "shell"]

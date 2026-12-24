@@ -268,6 +268,18 @@ impl MoonframeApp {
                 closed,
                 ..
             } => {
+                // A page of Settings opens there, in a build that has them.
+                #[cfg(feature = "connections")]
+                if closed.is_none()
+                    && self
+                        .settings_pages()
+                        .iter()
+                        .any(|page| page.name == name.as_str())
+                {
+                    let page = crate::settings_window::Page::App(name.into());
+                    self.show_settings(page, cx);
+                    return;
+                }
                 self.show_mod_window(&name, place, size, None, cx);
                 if let Some(msg) = closed {
                     self.tell_on_close(from, &name, msg, cx);

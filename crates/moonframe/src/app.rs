@@ -350,7 +350,7 @@ impl MoonframeApp {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         bind_menu_keys(workspace.menus(), cx);
-        crate::host_menus::install(workspace.menus(), cx);
+        crate::host_menus::install_for(&workspace, cx);
         // Another window's terminals are local shells that end with it:
         // the first one's keep theirs, by the same names.
         #[cfg(feature = "terminal")]
@@ -597,7 +597,7 @@ impl MoonframeApp {
         self.apply_theme(cx);
         self.share_look(cx);
         show_appearance(appearance);
-        crate::host_menus::install(self.workspace.menus(), cx);
+        crate::host_menus::install_for(&self.workspace, cx);
         if let Some(path) = &self.settings
             && let Err(problem) = settings::save(path, &[(settings::APPEARANCE, appearance.name())])
         {
@@ -830,7 +830,7 @@ impl MoonframeApp {
         // Whatever ran the mods (a click, a provider's data) may have
         // ticked a menu item.
         if self.workspace.take_menus_changed() {
-            crate::host_menus::install(self.workspace.menus(), cx);
+            crate::host_menus::install_for(&self.workspace, cx);
         }
     }
 
@@ -961,7 +961,7 @@ impl MoonframeApp {
         self.forward_requests("packages", Some(watch::ReloadScope::All), cx);
         self.rewatch(cx);
         bind_menu_keys(self.workspace.menus(), cx);
-        crate::host_menus::install(self.workspace.menus(), cx);
+        crate::host_menus::install_for(&self.workspace, cx);
         self.apply_theme(cx);
         report(&self.workspace);
         self.live.reloaded(self._watcher.is_some());

@@ -90,6 +90,8 @@ mod scrolled_children;
 mod secret_input;
 #[cfg(feature = "connections")]
 mod settings;
+#[cfg(feature = "connections")]
+mod settings_pages;
 mod spinner;
 mod split_resize;
 mod stack_anchor;

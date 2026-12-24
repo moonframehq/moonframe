@@ -82,6 +82,7 @@ fn an_account_is_switched_off_connected_and_disconnected(cx: &mut TestAppContext
         crate::actions::bind_keys(cx);
         SettingsWindow::open(
             Page::Connections,
+            None,
             connections,
             folders,
             Some(list),
