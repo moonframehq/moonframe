@@ -163,6 +163,8 @@ pub(crate) struct History {
     places: Option<(PathBuf, PathBuf)>,
     /// The database takes nothing at the moment.
     failing: bool,
+    /// Later than the time in the id of any chat the history had at launch.
+    pub(crate) ids_from: u64,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
@@ -233,13 +235,15 @@ impl History {
 /// What a message of the chat program may mean for the history.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Told {
+    // keep-sorted start
     /// The whole transcript.
     All,
-    Prompt,
-    TurnEnded,
     /// The start of a long chat was let go.
     Cut,
     Other,
+    Prompt,
+    TurnEnded,
+    // keep-sorted end
 }
 
 impl Told {
@@ -364,8 +368,8 @@ impl Chats {
         };
         let mut state = lock(&self.state);
         let opened = Db::open(&store.with_extension("sqlite"))
-            .and_then(|db| Ok((db.summary()?, db.cwds()?, db)));
-        let (summary, cwds, db) = match opened {
+            .and_then(|db| Ok((db.summary()?, db.cwds()?, db.ids_from()?, db)));
+        let (summary, cwds, ids_from, db) = match opened {
             Ok(opened) => opened,
             Err(error) => {
                 tracing::warn!("chat: no history: {error}");
@@ -393,6 +397,7 @@ impl Chats {
             unheard: Vec::new(),
         };
         state.history.shared = summary;
+        state.history.ids_from = ids_from;
         state.history.shared["revision"] = json!(worker.revision);
         state.history.day = day::of(now_ms(), &Local);
         state.history.keep = self.keep;

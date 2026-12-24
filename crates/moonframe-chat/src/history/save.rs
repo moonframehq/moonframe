@@ -17,12 +17,14 @@ const MAX_TITLE: usize = 120;
 /// Why what was said is kept now.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum When {
+    // keep-sorted start
     /// The user sent a prompt, or the app closes while a turn runs.
     During,
     /// The agent finished a turn.
     Finished,
     /// The chat program told all of it: as the app started, or a chat did.
     Told,
+    // keep-sorted end
 }
 
 /// A chat's words, on their way to be kept.

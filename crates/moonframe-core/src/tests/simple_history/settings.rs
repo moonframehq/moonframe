@@ -124,9 +124,15 @@ fn a_limit_left_waiting_is_counted_again_as_the_page_shows() {
     assert!(sent(&mut ws).is_empty());
     ws.send(PAGE, PAGE, map([("limit", "30".into())]));
     let first = asked(&mut ws, "keep_chats");
+    answer_to(&mut ws, PAGE, &first, &[("would_delete", Data::Integer(2))]);
+    assert!(says(&ws, PAGE, "Delete 2 Chats"));
     ws.send("topic:app/window", "settings-chats", shows);
     let second = asked(&mut ws, "keep_chats");
     assert_eq!(second.get("confirm"), None);
+    // The old count is no longer there to confirm.
+    assert!(!says(&ws, PAGE, "Delete 2 Chats"));
+    ws.send(PAGE, PAGE, "confirm".into());
+    assert!(sent(&mut ws).is_empty());
     answer_to(&mut ws, PAGE, &first, &[("would_delete", Data::Integer(3))]);
     assert!(!says(&ws, PAGE, "Delete 3 Chats"));
     answer_to(&mut ws, PAGE, &second, &[(

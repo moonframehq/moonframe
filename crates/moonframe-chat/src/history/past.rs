@@ -31,11 +31,13 @@ pub(crate) struct Past {
 /// Where a chat is, as far as keeping its words goes.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) enum Stands {
+    // keep-sorted start
+    Quiet,
     /// Its agent may be telling an old session again.
     #[default]
     Starting,
     Working,
-    Quiet,
+    // keep-sorted end
 }
 
 impl Stands {

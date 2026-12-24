@@ -91,8 +91,10 @@ return component<<Props>> {
 
 	update = function(state: State, msg: any, props: Props)
 		if msg == "look" then
-			-- What waited since the page last showed may be about more chats now.
+			-- What waited since the page last showed may be about more chats now,
+			-- so there is nothing to confirm until they are counted again.
 			if state.wanted then
+				state.count = nil
 				state.tried += 1
 				return state, ask { keep_chats = state.wanted, id = `settings:try:{state.tried}` }
 			end

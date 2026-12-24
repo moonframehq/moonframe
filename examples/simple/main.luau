@@ -389,6 +389,7 @@ local function fresh(state: State)
 	state.opened = nil
 	state.seed = nil
 	state.back = nil
+	state.loading = nil
 end
 
 -- Shows a saved UI beside a new chat, which starts on it.
@@ -404,7 +405,7 @@ end
 -- start its agent again if that ended while the app was closed.
 local function loading(state: State, id: string, wake: boolean): any
 	state.loading = id
-	return { to = "provider:chat", msg = { open_past = id, wake = wake, id = "open-past" } }
+	return { to = "provider:chat", msg = { open_past = id, wake = wake, id = `open-past:{id}` } }
 end
 
 -- Shows a chat, taking one that another window of the app started into this
@@ -628,9 +629,12 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg.reply == "favorites" then
 		state.favorites = if msg.ok then msg.rows or {} else state.favorites
 		return state, nil
-	elseif msg.reply == "open-past" then
-		state.loading = nil
-		state.refused = if msg.ok then nil else msg.error
+	elseif type(msg.reply) == "string" and string.match(msg.reply, "^open%-past:") then
+		-- One for a chat the user has left since says nothing of this one.
+		if state.loading and msg.reply == `open-past:{state.loading}` then
+			state.loading = nil
+			state.refused = if msg.ok then nil else msg.error
+		end
 		return state, nil
 	elseif msg.stale_favorites then
 		return state, { { to = "provider:chat", msg = { history = "favorites", limit = FAVORITES, id = "favorites" } } }

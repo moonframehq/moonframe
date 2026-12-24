@@ -81,9 +81,11 @@ impl Chats {
 
     /// An id no chat has, for one made at `now`, in milliseconds. The count
     /// starts again at each launch, so a saved chat may have the id already
-    /// where the clock stood still or was set back.
+    /// where the clock stood still or was set back: loaded, or only in the
+    /// history, whose ids are all from before `history.ids_from`.
     pub(crate) fn new_id(&mut self, now: u64) -> String {
         let state = lock(&self.state);
+        let now = now.max(state.history.ids_from);
         loop {
             self.serial += 1;
             let id = format!("{now}-{}", self.serial);

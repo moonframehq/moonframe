@@ -29,9 +29,11 @@ const FIELDS: &str = "n, id, cwd, title, reply, folder, favorite, unread, update
 /// Which chats.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Place {
+    // keep-sorted start
     All,
     Favorites,
     Folder(i64),
+    // keep-sorted end
 }
 
 impl Place {

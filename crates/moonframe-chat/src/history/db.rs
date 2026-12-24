@@ -12,9 +12,11 @@ use {
 /// What the user is told went wrong.
 #[derive(Debug)]
 pub(super) enum Fault {
+    // keep-sorted start
     /// Something they can do nothing about, or can.
     Said(String),
     Sqlite(rusqlite::Error),
+    // keep-sorted end
 }
 
 impl From<rusqlite::Error> for Fault {
@@ -247,6 +249,15 @@ impl Db {
     /// The folders the chats work in.
     pub(super) fn cwds(&self) -> Result<Vec<String>> {
         self.all("SELECT DISTINCT cwd FROM chats", [], |row| row.get(0))
+    }
+
+    /// Later than the time that begins any chat's id, in milliseconds.
+    pub(super) fn ids_from(&self) -> Result<u64> {
+        let latest = self.one("SELECT max(CAST(id AS INTEGER)) FROM chats", [], |row| {
+            row.get::<_, Option<i64>>(0)
+        })?;
+        let latest = u64::try_from(latest.flatten().unwrap_or_default()).unwrap_or_default();
+        Ok(latest.saturating_add(1))
     }
 
     pub(super) fn messages(&self, chat: i64) -> Result<Vec<Said>> {

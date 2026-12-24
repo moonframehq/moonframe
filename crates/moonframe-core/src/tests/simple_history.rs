@@ -406,6 +406,34 @@ fn the_arrows_choose_and_escape_clears_then_closes() {
 }
 
 #[test]
+fn an_answer_about_a_chat_the_user_left_changes_nothing() {
+    let (_user, mut ws) = simple();
+    ws.set_host("chat", service(1, 2, 0, 0));
+    let open = |ws: &mut Workspace, id: &str| {
+        ws.send(SHELL, SHELL, map([("open", row(id, 3, "Today"))]));
+        asked(ws, "open_past")
+    };
+    let first = open(&mut ws, "x");
+    let second = open(&mut ws, "y");
+    let loading = |ws: &Workspace| {
+        let state = ws.slot(SHELL).unwrap().state().unwrap().unwrap();
+        state.get("loading").cloned()
+    };
+    let failed = |why: &str| [("ok", false.into()), ("error", why.into())];
+    answer(&mut ws, &first, &failed("No x."));
+    assert_eq!(loading(&ws), Some("y".into()));
+    assert!(!says(&ws, SHELL, "No x."));
+    answer(&mut ws, &second, &failed("No y."));
+    assert_eq!(loading(&ws), None);
+    assert!(says(&ws, SHELL, "No y."));
+    // Nor does one that comes after the user went on to a new chat.
+    let third = open(&mut ws, "x");
+    ws.send(SHELL, SHELL, "new".into());
+    answer(&mut ws, &third, &failed("No x."));
+    assert!(!says(&ws, SHELL, "No x."));
+}
+
+#[test]
 fn a_row_is_marked_filed_and_deleted_from_its_menu() {
     let (_user, mut ws) = opened();
     let menu = |ws: &mut Workspace, id: &str, pick: &str| {

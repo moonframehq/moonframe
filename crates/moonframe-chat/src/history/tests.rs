@@ -161,6 +161,22 @@ fn filled(dir: &Path, count: usize) -> (App, Vec<String>) {
     (app, ids)
 }
 
+/// The chats that left memory have ids too, which a clock set back would give
+/// again.
+#[test]
+fn a_new_chat_never_takes_the_id_of_one_that_is_not_loaded() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, ids) = filled(dir.path(), 6);
+    drop(app);
+    let mut app = App::open(dir.path(), SETTINGS);
+    assert!(app.loaded().iter().all(|chat| chat["id"] != ids[0]));
+    // The first count of this launch, at the time of the first chat.
+    let (then, count) = ids[0].split_once('-').unwrap();
+    assert_eq!(count, "1");
+    let id = app.chats.new_id(then.parse().unwrap());
+    assert!(!ids.contains(&id), "{id} in {ids:?}");
+}
+
 #[test]
 fn an_app_that_asks_for_no_history_has_none() {
     let dir = tempfile::tempdir().unwrap();
