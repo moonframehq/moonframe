@@ -3,6 +3,7 @@
 //! grows in when it appears, and when it goes its last drawing stays where
 //! it was, shrinking away, as tabs open and close. With `rise` it moves
 //! instead, whole, out of the foot of its box, and what replaces it waits.
+//! With `pop` it fades in where it is, its icons growing from their middle.
 
 use {
     super::{Cx, Draw, Painter, Place, Shown},
@@ -114,9 +115,7 @@ impl<'w> Painter<'w, '_> {
                 node: same.unwrap_or_else(|| Rc::new(node.clone())),
                 transition,
             });
-            let element = self.moving(shown.moving().is_some(), |painter| {
-                node.draw(painter, &child, cx)
-            });
+            let element = self.playing(node, shown, transition.kind, &child, cx);
             // Noted as the column lays it out: clipped while it grows in.
             let element = self.sized(element, shown, transition.kind, stack, &child, false);
             elements.push(super::anchor::note(element, key, self, place));
@@ -139,7 +138,7 @@ impl<'w> Painter<'w, '_> {
                 self.motion.forget(&child.path);
                 continue;
             }
-            let element = self.moving(true, |painter| kept.node.draw(painter, &child, cx));
+            let element = self.playing(&kept.node, shown, kept.transition.kind, &child, cx);
             let element = self.sized(element, shown, kept.transition.kind, stack, &child, true);
             elements.insert(kept.index.min(elements.len()), element);
             drawn.kept.push(Kept {
@@ -151,6 +150,30 @@ impl<'w> Painter<'w, '_> {
         }
         self.motion.drew(place.path.clone(), drawn);
         elements
+    }
+
+    /// A keyed child as it is at `shown`, before it is [`Self::sized`]. One
+    /// that pops scales its icons.
+    fn playing(
+        &mut self,
+        node: &'w Node,
+        shown: Shown,
+        kind: TransitionKind,
+        place: &Place<'w>,
+        cx: Cx,
+    ) -> AnyElement {
+        let around = self.popped;
+        if kind == TransitionKind::Pop
+            && let Some(amount) = shown.moving()
+        {
+            // One leaving by a curve that goes past 1 ends below nothing.
+            self.popped = Some(amount.max(0.));
+        }
+        let element = self.moving(shown.moving().is_some(), |painter| {
+            node.draw(painter, place, cx)
+        });
+        self.popped = around;
+        element
     }
 
     /// How a keyed stack comes and goes, if its rules give it a transition
@@ -211,6 +234,9 @@ impl<'w> Painter<'w, '_> {
         };
         let slides = matches!(kind, TransitionKind::Slide | TransitionKind::SlideFade);
         let fades = matches!(kind, TransitionKind::Fade | TransitionKind::SlideFade);
+        if kind == TransitionKind::Pop {
+            return popped(outer, element, amount, measured, place.parent, leaving);
+        }
         // The child keeps its size at rest inside a box that clips it.
         let inner = div().flex().flex_none();
         let (outer, inner) = match (place.parent, measured) {
@@ -248,6 +274,40 @@ impl<'w> Painter<'w, '_> {
         };
         outer.into_any_element()
     }
+}
+
+/// A `pop` child in the middle of its room, which opens in the first half of
+/// the move, while there is little to see of it, so that its siblings make
+/// way without a jump. It is not clipped: its icons may go past their size.
+/// `outer` measures it.
+fn popped(
+    outer: Div,
+    element: AnyElement,
+    amount: f32,
+    measured: Option<Size<Pixels>>,
+    parent: Direction,
+    leaving: bool,
+) -> AnyElement {
+    let shown = amount.clamp(0., 1.);
+    let room = (shown * 2.).min(1.);
+    let inner = div().flex().flex_none();
+    let outer = outer.flex_none().relative().justify_center();
+    let (outer, inner) = match (parent, measured) {
+        (Direction::Row, Some(size)) => (outer.w(size.width * room), inner.w(size.width)),
+        (Direction::Column, Some(size)) => {
+            (outer.h(size.height * room), inner.flex_col().h(size.height))
+        },
+        // Not measured yet: hidden for the frame that measures it.
+        (Direction::Row, None) => (outer.w(px(0.)).overflow_hidden(), inner),
+        (Direction::Column, None) => (outer.h(px(0.)).overflow_hidden(), inner.flex_col()),
+    };
+    let outer = outer.opacity(shown).child(inner.child(element));
+    let outer = if leaving {
+        outer.child(div().absolute().inset_0().occlude())
+    } else {
+        outer
+    };
+    outer.into_any_element()
 }
 
 /// A `rise` child: it fills its box and moves as a whole, out of a box that

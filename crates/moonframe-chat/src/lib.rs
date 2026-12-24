@@ -170,6 +170,9 @@ pub(crate) struct Chat {
     pub(crate) phase: Phase,
     /// The context `start` gave, put before the first prompt.
     pub(crate) context: Option<String>,
+    /// Nothing was sent yet: its first prompt also brings the words the app
+    /// has for every new chat (`mcp::offer_words`).
+    pub(crate) fresh: bool,
     /// The settings `start` picked, encoded, for a session not opened yet.
     pub(crate) settings: Option<String>,
     pub(crate) transcript: Option<Transcript>,
@@ -200,6 +203,7 @@ impl Chat {
             session: None,
             phase: Phase::Starting,
             context: None,
+            fresh: false,
             settings: None,
             transcript: None,
             output_revisions: output::Revisions::default(),
@@ -673,7 +677,13 @@ impl Chats {
                     "prompt" => commands::context_of(message),
                     _ => Ok(None),
                 };
-                let context = own.map(|own| own.or_else(|| self.start_context(owner, id)));
+                let context = own.map(|own| {
+                    let context = own.or_else(|| self.start_context(owner, id));
+                    match action {
+                        "prompt" => self.with_words(id, context),
+                        _ => context,
+                    }
+                });
                 let command = context.and_then(|context| {
                     // The fixture keys are the words submitted in the composer.
                     let frame = context.as_deref().filter(|_| {
@@ -694,6 +704,7 @@ impl Chats {
                             && let Some(chat) = lock(&self.state).chat_mut(id)
                         {
                             chat.context = None;
+                            chat.fresh = false;
                         }
                         sent
                     },
@@ -747,6 +758,16 @@ impl Chats {
         });
         // Answered when the program acknowledges it.
         Ok(None)
+    }
+
+    /// `context`, after the words the app has for new chats while `id` is one.
+    fn with_words(&self, id: &str, context: Option<String>) -> Option<String> {
+        let fresh = lock(&self.state).chat(id).is_some_and(|chat| chat.fresh);
+        let words = moonframe_providers::mcp::words().filter(|_| fresh);
+        match (words, context) {
+            (Some(words), Some(context)) => Some(format!("{context}\n\n{words}")),
+            (words, context) => words.or(context),
+        }
     }
 
     /// The context `start` gave chat `id`, while its first prompt is unsent.

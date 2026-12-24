@@ -8508,6 +8508,7 @@ dependencies = [
  "moonframe-location",
  "moonframe-mcp-servers",
  "moonframe-media",
+ "moonframe-memories",
  "moonframe-mux",
  "moonframe-notes",
  "moonframe-packages",
@@ -8965,6 +8966,19 @@ dependencies = [
  "moonframe-edit",
  "moonframe-providers",
  "serde_json",
+ "tracing",
+]
+
+[[package]]
+name = "moonframe-memories"
+version = "1.11.0"
+dependencies = [
+ "moonframe-core",
+ "moonframe-packages",
+ "moonframe-providers",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
  "tracing",
 ]
 

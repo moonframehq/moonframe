@@ -204,6 +204,8 @@ fn manages(tool: &Tool) -> bool {
                         | "app__act"
                         | "app__look"
                         | "app__run"
+                        | "memories__memory_add"
+                        | "memories__memory_search"
                 )
             })
 }

@@ -87,6 +87,17 @@ not installed, with the first agent that is.
   hide the window, start a chat, make one a favorite, click and fill the window it built. The app
   asks you before it ends a chat or changes the model. How much it may do without asking,
   and the answers to its questions, stay yours (`agents` in `main.luau`).
+- The brain in the bar has your memories: what you, or an agent you asked,
+  wanted kept for later chats. It shows once there is one, with a dot when an
+  agent saved another since you last looked. Search them, correct them in place, and forget
+  them (**Undo** brings one back). Pin one and every new chat is told it with
+  its first prompt; the others an agent searches when it needs them. A chat
+  shows quietly what it recalled and what it saved, with **Edit** and **Undo**.
+  Agents save and search without asking, ask before they correct or forget one,
+  and can neither pin nor touch what you pinned. Passwords and keys are
+  refused. They are in `~/.local/state/moonframe/memories.sqlite`, which your
+  Moonframe apps share: each memory is for every app, or for Simple alone
+  (`providers/memories`).
 - The share button beside a chat's name makes a copy to send: a `.simple`
   file with the conversation, the window and what is ticked in it. File ▸ Open
   a Copy… opens one someone sent, after saying who it says it is from. It is

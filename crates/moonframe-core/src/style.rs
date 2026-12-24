@@ -207,6 +207,9 @@ tokens! {
         /// sinks back out of it. The next one waits for it to be gone, so
         /// one sheet leaves before another comes up.
         Rise = "rise",
+        /// A keyed child fades in where it is as its icons grow from their
+        /// middle; a curve that goes past 1 takes them past their size.
+        Pop = "pop",
         None = "none",
     }
 }

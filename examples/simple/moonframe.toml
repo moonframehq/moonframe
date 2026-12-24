@@ -36,6 +36,7 @@ providers = [
   "feeds",
   "location",
   "mcp",
+  "memories",
   "places",
   "projects",
 ]
