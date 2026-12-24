@@ -164,6 +164,23 @@ fn main() -> BenchResult {
         |i| json!({ "clock": "focus", "left": 60 - i % 60, "ends": 1_800_000_000 }),
     )?;
 
+    publications(
+        "Caffeine, one of 50 chats going on",
+        true,
+        "caffeine",
+        "chat",
+        &[],
+        |i| {
+            let chats: Vec<Value> = (0..50)
+                .map(|n| {
+                    json!({ "id": format!("c{n}"), "owner": "shell", "status": "live",
+                        "view": { "title": format!("Chat {n}"), "status": "working", "newest": format!("{}", i * usize::from(n == 0)) } })
+                })
+                .collect();
+            json!({ "available": true, "chats": chats })
+        },
+    )?;
+
     let mut dates: Vec<(&str, Value)> = Vec::new();
     for i in 0..50 {
         dates.push((

@@ -8,6 +8,7 @@ package of its own: one mod, and a provider where it needs one.
 | [Notes](notes) | Starter, Simple | A scratchpad beside your work, in the panel on the right. |
 | [Checklist](checklist) | Simple | A to-do list for each of your chats, in the panel on the right. |
 | [Focus Timer](focus-timer) | Starter, Simple | Time to focus, then a break, in the status line. |
+| [Caffeine](caffeine) | Simple | A cup that keeps your computer awake, until you say or until your chats finish. |
 | [Countdown](countdown) | Simple | The days until a trip or a deadline, in the line under the chat. |
 | [Review Queue](review-queue) | Starter | The pull requests that wait for you, with how their checks stand. |
 | [Tasks](tasks) | Starter | Your project's own commands as buttons: `just`, npm and `make`. |
