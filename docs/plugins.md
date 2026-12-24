@@ -44,7 +44,8 @@ A mod says where it goes with `region`. An app offers the places it has:
 
 One that uses only `status`, `status-right` and `right` can list both apps:
 `"apps": ["moonframe", "simple"]`. A mod in a region an app lacks does not show
-there. See [Simple's README](../examples/simple/README.md#plugins) for what it
+there. In Simple the user can drag tabs and status items into another order. See
+[Simple's README](../examples/simple/README.md#plugins) for what it
 shares with plugins.
 
 ## Your chats

@@ -950,7 +950,7 @@ return mod<<State>> {
 			state.room and make_room { id = `asked-{state.room}`, width = ROOM.width + around, height = ROOM.height + (if has_status then STATUS else 0) },
 			-- As a chat's first tab shows; its window asks for more itself.
 			window_mod and agent_tabs and wanted and not there and make_room { id = `room-{if copy then `copy-{copy.id}` else n}-{(chat and chat.room) or 0}`, width = with_panel, height = CHAT.height },
-			status and status_line { height = STATUS },
+			status and status_line { id = "status", height = STATUS, left = regions.status or {}, right = regions["status-right"] or {} },
 		}
 		-- Always the same split, so the chat stays where it is as they come.
 		return ui.hsplit {
