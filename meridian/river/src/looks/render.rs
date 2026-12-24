@@ -60,6 +60,8 @@ impl Brush<'_> {
         {
             Ok(result) => result,
             Err(err) => {
+                canvas.waiting.clear();
+                canvas.needed.clear();
                 println!("look failed: {err}");
                 return false;
             },
@@ -70,15 +72,22 @@ impl Brush<'_> {
         // Keep an already-shown good picture intact until replacement images load.
         if !missing.is_empty() && canvas.size != (0, 0) {
             canvas.waiting = missing;
+            canvas.needed = drawing.image_names();
             return false;
         }
         // Once synchronised, a commit must follow, so prepare the memory first.
         match canvas.buffer(self.shm, picture, self.painter, self.qh) {
             Ok(buffer) => {
+                let needed = if missing.is_empty() {
+                    Vec::new()
+                } else {
+                    drawing.image_names()
+                };
                 canvas.drawing = drawing;
                 canvas.size = size;
                 canvas.dirty = false;
                 canvas.waiting = missing;
+                canvas.needed = needed;
                 sync(canvas);
                 canvas.show(&buffer, size);
                 let took = start.elapsed().as_micros();
@@ -279,44 +288,27 @@ impl Desk {
                         self.apply_look(name, candidate, Vec::new(), qh);
                         redraw_visible = true;
                     } else {
-                        for src in &images {
-                            self.loader.stage_image(id, candidate.folder(), src);
-                        }
+                        self.loader.stage_images(id, candidate.folder(), images);
                         self.pending_look = Some(PendingLook {
                             id,
                             name,
                             look: candidate,
-                            remaining: images.into_iter().collect(),
-                            decoded: Vec::new(),
                         });
                     }
                 },
-                Done::StageImage { id, src, result } => {
-                    let matches = self.pending_look.as_ref().is_some_and(|p| p.id == id);
-                    if !matches {
+                Done::StagedImages { id, result } => {
+                    if !self.pending_look.as_ref().is_some_and(|p| p.id == id) {
                         continue;
                     }
+                    let Some(pending) = self.pending_look.take() else {
+                        continue;
+                    };
                     match result {
-                        Ok(image) => {
-                            if let Some(pending) = &mut self.pending_look {
-                                pending.remaining.remove(&src);
-                                pending.decoded.push((src, image));
-                            }
-                            if self
-                                .pending_look
-                                .as_ref()
-                                .is_some_and(|p| p.remaining.is_empty())
-                                && let Some(pending) = self.pending_look.take()
-                            {
-                                self.apply_look(pending.name, pending.look, pending.decoded, qh);
-                                redraw_visible = true;
-                            }
+                        Ok(decoded) => {
+                            self.apply_look(pending.name, pending.look, decoded, qh);
+                            redraw_visible = true;
                         },
-                        Err(err) => {
-                            if let Some(pending) = self.pending_look.take() {
-                                println!("look {} failed: {err}", pending.name);
-                            }
-                        },
+                        Err(err) => println!("look {} failed: {err}", pending.name),
                     }
                 },
                 Done::Image {
@@ -330,7 +322,13 @@ impl Desk {
                             continue;
                         }
                         for (i, backdrop) in self.backdrops.iter_mut().enumerate() {
-                            if ready_for(&mut backdrop.canvas, &src, changed) {
+                            if ready_for(
+                                &mut backdrop.canvas,
+                                &folder,
+                                &src,
+                                changed,
+                                &self.painter,
+                            ) {
                                 backdrop.drawn = None;
                                 backdrop.canvas.dirty = true;
                                 if visible_screens.contains(&i) {
@@ -340,7 +338,7 @@ impl Desk {
                         }
                         for client in &mut self.clients {
                             if let Some((canvas, _)) = &mut client.frame
-                                && ready_for(canvas, &src, changed)
+                                && ready_for(canvas, &folder, &src, changed, &self.painter)
                             {
                                 client.drawn = None;
                                 canvas.dirty = true;
@@ -350,13 +348,13 @@ impl Desk {
                             }
                         }
                         if let Some(panel) = &mut self.panel
-                            && ready_for(&mut panel.canvas, &src, changed)
+                            && ready_for(&mut panel.canvas, &folder, &src, changed, &self.painter)
                         {
                             panel.drawn = None;
                             panel.canvas.dirty = true;
                             redraw_visible = true;
                         }
-                        if ready_for(&mut self.cursor, &src, changed) {
+                        if ready_for(&mut self.cursor, &folder, &src, changed, &self.painter) {
                             self.cursor.dirty = true;
                             redraw_cursor = true;
                         }
@@ -365,25 +363,17 @@ impl Desk {
                         println!("look image {src} failed: {err}");
                         // Drop deferred waits on this broken picture; keep last good surfaces.
                         for backdrop in &mut self.backdrops {
-                            if backdrop.canvas.waiting.iter().any(|name| name == &src) {
-                                backdrop.canvas.waiting.clear();
-                            }
+                            drop_wait(&mut backdrop.canvas, &src);
                         }
                         for client in &mut self.clients {
-                            if let Some((canvas, _)) = &mut client.frame
-                                && canvas.waiting.iter().any(|name| name == &src)
-                            {
-                                canvas.waiting.clear();
+                            if let Some((canvas, _)) = &mut client.frame {
+                                drop_wait(canvas, &src);
                             }
                         }
-                        if let Some(panel) = &mut self.panel
-                            && panel.canvas.waiting.iter().any(|name| name == &src)
-                        {
-                            panel.canvas.waiting.clear();
+                        if let Some(panel) = &mut self.panel {
+                            drop_wait(&mut panel.canvas, &src);
                         }
-                        if self.cursor.waiting.iter().any(|name| name == &src) {
-                            self.cursor.waiting.clear();
-                        }
+                        drop_wait(&mut self.cursor, &src);
                     },
                 },
             }
@@ -665,15 +655,39 @@ impl Desk {
     }
 }
 
-fn ready_for(canvas: &mut Canvas, src: &str, changed: bool) -> bool {
+fn drop_wait(canvas: &mut Canvas, src: &str) {
+    if canvas.waiting.iter().any(|name| name == src) {
+        canvas.waiting.clear();
+        canvas.needed.clear();
+    }
+}
+
+fn ready_for(
+    canvas: &mut Canvas,
+    folder: &std::path::Path,
+    src: &str,
+    changed: bool,
+    painter: &Painter,
+) -> bool {
+    if !canvas.needed.is_empty() && painter.images_exceed_limit(folder, &canvas.needed) {
+        println!("look failed: drawing pictures exceed the memory limit");
+        canvas.waiting.clear();
+        canvas.needed.clear();
+        return false;
+    }
     let waited = canvas.waiting.iter().any(|name| name == src);
     if waited {
         canvas.waiting.retain(|name| name != src);
-        if canvas.waiting.is_empty() {
-            return true;
-        }
+        return if canvas.waiting.is_empty() {
+            canvas.needed.clear();
+            true
+        } else {
+            false
+        };
     }
-    changed && canvas.drawing.uses_image(src)
+    changed
+        && canvas.drawing.uses_image(src)
+        && !painter.images_exceed_limit(folder, &canvas.drawing.image_names())
 }
 
 impl Client {

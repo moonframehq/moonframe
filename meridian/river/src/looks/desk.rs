@@ -11,7 +11,7 @@ use {
     meridian_look::{Look, Painter, PanelInfo, Pixmap, ScreenInfo, WindowInfo},
     rustix::fs::inotify::{self, WatchFlags},
     std::{
-        collections::{HashMap, HashSet},
+        collections::HashMap,
         os::fd::OwnedFd,
         path::{Path, PathBuf},
         process::{Child, Command, Stdio},
@@ -26,8 +26,6 @@ pub struct PendingLook {
     pub id: u64,
     pub name: String,
     pub look: Look,
-    pub remaining: HashSet<String>,
-    pub decoded: Vec<(String, Arc<Pixmap>)>,
 }
 
 pub struct Client {
@@ -208,20 +206,24 @@ impl Desk {
             if let Some((canvas, _)) = &mut client.frame {
                 canvas.dirty = true;
                 canvas.waiting.clear();
+                canvas.needed.clear();
             }
         }
         for backdrop in &mut self.backdrops {
             backdrop.drawn = None;
             backdrop.canvas.dirty = true;
             backdrop.canvas.waiting.clear();
+            backdrop.canvas.needed.clear();
         }
         if let Some(panel) = &mut self.panel {
             panel.drawn = None;
             panel.canvas.dirty = true;
             panel.canvas.waiting.clear();
+            panel.canvas.needed.clear();
         }
         self.cursor.dirty = true;
         self.cursor.waiting.clear();
+        self.cursor.needed.clear();
     }
 
     pub fn app_running(&self, index: usize) -> Option<u64> {

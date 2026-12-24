@@ -24,6 +24,8 @@ pub struct Canvas {
     pub dirty: bool,
     /// Uncached images that a deferred repaint is waiting on.
     pub waiting: Vec<String>,
+    /// Every distinct image referenced by the deferred drawing, to enforce the cache cap.
+    pub needed: Vec<String>,
 }
 
 impl Canvas {
@@ -35,6 +37,7 @@ impl Canvas {
             size: (0, 0),
             dirty: false,
             waiting: Vec::new(),
+            needed: Vec::new(),
         }
     }
 
@@ -102,5 +105,6 @@ impl Canvas {
         self.drawing = Drawing::default();
         self.dirty = false;
         self.waiting.clear();
+        self.needed.clear();
     }
 }

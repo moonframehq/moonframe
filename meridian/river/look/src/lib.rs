@@ -16,7 +16,7 @@ pub use {
         App, Drawing, Error, Frame, Look, LookSources, PanelInfo, ScreenInfo, Tab, WindowInfo,
         read_sources,
     },
-    paint::{Painted, Painter, decode_image},
+    paint::{MAX_IMAGE_BYTES, Painted, Painter, decode_image, decode_image_within},
     shape::{Hit, Shape},
     tiny_skia::Pixmap,
 };

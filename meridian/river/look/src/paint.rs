@@ -23,7 +23,8 @@ use {
 const ARC: f32 = 0.552_284_8;
 const MAX_IMAGE: u32 = 8_192;
 // Cap decoded pictures kept in memory so a look cannot exhaust RAM.
-const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
+pub const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_KNOWN_SIZES: usize = 4_096;
 
 struct CachedImage {
     used: u64,
@@ -33,6 +34,7 @@ struct CachedImage {
 
 struct ImageCache {
     entries: HashMap<(PathBuf, String), CachedImage>,
+    known_sizes: HashMap<(PathBuf, String), usize>,
     bytes: usize,
     limit: usize,
     clock: u64,
@@ -42,6 +44,7 @@ impl ImageCache {
     fn new(limit: usize) -> Self {
         Self {
             entries: HashMap::new(),
+            known_sizes: HashMap::new(),
             bytes: 0,
             limit,
             clock: 0,
@@ -56,12 +59,37 @@ impl ImageCache {
         Some((Arc::clone(&entry.map), entry.stale))
     }
 
+    fn record_size(&mut self, key: (PathBuf, String), size: usize) {
+        if self.known_sizes.len() >= MAX_KNOWN_SIZES && !self.known_sizes.contains_key(&key) {
+            self.known_sizes.clear();
+        }
+        self.known_sizes.insert(key, size);
+    }
+
+    fn exceeds_limit(&self, folder: &Path, names: &[String]) -> bool {
+        let mut total: usize = 0;
+        for (i, name) in names.iter().enumerate() {
+            if names[..i].iter().any(|prev| prev == name) {
+                continue;
+            }
+            let key = (folder.to_path_buf(), name.clone());
+            if let Some(&size) = self.known_sizes.get(&key) {
+                total = total.saturating_add(size);
+                if total > self.limit {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     fn insert(&mut self, folder: &Path, src: &str, map: Arc<Pixmap>) -> bool {
         let size = map.data().len();
+        let key = (folder.to_path_buf(), src.to_owned());
+        self.record_size(key.clone(), size);
         if size > self.limit {
             return false;
         }
-        let key = (folder.to_path_buf(), src.to_owned());
         if let Some(entry) = self.entries.get_mut(&key) {
             self.clock += 1;
             entry.used = self.clock;
@@ -106,12 +134,19 @@ impl ImageCache {
 
     fn clear(&mut self) {
         self.entries.clear();
+        self.known_sizes.clear();
         self.bytes = 0;
     }
 }
 
-/// Decode one picture inside a look's folder. Safe to call off the UI thread.
-pub fn decode_image(folder: &Path, src: &str) -> Result<Arc<Pixmap>, Error> {
+/// Decode one picture inside a look's folder within `max_bytes` of decoded RGBA.
+/// Safe to call off the UI thread.
+pub fn decode_image_within(
+    folder: &Path,
+    src: &str,
+    max_bytes: usize,
+) -> Result<Arc<Pixmap>, Error> {
+    let budget = max_bytes.min(MAX_IMAGE_BYTES);
     let path = inside(folder, src)?;
     let fail = |err: &dyn std::fmt::Display| Error::new(format!("{src}: {err}"));
     let mut reader = image::ImageReader::open(&path)
@@ -121,13 +156,13 @@ pub fn decode_image(folder: &Path, src: &str) -> Result<Arc<Pixmap>, Error> {
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(MAX_IMAGE);
     limits.max_image_height = Some(MAX_IMAGE);
-    limits.max_alloc = Some(MAX_IMAGE_BYTES as u64);
+    limits.max_alloc = Some(budget as u64);
     reader.limits(limits);
     let decoded = reader.decode().map_err(|err| fail(&err))?;
     let bytes = (decoded.width() as usize)
         .saturating_mul(decoded.height() as usize)
         .saturating_mul(4);
-    if bytes > MAX_IMAGE_BYTES {
+    if bytes > budget {
         return Err(Error::new(format!("{src} is too large")));
     }
     let rgba = decoded.into_rgba8();
@@ -138,6 +173,11 @@ pub fn decode_image(folder: &Path, src: &str) -> Result<Arc<Pixmap>, Error> {
         *to = tiny_skia::ColorU8::from_rgba(r, g, b, a).premultiply();
     }
     Ok(Arc::new(map))
+}
+
+/// Decode one picture inside a look's folder. Safe to call off the UI thread.
+pub fn decode_image(folder: &Path, src: &str) -> Result<Arc<Pixmap>, Error> {
+    decode_image_within(folder, src, MAX_IMAGE_BYTES)
 }
 
 /// Result of a non-blocking `paint_cached` call.
@@ -338,6 +378,11 @@ impl Painter {
         self.images.insert(folder, src, image)
     }
 
+    /// True if the combined known decoded sizes of `names` exceed the cache limit.
+    pub fn images_exceed_limit(&self, folder: &Path, names: &[String]) -> bool {
+        self.images.exceeds_limit(folder, names)
+    }
+
     fn picture(&self, map: &mut Pixmap, shape: &Shape, image: &Pixmap, tile: bool) {
         let Some(rect) = Rect::from_xywh(shape.x, shape.y, shape.width, shape.height) else {
             return;
@@ -478,6 +523,11 @@ impl Painter {
         origin: (i32, i32),
         blocking: bool,
     ) -> Result<Painted, Error> {
+        if !blocking && self.images.exceeds_limit(folder, &drawing.image_names()) {
+            return Err(Error::new(
+                "drawing pictures exceed the memory limit".into(),
+            ));
+        }
         let size = |n: i32| u32::try_from(n).ok().filter(|n| *n <= MAX_IMAGE);
         let mut pixels = std::mem::take(&mut self.spare);
         pixels.clear();

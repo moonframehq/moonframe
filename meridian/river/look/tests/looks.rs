@@ -307,6 +307,29 @@ fn paint_cached_keeps_stale_images_and_reports_pending() -> Outcome {
 }
 
 #[test]
+fn paint_cached_rejects_drawings_larger_than_cache_limit() -> Outcome {
+    let body = "return {
+        { kind = 'image', src = 'a.png', width = 32, height = 32 },
+        { kind = 'image', src = 'b.png', width = 32, height = 32 },
+    }";
+    let folder = Folder::new("over-cap", &look(body))?;
+    save_solid_png(&folder.0.join("a.png"), 32, 32, [255, 0, 0, 255])?;
+    save_solid_png(&folder.0.join("b.png"), 32, 32, [0, 255, 0, 255])?;
+    let drawing = Look::load(&folder.0)?.window(&window(&[]))?;
+    // Each 32x32 image is 4,096 bytes; together they exceed a 6,000-byte cache limit.
+    let mut painter = Painter::new(&[], &[], &[]).with_image_limit(6_000);
+    let a = decode_image(&folder.0, "a.png")?;
+    let b = decode_image(&folder.0, "b.png")?;
+    painter.insert_image(&folder.0, "a.png", a);
+    painter.insert_image(&folder.0, "b.png", b);
+    assert!(
+        message(painter.paint_cached(&folder.0, &drawing, (32, 32), (0, 0)))
+            .contains("memory limit")
+    );
+    Ok(())
+}
+
+#[test]
 fn look_builds_from_preloaded_sources_without_disk() -> Outcome {
     let source = "local extra = use 'helper'
         local function none() return {} end

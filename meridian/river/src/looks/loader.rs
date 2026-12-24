@@ -1,18 +1,29 @@
 //! Load look sources and decode pictures off the event-loop thread.
 
 use {
-    meridian_look::{Error, LookSources, Pixmap, decode_image, read_sources},
+    meridian_look::{
+        Error, LookSources, MAX_IMAGE_BYTES, Pixmap, decode_image, decode_image_within,
+        read_sources,
+    },
     rustix::event::{EventfdFlags, eventfd},
     std::{
-        collections::HashSet,
+        collections::{HashSet, VecDeque},
         fs::{self, File},
         io::{self, Read, Write},
         os::fd::{AsFd, BorrowedFd},
         path::{Path, PathBuf},
-        sync::{Arc, mpsc},
+        sync::{
+            Arc,
+            atomic::{AtomicU64, Ordering},
+            mpsc,
+        },
         thread,
     },
 };
+
+const MAX_QUEUED_IMAGES: usize = 64;
+
+type StagedResult = Result<Vec<(String, Arc<Pixmap>)>, Error>;
 
 enum Work {
     LoadLook {
@@ -25,10 +36,11 @@ enum Work {
         root: PathBuf,
         current: String,
     },
-    StageImage {
+    StageImages {
         id: u64,
         folder: PathBuf,
-        src: String,
+        srcs: Vec<String>,
+        budget: usize,
     },
     Image {
         generation: u64,
@@ -43,10 +55,9 @@ enum RawDone {
         name: String,
         result: Result<LookSources, Error>,
     },
-    StageImage {
+    StagedImages {
         id: u64,
-        src: String,
-        result: Result<Arc<Pixmap>, Error>,
+        result: StagedResult,
     },
     Image {
         generation: u64,
@@ -62,10 +73,9 @@ pub enum Done {
         name: String,
         result: Result<LookSources, Error>,
     },
-    StageImage {
+    StagedImages {
         id: u64,
-        src: String,
-        result: Result<Arc<Pixmap>, Error>,
+        result: StagedResult,
     },
     Image {
         folder: PathBuf,
@@ -89,13 +99,47 @@ fn list_looks(folder: &Path) -> Vec<String> {
     names
 }
 
+fn decode_staged(
+    id: u64,
+    folder: &Path,
+    srcs: Vec<String>,
+    budget: usize,
+    latest_look: &AtomicU64,
+) -> Option<StagedResult> {
+    let mut decoded = Vec::new();
+    let mut total: usize = 0;
+    for src in srcs {
+        if latest_look.load(Ordering::Relaxed) != id {
+            return None;
+        }
+        let remaining = budget.saturating_sub(total);
+        match decode_image_within(folder, &src, remaining) {
+            Ok(image) => {
+                total = total.saturating_add(image.data().len());
+                decoded.push((src, image));
+            },
+            Err(err) => return Some(Err(err)),
+        }
+    }
+    if latest_look.load(Ordering::Relaxed) != id {
+        return None;
+    }
+    Some(Ok(decoded))
+}
+
 pub struct Loader {
     tx: mpsc::Sender<Work>,
     rx: mpsc::Receiver<RawDone>,
     wake: File,
     look_job: u64,
+    latest_look: Arc<AtomicU64>,
     image_gen: u64,
-    in_flight: HashSet<(PathBuf, String)>,
+    latest_image: Arc<AtomicU64>,
+    stage_budget: usize,
+    /// At most one on-demand image decode is in flight on the worker at a time,
+    /// bounding decoded pixels held in the channel to a single image.
+    active_image: Option<(PathBuf, String)>,
+    queued_images: VecDeque<(PathBuf, String)>,
     failed: HashSet<(PathBuf, String)>,
 }
 
@@ -105,16 +149,26 @@ impl Loader {
         let mut worker_wake = wake.try_clone()?;
         let (tx, work_rx) = mpsc::channel::<Work>();
         let (done_tx, rx) = mpsc::channel::<RawDone>();
+        let latest_look = Arc::new(AtomicU64::new(0));
+        let latest_image = Arc::new(AtomicU64::new(0));
+        let worker_look = Arc::clone(&latest_look);
+        let worker_image = Arc::clone(&latest_image);
         thread::Builder::new()
             .name("meridian-loader".into())
             .spawn(move || {
                 while let Ok(work) = work_rx.recv() {
                     let done = match work {
                         Work::LoadLook { id, root, name } => {
+                            if worker_look.load(Ordering::Relaxed) != id {
+                                continue;
+                            }
                             let result = read_sources(&root.join(&name));
                             RawDone::LookSources { id, name, result }
                         },
                         Work::NextLook { id, root, current } => {
+                            if worker_look.load(Ordering::Relaxed) != id {
+                                continue;
+                            }
                             let names = list_looks(&root);
                             let at = names.iter().position(|n| *n == current);
                             let Some(name) = names
@@ -126,15 +180,27 @@ impl Loader {
                             let result = read_sources(&root.join(&name));
                             RawDone::LookSources { id, name, result }
                         },
-                        Work::StageImage { id, folder, src } => {
-                            let result = decode_image(&folder, &src);
-                            RawDone::StageImage { id, src, result }
+                        Work::StageImages {
+                            id,
+                            folder,
+                            srcs,
+                            budget,
+                        } => {
+                            let Some(result) =
+                                decode_staged(id, &folder, srcs, budget, &worker_look)
+                            else {
+                                continue;
+                            };
+                            RawDone::StagedImages { id, result }
                         },
                         Work::Image {
                             generation,
                             folder,
                             src,
                         } => {
+                            if worker_image.load(Ordering::Relaxed) != generation {
+                                continue;
+                            }
                             let result = decode_image(&folder, &src);
                             RawDone::Image {
                                 generation,
@@ -155,8 +221,12 @@ impl Loader {
             rx,
             wake,
             look_job: 0,
+            latest_look,
             image_gen: 0,
-            in_flight: HashSet::new(),
+            latest_image,
+            stage_budget: MAX_IMAGE_BYTES,
+            active_image: None,
+            queued_images: VecDeque::new(),
             failed: HashSet::new(),
         })
     }
@@ -167,6 +237,7 @@ impl Loader {
 
     pub fn load_look(&mut self, root: &Path, name: &str) -> u64 {
         self.look_job = self.look_job.wrapping_add(1);
+        self.latest_look.store(self.look_job, Ordering::Relaxed);
         let _ = self.tx.send(Work::LoadLook {
             id: self.look_job,
             root: root.to_path_buf(),
@@ -177,6 +248,7 @@ impl Loader {
 
     pub fn next_look(&mut self, root: &Path, current: &str) -> u64 {
         self.look_job = self.look_job.wrapping_add(1);
+        self.latest_look.store(self.look_job, Ordering::Relaxed);
         let _ = self.tx.send(Work::NextLook {
             id: self.look_job,
             root: root.to_path_buf(),
@@ -185,32 +257,62 @@ impl Loader {
         self.look_job
     }
 
-    pub fn stage_image(&mut self, id: u64, folder: &Path, src: &str) {
-        let _ = self.tx.send(Work::StageImage {
+    /// Decode every picture a candidate look references within one shared byte cap.
+    pub fn stage_images(&mut self, id: u64, folder: &Path, srcs: Vec<String>) {
+        let _ = self.tx.send(Work::StageImages {
             id,
             folder: folder.to_path_buf(),
-            src: src.to_owned(),
+            srcs,
+            budget: self.stage_budget,
         });
     }
 
     pub fn bump_images(&mut self) {
         self.image_gen = self.image_gen.wrapping_add(1);
-        self.in_flight.clear();
+        self.latest_image.store(self.image_gen, Ordering::Relaxed);
+        self.active_image = None;
+        self.queued_images.clear();
         self.failed.clear();
     }
 
-    /// Queue a picture decode if it is not already running or known broken.
-    /// Completed entries are removed on drain so evicted pictures can reload.
+    /// Queue a picture decode if it is not already running, queued, or known broken.
+    /// Completed entries clear `active_image` on drain so evicted pictures can reload.
     pub fn request_image(&mut self, folder: &Path, src: &str) {
         let key = (folder.to_path_buf(), src.to_owned());
-        if self.failed.contains(&key) || !self.in_flight.insert(key.clone()) {
+        if self.failed.contains(&key)
+            || self.active_image.as_ref() == Some(&key)
+            || self.queued_images.contains(&key)
+        {
             return;
         }
-        let _ = self.tx.send(Work::Image {
-            generation: self.image_gen,
-            folder: key.0,
-            src: key.1,
-        });
+        if self.active_image.is_none() {
+            self.active_image = Some(key.clone());
+            let _ = self.tx.send(Work::Image {
+                generation: self.image_gen,
+                folder: key.0,
+                src: key.1,
+            });
+        } else if self.queued_images.len() < MAX_QUEUED_IMAGES {
+            self.queued_images.push_back(key);
+        }
+    }
+
+    fn pump_image(&mut self) {
+        if self.active_image.is_some() {
+            return;
+        }
+        while let Some(key) = self.queued_images.pop_front() {
+            if self.failed.contains(&key) {
+                continue;
+            }
+            self.active_image = Some(key.clone());
+            let _ = self.tx.send(Work::Image {
+                generation: self.image_gen,
+                folder: key.0,
+                src: key.1,
+            });
+            break;
+        }
     }
 
     pub fn drain(&mut self) -> Vec<Done> {
@@ -224,9 +326,9 @@ impl Loader {
                         ready.push(Done::LookSources { id, name, result });
                     }
                 },
-                RawDone::StageImage { id, src, result } => {
+                RawDone::StagedImages { id, result } => {
                     if id == self.look_job {
-                        ready.push(Done::StageImage { id, src, result });
+                        ready.push(Done::StagedImages { id, result });
                     }
                 },
                 RawDone::Image {
@@ -237,7 +339,9 @@ impl Loader {
                 } => {
                     if generation == self.image_gen {
                         let key = (folder.clone(), src.clone());
-                        self.in_flight.remove(&key);
+                        if self.active_image.as_ref() == Some(&key) {
+                            self.active_image = None;
+                        }
                         if result.is_err() {
                             self.failed.insert(key);
                         }
@@ -250,6 +354,7 @@ impl Loader {
                 },
             }
         }
+        self.pump_image();
         ready
     }
 }
@@ -277,16 +382,21 @@ mod tests {
         loader.drain()
     }
 
+    fn write_png(path: &Path, side: u32, rgba: [u8; 4]) -> Result<(), Box<dyn std::error::Error>> {
+        let mut map = Pixmap::new(side, side).ok_or("empty pixmap")?;
+        for pixel in map.data_mut().as_chunks_mut::<4>().0 {
+            *pixel = rgba;
+        }
+        map.save_png(path)?;
+        Ok(())
+    }
+
     #[test]
     fn completed_image_can_be_requested_again_after_eviction()
     -> Result<(), Box<dyn std::error::Error>> {
         let dir = std::env::temp_dir().join(format!("loader-evict-{}", std::process::id()));
         fs::create_dir_all(&dir)?;
-        let mut map = Pixmap::new(4, 4).ok_or("empty pixmap")?;
-        for pixel in map.data_mut().as_chunks_mut::<4>().0 {
-            *pixel = [10, 20, 30, 255];
-        }
-        map.save_png(dir.join("pic.png"))?;
+        write_png(&dir.join("pic.png"), 4, [10, 20, 30, 255])?;
 
         let mut loader = Loader::new()?;
         // Duplicate while in flight should only produce one result; after drain it can reload.
@@ -308,7 +418,30 @@ mod tests {
         assert_eq!(bad.len(), 1);
         assert!(matches!(&bad[0], Done::Image { result: Err(_), .. }));
         loader.request_image(&dir, "missing.png");
-        assert!(loader.in_flight.is_empty());
+        assert!(loader.active_image.is_none());
+
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn staged_images_reject_combined_sizes_over_budget() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("loader-stage-{}", std::process::id()));
+        fs::create_dir_all(&dir)?;
+        // Each 32x32 RGBA picture is 4,096 bytes; two together exceed a 6,000-byte cap.
+        write_png(&dir.join("a.png"), 32, [255, 0, 0, 255])?;
+        write_png(&dir.join("b.png"), 32, [0, 255, 0, 255])?;
+
+        let mut loader = Loader::new()?;
+        loader.stage_budget = 6_000;
+        let id = loader.look_job();
+        loader.stage_images(id, &dir, vec!["a.png".into(), "b.png".into()]);
+        let done = wait_done(&mut loader);
+        assert_eq!(done.len(), 1);
+        assert!(matches!(&done[0], Done::StagedImages {
+            result: Err(_),
+            ..
+        }));
 
         let _ = fs::remove_dir_all(&dir);
         Ok(())
