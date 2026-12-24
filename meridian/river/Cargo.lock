@@ -733,6 +733,7 @@ dependencies = [
  "mlua",
  "roxmltree",
  "serde",
+ "serde_json",
  "sha2",
  "sys-locale",
  "thiserror",
