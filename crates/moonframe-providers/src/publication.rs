@@ -144,6 +144,15 @@ impl Publisher {
     }
 
     pub(crate) fn publish_revision(&self, data: Data, revision: Option<Revision>) {
+        // A revision carries its dispatch to the main thread itself.
+        let dispatch = crate::native::dispatch_sequence().filter(|_| revision.is_none());
+        moonframe_core::perf::answers::answered(&self.name, dispatch);
+        let _span = moonframe_core::span!(
+            "provider.publish",
+            provider = self.name.as_str(),
+            flow_step = dispatch.map(std::num::NonZeroU64::get)
+        )
+        .entered();
         if let Some(rev) = &revision {
             if rev.cancelled() {
                 rev.mark("stale");

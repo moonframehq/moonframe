@@ -482,6 +482,33 @@ mod tests {
     }
 
     #[test]
+    fn a_publish_answering_a_dispatch_carries_it_to_the_main_thread_while_tracing() {
+        use moonframe_core::perf::answers;
+        let host = Handle::new("answering", Path::new("."), Data::Nil, Arc::new(|_| {}));
+        let answer = || {
+            ANSWERING.set(Some(Dispatch {
+                ticket: None,
+                window: None,
+                sequence: std::num::NonZeroU64::new(9),
+            }));
+            host.publish(Data::Nil);
+            ANSWERING.set(None);
+        };
+        // Nothing records spans: nothing is kept.
+        answer();
+        assert_eq!(answers::take("answering"), None);
+        let tracing = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_writer(std::io::sink)
+            .finish();
+        tracing::subscriber::with_default(tracing, || {
+            answer();
+            assert_eq!(answers::take("answering"), Some(9));
+            assert_eq!(answers::take("answering"), None);
+        });
+    }
+
+    #[test]
     fn publish_passes_virtual_list_without_scanning_rows() {
         use std::sync::atomic::AtomicUsize;
 

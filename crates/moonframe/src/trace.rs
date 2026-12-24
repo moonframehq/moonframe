@@ -11,8 +11,11 @@
 //!
 //! The threads that open spans only time them and hand a record to a writer
 //! thread, which turns it into JSON and writes it, so no file work happens
-//! on the main thread. The file is a JSON array left open, as the format
-//! allows, so a trace cut short by a crash or a kill still opens.
+//! on the main thread. The writer's queue is bounded: should the file fall
+//! behind, records are dropped, never waited on, and the trace says how many.
+//! The file is a JSON array left open, as the format allows, so a trace cut
+//! short by a crash or a kill still opens, and quitting waits briefly for
+//! what is queued ([`flush`]).
 
 use {
     serde_json::{Map, Value, json},
@@ -20,14 +23,14 @@ use {
         cell::Cell,
         fmt::Debug,
         fs::File,
-        io::BufWriter,
+        io::{self, BufWriter},
         path::PathBuf,
         sync::{
-            OnceLock,
+            Arc, OnceLock,
             atomic::{AtomicU64, Ordering},
-            mpsc::{self, Receiver, Sender},
+            mpsc::{self, Receiver, SyncSender, TrySendError},
         },
-        time::Instant,
+        time::{Duration, Instant},
     },
     tracing::{
         Event, Id, Subscriber,
@@ -41,6 +44,15 @@ use {
         registry::LookupSpan,
     },
 };
+
+/// Records queued for the writer, beyond which more are dropped.
+const QUEUE: usize = 1 << 16;
+
+/// How long quitting waits for the writer.
+const FLUSH_WAIT: Duration = Duration::from_secs(1);
+
+/// The writer's queue, for [`flush`].
+static WRITER: OnceLock<SyncSender<Record>> = OnceLock::new();
 
 /// The layer `MOONFRAME_TRACE` asks for, filtered to spans and perf lines.
 pub(crate) fn layer<S>() -> Option<impl Layer<S>>
@@ -57,15 +69,43 @@ where
             return None;
         },
     };
-    let (sender, receiver) = mpsc::channel();
+    let (sender, receiver) = mpsc::sync_channel(QUEUE);
+    let layer = TraceLayer::new(sender.clone());
+    let (origin, dropped) = (layer.origin, layer.dropped.clone());
     std::thread::Builder::new()
         .name("moonframe-trace".to_owned())
-        .spawn(move || write(BufWriter::new(file), &receiver))
+        .spawn(move || write(BufWriter::new(file), &receiver, origin, &dropped))
         .ok()?;
-    let filter = Targets::new()
+    let _ = WRITER.set(sender);
+    Some(layer.with_filter(filter()))
+}
+
+fn filter() -> Targets {
+    Targets::new()
         .with_target("moonframe::span", LevelFilter::TRACE)
-        .with_target("moonframe::perf", LevelFilter::DEBUG);
-    Some(TraceLayer { sender }.with_filter(filter))
+        .with_target("moonframe::perf", LevelFilter::DEBUG)
+}
+
+/// Waits, at most [`FLUSH_WAIT`], for what was traced so far to reach the
+/// file, as the app quits: the writer thread does not outlive the process.
+pub(crate) fn flush() {
+    let Some(sender) = WRITER.get() else {
+        return;
+    };
+    let deadline = Instant::now() + FLUSH_WAIT;
+    let (done, written) = mpsc::sync_channel(1);
+    let mut record = Record::Flush(done);
+    loop {
+        match sender.try_send(record) {
+            Ok(()) => break,
+            Err(TrySendError::Full(again)) if Instant::now() < deadline => {
+                record = again;
+                std::thread::sleep(Duration::from_millis(1));
+            },
+            Err(_) => return,
+        }
+    }
+    let _ = written.recv_timeout(deadline.saturating_duration_since(Instant::now()));
 }
 
 /// What a thread hands the writer.
@@ -90,6 +130,8 @@ enum Record {
         thread: u64,
         name: String,
     },
+    /// Answered once everything queued before it is in the file.
+    Flush(SyncSender<()>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,7 +161,11 @@ impl Flow {
 }
 
 struct TraceLayer {
-    sender: Sender<Record>,
+    sender: SyncSender<Record>,
+    /// Where the trace's clock starts: before any span, so none is clipped.
+    origin: Instant,
+    /// Records the full queue turned away.
+    dropped: Arc<AtomicU64>,
 }
 
 /// A span still open, kept in its extensions.
@@ -171,14 +217,31 @@ impl Visit for Fields {
     }
 }
 
-/// Microseconds since the trace began, the format's unit.
-fn now(at: Instant) -> f64 {
-    static START: OnceLock<Instant> = OnceLock::new();
-    let start = *START.get_or_init(Instant::now);
-    at.saturating_duration_since(start).as_secs_f64() * 1e6
+/// Microseconds from `origin` to `at`, the format's unit.
+fn micros(origin: Instant, at: Instant) -> f64 {
+    at.saturating_duration_since(origin).as_secs_f64() * 1e6
 }
 
 impl TraceLayer {
+    fn new(sender: SyncSender<Record>) -> Self {
+        Self {
+            sender,
+            origin: Instant::now(),
+            dropped: Arc::default(),
+        }
+    }
+
+    fn now(&self, at: Instant) -> f64 {
+        micros(self.origin, at)
+    }
+
+    /// Queues `record` without waiting: a full queue drops and counts it.
+    fn send(&self, record: Record) {
+        if self.sender.try_send(record).is_err() {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
     /// This thread's id in the trace, named to the writer on first use.
     fn thread(&self) -> u64 {
         static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -192,7 +255,7 @@ impl TraceLayer {
                 let name = current
                     .name()
                     .map_or_else(|| format!("{:?}", current.id()), str::to_owned);
-                let _ = self.sender.send(Record::Thread {
+                self.send(Record::Thread {
                     thread: id.get(),
                     name,
                 });
@@ -230,12 +293,12 @@ where
     fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
         let mut fields = Fields::default();
         event.record(&mut fields);
-        let _ = self.sender.send(Record::Instant {
+        self.send(Record::Instant {
             name: fields
                 .message
                 .unwrap_or_else(|| event.metadata().name().to_owned()),
             thread: self.thread(),
-            at: now(Instant::now()),
+            at: self.now(Instant::now()),
             args: fields.args,
         });
     }
@@ -248,13 +311,13 @@ where
         let Some(open) = span.extensions_mut().remove::<Open>() else {
             return;
         };
-        let start = now(open.started);
-        let _ = self.sender.send(Record::Span {
+        let start = self.now(open.started);
+        self.send(Record::Span {
             name: span.metadata().name(),
             target: span.metadata().target(),
             thread: open.thread,
             start,
-            duration: now(ended) - start,
+            duration: self.now(ended) - start,
             args: open.fields.args,
             flows: open.fields.flows,
         });
@@ -300,48 +363,79 @@ fn events(record: Record) -> Vec<Value> {
             "name": "thread_name", "ph": "M", "pid": PID, "tid": thread,
             "args": { "name": name },
         })],
+        Record::Flush(_) => Vec::new(),
     }
 }
 
 /// Writes each record as it comes, flushing whenever the queue empties,
-/// until every sender is gone.
-fn write(mut out: impl std::io::Write, receiver: &Receiver<Record>) {
-    if out.write_all(b"[\n").and_then(|()| out.flush()).is_err() {
-        return;
+/// until every sender is gone. Records `dropped` by a full queue are noted
+/// in the trace; a failed write ends it and says so on stderr.
+fn write(
+    mut out: impl io::Write,
+    receiver: &Receiver<Record>,
+    origin: Instant,
+    dropped: &AtomicU64,
+) {
+    if let Err(error) = write_all(&mut out, receiver, origin, dropped) {
+        eprintln!("MOONFRAME_TRACE: stopped recording: {error}");
     }
+}
+
+fn write_all(
+    out: &mut impl io::Write,
+    receiver: &Receiver<Record>,
+    origin: Instant,
+    dropped: &AtomicU64,
+) -> io::Result<()> {
+    out.write_all(b"[\n")?;
+    out.flush()?;
+    let mut noted = 0;
     while let Ok(first) = receiver.recv() {
+        let mut waiting = Vec::new();
         for record in std::iter::once(first).chain(receiver.try_iter()) {
+            if let Record::Flush(done) = record {
+                waiting.push(done);
+                continue;
+            }
             for event in events(record) {
-                if writeln!(out, "{event},").is_err() {
-                    return;
-                }
+                writeln!(out, "{event},")?;
             }
         }
-        if out.flush().is_err() {
-            return;
+        let lost = dropped.load(Ordering::Relaxed);
+        if lost > noted {
+            if noted == 0 {
+                eprintln!("MOONFRAME_TRACE: the file fell behind; dropping records");
+            }
+            noted = lost;
+            let note = json!({
+                "name": format!("trace: {lost} records dropped"), "cat": "moonframe::trace",
+                "ph": "i", "s": "g", "pid": 1, "tid": 0, "ts": micros(origin, Instant::now()),
+            });
+            writeln!(out, "{note},")?;
+        }
+        out.flush()?;
+        for done in waiting {
+            let _ = done.try_send(());
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use {
-        super::*,
-        std::sync::{Arc, Mutex},
-        tracing_subscriber::layer::SubscriberExt as _,
-    };
+    use {super::*, std::sync::Mutex, tracing_subscriber::layer::SubscriberExt as _};
 
     #[derive(Clone, Default)]
     struct Shared(Arc<Mutex<Vec<u8>>>);
 
-    impl std::io::Write for Shared {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+    impl io::Write for Shared {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
             self.0.lock().unwrap().extend_from_slice(buf);
             Ok(buf.len())
         }
 
-        fn flush(&mut self) -> std::io::Result<()> {
+        fn flush(&mut self) -> io::Result<()> {
             Ok(())
         }
     }
@@ -349,15 +443,22 @@ mod tests {
     /// Records what `run` traces and returns the trace's events, read back
     /// as the viewer would, closing the open array first.
     fn trace(run: impl FnOnce()) -> Vec<Value> {
-        let (sender, receiver) = mpsc::channel();
-        let filter = Targets::new()
-            .with_target("moonframe::span", LevelFilter::TRACE)
-            .with_target("moonframe::perf", LevelFilter::DEBUG);
-        let subscriber =
-            tracing_subscriber::registry().with(TraceLayer { sender }.with_filter(filter));
+        trace_queued(QUEUE, run)
+    }
+
+    /// The same, through a queue of `capacity` the writer drains only after.
+    fn trace_queued(capacity: usize, run: impl FnOnce()) -> Vec<Value> {
+        let (sender, receiver) = mpsc::sync_channel(capacity);
+        let layer = TraceLayer::new(sender);
+        let (origin, dropped) = (layer.origin, layer.dropped.clone());
+        let subscriber = tracing_subscriber::registry().with(layer.with_filter(filter()));
         tracing::subscriber::with_default(subscriber, run);
+        read(&receiver, origin, &dropped)
+    }
+
+    fn read(receiver: &Receiver<Record>, origin: Instant, dropped: &AtomicU64) -> Vec<Value> {
         let out = Shared::default();
-        write(out.clone(), &receiver);
+        write(out.clone(), receiver, origin, dropped);
         let text = String::from_utf8(out.0.lock().unwrap().clone()).unwrap();
         let closed = format!("{}]", text.trim_end().trim_end_matches(','));
         serde_json::from_str(&closed).unwrap()
@@ -422,5 +523,68 @@ mod tests {
                 .iter()
                 .all(|e| e["name"] != "not traced" && e["name"] != "untraced")
         );
+    }
+
+    #[test]
+    fn the_first_span_keeps_its_time() {
+        let events = trace(|| {
+            let _first = moonframe_core::span!("first").entered();
+            std::thread::sleep(Duration::from_millis(3));
+        });
+        let first = named(&events, "first");
+        assert!(first["dur"].as_f64().unwrap() >= 3000., "{first}");
+    }
+
+    #[test]
+    fn a_full_queue_drops_records_and_the_trace_says_so() {
+        let events = trace_queued(2, || {
+            for _ in 0..6 {
+                drop(moonframe_core::span!("busy").entered());
+            }
+        });
+        let note = events
+            .iter()
+            .find(|e| e["cat"] == "moonframe::trace")
+            .unwrap_or_else(|| panic!("no drop note in {events:#?}"));
+        let dropped: u64 = note["name"]
+            .as_str()
+            .unwrap()
+            .split(' ')
+            .nth(1)
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!(dropped >= 4, "{note}");
+    }
+
+    #[test]
+    fn a_flush_is_answered_once_what_came_before_is_written() {
+        let (sender, receiver) = mpsc::sync_channel(4);
+        let (done, written) = mpsc::sync_channel(1);
+        let name = "before".to_owned();
+        sender.send(Record::Thread { thread: 1, name }).unwrap();
+        sender.send(Record::Flush(done)).unwrap();
+        drop(sender);
+        let events = read(&receiver, Instant::now(), &AtomicU64::new(0));
+        assert!(written.try_recv().is_ok());
+        assert_eq!(events[0]["args"]["name"], "before");
+    }
+
+    #[test]
+    fn a_failed_write_stops_the_writer() {
+        struct Full;
+        impl io::Write for Full {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::Error::other("disk full"))
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let (sender, receiver) = mpsc::sync_channel(1);
+        // Never dropped: only the failure can end the writer.
+        let _sender = sender;
+        write(Full, &receiver, Instant::now(), &AtomicU64::new(0));
     }
 }

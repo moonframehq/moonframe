@@ -1,5 +1,6 @@
 //! The perf log (`moonframe::perf`): timings worth seeing only when slow.
 
+pub mod answers;
 pub mod startup;
 
 use std::time::Duration;
