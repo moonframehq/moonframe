@@ -899,6 +899,13 @@ impl Providers {
             window: origin,
             sequence: std::num::NonZeroU64::new(self.last_dispatch),
         };
+        let _span = moonframe_core::span!(
+            "provider.enqueue",
+            provider = name,
+            owner = from,
+            flow_start = dispatch.sequence.map(std::num::NonZeroU64::get)
+        )
+        .entered();
         tracing::trace!(target: "moonframe::interaction", stage="enqueue",
             at_us=%moonframe_core::perf::unix_micros(), provider=%name.escape_debug(),
             owner=%from.escape_debug(), window=?origin, dispatch=?dispatch.sequence, "provider dispatch");

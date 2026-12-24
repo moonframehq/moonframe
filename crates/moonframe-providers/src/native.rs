@@ -373,6 +373,8 @@ pub(crate) fn run(context: &Context, factory: Option<Factory>) {
                 // Clear before calling `tick` so a completion arriving while
                 // `tick` runs can schedule another immediate wake.
                 wake_pending.store(false, Ordering::Release);
+                let _span =
+                    moonframe_core::span!("provider.wake", provider = host.name()).entered();
                 guarded(&mut || {
                     provider.tick(&host);
                     ticking = provider.needs_tick();
@@ -394,6 +396,13 @@ pub(crate) fn run(context: &Context, factory: Option<Factory>) {
                 // `guarded` takes an `FnMut`; the message is moved in once.
                 let mut data = Some(message.data);
                 ANSWERING.set(message.origin);
+                let span = moonframe_core::span!(
+                    "provider.receive",
+                    provider = host.name(),
+                    from = message.from.as_str(),
+                    flow_step = dispatch_sequence().map(std::num::NonZeroU64::get)
+                )
+                .entered();
                 let result = guarded(&mut || {
                     if let Some(data) = data.take() {
                         moonframe_core::perf::mark("receive", host.name());
@@ -405,6 +414,7 @@ pub(crate) fn run(context: &Context, factory: Option<Factory>) {
                     }
                     Ok(())
                 });
+                drop(span);
                 if let Some(dispatch) = ANSWERING.take()
                     && result.is_ok()
                 {
@@ -412,11 +422,15 @@ pub(crate) fn run(context: &Context, factory: Option<Factory>) {
                 }
                 result
             },
-            Err(RecvTimeoutError::Timeout) => guarded(&mut || {
-                provider.tick(&host);
-                ticking = provider.needs_tick();
-                Ok(())
-            }),
+            Err(RecvTimeoutError::Timeout) => {
+                let _span =
+                    moonframe_core::span!("provider.tick", provider = host.name()).entered();
+                guarded(&mut || {
+                    provider.tick(&host);
+                    ticking = provider.needs_tick();
+                    Ok(())
+                })
+            },
             Err(RecvTimeoutError::Disconnected) => return,
         };
         if let Err(problem) = result {
