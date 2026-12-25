@@ -83,9 +83,11 @@ return component {
 	end,
 
 	update = function(state, msg: any, props: Props)
+		-- A new ask takes the place of one still waiting: the newest wins.
 		if msg == "retry" then
-			msg, state.waiting = state.waiting, nil
+			msg = state.waiting
 		end
+		state.waiting = nil
 		if type(msg) ~= "table" then
 			return state
 		end

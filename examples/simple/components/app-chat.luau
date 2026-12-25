@@ -40,9 +40,10 @@ type State = {
 	loading: string?,
 	-- Why the last ask was not done, for the app.
 	refused: string?,
-	-- Apps whose panel may be starting a chat, by id, with their titles: that
-	-- chat stays drawn, hidden, when the panel closes or another app shows,
-	-- until it says it started, or its first message would be lost.
+	-- Apps whose panel is starting a chat (the user sent its first message),
+	-- by id, with their titles: that chat stays drawn, hidden, when the panel
+	-- closes or another app shows, until it says it started, or the message
+	-- would be lost.
 	pending: { [string]: string },
 	-- What the app shown must send as `key`: a new one each launch, never on a topic.
 	key: string,
@@ -123,9 +124,6 @@ local function show(state: State, props: Props, how: Show | false, wake: boolean
 		return {}
 	end
 	state.open[open.id] = how or nil
-	if how and not chat_of(state, open) then
-		state.pending[open.id] = open.title
-	end
 	if not how then
 		state.context = if state.context and state.context.app == open.id then nil else state.context
 		return {}
@@ -193,6 +191,7 @@ local function talk(app: any, state: State, open: any, context: any): any
 		chat = chat and chat.chat,
 		loading = chat ~= nil and state.loading == chat.chat,
 		started = { started = true, app = open.id },
+		sending = { sending = open.id, title = open.title },
 		link = "link",
 		inside = open.title,
 		-- No agent starts before the user sends: the app may have opened it.
@@ -239,6 +238,9 @@ return component {
 			return nil, nil
 		elseif msg.topic == "simple/app-chat" then
 			sends = asked(state, props, msg.value)
+		elseif type(msg.sending) == "string" then
+			state.pending[msg.sending] = if type(msg.title) == "string" then msg.title else msg.sending
+			return state, nil
 		elseif msg.started and type(msg.app) == "string" then
 			-- The first message of a chat started here: it is that app's from now on.
 			state.pending[msg.app] = nil

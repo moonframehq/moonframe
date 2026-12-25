@@ -8,7 +8,7 @@ local listing_card = use "listing-card"
 local simple_remote: any = use "simple-remote"
 local REMOTE: string = simple_remote {}
 
-type Props = { app: any, seat: number | string, window: number?, locates: boolean?, chat: string?, started: any, link: any, launcher: boolean?, loading: boolean?, room: any?, ideas: { any }?, saved: { any }?, seed: any, suggested: any, blank: boolean?, inside: string?, warm: boolean? }
+type Props = { app: any, seat: number | string, window: number?, locates: boolean?, chat: string?, started: any, link: any, launcher: boolean?, loading: boolean?, room: any?, ideas: { any }?, saved: { any }?, seed: any, suggested: any, blank: boolean?, inside: string?, warm: boolean?, sending: any }
 
 -- Goes with each prompt while the panel has an empty tab. An earlier chat may
 -- have started before its brief told of tabs, so this says how.
@@ -453,6 +453,7 @@ return component {
 		["seed"] = "the one a new chat starts from, { id, name, linked }: `linked` when it shows beside the chat already",
 		["ideas"] = "prompts to start from, { label, prompt }; simple starters without them",
 		["blank"] = "the panel shows an empty tab, which the agent is told it may fill",
+		["sending"] = "sent as a first prompt asks for a new chat, as `agent-chat` takes it",
 		["warm"] = "false: no agent starts before the first prompt (an app's panel)",
 		["inside"] = "the title of the app whose panel shows the chat (components/app-chat): the agent is told so",
 		["suggested"] = "a package's words for the message box, as `agent-chat` takes them",
@@ -498,6 +499,7 @@ return component {
 			agent = service and service.default,
 			modes = modes_of(app),
 			started = props.started,
+			sending = props.sending,
 			link = props.link,
 			suggested = props.suggested,
 			card = card_of(app, props.chat, window),

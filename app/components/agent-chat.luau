@@ -166,24 +166,6 @@ local function auto_of(props: Props, state: State, service: any): any
 	return id and service and service.auto and service.auto[id] or nil
 end
 
--- The slash commands that complete what is typed, when it is `/word`.
-local function completions(draft: string, view: any): { any }
-	local typed = string.match(draft, "^/(%S*)$")
-	if typed == nil or view == nil then
-		return {}
-	end
-	local found: { any } = {}
-	for _, command in view.commands or {} do
-		if string.sub(command.name, 1, #typed) == typed then
-			table.insert(found, command)
-			if #found == 12 then
-				break
-			end
-		end
-	end
-	return found
-end
-
 -- The id of the other computer a new chat starts on, and what
 -- `app.chat.hosts` says of it.
 local function host_of(props: Props, state: State): string?
@@ -423,7 +405,7 @@ local function needs_room(state: State): boolean
 end
 
 local function composer(props: Props, state: State, view: any, chat: any, service: any): any
-	local found = completions(state.draft, view)
+	local found = chat_rows.completions(state.draft, view)
 	local completing = #found > 0 and state.open ~= "no-complete"
 	local working = view ~= nil and view.status == "working"
 	local accepts = chat == nil or view == nil or view.accepts
@@ -588,6 +570,7 @@ return component {
 		["modes"] = "by agent, the mode a new chat starts in unless the user picks another (ids from `app.chat.controls`)",
 		["continued"] = "show a resumed session's conversation from before right away, not behind a button",
 		["room"] = "sent when more shows than the empty field on its line (a menu, files, a longer prompt, the chat starting), for a window that opens only as high as that",
+		["sending"] = "sent to the mod as a first prompt asks for a new chat, before `started` says it did",
 		["asks"] = "false where there is no room for a `connect-card`, what the app asks before its agents read an account (default true)",
 		["warm"] = "starts the agent while the chat is still empty, so the first prompt does not wait for it; one not used within ten minutes is ended, and started again as the user types",
 		["machines"] = "a new chat may start on another of the user's computers (`app.chat.hosts`), picked beside the agent",
@@ -669,7 +652,7 @@ end
 
 	update = function(state: State, msg: any, props: any)
 		local id = chat_id(props, state)
-		local fitted = not needs_room(state)
+		local fitted, idle = not needs_room(state), state.waiting == nil
 		local sends: { any } = {}
 		local function chat_msg(fields: any)
 			if id then
@@ -875,6 +858,8 @@ end
 		if props.room ~= nil and fitted and needs_room(state) then
 			table.insert(sends, { to = "parent", msg = props.room })
 		end
+		-- A first prompt just asked for a new chat, which is not there yet.
+		if props.sending ~= nil and idle and state.waiting then table.insert(sends, { to = "parent", msg = props.sending }) end
 		return state, sends
 	end,
 

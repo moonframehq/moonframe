@@ -219,6 +219,22 @@ fn a_link_that_comes_before_the_chats_waits_for_them() {
 }
 
 #[test]
+fn a_newer_ask_takes_the_place_of_one_still_waiting() {
+    let (_dir, mut ws) = simple_with_apps(false);
+    let go = |app: &str| Data::map([("go", Data::map([("app", app.into())]))]);
+    // A chat's window, not known yet, then a plugin's app, there already.
+    ws.send(SHELL, SHELL, go("window-8"));
+    ws.send(SHELL, SHELL, go("in-activity"));
+    assert_eq!(shown(&ws).as_deref(), Some("in-activity"));
+    ws.set_host("chat", service());
+    assert_eq!(
+        shown(&ws).as_deref(),
+        Some("in-activity"),
+        "the newer one stays"
+    );
+}
+
+#[test]
 fn a_panel_chat_still_starting_stays_when_the_panel_closes() {
     let (_dir, mut ws) = two_apps();
     // A plugin's app is no chat's window: its panel starts one.
@@ -226,16 +242,36 @@ fn a_panel_chat_still_starting_stays_when_the_panel_closes() {
     let talk = "shell/app-chat#app-chat/agent-chat#talk-app-in-activity";
     ws.send(SHELL, "app-chat#app-chat", "side".into());
     assert!(ws.slot(talk).is_some(), "the panel's chat");
+    // Untouched, it goes with the panel.
+    ws.send(SHELL, "app-chat#app-chat", "close".into());
+    assert!(ws.slot(talk).is_none(), "nothing was sent");
+    ws.send(SHELL, "app-chat#app-chat", "side".into());
+    // The user sends a first message, which asks for a new chat.
+    let send = Data::map([("msg", "send".into()), ("value", "hello".into())]);
+    ws.send(talk, talk, send);
+    assert!(
+        ws.take_outbox()
+            .iter()
+            .any(|(_, _, msg)| msg.get("start").is_some()),
+        "a new chat asked for"
+    );
     ws.send(SHELL, "app-chat#app-chat", "close".into());
     assert!(ws.slot(talk).is_some(), "kept while it starts");
     show(&mut ws, "window-8");
     assert!(ws.slot(talk).is_some(), "kept as another app shows");
-    let started = Data::map([
-        ("started", true.into()),
-        ("app", "in-activity".into()),
+    // The provider answers the instance still drawn, which sends the prompt.
+    let reply = Data::map([
+        ("reply", "agent-chat-start".into()),
+        ("ok", true.into()),
         ("chat", "c".into()),
         ("cwd", "/mods/window-9".into()),
     ]);
-    ws.send(SHELL, "app-chat#app-chat", started);
+    ws.send("provider:chat", talk, reply);
+    assert!(
+        ws.take_outbox()
+            .iter()
+            .any(|(_, _, msg)| msg.get("prompt") == Some(&"hello".into())),
+        "the first message reaches the agent"
+    );
     assert!(ws.slot(talk).is_none(), "started, it is the app's own chat");
 }
