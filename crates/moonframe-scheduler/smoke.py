@@ -126,6 +126,12 @@ def exercise():
                             label="Review", generation=1)["binding_id"]
         agent = admin("grant", role="agent", current=binding)["token"]
         chat = Client(agent)
+        for prefix in ("schedule://subscriptions/", "schedule://jobs/"):
+            unknown = prefix.ljust(512, "a")
+            for method in ("resources/read", "resources/subscribe", "resources/unsubscribe"):
+                assert chat.rpc(method, uri=unknown)["error"]["code"] == -32002
+                # The last character takes two UTF-8 bytes, bringing the URI to 513.
+                assert chat.rpc(method, uri=unknown[:-1] + "é")["error"]["code"] == -32602
         assert all(not t["name"].startswith("receiver_") for t in chat.rpc("tools/list")["tools"])
         assert chat.rpc("tools/call", name="receiver_pending", arguments=r)["error"]["code"] == -32602
         admin("publish", id="ci", version=1, result={"status": "running"})

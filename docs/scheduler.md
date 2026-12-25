@@ -267,8 +267,9 @@ After reconciliation the operator can use
 `scheduler_admin release_hold '{"id":"DELIVERY_ID","binding_id":"BINDING_ID"}'`.
 This permits future deliveries and never resubmits the ambiguous one.
 
-Limits include 1 MiB per frame, 64 KiB per tool argument object, 32 KiB
-per plan or source result, 100 concurrent pending reviews per scope,
+Resource URIs are limited to 512 UTF-8 bytes, with up to 128 subscriptions
+per connection. Other limits include 1 MiB per frame, 64 KiB per tool
+argument object, 32 KiB per plan or source result, 100 concurrent pending reviews per scope,
 512 live jobs per scope, 100 bindings, 24 hours for pending delivery,
 a 30-second lease and a 15-second dispatch window. Wakes reserve one
 turn, at most ten per binding per UTC day with a minute between starts.

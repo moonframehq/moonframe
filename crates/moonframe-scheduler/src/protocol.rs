@@ -34,6 +34,9 @@ enum Phase {
     // keep-sorted end
 }
 
+const MAX_RESOURCE_URI_BYTES: usize = 512;
+const MAX_SUBSCRIPTIONS: usize = 128;
+
 pub(super) struct Session {
     token: String,
     role: Role,
@@ -251,7 +254,12 @@ impl Session {
             },
             "resources/templates/list" => json!({"resourceTemplates":[]}),
             "resources/read" | "resources/subscribe" | "resources/unsubscribe" => {
-                let target = text(p, "uri");
+                let Some(target) = p["uri"].as_str() else {
+                    return bad();
+                };
+                if target.len() > MAX_RESOURCE_URI_BYTES {
+                    return bad();
+                }
                 let body = if target == uri {
                     json!({"subscription_id":stream,"sequence":s.latest()?})
                 } else if let Some(key) = target.strip_prefix("schedule://jobs/")
@@ -265,7 +273,7 @@ impl Session {
                 };
                 match method {
                     "resources/subscribe" => {
-                        if self.subscriptions.len() >= 128 {
+                        if self.subscriptions.len() >= MAX_SUBSCRIPTIONS {
                             return bad();
                         }
                         self.subscriptions.insert(target.to_owned());
