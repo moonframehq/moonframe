@@ -582,6 +582,7 @@ fn any_chat_can_be_a_favorite_or_deleted_with_its_words() {
     }
     assert_eq!(app.rows("favorites").len(), 0);
     assert_eq!(app.history()["total"], 6);
+    assert_eq!(app.history()["deleted"], 2);
     let found = app.ask(json!({ "search": "number0" }));
     assert_eq!(found["hits"].as_array().unwrap().len(), 0);
     drop(app);

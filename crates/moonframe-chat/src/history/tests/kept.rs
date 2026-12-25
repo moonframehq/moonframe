@@ -367,6 +367,7 @@ fn worker(dir: &Path) -> Worker {
         unrecorded: None,
         undeleted: Vec::new(),
         deleted: HashSet::new(),
+        gone: 0,
         unheard: Vec::new(),
     }
 }

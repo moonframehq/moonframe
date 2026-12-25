@@ -24,8 +24,9 @@ const LIST_ONLY: &str = "list_only";
 
 /// What passes of `app.chat` itself.
 const SERVICE: &[&str] = &["agents", "available", "cwd", "default", "reason"];
-/// What passes of `app.chat.history`: that a list asked for is out of date.
-const HISTORY: &[&str] = &["revision"];
+/// What passes of `app.chat.history`: that a list asked for is out of date,
+/// and how many chats were deleted, for one to be gone from it.
+const HISTORY: &[&str] = &["deleted", "revision"];
 /// What passes of each chat.
 const CHAT: &[&str] = &[
     "agent", "created", "cwd", "favorite", "id", "owner", "status", "waiting",
@@ -143,7 +144,11 @@ mod tests {
             ("chats", Data::List(vec![chat])),
             (
                 "history",
-                Data::map([("revision", Data::Integer(3)), ("folders", secret())]),
+                Data::map([
+                    ("deleted", Data::Integer(1)),
+                    ("revision", Data::Integer(3)),
+                    ("folders", secret()),
+                ]),
             ),
         ]);
         let list = list(&whole);

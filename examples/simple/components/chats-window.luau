@@ -51,6 +51,10 @@ type View = {
 	own_next: string?,
 	own_last: number,
 	own_after: string?,
+	-- How many of them were ever deleted, and the ids found so far as all are
+	-- asked again because one more was.
+	deleted: number,
+	left: { [string]: boolean }?,
 	title: string,
 	words: string,
 	project: string,
@@ -99,7 +103,7 @@ end
 local function view_of(state: State, props: Props): View
 	local view = views[state.id]
 	if not view then
-		view = { held = chats.new(), own_known = false, own_last = 0, title = "", words = props.words or "", project = props.project or "", stale = false, loaded = false, first = 1, last = 0, counting = {}, going = false } :: View
+		view = { held = chats.new(), own_known = false, own_last = 0, deleted = 0, title = "", words = props.words or "", project = props.project or "", stale = false, loaded = false, first = 1, last = 0, counting = {}, going = false } :: View
 		views[state.id] = view
 	end
 	return view
@@ -145,7 +149,7 @@ end
 local function ask(state: State, view: View): { any }
 	state.seq += 1
 	view.stale, view.progress, view.problem, view.counting = true, nil, nil, {}
-	view.own_known, view.own_next, view.own_last = false, nil, 0
+	view.own_known, view.own_next, view.own_last, view.left = false, nil, 0, nil
 	return {
 		ask_own(state, view),
 		{ to = "provider:past", msg = dated(state, { find = true, words = if searching(view) then view.words else nil, id = `others:{state.seq}` }) },
@@ -221,14 +225,29 @@ local function take_own(view: View, rows: { any }, after: string?): boolean
 			end
 		end
 		view.held.own = own
+		if view.left then
+			-- One of the older may be the one deleted: their pages come again.
+			view.own_next = after
+		end
 	else
 		view.held.own, view.own_next = own, after
 	end
-	if last and (view.own_after or not view.own_known) then
+	if last and (view.own_after or view.left or not view.own_known) then
 		view.own_last = last.updated
 	end
 	view.own_known = true
 	return view.own_next ~= nil
+end
+
+-- Every page came again: a chat in none of them is no more.
+local function leave_out_deleted(view: View)
+	local left, own = view.left or {}, {}
+	for _, chat in view.held.own do
+		if left[chat.id] then
+			table.insert(own, chat)
+		end
+	end
+	view.held.own, view.left = own, nil
 end
 
 -- Asks how many messages the rows in sight have, where nobody counted yet.
@@ -273,11 +292,20 @@ local function answered(state: State, view: View, msg: any): { any }?
 		end
 		begin(view)
 		view.held.today = msg.today or view.held.today
-		local more = take_own(view, msg.rows or msg.hits or {}, msg.next)
+		local rows = msg.rows or msg.hits or {}
+		local more = take_own(view, rows, msg.next)
+		for _, row in if view.left then rows else {} do
+			(view.left :: any)[`simple:{row.chat}`] = true
+		end
 		settle(state, view)
-		local asks = count(view)
 		local floor = view.held.floor
-		if more and (not floor or view.own_last >= floor) then
+		more = more and (not floor or view.own_last >= floor)
+		if view.left and not more then
+			leave_out_deleted(view)
+			settle(state, view)
+		end
+		local asks = count(view)
+		if more then
 			table.insert(asks, ask_own(state, view, view.own_next))
 		end
 		return asks
@@ -551,7 +579,12 @@ return component {
 			-- A chat of Simple's went on. The first is what was just asked for.
 			local before = view.revision
 			view.revision = msg.went_on
+			local deleted = view.deleted
+			view.deleted = msg.deleted
 			if before and before ~= msg.went_on then
+				if deleted ~= msg.deleted then
+					view.left = {}
+				end
 				return state, { ask_own(state, view) }
 			end
 		elseif msg.reply then
@@ -608,7 +641,7 @@ return component {
 			shrink = false,
 			gap = "none",
 			history_watch { id = `ask-{string.sub((string.gsub(wanted(props), "%W+", "-")), 1, 48)}`, msg = "again" },
-			revision and history_watch { id = `revision-{revision % 97}`, msg = { went_on = revision } },
+			revision and history_watch { id = `revision-{revision % 97}`, msg = { went_on = revision, deleted = service.history.deleted or 0 } },
 		}
 		if view.problem or not view.loaded then
 			return ui.column {

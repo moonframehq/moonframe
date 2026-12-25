@@ -53,6 +53,8 @@ pub(super) struct Worker {
     /// Chats deleted since launch, which what was sent before they were must
     /// not bring back.
     pub(super) deleted: HashSet<String>,
+    /// How many the database deleted since launch.
+    pub(super) gone: usize,
     /// Chats and their Claude sessions, still to be read.
     pub(super) unheard: Vec<(i64, String)>,
 }
@@ -297,6 +299,7 @@ impl Worker {
         match self.db.summary() {
             Ok(mut summary) => {
                 summary["revision"] = json!(self.revision);
+                summary["deleted"] = json!(self.gone);
                 let mut state = lock(&self.shared);
                 state.history.shared = summary;
                 state.dirty = true;
@@ -327,6 +330,7 @@ impl Worker {
             Ok(gone)
         })?;
         versions::closed(&self.shared, &gone);
+        self.gone += gone.len();
         self.deleted.extend(gone.into_iter().map(|(id, _)| id));
         self.unheard.retain(|(n, _)| !chats.contains(n));
         self.purge = true;

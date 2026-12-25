@@ -34,7 +34,14 @@ return mod {{ view = function() return chats_window {{ id = "c"{props} }} end }}
 
 /// The provider's data, with a window kept to the list as Simple has it.
 fn share(ws: &mut Workspace, revision: i64) {
-    let history = Data::map([("revision", Data::Integer(revision))]);
+    share_deleted(ws, revision, 0);
+}
+
+fn share_deleted(ws: &mut Workspace, revision: i64, deleted: i64) {
+    let history = Data::map([
+        ("revision", Data::Integer(revision)),
+        ("deleted", Data::Integer(deleted)),
+    ]);
     ws.set_host(
         "chat",
         Data::map([
@@ -318,6 +325,43 @@ fn a_chat_deleted_between_two_pages_repeats_no_other() {
         text.matches("Own 4.").count(),
         "{text}"
     );
+}
+
+#[test]
+fn a_chat_deleted_from_an_older_page_goes() {
+    let (_user, mut ws) = open("");
+    let has = |ws: &Workspace, count: &str| shown(ws).contains(count);
+    own_page(&mut ws, "rows", 0, 2, Some("p2"));
+    own_page(&mut ws, "rows", 2, 2, Some("p3"));
+    own_page(&mut ws, "rows", 4, 2, None);
+    assert!(has(&ws, "6 chats"), "{}", shown(&ws));
+    ws.take_outbox();
+    // The third went: every page comes again, the list whole meanwhile.
+    share_deleted(&mut ws, 2, 1);
+    assert_eq!(asked(&mut ws, "chat", "history").len(), 1);
+    own_page(&mut ws, "rows", 0, 2, Some("p2"));
+    assert_eq!(asked(&mut ws, "chat", "after").len(), 1);
+    assert!(has(&ws, "6 chats"), "{}", shown(&ws));
+    own_page(&mut ws, "rows", 3, 1, Some("p3"));
+    assert_eq!(asked(&mut ws, "chat", "after").len(), 1);
+    // One went on before the last page came: they are gone through again.
+    share_deleted(&mut ws, 3, 1);
+    assert_eq!(asked(&mut ws, "chat", "history").len(), 1);
+    own_page(&mut ws, "rows", 0, 2, Some("p2"));
+    own_page(&mut ws, "rows", 3, 1, Some("p3"));
+    own_page(&mut ws, "rows", 4, 2, None);
+    let text = shown(&ws);
+    assert!(
+        text.contains("5 chats") && !text.contains("Own 2."),
+        "{text}"
+    );
+    ws.take_outbox();
+    // Nothing more was deleted, so the newest page is enough again.
+    share_deleted(&mut ws, 4, 1);
+    assert_eq!(asked(&mut ws, "chat", "history").len(), 1);
+    own_page(&mut ws, "rows", 0, 2, Some("p2"));
+    assert!(asked(&mut ws, "chat", "after").is_empty());
+    assert!(has(&ws, "5 chats"), "{}", shown(&ws));
 }
 
 /// A component has little memory, and a user may have any number of chats.
