@@ -120,6 +120,26 @@ mod tests {
     }
 
     #[test]
+    fn a_calendar_runs_once_a_day_across_clock_changes() -> Result<()> {
+        for (time, now, expected) in [
+            // 02:30 does not exist that day: it runs when the clocks land, at 03:00.
+            ("02:30", "2026-03-08T09:00:00Z", "2026-03-08T10:00:00Z"),
+            ("02:30", "2026-03-08T10:00:00Z", "2026-03-09T09:30:00Z"),
+            // 01:30 comes twice that day: it runs the first time only.
+            ("01:30", "2026-11-01T08:00:00Z", "2026-11-01T08:30:00Z"),
+            ("01:30", "2026-11-01T08:30:00Z", "2026-11-02T09:30:00Z"),
+        ] {
+            let plan = json!({"trigger":{"kind":"calendar","zone":"America/Los_Angeles","time":time,"days":"daily"}});
+            assert_eq!(
+                next(&plan, instant(now)?)?,
+                Some(instant(expected)?),
+                "{now}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn plans_the_catalog_would_refuse_are_errors() {
         for trigger in [
             json!({"kind":"every","seconds":59}),
