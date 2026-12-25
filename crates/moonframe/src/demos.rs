@@ -396,6 +396,7 @@ fn bring_forward(pid: u32) {
 fn bring_forward(_pid: u32) {}
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
