@@ -7,7 +7,7 @@ use {
 };
 
 /// A user folder that lasts as long as the workspace, and the workspace.
-type Opened = (tempfile::TempDir, Workspace);
+pub(super) type Opened = (tempfile::TempDir, Workspace);
 
 fn open(app: Option<&str>, plugin: &str) -> Opened {
     let user = tempfile::tempdir().unwrap();
@@ -34,7 +34,7 @@ fn open(app: Option<&str>, plugin: &str) -> Opened {
     (user, ws)
 }
 
-fn simple(plugin: &str) -> Opened {
+pub(super) fn simple(plugin: &str) -> Opened {
     open(Some("simple"), plugin)
 }
 
@@ -46,7 +46,7 @@ fn fine(ws: &Workspace) {
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
 
-fn data(value: Value) -> Data {
+pub(super) fn data(value: Value) -> Data {
     match value {
         Value::Null => Data::Nil,
         Value::Bool(value) => value.into(),
@@ -64,17 +64,17 @@ fn data(value: Value) -> Data {
 }
 
 /// What the mod itself does with a click or an answer of `from`.
-fn tell(ws: &mut Workspace, from: &str, plugin: &str, msg: Value) {
+pub(super) fn tell(ws: &mut Workspace, from: &str, plugin: &str, msg: Value) {
     ws.send(from, plugin, data(msg));
     fine(ws);
 }
 
-fn host(ws: &mut Workspace, key: &str, value: Value) {
+pub(super) fn host(ws: &mut Workspace, key: &str, value: Value) {
     ws.set_host(key, data(value));
     fine(ws);
 }
 
-fn words(ws: &Workspace, plugin: &str) -> String {
+pub(super) fn words(ws: &Workspace, plugin: &str) -> String {
     fn walk(node: &Node, out: &mut Vec<String>) {
         match node {
             Node::Text(text) => out.push(text.text.to_string()),
@@ -95,13 +95,13 @@ fn words(ws: &Workspace, plugin: &str) -> String {
     out.join(" | ")
 }
 
-fn state(ws: &Workspace, plugin: &str, key: &str) -> Option<Data> {
+pub(super) fn state(ws: &Workspace, plugin: &str, key: &str) -> Option<Data> {
     let state = ws.slot(plugin).unwrap().state().unwrap().unwrap();
     state.get(key).cloned()
 }
 
 /// The messages sent to the provider `to` since the last look.
-fn sent(ws: &mut Workspace, to: &str) -> Vec<Data> {
+pub(super) fn sent(ws: &mut Workspace, to: &str) -> Vec<Data> {
     (ws.take_outbox().into_iter())
         .filter(|(provider, ..)| provider == to)
         .map(|(_, _, msg)| msg)

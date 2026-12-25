@@ -2790,6 +2790,9 @@ export type Polyline = {
 	-- picture of many boxes in one element.
 	stroke: number?,
 	dashed: boolean?,
+	-- Pixels drawn and left out, over and over, instead of `dashed`'s own
+	-- { 4, 3 }: { 2, 4 } for dots, { 8, 5 } for long dashes; 1 to 64 each.
+	dash: { number }?,
 	-- Rounds each corner by this many pixels, as an elbow connector does.
 	radius: number?,
 	arrow: ("end" | "start" | "both")?,
@@ -5866,6 +5869,20 @@ type UseActivityFeedProps = {
 	read to: string?,
 }
 type UseActivityFeedKindLook = any
+type UseActivityTimelineSeries = any
+type UseActivityTimelineBucket = any
+type UseActivityTimelineLabel = any
+type UseActivityTimelineProps = {
+	read id: string,
+	read series: { UseActivityTimelineSeries },
+	read buckets: { UseActivityTimelineBucket },
+	read labels: { UseActivityTimelineLabel }?,
+	read at: number?,
+	read event: string?,
+	read height: number?,
+	read play: boolean?,
+}
+type UseActivityTimelineState = any
 type UseAgentChatProps = {
 	read id: string?,
 	read asks: boolean?,
@@ -5911,6 +5928,15 @@ type UseAheadBehindProps = {
 	read behind: number?,
 	read synced: boolean?,
 	read tooltip: string?,
+}
+type UseAnswerRowProps = {
+	read question: string,
+	read answer: string,
+	read result: string?,
+	read age: string?,
+	read undo: any,
+	read undo_label: string?,
+	read to: string?,
 }
 type UseAudioClipProps = {
 	read peaks: { number }?,
@@ -6478,6 +6504,24 @@ type UseChoiceCardsProps = {
 	read event: string?,
 	read to: string?,
 }
+type UseClusterMapBubble = any
+type UseClusterMapGroup = any
+type UseClusterMapLink = any
+type UseClusterMapProps = {
+	read id: string,
+	read groups: { UseClusterMapGroup },
+	read links: { UseClusterMapLink }?,
+	read selected: string?,
+	read event: string?,
+	read controls: boolean?,
+	read height: number?,
+}
+type UseClusterMapDisc = any
+type UseClusterMapFront = any
+type UseClusterMapPlaced = any
+type UseClusterMapLayout = any
+type UseClusterMapView = any
+type UseClusterMapState = any
 type UseCodeViewProps = {
 	read text: string?,
 	read lines: { string }?,
@@ -6764,6 +6808,20 @@ type UseDayStripDay = any
 type UseDayStripProps = {
 	read days: { UseDayStripDay },
 	read selected: string?,
+	read event: string?,
+	read to: string?,
+}
+type UseDecisionCardOption = any
+type UseDecisionCardProps = {
+	read id: string,
+	read question: string,
+	read from: string?,
+	read age: string?,
+	read why: string?,
+	read after: string?,
+	read options: { UseDecisionCardOption }?,
+	read note: string?,
+	read change: any,
 	read event: string?,
 	read to: string?,
 }
@@ -7216,6 +7274,25 @@ type UseGhosttyTerminalProps = {
 	read exit: any,
 	read shell: any,
 	read style: any,
+}
+type UseGoalRowProps = {
+	read title: string,
+	read detail: string?,
+	read status: string?,
+	read tone: string?,
+	read value: string,
+	read of: string?,
+	read progress: number?,
+	read measure: string?,
+	read note: string?,
+	read effort: { number }?,
+	read effort_note: string?,
+	read who: string?,
+	read ask: string?,
+	read msg: any,
+	read ask_msg: any,
+	read to: string?,
+	read narrow: boolean?,
 }
 type UseGroupHeaderProps = {
 	read title: string,
@@ -8909,6 +8986,30 @@ type UseSystemLoadProps = {
 	read compact: boolean?,
 	read icons: boolean?,
 }
+type UseSystemMapItem = any
+type UseSystemMapSection = any
+type UseSystemMapPlace = any
+type UseSystemMapLink = any
+type UseSystemMapLoop = any
+type UseSystemMapProps = {
+	read id: string,
+	read places: { UseSystemMapPlace },
+	read links: { UseSystemMapLink }?,
+	read loops: { UseSystemMapLoop }?,
+	read selected: string?,
+	read columns: number?,
+	read legend: { [string]: string }?,
+	read event: string?,
+	read controls: boolean?,
+	read height: number?,
+}
+type UseSystemMapBox = any
+type UseSystemMapFrame = any
+type UseSystemMapTitle = any
+type UseSystemMapLayout = any
+type UseSystemMapRoute = any
+type UseSystemMapView = any
+type UseSystemMapState = any
 type UseSystemMessagePart = any
 type UseSystemMessageAction = any
 type UseSystemMessageProps = {
@@ -9465,9 +9566,11 @@ type UseProps = {
 	["action-tiles"]: UseActionTilesProps,
 	["activity-bar"]: UseActivityBarProps,
 	["activity-feed"]: UseActivityFeedProps,
+	["activity-timeline"]: UseActivityTimelineProps,
 	["agent-chat"]: UseAgentChatProps,
 	["agent-run"]: UseAgentRunProps,
 	["ahead-behind"]: UseAheadBehindProps,
+	["answer-row"]: UseAnswerRowProps,
 	["audio-clip"]: UseAudioClipProps,
 	["audio-meter"]: UseAudioMeterProps,
 	["avatar-stack"]: UseAvatarStackProps,
@@ -9513,6 +9616,7 @@ type UseProps = {
 	["checks"]: UseChecksProps,
 	["chips"]: UseChipsProps,
 	["choice-cards"]: UseChoiceCardsProps,
+	["cluster-map"]: UseClusterMapProps,
 	["code-view"]: UseCodeViewProps,
 	["collapsible"]: UseCollapsibleProps,
 	["command-palette"]: UseCommandPaletteProps,
@@ -9536,6 +9640,7 @@ type UseProps = {
 	["date-picker"]: UseDatePickerProps,
 	["date-tile"]: UseDateTileProps,
 	["day-strip"]: UseDayStripProps,
+	["decision-card"]: UseDecisionCardProps,
 	["diagram-board"]: UseDiagramBoardProps,
 	["diagram-card"]: UseDiagramCardProps,
 	["diagram"]: UseDiagramProps,
@@ -9571,6 +9676,7 @@ type UseProps = {
 	["form-grid"]: UseFormGridProps,
 	["gantt"]: UseGanttProps,
 	["ghostty-terminal"]: UseGhosttyTerminalProps,
+	["goal-row"]: UseGoalRowProps,
 	["group-header"]: UseGroupHeaderProps,
 	["guide-card"]: UseGuideCardProps,
 	["heat-grid"]: UseHeatGridProps,
@@ -9698,6 +9804,7 @@ type UseProps = {
 	["swatches"]: UseSwatchesProps,
 	["switch"]: UseSwitchProps,
 	["system-load"]: UseSystemLoadProps,
+	["system-map"]: UseSystemMapProps,
 	["system-message"]: UseSystemMessageProps,
 	["t3-composer"]: UseT3ComposerProps,
 	["t3-sessions"]: UseT3SessionsProps,

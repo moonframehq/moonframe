@@ -216,6 +216,8 @@ end
 
 return mod {
 	title = "Moonbase",
+	-- It writes as the person, so no other mod may drive it.
+	guarded = true,
 
 	init = function(previous: State?): (State, { any })
 		local state: State = previous or {

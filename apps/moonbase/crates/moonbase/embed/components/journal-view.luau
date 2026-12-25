@@ -159,8 +159,9 @@ return component {
 	icon = "sun",
 	description = "Embedded Journal layout: daily outlines alongside the append-and-review inbox.",
 	props = {
-		state = "embedded Moonbase mod state",
+		state = "the mod's state",
 	},
+	example = { state = { views = {}, tabs = {}, folded = {}, sent = {}, pages = 1, round = 1, query = "", ws_query = "", section = "notes", tab = "links" } },
 	build = function(props: any)
 		local state = props.state or {}
 		return ui.hsplit {

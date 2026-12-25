@@ -1,0 +1,5 @@
+[plugin]
+access      = "Reads and changes the notes in your Commonplace vault"
+description = "Your notes, journal and wiki, from the vault Commonplace opens"
+miniature   = '{"page":[{"lines":[[{"icon":{"name":"book-open","ink":"muted-foreground"}},{"bar":{"width":0.31,"ink":"muted-foreground/70"}},{"bar":{"width":0.31,"ink":"muted-foreground/40"}},{"icon":{"name":"layers","ink":"foreground"}}]]},{"lines":[[{"icon":{"name":"search","ink":"muted-foreground"}}]]},{"lines":[[{"icon":{"name":"inbox","ink":"muted-foreground"}},{"bar":{"width":0.2,"ink":"muted-foreground/70"}}]]},{"lines":[[{"icon":{"name":"sun","ink":"muted-foreground"}},{"bar":{"width":0.2,"ink":"muted-foreground/70"}}]]},{"lines":[[{"icon":{"name":"layers","ink":"muted-foreground"}},{"bar":{"width":0.35,"ink":"muted-foreground/70"}},{"word":{"text":"12","ink":"muted-foreground"}}]]}]}'
+title       = "Commonplace"

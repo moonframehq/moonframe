@@ -307,7 +307,7 @@ def plan(files=None, *, nightly=False, main=False):
         elif path.startswith(("scripts/setup-luau-lsp", "scripts/luau-types")):
             flags.update(["lint", "types"])
             select(TYPED, "ui")
-        elif path.startswith(("scripts/check-sorted", "scripts/test_check_sorted", "scripts/check-file-size")):
+        elif path.startswith(("scripts/check-file-size", "scripts/check-sorted", "scripts/commonplace-plugin", "scripts/test_check_sorted")):
             flags.add("repository")
         elif path in {"scripts/component-types.py", "scripts/provider-types.py", "scripts/test_provider_types.py"}:
             flags.update(["lint", "types"])
