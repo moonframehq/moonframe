@@ -37,6 +37,10 @@ pub(crate) fn record(chat: &Chat) -> Value {
         "waiting": waiting(chat),
         "view": null,
     });
+    // Only while it waits: the list's room is counted in values.
+    if let Some(asks) = asks(chat) {
+        record["asks"] = json!(asks);
+    }
     if let Some(host) = chat.shared_host() {
         record["host"] = host;
     }
@@ -48,6 +52,21 @@ pub(crate) fn record(chat: &Chat) -> Value {
 fn waiting(chat: &Chat) -> bool {
     chat.phase == Phase::Live
         && (chat.transcript.as_ref()).is_some_and(|transcript| !transcript.permissions.is_empty())
+}
+
+/// What its agent waits on the user for, as a word a list may show without
+/// what was asked: `"question"` for a question with choices, `"permission"`
+/// for anything else, `None` when it waits for nothing.
+fn asks(chat: &Chat) -> Option<&'static str> {
+    if !waiting(chat) {
+        return None;
+    }
+    let first = (chat.transcript.as_ref()).and_then(|transcript| transcript.permissions.first())?;
+    Some(if first.question.is_some() {
+        "question"
+    } else {
+        "permission"
+    })
 }
 
 /// What a view draws of `chat` at `now_ms`, within `limits`, and with `raw`

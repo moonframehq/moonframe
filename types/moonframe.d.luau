@@ -5864,6 +5864,7 @@ type UseAgentChatProps = {
 	read chip: { read icon: string?, read label: string, read msg: any }?,
 	read suggested: any,
 	read card: { read key: string, read element: any }?,
+	read above: any,
 	read title: string?,
 	read started: any,
 	read link: any,
