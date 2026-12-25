@@ -307,11 +307,14 @@ return component {
 		elseif msg.field == "query" then
 			state.query = msg.value or ""
 		elseif msg.field == "import" then
+			-- Pasted text and a typed value go to `typed`, never to state.
 			typed.import = msg.value or ""
 		elseif msg.field == "value" then
 			typed.value = msg.value or ""
-		elseif msg.field and state.draft then
-			(state.draft :: any)[msg.field] = msg.value or ""
+		elseif msg.field == "name" and state.draft then
+			state.draft.name = msg.value or ""
+		elseif msg.field == "folder" and state.draft then
+			state.draft.folder = msg.value or ""
 		elseif msg.saved then
 			state.busy, state.open, state.draft = false, nil, nil
 			typed.value = ""
