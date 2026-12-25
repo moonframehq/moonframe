@@ -3,15 +3,15 @@ local segmented = use "segmented"
 local function loose(items: { any }): { any } return items end
 
 return mod {
-	init = function() return { activity = "home", selected = "inbox", filter = "all", sidebar = true } end,
-	update = function(state, msg)
+	init = function(): any return { activity = "home", selected = "inbox", filter = "all", sidebar = true } end,
+	update = function(state: any, msg: any)
 		if type(msg) ~= "table" then return end
 		if msg.activity then state.activity = msg.activity
 		elseif msg.select then state.selected = msg.select
 		elseif msg.filter then state.filter = msg.filter
 		elseif msg.sidebar then state.sidebar = not state.sidebar end
 	end,
-	view = function(state)
+	view = function(state: any)
 		return ui.column { gap = "normal",
 			ui.button { "Toggle sidebar", icon = "panel-left", msg = { sidebar = true }, small = true, variant = "ghost" },
 			workspace_shell {

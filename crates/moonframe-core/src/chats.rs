@@ -24,6 +24,8 @@ const LIST_ONLY: &str = "list_only";
 
 /// What passes of `app.chat` itself.
 const SERVICE: &[&str] = &["agents", "available", "cwd", "default", "reason"];
+/// What passes of `app.chat.history`: that a list asked for is out of date.
+const HISTORY: &[&str] = &["revision"];
 /// What passes of each chat.
 const CHAT: &[&str] = &[
     "agent", "created", "cwd", "favorite", "id", "owner", "status", "waiting",
@@ -45,6 +47,9 @@ pub(crate) fn list(service: &Data) -> Data {
             "chats".to_owned(),
             Data::List(chats.iter().filter_map(chat).collect()),
         );
+    }
+    if let Some(Data::Map(history)) = service.get("history") {
+        kept.insert("history".to_owned(), Data::Map(only(history, HISTORY)));
     }
     kept.insert(LIST_ONLY.to_owned(), Data::Bool(true));
     Data::Map(kept)
@@ -136,6 +141,10 @@ mod tests {
             ("program", secret()),
             ("controls", secret()),
             ("chats", Data::List(vec![chat])),
+            (
+                "history",
+                Data::map([("revision", Data::Integer(3)), ("folders", secret())]),
+            ),
         ]);
         let list = list(&whole);
         assert!(!format!("{list:?}").contains("secret"), "{list:?}");
