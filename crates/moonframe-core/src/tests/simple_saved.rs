@@ -25,7 +25,7 @@ fn map<const N: usize>(fields: [(&'static str, Data); N]) -> Data {
 fn roots(user: &Path) -> Roots {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let app = AppLayer {
-        path: root.join("examples/simple"),
+        path: root.join("apps/simple"),
         keep: Vec::new(),
     };
     Roots::profile(
@@ -683,7 +683,7 @@ fn pictures_cost() {
 #[test]
 fn a_saved_ui_reads_nothing_said_in_the_chats() {
     let settings = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples/simple/providers/chat/provider.toml");
+        .join("../../apps/simple/providers/chat/provider.toml");
     let settings = fs::read_to_string(settings).unwrap();
     let named = settings
         .lines()
