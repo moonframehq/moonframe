@@ -36,6 +36,7 @@ type Props = {
 	chip: { icon: string?, label: string, msg: any }?,
 	suggested: any,
 	card: { key: string, element: any }?,
+	above: any,
 	title: string?,
 	started: any,
 	link: any,
@@ -93,6 +94,7 @@ local chat_markdown = use "chat-markdown"
 local chat_mark = use "chat-mark"
 local chat_next = use "chat-next"
 local chat_notice = use "chat-notice"
+local chat_picks: any = use "chat-picks" {}
 local chat_prompt = use "chat-prompt"
 local chat_tool_ask = use "chat-tool-ask"
 local chat_pulls = use "chat-pulls"
@@ -317,31 +319,6 @@ local function send_prompt(props: Props, state: State, text: string): { any }
 	state.error = nil
 	state.seq += 1
 	return sends
-end
-
--- A picker's choice, `{ ["pick:<send>:<setting id>"] = choice }`: how it is
--- sent ("mode" or "setting"), the setting's id and the choice.
-local function picked(msg: { [any]: any }): (string?, string?, any)
-	for key, choice in msg do
-		if type(key) == "string" then
-			local send, setting = string.match(key, "^pick:(%a+):(.+)$")
-			if send then
-				return send, setting, choice
-			end
-		end
-	end
-	return nil, nil, nil
-end
-
--- Keeps a choice for a new chat, as `start` takes it.
-local function pick(picks: any, send: string?, setting: string, choice: any)
-	if send == "mode" then
-		picks.mode = choice
-	else
-		local settings = picks.settings or {}
-		settings[setting] = choice
-		picks.settings = settings
-	end
 end
 
 local function row_element(row: any, state: State, props: Props, diagrams: { any }?, owners: { [string]: string }?, memories: any): any
@@ -599,6 +576,7 @@ return component {
 		["chip"] = "what a new chat starts from, over the field like a file: { icon?, label, msg }, `msg` sent to the mod by its ×",
 		["suggested"] = "what the app's shell heard on `app/suggested`, { n, text, by }: an installed package's words for the box, which the user sends",
 		["card"] = "more under one row of the conversation, { key, element }: `key` is the row's in `app.chat`, such as a card for what a tool found",
+		["above"] = "an element right over the message box, such as what another chat asks",
 		["title"] = "the empty chat's heading (default \"Ask the agent\")",
 		["started"] = "sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, `prompt` to its first words and `state` to what a `seed` keeps",
 		["link"] = "sent to the mod with `url` when a link in an answer is clicked",
@@ -792,21 +770,21 @@ end
 			else
 				picks_of(props, state).auto_accept = msg.auto_accept
 			end
-		elseif type(msg) == "table" and picked(msg) then
-			local send, setting, choice = picked(msg)
+		elseif type(msg) == "table" and chat_picks.picked(msg) then
+			local send, setting, choice = chat_picks.picked(msg)
 			if send == "mode" then
 				chat_msg({ mode = choice })
 			else
 				chat_msg({ setting = setting, value = choice })
 			end
 			if not id and setting then
-				pick(picks_of(props, state), send, setting, choice)
+				chat_picks.pick(picks_of(props, state), send, setting, choice)
 			end
 			state.open = ""
 		elseif type(msg) == "table" and msg.toggle_setting then
 			chat_msg({ setting = msg.toggle_setting, value = msg.on })
 			if not id then
-				pick(picks_of(props, state), "setting", msg.toggle_setting, msg.on)
+				chat_picks.pick(picks_of(props, state), "setting", msg.toggle_setting, msg.on)
 			end
 		elseif type(msg) == "table" and msg.machine then
 			state.open = ""
@@ -982,6 +960,9 @@ end
 		end
 		if state.error then
 			table.insert(bottom, ui.text { state.error, size = "small", class = "agent-chat-error", wrap = true })
+		end
+		if props.above then
+			table.insert(bottom, props.above)
 		end
 		table.insert(bottom, chat_tool_ask { chat = chat, to = props.to })
 		table.insert(bottom, connect_card { asks = props.asks ~= false and app and app.connections and app.connections.asks })
