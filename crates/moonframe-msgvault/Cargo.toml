@@ -1,0 +1,25 @@
+[package]
+description            = "Searches of the user's msgvault archive, a year at a time, when they allow it: the `msgvault` native provider, and `moonframe mcp msgvault`, the tools agents search with"
+edition.workspace      = true
+license.workspace      = true
+name                   = "moonframe-msgvault"
+publish.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono                          = { features = ["serde"], workspace = true }
+moonframe-connections.workspace = true
+moonframe-core.workspace        = true
+moonframe-packages.workspace    = true
+moonframe-providers.workspace   = true
+serde.workspace                 = true
+serde_json.workspace            = true
+tracing.workspace               = true
+
+[dev-dependencies]
+tempfile.workspace = true

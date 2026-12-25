@@ -233,6 +233,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         let layers = std::mem::take(&mut launch.log_layers);
         tracing_subscriber::registry()
             .with((!layers.is_empty()).then_some(layers))
+            .with(crate::trace::layer())
             .with(
                 tracing_subscriber::fmt::layer()
                     .with_writer(std::io::stderr)
@@ -536,6 +537,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         crate::app::list_fonts_ahead(cx);
         gpui_kit::init(cx);
         crate::actions::bind_keys(cx);
+        crate::signals::listen(cx);
         crate::variants::start(cx);
         crate::host_menus::install(&[], cx);
         // A panel app has no Dock icon, from before its window opens.

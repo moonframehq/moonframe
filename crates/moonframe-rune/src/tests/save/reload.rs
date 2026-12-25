@@ -92,6 +92,20 @@ impl Project {
         wakes
     }
 
+    /// Waits for the wake that brings `FIRST`, and returns when it came.
+    fn woken(&self, wakes: &mpsc::Receiver<Instant>) -> Instant {
+        let deadline = Instant::now() + TIMEOUT;
+        let watching = self.main.state.watching.as_ref().unwrap();
+        loop {
+            let wake = wakes
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .expect("the save did not wake the window");
+            if watching.source_pending(FIRST) {
+                return wake;
+            }
+        }
+    }
+
     fn source(&self) -> Data {
         self.main
             .state
@@ -129,6 +143,7 @@ impl Project {
     }
 
     fn first_frame(&mut self) -> (Instant, Instant) {
+        self.main.state.watching.as_mut().unwrap().stop();
         let before = self.main.stats.commits;
         let began = Instant::now();
         self.main.frame(FRAME);
@@ -155,7 +170,7 @@ fn saved_shell_appears_on_the_first_watcher_frame() {
     let accepted = Instant::now();
     app.saved(FIRST);
     assert!(shows(&app.main, "private original"));
-    let wake = wakes.recv_timeout(TIMEOUT).unwrap();
+    let wake = app.woken(&wakes);
     assert!(wake >= start);
     let (began, end) = app.first_frame();
     assert_eq!(
@@ -196,7 +211,7 @@ fn reload_before_receipt_preserves_the_next_draft() {
     assert_eq!(pending.get("saving").and_then(Data::as_str), Some(FIRST));
     assert_eq!(pending.get("loaded").and_then(Data::as_str), Some(ORIGINAL));
     assert_eq!(pending.get("text").and_then(Data::as_str), Some(NEXT));
-    wakes.recv_timeout(TIMEOUT).unwrap();
+    app.woken(&wakes);
     app.first_frame();
     assert_eq!(app.source(), pending);
     settle(&mut app.side);
@@ -270,7 +285,7 @@ fn failed_rename_keeps_the_draft_and_allows_retry() {
     let wakes = app.watch();
     app.save();
     let (_, receipt) = app.files.recv_timeout(TIMEOUT).unwrap();
-    wakes.recv_timeout(TIMEOUT).unwrap();
+    app.woken(&wakes);
     app.first_frame();
     deliver(&mut app.main, &mut app.side, receipt);
     app.saved(FIRST);

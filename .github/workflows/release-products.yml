@@ -1,19 +1,20 @@
 name: Release products
-run-name: Release products @ ${{ github.sha }}
 
-# Releases every app under apps/ that changed, once CI has passed on main.
-# An app is released when a file matching apps/<app>/** changed in the
-# commit and the version its crates state has no `<app>-v<version>` tag
-# yet: bump the version in the same pull request to ship it.
+# Releases every app under apps/ that changed, from inside CI's own run of a
+# push to main, once that run's checks have passed (ci.yml's `release` job).
+# An app is released when a file matching apps/<app>/** changed and the
+# version its crates state has no `<app>-v<version>` tag yet: bump the
+# version in the same pull request to ship it.
 # Each app goes through release-product.yml, the same workflow as
 # `just release-product <app>`: a macOS .dmg, a Windows .zip and setup .exe,
 # and Linux .tar.gz archives, signed, attested and published.
+#
+# Called from the push's own run, the attestations record the very commit
+# CI checked, so every passing run releases its commit even when main has
+# moved on meanwhile. (A workflow_run trigger ran at main's HEAD instead, so
+# only a run that finished before the next merge could release.)
 on:
-  # Only CI runs of pushes to main in this repository get past `plan` below.
-  workflow_run: # zizmor: ignore[dangerous-triggers]
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
+  workflow_call:
 
 permissions: {}
 
@@ -24,17 +25,9 @@ defaults:
 jobs:
   plan:
     name: Find changed apps
-    # Attestations record the run's commit, main's HEAD when CI finished,
-    # so only a CI run for that very commit releases. A CI run that main
-    # already moved past is left to the newer commit's run, which covers
-    # every commit since the last plan.
     if: >-
       github.repository == 'moonframehq/moonframe' &&
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.head_branch == 'main' &&
-      github.event.workflow_run.head_repository.full_name == github.repository &&
-      github.event.workflow_run.head_sha == github.sha
+      github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -55,17 +48,20 @@ jobs:
         run: |
           set -euo pipefail
           repo=$GITHUB_REPOSITORY
-          # Changes since the newest main commit whose whole run succeeded:
-          # a run that failed (a release that never published) leaves its
-          # commits to the next run, and the tag check below skips what did
-          # publish. With no such commit, check every app.
+          # Changes since the newest earlier main commit whose CI run passed
+          # with this plan in it: that run released what it found, as a
+          # failed release fails its run and leaves its commits to the next
+          # one, and the tag check below skips what did publish. With no
+          # such commit, check every app.
           base=""
-          runs=$(gh api "repos/$repo/actions/workflows/release-products.yml/runs?branch=main&status=success&per_page=100" \
+          runs=$(gh api "repos/$repo/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=100" \
             --jq ".workflow_runs[] | select(.id != $GITHUB_RUN_ID) | \"\\(.id) \\(.head_sha)\"")
           while read -r id sha; do
             [[ -n $id ]] || continue
-            # A run whose plan was skipped looked at nothing.
-            plan=$(gh api "repos/$repo/actions/runs/$id/jobs" --jq '[.jobs[] | select(.name == "Find changed apps") | .conclusion] | first // ""')
+            # A run from before releases moved into CI, or whose plan was
+            # skipped, released nothing.
+            plan=$(gh api --paginate "repos/$repo/actions/runs/$id/jobs?per_page=100" \
+              --jq '.jobs[] | select(.name | endswith("Find changed apps")) | .conclusion' | sed -n 1p)
             [[ $plan == success ]] || continue
             status=$(gh api "repos/$repo/compare/$sha...$GITHUB_SHA" --jq .status)
             [[ $status == ahead || $status == identical ]] && base=$sha

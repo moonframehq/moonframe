@@ -87,6 +87,19 @@ not installed, with the first agent that is.
   hide the window, start a chat, make one a favorite, click and fill the window it built. The app
   asks you before it ends a chat or changes the model. How much it may do without asking,
   and the answers to its questions, stay yours (`agents` in `main.luau`).
+- The brain in the bar has your memories: what you, or an agent you asked,
+  wanted kept for later chats. It shows once there is one, with a dot when an
+  agent saved another since you last looked. Search them, correct them in place, and forget
+  them (**Undo** brings one back). Pin one and every new chat is told it with
+  its first prompt; the others an agent searches when it needs them. A chat
+  shows quietly what it recalled, and the sentence an agent wants to save, to
+  **Keep**, edit or refuse: until you keep it, no other chat knows of it, and it
+  waits under the brain. A correction waits the same way, beside the old one.
+  Agents ask before they forget one, and can neither pin nor touch what you
+  pinned, nor save for your other apps. Passwords and keys are
+  refused. They are in `~/.local/state/moonframe/memories.sqlite`, which your
+  Moonframe apps share: each memory is for every app, or for Simple alone
+  (`providers/memories`).
 - The share button beside a chat's name makes a copy to send: a `.simple`
   file with the conversation, the window and what is ticked in it. File ▸ Open
   a Copy… opens one someone sent, after saying who it says it is from. It is
@@ -149,6 +162,23 @@ not installed, with the first agent that is.
   macOS asks once for the app. What the agent reads goes to the company that
   runs its model. Nobody can add or change an event. Like where you are, it
   needs the app's bundle (`providers/calendars`).
+- With [msgvault](https://github.com/kenn-io/msgvault) installed, ask for a
+  message ("find the washing machine invoice") and the agent searches your
+  archive with the tool `mail_search`. The app asks you first, on a card in
+  the chat. The search goes a year at a time, newest first, so the bars show
+  how far it is, and what it found fills an inbox in the chat's window: click
+  a year or a search to filter, open a message beside the list, open or save
+  its files. `c` switches to a console with more rows, moved through by keys
+  (`j` `k`, enter, `[` `]` for the years, `/` to find, `f` for filters). The
+  agent marks the best match. What it reads goes to the company that runs its
+  model; the list itself is not saved, and is searched again when you come
+  back (`providers/msgvault`).
+- Mail in an account you signed in to (Fastmail) shows in the same list:
+  "show my inbox", or "find the washing machine invoice in my Fastmail", which
+  reads a year at a time too. It is the app's `account-mail`. Messages open
+  there without being marked as read; their files are only named, as the
+  provider can't fetch them yet. The agent uses the same `listing` for
+  whatever else it lists, such as invoices or issues.
 - **Settings…** (⌘, or the app menu;
   Ctrl-, on Linux and Windows) has five pages: the
   [accounts](#accounts) Simple is signed in to, its tools (the MCP servers the
@@ -189,9 +219,9 @@ shows once there is one, and the top bar and status line join it as a frame.
 
 - A chat's agent makes one by saying so in its window (`app = true` in
   `tab.props`). It shows under the bar's line, the newest three, until you keep
-  it (the pin, or its menu).
-- The pin in the top bar keeps any chat's window. A kept app stays after its
-  chat is deleted, as its window was.
+  it: right-click its icon, then **Keep in Activity Bar**.
+- For a window that isn't in the bar, ask its chat to keep it there; the app
+  asks you first. A kept app stays after its chat is deleted, as its window was.
 - A plugin's mod of `region = "activity"` is above the line from the start.
 
 What is kept, and what you took off, is the same in every window of Simple.

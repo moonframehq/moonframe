@@ -124,6 +124,10 @@ accounts = ["dep:moonframe-accounts", "secrets"]
 # The `location` native provider and `moonframe mcp location`: where the Mac
 # is, for an agent that asks (macOS, from an app bundle).
 location = ["dep:moonframe-location"]
+# The `memories` native provider (`app.memories`) and `moonframe mcp memories`:
+# what the user and their agents asked to remember, for `use "memories"`.
+# Off by default; the starter turns it on.
+memories = ["dep:moonframe-memories"]
 # The `past` native provider: the chats the user had with coding agents in
 # other apps, for an app that offers to carry one on (examples/simple).
 past = ["dep:moonframe-past"]
@@ -249,6 +253,10 @@ secrets = ["moonframe-providers/secrets"]
 # it they are left out of `use` and the gallery. Off by default; the
 # starter turns it on.
 messaging = ["chat-ui-embeds", "chat-ui-messages"]
+# The `msgvault` native provider and `moonframe mcp msgvault`: searches of the
+# user's msgvault archive, for the agents they let read it. Off by default;
+# the starter turns it on.
+msgvault = ["connections", "dep:moonframe-msgvault"]
 # A sealed executable uses staged resources instead of the full toolbox.
 sealed = ["moonframe-packages/sealed"]
 # The `history` native provider (`app.history`): the coding-agent CLI's
@@ -380,6 +388,8 @@ moonframe-html-view           = { optional = true, workspace = true }
 moonframe-location            = { optional = true, workspace = true }
 moonframe-mcp-servers         = { optional = true, workspace = true }
 moonframe-media               = { optional = true, workspace = true }
+moonframe-memories            = { optional = true, workspace = true }
+moonframe-msgvault            = { optional = true, workspace = true }
 moonframe-mux                 = { optional = true, workspace = true }
 moonframe-notes               = { optional = true, workspace = true }
 moonframe-packages            = { default-features = false, path = "../moonframe-packages" }
@@ -460,6 +470,11 @@ secrecy           = { optional = true, workspace = true }
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
 # `protocol` answers a folder app's pages from its folder.
 wry = { features = ["protocol"], optional = true, workspace = true }
+
+# The signals that ask a window to leave (signals.rs).
+[target.'cfg(unix)'.dependencies]
+libc.workspace        = true
+signal-hook.workspace = true
 
 # The Developer tools read and save relative to a folder opened and checked
 # once, so no link swapped in after the check leads them out of the app.

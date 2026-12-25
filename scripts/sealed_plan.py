@@ -9,7 +9,7 @@ import tomllib
 from sealed_luau import references
 
 NATIVES = {"accounts": "accounts", "acp": "acp", "audio": "audio", "calendars": "calendars", "chat": "chat", "connections": "connections", "diagrams": "diagram", "docs": "docs", "edit": "tracks", "feeds": "feeds", "git": "git",
-           "github": "forge", "gitlab": "forge", "history": "transcripts", "library": "documents", "location": "location", "mcp": "mcp-servers", "media": "media", "pi": "pi", "planner": "planner", "procs": "procs", "projects": "projects", "repo": "pi", "shell": "shell", "speech": "speech", "terminals": "terminals", "torrent": "torrent", "usage": "usage", "words": "words"}
+           "github": "forge", "gitlab": "forge", "history": "transcripts", "library": "documents", "location": "location", "mcp": "mcp-servers", "media": "media", "memories": "memories", "msgvault": "msgvault", "pi": "pi", "planner": "planner", "procs": "procs", "projects": "projects", "repo": "pi", "shell": "shell", "speech": "speech", "terminals": "terminals", "torrent": "torrent", "usage": "usage", "words": "words"}
 # Native providers every build has, behind no feature.
 ALWAYS = {"clock"}
 FEATURES = set(NATIVES.values()) | {

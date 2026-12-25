@@ -447,6 +447,13 @@ impl Hub {
     fn route(&mut self, event: Event) -> Vec<(WeakEntity<MoonframeApp>, Delivery)> {
         match event {
             Event::Published { provider, data } => {
+                let answered = moonframe_core::perf::answers::take(&provider);
+                let _span = moonframe_core::span!(
+                    "provider.answer",
+                    provider = provider.as_str(),
+                    flow_end = answered
+                )
+                .entered();
                 self.observe_tailor_published(&provider, &data);
                 self.share(provider, data)
             },

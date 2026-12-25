@@ -9,6 +9,7 @@ local favorite_pills = use "favorite-pills"
 local history_button = use "history-button"
 local icon_button = use "icon-button"
 local mcp_servers = use "mcp-servers"
+local memories = use "memories"
 local segmented = use "segmented"
 local simple_ideas = use "simple-ideas"
 local ui_bookmark = use "ui-bookmark"
@@ -23,7 +24,6 @@ type Props = {
 	hidden: boolean?,
 	places: any,
 	star: { id: string, on: boolean }?,
-	pin: { id: string, kept: boolean }?,
 	chat: { n: number, id: string, title: string, mod: string? }?,
 	versions: { version: any, busy: boolean, icon: string? }?,
 	listed: boolean?,
@@ -47,19 +47,17 @@ return component {
 		["hidden"] = "the chat's window is there and hidden",
 		["places"] = "what `window-places` draws: where the chat's views show",
 		["star"] = "the chat to mark as a favorite, and whether it is one",
-		["pin"] = "the chat's window, to keep in the activity bar, and whether it is kept",
 		["chat"] = "the chat shown, to send a copy of or export",
 		["versions"] = "the chat's window is kept in versions: what its bookmark shows",
 		["listed"] = "Earlier Chats shows, with its tabs in place of the title",
 		["shelf"] = "and in it the saved UIs",
-		["topics"] = "the user's chats, for new ideas and as who asks for an account",
+		["topics"] = "the user's chats, for new ideas, as who asks for an account and as where a memory is from",
 		["panel"] = "there is a panel on the right: whether it is open, how wide the window has to be for it, and whether an agent's tabs are in it",
 	},
 	example = { app = { window = {} }, title = "Three days in Lisbon" },
 
 	build = function(props: Props)
 		local app, chat, star, panel, versions = props.app or {}, props.chat, props.star, props.panel, props.versions
-		local pin = props.pin
 		local service = app.chat
 		local history = service and service.history
 		local mac = app.window ~= nil and app.window.platform == "macos"
@@ -72,6 +70,11 @@ return component {
 		for _, row in props.favorites or {} do
 			local number = string.match(row.cwd or "", "window%-(%d+)$")
 			table.insert(pills, { chat = row, title = row.title, icon = number and icons[`mod:window-{number}`] })
+		end
+		-- The chats by the window each writes, for where a memory is from.
+		local titles: { [string]: string } = {}
+		for _, topic in props.topics or {} do
+			titles[`window-{topic.window}`] = topic.title
 		end
 		return ui.row {
 			class = "simple-bar",
@@ -89,19 +92,13 @@ return component {
 			props.hidden and icon_button { icon = "eye", size = "small", tooltip = "Show the window again (⌘\\)", msg = "alone" },
 			props.places and window_places(props.places),
 			chat and versions and ui_bookmark { id = `versions-{chat.n}`, hidden = props.listed, chat = chat.id, title = chat.title, mod = chat.mod, version = versions.version, busy = versions.busy, icon = versions.icon },
-			pin and icon_button {
-				icon = "pin",
-				size = "small",
-				tooltip = if pin.kept then "Remove from the activity bar" else "Keep this window in the activity bar",
-				active = pin.kept,
-				msg = if pin.kept then { drop = pin.id } else { keep = pin.id },
-			},
 			star and chat_star { chat = star.id, on = star.on },
 			simple_ideas { id = "ideas", app = app, found = "ideas", topics = props.topics or {} },
 			-- Drawn in Earlier Chats too, to hear an agent open them from there.
 			chat and chat_share { id = `share-{chat.n}`, hidden = props.listed, chat = chat.id, title = chat.title, mod = chat.mod, mac = mac },
 			chat and chat_export { id = `export-{chat.n}`, hidden = props.listed, chat = chat.id, title = chat.title, mac = mac },
 			app.accounts and account_asks { accounts = app.accounts, chats = props.topics or {}, live = (service and service.chats) or {} },
+			memories { id = "memories", memories = app.memories, titles = titles, name = "Simple", room = { width = 680, height = 640 }, opened = "tools-open", closed = "tools-closed" },
 			mcp_servers { id = "tools", mcp = app.mcp },
 			history_button { open = props.listed, unread = history and history.unread, examples = service and service.examples },
 			icon_button { icon = "square-pen", size = "small", tooltip = "New chat (⌘N)", msg = "new" },

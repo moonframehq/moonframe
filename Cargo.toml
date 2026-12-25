@@ -44,6 +44,8 @@ members = [
   "crates/moonframe-location",
   "crates/moonframe-mcp-servers",
   "crates/moonframe-media",
+  "crates/moonframe-memories",
+  "crates/moonframe-msgvault",
   "crates/moonframe-mux",
   "crates/moonframe-notes",
   "crates/moonframe-packages",
@@ -196,6 +198,8 @@ moonframe-html-view   = { path = "crates/moonframe-html-view" }
 moonframe-location    = { path = "crates/moonframe-location" }
 moonframe-mcp-servers = { path = "crates/moonframe-mcp-servers" }
 moonframe-media       = { path = "crates/moonframe-media" }
+moonframe-memories    = { path = "crates/moonframe-memories" }
+moonframe-msgvault    = { path = "crates/moonframe-msgvault" }
 moonframe-mux         = { default-features = false, path = "crates/moonframe-mux" }
 moonframe-notes       = { path = "crates/moonframe-notes" }
 moonframe-packages    = { path = "crates/moonframe-packages" }
@@ -257,7 +261,9 @@ serde_json = "1"
 sha1       = "0.11"
 sha1_smol  = "1"
 sha2       = "0.11"
-similar    = "3"
+# The signals that ask a window to leave.
+signal-hook = "0.4"
+similar     = "3"
 # Riptide's searches bound to the VPN interface while its guard is on.
 socket2   = { features = ["all"], version = "0.6" }
 sysinfo   = { default-features = false, features = ["network", "system"], version = "0.40" }

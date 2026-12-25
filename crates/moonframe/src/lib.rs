@@ -121,6 +121,7 @@ mod settings;
 #[cfg(feature = "connections")]
 mod settings_window;
 mod share;
+mod signals;
 mod status_item;
 #[cfg(all(
     test,
@@ -133,6 +134,7 @@ mod studio_window;
 mod terminal;
 mod theme_picker;
 mod themes;
+mod trace;
 #[cfg(feature = "tracks")]
 mod tracks;
 mod variants;

@@ -92,6 +92,7 @@ mod secrets;
 #[cfg(all(unix, feature = "socket"))]
 mod socket;
 pub mod source_files;
+mod starting;
 #[cfg(feature = "storage")]
 mod storage;
 mod stream;
@@ -139,6 +140,7 @@ pub use capability::AsyncHostCapability;
 pub use {
     discovery::Discovery,
     run_state::{RunState, State as RunStage, Why as RunEnd},
+    starting::started,
 };
 
 use {
@@ -749,6 +751,8 @@ impl Providers {
                 publisher,
             };
             let native = self.natives.get(name.as_str()).cloned();
+            let starting = matches!(context.manifest.kind, Kind::Native)
+                .then(|| starting::Starting::new(&name));
             let spawned = thread::Builder::new()
                 .name(format!("provider-{name}"))
                 .spawn(move || {
@@ -778,7 +782,7 @@ impl Providers {
                             RunEnd::Failed,
                             false,
                         ),
-                        Kind::Native => native::run(&context, native),
+                        Kind::Native => native::run(&context, native, starting),
                         Kind::Static { .. } => fixed::run(&context),
                     }
                 });
@@ -899,6 +903,13 @@ impl Providers {
             window: origin,
             sequence: std::num::NonZeroU64::new(self.last_dispatch),
         };
+        let _span = moonframe_core::span!(
+            "provider.enqueue",
+            provider = name,
+            owner = from,
+            flow_start = dispatch.sequence.map(std::num::NonZeroU64::get)
+        )
+        .entered();
         tracing::trace!(target: "moonframe::interaction", stage="enqueue",
             at_us=%moonframe_core::perf::unix_micros(), provider=%name.escape_debug(),
             owner=%from.escape_debug(), window=?origin, dispatch=?dispatch.sequence, "provider dispatch");
