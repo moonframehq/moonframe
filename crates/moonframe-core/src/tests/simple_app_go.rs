@@ -13,9 +13,9 @@ fn names(list: &[&str]) -> Data {
     Data::List(list.iter().map(|name| Data::from(*name)).collect())
 }
 
-/// Two chats, whose windows `window-7` and `window-8` are apps.
-fn two_apps() -> (tempfile::TempDir, Workspace) {
-    let (dir, mut ws) = simple(&[]);
+/// The chat service: chats `a` and `b`, whose windows `window-7` and
+/// `window-8` are apps, an agent, and the saved UI `saved-1`.
+fn service() -> Data {
     let chat = |id: &str, number: u32| {
         Data::map([
             ("id", id.into()),
@@ -24,15 +24,27 @@ fn two_apps() -> (tempfile::TempDir, Workspace) {
             ("status", "live".into()),
         ])
     };
-    let service = Data::map([
+    let saved = Data::map([("id", "saved-1".into()), ("name", "Deal Desk".into())]);
+    Data::map([
         ("available", true.into()),
+        ("default", "claude".into()),
+        ("agents", Data::List(vec!["claude".into()])),
         ("chats", Data::List(vec![chat("a", 7), chat("b", 8)])),
+        ("saved", Data::List(vec![saved])),
         (
             "bar",
             Data::map([("kept", names(&["window-7", "window-8"]))]),
         ),
-    ]);
-    ws.set_host("chat", service);
+    ])
+}
+
+/// Simple with the apps' and the saved UI's mods, a plugin's app
+/// (`in-activity`, no chat's window), and the chat service when `known`.
+fn simple_with_apps(known: bool) -> (tempfile::TempDir, Workspace) {
+    let (dir, mut ws) = simple(&["activity"]);
+    if known {
+        ws.set_host("chat", service());
+    }
     for number in [7, 8] {
         let source = format!(
             "return mod {{ tab = {{ title = 'App {number}', props = {{ app = true }} }},
@@ -44,10 +56,16 @@ fn two_apps() -> (tempfile::TempDir, Workspace) {
             &source,
         );
     }
+    let saved = "return mod { view = function() return ui.text 'desk' end }";
+    write(&dir.path().join("user"), "mods/saved-1/main.luau", saved);
     ws.reload();
     sized(&mut ws, 1100, 700);
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
     (dir, ws)
+}
+
+fn two_apps() -> (tempfile::TempDir, Workspace) {
+    simple_with_apps(true)
 }
 
 fn shell(ws: &Workspace) -> Data {
@@ -158,4 +176,66 @@ fn only_the_app_shown_with_its_key_opens_its_chat_panel() {
     // Another app shown gets a key of its own.
     show(&mut ws, "window-8");
     assert_ne!(key(&ws), second);
+}
+
+/// Whether the new chat's composer starts an agent ahead (`chat-warm`).
+fn warming(ws: &Workspace) -> bool {
+    let talk = (1..10)
+        .filter_map(|n| ws.slot(&format!("shell/agent-chat#talk-{n}")))
+        .next()
+        .expect("the new chat");
+    format!("{:?}", talk.view().unwrap()).contains("chat-warm")
+}
+
+#[test]
+fn a_saved_ui_a_window_or_link_opens_starts_no_agent() {
+    let (_dir, mut ws) = two_apps();
+    let go = Data::map([("go", Data::map([("saved", "saved-1".into())]))]);
+    ws.send(SHELL, SHELL, go);
+    assert_eq!(
+        shell(&ws).get("opened").and_then(Data::as_str),
+        Some("saved-1")
+    );
+    assert!(!warming(&ws), "nothing the user did");
+    // Opened by the user's click, its new chat starts ahead as any does.
+    let (_dir, mut ws) = two_apps();
+    ws.send(SHELL, SHELL, Data::map([("open_ui", "saved-1".into())]));
+    assert!(warming(&ws));
+}
+
+#[test]
+fn a_link_that_comes_before_the_chats_waits_for_them() {
+    let (_dir, mut ws) = simple_with_apps(false);
+    let link = Data::map([
+        ("url", "simple://app/window-8".into()),
+        ("scheme", "simple".into()),
+        ("host", "app".into()),
+        ("path", "/window-8".into()),
+    ]);
+    ws.app_news("url", link);
+    assert_eq!(shown(&ws), None);
+    ws.set_host("chat", service());
+    assert_eq!(shown(&ws).as_deref(), Some("window-8"));
+}
+
+#[test]
+fn a_panel_chat_still_starting_stays_when_the_panel_closes() {
+    let (_dir, mut ws) = two_apps();
+    // A plugin's app is no chat's window: its panel starts one.
+    show(&mut ws, "in-activity");
+    let talk = "shell/app-chat#app-chat/agent-chat#talk-app-in-activity";
+    ws.send(SHELL, "app-chat#app-chat", "side".into());
+    assert!(ws.slot(talk).is_some(), "the panel's chat");
+    ws.send(SHELL, "app-chat#app-chat", "close".into());
+    assert!(ws.slot(talk).is_some(), "kept while it starts");
+    show(&mut ws, "window-8");
+    assert!(ws.slot(talk).is_some(), "kept as another app shows");
+    let started = Data::map([
+        ("started", true.into()),
+        ("app", "in-activity".into()),
+        ("chat", "c".into()),
+        ("cwd", "/mods/window-9".into()),
+    ]);
+    ws.send(SHELL, "app-chat#app-chat", started);
+    assert!(ws.slot(talk).is_none(), "started, it is the app's own chat");
 }

@@ -994,7 +994,7 @@ return mod<<State>> {
 			open = open,
 			state = state,
 			status = line,
-			window = app.window, saved = app.chat and app.chat.saved, mods = app.mods,
+			window = app.window, saved = app.chat and app.chat.saved, mods = app.mods, ready = app.chat ~= nil,
 		}
 	end,
 }

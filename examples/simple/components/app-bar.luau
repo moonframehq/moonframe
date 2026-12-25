@@ -43,7 +43,7 @@ return component {
 			shrink = false,
 			align = "center",
 			props.lights or false,
-			props.back and ui.button { props.back.title, icon = "arrow-left", small = true, variant = "ghost", tooltip = `Back to {props.back.title}`, msg = { go = { back = true } } },
+			props.back and props.back.title and ui.button { props.back.title, icon = "arrow-left", small = true, variant = "ghost", tooltip = `Back to {props.back.title}`, msg = { go = { back = true } } },
 			ui.spacer(),
 			ui.text { found.title, size = "small", tone = "muted", truncate = true },
 			ui.spacer(),

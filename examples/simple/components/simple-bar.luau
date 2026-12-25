@@ -88,7 +88,7 @@ return component {
 			shrink = false,
 			align = "center",
 			props.left,
-			props.back and ui.button { props.back.title, icon = "arrow-left", small = true, variant = "ghost", tooltip = `Back to {props.back.title}`, msg = { go = { back = true } } },
+			props.back and props.back.title and ui.button { props.back.title, icon = "arrow-left", small = true, variant = "ghost", tooltip = `Back to {props.back.title}`, msg = { go = { back = true } } },
 			#pills > 0 and favorite_pills { pills = pills },
 			ui.spacer(),
 			props.listed and segmented { small = true, event = "past", selected = if props.shelf then "saved" else "chats", options = { { id = "chats", label = "Chats" }, { id = "saved", label = "Saved UIs", icon = "bookmark" } } },

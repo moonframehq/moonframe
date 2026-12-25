@@ -10,7 +10,12 @@
 --   { back = true }    what showed before the last of those, if still there
 -- and answers the shell with what it already does for a click, `{ activity }`
 -- or `{ open_ui }`, with `from`, the way back. An id that is not there is
--- dropped: it starts no agent and opens nothing else. It draws nothing.
+-- dropped: it starts no agent and opens nothing else. `from` says `asked`, so
+-- the chat beside a saved UI opened so starts no agent before the user sends.
+-- An ask that comes before the chat service has told what there is (a link
+-- that started Simple) waits for it, then is checked. It draws nothing else.
+
+local simple_once = use "simple-once"
 
 type Target = { app: string?, saved: string?, back: boolean? }
 
@@ -21,6 +26,8 @@ type Props = {
 	-- `app.chat.saved` and `app.mods`: the saved UIs and the mods there are.
 	saved: { any }?,
 	mods: { string }?,
+	-- Whether the chat service has told what there is: `app.chat`.
+	ready: boolean?,
 	-- The shell's: the app shown, if one does, and the way back.
 	state: { app: string?, opened: string?, from: any? },
 }
@@ -29,15 +36,15 @@ type Props = {
 local function here(props: Props): any
 	local shown = props.state.app and props.apps.all[props.state.app]
 	if shown then
-		return { app = shown.id, title = shown.title }
+		return { app = shown.id, title = shown.title, asked = true }
 	end
 	local opened = props.state.opened
 	for _, saved in props.saved or {} do
 		if saved.id == opened then
-			return { saved = saved.id, title = saved.name }
+			return { saved = saved.id, title = saved.name, asked = true }
 		end
 	end
-	return nil
+	return { asked = true }
 end
 
 -- The shell's message for `target`, if it names what is there.
@@ -66,6 +73,7 @@ return component {
 		["apps"] = "what `simple-apps` returned",
 		["saved"] = "`app.chat.saved`, the saved UIs",
 		["mods"] = "`app.mods`, the mods there are",
+		["ready"] = "`app.chat` is there: until then an ask waits",
 		["state"] = "the shell's state: `app`, `opened` and `from`",
 	},
 	example = { id = "example", apps = { all = {} }, state = {} },
@@ -75,6 +83,9 @@ return component {
 	end,
 
 	update = function(state, msg: any, props: Props)
+		if msg == "retry" then
+			msg, state.waiting = state.waiting, nil
+		end
 		if type(msg) ~= "table" then
 			return state
 		end
@@ -85,13 +96,22 @@ return component {
 			return state
 		elseif target.back == true then
 			-- Back to what showed, and no further: there is no way back from it.
-			target, from = props.state.from or {}, nil
+			target, from = props.state.from or {}, { asked = true }
 		end
 		local send = going(props, target, from)
+		if not send and not props.ready then
+			-- What it names may not be known yet: the last ask waits.
+			state.waiting, state.n = target, (state.n or 0) + 1
+			return state
+		end
 		return state, if send then { { to = "parent", msg = send } } else nil
 	end,
 
-	build = function()
+	-- Once the chat service has told what there is, a waiting ask is tried.
+	build = function(props: Props, state: any)
+		if state.waiting and props.ready then
+			return simple_once { id = `retry-{state.n}`, msg = "retry" }
+		end
 		return ui.row {}
 	end,
 }

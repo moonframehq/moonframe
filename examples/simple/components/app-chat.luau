@@ -40,6 +40,10 @@ type State = {
 	loading: string?,
 	-- Why the last ask was not done, for the app.
 	refused: string?,
+	-- Apps whose panel may be starting a chat, by id, with their titles: that
+	-- chat stays drawn, hidden, when the panel closes or another app shows,
+	-- until it says it started, or its first message would be lost.
+	pending: { [string]: string },
 	-- What the app shown must send as `key`: a new one each launch, never on a topic.
 	key: string,
 }
@@ -119,6 +123,9 @@ local function show(state: State, props: Props, how: Show | false, wake: boolean
 		return {}
 	end
 	state.open[open.id] = how or nil
+	if how and not chat_of(state, open) then
+		state.pending[open.id] = open.title
+	end
 	if not how then
 		state.context = if state.context and state.context.app == open.id then nil else state.context
 		return {}
@@ -175,6 +182,25 @@ local function asked(state: State, props: Props, ask: any): { any }
 	return sends
 end
 
+-- The panel's chat for the app `open` ({ id, title, chat? }), shown or kept
+-- hidden while it starts: the same instance either way, by its seat.
+local function talk(app: any, state: State, open: any, context: any): any
+	local chat = chat_of(state, open)
+	return simple_chat {
+		app = app,
+		seat = `app-{open.id}`,
+		window = chat and chat.window,
+		chat = chat and chat.chat,
+		loading = chat ~= nil and state.loading == chat.chat,
+		started = { started = true, app = open.id },
+		link = "link",
+		inside = open.title,
+		-- No agent starts before the user sends: the app may have opened it.
+		warm = false,
+		suggested = if context and context.app == open.id then context else nil,
+	}
+end
+
 return component {
 	title = "App Chat",
 	category = "Simple",
@@ -195,7 +221,7 @@ return component {
 
 	init = function(previous: any, props: Props)
 		local kept: any = previous or {}
-		local state: State = { heard = kept.heard or 0, open = kept.open or {}, chats = kept.chats or {}, given = kept.given or 0, key = new_key() }
+		local state: State = { heard = kept.heard or 0, open = kept.open or {}, chats = kept.chats or {}, given = kept.given or 0, key = new_key(), pending = {} }
 		local open = props.open
 		local sends = if open and state.open[open.id] then load(state, chat_of(state, open), false) else {}
 		table.insert(sends, told(state, props))
@@ -213,11 +239,12 @@ return component {
 			return nil, nil
 		elseif msg.topic == "simple/app-chat" then
 			sends = asked(state, props, msg.value)
-		elseif msg.started and props.open then
-			-- The first message of a chat started here: it is this app's from now on.
+		elseif msg.started and type(msg.app) == "string" then
+			-- The first message of a chat started here: it is that app's from now on.
+			state.pending[msg.app] = nil
 			local number = tonumber(string.match(msg.cwd or "", "window%-(%d+)$") or "")
 			if number then
-				state.chats[props.open.id] = { window = number, chat = msg.chat }
+				state.chats[msg.app] = { window = number, chat = msg.chat }
 				-- What a window of that number was let use is not this one's.
 				for _, name in { "accounts", "msgvault" } do
 					table.insert(sends, { to = `provider:{name}`, msg = { revoke = `window-{number}` } })
@@ -241,15 +268,23 @@ return component {
 	-- an answer streams, and the frame would be drawn again for each.
 	build = function(props: Props, state: State, app: any)
 		local open = props.open
-		app = app or {}
 		local how = open and state.open[open.id]
 		local shown = open and ui.mount { open.id, id = "shown", props = { shown = true, chat_key = state.key } }
-		if not how then
-			return shown or ui.column { grow = true }
+		-- The chats still starting that the panel doesn't show.
+		local starting: { any } = {}
+		for id, title in state.pending do
+			if not (how and open and id == open.id) then
+				table.insert(starting, talk(app or {}, state, { id = id, title = title }, nil))
+			end
 		end
-		local chat = chat_of(state, open)
+		local hidden = ui.pane { visible = false, size = 0, gap = "none", table.unpack(starting) }
+		if not how then
+			if #starting == 0 then
+				return shown or ui.column { grow = true }
+			end
+			return ui.hsplit { id = "app-chat-split", ui.pane { gap = "none", shown or ui.column { grow = true } }, hidden }
+		end
 		local full = how == "full"
-		local context = state.context
 		local head = ui.row {
 			class = "app-chat-head",
 			height = 36,
@@ -269,19 +304,7 @@ return component {
 			grow = true,
 			gap = "none",
 			head,
-			simple_chat {
-				app = app,
-				seat = `app-{open.id}`,
-				window = chat and chat.window,
-				chat = chat and chat.chat,
-				loading = chat ~= nil and state.loading == chat.chat,
-				started = { started = true },
-				link = "link",
-				inside = open.title,
-				-- No agent starts before the user sends: the app may have opened it.
-				warm = false,
-				suggested = if context and context.app == open.id then context else nil,
-			},
+			talk(app or {}, state, open, state.context),
 		}
 		-- The app stays drawn under the panel over it, so it keeps where it was.
 		return ui.hsplit {
@@ -290,6 +313,7 @@ return component {
 			if full
 				then ui.pane { min = LEAST, gap = "none", panel }
 				else ui.pane { size = PANEL, reset = PANEL, min = LEAST, max = 640, fixed = true, gap = "none", panel },
+			hidden,
 		}
 	end,
 }

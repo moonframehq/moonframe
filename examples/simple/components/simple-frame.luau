@@ -28,6 +28,8 @@ type Props = {
 	-- which changes with every word an answer streams.
 	saved: { any }?,
 	mods: { string }?,
+	-- `app.chat` is there, for components/app-go.
+	ready: boolean?,
 }
 
 -- components/app-rail.
@@ -46,6 +48,7 @@ return component {
 		["window"] = "`app.window`",
 		["saved"] = "`app.chat.saved`, for opening a saved UI when a window asks",
 		["mods"] = "`app.mods`, the same",
+		["ready"] = "`app.chat` is there: a link that came first waits for it",
 	},
 	example = { framed = false, chats = "The chats", apps = { kept = {}, recent = {}, all = {} }, state = { seen = {} }, window = {} },
 
@@ -76,7 +79,7 @@ return component {
 			},
 			framed and props.status and status_line(props.status),
 			-- What a window, the back button or a link asks to open.
-			app_go { id = "go", apps = props.apps, saved = props.saved, mods = props.mods, state = props.state },
+			app_go { id = "go", apps = props.apps, saved = props.saved, mods = props.mods, ready = props.ready, state = props.state },
 			-- A `simple://` link asks app-go too, through the shell.
 			simple_links { id = "links" },
 			props.state.app and not props.apps.all[props.state.app] and app_gone { id = `gone-{props.state.app}` },
