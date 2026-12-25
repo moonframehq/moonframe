@@ -326,15 +326,12 @@ pub fn execute_job<R: HookRunner>(
         }
     }
 
-    let detail = match reader.detail(job.message_id) {
-        Ok(detail) => detail,
-        Err(_) => {
-            let job_clone = job.clone();
-            writer.write_low_labeled("hook_skip_missing", move |archive| {
-                archive.record_hook_skip(&job_clone, "skipped", "Message no longer exists")
-            })?;
-            return Ok("skipped".into());
-        },
+    let Ok(detail) = reader.detail(job.message_id) else {
+        let job_clone = job.clone();
+        writer.write_low_labeled("hook_skip_missing", move |archive| {
+            archive.record_hook_skip(&job_clone, "skipped", "Message no longer exists")
+        })?;
+        return Ok("skipped".into());
     };
     let mailbox_name = reader
         .mailboxes()?

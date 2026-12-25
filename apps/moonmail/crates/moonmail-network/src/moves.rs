@@ -1,6 +1,6 @@
 use {
     crate::{CopyOutcome, MoveOutcome, RemoteChanges, SyncError, WriteAccess, store::SyncStore},
-    moonmail_store::MoveOperation,
+    moonmail_store::{MoveOperation, OperationState, TransferKind},
 };
 
 pub(crate) fn apply_moves<I: RemoteChanges>(
@@ -95,7 +95,7 @@ fn apply_batch<I: RemoteChanges>(
             };
             let (state, detail) = if presence == crate::Presence::Found {
                 (
-                    "done",
+                    OperationState::Done,
                     format!(
                         "Already in {} on the server (another app filed it); nothing was sent",
                         operation.destination
@@ -103,7 +103,7 @@ fn apply_batch<I: RemoteChanges>(
                 )
             } else {
                 (
-                    "failed",
+                    OperationState::Failed,
                     format!(
                         "No longer in {} on the server (another app moved or deleted it); nothing was sent",
                         operation.source
@@ -137,7 +137,7 @@ fn apply_batch<I: RemoteChanges>(
         }
         progress(format!(
             "{} message to {}",
-            if operation.kind == "copy" {
+            if operation.kind == TransferKind::Copy {
                 "Copying"
             } else {
                 "Moving"
@@ -148,13 +148,13 @@ fn apply_batch<I: RemoteChanges>(
         if !store.write_low("claim_move", move |archive| archive.claim_move(op_id))? {
             continue;
         }
-        if operation.kind == "copy" {
+        if operation.kind == TransferKind::Copy {
             match incoming.copy_message(access, operation.uid, &operation.destination) {
                 Ok(CopyOutcome::Unsupported) => {
                     store.write_low("finish_move", move |archive| {
                         archive.finish_move(
                             op_id,
-                            "failed",
+                            OperationState::Failed,
                             "Adapter does not support COPY; no copy was sent",
                         )
                     })?;
@@ -162,17 +162,17 @@ fn apply_batch<I: RemoteChanges>(
                 Ok(CopyOutcome::Copied { epoch, uid }) => {
                     store.write_low("finish_copy", move |archive| {
                         archive.record_move_copy(op_id, epoch, uid)?;
-                        archive.finish_move(op_id, "done", "Server acknowledged COPY; source retained and destination refresh follows")
+                        archive.finish_move(op_id, OperationState::Done, "Server acknowledged COPY; source retained and destination refresh follows")
                     })?;
                 },
                 Ok(CopyOutcome::Unverified) => {
                     store.write_low("finish_move", move |archive| {
-                        archive.finish_move(op_id, "done", "Server acknowledged COPY without a UID mapping; source retained and destination refresh follows")
+                        archive.finish_move(op_id, OperationState::Done, "Server acknowledged COPY without a UID mapping; source retained and destination refresh follows")
                     })?;
                 },
                 Err(error) => {
                     store.write_low("finish_move", move |archive| {
-                        archive.finish_move(op_id, "unknown", "COPY response failed or was lost. Source retained; sync and inspect the destination before dismissing. No automatic retry.")
+                        archive.finish_move(op_id, OperationState::Unknown, "COPY response failed or was lost. Source retained; sync and inspect the destination before dismissing. No automatic retry.")
                     })?;
                     return Err(SyncError::Incoming(error));
                 },
@@ -184,7 +184,7 @@ fn apply_batch<I: RemoteChanges>(
                 store.write_low("finish_move", move |archive| {
                     archive.finish_move(
                         op_id,
-                        "done",
+                        OperationState::Done,
                         "Server acknowledged UID MOVE; destination refresh follows",
                     )
                 })?;
@@ -195,7 +195,7 @@ fn apply_batch<I: RemoteChanges>(
                     archive.record_move_copy(op_id, epoch, uid)?;
                     archive.finish_move(
                         op_id,
-                        "done",
+                        OperationState::Done,
                         "Server acknowledged UID MOVE; destination refresh follows",
                     )
                 })?;
@@ -205,7 +205,7 @@ fn apply_batch<I: RemoteChanges>(
                     store.write_low("finish_move", move |archive| {
                         archive.finish_move(
                             op_id,
-                            "failed",
+                            OperationState::Failed,
                             "Stopped before COPY; no move was sent",
                         )
                     })?;
@@ -220,13 +220,13 @@ fn apply_batch<I: RemoteChanges>(
                     },
                     Err(SyncError::Incoming(error)) => {
                         store.write_low("finish_move", move |archive| {
-                            archive.finish_move(op_id, "unknown", "Copy fallback interrupted. Source removal may be incomplete; sync and inspect both folders. No automatic retry.")
+                            archive.finish_move(op_id, OperationState::Unknown, "Copy fallback interrupted. Source removal may be incomplete; sync and inspect both folders. No automatic retry.")
                         })?;
                         return Err(SyncError::Incoming(error));
                     },
                     Err(SyncError::Cancelled) => {
                         store.write_low("finish_move", move |archive| {
-                            archive.finish_move(op_id, "unknown", "Stopped after copying; source was retained. Inspect both folders before dismissing.")
+                            archive.finish_move(op_id, OperationState::Unknown, "Stopped after copying; source was retained. Inspect both folders before dismissing.")
                         })?;
                         return Err(SyncError::Cancelled);
                     },
@@ -235,7 +235,7 @@ fn apply_batch<I: RemoteChanges>(
             },
             Err(error) => {
                 store.write_low("finish_move", move |archive| {
-                    archive.finish_move(op_id, "unknown", "MOVE response was lost or failed. Sync and inspect both folders before dismissing; no automatic retry.")
+                    archive.finish_move(op_id, OperationState::Unknown, "MOVE response was lost or failed. Sync and inspect both folders before dismissing; no automatic retry.")
                 })?;
                 return Err(SyncError::Incoming(error));
             },
@@ -250,20 +250,20 @@ fn copy_move<I: RemoteChanges>(
     store: &mut SyncStore<'_>,
     operation: &MoveOperation,
     cancelled: &impl Fn() -> bool,
-) -> Result<(&'static str, &'static str), SyncError<I::Error>> {
+) -> Result<(OperationState, &'static str), SyncError<I::Error>> {
     let receipt = incoming
         .copy_for_move(access, operation.uid, &operation.destination)
         .map_err(SyncError::Incoming)?;
     let (epoch, uid) = match receipt {
         CopyOutcome::Unsupported => {
             return Ok((
-                "failed",
+                OperationState::Failed,
                 "Server supports neither MOVE nor a UIDPLUS copy fallback; no copy/delete command was sent",
             ));
         },
         CopyOutcome::Unverified => {
             return Ok((
-                "unknown",
+                OperationState::Unknown,
                 "COPY acknowledged without a usable destination UID mapping. Source retained; inspect both folders.",
             ));
         },
@@ -279,7 +279,7 @@ fn copy_move<I: RemoteChanges>(
         .map_err(SyncError::Incoming)?;
     if destination.epoch != epoch || !destination.exists {
         return Ok((
-            "unknown",
+            OperationState::Unknown,
             "Copied destination UID could not be verified. Source retained; inspect both folders.",
         ));
     }
@@ -291,7 +291,7 @@ fn copy_move<I: RemoteChanges>(
         != Some(expected.as_str())
     {
         return Ok((
-            "unknown",
+            OperationState::Unknown,
             "Destination bytes differ, are missing, or exceed the verification limit. Source retained; inspect both folders.",
         ));
     }
@@ -301,7 +301,7 @@ fn copy_move<I: RemoteChanges>(
         .map_err(SyncError::Incoming)?;
     if source.epoch != operation.epoch {
         return Ok((
-            "unknown",
+            OperationState::Unknown,
             "Destination verified, but source UIDVALIDITY changed. Source retained; inspect both folders.",
         ));
     }
@@ -315,13 +315,13 @@ fn copy_move<I: RemoteChanges>(
         )
     {
         return Ok((
-            "unknown",
+            OperationState::Unknown,
             "Destination verified, but targeted source removal is unavailable. Source retained; inspect both folders.",
         ));
     }
     // No cancellation boundary may separate source removal from durable outcome.
     Ok((
-        "done",
+        OperationState::Done,
         "Destination bytes verified; source UID removed. Destination refresh follows.",
     ))
 }

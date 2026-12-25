@@ -1,5 +1,6 @@
 use {
     super::*,
+    moonkit_schedule::{Claim, Phase, State, UnixMillis},
     store::{RETAIN, fields},
 };
 
@@ -57,9 +58,8 @@ impl Store<'_> {
         ensure!(source || d["when"] == "success", "invalid");
         let ttl = clock::ttl(d)?;
         self.validate_target(d, current)?;
-        let trigger = &p["trigger"];
-        let next = clock::next(trigger, self.now, self.now)?;
-        if trigger["kind"] == "at" {
+        let next = clock::next(p, self.now)?;
+        if p["trigger"]["kind"] == "at" {
             ensure!(
                 next.is_some() && p["delivery"]["mode"] != "repeat",
                 "invalid"
@@ -143,19 +143,14 @@ impl Store<'_> {
         }
         if !matches!(operation, "delete" | "pause") {
             self.validate_plan(&mut p, current)?;
-            let mut t = self.now;
             let end = clock::ttl(&p["delivery"])?.map(|ttl| self.now + ttl);
-            let mut times = vec![];
-            for _ in 0..3 {
-                let Some(n) = clock::next(&p["trigger"], t, t)? else {
-                    break;
-                };
-                if end.is_some_and(|end| n > end) {
-                    break;
-                }
-                times.push(timestamp(n));
-                t = n;
-            }
+            let times = clock::trigger(&p)?
+                .upcoming(UnixMillis::from_secs(self.now))
+                .map(UnixMillis::as_secs)
+                .take_while(|&t| end.is_none_or(|end| t <= end))
+                .take(3)
+                .map(timestamp)
+                .collect::<Vec<_>>();
             r["next_times"] = json!(times);
         }
         let mut permissions = vec![format!("Deliver via {}", text(&p["delivery"], "kind"))];
@@ -261,7 +256,7 @@ impl Store<'_> {
         if job["state"] != "active" {
             return Ok(());
         }
-        job["next"] = json!(clock::next(&job["plan"]["trigger"], self.now, self.now)?);
+        job["next"] = json!(clock::next(&job["plan"], self.now)?);
         if op == "resume" {
             return Ok(());
         }
@@ -292,20 +287,23 @@ impl Store<'_> {
         if j["state"] == "deleted" {
             return self.delete("job", key);
         }
-        let at = number(&j, "next");
-        if j["expires"]
-            .as_i64()
-            .is_some_and(|t| t < self.now || (t == self.now && at != t))
-        {
-            j["state"] = json!("expired");
-            return self.save_job(&j);
+        let trigger = clock::trigger(&j["plan"])?;
+        let mut timing = clock::timing(&j);
+        let now = UnixMillis::from_secs(self.now);
+        match timing.claim(&trigger, clock::missed(&j["plan"]), now) {
+            Claim::Idle | Claim::Skipped { .. } => {},
+            Claim::Expired => {
+                j["state"] = json!("expired");
+                return self.save_job(&j);
+            },
+            Claim::Run { scheduled_at } => {
+                self.execute(&mut j, scheduled_at.as_secs())?;
+                timing.finish(&trigger, Phase::Scheduled, now);
+            },
         }
-        let p = j["plan"].clone();
-        if p["missed"] != "skip" || self.now - at < 60 {
-            self.execute(&mut j, at)?;
-        }
-        j["next"] = json!(clock::next(&p["trigger"], at, self.now)?);
-        if j["next"].is_null() && j["state"] == "active" {
+        j["next"] = json!(timing.next_at.map(UnixMillis::as_secs));
+        // A run that delivered once has disarmed the job already.
+        if timing.state == State::Done && j["state"] == "active" {
             j["state"] = json!("disarmed")
         }
         self.save_job(&j)

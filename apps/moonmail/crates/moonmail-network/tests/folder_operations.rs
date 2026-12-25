@@ -190,7 +190,7 @@ fn create_rename_hierarchy_and_delete_keep_ids_roles_flags_and_archived_bytes() 
         archive
             .folder_operations()?
             .iter()
-            .all(|operation| operation.state == "done")
+            .all(|operation| operation.state.as_str() == "done")
     );
     Ok(())
 }
@@ -241,7 +241,7 @@ fn changed_namespace_epochs_unsupported_and_failed_list_never_dispatch_a_folder_
         assert_eq!(result.is_err(), scenario == "list", "{scenario}");
         assert_eq!(server.edits, 0, "{scenario}");
         assert_eq!(
-            archive.folder_operations()?[0].state,
+            archive.folder_operations()?[0].state.as_str(),
             match scenario {
                 "list" => "queued",
                 "cancel" => "cancelled",
@@ -309,7 +309,7 @@ fn lost_responses_cancel_boundaries_and_failed_postmutation_list_never_repeat_na
             _ => "unknown",
         };
         assert_eq!(
-            archive.folder_operations()?[0].state,
+            archive.folder_operations()?[0].state.as_str(),
             expected,
             "{scenario}"
         );
