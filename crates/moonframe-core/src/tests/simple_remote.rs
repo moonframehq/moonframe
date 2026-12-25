@@ -23,7 +23,7 @@ fn simple(entries: &Entries) -> (tempfile::TempDir, Workspace) {
     let user = tempfile::tempdir().unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let app = AppLayer {
-        path: root.join("examples/simple"),
+        path: root.join("apps/simple"),
         keep: Vec::new(),
     };
     let roots = Roots::profile(
@@ -168,7 +168,7 @@ fn a_chat_elsewhere_says_where_and_its_window_runs_confined() {
 /// it: an agent there can't check its window, so what it is told has to work.
 #[test]
 fn what_the_brief_teaches_works_in_a_confined_window() {
-    let brief = include_str!("../../../../examples/simple/components/simple-remote.luau");
+    let brief = include_str!("../../../../apps/simple/components/simple-remote.luau");
     let mut windows: Vec<String> = brief
         .split("```lua\n")
         .skip(1)

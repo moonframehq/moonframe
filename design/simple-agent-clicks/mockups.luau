@@ -1,5 +1,5 @@
 -- Mockups for seeing an agent click and type in a window of Simple.
--- Draw with Simple's look: copy examples/simple/{style.luau,components} and
+-- Draw with Simple's look: copy apps/simple/{style.luau,components} and
 -- this folder's icons into an empty folder DIR, then
 --   moonframe --user DIR mockup render design/simple-agent-clicks/mockups.luau
 local icon_button = use "icon-button"

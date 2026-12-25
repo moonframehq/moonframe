@@ -50,7 +50,7 @@ fn simple(status: &str, asks: &[(i64, &str)]) -> (tempfile::TempDir, Workspace) 
     let roots = Roots::new([
         root.join("app"),
         root.join("examples/projects"),
-        root.join("examples/simple"),
+        root.join("apps/simple"),
         user.path().to_owned(),
     ]);
     let mut ws = Workspace::open(roots, false);
@@ -361,7 +361,7 @@ fn an_agents_window_is_not_a_page_of_settings() {
                 view = function() return ui.text 'Your key?' end }";
     write(user.path(), "mods/window-1/main.luau", fake);
     let app = AppLayer {
-        path: root.join("examples/simple"),
+        path: root.join("apps/simple"),
         keep: Vec::new(),
     };
     let roots = Roots::profile(
@@ -388,7 +388,7 @@ fn a_package_cannot_take_a_settings_page() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     // Over the app, as a library app lays what is installed.
     let app = AppLayer {
-        path: root.join("examples/simple"),
+        path: root.join("apps/simple"),
         keep: Vec::new(),
     };
     let packages = [package.path().to_owned()];

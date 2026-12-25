@@ -1,4 +1,4 @@
-/* The film, then the live Simple. Its colours are the app's (examples/simple/style.luau). */
+/* The film, then the live Simple. Its colours are the app's (apps/simple/style.luau). */
 .hero.live-hero { grid-template-columns:39% 58%; align-items:end; padding-bottom:36px }
 .live-hero .aside .get { margin-top:0 }
 .part { padding-top:clamp(40px,4.5vw,72px) }

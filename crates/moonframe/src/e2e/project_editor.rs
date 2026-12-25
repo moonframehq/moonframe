@@ -1,4 +1,4 @@
-//! Simple's project editor (`examples/simple/mods/project-editor`), typed in
+//! Simple's project editor (`apps/simple/mods/project-editor`), typed in
 //! as a user does, with the `projects` provider's side played by the test.
 
 use {
@@ -41,7 +41,7 @@ fn open_project(cx: &mut TestAppContext) -> Window<'_> {
     )
     .unwrap();
     copy(
-        root.join("examples/simple/mods/project-editor"),
+        root.join("apps/simple/mods/project-editor"),
         &dir.path().join("mods/project-editor"),
     );
     let mut window = open_in(cx, dir);

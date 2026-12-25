@@ -1,4 +1,4 @@
-//! Simple's app Agents (`examples/simple/mods/agents`): the map of sessions,
+//! Simple's app Agents (`apps/simple/mods/agents`): the map of sessions,
 //! what it asks of its providers and what it draws of what the map tells.
 use {
     super::{
@@ -80,7 +80,7 @@ fn drawn(ws: &Workspace) -> String {
 /// The one message sent to `provider`, whose settings list its sender.
 fn asked(ws: &mut Workspace, provider: &str) -> Data {
     let settings = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-        "../../examples/simple/providers/{provider}/provider.toml"
+        "../../apps/simple/providers/{provider}/provider.toml"
     ));
     let settings = fs::read_to_string(settings).unwrap();
     let mut asked: Vec<Data> = ws

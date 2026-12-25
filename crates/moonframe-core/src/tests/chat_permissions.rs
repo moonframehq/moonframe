@@ -1,4 +1,4 @@
-//! What a plugin in Simple (`examples/simple`) gets of the user's chats
+//! What a plugin in Simple (`apps/simple`) gets of the user's chats
 //! when nobody allowed it to read them: the list, by every way there is.
 //! What it gets once allowed is in `chat_permissions/allowed.rs`.
 use {
@@ -41,7 +41,7 @@ fn roots(dir: &Path, files: &[(&str, &str)], mine: &[(&str, &str)]) -> Roots {
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let app = AppLayer {
-        path: root.join("examples/simple"),
+        path: root.join("apps/simple"),
         keep: Vec::new(),
     };
     let packages = [root.join("examples/projects"), plugin];
