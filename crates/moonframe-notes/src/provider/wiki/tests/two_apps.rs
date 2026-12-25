@@ -159,15 +159,23 @@ fn a_run_whose_app_quits_is_salvaged_by_the_other() {
     write(&root, "wiki/Rollei.md", PAGE);
     drop(first);
 
-    // Before it is salvaged it is still not the person's.
+    // Before it is salvaged it is still not the person's, and nor is what an
+    // agent that outlived its app writes.
     sweep(&second);
     assert!(actors(&second, "wiki/Rollei.md").is_empty());
+    second.0.tick(&second.1);
+    write(&root, "wiki/Late.md", PAGE);
+    sweep(&second);
+    assert!(actors(&second, "wiki/Late.md").is_empty());
+    assert_eq!(begin(&mut second, "Leica")["ok"], false);
     until(&mut second, "the run is salvaged", |_| {
         super::super::load(&root)
             .last()
             .is_some_and(|run| run.status == "review")
     });
-    assert_eq!(actors(&second, "wiki/Rollei.md"), [Some(Actor::Assistant)]);
+    for page in ["wiki/Rollei.md", "wiki/Late.md"] {
+        assert_eq!(actors(&second, page), [Some(Actor::Assistant)]);
+    }
     assert_eq!(begin(&mut second, "Leica")["ok"], true);
 }
 

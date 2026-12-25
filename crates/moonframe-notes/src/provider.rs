@@ -74,6 +74,15 @@ use {
 #[cfg(feature = "history")]
 use wiki::run_lock::Going;
 
+/// How long the pages of a run whose app quit must be left alone before it is
+/// salvaged.
+#[cfg(feature = "history")]
+const CUT_SHORT_QUIET: Duration = Duration::from_millis(if cfg!(test) {
+    500
+} else {
+    10_000
+});
+
 /// How long without a keystroke before an edit is written.
 const QUIET: Duration = Duration::from_millis(500);
 
@@ -153,6 +162,9 @@ pub(crate) struct Provider {
     published: Option<String>,
     #[cfg(feature = "history")]
     external_dirty: Option<Instant>,
+    /// Since when nothing has written the pages of a run whose app quit.
+    #[cfg(feature = "history")]
+    cut_short: Option<Instant>,
     #[cfg(feature = "history")]
     journal_dirty: Option<Instant>,
 }
@@ -473,6 +485,12 @@ impl Provider {
                     .filter(|path| !self.pending.keys().any(|(_, pending)| pending == path))
                     .collect();
                 if !paths.is_empty() {
+                    #[cfg(feature = "history")]
+                    if self.cut_short.is_some()
+                        && paths.iter().any(|path| crate::wiki::agent_writes(path))
+                    {
+                        self.cut_short = Some(Instant::now());
+                    }
                     vault.request_refresh(paths);
                     #[cfg(feature = "history")]
                     {
@@ -688,17 +706,15 @@ impl Provider {
     #[cfg(feature = "history")]
     fn wiki(&mut self, host: &Handle, from: &str, reply: Value, message: &Value) {
         let today = self.today();
-        // One another app left when it quit is salvaged before the next.
-        if let Some(vault) = &mut self.vault
-            && vault.run_lock().going() == Going::CutShort
-        {
-            wiki::recover(vault);
-        }
         let answer = match &self.vault {
             _ if self.automated(from) => {
                 Err("only [settings] editors may run the wiki".to_string())
             },
             None => Err("no vault".to_string()),
+            // Its agent may still be writing: the tick salvages it once quiet.
+            Some(vault) if vault.run_lock().going() == Going::CutShort => Err(
+                "the app with a wiki run quit; what it wrote is being kept for review, try again in a moment".to_string(),
+            ),
             Some(vault) => wiki::act(vault, message, &today).map_err(|problem| problem.to_string()),
         };
         let mut answer = answer.unwrap_or_else(|error| json!({ "ok": false, "error": error }));
@@ -731,9 +747,22 @@ impl Provider {
         let Some(vault) = &mut self.vault else {
             return false;
         };
-        let Some(Going::No | Going::CutShort) = vault.run_lock().awaited() else {
-            return false;
-        };
+        match vault.run_lock().awaited() {
+            Some(Going::No) => {},
+            // The agent can outlive its app a little: until its pages are
+            // quiet they stay the run's, never taken for the person's.
+            Some(Going::CutShort) => {
+                let quiet = self.cut_short.get_or_insert_with(Instant::now);
+                if quiet.elapsed() < CUT_SHORT_QUIET {
+                    return false;
+                }
+            },
+            _ => {
+                self.cut_short = None;
+                return false;
+            },
+        }
+        self.cut_short = None;
         wiki::recover(vault);
         self.external_dirty = Some(Instant::now());
         self.retry_held(host);

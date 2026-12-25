@@ -22,11 +22,10 @@ HEAD = """\
 
 """
 
-# What differs in a plugin's mod: each must be there exactly once. It is
-# guarded, so no other mod can write notes through it as the person.
+# What differs in a plugin's mod: each must be there exactly once.
 MOD = [
     ('local PROVIDER = "provider:moonbase:app"', 'local PROVIDER = "provider:notes"'),
-    ('\ttitle = "Moonbase",\n', '\tregion = "activity",\n\ttab = { title = "Commonplace", icon = "book-open" },\n\tguarded = true,\n'),
+    ('\ttitle = "Moonbase",\n', '\tregion = "activity",\n\ttab = { title = "Commonplace", icon = "book-open" },\n'),
     ('app["moonbase:app"]', "app.notes"),
     ("topic:moonbase/open", "topic:commonplace/open"),
 ]

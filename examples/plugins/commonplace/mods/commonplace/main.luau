@@ -214,6 +214,7 @@ end
 return mod {
 	region = "activity",
 	tab = { title = "Commonplace", icon = "book-open" },
+	-- It writes as the person, so no other mod may drive it.
 	guarded = true,
 
 	init = function(previous: State?): (State, { any })
