@@ -310,6 +310,18 @@ fn only_the_readers_named_read_the_notes() {
             "{from}: {answer}"
         );
     }
+    // Whatever else the message holds.
+    for mut asked in [
+        watch.clone(),
+        json!({ "live": { "block": "note", "queries": { "all": { "kind": "query" } } } }),
+    ] {
+        asked["a"] = json!(true);
+        seen.lock().unwrap().clear();
+        ask(&mut provider, &host, "sly", asked);
+        let answer = last(&seen, "sly", |_| true).unwrap();
+        let refused = answer["data"]["error"].as_str().unwrap_or_default();
+        assert!(refused.contains("may not read"), "{answer}");
+    }
     for from in ["notes#shown", "notes#shown/page"] {
         ask(&mut provider, &host, from, watch.clone());
         assert!(view(&seen, from, "note").unwrap()["text"].is_string());

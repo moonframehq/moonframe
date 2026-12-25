@@ -415,7 +415,8 @@ impl Native for Provider {
             .cloned()
             .unwrap_or_default();
         // Before the live blocks, whose queries read the vault too.
-        if matches!(what.as_str(), "watch" | "live") && !self.may_read(from) {
+        let reads = message.get("watch").is_some() || message.get("live").is_some();
+        if reads && !self.may_read(from) {
             let id = message["watch"]["id"].as_str().unwrap_or("view");
             let problem =
                 format!("{from} may not read the vault (providers/notes [settings] readers)");
