@@ -138,22 +138,19 @@ impl Turn {
             },
             _ => return None,
         }
-        if self.ack
-            && let Some(entry) = &self.entry
-        {
-            if !self.started {
-                self.started = true;
-                let _ = self.tx.send(Signal::Started(entry.clone()));
-            }
-            if let Some(end) = self.end {
-                return Some(match end {
-                    TurnEnd::Done => Signal::End("completed", ""),
-                    TurnEnd::Cancelled => Signal::End("canceled", "Turn canceled"),
-                    _ => Signal::End("failed", "Agent did not complete the turn"),
-                });
-            }
+        if !self.ack {
+            return None;
         }
-        None
+        let entry = self.entry.as_ref()?;
+        if !self.started {
+            self.started = true;
+            let _ = self.tx.send(Signal::Started(entry.clone()));
+        }
+        Some(match self.end? {
+            TurnEnd::Done => Signal::End("completed", ""),
+            TurnEnd::Cancelled => Signal::End("canceled", "Turn canceled"),
+            _ => Signal::End("failed", "Agent did not complete the turn"),
+        })
     }
 }
 

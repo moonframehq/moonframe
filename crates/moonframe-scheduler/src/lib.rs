@@ -19,6 +19,8 @@ mod jobs;
 #[cfg(unix)]
 mod protocol;
 #[cfg(unix)]
+mod role;
+#[cfg(unix)]
 mod store;
 #[cfg(all(test, unix))]
 mod tests;
@@ -31,7 +33,10 @@ mod wire;
 // keep-sorted end
 
 #[cfg(unix)]
-use store::Store;
+use {
+    role::{Channel, Role},
+    store::Store,
+};
 
 #[cfg(unix)]
 fn id() -> String {

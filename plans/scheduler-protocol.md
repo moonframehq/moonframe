@@ -1,16 +1,14 @@
 # Scheduler MCP and callback protocol v1
 
 Target contract. See [the daemon guide](../docs/scheduler.md) for current implementation limits. The [architecture](scheduler.md) covers installation,
-execution and UI. This document defines the v1 wire contract. The
-[reference catalogs](../design/scheduler/protocol.py) produce the
-`tools/list` results, including closed JSON Schema 2020-12 input and output
-objects. The binary embeds the combined catalog. Generate either
-catalog with Python 3.10+ from the repository root.
+execution and UI. This document defines the v1 wire contract. The daemon
+embeds [the MCP catalog](../crates/moonframe-scheduler/catalog.json) and
+filters `tools/list` by the caller's role. The catalog defines the JSON
+Schema 2020-12 input and output objects. Check the schemas and examples
+from the repository root with the following command.
 
 ```sh
-python3 design/scheduler/protocol.py agent
-python3 design/scheduler/protocol.py receiver
-uv run --no-project --with 'jsonschema[format]>=4.23,<5' python -B design/scheduler/check_protocol.py
+cargo test --locked -p moonframe-scheduler protocol::tests
 ```
 
 ## Connection and trust

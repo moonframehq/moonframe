@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use {
     super::*,
     std::collections::{BTreeMap, BTreeSet},
@@ -14,18 +17,27 @@ impl Catalog {
             let output = jsonschema::options()
                 .should_validate_formats(true)
                 .build(&t["outputSchema"])?;
-            tools.insert(text(&t, "name").to_owned(), (t, input, output));
+            let name = t["name"].as_str().context("missing scheduler tool name")?;
+            ensure!(!tools.contains_key(name), "duplicate scheduler tool {name}");
+            tools.insert(name.to_owned(), (t, input, output));
         }
         Ok(Self(tools))
     }
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Phase {
+    New,
+    AwaitingInitialized,
+    Ready,
+}
+
 pub(super) struct Session {
     token: String,
-    role: String,
+    role: Role,
     scope: String,
     binding: String,
-    phase: u8,
+    phase: Phase,
     subscriptions: BTreeSet<String>,
     seen: i64,
 }
@@ -46,7 +58,7 @@ fn failure(e: &anyhow::Error) -> V {
 }
 
 impl Session {
-    pub fn connect(db: &Connection, secret: &str, channel: &str) -> Result<Self> {
+    pub fn connect(db: &Connection, secret: &str, channel: Channel) -> Result<Self> {
         let token = digest(secret);
         let session = db.query_row(
             "SELECT role,scope,binding FROM grants WHERE token=?",
@@ -56,29 +68,21 @@ impl Session {
                     role: r.get(0)?,
                     scope: r.get(1)?,
                     binding: r.get(2)?,
-                    phase: 0,
+                    phase: Phase::New,
                     subscriptions: BTreeSet::new(),
                     seen: 0,
                     token: token.clone(),
                 })
             },
         )?;
-        ensure!(
-            channel
-                == if session.role == "admin" {
-                    "admin"
-                } else {
-                    "mcp"
-                },
-            "denied"
-        );
+        ensure!(channel == session.role.channel(), "denied");
         Ok(session)
     }
 
     fn valid(&self, db: &Connection) -> Result<()> {
         ensure!(
-            db.prepare("SELECT 1 FROM grants WHERE token=?")?
-                .exists([&self.token])?,
+            db.prepare("SELECT 1 FROM grants WHERE token=? AND role=?")?
+                .exists(params![self.token, self.role])?,
             "denied"
         );
         if !self.binding.is_empty() {
@@ -91,18 +95,9 @@ impl Session {
         Ok(())
     }
 
-    fn permits(&self, name: &str) -> bool {
-        name == "schedule_events"
-            || match self.role.as_str() {
-                "agent" => name.starts_with("schedule_"),
-                "receiver" => name.starts_with("receiver_"),
-                _ => false,
-            }
-    }
-
     pub fn hints(&mut self, db: &Connection) -> Result<Vec<V>> {
         self.valid(db)?;
-        if self.phase != 2 || self.role == "admin" {
+        if self.phase != Phase::Ready || self.role == Role::Admin {
             return Ok(vec![]);
         }
         let s = Store {
@@ -114,7 +109,9 @@ impl Session {
         if latest == self.seen {
             return Ok(vec![]);
         }
-        let jobs_changed=self.role=="agent"&&db.prepare("SELECT 1 FROM events WHERE scope=? AND n>? AND json_extract(body,'$.topic')='job.updated'")?.exists(params![self.scope,self.seen])?;
+        let jobs_changed = self.role == Role::Agent && db.prepare(
+            "SELECT 1 FROM events WHERE scope=? AND n>? AND json_extract(body,'$.topic')='job.updated'"
+        )?.exists(params![self.scope, self.seen])?;
         self.seen = latest;
         let mut hints = vec![];
         if jobs_changed {
@@ -136,7 +133,7 @@ impl Session {
         now: i64,
     ) -> Result<Option<V>> {
         self.valid(db)?;
-        if self.role == "admin" {
+        if self.role == Role::Admin {
             let scope = text(&v, "scope");
             ensure!(!scope.is_empty() && scope.len() <= 128, "invalid");
             let tx = db.transaction()?;
@@ -162,8 +159,8 @@ impl Session {
             return Ok(Some(error(&V::Null, -32600, "Invalid request")));
         }
         if v.get("id").is_none() {
-            if self.phase == 1 && method == "notifications/initialized" {
-                self.phase = 2;
+            if self.phase == Phase::AwaitingInitialized && method == "notifications/initialized" {
+                self.phase = Phase::Ready;
                 self.seen = Store {
                     db,
                     scope: &self.scope,
@@ -185,24 +182,27 @@ impl Session {
         let uri = format!("schedule://subscriptions/{stream}/events");
         let result = match method {
             "ping" => json!({}),
-            "initialize" if self.phase == 0 => {
+            "initialize" if self.phase == Phase::New => {
                 if !p["protocolVersion"].is_string()
                     || !p["capabilities"].is_object()
                     || !p["clientInfo"].is_object()
                 {
                     return bad();
                 }
-                self.phase = 1;
+                self.phase = Phase::AwaitingInitialized;
                 json!({"protocolVersion":"2025-11-25","capabilities":{"tools":{"listChanged":false},"resources":{"subscribe":true,"listChanged":true}},
                     "serverInfo":{"name":"moonframe-scheduler","version":env!("CARGO_PKG_VERSION")}})
             },
-            _ if self.phase != 2 => return Ok(Some(error(id, -32600, "Initialize first"))),
+            _ if self.phase != Phase::Ready => {
+                return Ok(Some(error(id, -32600, "Initialize first")));
+            },
             "tools/list" => {
-                json!({"tools":catalog.0.iter().filter(|(name,_)|self.permits(name)).map(|(_,v)|&v.0).collect::<Vec<_>>()})
+                json!({"tools":catalog.0.iter().filter(|(name,_)|self.role.permits(name)).map(|(_,v)|&v.0).collect::<Vec<_>>()})
             },
             "tools/call" => {
                 let name = text(p, "name");
-                let Some((_, input, output)) = catalog.0.get(name).filter(|_| self.permits(name))
+                let Some((_, input, output)) =
+                    catalog.0.get(name).filter(|_| self.role.permits(name))
                 else {
                     return bad();
                 };
@@ -237,11 +237,12 @@ impl Session {
             "resources/list" => {
                 let mut items =
                     vec![json!({"name":"Changes","uri":uri,"mimeType":"application/json"})];
-                if self.role == "agent" {
+                if self.role == Role::Agent {
                     for j in s.rows("job")? {
-                        if j["state"] != "deleted" {
-                            items.push(json!({"name":j["plan"]["title"],"uri":format!("schedule://jobs/{}",text(&j,"job_id")),"mimeType":"application/json"}));
+                        if j["state"] == "deleted" {
+                            continue;
                         }
+                        items.push(json!({"name":j["plan"]["title"],"uri":format!("schedule://jobs/{}",text(&j,"job_id")),"mimeType":"application/json"}));
                     }
                 }
                 json!({"resources":items})
@@ -252,7 +253,7 @@ impl Session {
                 let body = if target == uri {
                     json!({"subscription_id":stream,"sequence":s.latest()?})
                 } else if let Some(key) = target.strip_prefix("schedule://jobs/")
-                    && self.role == "agent"
+                    && self.role == Role::Agent
                     && let Ok(detail) = s.detail(key)
                     && detail["job"]["state"] != "deleted"
                 {

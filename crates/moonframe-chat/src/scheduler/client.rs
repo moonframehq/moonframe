@@ -30,6 +30,24 @@ pub(super) fn read(path: &Path) -> Result<V> {
     Ok(serde_json::from_slice(&fs::read(path)?)?)
 }
 
+// Operator access uses a separate socket handshake and cannot be granted by MCP.
+#[derive(Clone, Copy)]
+pub(super) enum McpRole {
+    // keep-sorted start
+    Agent,
+    Receiver,
+    // keep-sorted end
+}
+
+impl McpRole {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Agent => "agent",
+            Self::Receiver => "receiver",
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Home {
     pub(super) dir: PathBuf,
@@ -61,82 +79,93 @@ impl Home {
         args
     }
 
+    fn initialize(&self, token: &Path) -> Result<()> {
+        fs::create_dir_all(self.dir.parent().context("Missing scheduler directory")?)?;
+        let out = Command::new(&self.program)
+            .args(self.args("init"))
+            .stdin(Stdio::null())
+            .output()?;
+        ensure!(
+            out.status.success(),
+            "Could not initialize scheduler. Check the app installation and state directory."
+        );
+        let key = std::str::from_utf8(&out.stdout)?.trim();
+        ensure!(key.len() == 64, "Scheduler did not return a credential.");
+        save(token, key)
+    }
+
     pub(super) fn start(&self, enable: bool) -> Result<bool> {
         let token = self.dir.join("operator");
-        if !token.exists() {
-            if !enable {
-                return Ok(false);
-            }
-            fs::create_dir_all(self.dir.parent().context("Missing scheduler directory")?)?;
-            let out = Command::new(&self.program)
-                .args(self.args("init"))
-                .stdin(Stdio::null())
-                .output()?;
-            ensure!(
-                out.status.success(),
-                "Could not initialize scheduler. Check the app installation and state directory."
-            );
-            let key = std::str::from_utf8(&out.stdout)?.trim();
-            ensure!(key.len() == 64, "Scheduler did not return a credential.");
-            save(&token, key)?;
+        let enabled = self.dir.join("enabled");
+        let needs_init = !token.exists();
+        let needs_enable = !enabled.exists();
+        if !enable && (needs_init || needs_enable) {
+            return Ok(false);
         }
-        if !self.dir.join("enabled").exists() {
-            if !enable {
-                return Ok(false);
-            }
-            save(&self.dir.join("enabled"), "1")?;
+        if needs_init {
+            self.initialize(&token)?;
         }
-        if UnixStream::connect(self.dir.join("s")).is_err() {
-            let mut child = Command::new(&self.program)
-                .args(self.args("serve"))
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .process_group(0)
-                .spawn()?;
-            thread::Builder::new()
-                .name("schedule-service".into())
-                .spawn(move || {
-                    let _ = child.wait();
-                })?;
-            for _ in 0..100 {
-                if UnixStream::connect(self.dir.join("s")).is_ok() {
-                    break;
-                }
-                thread::sleep(Duration::from_millis(25));
+        if needs_enable {
+            save(&enabled, "1")?;
+        }
+
+        let socket = self.dir.join("s");
+        if UnixStream::connect(&socket).is_ok() {
+            return Ok(true);
+        }
+        let mut child = Command::new(&self.program)
+            .args(self.args("serve"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()?;
+        thread::Builder::new()
+            .name("schedule-service".into())
+            .spawn(move || {
+                let _ = child.wait();
+            })?;
+        for _ in 0..100 {
+            if UnixStream::connect(&socket).is_ok() {
+                break;
             }
+            thread::sleep(Duration::from_millis(25));
         }
         Ok(true)
     }
 
-    fn connect(&self, role: &str, key: &str) -> Result<Rpc> {
-        let mut socket = UnixStream::connect(self.dir.join("s"))?;
+    fn connect(&self) -> Result<UnixStream> {
+        let socket = UnixStream::connect(self.dir.join("s"))?;
         socket.set_read_timeout(Some(Duration::from_secs(4)))?;
         socket.set_write_timeout(Some(Duration::from_secs(4)))?;
-        writeln!(socket, "{role} {key}")?;
-        Ok(Rpc(BufReader::new(socket)))
+        Ok(socket)
     }
 
     pub(super) fn admin(&self, op: &str, args: V) -> Result<V> {
-        let mut rpc = self.connect("admin", &fs::read_to_string(self.dir.join("operator"))?)?;
+        let key = fs::read_to_string(self.dir.join("operator"))?;
+        let mut socket = self.connect()?;
+        writeln!(socket, "admin {key}")?;
+        let mut rpc = Rpc(BufReader::new(socket));
         rpc.write(&json!({"operation":op,"scope":"simple","args":args}))?;
         data(rpc.read()?)
     }
 
-    fn credential(&self, name: &str, role: &str, current: Option<&str>) -> Result<String> {
+    fn credential(&self, name: &str, role: McpRole, current: Option<&str>) -> Result<String> {
         let path = self.dir.join(name);
         if let Ok(key) = fs::read_to_string(&path) {
             return Ok(key);
         }
-        let reply = self.admin("grant", json!({"role":role,"current":current}))?;
+        let reply = self.admin("grant", json!({"role":role.name(),"current":current}))?;
         let key = string(&reply, "token")?;
         save(&path, key)?;
         Ok(key.into())
     }
 
-    pub(super) fn rpc(&self, role: &str) -> Result<Rpc> {
-        let key = self.credential(role, role, None)?;
-        let mut rpc = self.connect("mcp", &key)?;
+    pub(super) fn rpc(&self, role: McpRole) -> Result<Rpc> {
+        let key = self.credential(role.name(), role, None)?;
+        let mut socket = self.connect()?;
+        writeln!(socket, "mcp {key}")?;
+        let mut rpc = Rpc(BufReader::new(socket));
         rpc.request("initialize",json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"simple","version":"1"}}))?;
         rpc.write(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
         Ok(rpc)
@@ -160,7 +189,7 @@ impl Home {
         if let Ok(key) = fs::read_to_string(&file) {
             return Ok(key);
         }
-        let mut r = self.rpc("receiver")?;
+        let mut r = self.rpc(McpRole::Receiver)?;
         let host = self.register(&mut r)?;
         let b=r.call("receiver_bind",json!({"request_id":request(),"receiver_id":host,"label":format!("Simple chat {chat}"),"generation":1,"handle":chat}))?;
         let key = string(&b, "binding_id")?;
@@ -175,7 +204,7 @@ impl Home {
             return Ok(());
         }
         let key = fs::read_to_string(&file)?;
-        let mut rpc = self.rpc("receiver")?;
+        let mut rpc = self.rpc(McpRole::Receiver)?;
         let host = self.register(&mut rpc)?;
         rpc.call(
             "receiver_revoke",
@@ -192,7 +221,7 @@ impl Home {
             return Ok(None);
         }
         let key = self.pair(chat)?;
-        self.credential(&format!("agent-{chat}"), "agent", Some(&key))?;
+        self.credential(&format!("agent-{chat}"), McpRole::Agent, Some(&key))?;
         let mut args = self.args("mcp");
         args.extend(["--chat".into(), chat.to_owned()]);
         Ok(Some(
@@ -201,7 +230,7 @@ impl Home {
     }
 
     pub(super) fn subscribe(&self, tx: Sender<Event>) -> Result<Listener> {
-        let mut rpc = self.rpc("agent")?;
+        let mut rpc = self.rpc(McpRole::Agent)?;
         let stream = rpc.call("schedule_actions", json!({}))?;
         let id = string(&stream, "subscription_id")?;
         rpc.request(
@@ -252,10 +281,11 @@ impl Rpc {
         self.write(&json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))?;
         loop {
             let mut reply = self.read()?;
-            if reply["id"] == id {
-                ensure!(reply["error"].is_null(), "Invalid scheduler request");
-                return Ok(reply["result"].take());
+            if reply["id"] != id {
+                continue;
             }
+            ensure!(reply["error"].is_null(), "Invalid scheduler request");
+            return Ok(reply["result"].take());
         }
     }
 

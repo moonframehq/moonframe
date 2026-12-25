@@ -30,6 +30,28 @@ fn conversation() -> State {
 }
 
 #[test]
+fn startup_requires_opt_in_even_when_the_daemon_is_running() -> Result<()> {
+    let folder = tempfile::tempdir()?;
+    let home = Home::new(&folder.path().join("test.json")).unwrap();
+    assert!(!home.start(false)?);
+    assert!(!home.dir.exists());
+
+    fs::create_dir(&home.dir)?;
+    let _listener = std::os::unix::net::UnixListener::bind(home.dir.join("s"))?;
+    let token = home.dir.join("operator");
+    save(&token, "existing")?;
+    assert!(!home.start(false)?);
+    assert!(!home.dir.join("enabled").exists());
+    assert!(home.start(true)?);
+    assert!(home.start(false)?);
+    assert_eq!(fs::read_to_string(&token)?, "existing");
+
+    fs::remove_file(token)?;
+    assert!(!home.start(false)?);
+    Ok(())
+}
+
+#[test]
 fn new_socket_may_resume_same_session_only() {
     let mut s = conversation();
     let pin = identity(&s, "1-1", None).unwrap();

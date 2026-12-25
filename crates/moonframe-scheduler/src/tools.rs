@@ -37,19 +37,20 @@ impl Store<'_> {
     pub fn page(&self, grant: &str, name: &str, a: &V, items: Vec<V>) -> Result<V> {
         let size = limit(a) as usize;
         let mut out = json!({"items":items.get(..size).unwrap_or(&items)});
-        if items.len() > size {
-            let key = id();
-            let tag = Self::page_tag(grant, name, a);
-            let kind = Self::page_kind(name);
-            self.check_capacity(kind)?;
-            self.put(
-                kind,
-                &key,
-                &json!({"tag":tag,"items":items}),
-                Some(self.now + 300),
-            )?;
-            out["next_cursor"] = json!(format!("{key}.{size}"));
+        if items.len() <= size {
+            return Ok(out);
         }
+        let key = id();
+        let tag = Self::page_tag(grant, name, a);
+        let kind = Self::page_kind(name);
+        self.check_capacity(kind)?;
+        self.put(
+            kind,
+            &key,
+            &json!({"tag":tag,"items":items}),
+            Some(self.now + 300),
+        )?;
+        out["next_cursor"] = json!(format!("{key}.{size}"));
         Ok(out)
     }
 
@@ -214,20 +215,30 @@ impl Store<'_> {
     }
 
     fn targets(&self, page: &mut V, grant: &str, current: &str) -> Result<()> {
-        let mut targets = vec![];
-        if let Some(r) = self.find("receiver", "host")? {
-            for b in self.rows("binding")? {
-                if current.is_empty() || b["binding_id"] == current {
-                    targets.push(
-                        json!({"target":if current.is_empty(){text(&b,"binding_id")}else{"current"},
-                      "label":b["label"],"modes":r["modes"],"background":r["background"]}),
-                    );
-                }
-            }
-        }
         page["subscription_id"] = json!(self.stream(grant));
         page["api_version"] = json!("1");
-        page["targets"] = json!(targets);
+        let Some(receiver) = self.find("receiver", "host")? else {
+            page["targets"] = json!([]);
+            return Ok(());
+        };
+        let mut targets = vec![];
+        for b in self.rows("binding")? {
+            if !current.is_empty() && b["binding_id"] != current {
+                continue;
+            }
+            let target = if current.is_empty() {
+                text(&b, "binding_id")
+            } else {
+                "current"
+            };
+            targets.push(json!({
+                "target": target,
+                "label": b["label"],
+                "modes": receiver["modes"],
+                "background": receiver["background"]
+            }));
+        }
+        page["targets"] = V::Array(targets);
         Ok(())
     }
 
@@ -252,8 +263,7 @@ impl Store<'_> {
         let key = text(a, "id");
         match operation {
             "grant" => {
-                let role = text(a, "role");
-                ensure!(matches!(role, "agent" | "receiver"), "invalid");
+                let role = Role::grant(text(a, "role")).context("invalid")?;
                 let current = text(a, "current");
                 if !current.is_empty() {
                     self.get("binding", current)?;
@@ -268,8 +278,8 @@ impl Store<'_> {
             },
             "revoke" => {
                 self.db.execute(
-                    "DELETE FROM grants WHERE scope=? AND token=? AND role!='admin'",
-                    params![self.scope, key],
+                    "DELETE FROM grants WHERE scope=? AND token=? AND role!=?",
+                    params![self.scope, key, Role::Admin],
                 )?;
                 Ok(json!({"revoked":true}))
             },

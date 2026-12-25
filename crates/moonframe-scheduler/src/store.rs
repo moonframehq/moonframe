@@ -1,52 +1,13 @@
+mod migrations;
+
 use super::*;
 
 pub(super) const RETAIN: i64 = 30 * 86400;
 pub(super) const REQUEST_LIMIT: i64 = 2048;
 
 pub(super) fn open(path: &Path) -> Result<Connection> {
-    let db = Connection::open(path)?;
-    let version = db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?;
-    ensure!(version <= 2, "unsupported database version");
-    db.execute_batch("PRAGMA journal_mode=WAL;
-    PRAGMA synchronous=FULL;
-    CREATE TABLE IF NOT EXISTS grants(token TEXT PRIMARY KEY, scope TEXT, role TEXT, binding TEXT);
-    CREATE TABLE IF NOT EXISTS records(
-      seq INTEGER PRIMARY KEY, scope TEXT NOT NULL, kind TEXT NOT NULL,
-      key TEXT NOT NULL, body TEXT NOT NULL, due INTEGER, UNIQUE(scope,kind,key));
-    CREATE INDEX IF NOT EXISTS timer ON records(due) WHERE due IS NOT NULL;
-    CREATE INDEX IF NOT EXISTS history ON records(scope,kind,seq);
-    CREATE TABLE IF NOT EXISTS events(scope TEXT, n INTEGER, body TEXT, created INTEGER, PRIMARY KEY(scope,n));
-    CREATE INDEX IF NOT EXISTS by_job ON records(scope,json_extract(body,'$.job_id'),seq) WHERE kind='run';
-    CREATE INDEX IF NOT EXISTS active_delivery ON records(scope,json_extract(body,'$.binding_id'),seq)
-        WHERE kind='delivery' AND json_extract(body,'$.state') IN ('pending','claimed','accepted','authorized','started');
-    CREATE INDEX IF NOT EXISTS retention ON events(created);
-    CREATE TABLE IF NOT EXISTS streams(scope TEXT PRIMARY KEY, n INTEGER NOT NULL);
-    ")?;
-    if version < 2 {
-        // Count existing replay keys too. These records are insert-only until
-        // expiry. Keep accounting in the same transaction without scanning a
-        // month of receipts on every callback.
-        db.execute_batch(
-            "BEGIN IMMEDIATE;
-        CREATE TABLE cache_usage(scope TEXT, kind TEXT, entries INTEGER NOT NULL,
-                                 PRIMARY KEY(scope,kind));
-        INSERT INTO cache_usage SELECT scope,kind,count(*) FROM records
-            WHERE kind IN ('request','page','cursor') GROUP BY scope,kind;
-        CREATE TRIGGER cache_insert AFTER INSERT ON records
-            WHEN NEW.kind IN ('request','receiver_request','page','receiver_page','cursor')
-            BEGIN
-                INSERT INTO cache_usage VALUES(NEW.scope,NEW.kind,1)
-                ON CONFLICT(scope,kind) DO UPDATE SET entries=entries+1;
-            END;
-        CREATE TRIGGER cache_delete AFTER DELETE ON records
-            WHEN OLD.kind IN ('request','receiver_request','page','receiver_page','cursor')
-            BEGIN
-                UPDATE cache_usage SET entries=entries-1 WHERE scope=OLD.scope AND kind=OLD.kind;
-            END;
-        PRAGMA user_version=2;
-        COMMIT;",
-        )?;
-    }
+    let mut db = Connection::open(path)?;
+    migrations::prepare(&mut db)?;
     Ok(db)
 }
 
@@ -218,13 +179,12 @@ impl Store<'_> {
             "delivery" => self.timeout(key),
             "review" => {
                 let mut r = self.get(kind, key)?;
-                if r["status"] == "pending" {
-                    r["status"] = json!("expired");
-                    self.event("review.updated", &r)?;
-                    self.put(kind, key, &r, Some(self.now + RETAIN))
-                } else {
-                    self.delete(kind, key)
+                if r["status"] != "pending" {
+                    return self.delete(kind, key);
                 }
+                r["status"] = json!("expired");
+                self.event("review.updated", &r)?;
+                self.put(kind, key, &r, Some(self.now + RETAIN))
             },
             _ => self.delete(kind, key),
         }

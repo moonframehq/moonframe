@@ -98,8 +98,8 @@ impl Store<'_> {
         self.cancel_unissued("binding_id", key)?;
         self.delete("binding", key)?;
         self.db.execute(
-            "DELETE FROM grants WHERE scope=? AND binding=? AND role='agent' AND binding!=''",
-            params![self.scope, key],
+            "DELETE FROM grants WHERE scope=? AND binding=? AND role=? AND binding!=''",
+            params![self.scope, key, Role::Agent],
         )?;
         for mut j in self.rows("job")? {
             if j["plan"]["delivery"]["target"] == key && j["state"] == "active" {

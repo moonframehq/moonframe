@@ -35,9 +35,10 @@ pub(super) fn run(args: Vec<String>) -> Result<()> {
         fs::DirBuilder::new().mode(0o700).create(dir)?;
         let db = store::open(&path)?;
         let token = format!("{}{}", id(), id());
-        db.execute("INSERT INTO grants VALUES(?,'','admin','')", [digest(
-            &token,
-        )])?;
+        db.execute("INSERT INTO grants VALUES(?,'',?,'')", params![
+            digest(&token),
+            Role::Admin
+        ])?;
         println!("{token}");
         return Ok(());
     }
@@ -86,9 +87,10 @@ pub(super) fn run(args: Vec<String>) -> Result<()> {
             .build()?;
         return tokio::task::LocalSet::new().block_on(&runtime, serve(&path, &socket));
     }
+    let channel = Channel::parse(&args[0]).context(HELP)?;
     // A chat passes only its public identifier through ACP's visible
     // --mcp-server arguments. The operator and receiver never use this path.
-    let token = if args[0] == "mcp" && args.get(2).is_some_and(|s| s == "--chat") {
+    let token = if channel == Channel::Mcp && args.get(2).is_some_and(|s| s == "--chat") {
         let chat = args.get(3).context(HELP)?;
         ensure!(
             !chat.is_empty() && chat.bytes().all(|b| b.is_ascii_digit() || b == b'-'),
@@ -103,22 +105,13 @@ pub(super) fn run(args: Vec<String>) -> Result<()> {
         "invalid credential"
     );
     let mut stream = std::os::unix::net::UnixStream::connect(socket)?;
-    let channel = match args[0].as_str() {
-        "mcp" => "mcp",
-        "admin" => "admin",
-        _ => bail!(HELP),
-    };
-    writeln!(stream, "{channel} {token}")?;
-    match args[0].as_str() {
-        "admin" => {
-            let body = if let Some(value) = args.get(4) {
-                if value == "-" {
-                    serde_json::from_reader(io::stdin())?
-                } else {
-                    serde_json::from_str(value)?
-                }
-            } else {
-                json!({})
+    writeln!(stream, "{} {token}", args[0])?;
+    match channel {
+        Channel::Admin => {
+            let body = match args.get(4).map(String::as_str) {
+                None => json!({}),
+                Some("-") => serde_json::from_reader(io::stdin())?,
+                Some(value) => serde_json::from_str(value)?,
             };
             let request = json!({"scope":args.get(2).context(HELP)?,"operation":args.get(3).context(HELP)?,"args":body});
             writeln!(stream, "{request}")?;
@@ -129,7 +122,7 @@ pub(super) fn run(args: Vec<String>) -> Result<()> {
             println!("{reply}");
             ensure!(reply["ok"] == true, "operator request failed");
         },
-        "mcp" => {
+        Channel::Mcp => {
             let mut writer = stream.try_clone()?;
             std::thread::spawn(move || {
                 let _ = io::copy(&mut io::stdin().lock(), &mut writer);
@@ -137,7 +130,6 @@ pub(super) fn run(args: Vec<String>) -> Result<()> {
             });
             io::copy(&mut stream, &mut io::stdout().lock())?;
         },
-        _ => bail!(HELP),
     }
     Ok(())
 }
@@ -158,6 +150,20 @@ struct Service {
 impl Service {
     fn changed(&self) {
         self.changes.send_modify(|n| *n = n.wrapping_add(1));
+    }
+
+    fn request(&self, session: &mut Session, bytes: &[u8]) -> Result<Vec<V>> {
+        let Ok(value) = wire::parse(bytes) else {
+            return Ok(vec![protocol::error(&V::Null, -32700, "Parse error")]);
+        };
+        self.advance()?;
+        let mut db = self.db.borrow_mut();
+        let before = db.total_changes();
+        let reply = session.request(&mut db, &self.catalog, value, Utc::now().timestamp())?;
+        if db.total_changes() != before {
+            self.changed();
+        }
+        Ok(reply.into_iter().collect())
     }
 
     fn advance(&self) -> Result<Option<i64>> {
@@ -184,27 +190,25 @@ async fn serve(path: &Path, socket: &Path) -> Result<()> {
         let next = svc.advance()?;
         changes.borrow_and_update();
         let wait = async {
-            if let Some(t) = next {
-                tokio::time::sleep(Duration::from_millis(
-                    (t * 1000 - Utc::now().timestamp_millis()).max(0) as u64,
-                ))
-                .await;
-            } else {
-                std::future::pending::<()>().await
-            }
+            let Some(t) = next else {
+                return std::future::pending::<()>().await;
+            };
+            let delay = (t * 1000 - Utc::now().timestamp_millis()).max(0) as u64;
+            tokio::time::sleep(Duration::from_millis(delay)).await;
         };
         tokio::select! {
-            _=wait=>{},
-            _=changes.changed()=>{},
-            accepted=listener.accept()=>{
-                let (stream,_)=accepted?;
-                if let Ok(permit)=capacity.clone().try_acquire_owned(){
-                    let s=svc.clone();
-                    tokio::task::spawn_local(async move{
-                        let _permit=permit;
-                        let _=session(stream,s).await;
-                    });
-                }
+            _ = wait => {},
+            _ = changes.changed() => {},
+            accepted = listener.accept() => {
+                let (stream, _) = accepted?;
+                let Ok(permit) = capacity.clone().try_acquire_owned() else {
+                    continue;
+                };
+                let s = svc.clone();
+                tokio::task::spawn_local(async move {
+                    let _permit = permit;
+                    let _ = session(stream, s).await;
+                });
             },
         }
     }
@@ -239,25 +243,21 @@ async fn session(stream: UnixStream, svc: Rc<Service>) -> Result<()> {
         .split_once(' ')
         .context("denied")?;
     ensure!(token.len() == 64, "denied");
+    let channel = Channel::parse(channel).context("denied")?;
     let mut session = Session::connect(&svc.db.borrow(), token, channel)?;
     buf.clear();
     let mut changes = svc.changes.subscribe();
     loop {
         let messages = tokio::select! {
-            received=frame(&mut input,&mut buf)=>{
-                if !received?{break}
-                let parsed=wire::parse(&buf);
+            received = frame(&mut input, &mut buf) => {
+                if !received? {
+                    break;
+                }
+                let messages = svc.request(&mut session, &buf)?;
                 buf.clear();
-                if let Ok(v)=parsed{
-                    svc.advance()?;
-                    let mut db=svc.db.borrow_mut();
-                    let before=db.total_changes();
-                    let reply=session.request(&mut db,&svc.catalog,v,Utc::now().timestamp())?;
-                    if db.total_changes()!=before{svc.changed()}
-                    reply.into_iter().collect::<Vec<_>>()
-                }else{vec![protocol::error(&V::Null,-32700,"Parse error")]}
+                messages
             },
-            _=changes.changed()=>session.hints(&svc.db.borrow())?,
+            _ = changes.changed() => session.hints(&svc.db.borrow())?,
         };
         for message in messages {
             let line = format!("{message}\n");

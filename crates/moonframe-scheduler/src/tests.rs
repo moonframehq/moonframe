@@ -92,6 +92,50 @@ fn revisions_and_expiring_reviews() -> Result<()> {
 }
 
 #[test]
+fn closed_reviews_are_recorded_once_without_creating_jobs() -> Result<()> {
+    let db = store::open(Path::new(":memory:"))?;
+    for (approve, delay, expected) in [(false, 0, "declined"), (true, 600, "expired")] {
+        let draft = at(&db, NOW).call("grant", "", "schedule_propose", &reminder())?;
+        let id = text(&draft, "review_id");
+        let s = at(&db, NOW + delay);
+        let before = s.latest()?;
+        let decision = s.decide(id, approve)?;
+        assert_eq!(decision["status"], expected);
+        assert_eq!(s.decide(id, true)?, decision);
+        assert_eq!(s.latest()?, before + 1);
+        assert!(s.rows("job")?.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn resuming_keeps_the_source_baseline_and_a_missing_source_records_a_failure() -> Result<()> {
+    let mut db = store::open(Path::new(":memory:"))?;
+    let s = at(&db, NOW);
+    let source = json!({"id":"feed","result":{"count":1}});
+    s.admin("snapshot", &source)?;
+    let mut args = reminder();
+    args["plan"]["action"] = json!({"id":"source.latest","version":1,"input":{"source":"feed"}});
+    args["plan"]["delivery"]["when"] = json!("changed");
+    let job = approve(&s, "schedule_propose", &args)?;
+    let target =
+        |revision| json!({"request_id":id(),"job_id":job["job_id"],"if_revision":revision});
+    approve(&s, "schedule_pause", &target(1))?;
+    s.admin("snapshot", &json!({"id":"feed","result":{"count":2}}))?;
+    approve(&s, "schedule_resume", &target(2))?;
+    store::advance(&mut db, NOW + 60)?;
+    let s = at(&db, NOW + 60);
+    assert_eq!(s.rows("run")?[0]["state"], "changed");
+    assert_eq!(s.rows("inbox")?[0]["result"]["count"], 2);
+    s.admin("withdraw", &source)?;
+    store::advance(&mut db, NOW + 120)?;
+    let s = at(&db, NOW + 120);
+    assert_eq!(s.rows("run")?[0]["state"], "failed");
+    assert_eq!(s.rows("inbox")?.len(), 1);
+    Ok(())
+}
+
+#[test]
 fn cursors_are_scoped_and_report_compaction() -> Result<()> {
     let mut db = store::open(Path::new(":memory:"))?;
     let s = at(&db, NOW);
@@ -177,12 +221,52 @@ fn duplicate_keys_invalid_and_operator_is_separate() -> Result<()> {
     db.execute("INSERT INTO grants VALUES(?,'','admin','')", [digest(
         "owner",
     )])?;
-    assert!(protocol::Session::connect(&db, "owner", "mcp").is_err());
+    assert!(protocol::Session::connect(&db, "owner", Channel::Mcp).is_err());
     let grant = at(&db, NOW).admin("grant", &json!({"role":"agent"}))?;
-    assert!(protocol::Session::connect(&db, text(&grant, "token"), "admin").is_err());
-    let mut agent = protocol::Session::connect(&db, text(&grant, "token"), "mcp")?;
+    assert!(protocol::Session::connect(&db, text(&grant, "token"), Channel::Admin).is_err());
+    let mut agent = protocol::Session::connect(&db, text(&grant, "token"), Channel::Mcp)?;
     at(&db, NOW).admin("revoke", &json!({"id":grant["grant_id"]}))?;
     assert!(agent.hints(&db).is_err());
+    Ok(())
+}
+
+#[test]
+fn roles_preserve_stored_names_and_separate_tool_access() -> Result<()> {
+    let db = store::open(Path::new(":memory:"))?;
+    for (role, name, channel) in [
+        (Role::Admin, "admin", Channel::Admin),
+        (Role::Agent, "agent", Channel::Mcp),
+        (Role::Receiver, "receiver", Channel::Mcp),
+    ] {
+        let encoded: String = db.query_row("SELECT ?", [role], |row| row.get(0))?;
+        let decoded: Role = db.query_row("SELECT ?", [name], |row| row.get(0))?;
+        assert_eq!(encoded, name);
+        assert_eq!(decoded, role);
+        assert_eq!(role.channel(), channel);
+        assert_eq!(role.permits("schedule_events"), role != Role::Admin);
+        assert_eq!(role.permits("schedule_propose"), role == Role::Agent);
+        assert_eq!(role.permits("receiver_authorize"), role == Role::Receiver);
+        assert!(!role.permits("approve"));
+    }
+    Ok(())
+}
+
+#[test]
+fn reject_unknown_roles_and_invalidate_sessions_when_the_grant_changes() -> Result<()> {
+    let db = store::open(Path::new(":memory:"))?;
+    let s = at(&db, NOW);
+    for role in ["admin", "Agent", "unknown", ""] {
+        assert!(s.admin("grant", &json!({"role":role})).is_err());
+    }
+    let grant = s.admin("grant", &json!({"role":"receiver"}))?;
+    let token = text(&grant, "token");
+    let mut session = protocol::Session::connect(&db, token, Channel::Mcp)?;
+    db.execute("UPDATE grants SET role='unknown' WHERE token=?", [digest(
+        token,
+    )])?;
+    assert!(session.hints(&db).is_err());
+    assert!(protocol::Session::connect(&db, token, Channel::Mcp).is_err());
+    assert!(protocol::Session::connect(&db, token, Channel::Admin).is_err());
     Ok(())
 }
 
@@ -300,22 +384,31 @@ fn snapshot_capacity_expires_without_evicting_live_cursors() -> Result<()> {
 fn migration_preserves_legacy_receiver_keys_and_accounts_for_expiry() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("state");
-    let db = store::open(&path)?;
+    let db = Connection::open(&path)?;
+    db.execute_batch(include_str!("../migrations/001_initial.sql"))?;
+    db.pragma_update(None, "user_version", 1)?;
+
+    // Version 1 stored receiver data alongside agent requests and pages.
+    let legacy = at(&db, NOW);
     let args =
         json!({"request_id":"old","installation_id":"test","modes":["chat"],"background":false});
-    let response = at(&db, NOW).call("host", "", "receiver_register", &args)?;
-    let mut pending = json!({"receiver_id":response["receiver_id"],"limit":1});
-    let first = at(&db, NOW).page("host", "receiver_pending", &pending, vec![
-        json!(1),
-        json!(2),
-    ])?;
-    pending["cursor"] = first["next_cursor"].clone();
-    db.execute_batch(
-        "DROP TRIGGER cache_insert; DROP TRIGGER cache_delete;
-        DROP TABLE cache_usage; PRAGMA user_version=1;
-        UPDATE records SET kind='request' WHERE kind='receiver_request';
-        UPDATE records SET kind='page' WHERE kind='receiver_page';",
+    let response =
+        json!({"receiver_id":"r","subscription_id":legacy.stream("host"),"api_version":"1"});
+    legacy.put(
+        "request",
+        &digest("host/receiver_register/old"),
+        &json!({"hash":digest(args.to_string()),"response":response}),
+        Some(NOW + 31 * 86400),
     )?;
+    let filter = json!({"receiver_id":"r","limit":null,"cursor":null});
+    let tag = digest(format!("host:receiver_pending:{filter}"));
+    legacy.put(
+        "page",
+        "old",
+        &json!({"tag":tag,"items":[1,2]}),
+        Some(NOW + 300),
+    )?;
+    let pending = json!({"receiver_id":"r","limit":1,"cursor":"old.1"});
     drop(db);
     let mut db = store::open(&path)?;
     let s = at(&db, NOW);

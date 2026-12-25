@@ -278,13 +278,21 @@ grant. On cursor_gap rebuild state and resume at snapshot_cursor.
 
 ## Maintaining the contract
 
-Edit `design/scheduler/protocol.py` and regenerate the embedded catalog.
-Runtime validation uses the same schemas for arguments and structured
-results. Python is not needed to run the service.
+The daemon embeds the numbered SQL files in
+`crates/moonframe-scheduler/migrations/`. For a schema change, add the
+next numbered file and append its `include_str!` entry to `MIGRATIONS` in
+`src/store/migrations.rs`. Keep released files and their order unchanged.
+The runner applies all pending steps in a single immediate transaction
+and sets SQLite’s `user_version` after each step. Leave transaction control
+and version updates to the runner. Test the upgrade with a populated
+database from the preceding version. Older daemons reject newer schemas.
+
+Edit [the MCP catalog](../crates/moonframe-scheduler/catalog.json) directly.
+The daemon embeds it and uses the same schemas for tool discovery and
+validation. Rust tests check the wire examples in both scheduler plans
+against those schemas.
 
 ```sh
-python3 -B design/scheduler/protocol.py embedded > crates/moonframe-scheduler/catalog.json
-uv run --no-project --with 'jsonschema[format]>=4.23,<5' python -B design/scheduler/check_protocol.py
 cargo test --locked -p moonframe-scheduler
 cargo clippy --locked -p moonframe-scheduler --all-targets --no-deps -- -D warnings
 ```

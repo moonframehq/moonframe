@@ -12,7 +12,7 @@ mod turn;
 use {
     crate::{Chats, Shared, lock, send},
     anyhow::{Context, Result, bail, ensure},
-    client::{Home, Rpc, read, save},
+    client::{Home, McpRole, Rpc, read, save},
     moonframe_providers::Handle,
     serde_json::{Value as V, json},
     std::{
@@ -153,47 +153,57 @@ impl Worker {
             } else {
                 None
             };
-            if data != previous || message["scheduler"] == "refresh" {
-                let badge = json!({
-                    "enabled":data["enabled"]==true,
-                    "pending":data["reviews"].as_array().map_or(0,Vec::len),
-                    "attention":data["error"].is_string()||data["holds"].as_array().is_some_and(|h|!h.is_empty()),
-                    "unread":data["unread"]==true,
-                });
-                let mut state = lock(&self.shared);
-                if badge != state.scheduler.badge {
-                    state.scheduler.badge = badge;
-                    state.dirty = true;
-                    self.host.wake();
-                }
-                drop(state);
-                send(&self.host, "schedules", &json!({"schedules":data}));
-                previous = data;
+            if data == previous && message["scheduler"] != "refresh" {
+                continue;
             }
+            let badge = json!({
+                "enabled":data["enabled"]==true,
+                "pending":data["reviews"].as_array().map_or(0,Vec::len),
+                "attention":data["error"].is_string()||data["holds"].as_array().is_some_and(|h|!h.is_empty()),
+                "unread":data["unread"]==true,
+            });
+            let mut state = lock(&self.shared);
+            if badge != state.scheduler.badge {
+                state.scheduler.badge = badge;
+                state.dirty = true;
+                self.host.wake();
+            }
+            drop(state);
+            send(&self.host, "schedules", &json!({"schedules":data}));
+            previous = data;
         }
     }
 
-    fn forget_warm(&self, warm: crate::warm::Warm) {
+    fn forget_warm(&self) {
+        let warm = lock(&self.shared).warm.take();
+        let Some(warm) = warm else {
+            return;
+        };
         let id = warm.chat.id.clone();
         warm.end();
         let _ = self.home.forget(&id);
     }
 
+    fn connect(&mut self, enable: bool) -> Result<bool> {
+        if self.listener.is_some() {
+            return Ok(true);
+        }
+        if !self.home.start(enable)? {
+            return Ok(false);
+        }
+        if enable {
+            self.forget_warm();
+        }
+        self.listener = Some(self.home.subscribe(self.tx.clone())?);
+        Ok(true)
+    }
+
     fn update(&mut self, m: &V) -> Result<V> {
         let op = m["scheduler"].as_str().unwrap_or("refresh");
-        if self.listener.is_none() {
-            if !self.home.start(op == "enable")? {
-                return Ok(json!({"enabled":false}));
-            }
-            if op == "enable" {
-                let warm = lock(&self.shared).warm.take();
-                if let Some(warm) = warm {
-                    self.forget_warm(warm);
-                }
-            }
-            self.listener = Some(self.home.subscribe(self.tx.clone())?);
+        if !self.connect(op == "enable")? {
+            return Ok(json!({"enabled":false}));
         }
-        let mut rpc = self.home.rpc("agent")?;
+        let mut rpc = self.home.rpc(McpRole::Agent)?;
         match op {
             "refresh" | "enable" | "read" => {},
             "feeds" => {
@@ -319,11 +329,11 @@ impl Worker {
         let key = json!({"id":m["review_id"]});
         let r = self.home.admin("review", key.clone())?;
         ensure!(r["status"] == "pending", "Review already closed");
-        let pin = if op == "approve" {
-            self.pin(&r)?
-        } else {
-            None
-        };
+        if op == "decline" {
+            self.home.admin(op, key)?;
+            return Ok(());
+        }
+        let pin = self.pin(&r)?;
         if let Some(pin) = &pin {
             ensure!(
                 m["identity"] == *pin,
@@ -331,16 +341,14 @@ impl Worker {
             );
         }
         let decision = self.home.admin(op, key)?;
-        if op == "approve" {
-            ensure!(
-                decision["status"] == "approved",
-                "Schedule changed or review expired"
-            );
-            if let Some(pin) = pin
-                && r["operation"] != "run_now"
-            {
-                save(&self.pin_path(&decision)?, &pin.to_string())?;
-            }
+        ensure!(
+            decision["status"] == "approved",
+            "Schedule changed or review expired"
+        );
+        if let Some(pin) = pin
+            && r["operation"] != "run_now"
+        {
+            save(&self.pin_path(&decision)?, &pin.to_string())?;
         }
         Ok(())
     }

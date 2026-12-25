@@ -55,22 +55,8 @@ impl Store<'_> {
         let source = act["id"] == "source.latest";
         let d = &mut p["delivery"];
         ensure!(source || d["when"] == "success", "invalid");
-        clock::ttl(d)?;
-        if d["kind"] != "notify" {
-            if d["target"] == "current" {
-                d["target"] = json!(current)
-            }
-            let key = text(d, "target");
-            ensure!(current.is_empty() || key == current, "denied");
-            self.get("binding", key)?;
-            let r = self.get("receiver", "host")?;
-            ensure!(
-                r["modes"]
-                    .as_array()
-                    .is_some_and(|m| m.contains(&d["kind"])),
-                "unsupported"
-            );
-        }
+        let ttl = clock::ttl(d)?;
+        self.validate_target(d, current)?;
         let trigger = &p["trigger"];
         let next = clock::next(trigger, self.now, self.now)?;
         if trigger["kind"] == "at" {
@@ -79,9 +65,29 @@ impl Store<'_> {
                 "invalid"
             )
         }
-        if let (Some(t), Some(ttl)) = (next, clock::ttl(&p["delivery"])?) {
+        if let (Some(t), Some(ttl)) = (next, ttl) {
             ensure!(t <= self.now + ttl, "invalid")
         }
+        Ok(())
+    }
+
+    fn validate_target(&self, d: &mut V, current: &str) -> Result<()> {
+        if d["kind"] == "notify" {
+            return Ok(());
+        }
+        if d["target"] == "current" {
+            d["target"] = json!(current)
+        }
+        let key = text(d, "target");
+        ensure!(current.is_empty() || key == current, "denied");
+        self.get("binding", key)?;
+        let r = self.get("receiver", "host")?;
+        ensure!(
+            r["modes"]
+                .as_array()
+                .is_some_and(|m| m.contains(&d["kind"])),
+            "unsupported"
+        );
         Ok(())
     }
 
@@ -100,14 +106,12 @@ impl Store<'_> {
         } else {
             a
         };
-        let operation = if !p.is_null() {
-            if target["job_id"].is_string() {
-                "edit"
-            } else {
-                "create"
-            }
-        } else {
+        let operation = if p.is_null() {
             name.trim_start_matches("schedule_")
+        } else if target["job_id"].is_string() {
+            "edit"
+        } else {
+            "create"
         };
         let pending:i64=self.db.query_row(
             "SELECT count(*) FROM records WHERE scope=? AND kind='review' AND json_extract(body,'$.status')='pending'",
@@ -196,70 +200,80 @@ impl Store<'_> {
         if r["status"] != "pending" {
             return Ok(r);
         }
-        let op = text(&r, "operation").to_owned();
-        let create = op == "create";
-        let job_key = if create {
-            id()
-        } else {
-            text(&r, "job_id").to_string()
-        };
-        let mut j = if create {
-            json!({"job_id":job_key,"revision":0})
-        } else {
-            self.get("job", &job_key)?
-        };
-        let mut p = r["plan"].clone();
-        r["status"] = if !approve {
-            json!("declined")
-        } else if self.now >= clock::instant(text(&r, "expires_at"))? {
-            json!("expired")
-        } else if (!create && j["revision"] != r["revision"])
-            || (matches!(op.as_str(), "pause" | "run_now") && j["state"] != "active")
-            || (!matches!(op.as_str(), "pause" | "delete")
-                && self.validate_plan(&mut p, "").is_err())
-        {
-            json!("stale")
-        } else {
-            if create {
-                let count:i64=self.db.query_row("SELECT count(*) FROM records WHERE scope=? AND kind='job' AND json_extract(body,'$.state')!='deleted'",[self.scope],|r|r.get(0))?;
-                ensure!(count < 512, "rate_limited");
-            }
-            if op == "run_now" {
-                r["run_id"] = json!(self.execute(&mut j, self.now)?);
-            } else {
-                if !create {
-                    self.cancel_unissued("job_id", &job_key)?;
-                }
-                j["revision"] = json!(number(&j, "revision") + 1);
-                j["state"] = json!(match op.as_str() {
-                    "pause" => "paused",
-                    "delete" => "deleted",
-                    _ => "active",
-                });
-                j["plan"] = p.clone();
-                if j["state"] == "active" {
-                    if op != "resume" {
-                        j["expires"] = json!(clock::ttl(&p["delivery"])?.map(|ttl| self.now + ttl));
-                        j["version"] = V::Null;
-                        if p["action"]["id"] == "source.latest"
-                            && p["baseline"] != "include_existing"
-                        {
-                            j["version"] = self
-                                .get("source", text(&p["action"]["input"], "source"))?["version"]
-                                .clone();
-                        }
-                    }
-                    j["next"] = json!(clock::next(&p["trigger"], self.now, self.now)?);
-                }
-            }
-            self.save_job(&j)?;
-            r["job_id"] = json!(job_key);
-            r["revision"] = j["revision"].clone();
-            json!("approved")
-        };
+        let status = self.apply_review(&mut r, approve)?;
+        r["status"] = json!(status);
         self.put("review", key, &r, Some(self.now + RETAIN))?;
         self.event("review.updated", &r)?;
         Ok(r)
+    }
+
+    fn apply_review(&self, r: &mut V, approve: bool) -> Result<&'static str> {
+        if !approve {
+            return Ok("declined");
+        }
+        if self.now >= clock::instant(text(r, "expires_at"))? {
+            return Ok("expired");
+        }
+        let op = text(r, "operation");
+        let mut job = if op == "create" {
+            json!({"job_id":id(),"revision":0})
+        } else {
+            self.get("job", text(r, "job_id"))?
+        };
+        if op != "create" && job["revision"] != r["revision"] {
+            return Ok("stale");
+        }
+        if matches!(op, "pause" | "run_now") && job["state"] != "active" {
+            return Ok("stale");
+        }
+        let mut plan = r["plan"].clone();
+        if !matches!(op, "pause" | "delete") && self.validate_plan(&mut plan, "").is_err() {
+            return Ok("stale");
+        }
+        if op == "run_now" {
+            r["run_id"] = json!(self.execute(&mut job, self.now)?);
+        } else {
+            self.revise_job(&mut job, op, plan)?;
+        }
+        self.save_job(&job)?;
+        r["job_id"] = job["job_id"].take();
+        r["revision"] = job["revision"].take();
+        Ok("approved")
+    }
+
+    fn revise_job(&self, job: &mut V, op: &str, plan: V) -> Result<()> {
+        if op == "create" {
+            let count: i64 = self.db.query_row(
+                "SELECT count(*) FROM records WHERE scope=? AND kind='job' AND json_extract(body,'$.state')!='deleted'",
+                [self.scope], |row| row.get(0)
+            )?;
+            ensure!(count < 512, "rate_limited");
+        } else {
+            self.cancel_unissued("job_id", text(job, "job_id"))?;
+        }
+        job["revision"] = json!(number(job, "revision") + 1);
+        job["plan"] = plan;
+        job["state"] = json!(match op {
+            "pause" => "paused",
+            "delete" => "deleted",
+            _ => "active",
+        });
+        if job["state"] != "active" {
+            return Ok(());
+        }
+        job["next"] = json!(clock::next(&job["plan"]["trigger"], self.now, self.now)?);
+        if op == "resume" {
+            return Ok(());
+        }
+        job["expires"] = json!(clock::ttl(&job["plan"]["delivery"])?.map(|ttl| self.now + ttl));
+        let plan = &job["plan"];
+        job["version"] =
+            if plan["action"]["id"] == "source.latest" && plan["baseline"] != "include_existing" {
+                self.get("source", text(&plan["action"]["input"], "source"))?["version"].take()
+            } else {
+                V::Null
+            };
+        Ok(())
     }
 
     fn save_job(&self, j: &V) -> Result<()> {
@@ -284,42 +298,42 @@ impl Store<'_> {
             .is_some_and(|t| t < self.now || (t == self.now && at != t))
         {
             j["state"] = json!("expired");
-        } else {
-            let p = j["plan"].clone();
-            if p["missed"] != "skip" || self.now - at < 60 {
-                self.execute(&mut j, at)?;
-            }
-            j["next"] = json!(clock::next(&p["trigger"], at, self.now)?);
-            if j["next"].is_null() && j["state"] == "active" {
-                j["state"] = json!("disarmed")
-            }
+            return self.save_job(&j);
+        }
+        let p = j["plan"].clone();
+        if p["missed"] != "skip" || self.now - at < 60 {
+            self.execute(&mut j, at)?;
+        }
+        j["next"] = json!(clock::next(&p["trigger"], at, self.now)?);
+        if j["next"].is_null() && j["state"] == "active" {
+            j["state"] = json!("disarmed")
         }
         self.save_job(&j)
     }
 
-    fn execute(&self, j: &mut V, at: i64) -> Result<String> {
-        let p = j["plan"].clone();
-        let d = &p["delivery"];
-        let input = &p["action"]["input"];
-        let (state, result) = if p["action"]["id"] == "source.latest" {
-            match self.find("source", text(input, "source"))? {
-                Some(s) => {
-                    let changed = j["version"] != s["version"];
-                    j["version"] = s["version"].clone();
-                    (
-                        if changed {
-                            "changed"
-                        } else {
-                            "unchanged"
-                        },
-                        s["result"].clone(),
-                    )
-                },
-                None => ("failed", json!({"error":"source unavailable"})),
-            }
-        } else {
-            ("unchanged", input.clone())
+    fn run_action(&self, job: &mut V) -> Result<(&'static str, V)> {
+        let action = &job["plan"]["action"];
+        if action["id"] != "source.latest" {
+            return Ok(("unchanged", action["input"].clone()));
+        }
+        let key = text(&action["input"], "source");
+        let Some(mut source) = self.find("source", key)? else {
+            return Ok(("failed", json!({"error":"source unavailable"})));
         };
+        let changed = job["version"] != source["version"];
+        job["version"] = source["version"].take();
+        let state = if changed {
+            "changed"
+        } else {
+            "unchanged"
+        };
+        Ok((state, source["result"].take()))
+    }
+
+    fn execute(&self, j: &mut V, at: i64) -> Result<String> {
+        let (state, result) = self.run_action(j)?;
+        let p = &j["plan"];
+        let d = &p["delivery"];
         let run_id = id();
         let mut run = fields(j, "job_id revision");
         run["state"] = json!(state);

@@ -26,30 +26,32 @@ impl Worker {
     }
 
     pub(super) fn pump(&self) -> Result<()> {
-        let mut rpc = self.home.rpc("receiver")?;
+        let mut rpc = self.home.rpc(McpRole::Receiver)?;
         let host = self.home.register(&mut rpc)?;
-        let items = rpc.items("receiver_pending", json!({"receiver_id":host}))?;
+        let deliveries = rpc.items("receiver_pending", json!({"receiver_id":host}))?;
         let mut seen = HashSet::new();
-        let mut error = None;
-        for d in items {
-            if !seen.insert(string(&d, "binding_id")?.to_owned()) {
+        let mut outcome = Ok(());
+        for delivery in &deliveries {
+            // Only the oldest delivery for each binding can advance.
+            let binding = string(delivery, "binding_id")?;
+            if !seen.insert(binding) {
                 continue;
             }
-            if d["state"] != "pending" {
-                // Only receipts can be replayed after authorization. Never
-                // submit the prompt again, even with a missing local record.
-                if matches!(d["state"].as_str(), Some("authorized" | "started"))
-                    && let Err(e) = flush(&self.home, &mut rpc, string(&d, "delivery_id")?)
-                {
-                    error = Some(e)
-                }
-                continue;
-            }
-            if let Err(e) = self.deliver(&mut rpc, &host, &d) {
-                error = Some(e)
+
+            let result = match delivery["state"].as_str() {
+                Some("pending") => self.deliver(&mut rpc, &host, delivery),
+                // After authorization only receipts may be replayed.
+                Some("authorized" | "started") => {
+                    let id = string(delivery, "delivery_id")?;
+                    flush(&self.home, &mut rpc, id)
+                },
+                _ => continue,
+            };
+            if let Err(error) = result {
+                outcome = Err(error);
             }
         }
-        error.map_or(Ok(()), Err)
+        outcome
     }
 
     pub(super) fn ready(&self, d: &V) -> Result<Option<V>> {
@@ -61,25 +63,26 @@ impl Worker {
             .chat(&chat)
             .filter(|c| c.owner == "shell" && !c.closing && !state.detached)
             .context("Conversation unavailable")?;
-        if pin["kind"] == "wake_conversation" {
-            if matches!(&c.phase,Phase::Ended(why) if why==ASLEEP) {
-                ensure!(
-                    c.session.as_deref() == pin["session"].as_str()
-                        && pin["agent"] == c.agent
-                        && pin["cwd"] == c.cwd,
-                    "Sleeping conversation changed"
-                );
-                state.scheduler.resume.insert(chat.clone());
-                state.scheduler.waiting.insert(chat);
-                self.host.wake();
-                return Ok(None);
-            }
-            if turn::busy(&state, &chat) {
-                state.scheduler.waiting.insert(chat);
-                return Ok(None);
-            }
-            turn::identity(&state, &chat, Some(&pin))?;
+        if pin["kind"] != "wake_conversation" {
+            return Ok(Some(pin));
         }
+        if matches!(&c.phase,Phase::Ended(why) if why==ASLEEP) {
+            ensure!(
+                c.session.as_deref() == pin["session"].as_str()
+                    && pin["agent"] == c.agent
+                    && pin["cwd"] == c.cwd,
+                "Sleeping conversation changed"
+            );
+            state.scheduler.resume.insert(chat.clone());
+            state.scheduler.waiting.insert(chat);
+            self.host.wake();
+            return Ok(None);
+        }
+        if turn::busy(&state, &chat) {
+            state.scheduler.waiting.insert(chat);
+            return Ok(None);
+        }
+        turn::identity(&state, &chat, Some(&pin))?;
         Ok(Some(pin))
     }
 
@@ -116,23 +119,20 @@ impl Worker {
         let mut receipt = key;
         receipt["dispatch_id"] = auth["dispatch_id"].clone();
         let action = self.execute(&pin, &auth, id, receipt.clone());
-        if !matches!(action, Ok(None)) {
-            receipt["request_id"] = json!(request());
-            match action {
-                Ok(Some(publication)) => {
-                    receipt["state"] = json!("completed");
-                    receipt["publication_id"] = json!(publication);
-                },
-                Err(e) => {
-                    receipt["state"] = json!("failed");
-                    receipt["reason"] = json!(e.to_string().chars().take(512).collect::<String>());
-                },
-                _ => return Ok(()),
-            }
-            record(&self.home, &receipt)?;
-            flush(&self.home, rpc, id)?;
+        match action {
+            Ok(None) => return Ok(()),
+            Ok(Some(publication)) => {
+                receipt["state"] = json!("completed");
+                receipt["publication_id"] = json!(publication);
+            },
+            Err(e) => {
+                receipt["state"] = json!("failed");
+                receipt["reason"] = json!(e.to_string().chars().take(512).collect::<String>());
+            },
         }
-        Ok(())
+        receipt["request_id"] = json!(request());
+        record(&self.home, &receipt)?;
+        flush(&self.home, rpc, id)
     }
 
     fn execute(&self, pin: &V, auth: &V, id: &str, receipt: V) -> Result<Option<String>> {
@@ -237,14 +237,14 @@ fn track(home: Home, mut receipt: V, rx: mpsc::Receiver<Signal>, deadline: Insta
                 record(&home, &receipt)?;
                 return flush(
                     &home,
-                    &mut home.rpc("receiver")?,
+                    &mut home.rpc(McpRole::Receiver)?,
                     string(&receipt, "delivery_id")?,
                 );
             },
         }
         record(&home, &receipt)?;
         if let Err(e) = home
-            .rpc("receiver")
+            .rpc(McpRole::Receiver)
             .and_then(|mut rpc| flush(&home, &mut rpc, string(&receipt, "delivery_id")?))
         {
             tracing::warn!("scheduler: start receipt saved for replay: {e}");
