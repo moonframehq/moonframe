@@ -755,8 +755,8 @@ local function step(state: State, msg: any): (State?, { any }?)
 		if string.match(msg.url or "", "^https?://") then
 			return state, { { to = "app:open", msg = msg.url } }
 		end
-	elseif msg.carry_on then
-		-- From `provider:past`, for the chat the user picked in `chats-window`.
+	elseif msg.carry_on then -- From `provider:past`, for the chat picked in `chats-window` or the app Agents.
+		state.app = nil
 		return state, { { to = "provider:chat", msg = { start = msg.carry_on.app, load = msg.carry_on.session, cwd = msg.carry_on.cwd, id = msg.carry_on.title } } }
 	elseif msg.forget then
 		return forget(state, msg.forget, msg.window or window_number(msg.cwd))
@@ -920,7 +920,7 @@ return mod<<State>> {
 		local has_panel = has_tabs or chat ~= nil
 		local wanted = state.panel == true or (has_tabs and state.panel == nil)
 		local has_status = filled "status" or filled "status-right"
-		local apps: any = simple_apps { app = app, chats = all_chats(state, app), schedules = state.app == "schedules" }
+		local apps: any = simple_apps { app = app, chats = all_chats(state, app), open = state.app }
 		-- A launcher has no room for it; its button makes some.
 		local launcher = empty and not opened and (app.window.height or CHAT.height) < 300
 		local framed = apps.any and not launcher

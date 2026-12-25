@@ -43,6 +43,7 @@ default = [
   # keep-sorted start
   "accounts",
   "acp",
+  "agent-map",
   "alacritty",
   "audio",
   "awake",
@@ -88,6 +89,7 @@ default = [
   "projects",
   "prose",
   "restart",
+  "runs",
   "secrets",
   "share",
   "shell",
@@ -113,6 +115,7 @@ default = [
 # keep-sorted start
 accounts  = ["moonframe/accounts"]
 acp       = ["moonframe/acp"]
+agent-map = ["moonframe/agent-map"]
 alacritty = ["moonframe/alacritty"]
 audio     = ["moonframe/audio"]
 awake     = ["moonframe/awake"]
@@ -197,6 +200,7 @@ rune           = ["dep:moonframe-rune", "moonframe-rune/chat-ui", "moonframe-run
 sealed         = ["moonframe/sealed"]
 secrets        = ["moonframe/secrets"]
 share          = ["moonframe/share"]
+runs           = ["moonframe/runs"]
 shell          = ["moonframe/shell"]
 socket         = ["moonframe/socket"]
 speech         = ["moonframe/speech"]

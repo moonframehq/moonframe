@@ -296,7 +296,7 @@ fn a_chat_is_read_again_only_once_it_changed() {
 
 #[test]
 fn the_users_words_are_told_from_the_notes_around_them() {
-    let typed = |prompt: &str| text::typed(prompt);
+    let typed = |prompt: &str| typed(prompt);
     assert_eq!(
         typed("<a x=\"1\">n</a>\n<b>m</b>\n\n## Hi **you**\nmore").unwrap(),
         "Hi you"

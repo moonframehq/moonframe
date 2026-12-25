@@ -23,6 +23,14 @@ not installed, with the first agent that is.
   Feed refresh and chat delivery need Simple open. The local daemon keeps
   time and queues work while Simple is closed. See the
   [scheduler guide](../../docs/scheduler.md) for limits and recovery.
+- **View → Agents** is a map of every session Claude Code, Codex and Pi had on
+  this computer over the last week, in Simple or elsewhere: a bubble each, as
+  large as the time it worked, in a circle for each project, joined to the one
+  that started it. Drag the timeline or press Play to see the days go by, and
+  pick a session for who started it, what it started, and **Carry On Here**.
+  Their logs are read where they are, only once the map is on screen, and
+  nothing of them is copied (`mods/agents`, `providers/runs`). Right-click it
+  in the activity bar to keep it there.
 - The first time it opens as a launcher, on a new chat, and grows as you send,
   open a menu or write more than a line. Earlier chats are under Cmd-Y.
 - It reopens as you left it: the same chat with its window, or the prompt you
