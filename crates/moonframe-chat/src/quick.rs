@@ -21,7 +21,15 @@ pub(crate) struct Quick {
 
 /// A shortcut the system can be asked for.
 fn chord(keys: &str) -> Result<String, String> {
-    if Chord::parse(keys)?.for_every_app() {
+    let chord = Chord::parse(keys)?;
+    if !chord.on_mac_keyboard() {
+        return Err(format!(
+            "`{}` can't be in a shortcut every app hears: use a letter, a digit or a function \
+             key up to f20",
+            chord.key
+        ));
+    }
+    if chord.for_every_app() {
         return Ok(keys.to_owned());
     }
     Err(format!(
@@ -83,6 +91,10 @@ mod tests {
             json!("cmd-c"),
             json!("a"),
             json!("hyper-x"),
+            // No Mac keyboard has these, so the system could not take them.
+            json!("f21"),
+            json!("ctrl-alt-?"),
+            json!("ctrl-alt-é"),
             json!(true),
             Value::Null,
         ] {
