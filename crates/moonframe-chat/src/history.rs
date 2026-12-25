@@ -167,6 +167,9 @@ pub(crate) struct History {
     viewing: Vec<((Origin, String), String)>,
     /// What each has open, seen or not.
     open: Vec<((Origin, String), String)>,
+    /// Chats whose turn ended while no window showed them, until one does:
+    /// `unread` in `app.chat`. Not kept across launches.
+    unseen: Vec<String>,
     /// The day the pages' headings are for.
     day: i32,
     wakes: Vec<Wake>,
@@ -204,7 +207,36 @@ impl History {
         self.viewing.retain(|(at, _)| *at != window);
         if let Some(id) = chat {
             self.viewing.push((window, id.to_owned()));
+            self.unseen.retain(|unseen| unseen != id);
             self.send(Job::Seen(id.to_owned()));
+        }
+    }
+
+    /// Whether the turn of the chat `id` ended while nobody looked, and
+    /// nobody looked since.
+    pub(crate) fn unread(&self, id: &str) -> bool {
+        self.unseen.iter().any(|unseen| unseen == id)
+    }
+
+    /// Read or unread as the user says: `{ read = id, on? }`, or all read
+    /// with `{ read = true }`.
+    fn mark(&mut self, named: Option<&str>, message: &Value) {
+        match named {
+            Some(id) if message.get("on") == Some(&Value::Bool(false)) => {
+                if !self.unread(id) {
+                    self.unseen.push(id.to_owned());
+                }
+            },
+            Some(id) => self.unseen.retain(|unseen| unseen != id),
+            None if message.get("read") == Some(&Value::Bool(true)) => self.unseen.clear(),
+            None => {},
+        }
+    }
+
+    /// The chat `id` finished a turn: unread unless a window shows it.
+    fn finished(&mut self, id: &str) {
+        if !self.sees(id) && !self.unread(id) {
+            self.unseen.push(id.to_owned());
         }
     }
 
@@ -318,6 +350,9 @@ pub(crate) fn heard(state: &mut State, id: &str, told: Told) {
     };
     let title = title(transcript);
     let named = title.is_some() && title != chat.past.title;
+    if when == Some(When::Finished) {
+        state.history.finished(id);
+    }
     if when.is_some() || named {
         keep(state, id, when);
     }
@@ -493,6 +528,9 @@ impl Chats {
         }
         if !state.history.on() {
             return Err("this app keeps no history".to_owned());
+        }
+        if action == "read" {
+            state.history.mark(named, message);
         }
         if action == "viewing" {
             let window = (host.origin(), from.to_owned());

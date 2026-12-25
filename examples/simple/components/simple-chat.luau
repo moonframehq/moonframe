@@ -4,6 +4,7 @@
 -- the first prompt, what this app is and how to write its window (`brief`).
 
 local agent_chat = use "agent-chat"
+local asks_bar = use "asks-bar"
 local listing_card = use "listing-card"
 
 type Props = { app: any, seat: number, window: number?, locates: boolean?, chat: string?, started: any, link: any, launcher: boolean?, loading: boolean?, room: any?, ideas: { any }?, saved: { any }?, seed: any, suggested: any, blank: boolean? }
@@ -373,6 +374,17 @@ end
 
 -- The card for what the agent found in the mail, under the last row of its
 -- tools that has a search or a message read.
+-- Whether another of the shell's chats waits on the user, for `asks-bar`,
+-- which draws nothing else.
+local function others_ask(service: any, current: string?): boolean
+	for _, chat in (service and service.chats) or {} do
+		if chat.waiting and chat.owner == "shell" and chat.id ~= current then
+			return true
+		end
+	end
+	return false
+end
+
 local function card_of(app: any, id: string?, window: string): any
 	if not (id and app.msgvault and app.msgvault.available) then
 		return nil
@@ -471,6 +483,8 @@ return component {
 			link = props.link,
 			suggested = props.suggested,
 			card = card_of(app, props.chat, window),
+			-- What other chats ask, answered without leaving this one.
+			above = if not props.launcher and others_ask(service, props.chat) then asks_bar { id = `asks-{props.seat}`, app = app, current = props.chat } else nil,
 			suggestions = fitting(offered(props, service), ((app.window and app.window.width) or 680) - 40),
 		}
 	end,

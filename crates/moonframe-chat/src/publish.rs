@@ -58,7 +58,7 @@ impl Chats {
                 missing.display()
             ));
         }
-        let chats = room::share_with_reserved(
+        let mut chats = room::share_with_reserved(
             &state.chats,
             &state.shown,
             self.raw,
@@ -66,6 +66,15 @@ impl Chats {
             &published,
             copies_entries,
         );
+        // Only those unread, as the room was counted without it.
+        for chat in &mut chats {
+            if state
+                .history
+                .unread(chat["id"].as_str().unwrap_or_default())
+            {
+                chat["unread"] = json!(true);
+            }
+        }
         published["chats"] = json!(chats);
         let controls = state.controls.clone();
         drop(state);

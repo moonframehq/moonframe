@@ -144,8 +144,10 @@ Ask for what you use: most plugins need neither. Work without them too, as the
 user may turn one off:
 
 - `app.chat.list_only` is `true` while the mod gets only the list. Each chat has
-  `id`, `owner`, `agent`, `cwd`, `created`, `status`, `favorite` and `waiting`,
-  and a `view` with `title`, `status`, `newest`, `since_ms` and `pull_requests`.
+  `id`, `owner`, `agent`, `cwd`, `created`, `status`, `favorite`, `waiting`,
+  `asks` (`"question"` or `"permission"` while it waits, never what) and
+  `unread` (its turn ended while no window showed it), and a `view` with
+  `title`, `status`, `newest`, `since_ms` and `pull_requests`.
 - With `chats.read`, set `guarded = true` on your mod, so no other mod can ask it
   for what it read.
 

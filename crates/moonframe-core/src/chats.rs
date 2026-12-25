@@ -28,7 +28,7 @@ const SERVICE: &[&str] = &["agents", "available", "cwd", "default", "reason"];
 const HISTORY: &[&str] = &["revision"];
 /// What passes of each chat.
 const CHAT: &[&str] = &[
-    "agent", "created", "cwd", "favorite", "id", "owner", "status", "waiting",
+    "agent", "asks", "created", "cwd", "favorite", "id", "owner", "status", "unread", "waiting",
 ];
 /// What passes of a chat's `view`. Its title is the agent's, or how the
 /// user began it.
@@ -131,6 +131,7 @@ mod tests {
         let chat = Data::map([
             ("id", "a".into()),
             ("waiting", true.into()),
+            ("asks", "question".into()),
             ("session", secret()),
             ("error", secret()),
             ("transcript", secret()),
@@ -153,6 +154,7 @@ mod tests {
             panic!("no chats: {list:?}");
         };
         assert_eq!(chats[0].get("waiting"), Some(&Data::Bool(true)));
+        assert_eq!(chats[0].get("asks"), Some(&Data::from("question")));
         let view = chats[0].get("view").unwrap();
         for key in VIEW {
             assert!(view.get(key).is_some(), "{key}");

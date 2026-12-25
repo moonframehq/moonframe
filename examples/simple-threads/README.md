@@ -11,16 +11,27 @@ moonframe --profile simple mod remove simple-threads
 
 | Group | What is in it |
 | --- | --- |
-| Inbox | Chats waiting for you: finished, failed, or asking something |
+| Inbox | Chats waiting for you: asking, failed, then finished |
 | Working | Chats whose agent is at work |
+| Snoozed | Chats put away for a while |
 | Settled | Chats you are done with; folded at first |
 
+- A chat is one line. Its end says what it waits on, **Question** or
+  **Permission**, or **Failed**, and a dot marks one that finished while you
+  were not looking, until you open it. The Inbox puts those first, in that
+  order.
 - Point at a chat and click the check to settle it. It comes back by itself
   when its agent works or asks again.
+- The clock beside it snoozes it for an hour, four hours, a day or a week; the
+  line's end says how long is left. It comes back when that is over, or as
+  soon as it asks or fails, and goes away again once answered. A finished turn
+  leaves it snoozed. The crossed clock wakes it.
 - The pull requests a chat's agent worked on are under its name.
 - It has no provider, runs nothing and asks for no permission: it sees the list
-  of chats, not what is said in them, and asks Simple to show one. Only Simple
-  starts, prompts or deletes chats.
+  of chats, not what is said in them (whether one asks a question or for a
+  permission, never what), and asks Simple to show one. Only Simple starts,
+  prompts or deletes chats. A snooze is a timer at the app's clock, which
+  every plugin has.
 
 ## Make your own
 

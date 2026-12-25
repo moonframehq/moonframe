@@ -93,6 +93,11 @@ not installed, with the first agent that is.
   nothing left to suggest, you stop a turn, or ten steps went by. It pauses
   while you have something typed, and it answers no request: the mode still
   decides what asks. It is off again after a relaunch.
+- When another chat's agent asks you something, a bar over the message box
+  says which chat and what: answer a question with a few choices, or a short
+  request once, right there, or **Open** that chat. `›` goes to the next one.
+  A long request, or "always", waits for the chat itself
+  (`components/asks-bar.luau`).
 - What you can do in the app, its agent can when you ask: show another chat,
   hide the window, start a chat, make one a favorite, click and fill the window it built. The app
   asks you before it ends a chat or changes the model. How much it may do without asking,
@@ -284,6 +289,8 @@ It can't message the shell or a chat.
 | --- | --- | --- |
 | Each chat's id, title, status, times, owner and agent | yes | yes |
 | `waiting`, true while its agent asks you something | yes | yes |
+| `asks`, whether that is a `question` or a `permission` | yes | yes |
+| `unread`, its turn ended while no window showed it | yes | yes |
 | Links of its pull requests | yes | yes |
 | What is said, tool calls and their output, the queue, questions | no | yes |
 
