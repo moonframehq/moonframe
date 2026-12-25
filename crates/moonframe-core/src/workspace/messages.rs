@@ -94,6 +94,7 @@ impl Workspace {
             self.luau_message(from, to, msg);
             return;
         }
+        let _span = crate::span!("message", from, to).entered();
         crate::perf::mark("send", to);
         let (started, before) = (Instant::now(), self.views_run);
         self.process_from(
@@ -398,7 +399,10 @@ impl Workspace {
             // `update` may change the state in place, so the view runs again.
             dirty.get_or_insert(ViewCause::Update);
             let started = history.as_ref().map(|_| Instant::now());
-            match module.update(&msg) {
+            let span = crate::span!("update", module = to.as_str()).entered();
+            let updated = module.update(&msg);
+            drop(span);
+            match updated {
                 Ok(sends) if sends.len() > MAX_SENDS_PER_UPDATE => {
                     *update_error = Some(Error::new(format!(
                         "update sent {} messages; it may send up to {MAX_SENDS_PER_UPDATE}",

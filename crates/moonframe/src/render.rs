@@ -350,6 +350,9 @@ pub(crate) struct Painter<'w, 'm> {
     live_again: Vec<EntityId>,
     /// Where host views go, in a window that draws them in layers.
     layering: Option<layered::Layering>,
+    /// How large icons draw inside a keyed child that pops in or out, of
+    /// their size at rest.
+    popped: Option<f32>,
     /// The stacks being drawn that hear presses `outside` them: popovers
     /// and overlays drawn inside them record their boxes in each.
     outside: Vec<outside::Inside>,
@@ -409,6 +412,7 @@ impl<'w, 'm> Painter<'w, 'm> {
             cached: None,
             root: None,
             in_kept: false,
+            popped: None,
             live_again: Vec::new(),
             layering: None,
             outside: Vec::new(),

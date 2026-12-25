@@ -1,0 +1,13 @@
+# What the user and their agents asked to remember, in one file all of the
+# user's Moonframe apps share: each memory is for every app, or for this one.
+# `app.memories` lists them, for the brain button (app/components/memories).
+# Agents get tools to search and save them, and each new chat is told what the
+# user pinned (the `chat` provider asks for it). A native provider: Rust built
+# into the app (crates/moonframe-memories, the `memories` feature).
+interval = 60.0
+kind     = "native"
+start    = "always"
+
+[settings]
+# Only the shell changes them: the windows agents write can't.
+managers = ["shell"]

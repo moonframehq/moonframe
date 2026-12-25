@@ -8508,6 +8508,7 @@ dependencies = [
  "moonframe-location",
  "moonframe-mcp-servers",
  "moonframe-media",
+ "moonframe-memories",
  "moonframe-mux",
  "moonframe-notes",
  "moonframe-packages",
@@ -8970,6 +8971,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonframe-memories"
+version = "1.11.0"
+dependencies = [
+ "moonframe-core",
+ "moonframe-packages",
+ "moonframe-providers",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
 name = "moonframe-mux"
 version = "1.11.0"
 dependencies = [
@@ -9137,6 +9151,7 @@ dependencies = [
  "tokio",
  "toml 1.2.0+spec-1.1.0",
  "tracing",
+ "tracing-subscriber",
  "tungstenite",
  "ureq",
  "url",

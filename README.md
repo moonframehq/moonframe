@@ -772,6 +772,14 @@ runs only the views of the mods it reached, and a publish only those that
 read that provider's data. Work slower than 8 ms is logged at `info` even
 without it, and slower than 16 ms (a whole frame) at `warn`.
 
+To see it on a timeline, run with `MOONFRAME_TRACE=/absolute/trace.json`
+and open the file in [Perfetto](https://ui.perfetto.dev): one track per
+thread, each frame's build, message, `update`, view run and provider call
+as a span nested in what started it, the perf log's lines as markers, and
+an arrow from a mod's send to the provider thread that handled it and back
+to where its answer was applied. Spans come from `moonframe_core::span!`;
+without the variable none is recorded.
+
 ## License
 
 [MIT](LICENSE).

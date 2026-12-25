@@ -54,7 +54,7 @@ export type ShadowLayer = {
 }
 -- A preset (`"small"`), a CSS string (`"0 4px 12px #0003"`), a layer, or layers.
 export type Shadow = string | ShadowLayer | { string | ShadowLayer }
-export type TransitionKind = "slide" | "fade" | "slide-fade" | "rise" | "none"
+export type TransitionKind = "slide" | "fade" | "slide-fade" | "rise" | "pop" | "none"
 -- `"slide 220ms ease-out"`, or a table; durations are ms, `"220ms"`, or a speed.
 export type Transition = string | {
 	kind: TransitionKind?,
@@ -7463,6 +7463,21 @@ type UseMemberRowProps = {
 	read tooltip: string?,
 	read actions: { any }?,
 }
+type UseMemoriesMemory = any
+type UseMemoriesProps = {
+	read id: string?,
+	read memories: any?,
+	read titles: { [string]: string }?,
+	read name: string?,
+	read room: { read width: number, read height: number }?,
+	read opened: any,
+	read closed: any,
+	read to: string?,
+}
+type UseMemoriesState = any
+type UseMemoryFindProps = { read id: string?, read ask: any, read to: string? }
+type UseMemoryLinesProps = { read id: string?, read calls: { any }, read memories: any?, read to: string? }
+type UseMemoryLinesState = any
 type UseMentionChipProps = {
 	read kind: string?,
 	read label: string,
@@ -9049,6 +9064,8 @@ type UseToolGroupProps = {
 	read to: string?,
 	read diagrams: { any }?,
 	read cards: { [string]: string }?,
+	read memories: any?,
+	read chat: string?,
 }
 type UseToolbarButton = any
 type UseToolbarProps = {
@@ -9434,6 +9451,9 @@ type UseProps = {
 	["media-grid"]: UseMediaGridProps,
 	["member-list"]: UseMemberListProps,
 	["member-row"]: UseMemberRowProps,
+	["memories"]: UseMemoriesProps,
+	["memory-find"]: UseMemoryFindProps,
+	["memory-lines"]: UseMemoryLinesProps,
 	["mention-chip"]: UseMentionChipProps,
 	["mention-field"]: UseMentionFieldProps,
 	["menu"]: UseMenuProps,

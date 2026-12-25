@@ -13,7 +13,7 @@ mod desktop;
 mod pull;
 // keep-sorted end
 
-mod protocol {
+pub(super) mod protocol {
     use wayland_client::{self, protocol::*};
     pub mod __interfaces {
         use wayland_client::protocol::__interfaces::*;

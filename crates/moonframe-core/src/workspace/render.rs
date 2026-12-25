@@ -63,6 +63,7 @@ impl Workspace {
     }
 
     pub(super) fn settle(&mut self) {
+        let _span = crate::span!("settle").entered();
         // Each round can mount instances, which then hear their topics.
         for _ in 0..4 {
             self.render();
@@ -308,11 +309,14 @@ impl Workspace {
         }
         let style = self.style_generation;
         self.shell.strict = self.strict;
-        let mut ran =
-            usize::from(
-                self.shell
-                    .render(&app, &self.versions, &self.stylesheet, style, None),
-            );
+        let mut ran = usize::from(self.shell.render(
+            SHELL,
+            &app,
+            &self.versions,
+            &self.stylesheet,
+            style,
+            None,
+        ));
         let active_mods = if self.visible_mods_only {
             let mut active = BTreeSet::new();
             let mut queue: Vec<String> = self.mod_windows.keys().cloned().collect();
@@ -347,6 +351,7 @@ impl Workspace {
                     let whole = (&app, &self.versions);
                     let (app, versions) = self.limited.seen(limited.contains(&name), whole);
                     ran += usize::from(slot.render(
+                        &name,
                         app,
                         versions,
                         &self.stylesheet,
@@ -368,6 +373,7 @@ impl Workspace {
                     let whole = (&app, &self.versions);
                     let (app, versions) = self.limited.seen(limited.contains(name), whole);
                     ran += usize::from(slot.render(
+                        name,
                         app,
                         versions,
                         &self.stylesheet,
@@ -384,6 +390,7 @@ impl Workspace {
                 let whole = (&app, &self.versions);
                 let (app, versions) = self.limited.seen(limited.contains(name), whole);
                 ran += usize::from(slot.render(
+                    name,
                     app,
                     versions,
                     &self.stylesheet,
@@ -646,6 +653,7 @@ impl Workspace {
             mounted.slot.strict = self.strict;
             let (seen, versions) = self.limited.seen(list_only, (app, &self.versions));
             if mounted.slot.render(
+                &key,
                 seen,
                 versions,
                 &self.stylesheet,
@@ -666,6 +674,7 @@ impl Workspace {
                         let (seen, versions) =
                             self.limited.seen(limited.contains(&mod_name), whole);
                         if slot.render(
+                            &mod_name,
                             seen,
                             versions,
                             &self.stylesheet,

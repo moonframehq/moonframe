@@ -102,10 +102,14 @@ cd /opt/meridian || finish "session directory"
 if [ -f /opt/meridian/home.sh ]; then
     . /opt/meridian/home.sh
 fi
+script=/opt/meridian/session.py
+case " $cmdline " in
+    *" meridian.m16=1 "*) script=/opt/meridian/looks_session.py ;;
+esac
 echo "M09 BOOT session"
 su-exec meridian:meridian env -i PATH="$PATH" HOME=/home/meridian \
     USER=meridian LOGNAME=meridian LANG=C.UTF-8 XDG_RUNTIME_DIR="$runtime" \
-    LIBSEAT_BACKEND=seatd python3 -Bu /opt/meridian/session.py &
+    LIBSEAT_BACKEND=seatd python3 -Bu "$script" &
 session=$!
 wait "$session" || finish "session exited $?"
 finish

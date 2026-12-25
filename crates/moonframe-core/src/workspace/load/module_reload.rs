@@ -138,6 +138,7 @@ impl Workspace {
         };
         let (app, versions) = self.seen_by(key);
         next.render(
+            key,
             &app,
             versions,
             &self.stylesheet,
