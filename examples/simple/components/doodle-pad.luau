@@ -1,5 +1,5 @@
--- Draw the window you want and the chat's agent builds it. A pen in the bar
--- opens a pad over the app: rough boxes become boxes, round loops circles,
+-- Draw the window you want and the chat's agent builds it. The pen in the
+-- bar (components/simple-bar) opens this pad over the app: rough boxes become boxes, round loops circles,
 -- straight strokes lines, and the rest stays a scribble. Typing labels the
 -- shape just drawn, Tab makes it a box. "Build it" sends the agent each shape
 -- as words and numbers, in the window's own points, as its chat's prompt.
@@ -28,8 +28,12 @@ type State = {
 	undo: { { Shape } },
 	-- The window under the pad, as `app:window-state` drew it.
 	sketch: any?,
+	-- The shape whose label is being typed: its first key was kept for Undo.
+	labelling: number?,
+	-- The pad grew a launcher, which gets its room back if nothing is built.
+	grew: boolean?,
 }
-type Props = { id: string?, seat: number, mod: string? }
+type Props = { id: string?, seat: number?, mod: string?, launcher: boolean? }
 
 -- How wide the pad is drawn, and the window it stands for when the chat has
 -- none yet: about what one beside a chat is, once Simple has grown for it.
@@ -90,6 +94,10 @@ local function recognise(points: { number }, w: number, h: number): Shape?
 		end
 		return { kind = kind, x = left / w, y = top / h, w = wide / w, h = high / h, points = scaled }
 	end
+	-- Straight first: a short line also ends near where it began.
+	if gap / length > 0.85 then
+		return fractions("line", { points[1], points[2], points[count * 2 - 1], points[count * 2] })
+	end
 	local largest = math.max(wide, high)
 	if gap < math.max(24, largest * 0.3) and largest > 16 then
 		-- Closed. How far its points are from the ellipse in its bounds, and
@@ -106,9 +114,6 @@ local function recognise(points: { number }, w: number, h: number): Shape?
 			return fractions("scribble", points)
 		end
 		return fractions(if round < square then "circle" else "box")
-	end
-	if gap / length > 0.85 then
-		return fractions("line", { points[1], points[2], points[count * 2 - 1], points[count * 2] })
 	end
 	return fractions("scribble", points)
 end
@@ -198,11 +203,12 @@ return component {
 	title = "Doodle Pad",
 	category = "Simple",
 	icon = "pencil",
-	description = "A pen in the bar that opens a pad to draw a window on: its boxes, circles, lines and labels go to the chat's agent, which builds it, or changes the window drawn over.",
+	description = "A pad over the app to draw a window on: its boxes, circles, lines and labels go to the chat's agent, which builds it, or changes the window drawn over. Draws nothing until it hears `open`.",
 	when = "Simple's shell only: it sends its chat the prompt.",
 	props = {
-		["seat"] = "the chat's place in the shell's list: the prompt goes to `shell/agent-chat#talk-<seat>`",
+		["seat"] = "the user's own chat's place in the shell's list: the prompt goes to `shell/agent-chat#talk-<seat>`; without it nothing is built",
 		["mod"] = "the chat's window, once written: the pad shows it, to draw over",
+		["launcher"] = "the app's window is only as high as the field: the pad grows it, and gives the room back if nothing is built",
 	},
 	styles = {
 		[".doodle-pad"] = { background = "background", radius = 12, padding = 16, gap = 12 },
@@ -222,14 +228,25 @@ return component {
 	update = function(state: State, msg: any, props: Props): (State?, { any }?)
 		local kind = if type(msg) == "table" then msg.msg else msg
 		if kind == "open" then
+			if state.open then
+				return nil, nil
+			end
 			state.open = true
-			local sends: { any } = { { to = "app:grow", msg = { width = PAD + 220, height = 720 } } }
+			local sends: { any } = {}
+			if props.launcher then
+				state.grew = true
+				table.insert(sends, { to = "app:grow", msg = { width = PAD + 220, height = 720 } })
+			end
 			if props.mod then
 				table.insert(sends, { to = "app:window-state", msg = { mod = props.mod, id = "shown", sketch = true, reply = { under = props.mod } } })
 			end
 			return state, sends
 		elseif kind == "close" then
 			state.open, state.live = false, nil
+			if state.grew then
+				state.grew = nil
+				return state, { { to = "app:grow", msg = "back" } }
+			end
 		elseif type(msg) == "table" and msg.under then
 			state.sketch = if msg.under == props.mod then msg.sketch else nil
 		elseif type(msg) == "table" and msg.ink then
@@ -261,6 +278,11 @@ return component {
 				return nil, nil
 			end
 		elseif kind == "label" and state.selected and state.shapes[state.selected] then
+			-- All the keys typed in one label are one step to undo.
+			if state.labelling ~= state.selected then
+				remember(state)
+				state.labelling = state.selected
+			end
 			state.shapes[state.selected].label = msg.value
 		elseif kind == "box" and state.selected and state.shapes[state.selected] then
 			remember(state)
@@ -278,24 +300,26 @@ return component {
 		elseif kind == "clear" and #state.shapes > 0 then
 			remember(state)
 			state.shapes, state.selected = {}, nil
-		elseif kind == "build" and #state.shapes > 0 then
+		elseif kind == "build" and #state.shapes > 0 and props.seat then
 			local sketch = state.sketch
 			local width = if sketch then sketch.width else WINDOW.width
 			local height = if sketch then sketch.height else WINDOW.height
 			local prompt = describe(state.shapes, width, height, sketch ~= nil)
-			state.open, state.shapes, state.undo, state.selected = false, {}, {}, nil
+			state.open, state.shapes, state.undo, state.selected, state.grew = false, {}, {}, nil, nil
 			-- By its full name: a component's `agent-chat#…` would look among
 			-- what it drew itself.
 			return state, { { to = `shell/agent-chat#talk-{props.seat}`, msg = { suggest = prompt } } }
+		end
+		if kind ~= "label" then
+			state.labelling = nil
 		end
 		return state, nil
 	end,
 
 	build = function(props: Props, kept: State?)
 		local state: State = kept or { open = false, shapes = {}, undo = {} } :: State
-		local button = icon_button { icon = "pencil", size = "small", tooltip = "Draw it, and the agent builds it", active = state.open, msg = "open" }
 		if not state.open then
-			return button
+			return ui.row {}
 		end
 		local sketch = state.sketch
 		local aspect = if sketch then sketch.height / sketch.width else WINDOW.height / WINDOW.width
@@ -338,11 +362,10 @@ return component {
 				gap = "small",
 				hint,
 				ui.button { "Clear", small = true, variant = "ghost", disabled = #state.shapes == 0, msg = "clear" },
-				ui.button { if changing then "Change it" else "Build it", small = true, variant = "primary", disabled = #state.shapes == 0, msg = "build" },
+				ui.button { if changing then "Change it" else "Build it", small = true, variant = "primary", disabled = #state.shapes == 0 or props.seat == nil, tooltip = if props.seat then nil else "Only a chat of your own builds", msg = "build" },
 			},
 		}
 		return ui.row {
-			button,
 			ui.overlay {
 				open = true,
 				dismiss = "close",

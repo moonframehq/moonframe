@@ -5,7 +5,6 @@ local account_asks = use "account-asks"
 local chat_export = use "chat-export"
 local chat_share = use "chat-share"
 local chat_star = use "chat-star"
-local doodle_pad = use "doodle-pad"
 local favorite_pills = use "favorite-pills"
 local history_button = use "history-button"
 local icon_button = use "icon-button"
@@ -31,7 +30,6 @@ type Props = {
 	shelf: boolean?,
 	topics: { any }?,
 	panel: { open: boolean, width: number, lit: boolean }?,
-	seat: number?,
 }
 
 return component {
@@ -55,7 +53,6 @@ return component {
 		["shelf"] = "and in it the saved UIs",
 		["topics"] = "the user's chats, for new ideas, as who asks for an account and as where a memory is from",
 		["panel"] = "there is a panel on the right: whether it is open, how wide the window has to be for it, and whether an agent's tabs are in it",
-		["seat"] = "the place of the user's own chat shown, new or not, whose agent builds what is drawn on the pen's pad",
 	},
 	example = { app = { window = {} }, title = "Three days in Lisbon" },
 
@@ -96,7 +93,8 @@ return component {
 			props.hidden and icon_button { icon = "eye", size = "small", tooltip = "Show the window again (⌘\\)", msg = "alone" },
 			props.places and window_places(props.places),
 			chat and versions and ui_bookmark { id = `versions-{chat.n}`, hidden = props.listed, chat = chat.id, title = chat.title, mod = chat.mod, version = versions.version, busy = versions.busy, icon = versions.icon },
-			props.seat and not props.listed and doodle_pad { id = `draw-{props.seat}`, seat = props.seat, mod = chat and chat.mod },
+			-- The pad is drawn with the chat (components/simple-body).
+			not props.listed and icon_button { icon = "pencil", size = "small", tooltip = "Draw it, and the agent builds it", msg = "open", to = "doodle-pad#draw" },
 			star and chat_star { chat = star.id, on = star.on },
 			simple_ideas { id = "ideas", app = app, found = "ideas", topics = props.topics or {} },
 			-- Drawn in Earlier Chats too, to hear an agent open them from there.

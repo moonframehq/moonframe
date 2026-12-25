@@ -1,8 +1,11 @@
 //! The pen in Simple's bar (`examples/simple/components/doodle-pad`): what is
 //! drawn on its pad becomes shapes, and "Build it" sends them to the chat.
-use super::{simple_plugins::simple, *};
+use super::{
+    simple_plugins::{simple, sized},
+    *,
+};
 
-const PAD: &str = "shell/doodle-pad#draw-1";
+const PAD: &str = "shell/doodle-pad#draw";
 const TALK: &str = "shell/agent-chat#talk-1";
 
 fn ready() -> (tempfile::TempDir, Workspace) {
@@ -70,6 +73,11 @@ fn ellipse(cx: f64, cy: f64, r: f64) -> Vec<(f64, f64)> {
         .collect()
 }
 
+fn label(ws: &mut Workspace, text: &str) {
+    let msg = Data::map([("msg", "label".into()), ("value", text.into())]);
+    ws.send(PAD, PAD, msg);
+}
+
 fn pad_state(ws: &Workspace) -> Data {
     ws.slot(PAD).unwrap().state().unwrap().unwrap()
 }
@@ -92,15 +100,11 @@ fn what_is_drawn_becomes_shapes_and_build_sends_them_to_the_chat() {
     let (_dir, mut ws) = ready();
     assert!(
         ws.slot(PAD).is_some(),
-        "the pen is in the bar of a new chat"
+        "the pen's pad is drawn with a new chat"
     );
     ws.send(PAD, PAD, "open".into());
     stroke(&mut ws, &rectangle(0.1, 0.1, 0.5, 0.4));
-    ws.send(
-        PAD,
-        PAD,
-        Data::map([("msg", "label".into()), ("value", "Kitchen".into())]),
-    );
+    label(&mut ws, "Kitchen");
     stroke(&mut ws, &ellipse(0.75, 0.3, 0.12));
     stroke(&mut ws, &[(0.1, 0.8), (0.3, 0.8), (0.5, 0.81), (0.9, 0.8)]);
     // A click selects the box again; Tab makes the circle a box.
@@ -111,6 +115,9 @@ fn what_is_drawn_becomes_shapes_and_build_sends_them_to_the_chat() {
     assert_eq!(kinds(&ws), ["box", "circle"]);
     ws.take_outbox();
 
+    // What the user was writing stays, for after the drawing.
+    let draft = Data::map([("msg", "draft".into()), ("value", "and a dark mode".into())]);
+    ws.send(TALK, TALK, draft);
     ws.send(PAD, PAD, "build".into());
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
     // The chat starts, its first prompt the shapes in the window's points.
@@ -134,4 +141,53 @@ fn what_is_drawn_becomes_shapes_and_build_sends_them_to_the_chat() {
     );
     assert!(prompt.contains("- circle: "), "{prompt}");
     assert!(kinds(&ws).is_empty(), "the pad is cleared");
+    assert_eq!(talk.get("draft"), Some(&"and a dark mode".into()));
+}
+
+#[test]
+fn a_short_line_stays_a_line_and_undo_takes_back_a_label() {
+    let (_dir, mut ws) = ready();
+    ws.send(PAD, PAD, "open".into());
+    // About 20 pixels: it ends near where it began, and is still straight.
+    stroke(&mut ws, &[(0.1, 0.5), (0.115, 0.5), (0.13, 0.5)]);
+    stroke(&mut ws, &rectangle(0.4, 0.1, 0.8, 0.4));
+    assert_eq!(kinds(&ws), ["line", "box"]);
+    // Each key of a label is one step to undo, and the label goes first.
+    label(&mut ws, "S");
+    label(&mut ws, "Sh");
+    label(&mut ws, "Shop");
+    ws.send(PAD, PAD, "undo".into());
+    assert_eq!(kinds(&ws), ["line", "box"]);
+    let Some(Data::List(shapes)) = pad_state(&ws).get("shapes").cloned() else {
+        panic!("no shapes");
+    };
+    assert_eq!(shapes[1].get("label"), None);
+    ws.send(PAD, PAD, "undo".into());
+    assert_eq!(kinds(&ws), ["line"]);
+}
+
+#[test]
+fn closing_the_pad_gives_a_launcher_its_room_back() {
+    let (_dir, mut ws) = ready();
+    let grows = |ws: &mut Workspace| -> Vec<crate::Room> {
+        ws.take_requests()
+            .into_iter()
+            .filter_map(|(_, asked)| match asked {
+                crate::Request::Grow(room) => Some(room),
+                _ => None,
+            })
+            .collect()
+    };
+    ws.take_requests();
+    // A chat's window is large enough: the pad asks nothing.
+    ws.send(PAD, PAD, "open".into());
+    assert!(grows(&mut ws).is_empty());
+    ws.send(PAD, PAD, "close".into());
+    assert!(grows(&mut ws).is_empty());
+    sized(&mut ws, 680, 184);
+    ws.take_requests();
+    ws.send(PAD, PAD, "open".into());
+    assert_eq!(grows(&mut ws).len(), 1, "a launcher grows for the pad");
+    ws.send(PAD, PAD, "close".into());
+    assert_eq!(grows(&mut ws), [crate::Room::Back]);
 }

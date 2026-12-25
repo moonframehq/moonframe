@@ -690,7 +690,11 @@ end
 		elseif type(msg) == "table" and msg.suggest then
 			-- Gone at once, so a second click sends nothing.
 			state.put_away = if msg.entry then `{id}/{msg.entry}` else state.put_away
+			-- It goes alone: what the user was writing, and its files, stay.
+			local draft, files, from = state.draft, state.files, state.from
+			state.files = {}
 			sends = send_prompt(props, state, msg.suggest)
+			state.draft, state.files, state.from = draft, files, from
 		elseif type(msg) == "table" and msg.edit_next then
 			state.draft = msg.edit_next
 			state.seq += 1
