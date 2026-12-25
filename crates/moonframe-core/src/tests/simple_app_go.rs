@@ -219,6 +219,17 @@ fn a_link_that_comes_before_the_chats_waits_for_them() {
 }
 
 #[test]
+fn a_window_s_ask_before_the_chats_waits_for_them() {
+    let (_dir, mut ws) = simple_with_apps(false);
+    // The shell clears the topic after it, and hears that too.
+    let ask = Data::map([("app", "window-8".into())]);
+    ws.send("window-7", "topic:simple/go", ask);
+    assert_eq!(shown(&ws), None);
+    ws.set_host("chat", service());
+    assert_eq!(shown(&ws).as_deref(), Some("window-8"));
+}
+
+#[test]
 fn a_newer_ask_takes_the_place_of_one_still_waiting() {
     let (_dir, mut ws) = simple_with_apps(false);
     let go = |app: &str| Data::map([("go", Data::map([("app", app.into())]))]);

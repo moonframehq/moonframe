@@ -83,14 +83,15 @@ return component {
 	end,
 
 	update = function(state, msg: any, props: Props)
-		-- A new ask takes the place of one still waiting: the newest wins.
+		-- A new ask takes the place of one still waiting: the newest wins. What
+		-- is not an ask (the topic cleared after one) leaves it be.
 		if msg == "retry" then
-			msg = state.waiting
+			msg, state.waiting = state.waiting, nil
 		end
-		state.waiting = nil
 		if type(msg) ~= "table" then
 			return state
 		end
+		state.waiting = nil
 		local target: Target = msg
 		local from = here(props)
 		if target.app ~= nil and target.app == props.state.app then
