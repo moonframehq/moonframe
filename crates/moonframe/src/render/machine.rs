@@ -98,7 +98,7 @@ impl<'w> Draw<'w> for Machine {
             background,
         ));
         if self.control {
-            frame = control(frame, &key, &focus);
+            frame = control(frame, &key, &focus).child(driving(&self.name, cx));
         }
         let element = with_extras(frame, &self.extras, painter, place, cx).into_any_element();
         painter.in_live_view(element, place)
@@ -174,6 +174,30 @@ fn fields(told: &Told) -> BTreeMap<String, Data> {
         fields.insert("height".to_owned(), Data::Integer(i64::from(told.size.1)));
     }
     fields
+}
+
+/// What the host draws over every screen that takes input, whatever the
+/// mod draws around it: an outline in the accent and a label naming the
+/// machine, so no mod can pass a live guest off as part of the window.
+fn driving(name: &str, cx: Cx) -> impl IntoElement {
+    let theme = cx.theme();
+    div()
+        .absolute()
+        .inset_0()
+        .border_2()
+        .border_color(theme.primary)
+        .child(
+            div()
+                .absolute()
+                .top_1()
+                .left_1()
+                .px_1p5()
+                .rounded_sm()
+                .bg(theme.primary)
+                .text_xs()
+                .text_color(theme.primary_foreground)
+                .child(format!("Your clicks and keys go to {name}")),
+        )
 }
 
 /// Hands the pointer, the wheel and (once clicked) the keys to the guest.
