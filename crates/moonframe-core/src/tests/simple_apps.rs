@@ -5,7 +5,7 @@ use {
         simple_plugins::{simple, sized},
         *,
     },
-    crate::SHELL,
+    crate::{Acting, SHELL, ViewAct},
 };
 
 const RAIL: &str = "shell/app-rail#rail";
@@ -117,6 +117,37 @@ fn a_plugin_s_app_taken_off_leaves_the_bar_to_add_it_back_from() {
         format!("{asked:?}").contains("keep_app"),
         "nothing asked the provider to keep it: {asked:?}"
     );
+}
+
+#[test]
+fn an_app_s_own_menu_keeps_it_and_takes_it_off() {
+    let (dir, mut ws) = simple(&[]);
+    chats(&mut ws, &[], &[]);
+    window(&dir, &mut ws, "app = true");
+    for (kept, label, asks) in [
+        (&[][..], "Keep in Activity Bar", "keep_app"),
+        (&["window-7"][..], "Remove from Activity Bar", "drop_app"),
+    ] {
+        chats(&mut ws, kept, &[]);
+        sized(&mut ws, 1100, 700);
+        ws.send(RAIL, RAIL, Data::map([("menu", "window-7".into())]));
+        ws.take_outbox();
+        let tree = ws.view_tree(RAIL, &|_| true, &|_, _| None).unwrap();
+        let row = tree
+            .nodes
+            .iter()
+            .find(|node| node.name.contains(label))
+            .unwrap_or_else(|| panic!("no {label} in {}", tree.lines()));
+        let Ok(Acting::Send { owner, action }) =
+            ws.view_act(RAIL, &|_| true, &row.reference, &ViewAct::Click)
+        else {
+            panic!("{label} takes no click");
+        };
+        ws.dispatch(&owner, &action);
+        let asked = format!("{:?}", ws.take_outbox());
+        assert!(asked.contains(asks), "{asks}: {asked}");
+    }
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
 
 #[test]

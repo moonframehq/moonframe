@@ -79,6 +79,7 @@ default = [
   "media",
   "memories",
   "messaging",
+  "msgvault",
   "notes",
   "past",
   "pi",
@@ -182,6 +183,7 @@ mcp-servers    = ["moonframe/mcp-servers"]
 media          = ["moonframe/media"]
 messaging      = ["moonframe/messaging"]
 moondata       = ["moonframe-rune?/moondata", "moonframe/moondata"]
+msgvault       = ["moonframe/msgvault"]
 notes          = ["moonframe/notes"]
 past           = ["moonframe/past"]
 pi             = ["moonframe/pi"]
