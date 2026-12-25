@@ -26,7 +26,7 @@
 
 use {
     crate::{DocId, Document, Error, Events, Limits, Syncer},
-    moonframe_core::Data,
+    moonframe_core::{Data, chat_window},
     moonframe_providers::{Handle, Mods, Native, owner},
     std::{collections::BTreeMap, fmt::Write as _, path::PathBuf},
 };
@@ -142,9 +142,16 @@ impl Shared {
             return answer(host, from, reply, Err("not started".to_owned()));
         };
         let (later, origin, to) = (host.clone(), host.origin(), from.to_owned());
-        let (owner, asked) = (writer(owner).to_owned(), reply.clone());
+        let (owner, asked) = (owner.to_owned(), reply.clone());
         let sent = syncer.remove(
-            move |id| names(id).is_some_and(|(of, _)| of == owner),
+            // Its instances' too, and a chat window's kept before it wrote
+            // its chat's.
+            move |id| {
+                names(id).is_some_and(|(of, _)| {
+                    of.strip_prefix(owner.as_str())
+                        .is_some_and(|rest| rest.is_empty() || rest.starts_with('#'))
+                })
+            },
             move |outcome: Result<usize, Error>| {
                 let outcome = outcome.map_err(|error| format!("not all could be removed: {error}"));
                 let count = outcome.as_ref().ok().copied();
@@ -289,12 +296,17 @@ fn field<'a>(message: &'a Data, key: &str) -> Option<&'a Data> {
 
 /// The file a mod's document is kept in: the mod's name in hex, so any name
 /// is safe on disk, then the document's.
-/// The mod whose documents a sender writes: a component's are its mod's, and
-/// a mounted instance's (`window-3#shown`, as Simple shows a chat) are its
-/// mod's too, so the mod reads them at `app.shared[<mod>]` wherever it shows.
+/// The mod whose documents a sender writes: a component's are its mod's. A
+/// mounted instance (`notes#2`) writes its own, as any mod may mount another
+/// and drive it, except a chat's window as the shell shows it
+/// (`window-3#shown`): core names it so only where `shell` mounts it, so it
+/// writes its chat's, and reads them at `app.shared["window-3"]`.
 fn writer(from: &str) -> &str {
     let mod_name = owner(from);
-    mod_name.split('#').next().unwrap_or(mod_name)
+    match mod_name.split_once('#') {
+        Some((name, _)) if chat_window(name) => name,
+        _ => mod_name,
+    }
 }
 
 fn doc_id(owner: &str, name: &str) -> Result<DocId, String> {

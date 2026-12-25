@@ -999,9 +999,10 @@ end
   `_id` and keys starting `cid:` are the provider's.
 - Add `id` to hear `{ reply = id, ok, error? }`; a row someone removed
   answers `ok = false`.
-- A mod writes only its own documents (its components' messages, and a
-  mounted instance's such as `window-3#shown`, count as the mod's); every
-  mod reads all of them.
+- A mod writes only its own documents (its components' messages count as
+  the mod's); every mod reads all of them. An instance another mod mounted
+  (`notes#2`) keeps its own, but a chat's window the shell shows
+  (`window-3#shown`) writes its chat's, at `app.shared["window-3"]`.
 - A mod named in the provider's `[settings] managers` may send
   `{ forget = "<mod>" }` to remove that mod's documents, from disk too;
   Simple's shell does as a chat is deleted, for its `window-N`.

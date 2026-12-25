@@ -186,9 +186,19 @@ fn a_mod_writes_only_its_own_documents() -> TestResult {
         json!({ "doc": "plan", "set": ["m"], "value": 2 }),
     )?;
     rig.tell("other", json!({ "doc": "plan", "set": ["n"], "value": 3 }))?;
+    // An instance another mod mounted (`ui.mount { "trip", id = "x" }`)
+    // keeps its own, and so does a chat's window anyone but the shell
+    // mounted, which core names under its mounter.
+    rig.tell("trip#x", json!({ "doc": "plan", "set": ["n"], "value": 4 }))?;
+    rig.tell(
+        "other/window-1#x",
+        json!({ "doc": "plan", "set": ["o"], "value": 5 }),
+    )?;
     let all = rig.settled()?;
     assert_eq!(all["trip"]["plan"], json!({ "n": 1, "m": 2 }));
-    assert_eq!(all["other"]["plan"], json!({ "n": 3 }));
+    assert_eq!(all["trip#x"]["plan"], json!({ "n": 4 }));
+    assert_eq!(all["other"]["plan"], json!({ "n": 3, "o": 5 }));
+    assert!(all.get("window-1").is_none(), "{all}");
     Ok(())
 }
 
@@ -298,6 +308,7 @@ fn a_manager_forgets_a_mods_documents() -> TestResult {
         ("window-1#shown", "plan"),
         ("window-1/chat-stage#stage", "notes"),
         ("window-2#shown", "plan"),
+        ("window-10#shown", "plan"),
     ] {
         rig.tell(
             from,
@@ -327,6 +338,7 @@ fn a_manager_forgets_a_mods_documents() -> TestResult {
     let all = rig.settled()?;
     assert!(all.get("window-1").is_none(), "{all}");
     assert_eq!(all["window-2"]["plan"], json!({ "n": 1 }));
+    assert_eq!(all["window-10"]["plan"], json!({ "n": 1 }));
     drop(rig);
 
     // Gone from disk too: a later launch doesn't bring them back.
@@ -353,14 +365,18 @@ fn a_document_that_stays_on_disk_stays_shown() -> TestResult {
     rig.settled()?;
     // Files can't be removed from a folder that can't be written (unless
     // the tests run as root, which may remove anything).
-    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555))?;
-    rig.tell("shell", json!({ "forget": "window-1", "id": "gone" }))?;
-    let gone = rig.reply("gone");
-    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755))?;
-    let gone = gone?;
-    if gone["ok"] == json!(true) {
+    let folder = dir.path().join("shared");
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555))?;
+    if std::fs::write(folder.join("probe"), b"").is_ok() {
+        // Root writes anyway: nothing to test.
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755))?;
         return Ok(());
     }
+    rig.tell("shell", json!({ "forget": "window-1", "id": "gone" }))?;
+    let gone = rig.reply("gone");
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755))?;
+    let gone = gone?;
+    assert_eq!(gone["ok"], false, "{gone}");
     assert!(gone.get("removed").is_none(), "{gone}");
     rig.tell(
         "window-1",
