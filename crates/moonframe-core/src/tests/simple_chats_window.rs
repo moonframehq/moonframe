@@ -244,6 +244,17 @@ fn words_are_searched_everywhere_and_a_later_question_wins() {
 
 /// A page of Simple's own chats, numbered from `first`.
 fn own_page(ws: &mut Workspace, key: &str, first: usize, count: usize, next: Option<&str>) {
+    page_after_deletions(ws, key, first, count, next, 0);
+}
+
+fn page_after_deletions(
+    ws: &mut Workspace,
+    key: &str,
+    first: usize,
+    count: usize,
+    next: Option<&str>,
+    deletions: usize,
+) {
     let rows: Vec<_> = (first..first + count)
         .map(|n| {
             json!({ "chat": format!("c{n}"), "title": format!("Own {n}."), "cwd": "/",
@@ -251,7 +262,7 @@ fn own_page(ws: &mut Workspace, key: &str, first: usize, count: usize, next: Opt
         })
         .collect();
     let answer = json!({ "ok": true, "reply": format!("own:{}", turn(ws)), key: rows,
-        "today": "2026-12-24", "next": next });
+        "today": "2026-12-24", "next": next, "deletions": deletions });
     say(ws, "chat", &answer);
 }
 
@@ -293,6 +304,67 @@ fn every_page_of_simples_own_chats_is_listed() {
     assert_eq!(more[0].get("after"), Some(&"p2".into()));
     own_page(&mut ws, "hits", 2, 1, None);
     assert!(has(&ws, "3 chats"), "{}", shown(&ws));
+}
+
+#[test]
+fn a_deletion_refreshes_even_a_finished_second_page() {
+    let (_user, mut ws) = open("");
+    own_page(&mut ws, "rows", 0, 2, Some("old"));
+    own_page(&mut ws, "rows", 2, 2, None);
+    assert!(shown(&ws).contains("4 chats"));
+    ws.take_outbox();
+
+    // The deletion and a later update can reach the window together.
+    share(&mut ws, 3);
+    assert_eq!(asked(&mut ws, "chat", "history").len(), 1);
+    page_after_deletions(&mut ws, "rows", 0, 2, Some("fresh"), 1);
+    let more = asked(&mut ws, "chat", "after");
+    assert_eq!(more.len(), 1);
+    assert_eq!(more[0].get("after"), Some(&"fresh".into()));
+    page_after_deletions(&mut ws, "rows", 2, 1, None, 1);
+    let text = shown(&ws);
+    assert!(
+        text.contains("3 chats") && !text.contains("Own 3."),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_deletion_during_a_search_restarts_with_a_fresh_cursor() {
+    let (_user, mut ws) = open(r#", words = "redirect""#);
+    own_page(&mut ws, "hits", 0, 2, Some("old"));
+    ws.take_outbox();
+    page_after_deletions(&mut ws, "hits", 2, 1, None, 1);
+    let again = asked(&mut ws, "chat", "search");
+    assert_eq!(again.len(), 1);
+    assert!(again[0].get("after").is_none());
+    page_after_deletions(&mut ws, "hits", 1, 2, None, 1);
+    assert!(shown(&ws).contains("2 chats"));
+}
+
+/// The first page then has what was the first chat of the second.
+#[test]
+fn a_chat_deleted_between_two_pages_repeats_no_other() {
+    let (_user, mut ws) = open("");
+    own_page(&mut ws, "rows", 0, 3, Some("p2"));
+    ws.take_outbox();
+    share(&mut ws, 2);
+    assert_eq!(asked(&mut ws, "chat", "history").len(), 1);
+    // "c0" is gone, so "c3" comes in this page, and in the next one again.
+    own_page(&mut ws, "rows", 1, 3, Some("p2 now"));
+    let more = asked(&mut ws, "chat", "after");
+    assert_eq!(more[0].get("after"), Some(&"p2".into()));
+    own_page(&mut ws, "rows", 3, 2, None);
+    let text = shown(&ws);
+    assert!(
+        text.contains("4 chats") && !text.contains("Own 0."),
+        "{text}"
+    );
+    assert_eq!(
+        text.matches("Own 3.").count(),
+        text.matches("Own 4.").count(),
+        "{text}"
+    );
 }
 
 /// A component has little memory, and a user may have any number of chats.
@@ -345,9 +417,8 @@ fn as_many_chats_are_held_as_there_is_room_for() {
                     })
                     .collect();
                 others += 200;
-                let reached = rows.last().unwrap()["at"].clone();
                 let answer = json!({ "ok": true, "action": "find", "reply": format!("others:{}", seq(&ws)),
-                    "rows": rows, "today": "2026-12-24", "looked": 1, "total": 2, "reached": reached, "done": false });
+                    "rows": rows, "today": "2026-12-24", "looked": 1, "total": 2, "done": false });
                 say(&mut ws, "past", &answer);
                 stopped = !asked(&mut ws, "past", "stop").is_empty();
             }

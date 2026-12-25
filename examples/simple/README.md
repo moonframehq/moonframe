@@ -13,6 +13,16 @@ inside it; a linked one uses the one Sheprd installed. It needs an agent,
 such as Claude Code, signed in. New chats start with Claude, or while that is
 not installed, with the first agent that is.
 
+- Choose **View → Schedules → Enable schedules** on macOS or Linux. In a
+  new chat, try “Every day at 9 AM Pacific, check my followed feeds. Wake
+  this chat only when the headlines change and summarize new releases.”
+  Review the proposed time, source, agent and limits under Schedules.
+  You can also create a daily reminder there. Expand a schedule to see
+  recent runs, run it now, pause, resume or delete it. Every change
+  requires approval. A dot marks pending reviews and new inbox results.
+  Feed refresh and chat delivery need Simple open. The local daemon keeps
+  time and queues work while Simple is closed. See the
+  [scheduler guide](../../docs/scheduler.md) for limits and recovery.
 - The first time it opens as a launcher, on a new chat, and grows as you send,
   open a menu or write more than a line. Earlier chats are under Cmd-Y.
 - It reopens as you left it: the same chat with its window, or the prompt you
@@ -111,8 +121,8 @@ not installed, with the first agent that is.
   note on what should have gone better. Give the zip to an agent working on
   Simple. Home paths and keys are hidden in it, other private things are not.
 - The windows are the agent's code, so they can't start agents or type in the
-  chat: the shell is `guarded`, and so is the project editor, which saves
-  files.
+  chat: the shell is `guarded`, and so are the project editor, which saves
+  files, and the folder browser, which shows yours.
 - The plug button lists the MCP servers every chat gets: Linear, Notion,
   Playwright, a URL or a command, or one found in Claude's or Codex's
   settings. It is Sheprd's list (its gateway gives them to every chat of
@@ -125,8 +135,13 @@ not installed, with the first agent that is.
   The photos and words come from Wikimedia Commons and Wikipedia, which are
   sent the place's name (or where it is, when they don't know the name), never
   where you are (`providers/places`). Each photo names who took it.
+- Say "open my downloads" and the window is that folder (`folder-window`), in
+  columns as in the Finder: walk through it with a click or the arrows, see the
+  file you pick, open it in its own app. It is live, and changes no file. What is
+  in your folders is for you alone: the agent and the windows it writes can't
+  see it (`providers/folders`), unless you let the agent look for itself.
 - Ready-made windows: `trip-map` (stops, cards, routes, times), `calendar-window`
-  (your own day, week or month) and `project-window`
+  (your own day, week or month), `folder-window` and `project-window`
   (files, a code editor that saves as you leave a file, a shell). For anything
   else the agent uses the catalogue.
 - Ask for a site's news ("show me the New York Times") and the window is a

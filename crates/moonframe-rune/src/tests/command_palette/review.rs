@@ -247,9 +247,9 @@ fn review(window: &mut Runtime<Ui>, root: &Path, trial: &Trial, change: Change) 
     window
         .state
         .watching
-        .as_ref()
+        .as_mut()
         .unwrap()
-        .wait_for_full(&wakes);
+        .wait_and_stop(&wakes);
     let commits = window.stats.commits;
     window.frame(FRAME);
     assert_eq!(window.stats.commits, commits + 1);

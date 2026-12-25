@@ -37,6 +37,10 @@ impl Chats {
             "versions": versions::shared(&state),
             "auto": auto::shared(&state),
         });
+        #[cfg(unix)]
+        if self.scheduler.is_some() {
+            published["scheduler"] = state.scheduler.badge.clone();
+        }
         if !self.list_only.is_empty() {
             published["list_only_mods"] = json!(self.list_only);
         }

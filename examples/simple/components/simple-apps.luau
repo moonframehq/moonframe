@@ -9,6 +9,7 @@
 type Props = {
 	-- The shell's `app`; without it, as in a preview, it draws an empty row.
 	app: any,
+	schedules: boolean?,
 	-- Every chat there is, each `{ window, chat }`.
 	chats: { any }?,
 }
@@ -65,6 +66,7 @@ return component {
 				icon = (kind and kind.icon) or "layout-grid",
 				kept = kept,
 				chat = of[name],
+				dot = name == "schedules" and app.chat and app.chat.scheduler and (app.chat.scheduler.pending > 0 or app.chat.scheduler.attention or app.chat.scheduler.unread),
 			}
 			all[name] = found
 			table.insert(list, found)
@@ -77,7 +79,10 @@ return component {
 		-- taken off is offered again from the bar.
 		local removed: { any } = {}
 		for _, name in (app.regions and app.regions.activity) or {} do
-			if not hidden[name] then
+			if name == "schedules" and not props.schedules and not (app.chat and app.chat.scheduler and app.chat.scheduler.enabled) then
+				continue
+			end
+			if not hidden[name] or (name == "schedules" and props.schedules) then
 				add(kept, name, true)
 			else
 				local kind = kinds[name]

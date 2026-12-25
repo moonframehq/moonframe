@@ -31,9 +31,8 @@ export type Held = {
 	total: number,
 	apps: { { id: string, name: string, count: number } },
 	bars: { Bar },
-	-- There is no room for more: when the oldest held is from, and its `at`.
+	-- There is no room for more: the `updated` of the oldest held.
 	floor: number?,
-	floor_at: string?,
 }
 
 -- The most the chats held may weigh, in bytes. A component has 8 MB, of which
@@ -168,7 +167,7 @@ local function settle(held: Held, filters: Filters)
 		-- chat is missing between two that are there.
 		if weight > ROOM or (held.floor and chat.updated < held.floor) then
 			if newest and weight > ROOM then
-				held.floor, held.floor_at = newest.updated, newest.at
+				held.floor = newest.updated
 			end
 			cut(own, i)
 			cut(others, j)

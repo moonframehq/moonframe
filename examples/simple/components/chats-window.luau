@@ -64,6 +64,7 @@ type View = {
 	problem: string?,
 	wrong: string?,
 	revision: any,
+	deletions: number?,
 	-- The rows in sight, and those whose messages were asked to be counted.
 	first: number,
 	last: number,
@@ -184,7 +185,7 @@ local function begin(view: View)
 	if view.stale then
 		view.stale = false
 		view.held.own, view.held.others = {}, {}
-		view.held.floor, view.held.floor_at = nil, nil
+		view.held.floor = nil
 	end
 	view.loaded = true
 end
@@ -197,7 +198,16 @@ local function take_own(view: View, rows: { any }, after: string?): boolean
 	end
 	local last = own[#own]
 	if view.own_after then
-		table.move(own, 1, #own, #view.held.own + 1, view.held.own)
+		-- As one was deleted, the first page asked again reaches into this.
+		local there: { [string]: boolean } = {}
+		for _, chat in view.held.own do
+			there[chat.id] = true
+		end
+		for _, chat in own do
+			if not there[chat.id] then
+				table.insert(view.held.own, chat)
+			end
+		end
 		view.own_next = after
 	elseif view.own_known and after and last then
 		-- Asked again as one went on, which made it the newest: those older
@@ -264,6 +274,16 @@ local function answered(state: State, view: View, msg: any): { any }?
 		end
 		begin(view)
 		view.held.today = msg.today or view.held.today
+		-- A removal invalidates all pages, including one still on its way.
+		local removed = msg.deletions ~= view.deletions
+		if removed and view.own_after then
+			return { ask_own(state, view) }
+		end
+		-- Older providers can't distinguish removals from ordinary updates.
+		if removed or (not view.own_after and msg.deletions == nil) then
+			view.own_known, view.own_next, view.own_last = false, nil, 0
+		end
+		view.deletions = msg.deletions
 		local more = take_own(view, msg.rows or msg.hits or {}, msg.next)
 		settle(state, view)
 		local asks = count(view)
@@ -283,10 +303,11 @@ local function answered(state: State, view: View, msg: any): { any }?
 			row.id = `{row.app}:{row.session}`
 			table.insert(view.held.others, row)
 		end
+		local last = view.held.others[#view.held.others]
 		settle(state, view)
 		local asks = count(view)
-		local oldest = view.held.floor_at
-		if oldest and msg.reached and msg.reached < oldest and not msg.done then
+		local floor = view.held.floor
+		if floor and last and last.updated < floor and not msg.done then
 			-- Those still to come are older than any there is room for.
 			view.progress.done = true
 			table.insert(asks, { to = "provider:past", msg = { stop = true } })
