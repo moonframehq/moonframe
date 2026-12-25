@@ -335,7 +335,8 @@ counts, and memory a call took and gave back within itself does not.
 
 `examples/` has its apps and a package two of them share, and `apps/` the Luau
 ones that are products (**cabinet**, a file browser; **commonplace**, notes and
-a wiki; **folio**, a writing app); read them first:
+a wiki; **folio**, a writing app; **simple**, chats with your agents); read
+them first:
 
 - **sessions**: repositories as sessions with a shell each and their changes.
 - **workbench**: terminal tabs, an editor with highlighting, files and

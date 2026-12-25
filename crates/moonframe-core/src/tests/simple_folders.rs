@@ -1,4 +1,4 @@
-//! Simple's `folder-window` (`examples/simple`): what it asks the `folders`
+//! Simple's `folder-window` (`apps/simple`): what it asks the `folders`
 //! provider as the user walks through their folders, and who sees them.
 use super::*;
 
@@ -22,7 +22,7 @@ fn open() -> (tempfile::TempDir, Workspace, String) {
     let roots = [
         root.join("app"),
         root.join("examples/projects"),
-        root.join("examples/simple"),
+        root.join("apps/simple"),
         user.path().to_owned(),
     ];
     let mut ws = Workspace::open(crate::Roots::new(roots), false);

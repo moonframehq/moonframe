@@ -66,7 +66,7 @@ fn a_plugin_s_component_never_runs_in_one_allowed_more() {
         write(folder, "components/part.luau", "return component {}");
     }
     let [a, b] = &packages;
-    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/simple");
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/simple");
     let roots = Roots::with_packages(app, packages.clone(), None);
     let part = |a_may: Grants, b_may: Grants| {
         let roots = roots.clone().granting(a, a_may).granting(b, b_may);

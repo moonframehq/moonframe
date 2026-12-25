@@ -1,6 +1,6 @@
 -- Mockups for an activity bar in Simple: apps for the whole app, made by
 -- agents or added as plugins. Draw with Simple's look (copy
--- examples/simple/style.luau into an empty folder DIR):
+-- apps/simple/style.luau into an empty folder DIR):
 --   moonframe --user DIR mockup page design/simple-activity-bar/mockups.luau
 local activity_bar = use "activity-bar"
 local icon_button = use "icon-button"

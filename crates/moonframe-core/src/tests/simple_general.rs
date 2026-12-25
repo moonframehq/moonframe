@@ -1,4 +1,4 @@
-//! A new chat in Simple from any app (`examples/simple/components/quick-chat`):
+//! A new chat in Simple from any app (`apps/simple/components/quick-chat`):
 //! its item in the macOS menu bar and its shortcut, what Settings says of them,
 //! and what an agent may change in Settings.
 use {

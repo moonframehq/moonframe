@@ -1,4 +1,4 @@
-//! Simple's apps opening each other (`examples/simple/components/app-go`), a
+//! Simple's apps opening each other (`apps/simple/components/app-go`), a
 //! `simple://` link to one (`simple-links`), and the key an app needs to ask
 //! for its chat panel (`app-chat`).
 use {
@@ -124,7 +124,7 @@ fn a_simple_link_opens_an_app_and_nothing_else() {
     }
 }
 
-/// The panel's state, as `examples/simple/components/app-chat` keeps it.
+/// The panel's state, as `apps/simple/components/app-chat` keeps it.
 fn panel(ws: &Workspace) -> Data {
     ws.slot("shell/app-chat#app-chat")
         .unwrap()

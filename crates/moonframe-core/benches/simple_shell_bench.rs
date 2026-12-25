@@ -93,7 +93,7 @@ const APPS: usize = 12;
 
 /// What shows while the answer streams. `AppShown` is the first app of the
 /// bar over the chats; `AppPanel` the same with its chat panel beside it
-/// (examples/simple's `app-chat`), which a checkout without one draws as
+/// (apps/simple's `app-chat`), which a checkout without one draws as
 /// `AppShown`.
 enum Scene {
     // keep-sorted start
@@ -127,7 +127,7 @@ fn bench(label: &str, chats: usize, signed_in: Option<usize>, scene: Scene) -> B
     let roots = Roots::new([
         repo.join("app"),
         repo.join("examples/projects"),
-        repo.join("examples/simple"),
+        repo.join("apps/simple"),
         user.path().to_owned(),
     ]);
     let mut workspace = Workspace::open(roots, false);
@@ -141,7 +141,7 @@ fn bench(label: &str, chats: usize, signed_in: Option<usize>, scene: Scene) -> B
     if matches!(scene, Scene::Home) {
         // A checkout from before Home has no such view to time.
         if !repo
-            .join("examples/simple/components/simple-home.luau")
+            .join("apps/simple/components/simple-home.luau")
             .is_file()
         {
             return Ok(());

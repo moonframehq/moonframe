@@ -216,7 +216,7 @@ fn it_says_why_there_is_no_list() {
 fn simple(tool: &str) -> (tempfile::TempDir, Workspace) {
     let user = tempfile::tempdir().unwrap();
     let app = AppLayer {
-        path: root().join("examples/simple"),
+        path: root().join("apps/simple"),
         keep: Vec::new(),
     };
     let roots = Roots::profile(
