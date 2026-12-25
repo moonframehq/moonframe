@@ -1,12 +1,16 @@
 -- What was said in one of the chats Simple ships, to read beside its window.
--- No agent runs here and nothing in it changes: what the user asks for from
--- it starts a chat of their own.
+-- No agent runs here: what the user asks for from it starts a chat of their
+-- own. An example whose window is a mod of the app may offer what to say next
+-- (`tries`): a click says it, with the answer it has ready, and the window
+-- hears what to change on the topic `simple/example`, as `{ id, set }`.
 
 local chat_markdown = use "chat-markdown"
 local chat_prompt = use "chat-prompt"
 local example_field = use "example-field"
 
-type Props = { example: any, link: any }
+type Props = { id: string?, example: any, link: any }
+-- What the user said next, in order: places in the example's `tries`.
+type State = { said: { number } }
 
 local LINK = "%[([^%]]+)%]%((https?://[^%)]+)%)"
 
@@ -46,12 +50,14 @@ return component {
 	description = "An example's conversation, read only, ending in a way to start one's own.",
 	when = "Simple's shell only.",
 	props = {
+		["id"] = "keeps what was tried in this conversation",
 		["example"] = "one of `app.chat.examples.list`; its `messages` come once it is shown. Its buttons send { start_from = prompt } and { example = id }, the next one's",
 		["link"] = "sent with `url` when a link in an answer is clicked; a paragraph of only links shows as buttons",
 	},
 	styles = {
 		[".example-words"] = { padding = { 16, 20 }, gap = 14 },
 		[".example-answer"] = { gap = 10 },
+		[".example-tries"] = { padding = { 0, 16, 12, 16 } },
 		[".example-yours"] = { margin = { 0, 16, 12, 16 }, padding = 14, gap = 10, radius = 12, background = "accent/10" },
 		[".example-write"] = { padding = { 0, 16, 16, 16 } },
 	},
@@ -65,8 +71,32 @@ return component {
 		},
 	},
 
-	build = function(props: Props)
+	init = function(previous: State?)
+		-- Those of the last launch may be of a conversation written since.
+		return { said = if previous and previous.said then previous.said else {} }
+	end,
+
+	update = function(state: State, msg: any, props: Props): (State, { any }?)
+		if type(msg) ~= "table" or not msg.try then
+			return state, { { to = "parent", msg = msg } }
+		end
 		local example = props.example or {}
+		local try = (example.tries or {})[msg.try]
+		if not try then
+			return state, nil
+		end
+		-- Two looks tried in turn would fill the chat: the last few stay.
+		table.insert(state.said, msg.try)
+		if #state.said > 6 then
+			table.remove(state.said, 1)
+		end
+		return state, { { to = "topic:simple/example", msg = { id = example.id, set = try.set } } }
+	end,
+
+	build = function(props: Props, state: State)
+		local example = props.example or {}
+		local tries: { any } = example.tries or {}
+		local last = state.said[#state.said]
 		local own = example.next or {}
 		local rows: { any } = {}
 		local asked = 0
@@ -76,6 +106,20 @@ return component {
 				table.insert(rows, chat_prompt { key = `said-{index}`, text = message.text })
 			else
 				table.insert(rows, ui.column { key = `said-{index}`, class = "example-answer", table.unpack(answer(message.text or "", props.link)) })
+			end
+		end
+		for index, place in state.said do
+			local try = tries[place]
+			if try then
+				table.insert(rows, chat_prompt { key = `tried-{index}`, text = try.ask })
+				table.insert(rows, ui.column { key = `done-{index}`, class = "example-answer", table.unpack(answer(try.answer, props.link)) })
+			end
+		end
+		-- What the last one set needs no saying again.
+		local offers: { any } = {}
+		for index, try in tries do
+			if index ~= (last or example.tried) then
+				table.insert(offers, ui.button { try.label, icon = "sparkles", small = true, variant = "outline", msg = { try = index } })
 			end
 		end
 		local made = if asked == 0 then "Example" elseif asked == 1 then "Example · made with one message" else `Example · made with {asked} messages`
@@ -96,6 +140,7 @@ return component {
 				},
 				table.unpack(rows),
 			},
+			#offers > 0 and ui.row { class = "example-tries", shrink = false, gap = "small", wrap = true, table.unpack(offers) },
 			ui.column {
 				class = "example-yours",
 				shrink = false,

@@ -96,7 +96,7 @@ return component {
 		if copy then
 			seat, talk = `copy-{copy.id}`, received_chat { copy = copy, link = "link" }
 		elseif example then
-			seat, talk = `example-{example.id}`, example_chat { example = example, link = "link" }
+			seat, talk = `example-{example.id}`, example_chat { id = `said-{example.id}`, example = example, link = "link" }
 		else
 			local suggested = state.suggested
 			room = chat and chat.room

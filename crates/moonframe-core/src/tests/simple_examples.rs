@@ -42,6 +42,12 @@ fn ids() -> Vec<String> {
     ids
 }
 
+/// The example's window is a mod of the app, which only shows what the
+/// providers tell it (`simple_chats_window`), and not one that runs confined.
+fn is_apps(id: &str) -> bool {
+    !folder().join(id).join("window").is_dir()
+}
+
 /// Simple with `view` as its shell, and the windows of `hosted` confined.
 fn simple(view: &str, hosted: &[String]) -> (tempfile::TempDir, Workspace) {
     let user = tempfile::tempdir().unwrap();
@@ -172,7 +178,7 @@ fn sound(ws: &mut Workspace, what: &str) {
 
 #[test]
 fn every_control_of_every_window_works_confined() {
-    for id in ids() {
+    for id in ids().into_iter().filter(|id| !is_apps(id)) {
         let name = format!("received:example-{id}");
         let shown = format!("{name}#shown");
         let view = format!(r#"ui.mount {{ "{name}", id = "shown", props = {{ shown = true }} }}"#);
@@ -316,7 +322,7 @@ fn the_cards_open_an_example_and_mark_or_hide_them_all() {
 
 #[test]
 fn an_example_ends_in_a_chat_of_ones_own() {
-    let view = r#"example_chat { example = examples.list[2], link = "link" }"#;
+    let view = r#"example_chat { id = "e", example = examples.list[2], link = "link" }"#;
     let (_user, mut ws) = simple(view, &[]);
     ws.take_outbox();
     // The second by name: the job offers.
@@ -325,7 +331,7 @@ fn an_example_ends_in_a_chat_of_ones_own() {
     assert!(shown.contains("Example · made with 2 messages"), "{shown}");
     press(&mut ws, SHELL, "Compare my offers");
     press(&mut ws, SHELL, "Next example");
-    let field = "shell/example-field#field-offers";
+    let field = "shell/example-chat#e/example-field#field-offers";
     // Nothing typed, nothing sent.
     ws.send(field, field, "send".into());
     let typed = |msg: &str| Data::map([("msg", msg.into()), ("value", " Two flats ".into())]);
@@ -345,6 +351,31 @@ fn an_example_ends_in_a_chat_of_ones_own() {
     ]);
     // Never an agent: the shell alone starts one.
     sound(&mut ws, "example chat");
+}
+
+/// The look has no button in the window: the conversation shows how to ask.
+#[test]
+fn what_may_be_said_next_changes_the_apps_own_window() {
+    let at = ids().iter().position(|id| id == "own-chats").unwrap() + 1;
+    let view = format!(
+        r#"ui.row {{ example_chat {{ id = "e", example = examples.list[{at}], link = "link" }},
+            ui.mount {{ "own-chats", id = "shown", props = {{ shown = true }} }} }}"#
+    );
+    let (_user, mut ws) = simple(&view, &[]);
+    let talk = "shell/example-chat#e";
+    let look = |ws: &Workspace| state(ws, "own-chats#shown");
+    assert!(look(&ws).contains("console"));
+    assert!(!tree(&ws, talk).lines().contains("Make it compact"));
+    press(&mut ws, talk, "Make it comfortable");
+    assert!(look(&ws).contains("comfortable"), "{}", look(&ws));
+    let said = tree(&ws, talk).lines();
+    assert!(said.contains("Each chat has two lines now"), "{said}");
+    press(&mut ws, talk, "Make it compact");
+    assert!(look(&ws).contains("console"));
+    // Its other buttons are the shell's to hear.
+    press(&mut ws, talk, "Show this week's chats");
+    assert!(heard(&ws)[0].get("start_from").is_some());
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
 
 #[test]

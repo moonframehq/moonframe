@@ -168,6 +168,22 @@ not installed, with the first agent that is.
   agent marks the best match. What it reads goes to the company that runs its
   model; the list itself is not saved, and is searched again when you come
   back (`providers/msgvault`).
+- Ask for your chats ("show me a table with all this week's chats") and the
+  window lists every one you had with an agent, live (`chats-window`): yours in
+  Simple, and those Claude Code, Codex, Copilot, Gemini, OpenCode and Pi keep on
+  this computer. A bar a day, or a month; click one to see only its chats.
+  Search what was said, or by project, and the bars fill as it goes back
+  through the months. The button at the top left shows every filter: title,
+  words, project, dates, apps. Click a chat to read it beside the list, and
+  **Carry On Here** goes on with it in Simple, with the agent it was had with.
+  Ask to "make it comfortable" or "compact" for the other look. The example
+  "Find any chat you had" is this window, with your own chats.
+
+  Other apps' chats are read where they are, each time: nothing of them is
+  copied, changed or kept until you carry one on. The component asks for them
+  itself and the window's code gets nothing (`components` in
+  `providers/past` and `providers/chat`), but an agent that looks at its
+  window sees what you see there.
 - Mail in an account you signed in to (Fastmail) shows in the same list:
   "show my inbox", or "find the washing machine invoice in my Fastmail", which
   reads a year at a time too. It is the app's `account-mail`. Messages open
@@ -313,8 +329,8 @@ moonframe --profile simple mod link examples/simple-threads
 
 To write another, declare a mod with `region = "sidebar"`. Read the chats from
 `app.chat.chats`, which needs no permission, and hear `simple/chats` for `{ current?, titles, heard }`. To
-show a chat, publish `{ n = heard + 1, chat = <id>, window = <number> }` on
-`simple/open`, or `{ n = heard + 1, new = true }` for a new one. That is all it
+show a chat, publish `{ n = heard + 1, chat = <id>, window = <number>, title? }`
+on `simple/open`, or `{ n = heard + 1, new = true }` for a new one. That is all it
 can ask: only the shell starts, prompts or deletes chats.
 
 ## Keys

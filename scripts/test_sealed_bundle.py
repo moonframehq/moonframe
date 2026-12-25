@@ -118,10 +118,13 @@ class PlanTests(unittest.TestCase):
     def test_simple_can_be_sealed_with_its_native_providers(self):
         repo = Path(__file__).resolve().parent.parent
         plan = Plan(repo / "app", repo / "apps/simple", [repo / "examples/projects"])
-        self.assertLessEqual({"calendars", "connections", "mcp-servers", "msgvault"}, plan.chosen["features"])
+        self.assertLessEqual({"calendars", "connections", "mcp-servers", "msgvault", "past"}, plan.chosen["features"])
         # Only the windows its agents write use the reader, and what it draws with.
         self.assertLessEqual({"feed-reader", "feed-follow", "notice"}, plan.chosen["components"])
         self.assertLessEqual({"feeds", "html"}, plan.chosen["features"])
+        # An example whose window is a mod of the app, which only its data names.
+        self.assertIn("own-chats", plan.entries["mods"])
+        self.assertLessEqual({"chats-window", "chats-reader", "chats-table"}, plan.chosen["components"])
 
     def test_document_capabilities_can_be_requested_explicitly(self):
         for feature in ("math", "syntax"):
