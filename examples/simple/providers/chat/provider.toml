@@ -21,6 +21,9 @@ asks = true
 # searching the web) asks. A window can show a web page, so what the agent
 # knows can reach the web that way: turn this off to see each change first.
 builds = true
+# Chats may also run on the user's other computers: those saved in Sheprd, and
+# any named here with a command that runs a script given as its last argument.
+# machines = [{ id = "box", name = "The box", command = ["ssh", "box"] }]
 # Only the shell may start agents. It is `guarded` (main.luau): a window an
 # agent wrote can neither start one nor have the shell's chat do it.
 starters = ["shell"]

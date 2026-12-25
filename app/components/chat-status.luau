@@ -33,7 +33,7 @@ return component {
 	props = {
 		["chat"] = "the `app.chat` chat",
 		["open"] = "sub-agents and shells are listed rather than counted",
-		["toggle"] = "message sent when their count is clicked; Resume sends `\"resume\"`",
+		["toggle"] = "message sent when their count is clicked; Resume sends `\"resume\"`, and Try now, under a chat whose computer is away, `\"try-now\"`",
 	},
 	styles = {
 		[".agent-chat-working"] = { color = "muted-foreground", padding = { 0, 2 } },
@@ -56,8 +56,19 @@ return component {
 				chat.session and ui.button { "Resume", icon = "rotate-ccw", small = true, msg = "resume" },
 			}
 		end
+		local away = chat.host and chat.host.away
+		if chat.status == "reconnecting" and away then
+			return ui.row {
+				class = "agent-chat-working",
+				gap = "small",
+				align = "center",
+				ui.icon { name = "cloud-off", size = "small" },
+				ui.text { away, size = "small", wrap = true },
+				ui.button { "Try now", small = true, variant = "ghost", msg = "try-now" },
+			}
+		end
 		if view == nil or view.status == "starting" or chat.status ~= "live" then
-			local label = if chat.status == "reconnecting" then "Reconnecting…" else "Starting the agent…"
+			local label = if chat.status == "reconnecting" then "Reconnecting…" elseif chat.host then `Starting the agent on {chat.host.name}…` else "Starting the agent…"
 			return ui.row {
 				class = "agent-chat-working",
 				gap = "small",

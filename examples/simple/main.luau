@@ -888,8 +888,9 @@ return mod<<State>> {
 		end
 		local seed: any = opened or (if empty then entry(app, "saved", state.seed) else nil)
 		local written = chat ~= nil and table.find(app.mods, `window-{chat.window}`) ~= nil
-		-- What someone sent, or an example, runs as a mod of its own, or of the app's.
-		local received = if copy and copy.window then `received:{copy.id}` elseif example then example.mod or `received:example-{example.id}` else nil
+		local live = chat and record(app, chat.chat)
+		-- What someone sent, an example or a chat elsewhere runs as a mod of its own, or of the app's.
+		local received = if copy and copy.window then `received:{copy.id}` elseif example then example.mod or `received:example-{example.id}` elseif live and live.host then live.host.mod else nil
 		local window_mod = if received and table.find(app.mods, received) then received elseif written and chat then `window-{chat.window}` elseif opened then opened.id else nil
 		local shown = if opened then kind_of(app, opened.id) else chat and window_of(app, chat.window)
 		local raw_place = if example and example.mod then (kind_of(app, example.mod) or {}).props elseif received and window_mod then app.received and app.received[window_mod] else shown and shown.props
@@ -932,7 +933,6 @@ return mod<<State>> {
 		-- In a window too narrow for it too, its button makes room.
 		local beside_panel = rail + (if sidebar then SIDEBAR else 0) + (if beside then BOTH_BESIDE_PANEL else BESIDE_PANEL)
 		local panel = has_panel and wanted and not launcher and (app.window.width or CHAT.width) >= beside_panel + PANEL
-		local live = chat and record(app, chat.chat)
 		-- What packages show takes, once there is room.
 		local around = rail + (if has_sidebar and state.sidebar then SIDEBAR else 0) + (if has_panel and wanted then PANEL else 0)
 		local mac = app.window.platform == "macos" and not app.window.fullscreen
