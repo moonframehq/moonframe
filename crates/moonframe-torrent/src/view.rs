@@ -140,6 +140,7 @@ fn trackers(data: &Maindata, all: &[Torrent]) -> Vec<Value> {
 /// One filter of the sidebar, read once for a pass over the list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Group<'a> {
+    // keep-sorted start
     /// Torrents of this category; `""` those of none.
     Category(&'a str),
     /// Torrents under a status; `None` is one Riptide does not know, which
@@ -149,6 +150,7 @@ pub(crate) enum Group<'a> {
     Tag(&'a str),
     /// Torrents of this tracker's host; `""` those of none.
     Tracker(&'a str),
+    // keep-sorted end
 }
 
 impl<'a> Group<'a> {
