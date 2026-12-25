@@ -199,11 +199,13 @@ def badges(root, base, files):
 def lfs_pointer_id(path, oid_length, deadline):
     """The object id of the Git LFS pointer for the file at `path`, or None."""
     digest, size = hashlib.sha256(), 0
+    if time.monotonic() >= deadline:
+        return None
     try:
         with open(path, "rb") as handle:
             while chunk := handle.read(1 << 20):
-                if time.monotonic() > deadline:
-                    return None
+                if time.monotonic() >= deadline:
+                    return None  # before the next read, and never a late answer
                 digest.update(chunk)
                 size += len(chunk)
     except OSError:

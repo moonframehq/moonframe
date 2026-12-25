@@ -272,6 +272,19 @@ class Repo(unittest.TestCase):
         self.assertEqual(total, len(files))
         self.assertFalse(any("index" in f for f in files))
 
+    def test_lfs_reads_stop_at_the_deadline(self):
+        path = os.path.join(self.root, "a.txt")
+        with mock.patch("builtins.open") as opened:
+            self.assertIsNone(gitx.lfs_pointer_id(path, 40, gitx.time.monotonic()))
+        opened.assert_not_called()
+        # The time runs out during the first read: there is no second one.
+        handle = mock.MagicMock()
+        handle.__enter__.return_value.read.return_value = b"x"
+        with mock.patch("builtins.open", return_value=handle), \
+                mock.patch.object(gitx.time, "monotonic", side_effect=[0, 2]):
+            self.assertIsNone(gitx.lfs_pointer_id(path, 40, 1))
+        self.assertEqual(handle.__enter__.return_value.read.call_count, 1)
+
     def test_open_is_explicit_and_confined(self):
         self.engine.handle({"inspect": self.root})
         self.assertEqual(self.opened, [])
