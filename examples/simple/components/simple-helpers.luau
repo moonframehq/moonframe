@@ -4,8 +4,8 @@
 
 local history_watch = use "history-watch"
 local make_room = use "make-room"
-local menu_bar_item = use "menu-bar-item"
 local open_copy = use "open-copy"
+local quick_chat = use "quick-chat"
 local room_check = use "room-check"
 local state_keeper = use "state-keeper"
 local went_back = use "went-back"
@@ -25,7 +25,7 @@ return component {
 	title = "Simple Helpers",
 	category = "Simple",
 	icon = "wrench",
-	description = "The parts of Simple that show only when asked for: opening a copy, asking for room, going back a version, and the menu bar item.",
+	description = "The parts of Simple that show only when asked for: opening a copy, asking for room, going back a version, and a new chat from any app.",
 	when = "Simple's shell only: it hears what those send, `new`, `begun` and `{ stale_favorites = true }`.",
 	props = {
 		["service"] = "`app.chat`",
@@ -53,7 +53,10 @@ return component {
 			props.begin and history_watch { id = "begin", msg = "begun" },
 			room_check { id = "room", tight = props.tight },
 			props.asked and make_room(props.asked),
-			service and service.menu_bar and menu_bar_item { id = "menu-bar" },
+			service and service.menu_bar and quick_chat { id = "menu-bar" },
+			-- An id for each shortcut, as it is asked for once; not with the
+			-- signs an id can't have.
+			service and service.new_chat_keys and quick_chat { id = "keys-" .. string.gsub(service.new_chat_keys, "[^%w%-]", string.byte :: any), keys = service.new_chat_keys },
 			props.tabs and make_room(props.tabs),
 		}
 	end,

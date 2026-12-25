@@ -21,9 +21,9 @@ not installed, with the first agent that is.
   `providers/chat`); it is sent nothing. A new window opens as the launcher.
 - On macOS, closing its last window leaves it open, its agents working: click
   its Dock icon to have the window back as it was. Cmd-Q quits.
-- On macOS, Settings, under Chats, can show Simple in the menu bar at the top
-  of the screen (off at first). From any app, its menu opens a new chat window
-  or brings Simple forward, also with every window closed, until you quit.
+- On macOS, Settings, under General, opens a new chat from any app: from Simple's
+  icon in the menu bar at the top of the screen, or by a shortcut you press there.
+  Both are off at first, and work with every window closed, until you quit.
 - Earlier Chats has every chat by date under Recent, whatever its folder, then
   Favorites, your folders and the examples. Drag a chat onto a folder, or use
   its `⋯` menu. A dot marks a chat whose agent finished while you were not
@@ -87,8 +87,8 @@ not installed, with the first agent that is.
   while you have something typed, and it answers no request: the mode still
   decides what asks. It is off again after a relaunch.
 - What you can do in the app, its agent can when you ask: show another chat,
-  hide the window, start a chat, make one a favorite, click and fill the window it built. The app
-  asks you before it ends a chat or changes the model. How much it may do without asking,
+  hide the window, start a chat, make one a favorite, change a setting, click and fill the window it built. The app
+  asks you before it ends a chat, changes the model, or sets what could delete chats. How much it may do without asking,
   and the answers to its questions, stay yours (`agents` in `main.luau`).
 - The brain in the bar has your memories: what you, or an agent you asked,
   wanted kept for later chats. It shows once there is one, with a dot when an
@@ -178,13 +178,18 @@ not installed, with the first agent that is.
   provider can't fetch them yet. The agent uses the same `listing` for
   whatever else it lists, such as invoices or issues.
 - **Settings…** (⌘, or the app menu;
-  Ctrl-, on Linux and Windows) has five pages: the
+  Ctrl-, on Linux and Windows) has six pages: how a
+  new chat opens from other apps (macOS), the
   [accounts](#accounts) Simple is signed in to, its tools (the MCP servers the
   plug button also lists), how long chats are kept, what it is connected to and who may read it, with a
   switch for the agents and for each window, and Disconnect, and the plugins.
-  The first three are Simple's own (`mods/settings-accounts`,
-  `mods/settings-tools`, `mods/settings-chats`, with `region = "settings"`), the others the app's. No
-  agent can change any of them, and no installed package can bring a mod whose
+  The first four are Simple's own (`mods/settings-general`,
+  `mods/settings-accounts`, `mods/settings-tools`, `mods/settings-chats`, with
+  `region = "settings"`), and an agent can change what is on them when you ask.
+  The app asks you first before what deletes chats, or changes a server or who
+  may use an account, and you sign in to accounts yourself. The last two are the
+  app's, and yours alone to change: who may read what you do here, and what code
+  is installed. No installed package can bring a mod whose
   name starts with `settings-`.
 
 ## Accounts

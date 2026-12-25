@@ -1,8 +1,10 @@
--- Simple's item in the macOS menu bar, by the clock: a new chat window from
--- whichever app is in front. The shell draws it while the user wants it
--- (Settings, Chats); the item goes once no window of the app draws it. It has
--- nothing of its own in the window.
+-- A new chat window from whichever app is in front: from Simple's item in the
+-- macOS menu bar, or by a shortcut the whole system hears. The shell draws one
+-- of these for each the user wants (Settings, General), and what it asked of
+-- the system ends once no window of the app draws it. It has nothing of its own
+-- in the window.
 
+type Props = { id: string?, keys: string? }
 type State = { hidden: boolean }
 
 local ITEM = {
@@ -15,19 +17,23 @@ local ITEM = {
 }
 
 return component {
-	title = "Menu Bar Item",
+	title = "Quick Chat",
 	category = "Simple",
 	icon = "app-window",
-	description = "Simple's item in the macOS menu bar, whose menu opens a new chat window or brings Simple forward.",
+	description = "Opens a new chat window from any app: Simple's item in the macOS menu bar, or a system-wide shortcut.",
 	when = "Simple's shell only: it hears `new` when its window, closed but kept, is to show a new chat.",
-	props = {},
+	props = {
+		["id"] = "another for another shortcut: it is asked for once",
+		["keys"] = "the shortcut, such as \"ctrl-alt-n\"; the menu bar item without",
+	},
 	example = {},
 
 	subscribe = { "app/window" },
 
-	init = function(previous: any)
-		-- Asked again at each start: the item ends with the app.
-		return { hidden = previous ~= nil and previous.hidden == true } :: State, { { to = "app:status-item", msg = ITEM } }
+	init = function(previous: any, props: Props)
+		-- Asked again at each start: the system forgets it with the app.
+		local ask: any = if props.keys then { to = "app:hotkey", msg = { keys = props.keys, msg = "new-window" } } else { to = "app:status-item", msg = ITEM }
+		return { hidden = previous ~= nil and previous.hidden == true } :: State, { ask }
 	end,
 
 	update = function(state: State, msg: any)

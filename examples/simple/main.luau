@@ -232,7 +232,7 @@ local function tells(state: State, app: any): any
 	for id, found in (simple_apps { app = app, chats = all_chats(state, app) } :: any).all do
 		table.insert(apps, { id = id, title = found.title, kept = found.kept, shown = id == state.app })
 	end
-	local told: { [string]: any } = { apps = apps, chats = chats, list_open = state.history, window_hidden = state.alone, saved_uis = app.chat and app.chat.saved }
+	local told: { [string]: any } = { apps = apps, chats = chats, list_open = state.history, window_hidden = state.alone, saved_uis = app.chat and app.chat.saved, opens_with = state.start }
 	local folders: { any } = {}
 	for _, folder in (app.chat and app.chat.history and app.chat.history.folders) or {} do
 		table.insert(folders, { id = folder.id, name = folder.name })
@@ -661,7 +661,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg.open_ui then
 		return state, open_saved(state, msg.open_ui)
 	elseif msg.start_with then
-		state.start = msg.start_with
+		state.start = msg.value or msg.start_with
 	elseif msg.seed ~= nil then
 		-- A chat already begun keeps its own window: this is for a new one.
 		fresh(state)

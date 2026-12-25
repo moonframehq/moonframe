@@ -141,6 +141,19 @@ impl Chord {
         typed && !(self.ctrl || self.alt || self.cmd || self.secondary)
     }
 
+    /// Whether it may be taken from every app (`app:hotkey`): a function key,
+    /// or two modifiers, at least one of them not shift.
+    pub fn for_every_app(&self) -> bool {
+        let function = self
+            .key
+            .strip_prefix('f')
+            .is_some_and(|number| number.parse::<u32>().is_ok());
+        let cmd = self.cmd || self.secondary;
+        let held = [self.ctrl, self.alt, self.shift, cmd];
+        let count = held.into_iter().filter(|on| *on).count();
+        function || (count >= 2 && (self.ctrl || self.alt || cmd))
+    }
+
     /// Whether `pressed` is this chord, on macOS (`mac`) or elsewhere,
     /// where `secondary` means Ctrl rather than ⌘.
     pub fn matches(&self, pressed: &Pressed, mac: bool) -> bool {
