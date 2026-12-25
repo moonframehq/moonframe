@@ -158,8 +158,10 @@ fn prefix(target: &Target, verb: &str) -> Vec<String> {
     args
 }
 
-/// Where `sheprd` is: `SHEPRD_BIN`, else on `PATH`, else where the Mac app
-/// or the Linux package keeps it.
+/// Where `sheprd` is: `SHEPRD_BIN`, else on `PATH`, else where the Mac app,
+/// the Linux package or a user's install keeps it, the folders the
+/// `machines` provider looks in too (an app opened from a launcher gets a
+/// short `PATH`).
 pub(super) fn binary() -> Result<PathBuf, String> {
     if !cfg!(unix) {
         return Err("virtual machines show on Linux and macOS only".to_owned());
@@ -171,8 +173,17 @@ pub(super) fn binary() -> Result<PathBuf, String> {
         .into_iter()
         .flat_map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>())
         .map(|folder| folder.join("sheprd"));
+    let home = std::env::var_os("HOME")
+        .filter(|home| !home.is_empty())
+        .map(|home| PathBuf::from(home).join(".local/bin/sheprd"));
     on_path
-        .chain([PathBuf::from(MAC_APP), PathBuf::from(LINUX)])
+        .chain([
+            PathBuf::from(LINUX),
+            PathBuf::from("/usr/local/bin/sheprd"),
+            PathBuf::from("/opt/homebrew/bin/sheprd"),
+        ])
+        .chain(home)
+        .chain([PathBuf::from(MAC_APP)])
         .find(|path| path.is_file())
         .ok_or_else(|| "Sheprd is not installed (no `sheprd` found)".to_owned())
 }

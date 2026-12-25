@@ -39,6 +39,10 @@ const FIRST_RETRY: Duration = Duration::from_secs(2);
 const LATER_RETRY: Duration = Duration::from_secs(5);
 /// The largest screenshot read; a guest screen is far smaller.
 const MOST_BYTES: u64 = 64 << 20;
+/// The most machines captured at once: one worker, and one `sheprd`
+/// process at a time, each. A view drawing more shows the rest as
+/// unavailable until one stops.
+const MOST_SHOWN: usize = 8;
 
 /// How the stream of a machine is doing.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -172,6 +176,24 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// none runs. What to draw of it.
 pub(crate) fn show(target: &Target, fps: Option<f32>, events: &UnboundedSender<Event>) -> Snapshot {
     let mut machines = lock(&MACHINES);
+    let idle = machines
+        .get(target)
+        .is_none_or(|shared| !lock(&shared.inner).running);
+    if fps.is_some() && idle {
+        let busy = machines
+            .values()
+            .filter(|shared| lock(&shared.inner).running)
+            .count();
+        if busy >= MOST_SHOWN {
+            return Snapshot {
+                frame: None,
+                size: (0, 0),
+                status: Status::Unavailable(format!(
+                    "{MOST_SHOWN} machines are already shown; close one to see this one"
+                )),
+            };
+        }
+    }
     let shared = match (machines.get(target), fps) {
         (Some(shared), _) => shared.clone(),
         (None, None) => return Snapshot::connecting(),
