@@ -40,6 +40,9 @@
 // keep-sorted start
 #[cfg(feature = "provider")]
 mod provider;
+// Without the provider, a launch only picks among what one shared: reading,
+// writing and checking a record is the provider's.
+#[cfg_attr(not(feature = "provider"), allow(dead_code))]
 mod var;
 // keep-sorted end
 
@@ -91,6 +94,7 @@ pub fn expect() {
 }
 
 /// Takes `vars` for every launch from now on.
+#[cfg_attr(not(feature = "provider"), allow(dead_code))]
 pub(crate) fn share(vars: &[Var]) {
     let mut shared = shared();
     shared.vars = vars.into();

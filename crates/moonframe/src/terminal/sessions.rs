@@ -312,21 +312,13 @@ impl Terminals {
     /// it is ready, and wakes the window when it is there.
     fn start(&self, key: &str, view: &TerminalView, typed: Option<Vec<u8>>) {
         let (backends, wake, palette) = (self.backends.clone(), self.wake.clone(), self.palette);
-        let (mut spawn, opened, key) = (view.spawn.clone(), view.opened.clone(), key.to_owned());
+        let (spawn, opened, key) = (view.spawn.clone(), view.opened.clone(), key.to_owned());
         let failed = opened.clone();
         let started = thread::Builder::new()
             .name("terminal-open".into())
             .spawn(move || {
-                // The folder the shell starts in, home when none is named,
-                // as every backend would: its variables are that folder's.
-                if spawn.open.cwd.is_none() {
-                    spawn.open.cwd = std::env::var_os("HOME").map(PathBuf::from);
-                }
-                // The user's variables for it; the shell integration's come
-                // after them, so they can't be replaced.
-                let mut env = moonframe_env::for_launch(spawn.open.cwd.as_deref(), None);
-                env.append(&mut spawn.open.env);
-                spawn.open.env = env;
+                #[cfg(feature = "env")]
+                let spawn = with_users_variables(spawn);
                 let (session, backend) = open(&backends, &spawn, palette, wake.clone());
                 match &session {
                     Ok(session) => {
@@ -752,4 +744,18 @@ mod tests {
         assert_ne!(owner_of("shell/tabs#one/t1"), owner_of("shell/tabs#two/t1"));
         assert_eq!(owner_of("bare"), "bare");
     }
+}
+
+/// The user's variables (`app.env`) for the folder the shell starts in:
+/// home when none is named, as every backend would. The shell integration's
+/// come after them, so they can't be replaced.
+#[cfg(feature = "env")]
+fn with_users_variables(mut spawn: Spawn) -> Spawn {
+    if spawn.open.cwd.is_none() {
+        spawn.open.cwd = std::env::var_os("HOME").map(PathBuf::from);
+    }
+    let mut env = moonframe_env::for_launch(spawn.open.cwd.as_deref(), None);
+    env.append(&mut spawn.open.env);
+    spawn.open.env = env;
+    spawn
 }
