@@ -22,6 +22,7 @@ use {
     gpui_kit::{component::ActiveTheme as _, *},
     moonframe_core::{
         Border, CarryEndPhase, CarryPhase, Data, Held, Look, Part, Pointer, Resolved,
+        entries::carries_to,
     },
     std::{
         cell::{Cell, RefCell},
@@ -393,7 +394,9 @@ fn carry(
         if painter.in_drag {
             element = element.occlude();
         }
-        let export = carried.data.get("file_drag").and_then(Data::as_bool) == Some(true);
+        // A received mod's drag stays in the window: no file leaves it.
+        let export = carried.data.get("file_drag").and_then(Data::as_bool) == Some(true)
+            && !moonframe_core::entries::is_received(place.owner);
         element = element.on_drag(carried, start);
         if export {
             let source = cx.entity().downgrade();
@@ -446,6 +449,7 @@ fn accept(
         element
     };
     let (moved, moving, mover) = (pointer.clone(), measured.clone(), sender.clone());
+    let (owner, dropped_owner) = (place.owner.to_owned(), place.owner.to_owned());
     let (path, dropped_path) = (place.path.clone(), place.path.clone());
     let dropped = pointer.clone();
     let measured = measured.clone();
@@ -457,6 +461,9 @@ fn accept(
             let at = event.event.position;
             let modifiers = held(&event.event.modifiers);
             let carried = event.drag(cx);
+            if !carries_to(&carried.from, &owner) {
+                return;
+            }
             let key = (window.window_handle().window_id(), path.clone());
             let visit = Visit {
                 sender: mover.clone(),
@@ -487,6 +494,9 @@ fn accept(
             }
         })
         .on_drop::<Carried>(move |carried, window, cx| {
+            if !carries_to(&carried.from, &dropped_owner) {
+                return;
+            }
             let Some(hitbox) = measured.borrow().clone() else {
                 return;
             };
