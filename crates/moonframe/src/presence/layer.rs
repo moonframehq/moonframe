@@ -44,8 +44,9 @@ impl MoonframeApp {
                 drawn.extend(agent.outline(color, now, still, cx));
             }
             if let Some(area) = agent.area {
-                let top = clear(area, agent.pill_on_top, &mut pills);
-                drawn.push(agent.pill((area, top), &looks, color, hold, cx));
+                let size = window.viewport_size();
+                let at = clear(area, agent.pill_on_top, size, &mut pills);
+                drawn.push(agent.pill(at, area.size.width, &looks, color, hold, cx));
             }
             if hold.is_none() {
                 drawn.extend(agent.pointer(&looks, color, now, cx));
@@ -75,23 +76,47 @@ impl MoonframeApp {
     }
 }
 
-/// Where the top of a pill in `area` goes: past those `taken`, so that each
-/// agent's buttons can be reached, further into the view.
-fn clear(area: Bounds<Pixels>, on_top: bool, taken: &mut Vec<Point<Pixels>>) -> Pixels {
-    let middle = area.center().x;
-    let (mut top, step) = if on_top {
+/// Where a pill of the view `area` goes, as the middle of its top edge: past
+/// those `taken`, so that each agent's buttons can be reached. Further into
+/// the view first, then the other way, then beside those, never out of the
+/// `window` while that has room.
+fn clear(
+    area: Bounds<Pixels>,
+    on_top: bool,
+    window: Size<Pixels>,
+    taken: &mut Vec<Point<Pixels>>,
+) -> Point<Pixels> {
+    let last = (window.height - PILL_ROW).max(px(0.));
+    let (first, step) = if on_top {
         (area.top() + PILL_IN, PILL_ROW)
     } else {
         (area.bottom() - PILL_IN - PILL_ROW + px(4.), -PILL_ROW)
     };
-    let over = |top: Pixels, at: &Point<Pixels>| {
-        (at.x - middle).abs() < PILL_WIDE && (at.y - top).abs() < PILL_ROW
+    let first = point(area.center().x, first.max(px(0.)).min(last));
+    let rows = (window.height / PILL_ROW) as i32 + 1;
+    let columns = (window.width / PILL_WIDE) as i32 + 1;
+    let ways = |count: i32| (1..=count).flat_map(|n| [n, -n]);
+    let free = |at: &Point<Pixels>| {
+        let near = |other: &Point<Pixels>| {
+            (other.x - at.x).abs() < PILL_WIDE && (other.y - at.y).abs() < PILL_ROW
+        };
+        !taken.iter().any(near)
     };
-    while taken.iter().any(|at| over(top, at)) {
-        top += step;
-    }
-    taken.push(point(middle, top));
-    top
+    let inside = |at: &Point<Pixels>| {
+        let beside = at.x != first.x;
+        let half = PILL_WIDE / 2.;
+        (px(0.)..=last).contains(&at.y) && !(beside && (at.x < half || at.x > window.width - half))
+    };
+    let found = std::iter::once(0)
+        .chain(ways(columns))
+        .flat_map(|column| {
+            let further = (0..=rows).chain((1..=rows).map(|row| -row));
+            further.map(move |row| first + point(PILL_WIDE * column as f32, step * row as f32))
+        })
+        .find(|at| inside(at) && free(at))
+        .unwrap_or(first);
+    taken.push(found);
+    found
 }
 
 impl Agent {
@@ -212,7 +237,8 @@ impl Agent {
     /// top.
     fn pill(
         &self,
-        (area, top): (Bounds<Pixels>, Pixels),
+        at: Point<Pixels>,
+        room: Pixels,
         looks: &looks::Looks,
         color: Hsla,
         hold: Option<Hold>,
@@ -290,12 +316,50 @@ impl Agent {
             .child(crate::browser::cover());
         div()
             .absolute()
-            .left(area.origin.x)
-            .top(top)
-            .w(area.size.width)
+            .left(at.x - room / 2.)
+            .top(at.y)
+            .w(room)
             .flex()
             .justify_center()
             .child(pill)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use {
+        super::{PILL_ROW, PILL_WIDE, clear},
+        gpui_kit::{Bounds, point, px, size},
+    };
+
+    #[test]
+    fn pills_stay_in_the_window_and_apart_while_there_is_room() {
+        let window = size(px(1200.), px(800.));
+        let short = Bounds::new(point(px(0.), px(0.)), size(px(1200.), px(150.)));
+        let foot = Bounds::new(point(px(700.), px(700.)), size(px(500.), px(100.)));
+        for (area, on_top) in [(short, false), (short, true), (foot, false), (foot, true)] {
+            let mut taken = Vec::new();
+            for _ in 0..30 {
+                let at = clear(area, on_top, window, &mut taken);
+                assert!(at.y >= px(0.) && at.y + PILL_ROW <= window.height, "{at:?}");
+                assert!(at.x > px(0.) && at.x < window.width, "{at:?}");
+            }
+            for (n, at) in taken.iter().enumerate() {
+                assert!(
+                    taken[n + 1..].iter().all(|other| {
+                        (at.x - other.x).abs() >= PILL_WIDE || (at.y - other.y).abs() >= PILL_ROW
+                    }),
+                    "{at:?} is covered"
+                );
+            }
+        }
+        // More than fit still end up where they can be seen.
+        let small = size(px(300.), px(60.));
+        let mut taken = Vec::new();
+        for _ in 0..5 {
+            let at = clear(short, false, small, &mut taken);
+            assert!(at.y >= px(0.) && at.y + PILL_ROW <= small.height, "{at:?}");
+        }
     }
 }
