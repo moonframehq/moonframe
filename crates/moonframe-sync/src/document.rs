@@ -44,11 +44,11 @@ impl Document {
     }
 
     /// A document read back from its own [`Document::snapshot`], written to
-    /// as `peer`. The size limit is for what others send, so it is not
-    /// applied here; the operations limit is.
+    /// as `peer`. Neither limit applies: the file is this app's own, and a
+    /// document it kept must open again, whatever it grew to.
     pub fn open(peer: PeerID, snapshot: &[u8], limits: Limits) -> Result<Self, Error> {
         let document = Self::new(peer, limits)?;
-        document.merge(snapshot, usize::MAX)?;
+        document.merge(snapshot, usize::MAX, usize::MAX)?;
         Ok(document)
     }
 
@@ -90,10 +90,23 @@ impl Document {
     /// it is merged, when it is too large, does not decode, or would take the
     /// history over the limit. Returns whether the document changed.
     pub fn apply(&self, bytes: &[u8]) -> Result<bool, Error> {
-        self.merge(bytes, self.limits.update_bytes)
+        self.merge(bytes, self.limits.update_bytes, self.limits.ops)
     }
 
-    fn merge(&self, bytes: &[u8], byte_limit: usize) -> Result<bool, Error> {
+    /// Whether a local edit of `ops` more operations fits the limit: checked
+    /// before the edit, so a refused one changes nothing.
+    pub fn room(&self, ops: usize) -> Result<(), Error> {
+        let total = self.doc.len_ops().saturating_add(ops);
+        if total > self.limits.ops {
+            return Err(Error::TooManyOps {
+                ops: total,
+                limit: self.limits.ops,
+            });
+        }
+        Ok(())
+    }
+
+    fn merge(&self, bytes: &[u8], byte_limit: usize, op_limit: usize) -> Result<bool, Error> {
         if bytes.len() > byte_limit {
             return Err(Error::TooLarge {
                 size: bytes.len(),
@@ -102,20 +115,23 @@ impl Document {
         }
         let meta = LoroDoc::decode_import_blob_meta(bytes, true)
             .map_err(|error| Error::Decode(error.to_string()))?;
-        // Counters count operations, so this is the most the blob can add.
+        // Counters count operations: what the blob holds past what this copy
+        // has already is the most it can add.
+        let known = self.doc.oplog_vv();
         let incoming: usize = meta
             .partial_end_vv
             .iter()
             .map(|(peer, end)| {
                 let start = meta.partial_start_vv.get(peer).copied().unwrap_or(0);
-                usize::try_from(end - start).unwrap_or(0)
+                let have = known.get(peer).copied().unwrap_or(0);
+                usize::try_from(end - start.max(have)).unwrap_or(0)
             })
             .sum();
         let ops = self.doc.len_ops().saturating_add(incoming);
-        if ops > self.limits.ops {
+        if ops > op_limit {
             return Err(Error::TooManyOps {
                 ops,
-                limit: self.limits.ops,
+                limit: op_limit,
             });
         }
         let before = self.doc.oplog_vv();
@@ -188,6 +204,16 @@ mod tests {
             Err(crate::Error::TooManyOps { .. })
         ));
         assert_eq!(b.len_ops(), 0);
+
+        // What a copy has already does not count again.
+        let roomy = Limits {
+            update_bytes: 1 << 20,
+            ops: 150,
+        };
+        let d = Document::new(5, roomy)?;
+        assert!(d.apply(&update)?);
+        assert!(!d.apply(&update)?);
+        assert!(d.room(50).is_ok() && d.room(51).is_err());
 
         let tiny = Limits {
             update_bytes: 8,

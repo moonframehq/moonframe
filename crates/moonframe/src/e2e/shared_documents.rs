@@ -83,8 +83,18 @@ fn a_mod_keeps_rows_in_a_shared_document(cx: &mut TestAppContext) {
     window.click("add");
     until(&mut window, "todo:Lisbon");
     window.click("up");
-    // Lisbon is first now; the second row is still Seville, by its _id.
-    until(&mut window, "stop-2");
+    // Wait for the move itself: Lisbon first, then Seville second.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        until(&mut window, "todo:Lisbon");
+        let view = window.view();
+        if view.find("todo:Lisbon") < view.find("todo:Seville") {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "never moved: {view}");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    // The second row is Seville, ticked by its _id.
     window.click("stop-2");
     until(&mut window, "done:Seville");
     until(&mut window, "reply:tick=true");

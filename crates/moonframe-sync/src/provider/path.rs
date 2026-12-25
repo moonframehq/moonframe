@@ -148,10 +148,34 @@ pub(super) fn remove(doc: &LoroDoc, path: &[Data]) -> Result<(), String> {
     }
 }
 
-fn put(map: &LoroMap, key: &str, value: &Data) -> Result<(), String> {
+/// Checks a whole value before any of it is written, so an edit is refused
+/// whole or made whole, and says how many operations writing it takes.
+/// `in_list`: whether it goes into a list, which can't hold nil.
+pub(super) fn check(value: &Data, in_list: bool) -> Result<usize, String> {
+    match value {
+        Data::Nil if in_list => Err("a list can't hold nil".to_owned()),
+        Data::Nil | Data::Bool(_) | Data::Integer(_) | Data::Number(_) | Data::String(_) => Ok(1),
+        Data::Map(fields) => fields.iter().try_fold(1usize, |ops, (key, value)| {
+            kept(key)?;
+            Ok(ops.saturating_add(check(value, false)?))
+        }),
+        Data::List(items) => items.iter().try_fold(1usize, |ops, item| {
+            Ok(ops.saturating_add(check(item, true)?))
+        }),
+        Data::VirtualList(_) => Err("only plain values and tables are shared".to_owned()),
+    }
+}
+
+/// Refuses the keys kept for items' ids.
+fn kept(key: &str) -> Result<(), String> {
     if key == ID_KEY || key.starts_with(ID_PREFIX) {
         return Err(format!("{key:?} is kept for items' ids"));
     }
+    Ok(())
+}
+
+fn put(map: &LoroMap, key: &str, value: &Data) -> Result<(), String> {
+    kept(key)?;
     match value {
         Data::Nil => map.delete(key).map_err(text),
         Data::Map(fields) => fill_map(

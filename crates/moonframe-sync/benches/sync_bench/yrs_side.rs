@@ -152,9 +152,13 @@ fn day() -> Vec<Row> {
                         Some(Out::Any(Any::String(s))) => s.to_string(),
                         _ => String::new(),
                     };
+                    let done = matches!(map.get(&txn, "done"), Some(Out::Any(Any::Bool(true))));
                     list.remove_range(&mut txn, from as u32, 1);
                     let to = to.min(list.len(&txn) as usize);
-                    list.insert(&mut txn, to as u32, item_prelim(&title));
+                    // A copy of both fields, as Loro's move keeps them.
+                    let copy =
+                        MapPrelim::from([("title", In::from(title)), ("done", In::from(done))]);
+                    list.insert(&mut txn, to as u32, copy);
                 },
             }
             txn.encode_update_v1()

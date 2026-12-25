@@ -225,6 +225,71 @@ fn what_cannot_be_done_is_answered() -> TestResult {
 }
 
 #[test]
+fn a_refused_edit_changes_nothing() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut rig = rig(dir.path())?;
+    rig.tell(
+        "trip",
+        json!({ "doc": "plan", "set": ["stops"], "value": [{ "title": "Lisbon" }], "id": "made" }),
+    )?;
+    rig.reply("made")?;
+    let plan = rig.settled()?["trip"]["plan"].clone();
+    // A row copied from `app.shared` brings its `_id`: refused, and no row
+    // is left half made.
+    let copied = plan["stops"][0].clone();
+    for (id, ask) in [
+        (
+            "copy",
+            json!({ "doc": "plan", "insert": ["stops"], "value": copied, "id": "copy" }),
+        ),
+        (
+            "nil",
+            json!({ "doc": "plan", "insert": ["stops"], "value": { "deep": [1, null] }, "id": "nil" }),
+        ),
+        (
+            "listnil",
+            json!({ "doc": "plan", "set": ["stops", 1], "value": null, "id": "listnil" }),
+        ),
+    ] {
+        rig.tell("trip", ask)?;
+        assert_eq!(rig.reply(id)?["ok"], false, "{id}");
+    }
+    rig.tell(
+        "trip",
+        json!({ "doc": "plan", "set": ["n"], "value": 1, "id": "after" }),
+    )?;
+    rig.reply("after")?;
+    let now = &rig.settled()?["trip"]["plan"];
+    assert_eq!(now["stops"], plan["stops"]);
+    Ok(())
+}
+
+#[test]
+fn an_unreadable_document_is_answered() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut rig = rig(dir.path())?;
+    let file = dir
+        .path()
+        .join("shared")
+        .join(format!("{}.loro", doc_id("trip", "plan")?));
+    std::fs::write(&file, b"not a document")?;
+    rig.tell(
+        "trip",
+        json!({ "doc": "plan", "set": ["n"], "value": 1, "id": "broken" }),
+    )?;
+    let answer = rig.reply("broken")?;
+    assert_eq!(answer["ok"], false);
+    assert!(
+        answer["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("could not be read"))
+    );
+    // Its file is left for the user to recover, never replaced by an empty one.
+    assert_eq!(std::fs::read(&file)?, b"not a document");
+    Ok(())
+}
+
+#[test]
 fn saved_documents_come_back_as_the_app_starts() -> TestResult {
     let dir = tempfile::tempdir()?;
     {

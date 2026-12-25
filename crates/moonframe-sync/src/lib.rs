@@ -9,12 +9,14 @@
 //!
 //! See `plans/simple-sharing.md`, section 3.
 
+// keep-sorted start
 mod document;
 mod error;
 mod id;
 #[cfg(feature = "provider")]
 pub mod provider;
 mod syncer;
+// keep-sorted end
 
 pub use {
     document::{Document, Limits},

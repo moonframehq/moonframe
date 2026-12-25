@@ -32,14 +32,17 @@ pub trait Events: Send + 'static {
     fn failed(&mut self, doc: &DocId, error: &Error);
 }
 
-type Job = Box<dyn FnOnce(&Document) + Send>;
+/// Work on a document, or what kept it from being read.
+type Job = Box<dyn FnOnce(Result<&Document, &Error>) + Send>;
 
 enum Command {
-    Open(DocId),
-    Edit(DocId, Job),
+    // keep-sorted start
     Apply(DocId, Vec<u8>),
+    Edit(DocId, Job),
+    Open(DocId),
     Read(DocId, Job),
     Stop,
+    // keep-sorted end
 }
 
 /// The handle to the sync thread. Dropping it saves and stops the thread.
@@ -105,11 +108,12 @@ impl Syncer {
     }
 
     /// Edits a document on the sync thread. What `edit` changed is committed
-    /// as one change, saved, and handed to [`Events::outgoing`].
+    /// as one change, saved, and handed to [`Events::outgoing`]. When the
+    /// document can't be read, `edit` gets why, to answer whoever asked.
     pub fn edit(
         &self,
         doc: DocId,
-        edit: impl FnOnce(&Document) + Send + 'static,
+        edit: impl FnOnce(Result<&Document, &Error>) + Send + 'static,
     ) -> Result<(), Error> {
         self.send(Command::Edit(doc, Box::new(edit)))
     }
@@ -124,7 +128,7 @@ impl Syncer {
     pub fn read<T: Send + 'static>(
         &self,
         doc: DocId,
-        read: impl FnOnce(&Document) -> T + Send + 'static,
+        read: impl FnOnce(Result<&Document, &Error>) -> T + Send + 'static,
     ) -> Result<Receiver<T>, Error> {
         let (reply, answer) = mpsc::channel();
         self.send(Command::Read(
@@ -196,17 +200,23 @@ impl<E: Events> Worker<E> {
     fn handle(&mut self, command: Command, burst: &mut Burst) -> bool {
         let changed = &mut burst.changed;
         match command {
-            Command::Open(id) => {
-                if self.document(&id).is_some() {
+            Command::Open(id) => match self.document(&id) {
+                Ok(_) => {
                     burst.opened.insert(id);
-                }
+                },
+                Err(error) => self.events.failed(&id, &error),
             },
             Command::Edit(id, edit) => {
-                let Some(document) = self.document(&id) else {
-                    return false;
+                let document = match self.document(&id) {
+                    Ok(document) => document,
+                    Err(error) => {
+                        edit(Err(&error));
+                        self.events.failed(&id, &error);
+                        return false;
+                    },
                 };
                 let before = document.version();
-                edit(document);
+                edit(Ok(document));
                 document.commit();
                 if document.version() != before {
                     match document.updates_since(&before) {
@@ -217,8 +227,12 @@ impl<E: Events> Worker<E> {
                 }
             },
             Command::Apply(id, update) => {
-                let Some(document) = self.document(&id) else {
-                    return false;
+                let document = match self.document(&id) {
+                    Ok(document) => document,
+                    Err(error) => {
+                        self.events.failed(&id, &error);
+                        return false;
+                    },
                 };
                 match document.apply(&update) {
                     Ok(true) => {
@@ -228,30 +242,23 @@ impl<E: Events> Worker<E> {
                     Err(error) => self.events.refused(&id, &error),
                 }
             },
-            Command::Read(id, read) => {
-                if let Some(document) = self.document(&id) {
-                    read(document);
-                }
+            Command::Read(id, read) => match self.document(&id) {
+                Ok(document) => read(Ok(document)),
+                Err(error) => read(Err(&error)),
             },
             Command::Stop => return true,
         }
         false
     }
 
-    /// The document, read from disk the first time it is used.
-    fn document(&mut self, id: &DocId) -> Option<&Document> {
+    /// The document, read from disk the first time it is used. One that
+    /// can't be read is tried again next time, and its file left as it is.
+    fn document(&mut self, id: &DocId) -> Result<&Document, Error> {
         if !self.docs.contains_key(id) {
-            match self.load(id) {
-                Ok(document) => {
-                    self.docs.insert(id.clone(), document);
-                },
-                Err(error) => {
-                    self.events.failed(id, &error);
-                    return None;
-                },
-            }
+            let document = self.load(id)?;
+            self.docs.insert(id.clone(), document);
         }
-        self.docs.get(id)
+        self.docs.get(id).ok_or(Error::Stopped)
     }
 
     fn load(&self, id: &DocId) -> Result<Document, Error> {

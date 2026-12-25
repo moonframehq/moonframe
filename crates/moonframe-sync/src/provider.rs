@@ -34,9 +34,14 @@ mod tests;
 /// A mod's name, as kept in a document's file name: at most this long.
 const OWNER_BYTES: usize = 64;
 
-/// The provider, keeping documents in the app's state folder.
+/// The provider, keeping documents in the app's state folder, a folder for
+/// each profile, as profiles keep their state apart.
 pub fn native() -> Box<dyn Native> {
-    native_in(moonframe_packages::paths::state_dir().join("shared"))
+    let folder = match moonframe_providers::profile() {
+        Some(profile) => format!("shared-{profile}"),
+        None => "shared".to_owned(),
+    };
+    native_in(moonframe_packages::paths::state_dir().join(folder))
 }
 
 /// The provider, keeping documents in `dir`: for tests, and for an app that
@@ -94,8 +99,10 @@ impl Native for Shared {
         // Answered from the sync thread, to the window that asked.
         let (later, origin, to) = (host.clone(), host.origin(), from.to_owned());
         let asked = reply.clone();
-        let sent = syncer.edit(id, move |document: &Document| {
-            let outcome = edit.apply(document);
+        let sent = syncer.edit(id, move |document: Result<&Document, &Error>| {
+            let outcome = document
+                .map_err(|error| format!("the document could not be read: {error}"))
+                .and_then(|document| edit.apply(document));
             if let Some(answer) = answer_data(&to, asked, outcome) {
                 later.send_to_origin(origin, &to, answer);
             }
@@ -135,10 +142,7 @@ struct Edit {
 }
 
 enum Kind {
-    Set {
-        path: Vec<Data>,
-        value: Data,
-    },
+    // keep-sorted start
     Insert {
         path: Vec<Data>,
         at: Option<Data>,
@@ -152,6 +156,11 @@ enum Kind {
     Remove {
         path: Vec<Data>,
     },
+    Set {
+        path: Vec<Data>,
+        value: Data,
+    },
+    // keep-sorted end
 }
 
 impl Edit {
@@ -199,7 +208,18 @@ impl Edit {
         })
     }
 
+    /// Makes the change, only once all of it is known to be valid and to fit
+    /// the document's limit: a refused edit changes nothing.
     fn apply(&self, document: &Document) -> Result<(), String> {
+        let ops = match &self.kind {
+            Kind::Set { path, value } => path::check(
+                value,
+                matches!(path.last(), Some(Data::Integer(_) | Data::Number(_))),
+            )?,
+            Kind::Insert { value, .. } => path::check(value, true)?,
+            Kind::Move { .. } | Kind::Remove { .. } => 1,
+        };
+        document.room(ops).map_err(|error| error.to_string())?;
         let doc = document.loro();
         match &self.kind {
             Kind::Set { path, value } => path::set(doc, path, value),

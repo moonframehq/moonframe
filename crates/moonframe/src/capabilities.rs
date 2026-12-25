@@ -76,6 +76,7 @@ fn compiled() -> std::collections::BTreeMap<String, bool> {
         "sealed",
         "secrets",
         "share",
+        "shared",
         "shell",
         "socket",
         "speech",

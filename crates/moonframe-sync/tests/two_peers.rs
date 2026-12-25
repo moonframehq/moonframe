@@ -86,8 +86,11 @@ fn deliver(from: &Peer, to: &Peer) -> Result<usize, Error> {
 fn value(peer: &Peer, doc: &DocId) -> Result<LoroValue, Box<dyn std::error::Error>> {
     let answer = peer
         .syncer
-        .read(doc.clone(), |d: &Document| d.loro().get_deep_value())?;
-    Ok(answer.recv_timeout(WAIT)?)
+        .read(doc.clone(), |d: Result<&Document, &Error>| {
+            d.map(|d| d.loro().get_deep_value())
+                .map_err(ToString::to_string)
+        })?;
+    Ok(answer.recv_timeout(WAIT)??)
 }
 
 fn titles(value: &LoroValue) -> Vec<String> {
@@ -118,6 +121,9 @@ fn two_copies_edited_at_once_end_the_same() -> TestResult {
     let (a, b) = (peer(dir_a.path())?, peer(dir_b.path())?);
 
     a.syncer.edit(trip.clone(), |d| {
+        let Ok(d) = d else {
+            return;
+        };
         for title in ["Lisbon", "Seville", "Granada"] {
             add(d, title);
         }
@@ -130,10 +136,16 @@ fn two_copies_edited_at_once_end_the_same() -> TestResult {
     // Now both edit without seeing each other: a moves Granada first and
     // ticks Lisbon, b moves Granada second and adds Cordoba.
     a.syncer.edit(trip.clone(), |d| {
+        let Ok(d) = d else {
+            return;
+        };
         let list = d.loro().get_movable_list("stops");
         let _ = list.mov(2, 0);
     })?;
     b.syncer.edit(trip.clone(), |d| {
+        let Ok(d) = d else {
+            return;
+        };
         let list = d.loro().get_movable_list("stops");
         let _ = list.mov(2, 1);
         add(d, "Cordoba");
@@ -168,7 +180,11 @@ fn a_hostile_update_is_refused_and_changes_nothing() -> TestResult {
     let dir = tempfile::tempdir()?;
     let trip = DocId::new("trip")?;
     let a = peer(dir.path())?;
-    a.syncer.edit(trip.clone(), |d| add(d, "Lisbon"))?;
+    a.syncer.edit(trip.clone(), |d| {
+        if let Ok(d) = d {
+            add(d, "Lisbon");
+        }
+    })?;
     let before = value(&a, &trip)?;
 
     a.syncer
