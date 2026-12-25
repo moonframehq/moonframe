@@ -6886,7 +6886,7 @@ A whole mod using it, with state: `app/components/demos/list.luau`.
 
 | Prop | Meaning |
 | --- | --- |
-| `empty` | what to say while there are no rows and no search runs: { title, message?, icon? } |
+| `empty` | what to say while there are no rows and no search runs: { title, message?, icon?, busy? }, `busy` while it is read, without Refresh |
 | `first` | the oldest year, when it is not the oldest row's |
 | `full` | there are more than these |
 | `hits` | which search found what: { search's place, row's id } each |

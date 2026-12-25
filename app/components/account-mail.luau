@@ -520,7 +520,7 @@ account_mail { id = "found", search = { "washing machine", "from:darty has:attac
 		local mail = box(state)
 		local empty = if mail.problem then { title = "No mail to show", message = mail.problem, icon = "circle-alert" }
 			elseif #mail.searches > 0 and not mail.loading then { title = "Nothing found", message = "Words match as they are: try others." }
-			elseif mail.loading then { title = "Reading your mail", message = "If the app asks whether this may use your account, answer there.", icon = "mail" }
+			elseif mail.loading then { title = "Reading your mail", message = "If the app asks whether this may use your account, answer there.", icon = "mail", busy = true }
 			else { title = "The inbox is empty", icon = "inbox" }
 		return listing {
 			id = list_id(props),

@@ -52,6 +52,11 @@ fn text(ws: &Workspace, slot: &str) -> String {
     format!("{:?}", ws.slot(slot).unwrap().view().unwrap())
 }
 
+/// Whether an empty list has its button and its `r` key.
+fn offers_refresh(view: &str) -> bool {
+    view.contains("\"Refresh\"") && view.contains("\"refresh\"")
+}
+
 fn row(id: i64, from: &str, subject: &str, day: &str) -> Data {
     Data::map([
         ("id", Data::Integer(id)),
@@ -202,7 +207,8 @@ fn it_says_why_there_is_no_list() {
     ] {
         let told = Data::map([("state", state.into()), ("afresh", true.into())]);
         hear(&mut ws, WINDOW, Data::map([("listing", told)]));
-        assert!(text(&ws, WINDOW).contains(says), "{state}");
+        let view = text(&ws, WINDOW);
+        assert!(view.contains(says) && !offers_refresh(&view), "{state}");
     }
 }
 
@@ -447,6 +453,23 @@ fn an_accounts_inbox_is_a_listing() {
 }
 
 #[test]
+fn an_empty_inbox_can_be_read_again() {
+    let (_user, mut ws) = drawn(r#"account_mail { id = "in" }"#);
+    let list = inner(&ws);
+    answer(&mut ws, SESSION);
+    let inbox = r#"{ "methodResponses": [["Mailbox/query", { "ids": ["m1"] }, "a"]] }"#;
+    answer(&mut ws, inbox);
+    let none = r#"{ "methodResponses": [["Email/get", { "list": [] }, "rows"]] }"#;
+    answer(&mut ws, none);
+    assert!(offers_refresh(&text(&ws, &list)));
+    ws.send(&list, &list, "refresh".into());
+    answer(&mut ws, SESSION);
+    answer(&mut ws, inbox);
+    answer(&mut ws, &found("e1", "2026-03-14T17:22:00Z"));
+    assert!(text(&ws, &list).contains("Subject e1"));
+}
+
+#[test]
 fn an_accounts_search_reads_a_year_at_a_time() {
     let (_user, mut ws) = drawn(
         r#"account_mail { id = "in", search = { 'from:ada "washing machine"' }, pick = "e1" }"#,
@@ -498,12 +521,14 @@ fn an_accounts_search_stops_and_says_what_went_wrong() {
         ),
     ]);
     ws.send("provider:accounts", BOX, refused.clone());
-    assert!(text(&ws, &list).contains("the user said no"));
+    let view = text(&ws, &list);
+    assert!(view.contains("the user said no") && offers_refresh(&view));
     asks(&mut ws);
     ws.send(&list, &list, "refresh".into());
     // An answer to what was asked before says nothing of this.
     ws.send("provider:accounts", BOX, refused);
-    assert!(text(&ws, &list).contains("Reading your mail"));
+    let view = text(&ws, &list);
+    assert!(view.contains("Reading your mail") && !offers_refresh(&view));
     answer(&mut ws, SESSION);
     let span = r#"{ "methodResponses": [
         ["Email/get", { "list": [{ "id": "e", "receivedAt": "2024-05-01T00:00:00Z" }] }, "oldest"],

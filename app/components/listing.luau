@@ -24,7 +24,7 @@ type Props = {
 	pick: any,
 	look: string?,
 	words: any,
-	empty: { title: string, message: string?, icon: string? }?,
+	empty: { title: string, message: string?, icon: string?, busy: boolean? }?,
 	refresh: boolean?,
 }
 
@@ -209,7 +209,7 @@ return component {
 		["pick"] = "the id of the row to mark as the best match",
 		["look"] = "\"comfortable\" (default) or \"console\", until the user picks one",
 		["words"] = "what rows are called: { one = \"invoice\", many?, title? (the console's), who? (its FROM), what? (its SUBJECT), source? }",
-		["empty"] = "what to say while there are no rows and no search runs: { title, message?, icon? }",
+		["empty"] = "what to say while there are no rows and no search runs: { title, message?, icon?, busy? }, `busy` while it is read, without Refresh",
 		["refresh"] = "a button, and `r`, that send \"refresh\"",
 		["source"] = "instead of `items`, who sends them a part at a time: a provider such as \"provider:msgvault\", or \"parent\"",
 	},
@@ -337,11 +337,15 @@ listing { id = "orders", items = rows, message = state.opened }
 			title, message, icon = props.empty.title, props.empty.message, props.empty.icon or icon
 		end
 		if title or held.about.state == "loading" then
+			local again = title ~= nil and props.refresh == true and not (props.empty and props.empty.busy)
 			return ui.column {
 				grow = true,
 				align = "center",
 				justify = "center",
-				title and empty_state { icon = icon, title = title, message = message },
+				-- What is new, or what works again, is asked for from here too.
+				keys = if again then { r = "refresh" } else nil,
+				once = if again then { "r" } else nil,
+				title and empty_state { icon = icon, title = title, message = message, action = if again then "Refresh" else nil, msg = "refresh" },
 			}
 		end
 		local row = state.open and held.by_id[state.open]

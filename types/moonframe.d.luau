@@ -7299,7 +7299,7 @@ type UseListingProps = {
 	read pick: any,
 	read look: string?,
 	read words: any,
-	read empty: { read title: string, read message: string?, read icon: string? }?,
+	read empty: { read title: string, read message: string?, read icon: string?, read busy: boolean? }?,
 	read refresh: boolean?,
 }
 type UseListingState = any
