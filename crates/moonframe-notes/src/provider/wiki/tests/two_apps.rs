@@ -256,3 +256,62 @@ fn both_apps_editing_one_note_lose_nothing() {
         .collect();
     assert!(all.contains("walking") && all.contains("cycling"), "{all}");
 }
+
+#[test]
+fn no_run_begins_while_another_app_records_outside_edits() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let mut first = start(&root);
+    let second = start(&root);
+    // What the sweep holds from its look at the lock until its commit.
+    let sweeping = (second.0.vault.as_ref().unwrap().run_lock().claim()).unwrap();
+    let refused = begin(&mut first, "Rollei");
+    assert_eq!(refused["ok"], false, "{refused}");
+    drop(sweeping);
+    assert_eq!(begin(&mut first, "Rollei")["ok"], true);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_lock_folder_leading_elsewhere_is_left_alone() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    drop(start(&root));
+    let elsewhere = temp.path().join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    let theirs = elsewhere.join("run.lock");
+    fs::write(&theirs, "theirs").unwrap();
+    let folder = root.join(".commonplace/wiki");
+    let _ = fs::remove_dir_all(&folder);
+    std::os::unix::fs::symlink(&elsewhere, &folder).unwrap();
+    let mut app = start(&root);
+    assert_eq!(begin(&mut app, "Rollei")["ok"], false);
+    // Outside edits are still recorded.
+    write(&root, "notes/Mine.md", "# Mine\n");
+    sweep(&app);
+    assert_eq!(actors(&app, "notes/Mine.md"), [Some(Actor::External)]);
+    assert_eq!(fs::read_to_string(&theirs).unwrap(), "theirs");
+}
+
+#[test]
+fn only_the_readers_named_read_the_notes() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (host, seen) = host_with(&root, json!({ "readers": ["notes#shown"] }));
+    let mut provider = Provider::default();
+    provider.start(&host).unwrap();
+    wait_ready(&mut provider, &host, &seen);
+    let watch = json!({ "watch": { "id": "note", "kind": "note", "path": "notes/Welcome.md" } });
+    for from in ["other", "notes", "notes#mine", "other/notes#shown"] {
+        ask(&mut provider, &host, from, watch.clone());
+        let answer = view(&seen, from, "note").unwrap();
+        assert!(
+            answer["error"].is_string() && answer["text"].is_null(),
+            "{from}: {answer}"
+        );
+    }
+    for from in ["notes#shown", "notes#shown/page"] {
+        ask(&mut provider, &host, from, watch.clone());
+        assert!(view(&seen, from, "note").unwrap()["text"].is_string());
+    }
+}

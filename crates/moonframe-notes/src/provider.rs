@@ -9,8 +9,8 @@
 //!
 //! What a mod shows it asks for as a live query (see `views`):
 //! `{ watch = { id, kind, ... } }` is answered `{ view = id, data }` now and
-//! again whenever the answer changes; `{ unwatch = id }` stops it. Anyone
-//! may watch.
+//! again whenever the answer changes; `{ unwatch = id }` stops it. Any mod may
+//! watch, unless `[settings] readers` names those that may.
 //!
 //! Changes, only from the mods in `[settings] writers`. Those also in
 //! `[settings] editors` are a person's; every other writer is an agent, whose
@@ -137,6 +137,8 @@ pub(crate) struct Provider {
     views: BTreeMap<(String, String), View>,
     /// `[settings] editors`, read when the provider starts.
     editors: BTreeSet<String>,
+    /// The mods that may read the notes; any when the settings name none.
+    readers: Option<BTreeSet<String>>,
     /// Edits waiting to be written, by editor and note.
     pending: BTreeMap<save::Key, Pending>,
     /// The hash of what this provider last wrote to each note and the
@@ -178,6 +180,12 @@ impl Provider {
     /// so a mod nobody said is a person's is held to the authorship locks.
     fn automated(&self, from: &str) -> bool {
         !self.editors.contains(from)
+    }
+
+    /// Whether `from`, or the mod that drew it, may read the vault's notes.
+    fn may_read(&self, from: &str) -> bool {
+        let owner = from.split('/').next().unwrap_or(from);
+        (self.readers.as_ref()).is_none_or(|readers| readers.contains(owner))
     }
 
     fn mods_in(host: &Handle, setting: &str) -> Vec<String> {
@@ -384,6 +392,9 @@ impl Provider {
 impl Native for Provider {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
         self.editors = Self::mods_in(host, "editors").into_iter().collect();
+        self.readers = to_json(host.settings())
+            .get("readers")
+            .map(|_| Self::mods_in(host, "readers").into_iter().collect());
         self.open_first(host);
         self.publish(host);
         Ok(())
@@ -403,6 +414,18 @@ impl Native for Provider {
             .and_then(|object| object.keys().find(|key| *key != "id" && *key != "again"))
             .cloned()
             .unwrap_or_default();
+        // Before the live blocks, whose queries read the vault too.
+        if matches!(what.as_str(), "watch" | "live") && !self.may_read(from) {
+            let id = message["watch"]["id"].as_str().unwrap_or("view");
+            let problem =
+                format!("{from} may not read the vault (providers/notes [settings] readers)");
+            send(
+                host,
+                from,
+                json!({ "view": id, "data": { "error": problem } }),
+            );
+            return;
+        }
         let kind = message
             .get("watch")
             .and_then(|watch| watch.get("kind"))
@@ -474,6 +497,13 @@ impl Provider {
             !self.scan_in_flight && self.scanned.is_some_and(|at| at.elapsed() >= RESCAN);
         if let (Some(watch), Some(vault)) = (&self.watch, &self.vault) {
             let seen = watch.drain();
+            // Whatever moved, even what only a scan can tell.
+            #[cfg(feature = "history")]
+            if self.cut_short.is_some()
+                && (seen.rescan || (seen.notes.iter()).any(|path| crate::wiki::agent_writes(path)))
+            {
+                self.cut_short = Some(Instant::now());
+            }
             rescan |= seen.rescan;
             if rescan {
                 self.scan_in_flight = true;
@@ -485,12 +515,6 @@ impl Provider {
                     .filter(|path| !self.pending.keys().any(|(_, pending)| pending == path))
                     .collect();
                 if !paths.is_empty() {
-                    #[cfg(feature = "history")]
-                    if self.cut_short.is_some()
-                        && paths.iter().any(|path| crate::wiki::agent_writes(path))
-                    {
-                        self.cut_short = Some(Instant::now());
-                    }
                     vault.request_refresh(paths);
                     #[cfg(feature = "history")]
                     {

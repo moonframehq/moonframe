@@ -21,6 +21,7 @@ use {
     },
 };
 
+const FOLDER: &str = ".commonplace/wiki";
 const LOCK_FILE: &str = ".commonplace/wiki/run.lock";
 
 /// Tries for the lock while another app only looks at it, or decides a run,
@@ -45,6 +46,7 @@ pub(in crate::provider) enum Going {
 pub(in crate::provider) struct RunLock(Arc<Mutex<Inner>>);
 
 struct Inner {
+    root: PathBuf,
     path: PathBuf,
     /// The locked file, while a claim or a run of this app's needs it.
     file: Option<File>,
@@ -68,6 +70,7 @@ impl Drop for Claim {
 impl RunLock {
     pub(in crate::provider) fn new(root: &Path) -> Self {
         Self(Arc::new(Mutex::new(Inner {
+            root: root.to_path_buf(),
             path: root.join(LOCK_FILE),
             file: None,
             claims: 0,
@@ -135,6 +138,11 @@ impl Inner {
         if let Some(folder) = self.path.parent() {
             fs::create_dir_all(folder)?;
         }
+        if !self.own_folder() {
+            return Err(Error::Invalid(format!(
+                "{LOCK_FILE} is not in the vault's own folder"
+            )));
+        }
         let mut options = OpenOptions::new();
         options.create(true).truncate(false).write(true);
         no_follow(&mut options);
@@ -162,6 +170,9 @@ impl Inner {
     /// Who has the lock, without keeping it: shared, so apps looking at the
     /// same time do not take each other for a run.
     fn look(&self) -> Going {
+        if !self.own_folder() {
+            return Going::No;
+        }
         let mut options = OpenOptions::new();
         options.read(true);
         no_follow(&mut options);
@@ -173,6 +184,16 @@ impl Inner {
             Err(TryLockError::WouldBlock) => Going::Elsewhere,
             _ => Going::No,
         }
+    }
+
+    /// Whether the lock's folder is the vault's own, and not a link leading
+    /// elsewhere, where it would lock and empty a file that is not ours.
+    fn own_folder(&self) -> bool {
+        let Some(folder) = self.path.parent() else {
+            return false;
+        };
+        let real = self.root.canonicalize().map(|root| root.join(FOLDER));
+        matches!((folder.canonicalize(), real), (Ok(folder), Ok(real)) if folder == real)
     }
 
     fn mark(&mut self, going: bool) -> Result<(), Error> {

@@ -111,6 +111,10 @@ test-media:
     cargo test --locked --release --manifest-path crates/moonframe-media/engine/Cargo.toml
     cargo test --locked -p moonframe-media --features native -- --include-ignored
 
+# Time what looking for another app's wiki run costs on a vault of 1,000 notes.
+notes-lockbench:
+    cargo test --locked --release -p moonframe-notes --all-features --lib two_apps_bench -- --ignored --nocapture
+
 # Measure native listings, previews and real Cabinet Luau selections (100 to 100k files).
 finderbench:
     cargo test --locked --release -p moonframe-fs finderbench -- --ignored --nocapture

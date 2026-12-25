@@ -5,6 +5,7 @@ use {
         plugin_packages::{Opened, data, host, sent, simple, state, tell, words},
         *,
     },
+    crate::SHELL,
     serde_json::{Value, json},
 };
 
@@ -92,4 +93,39 @@ fn no_other_mod_writes_a_note_through_it() {
     ws.take_outbox();
     ws.send("notes", PLUGIN, data(edit("Not the person's.\n")));
     assert_eq!(asked(&mut ws, "save"), Vec::<String>::new());
+}
+
+/// Simple shows an app of its bar as an instance, whose name is the sender
+/// the provider judges.
+#[test]
+fn what_simple_shows_may_read_and_write_the_vault() {
+    let (_user, mut ws) = simple(PLUGIN);
+    let sample = include_str!("../../../../apps/moonbase/crates/moonbase/embed/sample.json");
+    host(&mut ws, "notes", serde_json::from_str(sample).unwrap());
+    ws.take_outbox();
+    ws.send(SHELL, SHELL, data(json!({ "activity": PLUGIN })));
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    let shown = format!("{PLUGIN}#shown");
+    ws.send(NOTES, &shown, data(json!({ "view": "list", "data": { "rows": [{ "path": "notes/Trip.md", "title": "Trip" }], "total": 1, "offset": 0 } })));
+    ws.send(&shown, &shown, data(edit("By boat.\n")));
+    let settings =
+        include_str!("../../../../examples/plugins/commonplace/providers/notes/provider.toml");
+    let may = |list: &str, from: &str| {
+        (settings.lines())
+            .filter(|line| line.starts_with(&format!("{list} = ")))
+            .any(|line| line.contains(&format!("\"{from}\"")))
+    };
+    let asked: Vec<_> = (ws.take_outbox().into_iter())
+        .filter(|(to, ..)| to == "notes")
+        .collect();
+    let of = |key: &str| {
+        let from = asked.iter().find(|(_, _, msg)| msg.get(key).is_some());
+        from.unwrap_or_else(|| panic!("no {key}: {asked:?}"))
+            .1
+            .clone()
+    };
+    assert!(may("readers", &of("watch")), "{asked:?}");
+    let writer = of("save");
+    assert_eq!(writer, shown);
+    assert!(may("writers", &writer) && may("editors", &writer));
 }

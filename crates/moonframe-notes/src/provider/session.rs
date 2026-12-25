@@ -36,7 +36,7 @@ use {
 
 #[cfg(feature = "history")]
 use {
-    super::wiki::run_lock::{Going, RunLock},
+    super::wiki::run_lock::{Claim, Going, RunLock},
     crate::stem,
 };
 
@@ -597,7 +597,7 @@ impl VaultSession {
         // Changes this app wrote and could not yet record go in first, as
         // theirs; until they do, nothing is absorbed as made elsewhere.
         self.record_waiting(history)?;
-        let holding = self.wiki_held();
+        let (holding, _claim) = self.no_run_begins();
         let held = |path: &str| holding && crate::wiki::agent_writes(path);
         let Some((oid, changes)) = history.absorb_external_except(&held)? else {
             return Ok(None);
@@ -624,7 +624,13 @@ impl VaultSession {
         };
         self.record_waiting(history)?;
         // A wiki run's own writes under way are its to commit, as in the sweep.
-        let held = crate::wiki::agent_writes(path) && self.wiki_held();
+        if !crate::wiki::agent_writes(path) {
+            if self.root.join(path).is_file() {
+                history.commit_paths(&[path], crate::Actor::External, "Edited outside Moonbase")?;
+            }
+            return Ok(());
+        }
+        let (held, _claim) = self.no_run_begins();
         if !held && self.root.join(path).is_file() {
             history.commit_paths(&[path], crate::Actor::External, "Edited outside Moonbase")?;
         }
@@ -699,6 +705,19 @@ impl VaultSession {
     #[cfg(feature = "history")]
     pub(super) fn wiki_held(&self) -> bool {
         self.run_lock.going() != Going::No
+    }
+
+    /// Whether a wiki run is writing and, when none is, a claim that keeps
+    /// any app from beginning one: held through a scan and its commit, so a
+    /// run's first pages are never taken for the person's.
+    #[cfg(feature = "history")]
+    fn no_run_begins(&self) -> (bool, Option<Claim>) {
+        if self.wiki_held() {
+            return (true, None);
+        }
+        let claim = self.run_lock.claim().ok();
+        // Refused: one began meanwhile, or the vault takes no lock at all.
+        (claim.is_none() && self.wiki_held(), claim)
     }
 
     #[cfg(feature = "history")]

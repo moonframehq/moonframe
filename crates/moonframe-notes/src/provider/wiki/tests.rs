@@ -18,6 +18,7 @@ mod brief;
 mod review;
 mod spelling;
 mod two_apps;
+mod two_apps_bench;
 // keep-sorted end
 
 const DAY: &str = "2026-12-21";

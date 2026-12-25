@@ -8,7 +8,12 @@ kind     = "native"
 start    = "on-demand"
 
 [settings]
+# The mod as Simple's activity bar shows it (`#shown`), and on its own. It is
+# guarded, so no other mod can drive it, wherever it is shown.
+#
+# Only it may read the notes: Simple's other plugins are not asked about.
+readers = ["commonplace", "commonplace#shown"]
 # The mods that may change the vault, and those that are your own editors:
 # without the second, what you type would count as an agent's.
-editors = ["commonplace"]
-writers = ["commonplace"]
+editors = ["commonplace", "commonplace#shown"]
+writers = ["commonplace", "commonplace#shown"]
