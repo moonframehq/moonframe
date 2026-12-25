@@ -17,7 +17,8 @@
 -- A topic doesn't say who published, so the app shown gets a key in its props
 -- (`chat_key`) that no other window sees, and an ask without it is refused.
 -- Every window can read the topic, so a key is used once: the app gets another
--- with each ask that carried it.
+-- with each ask that carried it. The shell asks for another (`rekey`) as each
+-- app is shown, so one shown before holds none that works for the next.
 
 local icon_button = use "icon-button"
 local simple_chat = use "simple-chat"
@@ -203,7 +204,10 @@ return component {
 
 	update = function(state: State, msg: any, props: Props): (State?, { any }?)
 		local sends: { any } = {}
-		if msg == "side" or msg == "full" or msg == "close" then
+		if msg == "rekey" then
+			state.key = new_key()
+			return state, nil
+		elseif msg == "side" or msg == "full" or msg == "close" then
 			sends = show(state, props, if msg == "close" then false else msg, true)
 		elseif type(msg) ~= "table" then
 			return nil, nil

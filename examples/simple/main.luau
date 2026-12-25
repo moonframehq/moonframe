@@ -594,7 +594,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 		state.app, state.from = msg.activity or nil, msg.from
 		if state.app then
 			state.seen[state.app], state.history = true, false
-			return state, { { to = "app:grow", msg = { width = CHAT.width + RAIL, height = CHAT.height } } }
+			return state, { { to = "app:grow", msg = { width = CHAT.width + RAIL, height = CHAT.height } }, { to = "app-chat#app-chat", msg = "rekey" } }
 		end
 	elseif msg.keep or msg.drop then
 		if msg.drop == state.app then state.app = nil end

@@ -300,7 +300,7 @@ shows once there is one, and the top bar and status line join it as a frame.
   app's own chat, or one the first message you send starts
   (components/app-chat). `key` is the app's `props.chat_key`, which no other
   window sees, so none can pass its words off as the app's; it changes after
-  each ask.
+  each ask, and as another app is shown.
 - Simple claims `simple:` links. The link button of an app's top bar copies
   `simple://app/<id>`, and **Copy Link** in a saved UI's menu
   `simple://saved/<id>`; opened in a browser, a note or a terminal

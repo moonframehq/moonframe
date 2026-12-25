@@ -69,7 +69,8 @@ return component {
 					ui.hsplit {
 						id = "activity",
 						ui.pane { visible = open == nil, gap = "none", props.chats },
-						ui.pane { visible = open ~= nil, lazy = true, gap = "none", app_chat { id = "app-chat", open = open } },
+						-- Not lazy: the shell rekeys app-chat as each app shows, before it draws one.
+						ui.pane { visible = open ~= nil, gap = "none", app_chat { id = "app-chat", open = open } },
 					},
 				},
 			},
