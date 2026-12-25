@@ -145,7 +145,8 @@ impl Boards {
         if let Some(window) = heard.revoke {
             if agent_mod(from).split('#').next() == Some(SHELL) {
                 let chat = self.access.chat(&window);
-                self.desk.done(&json!({ "ask": "revoke", "chat": chat }))?;
+                self.access.revoke(&self.desk, &chat)?;
+                views.end(&window);
             }
             return Ok(());
         }

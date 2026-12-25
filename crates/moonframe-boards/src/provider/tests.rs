@@ -177,8 +177,48 @@ fn the_user_says_who_may_and_a_chat_that_ended_may_no_more() {
     let read = json!({ "board": "plan" });
     rig.tell(ONE, &json!({ "revoke": "window-1" }));
     assert!(rig.tool("window-1", "board_read", &read).is_ok());
+    rig.tell(ONE, &json!({ "watch": "plan" }));
+    rig.heard(ONE, |msg| msg["board"]["state"] == "ready");
     rig.tell("shell", &json!({ "revoke": "window-1" }));
     assert!(rig.tool("window-1", "board_read", &read).is_err());
+    // Its window, still open, changes nothing any more.
+    let change = json!({ "change": { "id": "late", "seen": 0, "ops": draw(1) } });
+    rig.tell(ONE, &change);
+    rig.heard(ONE, |msg| msg["changed"]["error"] == "it shows no board");
+}
+
+#[test]
+fn a_yes_for_a_chat_that_went_meanwhile_is_void() {
+    let dir = tempfile::tempdir().unwrap();
+    let desk = Arc::new(Desk::new(&dir.path().join("boards.sqlite")));
+    let make = json!({ "ask": "make", "title": "Plan", "kind": "diagram", "chat": "d/window-1" });
+    desk.done(&make).unwrap();
+    let (asks, asked) = std::sync::mpsc::channel();
+    let (answers, answer) = std::sync::mpsc::channel();
+    let answer = Mutex::new(answer);
+    let access = Arc::new(Access::new(
+        "d",
+        Box::new(move |_, _| {
+            asks.send(()).unwrap();
+            Ok(answer.lock().unwrap().recv().unwrap())
+        }),
+    ));
+    let enters = || {
+        let (desk, access) = (Arc::clone(&desk), Arc::clone(&access));
+        thread::spawn(move || access.enter(&desk, "d/window-2", "plan"))
+    };
+    let waiting = enters();
+    asked.recv().unwrap();
+    access.revoke(&desk, "d/window-2").unwrap();
+    answers.send(true).unwrap();
+    assert!(waiting.join().unwrap().unwrap_err().contains("ended"));
+    assert!(!Access::allowed(&desk, "d/window-2", "plan").unwrap());
+    // Asked anew, a yes counts.
+    let waiting = enters();
+    asked.recv().unwrap();
+    answers.send(true).unwrap();
+    assert!(waiting.join().unwrap().is_ok());
+    desk.close();
 }
 
 #[test]

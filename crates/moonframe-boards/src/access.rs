@@ -28,6 +28,8 @@ pub(crate) struct Access {
     /// What is being asked, and the answer for whoever waits for the same.
     asking: Mutex<BTreeMap<(String, String), Asking>>,
     answered: Condvar,
+    /// How often each chat was gone: a yes to one that went since is void.
+    gone: Mutex<BTreeMap<String, u64>>,
     /// The app is closing.
     over: Arc<AtomicBool>,
 }
@@ -44,6 +46,7 @@ impl Access {
             app: app.to_owned(),
             asking: Mutex::default(),
             answered: Condvar::new(),
+            gone: Mutex::default(),
             over: Arc::default(),
         }
     }
@@ -57,6 +60,19 @@ impl Access {
     pub(crate) fn close(&self) {
         self.over.store(true, Ordering::SeqCst);
         shared().withdraw();
+    }
+
+    /// `chat` is gone, and may use no board, nor by a yes still to come.
+    pub(crate) fn revoke(&self, desk: &Desk, chat: &str) -> Result<(), String> {
+        let mut gone = self.gone.lock().unwrap_or_else(PoisonError::into_inner);
+        *gone.entry(chat.to_owned()).or_default() += 1;
+        desk.done(&json!({ "ask": "revoke", "chat": chat }))?;
+        Ok(())
+    }
+
+    fn went(&self, chat: &str) -> u64 {
+        let gone = self.gone.lock().unwrap_or_else(PoisonError::into_inner);
+        gone.get(chat).copied().unwrap_or_default()
     }
 
     /// Whether `chat` may use `board`, without asking the user.
@@ -91,9 +107,14 @@ impl Access {
                 answer: None,
             });
             drop(asking);
+            let went = self.went(chat);
             let title = open["title"].as_str().unwrap_or(board);
             let answer = (self.ask)(&question(board, title), &self.over).and_then(|yes| {
                 if yes {
+                    let gone = self.gone.lock().unwrap_or_else(PoisonError::into_inner);
+                    if gone.get(chat).copied().unwrap_or_default() != went {
+                        return Err("that chat ended meanwhile".to_owned());
+                    }
                     desk.done(&json!({ "ask": "allow", "chat": chat, "board": board }))?;
                 }
                 Ok(yes)

@@ -64,7 +64,7 @@ impl Workspace {
         Ok(ViewTarget {
             node,
             root: root.node,
-            asks: self.asked_before(name, reaches, &chain, &acting),
+            asks: self.asked_before(name, reaches, &chain, act, &acting),
             acting,
         })
     }
@@ -126,6 +126,7 @@ impl Workspace {
         name: &str,
         reaches: &dyn Fn(&str) -> bool,
         chain: &[Visited<'_>],
+        act: &ViewAct,
         acting: &Acting,
     ) -> Option<String> {
         let (from, sends) = match acting {
@@ -151,11 +152,15 @@ impl Workspace {
                 .filter(|_| at.owner == from && action(at.node) == Some(&sends))
                 .cloned()
         };
-        // The element itself first: a read of a huge view ends early.
+        // The element itself first: the rest of a huge view is not all read.
         if let Some(question) = chain.iter().find_map(asked) {
             return Some(question);
         }
-        let reading = Reading::new(reaches);
+        // The control may be in a menu that is closed now.
+        let reading = Reading {
+            closed: true,
+            ..Reading::new(reaches)
+        };
         let root = self.view_root(name, &reading).ok()?;
         let (mut path, mut around) = spare();
         let mut question = None;
@@ -167,7 +172,11 @@ impl Workspace {
                 Flow::Into
             }
         });
-        question
+        // A key has no control of its own to say it asks, and not all was read.
+        question.or_else(|| match act {
+            ViewAct::Press(key) if reading.spent() => Some(format!("Press {key} here?")),
+            _ => None,
+        })
     }
 }
 

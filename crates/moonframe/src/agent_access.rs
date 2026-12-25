@@ -36,7 +36,11 @@ use {
         fmt::Write as _,
         io::{BufRead, Write},
         path::{Path, PathBuf},
-        sync::{Mutex, OnceLock, PoisonError, mpsc},
+        sync::{
+            Mutex, OnceLock, PoisonError,
+            atomic::{AtomicBool, Ordering},
+            mpsc,
+        },
         time::{Duration, Instant},
     },
 };
@@ -220,7 +224,7 @@ fn answer(windows: &Windows, line: &str) -> Value {
             asked.color.as_deref(),
             asked.cursor.as_deref(),
         ),
-        Asked::Run(asked) => presence::may_act(&who).and_then(|()| run(windows, asked)),
+        Asked::Run(asked) => presence::may_act(&who).and_then(|()| run(windows, &who, asked)),
     });
     match told {
         Ok(text) => json!({ "text": text }),
@@ -287,6 +291,7 @@ fn look(windows: &Windows, which: Which, asked: String) -> Result<String, String
 
 fn act(windows: &Windows, who: &str, asked: Act) -> Result<String, String> {
     presence::may_act(who)?;
+    unasked()?;
     let act = ViewAct::named(&asked.action, asked.value.clone())?;
     let Act {
         name, reference, ..
@@ -303,7 +308,12 @@ fn act(windows: &Windows, who: &str, asked: Act) -> Result<String, String> {
     presence::may_act(who)?;
     if let Some(question) = &plan.asks {
         let about = "It is about to click this in the window.";
-        confirmed(windows, window, question, about, asked.value.as_deref())?;
+        let with = plan.typed.as_deref().or(asked.value.as_deref());
+        confirmed(windows, window, question, about, with)?;
+        // They may have pressed Stop since.
+        presence::may_act(who)?;
+    } else {
+        unasked()?;
     }
     let (who, of) = (who.to_owned(), name.clone());
     windows.on(Which::At(window), WAIT, move |app, window, cx| {
@@ -330,7 +340,7 @@ fn pace(who: &str) -> Duration {
     }
 }
 
-fn run(windows: &Windows, asked: Run) -> Result<String, String> {
+fn run(windows: &Windows, who: &str, asked: Run) -> Result<String, String> {
     let name = asked
         .name
         .unwrap_or_else(|| moonframe_core::SHELL.to_owned());
@@ -341,6 +351,9 @@ fn run(windows: &Windows, asked: Run) -> Result<String, String> {
     })?;
     if let Some((question, about)) = &question {
         confirmed(windows, window, question, about, value.as_deref())?;
+        presence::may_act(who)?;
+    } else {
+        unasked()?;
     }
     let of = name.clone();
     windows.on(Which::At(window), WAIT, move |app, _, cx| {
@@ -357,6 +370,33 @@ fn run(windows: &Windows, asked: Run) -> Result<String, String> {
         || "Done.".to_owned(),
         |offer| format!("Done.\n{}", described(offer)),
     ))
+}
+
+/// The user has a question before them.
+static ASKING: AtomicBool = AtomicBool::new(false);
+
+struct Asking;
+
+impl Asking {
+    fn begin() -> Self {
+        ASKING.store(true, Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        ASKING.store(false, Ordering::SeqCst);
+    }
+}
+
+/// An error while the user answers a question: no other agent changes then
+/// what it is about.
+fn unasked() -> Result<(), String> {
+    if ASKING.load(Ordering::SeqCst) {
+        return Err("the user is being asked something: wait for their answer".to_owned());
+    }
+    Ok(())
 }
 
 /// Asks the user `question` over their window: an error unless they say
@@ -387,6 +427,7 @@ fn confirmed(
     }
     let question = question.to_owned();
     let (tell, told) = mpsc::channel();
+    let _asking = Asking::begin();
     windows.on(Which::At(window), WAIT, move |_, window, cx| {
         let answers = &["Yes", "No"];
         let answer = window.prompt(PromptLevel::Warning, &question, Some(&detail), answers, cx);

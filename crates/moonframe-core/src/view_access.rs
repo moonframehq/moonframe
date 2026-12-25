@@ -207,6 +207,8 @@ enum Flow {
 struct Reading<'r> {
     reaches: &'r dyn Fn(&str) -> bool,
     left: Cell<usize>,
+    /// It reads closed menus, dialogs and panes too.
+    closed: bool,
 }
 
 impl<'r> Reading<'r> {
@@ -214,6 +216,7 @@ impl<'r> Reading<'r> {
         Self {
             reaches,
             left: Cell::new(MAX_VISITS),
+            closed: false,
         }
     }
 
@@ -431,7 +434,7 @@ impl Workspace {
             Node::List(list) => list.start,
             _ => 0,
         };
-        for (index, child) in self.children(at).into_iter().enumerate() {
+        for (index, child) in self.children(at, reading.closed).into_iter().enumerate() {
             let entered = child.owner != at.owner
                 || matches!(
                     at.node,
@@ -455,7 +458,7 @@ impl Workspace {
     }
 
     /// What shows inside `at`: components and mounted mods read through.
-    fn children<'w>(&'w self, at: Visited<'w>) -> Vec<Visited<'w>> {
+    fn children<'w>(&'w self, at: Visited<'w>, closed: bool) -> Vec<Visited<'w>> {
         let owner = at.owner;
         let all = |nodes: &'w [Node]| nodes.iter().map(move |node| Visited { node, owner });
         let view = |name: &'w str| {
@@ -469,12 +472,12 @@ impl Workspace {
             Node::Split(split) => split
                 .panes
                 .iter()
-                .filter(|pane| pane.visible)
+                .filter(|pane| closed || pane.visible)
                 .flat_map(|pane| all(&pane.children))
                 .collect(),
             Node::Popover(popover) => {
                 let mut nodes: Vec<_> = all(&popover.anchor).collect();
-                if popover.open {
+                if closed || popover.open {
                     nodes.push(Visited {
                         node: &popover.content,
                         owner,
@@ -482,7 +485,7 @@ impl Workspace {
                 }
                 nodes
             },
-            Node::Overlay(overlay) if overlay.open => vec![Visited {
+            Node::Overlay(overlay) if closed || overlay.open => vec![Visited {
                 node: &overlay.content,
                 owner,
             }],

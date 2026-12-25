@@ -380,9 +380,11 @@ fn an_acts_target_is_the_drawn_node_and_says_what_to_ask_first() {
         return ui.column {
           ui.button { "Wipe", msg = "wipe", asks = "Delete everything?" },
           ui.row { msg = "send", asks = "Send it?", ui.text "Send" },
-          ui.overlay { open = true, keys = { x = "wipe" }, content = ui.column {
+          ui.overlay { open = true, keys = { x = "wipe", a = "archive" }, content = ui.column {
               ui.button { "Keep", msg = "keep" } } },
           ui.input { id = "q", placeholder = "Search", change = "typed" },
+          ui.popover { open = false, content = ui.item { "Archive", msg = "archive", asks = "Archive it?" },
+              ui.button { "Menu", msg = "menu" } },
           ui.popover { open = true, content = ui.column {
               ui.item { "Spend", msg = "spend", asks = "Pay 3?" } }, ui.button { "More", msg = "more" } },
         }
@@ -409,6 +411,11 @@ fn an_acts_target_is_the_drawn_node_and_says_what_to_ask_first() {
     assert_eq!(
         asks("button", "Keep", ViewAct::Press("x".into())).as_deref(),
         Some("Delete everything?")
+    );
+    // Also when its control is in a closed menu.
+    assert_eq!(
+        asks("button", "Keep", ViewAct::Press("a".into())).as_deref(),
+        Some("Archive it?")
     );
     assert_eq!(
         asks("popover", "", ViewAct::Select("Spend".into())).as_deref(),

@@ -96,6 +96,8 @@ pub(crate) struct Plan {
     pub(crate) acting: Acting,
     /// The question the user answers first.
     pub(crate) asks: Option<String>,
+    /// What the field holds that a key would send.
+    pub(crate) typed: Option<String>,
 }
 
 impl Presence {
@@ -246,7 +248,7 @@ impl Presence {
                 // It says so until the user lets it.
                 Some(Hold::Stopped) => true,
                 Some(Hold::Paused) if past >= FORGETS => {
-                    held::set(&agent.who, None);
+                    held::run_out(&agent.who);
                     false
                 },
                 Some(Hold::Paused) => true,
@@ -256,12 +258,16 @@ impl Presence {
         agents.len() != before
     }
 
-    /// Pauses those `is` says are where the user is, unless they are held
-    /// already; whether any was.
+    /// Pauses those `is` says are where the user is; one paused already stays
+    /// so for longer. Whether any was.
     fn pause(&self, is: impl Fn(&Agent) -> bool) -> bool {
         let mut paused = false;
         for agent in self.0.borrow_mut().iter_mut() {
-            if held::of(&agent.who).is_none() && agent.seen.elapsed() < LINGERS && is(agent) {
+            let there = match held::of(&agent.who) {
+                None => agent.seen.elapsed() < LINGERS,
+                Some(hold) => hold == Hold::Paused,
+            };
+            if there && is(agent) {
                 held::set(&agent.who, Some(Hold::Paused));
                 agent.seen = Instant::now();
                 paused = true;
@@ -316,7 +322,7 @@ impl crate::app::MoonframeApp {
         cx: &mut Context<Self>,
     ) -> Result<(Plan, Option<mpsc::Receiver<bool>>), String> {
         let (name, may) = self.agent_view(asked)?;
-        let plan = self.agent_plan(asked, reference, act)?;
+        let plan = self.agent_plan(asked, reference, act, cx)?;
         let told = self.presence.go(who, &name, (reference, act), may);
         cx.notify();
         Ok((plan, told))
@@ -328,13 +334,24 @@ impl crate::app::MoonframeApp {
         asked: &str,
         reference: &str,
         act: &ViewAct,
+        cx: &App,
     ) -> Result<Plan, String> {
         let (name, may) = self.agent_view(asked)?;
         let reaches = |owner: &str| may.contains(agent_mod(owner));
         let target = self
             .workspace
             .view_target(&name, &reaches, reference, act)?;
+        let typed = match &target.acting {
+            Acting::FieldKey {
+                owner, id, value, ..
+            } => {
+                let live = id.as_ref().and_then(|id| self.inputs.text(owner, id, cx));
+                Some(live.unwrap_or_else(|| value.clone()))
+            },
+            _ => None,
+        };
         Ok(Plan {
+            typed,
             acting: target.acting,
             asks: target.asks,
         })
@@ -350,7 +367,7 @@ impl crate::app::MoonframeApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        if self.agent_plan(asked, reference, act).as_ref() != Ok(plan) {
+        if self.agent_plan(asked, reference, act, cx).as_ref() != Ok(plan) {
             return Err(
                 "the view changed on the way there, and nothing was done: look again".to_owned(),
             );

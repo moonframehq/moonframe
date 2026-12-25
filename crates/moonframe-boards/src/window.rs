@@ -4,7 +4,7 @@
 
 use {
     crate::desk::Desk,
-    moonframe_core::Data,
+    moonframe_core::{Data, agent_mod},
     moonframe_providers::{Editable, Handle, from_json, native::Origin},
     serde_json::{Value, json},
     std::{
@@ -126,6 +126,13 @@ impl Views {
     /// `from` shows none any more.
     pub(crate) fn leave(&self, from: &str, origin: Origin) {
         self.lock().leave(from, origin);
+    }
+
+    /// The chat of `window` is gone: nothing in its window shows a board.
+    pub(crate) fn end(&self, window: &str) {
+        self.lock()
+            .views
+            .retain(|view| agent_mod(&view.from).split('#').next() != Some(window));
     }
 
     /// The board `from` shows.

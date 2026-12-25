@@ -281,6 +281,10 @@ draws one with its `board` prop, and Simple's chats draw on them.
 - **A copy of a chat holds its boards as they were when it was sent**, at most
   600 KiB of them. Its reader can change them, for themselves only. One that
   does not fit is listed with what the copy leaves out.
+- **A change made in a window counts as yours**, for undo too. An agent writes
+  its window's code, so that code can make a change that reads as yours, on the
+  boards its chat may use. Telling your hand from the window's needs the host
+  to draw the board's tools.
 - **Nothing on screen deletes a board.** The provider can (`remove`, for the
   mods in `[settings] managers`).
 

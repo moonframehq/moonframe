@@ -4,7 +4,10 @@
 
 use std::{
     collections::BTreeMap,
-    sync::{Condvar, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Condvar, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -21,6 +24,8 @@ pub(crate) enum Hold {
 }
 
 static HELD: Mutex<BTreeMap<String, Hold>> = Mutex::new(BTreeMap::new());
+/// Counts the pauses that ran out, which is no yes from the user.
+static RAN_OUT: AtomicU64 = AtomicU64::new(0);
 static CHANGED: Condvar = Condvar::new();
 
 fn held() -> MutexGuard<'static, BTreeMap<String, Hold>> {
@@ -36,6 +41,16 @@ pub(super) fn set(who: &str, hold: Option<Hold>) {
         Some(hold) => held().insert(who.to_owned(), hold),
         None => held().remove(who),
     };
+    CHANGED.notify_all();
+}
+
+/// The pause of `who` ran out: a call that waited for it is refused, and only
+/// a new one goes on.
+pub(super) fn run_out(who: &str) {
+    let mut held = held();
+    RAN_OUT.fetch_add(1, Ordering::SeqCst);
+    held.remove(who);
+    drop(held);
     CHANGED.notify_all();
 }
 
@@ -57,16 +72,19 @@ pub(crate) fn may_act(who: &str) -> Result<(), String> {
 fn may_act_within(who: &str, waits: Duration) -> Result<(), String> {
     let until = Instant::now() + waits;
     let mut now = held();
+    let ran_out = RAN_OUT.load(Ordering::SeqCst);
+    let paused = || {
+        Err("the user paused you, as they are using the window: nothing was done. Say what you were about to do, and wait for them".to_owned())
+    };
     loop {
         let left = until.saturating_duration_since(Instant::now());
         match hold(&now, who) {
+            None if RAN_OUT.load(Ordering::SeqCst) != ran_out => return paused(),
             None => return Ok(()),
             Some(Hold::Stopped) => {
                 return Err("the user stopped you using the app: nothing was done. Don't try again until they press Allow on the window".to_owned());
             },
-            Some(Hold::Paused) if left.is_zero() => {
-                return Err("the user paused you, as they are using the window: nothing was done. Say what you were about to do, and wait for them".to_owned());
-            },
+            Some(Hold::Paused) if left.is_zero() => return paused(),
             Some(Hold::Paused) => {
                 now = CHANGED
                     .wait_timeout(now, left)
@@ -96,6 +114,13 @@ mod tests {
         let waiting = std::thread::spawn(move || may_act_within("held-1", long));
         set("held-1", None);
         assert!(waiting.join().unwrap().is_ok());
+        // One that ran out lets no call through that waited for it.
+        set("held-3", Some(Hold::Paused));
+        let waiting = std::thread::spawn(move || may_act_within("held-3", long));
+        std::thread::sleep(Duration::from_millis(200));
+        run_out("held-3");
+        assert!(waiting.join().unwrap().unwrap_err().contains("paused"));
+        assert!(may_act("held-3").is_ok());
         set("held-1", Some(Hold::Stopped));
         assert!(
             may_act_within("held-1", long)
