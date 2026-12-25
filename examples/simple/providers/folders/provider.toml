@@ -1,0 +1,12 @@
+# The user's folders, for `folder-window` to show them: what is in each, live,
+# and a look at the file picked. Only the folder browser (mods/folder-browser)
+# may ask, and only it hears: `app.folders` says no more than that it is
+# there, as the windows agents write read all of `app` and can show a web
+# page. It opens files in their own apps, starts no program
+# and changes nothing. Native: Rust built
+# into the app (crates/moonframe/src/natives/folders.rs, the `fs` feature).
+interval = 60.0
+kind     = "native"
+
+[settings]
+readers = ["folder-browser"]

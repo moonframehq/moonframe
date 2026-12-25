@@ -40,6 +40,8 @@ pub(super) struct Worker {
     pub(super) stop: Arc<AtomicBool>,
     /// Counts from when it started, so that no two launches share one.
     pub(super) revision: u64,
+    /// Changes only after a removal commits, including retention sweeps.
+    pub(super) deletions: u64,
     /// Something a list shows changed since `app.chat.history` last did.
     pub(super) changed: bool,
     pub(super) purge: bool,
@@ -326,6 +328,9 @@ impl Worker {
             db.set("purge", 1)?;
             Ok(gone)
         })?;
+        if !gone.is_empty() {
+            self.deletions += 1;
+        }
         versions::closed(&self.shared, &gone);
         self.deleted.extend(gone.into_iter().map(|(id, _)| id));
         self.unheard.retain(|(n, _)| !chats.contains(n));
@@ -402,7 +407,9 @@ impl Worker {
                     time: now,
                     working: &working(),
                 };
-                self.db.page(place, after, pages::limit(message), &now)?
+                let mut page = self.db.page(place, after, pages::limit(message), &now)?;
+                page["deletions"] = json!(self.deletions);
+                page
             },
             "read_chat" => {
                 let words = message.get("words").and_then(Value::as_str);
@@ -425,7 +432,8 @@ impl Worker {
                     self.db
                         .search(named()?, within, after, pages::limit(message), &now)?;
                 hits["seq"] = message.get("seq").cloned().unwrap_or_default();
-                return Ok(Some(hits));
+                hits["deletions"] = json!(self.deletions);
+                hits
             },
             "open_past" => {
                 self.open(named()?, &ask.owner, on("wake") == Some(true))?;

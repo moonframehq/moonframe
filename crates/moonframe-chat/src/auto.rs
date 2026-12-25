@@ -63,6 +63,11 @@ pub(crate) struct Autos {
 pub(crate) type View = (Origin, String);
 
 impl Autos {
+    #[cfg(unix)]
+    pub(crate) fn occupied(&self, id: &str) -> bool {
+        self.on.contains_key(id) || self.holds(id)
+    }
+
     fn hold(&mut self, chat: &str, view: View, held: bool) {
         let hold = (chat.to_owned(), view);
         if held {

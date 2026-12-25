@@ -209,3 +209,45 @@ fn permission_denied_on_connect_ends_chat_without_retrying() {
         Phase::Ended(_)
     ));
 }
+
+#[cfg(unix)]
+#[test]
+fn recovery_answers_waiting_chats_once_and_keeps_held_chats_manual() {
+    let mut state = State::default();
+    state.scheduler.begin_recovery();
+    let mut peers = Vec::new();
+    for id in ["normal", "held"] {
+        let ((reader, writer), peer) = connection::pair();
+        peers.push((reader, peer));
+        let mut chat = chat(id, Some(writer));
+        let mut snapshot = serde_json::to_value(Transcript::default()).unwrap();
+        snapshot["modes"] = json!({"current":"full-access", "available":[]});
+        snapshot["permissions"] = json!([{"id":7, "title":"Edit",
+            "options":[{"id":"once", "kind":"allow_once", "name":"Yes"}]}]);
+        chat.transcript = Some(serde_json::from_value(snapshot).unwrap());
+        state.chats.push(chat);
+    }
+    recover_permissions(
+        &mut state,
+        std::collections::HashSet::from(["held".to_owned()]),
+    );
+    let normal = state.chat_mut("normal").unwrap();
+    assert_eq!(normal.writer.as_ref().unwrap().answered.len(), 1);
+    // Another server event can arrive before it removes the request.
+    assert!(answer_own(normal, false));
+    assert_eq!(normal.writer.as_ref().unwrap().answered.len(), 1);
+    assert!(
+        state
+            .chat("held")
+            .unwrap()
+            .writer
+            .as_ref()
+            .unwrap()
+            .answered
+            .is_empty()
+    );
+    assert!(
+        matches!(read_frame::<_, ClientMessage>(&mut peers[0].1.0).unwrap(),
+        Some(ClientMessage::Command { command: Command::Answer { permission, .. }, .. }) if permission.0 == 7)
+    );
+}

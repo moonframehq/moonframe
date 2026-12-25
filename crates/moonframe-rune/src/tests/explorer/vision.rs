@@ -118,7 +118,7 @@ fn explain_preview_and_undo() {
         let start = Instant::now();
         let (written, next) = session.publish(dir.path(), &w.state.workspace());
         previous = next;
-        w.state.watching.as_ref().unwrap().wait_for_full(&signals);
+        w.state.watching.as_mut().unwrap().wait_and_stop(&signals);
         w.frame(FRAME);
         assert!(w.stats.commits > commits);
         settle(&mut w);

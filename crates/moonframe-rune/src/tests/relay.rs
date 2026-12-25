@@ -407,7 +407,7 @@ impl shared::ReviewHost for Runtime<Ui> {
             .unwrap(),
         );
         let written = patch.write(root);
-        w.state.watching.as_ref().unwrap().wait_for_full(&wakes);
+        w.state.watching.as_mut().unwrap().wait_and_stop(&wakes);
         let commits = w.stats.commits;
         w.frame(FRAME);
         assert!(w.stats.commits > commits);
@@ -489,7 +489,7 @@ impl shared::explorer::ExplorerHost for Runtime<Ui> {
             .unwrap(),
         );
         shared::explorer::publish_approved(root, approved);
-        self.state.watching.as_ref().unwrap().wait_for_full(&wakes);
+        self.state.watching.as_mut().unwrap().wait_and_stop(&wakes);
         let commits = self.stats.commits;
         self.frame(FRAME);
         assert!(self.stats.commits > commits);

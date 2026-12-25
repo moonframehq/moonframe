@@ -82,7 +82,15 @@ impl App {
         lock(&self.shared).chats[0].transcript = Some(transcript("idle", prompts));
         watch(&self.shared, &self.host);
         let until = Instant::now() + Duration::from_secs(20);
-        while shared(&lock(&self.shared))["window-1"]["count"] != versions {
+        // A turn without edits leaves the count unchanged. Wait until the
+        // reader has finished before the next turn can change the files.
+        loop {
+            let state = lock(&self.shared);
+            if !state.versions.waits(&state.chats[0]) {
+                assert_eq!(shared(&state)["window-1"]["count"], versions);
+                return;
+            }
+            drop(state);
             assert!(Instant::now() < until, "no version {versions}");
             thread::sleep(Duration::from_millis(5));
         }

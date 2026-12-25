@@ -361,6 +361,7 @@ fn worker(dir: &Path) -> Worker {
         host,
         stop: Arc::default(),
         revision: 0,
+        deletions: 0,
         changed: false,
         purge: false,
         unkept: Vec::new(),
