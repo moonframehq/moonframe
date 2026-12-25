@@ -176,6 +176,11 @@ fn a_file_that_is_a_link_is_not_the_windows() {
     std::fs::write(folder.join("main.luau"), "x").unwrap();
     assert_eq!(ask("main.luau"), "plain\n");
     assert_eq!(ask("components/row.luau"), "plain\n");
+    // One that is not whole would be looked for in another folder.
+    for other in ["main.luau", "./main.luau", "/tmp/main.luau"] {
+        let said = run(home.path(), &plain(&there, &[other.to_owned()])).1;
+        assert_eq!(said, "", "{other}");
+    }
     std::os::unix::fs::symlink(root.join(".bashrc"), folder.join("a.luau")).unwrap();
     assert_eq!(ask("a.luau"), "");
     std::os::unix::fs::symlink(&root, folder.join("components")).unwrap();

@@ -2,6 +2,10 @@
 //! here does (see `own`). Its edit is let through once that computer said that
 //! no file it names is a link: one could lead to any file there. All else, and
 //! what can't be looked at, waits on the user.
+//!
+//! The agent writes after that look, so a program it left running there could
+//! put a link in between. That reaches files of that computer only, which such
+//! a program can write as it is.
 
 use {
     super::{attach, scripts},

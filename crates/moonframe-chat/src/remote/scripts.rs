@@ -296,12 +296,14 @@ printf 'at %s\\n' \"$file\"
 }
 
 /// Says `plain` where the window's folder, its `components` and `paths`, files
-/// in them by name, are no links: an edit of them changes nothing else.
+/// in them by name, are no links: an edit of them changes nothing else. A path
+/// that is not whole, or not in the folder, is never `plain`.
 pub(super) fn plain(place: &Place, paths: &[String]) -> String {
     let paths: Vec<String> = paths.iter().map(|path| shell_quote(path)).collect();
     format!(
         "{}[ \"$(cd \"$dir\" && pwd -P)\" = \"$dir\" ] || exit 0
 for path in \"$dir/components\" {}; do
+  case \"$path\" in \"$dir\"/*) ;; *) exit 0;; esac
   [ ! -L \"$path\" ] || exit 0
 done
 echo plain

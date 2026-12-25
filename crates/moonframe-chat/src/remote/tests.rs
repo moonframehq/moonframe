@@ -143,6 +143,15 @@ fn only_edits_of_its_own_window_may_go_unasked() {
         assert_eq!(answers(&other, "edit"), 0, "{other}");
     }
     assert!(own::edits_there(&asked("~/x/main.luau", "edit"), "~/x").is_empty());
+    // What is looked at there is always a whole path in the window's folder.
+    for path in ["main.luau", "components/row.luau", "./main.luau"] {
+        for edit in own::edits_there(&asked(&format!("{cwd}/{path}"), "edit"), &cwd) {
+            assert!(!edit.paths.is_empty());
+            let inside = format!("{cwd}/");
+            assert!(edit.paths.iter().all(|path| path.starts_with(&inside)));
+        }
+        assert!(own::edits_there(&asked(path, "edit"), "").is_empty());
+    }
 }
 
 #[test]
