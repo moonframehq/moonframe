@@ -41,4 +41,5 @@ providers = [
   "msgvault",
   "places",
   "projects",
+  "shared",
 ]
