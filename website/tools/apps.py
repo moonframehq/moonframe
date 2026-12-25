@@ -395,6 +395,7 @@ def build(verify):
         item["name"]: {key: escape(item[key]) for key in ("title", "cask", "description")}
         for item in json.loads(manifests)
     }
+    folders = {item["name"]: item["folder"] for item in json.loads(manifests)}
     unix_only = {item["name"] for item in json.loads(manifests) if not item["windows"]}
     pages = {}
     for position, app in enumerate(entries, 1):
@@ -418,7 +419,7 @@ def build(verify):
         app["source"] = f'https://github.com/{app["repo"]}'
         if app["repo"] == PROJECT:
             app.update(releases[slug])
-            app["source"] += f"/tree/main/examples/{slug}"
+            app["source"] += f"/tree/main/{folders[slug]}"
             app["version"] = catalog["release"]
             app["tag"] = "apps-v" + app["version"]
             # An app added since the last apps release has no assets yet.

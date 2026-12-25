@@ -230,7 +230,7 @@ Lessons:
    commit, with the diff reviewed before acceptance and undo for the whole
    run.
 7. **Obsidian compatibility:** yes.
-8. **Name:** Commonplace (`examples/commonplace`, `crates/moonframe-notes`).
+8. **Name:** Commonplace (`apps/commonplace`, `crates/moonframe-notes`).
 9. **Search:** qmd-style hybrid search (3.4).
 10. **Imports** from the well-known apps (3.7). There is no existing vault
     to start from.
@@ -398,7 +398,7 @@ growing vault never grows what gets published.
   reject or undo for the whole run (`Keeper`, `moonframe-history`).
 - **Scheduling:** a nightly lint, using Pilot's scheduled runs as the model.
 
-### 3.6 The app: `examples/commonplace`
+### 3.6 The app: `apps/commonplace`
 
 - **Layout:** `side-panels`.
   - Left: Inbox, Today, Notes, Wiki, Raw, Tags, saved searches.
@@ -511,7 +511,7 @@ small PR. Nothing is appended to shared files.
 **2026-11-10**
 
 - **Phase 0 is done.**
-  - The vault format spec is in `examples/commonplace/VAULT.md`.
+  - The vault format spec is in `apps/commonplace/VAULT.md`.
   - The fixture vault of Obsidian edge cases is in
     `crates/moonframe-notes/tests/fixtures/vault`.
 - **Phase 1 engine** (`crates/moonframe-notes`, plus the `commonplace`
@@ -521,7 +521,7 @@ small PR. Nothing is appended to shared files.
     rename with link rewriting.
   - 44 tests pass.
   - Not built yet: the file watcher, which belongs in the provider.
-- **The app** (`examples/commonplace`):
+- **The app** (`apps/commonplace`):
   - View > Library / Journal / Workspace Layout (⌥⌘1, ⌥⌘2, ⌥⌘3), with the
     choice kept across launches.
   - All three layouts show demo data until the provider exists.

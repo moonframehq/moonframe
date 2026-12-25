@@ -1,5 +1,5 @@
 //! Commonplace's notes engine: a vault of markdown files (Obsidian's
-//! format, see `examples/commonplace/VAULT.md`) and a derived SQLite index
+//! format, see `apps/commonplace/VAULT.md`) and a derived SQLite index
 //! of its notes, links, tags, tasks and text.
 //!
 //! The files are the truth. The index (`.commonplace/index.sqlite`) is only

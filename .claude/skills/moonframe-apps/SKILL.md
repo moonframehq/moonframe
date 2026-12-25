@@ -123,7 +123,7 @@ temporary one to try things without touching the user's).
 
 Turning a screenshot or a mockup into an app, read it in this order, and
 reach for these before writing anything new. The **moonframe-components**
-skill has each one's props; the apps in `examples/` use all of them.
+skill has each one's props; the apps in `apps/` and `examples/` use all of them.
 
 **The frame**
 | The design has | Use |
@@ -333,7 +333,9 @@ counts, and memory a call took and gave back within itself does not.
 
 ## Examples
 
-`examples/` has its apps and a package two of them share; read them first:
+`examples/` has its apps and a package two of them share, and `apps/` the Luau
+ones that are products (**cabinet**, a file browser; **commonplace**, notes and
+a wiki; **folio**, a writing app); read them first:
 
 - **sessions**: repositories as sessions with a shell each and their changes.
 - **workbench**: terminal tabs, an editor with highlighting, files and

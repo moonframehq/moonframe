@@ -1,6 +1,6 @@
 # Cabinet: a local file browser inspired by macOS Finder
 
-Cabinet lives in `examples/cabinet`. It uses a reusable native filesystem
+Cabinet lives in `apps/cabinet`. It uses a reusable native filesystem
 provider (`crates/moonframe-fs`) and Moonframe's UI component library.
 
 See the [next-generation implementation plan](cabinet-next.md) for parallel
@@ -128,13 +128,13 @@ re-reading unchanged folders.
   - `{ set_tags = { path = path, tags = { ... } } }` — macOS Finder tags via
     xattrs.
 
-### 2. Example app: `examples/cabinet/`
+### 2. Example app: `apps/cabinet/`
 
 Organized by responsibility so every file stays well under the 1,000-line
 limit:
 
 ```text
-examples/cabinet/
+apps/cabinet/
 ├── moonframe.toml          # App manifest, keep = ["feedback"]
 ├── main.luau               # Window frame, macOS menus, top-level split layout
 ├── style.luau              # Light/dark Cabinet palette & density tokens
@@ -199,7 +199,7 @@ examples/cabinet/
 - Add `crates/moonframe-fs` (read-only listing, locations/volumes, sorting,
   hidden-files toggle, FSEvents watching via `notify`, `open` with default app)
   wired behind an `fs` Cargo feature (enabled in default starter builds).
-- Build `examples/cabinet` shell (`moonframe.toml`, `main.luau`, `style.luau`,
+- Build `apps/cabinet` shell (`moonframe.toml`, `main.luau`, `style.luau`,
   `menus`), sidebar, toolbar (back/forward, sort, filter), virtualized List
   view, breadcrumb path bar, and status bar.
 - Full keyboard navigation (`Up`/`Down`, `Cmd+Up`, `Cmd+Down`, `Cmd+[`/`]`,

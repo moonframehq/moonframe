@@ -23,7 +23,7 @@ host-scoped typed shelf, application discovery, explicit player choice and
 foreign export adapters from `moonframe-desktop` and
 `moonframe-providers::desktop::shelf`.
 
-Cabinet's existing path shelf (`examples/cabinet/components/cabinet-shelf.luau`)
+Cabinet's existing path shelf (`apps/cabinet/components/cabinet-shelf.luau`)
 and Player's native file drop (`examples/player/main.luau`) stay intact.
 
 ## Exercising with the dedicated host fixture

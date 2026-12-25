@@ -2,7 +2,7 @@
 
 **Design follow-up:** [Infinite Cabinet and Living Lenses](cabinet-atlas.md) · [interactive study and five concept boards](../design/cabinet/atlas/README.md). The phases below retain their original baseline.
 
-Implementation roadmap, not a list of shipped features. [Cabinet today](../examples/cabinet/README.md) · [original plan](cabinet.md) · [measurement method](../scripts/finderbench/README.md). Baseline for this plan: `03332651`. Rebaseline before changing a hot path.
+Implementation roadmap, not a list of shipped features. [Cabinet today](../apps/cabinet/README.md) · [original plan](cabinet.md) · [measurement method](../scripts/finderbench/README.md). Baseline for this plan: `03332651`. Rebaseline before changing a hot path.
 
 **First release:** open a folder of 20,000 photographs, start scrolling before the first decode finishes, reverse direction, enlarge a tile, open Quick Look and return to the same place. The browser stays interactive, sharp thumbnails appear where the eye is looking, and the user never waits for an animation. Build and measure that sequence before adding background indexing or a new navigation model.
 
@@ -11,7 +11,7 @@ Implementation roadmap, not a list of shipped features. [Cabinet today](../examp
 | Existing path | Keep | Missing piece |
 | --- | --- | --- |
 | `crates/moonframe-fs/src/{dir,listing,workers,watch}.rs` | Immutable virtual listings, cached indexes, scan and preview generations, separate FIFO writes | Stable item and content identities, progressive cold listings, bounded thumbnail work independent of the single preview |
-| `examples/cabinet/components/cabinet-{list,icons,columns,gallery}.luau` | Virtual rows, row memoization, shared folder artwork | Image tiles currently pass the source path to `ui.image`; request a size-specific representation instead. A folder listing is not a grant to display arbitrary source files. |
+| `apps/cabinet/components/cabinet-{list,icons,columns,gallery}.luau` | Virtual rows, row memoization, shared folder artwork | Image tiles currently pass the source path to `ui.image`; request a size-specific representation instead. A folder listing is not a grant to display arbitrary source files. |
 | `crates/moonframe/src/render/{list,images}.rs` and `render/list/sync.rs` | Visible window calculation, overscan, existing image restrictions | Distinguish visible from built rows; bind requests to actual painted tiles, not Luau evaluation. Avoid path resolution, metadata reads and full-image decoding on a frame. |
 | `crates/moonframe/src/motion.rs`, `motion/lists.rs`, `types/moonframe.d.luau` | Pane and state transitions, keyed enter/leave, animation speed, wheel/pinch and smart zoom | Interruption, cross-layout geometry matching, viewport anchoring and motion policy for shared content |
 | `crates/moonframe-media/engine/src/{files,thumbs,waveform}.rs` | Probe, filmstrip, peaks and scrub behavior | Demand-driven frame extraction with bounded cost; don't start a full media probe for each visible file |
@@ -218,7 +218,7 @@ Opt in per workspace. Detect repositories off-thread, reuse `moonframe-git` for 
 - **Correctness:** fake scheduler/clock tests for demand churn, duplicate consumers, stale completion, cache corruption, quota pressure and hidden windows. Real Luau workspace tests cover every view. Add platform decoder fixtures and portable fallback CI. Validate keyboard navigation, screen-reader names, contrast, high zoom and Reduce Motion.
 - **Performance:** run matching release builds back to back on the same hardware and replay the same inputs. Include `just finderbench`, the new thumbnail suite and frame logs (`profiler` + `MOONFRAME_FRAME_LOG`). Add `just tabbench` for shared renderer changes as a secondary regression check, not a Cabinet metric. Report negative results and variance, including any regression in plain folders with thumbnails off.
 - **Visual evidence:** capture the real app, light and dark, before/after at matching window sizes. Include loading, partial coverage, settled grid, Quick Look return, failed files and reduced-motion behavior. Record a short real-time navigation clip and a clearly labeled benchmark replay. Do not replace historical data with results from a different revision.
-- **Maintenance:** run `just types examples/cabinet`, `cargo test --locked --release -p moonframe-fs`, affected crate tests, format/lint, `just check-file-size` and `just check-sorted`. Keep runtime modules small and feature-gated. Document cache location, clearing, resource controls and unsupported formats in the example README.
+- **Maintenance:** run `just types apps/cabinet`, `cargo test --locked --release -p moonframe-fs`, affected crate tests, format/lint, `just check-file-size` and `just check-sorted`. Keep runtime modules small and feature-gated. Document cache location, clearing, resource controls and unsupported formats in the example README.
 - **Stop conditions:** do not increase worker count if coverage improves at the expense of input latency; do not ship persistent caches before revocation and eviction tests; do not add a second grid renderer before profiling the current virtual list; do not turn on background cataloging, folder sampling or semantic processing globally.
 
 ### First implementation PR
