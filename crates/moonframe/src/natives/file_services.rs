@@ -204,7 +204,7 @@ mod tests {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut app = Workspace::open_with(
             Roots::bundled(repo.join("app"), vec![], AppLayer {
-                path: repo.join("examples/cabinet"),
+                path: repo.join("apps/cabinet"),
                 keep: vec![],
             }),
             false,

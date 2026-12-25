@@ -270,7 +270,7 @@ def main() -> int:
     parser.add_argument("--app-dir", default="app", type=pathlib.Path)
     parser.add_argument("--definitions", default="types/moonframe.d.luau", type=pathlib.Path)
     parser.add_argument("--check", action="store_true")
-    parser.add_argument("--examples", nargs="*", default=[pathlib.Path("examples"), pathlib.Path("patterns")], type=pathlib.Path)
+    parser.add_argument("--examples", nargs="*", default=[pathlib.Path("apps"), pathlib.Path("examples"), pathlib.Path("patterns")], type=pathlib.Path)
     args = parser.parse_args()
 
     text = args.definitions.read_text()

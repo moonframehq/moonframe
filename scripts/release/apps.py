@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The example apps Moonframe's releases ship: each with a [release] table in
+"""The Luau apps (scripts/profiles.py) Moonframe's releases ship: each with a [release] table in
 its moonframe.toml, so an app opts in on a line of its own.
 
     apps.py names           one app folder name per line
@@ -22,7 +22,10 @@ import sys
 import tomllib
 
 ROOT = Path(__file__).resolve().parent.parent.parent
-EXAMPLES = ROOT / "examples"
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(ROOT / "scripts"))
+from profiles import profiles  # noqa: E402
+
 SHELLS = {"bash", "sh"}
 TOKEN = re.compile(r"moonframe-[a-z0-9]+(-[a-z0-9]+)*\Z")
 
@@ -53,12 +56,13 @@ def runtimes(folder, optional=()):
 
 def apps():
     found = []
-    for path in sorted(EXAMPLES.glob("*/moonframe.toml")):
+    for folder in profiles().values():
+        path = folder / "moonframe.toml"
         data = manifest(path)
         release = data.get("release")
         if release is None:
             continue
-        app = path.parent
+        app = folder
         name = data["app"]["name"]
         if name != app.name:
             raise SystemExit(f"{path}: released apps are named after their folder")
@@ -72,14 +76,15 @@ def apps():
         unknown = sorted(o for o in optional if not (app / "providers" / o / "provider.toml").is_file())
         if unknown:
             raise SystemExit(f"{path}: [release] optional names no provider of the app: {', '.join(unknown)}")
-        problems = [p for folder in folders(app, data) for p in runtimes(folder, optional if folder == app else ())]
+        problems = [p for part in folders(app, data) for p in runtimes(part, optional if part == app else ())]
         if problems:
             raise SystemExit(f"{path}: a released app needs nothing installed: " + "; ".join(problems))
         title = data["app"].get("title", name)
         windows = release.get("windows", True)
         if not isinstance(windows, bool):
             raise SystemExit(f"{path}: [release] windows is true or false")
-        found.append({"name": name, "title": title, "cask": cask, "description": description, "windows": windows})
+        found.append({"name": name, "title": title, "cask": cask, "description": description, "windows": windows,
+                      "folder": folder.relative_to(ROOT).as_posix()})
     if len({app["cask"] for app in found}) != len(found):
         raise SystemExit("two released apps share a cask")
     # Bundles and archives are named by title, spaces as dashes, on file

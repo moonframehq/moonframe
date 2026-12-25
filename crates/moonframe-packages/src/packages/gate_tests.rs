@@ -49,6 +49,7 @@ fn every_key_native_providers_trust_mods_by_is_a_gate() {
 #[test]
 fn every_setting_that_names_a_mod_is_a_gate() {
     let mut apps = folders(&repository().join("examples"));
+    apps.extend(folders(&repository().join("apps")));
     apps.push(repository().join("app"));
     let mut missing = BTreeSet::new();
     for app in apps {
