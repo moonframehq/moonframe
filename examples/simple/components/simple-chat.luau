@@ -5,6 +5,8 @@
 
 local agent_chat = use "agent-chat"
 local listing_card = use "listing-card"
+local simple_remote: any = use "simple-remote"
+local REMOTE: string = simple_remote {}
 
 type Props = { app: any, seat: number | string, window: number?, locates: boolean?, chat: string?, started: any, link: any, launcher: boolean?, loading: boolean?, room: any?, ideas: { any }?, saved: { any }?, seed: any, suggested: any, blank: boolean?, inside: string?, warm: boolean? }
 
@@ -407,14 +409,27 @@ end
 local function modes_of(app: any): { [string]: string }
 	-- Claude's is known before the agents are listed, or it ever ran.
 	local modes: { [string]: string } = { claude = "default" }
-	for agent, offered in (app.chat and app.chat.controls) or {} do
-		for _, choice in (offered.mode and offered.mode.choices) or {} do
-			if choice.id == "default" then
-				modes[agent] = choice.id
+	local service = app.chat or {}
+	for _, source in { service, table.unpack(service.hosts or {}) } :: { any } do
+		for agent, offered in source.controls or {} do
+			for _, choice in (offered.mode and offered.mode.choices) or {} do
+				if choice.id == "default" then
+					modes[agent] = choice.id
+				end
 			end
 		end
 	end
 	return modes
+end
+
+-- Whether the chat `id` runs on another computer.
+local function elsewhere(service: any, id: string?): boolean
+	for _, chat in if id and service then service.chats or {} else {} do
+		if chat.id == id then
+			return chat.host ~= nil
+		end
+	end
+	return false
 end
 
 return component {
@@ -474,7 +489,10 @@ return component {
 			-- A first prompt's `context` takes the brief's place, so a new chat in an
 			-- app's panel has its note in the brief, and later prompts in `context`.
 			brief = brief(app, window, props.locates, props.seed) .. if props.inside and not props.chat then `\n\n{inside(props.inside)}` else "",
-			context = if props.blank then BLANK elseif props.inside and props.chat then inside(props.inside) else nil,
+			-- A saved UI, or a tab here to fill, is changed where it is kept.
+			machines = props.seed == nil and not props.blank,
+			remote_brief = REMOTE,
+			context = if props.blank and not elsewhere(service, props.chat) then BLANK elseif props.inside and props.chat then inside(props.inside) else nil,
 			start = props.seed and { seed = props.seed.id, linked = props.seed.linked },
 			chip = props.seed and not props.seed.linked and { icon = "bookmark", label = props.seed.name, msg = { seed = false } } or nil,
 			agent = service and service.default,

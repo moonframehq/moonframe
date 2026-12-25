@@ -1,0 +1,188 @@
+use {
+    super::*,
+    std::{path::Path, process::Command},
+};
+
+/// Runs `script` as the other computer would, with `home` as its home.
+fn run(home: &Path, script: &str) -> (Option<i32>, String) {
+    let output = Command::new("/bin/sh")
+        .args(["-c", script])
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", home)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stdout).into_owned();
+    (output.status.code(), said)
+}
+
+fn place() -> Place {
+    Place::new(&EndpointId::random(), "window-7")
+}
+
+#[test]
+fn a_place_is_only_what_our_own_scripts_make() {
+    let place = place();
+    let first = place.cwd();
+    assert!(
+        first.starts_with("~/.local/state/moonframe/chats/"),
+        "{first}"
+    );
+    assert_eq!(Place::of(&first), Some(place.clone()));
+    let there = format!("/home/me/{}", first.trim_start_matches("~/"));
+    assert_eq!(place.found(&there), Some(there.clone()));
+    assert_eq!(Place::of(&there).unwrap().cwd(), there);
+    assert_eq!(place.found(&first), None, "not said where");
+    let key = first.split('/').nth(5).unwrap();
+    let other = EndpointId::random();
+    for odd in [
+        "/etc".to_owned(),
+        "/Users/me/.config/moonframe/profiles/simple/mods/window-1".to_owned(),
+        there.replace("window-7", "window-8"),
+        there.replace("window-7", "window-"),
+        there.replace("window-7", "x'y-7"),
+        there.replace(key, other.as_str()),
+        there.replace(key, ".."),
+        there.replace("/home/me", "/home/me/.."),
+        there.replace("/home/me", "/home/me\n/x"),
+        there.replace("moonframe/chats", "elsewhere"),
+    ] {
+        assert_eq!(place.found(&odd), None, "{odd}");
+    }
+}
+
+#[test]
+fn a_computer_without_the_program_says_so() {
+    let home = tempfile::tempdir().unwrap();
+    let endpoint = EndpointId::random();
+    let place = place();
+    let start = start(&Start {
+        place: &place,
+        endpoint: &endpoint,
+        agent: "claude",
+        load: None,
+        settings: None,
+        asks: true,
+    });
+    // One may be installed for all users of the computer the test runs on.
+    let installed = ["Sheprd", "Herdr"]
+        .iter()
+        .any(|app| Path::new(&format!("/Applications/{app}.app/Contents/MacOS")).is_dir());
+    if installed {
+        return;
+    }
+    for script in [probe(), agents(), multiplex(), start] {
+        assert_eq!(run(home.path(), &script).0, Some(NO_PROGRAM));
+    }
+    assert!(
+        !home.path().join(".local").exists(),
+        "nothing is left there"
+    );
+}
+
+#[test]
+fn what_never_ran_is_gone_and_ends_at_once() {
+    let home = tempfile::tempdir().unwrap();
+    let place = place();
+    let endpoint = EndpointId::random();
+    let gone = (Some(0), "gone\n".to_owned());
+    assert_eq!(run(home.path(), &look(&place, &endpoint)), gone);
+    let ended = (Some(0), "ended\n".to_owned());
+    assert_eq!(run(home.path(), &end(&place)), ended);
+    // A number left from before is another process's by now.
+    let folder = home.path().join(place.cwd().trim_start_matches("~/"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let pid = folder.parent().unwrap().join("pid");
+    std::fs::write(&pid, std::process::id().to_string()).unwrap();
+    assert_eq!(run(home.path(), &look(&place, &endpoint)), gone);
+    assert_eq!(run(home.path(), &end(&place)), ended);
+    assert!(!pid.exists());
+}
+
+#[test]
+fn a_window_is_read_once_until_it_changes() {
+    let home = tempfile::tempdir().unwrap();
+    let place = place();
+    let read = |had| run(home.path(), &window(&place, had)).1;
+    assert_eq!(read(None), "none\n");
+    let folder = home.path().join(place.cwd().trim_start_matches("~/"));
+    std::fs::create_dir_all(folder.join("components")).unwrap();
+    std::fs::write(folder.join("components/row.luau"), "row").unwrap();
+    assert_eq!(read(None), "none\n", "no main.luau yet");
+    std::fs::write(folder.join("main.luau"), "main\n").unwrap();
+    std::fs::write(folder.join("notes.txt"), "no").unwrap();
+    std::fs::write(home.path().join("secret.luau"), "secret").unwrap();
+    std::os::unix::fs::symlink(home.path().join("secret.luau"), folder.join("a.luau")).unwrap();
+    let first = read(None);
+    let (sum, files) = first.split_once('\n').unwrap();
+    assert_eq!(
+        files,
+        "file 5 main.luau\nmain\nfile 3 components/row.luau\nrow"
+    );
+    let sum = sum.strip_prefix("sum ").unwrap().parse().unwrap();
+    assert_eq!(read(Some(sum)), "same\n");
+    std::fs::write(folder.join("main.luau"), "more\n").unwrap();
+    assert!(read(Some(sum)).contains("more"));
+}
+
+#[test]
+fn a_file_goes_in_a_folder_of_its_own_and_only_whole() {
+    let home = tempfile::tempdir().unwrap();
+    let place = place();
+    let keep = |size| {
+        let script = receive(&place, "it's a.txt", size);
+        run(home.path(), &format!("printf notes | {{ {script} }}"))
+    };
+    let folder = home.path().join(place.cwd().trim_start_matches("~/"));
+    for n in 1..=2 {
+        let there = folder.join(format!("files/{n}/it's a.txt"));
+        assert_eq!(keep(5), (Some(0), format!("at {}\n", there.display())));
+        assert_eq!(std::fs::read_to_string(there).unwrap(), "notes");
+    }
+    assert_eq!(keep(6).0, Some(1));
+    assert!(!folder.join("files/3/it's a.txt").exists());
+}
+
+#[test]
+fn what_a_chat_starts_with_is_never_run_by_the_shell() {
+    let odd = "x'; touch /tmp/moonframe-odd; '";
+    let script = start(&Start {
+        place: &place(),
+        endpoint: &EndpointId::random(),
+        agent: odd,
+        load: Some(odd),
+        settings: Some(odd),
+        asks: false,
+    });
+    let quoted = shell_quote(odd);
+    let named = script.matches("touch").count();
+    assert!(named >= 3);
+    assert_eq!(script.matches(&quoted).count(), named);
+}
+
+#[test]
+fn a_file_that_is_a_link_is_not_the_windows() {
+    let home = tempfile::tempdir().unwrap();
+    // As the script that starts a chat says it: with links followed.
+    let root = home.path().canonicalize().unwrap();
+    let folder = root.join(place().cwd().trim_start_matches("~/"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let there = Place::of(folder.to_str().unwrap()).unwrap();
+    let ask = |name: &str| {
+        let path = folder.join(name).to_str().unwrap().to_owned();
+        run(home.path(), &plain(&there, &[path])).1
+    };
+    assert_eq!(ask("main.luau"), "plain\n", "one being made");
+    std::fs::write(folder.join("main.luau"), "x").unwrap();
+    assert_eq!(ask("main.luau"), "plain\n");
+    assert_eq!(ask("components/row.luau"), "plain\n");
+    // One that is not whole would be looked for in another folder.
+    for other in ["main.luau", "./main.luau", "/tmp/main.luau"] {
+        let said = run(home.path(), &plain(&there, &[other.to_owned()])).1;
+        assert_eq!(said, "", "{other}");
+    }
+    std::os::unix::fs::symlink(root.join(".bashrc"), folder.join("a.luau")).unwrap();
+    assert_eq!(ask("a.luau"), "");
+    std::os::unix::fs::symlink(&root, folder.join("components")).unwrap();
+    assert_eq!(ask("components/row.luau"), "");
+}

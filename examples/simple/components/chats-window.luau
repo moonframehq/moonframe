@@ -303,11 +303,10 @@ local function answered(state: State, view: View, msg: any): { any }?
 			row.id = `{row.app}:{row.session}`
 			table.insert(view.held.others, row)
 		end
-		local last = view.held.others[#view.held.others]
 		settle(state, view)
 		local asks = count(view)
 		local floor = view.held.floor
-		if floor and last and last.updated < floor and not msg.done then
+		if floor and msg.reached_at and msg.reached_at < floor and not msg.done then
 			-- Those still to come are older than any there is room for.
 			view.progress.done = true
 			table.insert(asks, { to = "provider:past", msg = { stop = true } })

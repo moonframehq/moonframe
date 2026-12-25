@@ -21,10 +21,10 @@
 //! Every chat, wherever it was had, is looked through with:
 //! - `{ find = true, id?, apps?, title?, project?, words?, days? | from?, to? }`,
 //!   answered in parts, newest first: `{ reply, action = "find", ok, rows, looked,
-//!   total, reached, today, more, done }`, `rows` being those since the last
-//!   part and `reached` how far back it got. `words` are looked for in all that
-//!   was said, each somewhere in the chat, and a row then has `before`, `found`
-//!   and `after`. Another `find` of the same mod ends it, as `{ stop = true }` does;
+//!   total, reached, reached_at, today, more, done }`, `rows` being those since
+//!   the last part and `reached` how far back it got (`reached_at` as a row's
+//!   `updated`). `words` are looked for in all that was said, each somewhere in
+//!   the chat, and a row then has `before`, `found` and `after`. Another `find` of the same mod ends it, as `{ stop = true }` does;
 //! - `{ count = { "<app>:<session>", .. } }`, how many messages those have, told
 //!   in parts as `{ counts, done }`. Another `count` of the same mod joins it,
 //!   its chats first, and is what the parts from then on answer;

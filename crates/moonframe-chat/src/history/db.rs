@@ -100,6 +100,16 @@ CREATE VIRTUAL TABLE words USING fts5(
 );
 ";
 
+/// The other computers chats run on. No part of [`VERSION`], as an app from
+/// before it reads the rest as well as ever.
+const HOSTS: &str = "
+CREATE TABLE IF NOT EXISTS hosts (
+    chat INTEGER PRIMARY KEY REFERENCES chats (n) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    name TEXT NOT NULL
+);
+";
+
 /// What is kept of a chat beside its words.
 #[derive(Clone, Debug)]
 pub(crate) struct Record {
@@ -107,6 +117,8 @@ pub(crate) struct Record {
     pub(super) owner: String,
     pub(super) agent: String,
     pub(super) cwd: String,
+    /// The computer it runs on when that is another: its id and name.
+    pub(super) host: Option<(String, String)>,
     pub(super) created: u64,
     pub(super) session: Option<String>,
     pub(super) favorite: bool,
@@ -122,6 +134,7 @@ impl Record {
             owner: chat.owner.clone(),
             agent: chat.agent.clone(),
             cwd: chat.cwd.clone(),
+            host: (chat.host.as_ref()).map(|host| (host.id.clone(), host.name.clone())),
             created: chat.created,
             session: chat.session.clone(),
             favorite: chat.favorite,
@@ -166,6 +179,7 @@ impl Db {
             change.pragma_update(None, "user_version", VERSION)?;
             change.commit()?;
         }
+        sqlite.execute_batch(HOSTS)?;
         Ok(Self { sqlite })
     }
 
@@ -243,6 +257,15 @@ impl Db {
                 i64::from(!record.old),
             ],
         )?;
+        if let Some((id, name)) = &record.host {
+            self.run(
+                "INSERT INTO hosts (chat, id, name)
+                 SELECT n, ?2, ?3 FROM chats WHERE id = ?1
+                 ON CONFLICT (chat) DO UPDATE SET id = ?2, name = ?3
+                 WHERE (id, name) IS NOT (?2, ?3)",
+                params![record.id, id, name],
+            )?;
+        }
         Ok(changed > 0)
     }
 

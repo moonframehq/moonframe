@@ -1,4 +1,7 @@
+// keep-sorted start
 mod find;
+mod window;
+// keep-sorted end
 
 use {
     super::*,
