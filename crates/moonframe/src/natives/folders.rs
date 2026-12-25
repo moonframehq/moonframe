@@ -12,9 +12,9 @@
 //!   which opens a file in its default app. Everything that would change a
 //!   file is left out, whoever asks.
 //! - `{ reveal = "<path>" }` shows it in the system's file browser, and never
-//!   opens it. `open` does the same for what would run rather than be read: an
-//!   app, or a file marked executable. Who wrote the window chose the path, so
-//!   a click on it must not start a program.
+//!   opens it. `open` does the same for all but the kinds of file known to be
+//!   read (`READ`), wherever a link or an alias leads. Who wrote the window
+//!   chose the path, so a click on it must not start a program.
 //! - `{ folder = false }` says this one was closed for others, opened since:
 //!   `look` opens it again.
 //!
@@ -50,6 +50,19 @@ const LOOKS: &[&str] = &[
     "stepping",
     "thumbs",
     "watch",
+    // keep-sorted end
+];
+
+/// Files that are read, looked at or played, by how their names end. Any other
+/// is shown in its folder: the kinds that start something have no end.
+const READ: &[&str] = &[
+    // keep-sorted start
+    "aac", "avif", "bmp", "c", "cpp", "css", "csv", "doc", "docx", "epub", "flac", "gif", "go", "h",
+    "heic", "htm", "html", "ics", "jpeg", "jpg", "json", "key", "log", "luau", "m4a", "m4v",
+    "markdown", "md", "mkv", "mov", "mp3", "mp4", "numbers", "odp", "ods", "odt", "ogg", "opus",
+    "pages", "pdf", "png", "ppt", "pptx", "rs", "rtf", "svg", "swift", "tif", "tiff", "toml",
+    "tsv", "txt", "wav", "webm", "webp", "xls", "xlsx", "xml", "yaml",
+    "yml",
     // keep-sorted end
 ];
 
@@ -199,44 +212,56 @@ fn package(_: &Path) -> bool {
     false
 }
 
+#[cfg(all(feature = "fs", target_os = "macos"))]
+fn resolve(path: &Path) -> Option<PathBuf> {
+    let target = (super::file_services::SERVICES.resolve)(path).ok()?;
+    target.canonicalize().ok()
+}
+
+#[cfg(not(all(feature = "fs", target_os = "macos")))]
+fn resolve(path: &Path) -> Option<PathBuf> {
+    path.canonicalize().ok()
+}
+
 /// What of `message` only looks around, and what to show in the system's file
 /// browser: what was asked to be, or to be opened when that could run it.
 fn looks_only(message: Data) -> (Data, Option<PathBuf>) {
     let Data::Map(mut fields) = message else {
         return (Data::Nil, None);
     };
-    let path = |value: &Data| {
+    let path = |value: Data| {
         let path = PathBuf::from(value.as_str()?);
         path.is_absolute().then_some(path)
     };
-    let mut revealed = fields.get("reveal").and_then(path);
-    if let Some(asked) = fields.get("open") {
-        let asked = path(asked);
-        if asked.as_deref().is_none_or(runs) {
-            fields.remove("open");
-            revealed = revealed.or(asked);
+    let mut revealed = fields.remove("reveal").and_then(path);
+    if let Some(asked) = fields.remove("open").and_then(path) {
+        // What is opened is the very path that was checked.
+        if let Some(file) = readable(&asked) {
+            fields.insert("open".into(), file.into());
+        } else {
+            revealed = revealed.or(Some(asked));
         }
     }
     fields.retain(|key, _| LOOKS.contains(&key.as_str()));
     (Data::Map(fields), revealed)
 }
 
-/// Whether opening `path` could start a program: an app and any other folder,
-/// or a file marked executable.
-fn runs(path: &Path) -> bool {
-    let Ok(meta) = path.metadata() else {
-        return false;
-    };
+/// Where `path` leads, when that is a file opening which only reads it. No
+/// when in doubt.
+fn readable(path: &Path) -> Option<String> {
+    let file = resolve(path)?;
+    let meta = file.metadata().ok()?;
+    let end = file.extension()?.to_str()?.to_ascii_lowercase();
     #[cfg(unix)]
     let executable = std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o111 != 0;
     #[cfg(not(unix))]
-    let executable = (path.extension().and_then(|end| end.to_str())).is_some_and(|end| {
-        [
-            "bat", "cmd", "com", "exe", "js", "lnk", "msi", "ps1", "scr", "vbs",
-        ]
-        .contains(&end.to_ascii_lowercase().as_str())
-    });
-    meta.is_dir() || executable
+    let executable = false;
+    if !meta.is_file() || executable || !READ.contains(&end.as_str()) {
+        return None;
+    }
+    let file = file.to_str()?;
+    // The file engine trims a path, which would then name another file.
+    (file.trim() == file).then(|| file.to_owned())
 }
 
 /// Shows `path` in the system's file browser, without opening it.
@@ -377,45 +402,61 @@ mod tests {
     }
 
     #[test]
-    fn what_would_run_is_shown_and_not_opened() {
+    fn what_could_run_is_shown_and_not_opened() {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("budget.csv");
-        fs::write(&file, "").unwrap();
-        let app = dir.path().join("Trip.app");
-        fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+        // As links in it lead: macOS keeps temporary files behind one.
+        let dir = dir.path().canonicalize().unwrap();
         let nothing = Data::Map(Default::default());
+        let file = |name: &str| {
+            let path = dir.join(name);
+            fs::write(&path, "").unwrap();
+            path
+        };
+        let shown = |path: PathBuf| {
+            for key in ["open", "reveal"] {
+                let asked = looks_only(ask(key, &path));
+                assert_eq!(asked, (nothing.clone(), Some(path.clone())));
+            }
+        };
 
-        let opened = ask("open", &file);
-        assert_eq!(looks_only(opened.clone()), (opened, None));
-        for key in ["open", "reveal"] {
-            let asked = looks_only(ask(key, &app));
-            assert_eq!(asked, (nothing.clone(), Some(app.clone())));
+        let budget = file("budget.CSV");
+        let opened = ask("open", &budget);
+        assert_eq!(looks_only(opened.clone()), (opened.clone(), None));
+        let app = dir.join("Trip.app");
+        fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+        shown(app.clone());
+        for name in [
+            "a.terminal",
+            "a.command",
+            "a.jar",
+            "a.inetloc",
+            "a.lnk",
+            "README",
+        ] {
+            shown(file(name));
         }
-        assert_eq!(
-            looks_only(ask("open", Path::new("~/Trip.app"))),
-            (nothing.clone(), None)
-        );
+        shown(dir.join("gone.txt"));
+        // Trimmed by the file engine, this would be the app.
+        shown(dir.join("Trip.app "));
+        for path in ["~/budget.csv", "budget.csv"] {
+            let asked = looks_only(ask("open", Path::new(path)));
+            assert_eq!(asked, (nothing.clone(), None));
+        }
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            let script = dir.path().join("trip.command");
-            fs::write(&script, "").unwrap();
+            use std::os::unix::fs::{PermissionsExt, symlink};
+            let script = file("script.txt");
             fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
-            let link = dir.path().join("notes");
-            std::os::unix::fs::symlink(&script, &link).unwrap();
-            for path in [script, link] {
-                assert_eq!(
-                    looks_only(ask("open", &path)),
-                    (nothing.clone(), Some(path))
-                );
-            }
+            shown(script);
+            // A link is what it leads to, whatever its name says.
+            symlink(&app, dir.join("app.txt")).unwrap();
+            shown(dir.join("app.txt"));
+            symlink(&budget, dir.join("link")).unwrap();
+            assert_eq!(looks_only(ask("open", &dir.join("link"))), (opened, None));
         }
         // An app is picked in its folder, not looked into.
         #[cfg(target_os = "macos")]
-        assert_eq!(
-            place(app.to_str().unwrap()),
-            Some((dir.path().to_owned(), Some(app)))
-        );
+        assert_eq!(place(app.to_str().unwrap()), Some((dir.clone(), Some(app))));
     }
 
     #[test]
