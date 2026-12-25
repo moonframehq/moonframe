@@ -9,6 +9,6 @@ pub(crate) fn sweep() -> impl IntoElement {
 
 pub(crate) fn window_closed(_: WindowId) {}
 
-pub(crate) fn keystroke(_: &Keystroke, _: &Window) -> bool {
+pub(crate) fn keystroke(_: &Keystroke, _: usize, _: &Window) -> bool {
     false
 }

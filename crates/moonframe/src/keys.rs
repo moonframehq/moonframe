@@ -73,6 +73,7 @@ pub(crate) fn intercept(cx: &mut Context<MoonframeApp>) -> Subscription {
                         app.input_keystroke(&event.keystroke, window, cx)
                             || (app.inputs.any_focused(window, cx)
                                 && app.paste_keystroke(&event.keystroke, window, cx))
+                            || crate::machine::keystroke(&event.keystroke, layer, window)
                             || crate::render::divider_keystroke(&event.keystroke, layer, window, cx)
                             || app.focus_keystroke(&event.keystroke, layer, window, cx)
                     },
@@ -80,7 +81,7 @@ pub(crate) fn intercept(cx: &mut Context<MoonframeApp>) -> Subscription {
                         app.input_keystroke(&event.keystroke, window, cx)
                             || app.paste_keystroke(&event.keystroke, window, cx)
                             || app.terminal_keystroke(&event.keystroke, window, cx)
-                            || crate::machine::keystroke(&event.keystroke, window)
+                            || crate::machine::keystroke(&event.keystroke, 0, window)
                             || crate::render::divider_keystroke(&event.keystroke, 0, window, cx)
                             || app.focus_keystroke(&event.keystroke, 0, window, cx)
                             || app.mod_keystroke(&event.keystroke, window, cx)

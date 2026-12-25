@@ -6,7 +6,8 @@
 -- last word. What an agent told of Sheprd's chat marks writes reads too:
 -- `:big[214 of 214]` is drawn larger. A line that is only a link to a
 -- Sheprd virtual machine, `[vm-ubuntu](machine:default)`, shows its screen
--- there, live while it is on screen (`machine-screen`).
+-- there, live while it is on screen (`machine-screen`), when the answer has
+-- an `id` of its own.
 
 type Props = {
 	text: string?,
@@ -418,7 +419,7 @@ return component {
 		["cursor"] = "the text is still being written: new words fade in, open marks style what follows them, and a dot follows the last word",
 		["link"] = "message a link click sends, with `url` added, as `markdown` sends it",
 		["to"] = "mod to send `link` to, if not the drawing one",
-		["id"] = "keeps the machines it shows apart from another answer's in the same mod (a message's id)",
+		["id"] = "the answer's own id, unique in the mod (a message's): with it, a line that is only `[label](machine:NAME)` shows that machine's screen; without, it stays a link",
 		["tooltips"] = "what a link to each address shows on hover, `{ [url] = text }`, over the link's own title (`[text](url \"title\")`): where a wrapped address leads",
 	},
 	styles = {
@@ -440,7 +441,9 @@ return component {
 			}
 		end
 		local text = props.text or ""
-		local parts = machine_parts(text)
+		-- Screens only for an answer with an id of its own: two answers
+		-- sharing one would share a screen and who drives it.
+		local parts = if props.id then machine_parts(text) else nil
 		if not parts then
 			return markdown(text, true)
 		end

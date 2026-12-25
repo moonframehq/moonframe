@@ -6,6 +6,11 @@ use super::*;
 /// How many machine screens the answer `text` draws, failing on a problem.
 /// Its id has a dot, which an instance id may not: the card's must not.
 fn screens(text: &str) -> usize {
+    screens_of(Some("answer.1"), text)
+}
+
+/// The same for an answer with `id`, or none.
+fn screens_of(id: Option<&str>, text: &str) -> usize {
     let dir = tempfile::tempdir().unwrap();
     let components = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/components");
     for name in ["chat-markdown", "machine-screen"] {
@@ -19,7 +24,8 @@ fn screens(text: &str) -> usize {
         dir.path(),
         "main.luau",
         &format!(
-            "local markdown = use \"chat-markdown\"\nreturn mod {{ view = function() return markdown {{ id = \"answer.1\", text = {text:?} }} end }}"
+            "local markdown = use \"chat-markdown\"\nreturn mod {{ view = function() return markdown {{ id = {id}, text = {text:?} }} end }}",
+            id = id.map_or("nil".to_owned(), |id| format!("{id:?}"))
         ),
     );
     let workspace = Workspace::open(dir.path(), false);
@@ -55,4 +61,10 @@ fn a_link_in_code_or_in_a_sentence_stays_text() {
     assert_eq!(screens("Code:\n\n    [a](machine:default)"), 0);
     // A name that would read as an option is no machine.
     assert_eq!(screens("[a](machine:-x)"), 0);
+}
+
+#[test]
+fn an_answer_without_an_id_keeps_the_link() {
+    // Answers without ids of their own would share one screen.
+    assert_eq!(screens_of(None, "[a](machine:default)"), 0);
 }

@@ -77,6 +77,7 @@ impl<'w> Draw<'w> for Machine {
                 entity: live.unwrap_or_else(|| cx.entity_id()),
                 control: self.control,
                 fit: self.fit,
+                layer: painter.layer,
             },
             cx,
         );

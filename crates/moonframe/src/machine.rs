@@ -55,6 +55,9 @@ pub(crate) struct Setup {
     pub(crate) entity: EntityId,
     pub(crate) control: bool,
     pub(crate) fit: MachineFit,
+    /// The overlay layer it is drawn in, 0 for the window itself: only
+    /// screens in the topmost modal layer hear keys while it is open.
+    pub(crate) layer: usize,
 }
 
 /// A press on the guest's screen, until it is released.
@@ -426,14 +429,20 @@ pub(crate) fn wheel(key: &str, position: Point<Pixels>, delta: Point<Pixels>) {
 }
 
 /// A key typed while a controlled machine in `window` has focus goes to
-/// its guest, and nowhere else. Whether one took it.
-pub(crate) fn keystroke(keystroke: &Keystroke, window: &Window) -> bool {
+/// its guest, and nowhere else, if the screen is drawn in layer `above` or
+/// higher: screens behind an open dialog hear nothing. Whether one took it.
+pub(crate) fn keystroke(keystroke: &Keystroke, above: usize, window: &Window) -> bool {
     let id = window.window_handle().window_id();
     let target = STATE.with_borrow(|state| {
         state
             .elements
             .values()
-            .find(|e| e.setup.control && e.setup.window == id && e.focus.is_focused(window))
+            .find(|e| {
+                e.setup.control
+                    && e.setup.window == id
+                    && e.setup.layer >= above
+                    && e.focus.is_focused(window)
+            })
             .map(|e| e.setup.target.clone())
     });
     let Some(target) = target else {

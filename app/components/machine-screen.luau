@@ -13,6 +13,8 @@ type State = {
 	control: boolean,
 	-- What `ui.machine` said last.
 	stream: Stream?,
+	-- The machine both are about: a new one drops them.
+	target: string?,
 }
 
 type Props = {
@@ -38,6 +40,11 @@ type Props = {
 	width: number?,
 	height: number?,
 }
+
+-- Which machine `props` show, host and name.
+local function target_of(props: Props): string
+	return `{props.host or ""}/{props.name or "default"}`
+end
 
 local function machine_of(app: any, name: string): any?
 	local machines = app.machines
@@ -133,7 +140,7 @@ return component {
 	example = { id = "example", name = "default" },
 
 	init = function(previous: State?, props: Props): State
-		local state: State = previous or { control = props.control == true }
+		local state: State = previous or { control = props.control == true, target = target_of(props) }
 		state.control = state.control == true
 		return state
 	end,
@@ -142,8 +149,15 @@ return component {
 		if type(msg) ~= "table" then
 			return state
 		end
+		local target = target_of(props)
+		if state.target ~= target then
+			-- Another machine now: control and what was said were the last one's.
+			state.target, state.control, state.stream = target, false, nil
+		end
 		local tell = false
-		if msg.stream then
+		if msg.stream and msg.target ~= target then
+			return state -- said of the machine shown before
+		elseif msg.stream then
 			state.stream = { state = msg.state, reason = msg.reason, width = msg.width, height = msg.height }
 			tell = true
 		elseif msg.control ~= nil then
@@ -173,7 +187,9 @@ return component {
 		local busy = props.host == nil and type(machines) == "table" and machines.busy == `start {name}`
 		local running = machine == nil or machine.state == "running"
 		local compact = props.compact == true
-		local driving = state.control and running
+		-- Control and the stream's state hold for the machine they came with.
+		local fresh = state.target == target_of(props)
+		local driving = fresh and state.control and running
 
 		local actions: { any } = {}
 		if not running then
@@ -206,7 +222,7 @@ return component {
 				host = props.host,
 				control = driving,
 				fps = props.fps,
-				status = { stream = true },
+				status = { stream = true, target = target_of(props) },
 				grow = true,
 			}
 			else ui.column {
@@ -231,7 +247,7 @@ return component {
 				align = "center",
 				ui.icon { name = "monitor", size = "small", tone = "muted" },
 				ui.text { props.title or name, class = "machine-screen-name", truncate = true },
-				pill(state.stream, machine, busy),
+				pill(if fresh then state.stream else nil, machine, busy),
 				size and ui.text { size, class = "machine-screen-size", truncate = true },
 				ui.spacer(),
 				table.unpack(actions),
