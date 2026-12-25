@@ -6,19 +6,10 @@
 -- `tab.props` says. The chat is the shell's, not the window's, so a window
 -- that breaks never takes away the means to mend it.
 --
--- The activity bar holds apps, mods drawn over the whole window in place of
--- the chats (components/simple-apps), in a frame that only shows with one.
---
--- A package may add a mod to more places, by its `region`: `activity`, an app
--- of the activity bar, a `sidebar`, such
--- as examples/simple-threads, a tab of the panel on the `right`, where the
--- chat's agent can open some too (components/side-panel), and the `status`
--- line under the chat, or its right end, `status-right`. The last three are named
--- as the starter app's, so one plugin fits both. The shell is `guarded`, so
--- those mods can't message it; they ask on the topic `simple/open`, which can
--- only show a chat or an empty new one, and hear what is shown on
--- `simple/chats`. One the user allowed may put words in the message box, with
--- `app:suggest`, which the app tells the shell of; only the user sends them.
+-- Packages fill `activity` (full-window apps), `sidebar`, `right` (tabs beside
+-- the agent's), `status` or `status-right`. This guarded shell hears them on
+-- `simple/open` (show a chat or a new one) and publishes on `simple/chats`.
+-- With permission `app:suggest` puts words in the box; only the user sends.
 
 local icon_button = use "icon-button"
 local app_bar = use "app-bar"
@@ -50,7 +41,8 @@ type State = {
 	-- The saved UI a new chat starts from: opened beside it, or to copy.
 	opened: string?,
 	seed: string?,
-	-- What Simple opens with: `last`, `new` or the id of a saved UI.
+	home: boolean?, -- the dashboard, or the saved UI picked as Home
+	-- What Simple opens with: `last`, `new`, `home` or a saved UI's id.
 	start: string,
 	-- The version the window of the chat `n` went back to, and from which.
 	back: { title: string, version: string, replaced: string, n: number }?,
@@ -153,8 +145,9 @@ local function window_of(app: any, number: number): any
 end
 
 -- What has this `id`, of the chats, copies or saved UIs in `app.chat`.
-local function entry(app: any, list: string, id: string?): any
-	for _, one in (app.chat and app.chat[list]) or {} do
+local function entry(list: { any }?, id: string?): any
+	if not id then return nil end
+	for _, one in list or {} do
 		if one.id == id then
 			return one
 		end
@@ -163,7 +156,7 @@ local function entry(app: any, list: string, id: string?): any
 end
 
 local function record(app: any, id: string): any
-	return entry(app, "chats", id)
+	return entry(app.chat and app.chat.chats, id)
 end
 
 -- The chat provider's records by `id`, for what goes through every chat.
@@ -355,6 +348,7 @@ end
 
 -- Leaves what shows for an empty new chat, which starts from nothing yet.
 local function fresh(state: State)
+	state.home = nil
 	state.app = nil
 	state.current = nil
 	state.copy = nil
@@ -369,6 +363,7 @@ end
 local function open_saved(state: State, id: string): { any }
 	fresh(state)
 	state.opened = id
+	state.alone = false
 	state.history = false
 	state.roomy = true
 	return { { to = "app:grow", msg = CHAT } }
@@ -532,6 +527,10 @@ local function step(state: State, msg: any): (State?, { any }?)
 			table.insert(sends, { to = "provider:chat", msg = { show_copy = "" } })
 		end
 		return state, sends
+	elseif msg == "home" then
+		fresh(state)
+		state.history, state.home, state.roomy = false, true, true
+		return state, { { to = "app:grow", msg = ROOM } }
 	elseif msg == "history" then
 		if state.history then
 			local back = close_history(state)
@@ -616,6 +615,8 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif type(msg.reply) == "string" and string.match(msg.reply, "^history:") then
 		-- One that comes after the list closed is for nobody.
 		return state, if state.history and not state.shelf then { { to = "chat-history#list", msg = msg } } else nil
+	elseif msg.reply == "home:recent" then
+		return state, if state.home and not state.history and not state.app then { { to = "simple-home#home", msg = msg } } else nil
 	elseif msg.reply == "favorites" then
 		state.favorites = if msg.ok then msg.rows or {} else state.favorites
 		return state, nil
@@ -681,7 +682,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg.topic == "app/suggested" then
 		local last = state.suggested
 		-- For the new chat, if none is shown: a copy or an example may be over it.
-		state.copy, state.example = nil, nil
+		state.copy, state.example, state.home = nil, nil, nil
 		state.suggested = { n = (if last then last.n else 0) + 1, seat = state.current or state.last + 1, text = msg.value.text, by = msg.value.by }
 		return state, close_history(state)
 	elseif msg.sidebar ~= nil then
@@ -703,6 +704,8 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg.example then
 		return state, open_shared(state, "example", msg.example)
 	elseif msg.start_from then
+		-- Never send the launcher's draft attachments with a Home request.
+		if state.home then state.last += 1 end
 		fresh(state)
 		state.history = false
 		state.begin = msg.start_from
@@ -810,7 +813,7 @@ return mod<<State>> {
 			fresh(state)
 			state.last += 1
 			state.history = false
-			state.opened = if state.start ~= "new" then state.start else nil
+			state.home = state.start ~= "new"
 		end
 		state.place = nil
 		state.placed = state.placed or {}
@@ -823,10 +826,11 @@ return mod<<State>> {
 		state.alone = state.alone == true
 		state.sidebar = state.sidebar ~= false
 		state.heard = state.heard or 0
-		state.roomy = state.roomy == true
+		state.roomy = state.roomy == true or state.home == true
 		-- The panel opens closed.
 		state.tools = false
 		local sends: { any } = { shared(state) }
+		if restored and state.home then table.insert(sends, { to = "app:grow", msg = ROOM }) end
 		local left = restored and current(state)
 		-- One behind Earlier Chats isn't seen, so its agent waits.
 		if left and not state.history then
@@ -868,25 +872,21 @@ return mod<<State>> {
 
 	view = function(state, app)
 		local n = state.current or state.last + 1
-		local chat: Chat? = nil
-		for _, kept in state.chats do
-			if kept.n == n then
-				chat = kept
-			end
-		end
-		local copy = entry(app, "copies", state.copy)
-		local example = nil
-		for _, one in (app.chat and app.chat.examples and app.chat.examples.list) or {} do
-			example = if one.id == state.example then one else example
-		end
+		local chat = current(state)
+		local home = state.home and not state.history
+		local service = app.chat
+		local saved = home and entry(service and service.saved, state.start)
+		local custom = if saved and table.find(app.mods, saved.id) then saved else nil
+		local copy = entry(service and service.copies, state.copy)
+		local example = entry(service and service.examples and service.examples.list, state.example)
 		-- A new chat may start from a saved UI, beside it or to copy, unless
 		-- that was deleted since.
-		local empty = not chat and not copy and not example
-		local opened: any = if empty then entry(app, "saved", state.opened) else nil
+		local empty = not chat and not copy and not example and not state.home
+		local opened: any = if empty then entry(service and service.saved, state.opened) else nil
 		if opened and not table.find(app.mods, opened.id) then
 			opened = nil
 		end
-		local seed: any = opened or (if empty then entry(app, "saved", state.seed) else nil)
+		local seed: any = opened or (if empty then entry(service and service.saved, state.seed) else nil)
 		local written = chat ~= nil and table.find(app.mods, `window-{chat.window}`) ~= nil
 		local live = chat and record(app, chat.chat)
 		-- What someone sent, an example or a chat elsewhere runs as a mod of its own, or of the app's.
@@ -914,11 +914,11 @@ return mod<<State>> {
 		local function filled(region: string): boolean
 			return #(regions[region] or {}) > 0
 		end
-		local has_sidebar = filled "sidebar"
+		local has_sidebar = not home and filled "sidebar"
 		local agent_tabs = #tabs > 0
 		local has_tabs = filled "right" or agent_tabs
 		-- A chat's agent can be asked for one.
-		local has_panel = has_tabs or chat ~= nil
+		local has_panel = not home and (has_tabs or chat ~= nil)
 		local wanted = state.panel == true or (has_tabs and state.panel == nil)
 		local has_status = filled "status" or filled "status-right"
 		local apps: any = simple_apps { app = app, chats = all_chats(state, app), open = state.app }
@@ -938,12 +938,11 @@ return mod<<State>> {
 		local mac = app.window.platform == "macos" and not app.window.fullscreen
 		local title = if chat then title_of(live, chat) elseif copy then copy.title elseif example then example.title elseif opened then opened.name else nil
 
-		local service = app.chat
 		local versions = chat and written and versions_of(app, chat)
 		local blank = chat ~= nil and state.blank ~= nil and state.blank[chat.chat] ~= nil
 		local working = live and live.view and live.view.status == "working"
 		local taken = { width = rail + (if sidebar then SIDEBAR else 0) + (if panel then PANEL else 0), height = if status then STATUS else 0, wanted = around }
-		local body = simple_body { app = app, state = state, n = n, chat = chat, copy = copy, example = example, seed = seed, linked = opened ~= nil, mod = window_mod, there = there, main = not chat or main_view, panes = panes, shown = beside, place = place, launcher = launcher, blank = blank and panel, taken = taken, roomy = ROOM, size = CHAT }
+		local body = simple_body { app = app, custom = custom, state = state, n = n, chat = chat, copy = copy, example = example, seed = seed, linked = opened ~= nil, mod = window_mod, there = there, main = not chat or main_view, panes = panes, shown = beside, place = place, launcher = launcher, blank = blank and panel, taken = taken, roomy = ROOM, size = CHAT }
 		local lights = ui.row { width = if mac then 76 else 0, shrink = false }
 		local toggle = has_sidebar and icon_button { icon = "panel-left", size = "small", tooltip = if sidebar then "Hide the sidebar" else "Show the sidebar", msg = { sidebar = not sidebar } }
 		local with_panel = math.max(beside_panel, rail + (if sidebar then SIDEBAR else 0) + CHAT.width) + PANEL
@@ -954,7 +953,8 @@ return mod<<State>> {
 				app = app,
 				left = (framed or not sidebar) and ui.row { align = "center", lights, toggle },
 				favorites = if empty and not state.history then state.favorites else nil,
-				title = title,
+				title = if custom then custom.name else title,
+				home = home, custom = custom and custom.id,
 				joined = (beside or panel) and not framed,
 				hidden = there and state.alone,
 				places = { id = "places", chat = chat and chat.chat, mod = if shown and written and chat then `window-{chat.window}` else nil, title = shown and shown.title, place = place, taken = around, room = ROOM.width, width = app.window.width, hidden = state.history },
@@ -973,7 +973,7 @@ return mod<<State>> {
 			body,
 			simple_helpers {
 				service = service, hidden = app.window.hidden,
-				fresh = not chat and not state.history,
+				fresh = not chat and not state.history and not home,
 				begin = state.begin ~= nil,
 				tight = (app.window.width or ROOM.width) - taken.width <= CHAT.width,
 				keeper = if chat and versions then { id = `keep-{chat.window}-{versions.current}-{if working then "on" else "off"}`, chat = chat.chat, mod = `window-{chat.window}`, version = versions.current } else nil,

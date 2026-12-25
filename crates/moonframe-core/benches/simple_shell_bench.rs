@@ -90,11 +90,20 @@ fn accounts(grants: usize) -> Data {
 /// without one draws nothing for.
 const APPS: usize = 12;
 
-fn bench(label: &str, chats: usize, signed_in: Option<usize>, apps: bool) -> BenchResult {
+enum Scene {
+    // keep-sorted start
+    Apps,
+    Chat,
+    Home,
+    // keep-sorted end
+}
+
+fn bench(label: &str, chats: usize, signed_in: Option<usize>, scene: Scene) -> BenchResult {
     let repo = std::env::var_os("MOONFRAME_SIMPLE_REPO").map_or(
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."),
         PathBuf::from,
     );
+    let apps = matches!(scene, Scene::Apps);
     let user = tempfile::tempdir()?;
     for number in 1..=if apps {
         APPS
@@ -121,6 +130,19 @@ fn bench(label: &str, chats: usize, signed_in: Option<usize>, apps: bool) -> Ben
     });
     if let Some(grants) = signed_in {
         workspace.set_host("accounts", accounts(grants));
+    }
+    if matches!(scene, Scene::Home) {
+        // A checkout from before Home has no such view to time.
+        if !repo
+            .join("examples/simple/components/simple-home.luau")
+            .is_file()
+        {
+            return Ok(());
+        }
+        workspace.send("shell", "shell", "home".into());
+        if workspace.slot("shell/simple-home#home").is_none() {
+            return Err("Home did not open".into());
+        }
     }
     let mut samples: Vec<Duration> = Vec::with_capacity(ITERATIONS);
     let mut views = 0;
@@ -164,16 +186,22 @@ fn main() -> BenchResult {
             &format!("{chats} chats, no accounts provider"),
             chats,
             None,
-            false,
+            Scene::Chat,
         )?;
-        bench(&format!("{chats} chats, signed in"), chats, Some(0), false)?;
+        bench(
+            &format!("{chats} chats, signed in"),
+            chats,
+            Some(0),
+            Scene::Chat,
+        )?;
         bench(
             &format!("{chats} chats, all allowed"),
             chats,
             Some(chats),
-            false,
+            Scene::Chat,
         )?;
     }
-    bench("50 chats, 12 apps in the bar", 50, None, true)?;
+    bench("50 chats, 12 apps in the bar", 50, None, Scene::Apps)?;
+    bench("Home, 50 chats", 50, None, Scene::Home)?;
     Ok(())
 }

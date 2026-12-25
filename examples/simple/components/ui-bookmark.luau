@@ -4,6 +4,7 @@
 -- versions.rs). Going back makes a version live again in the same chat, which
 -- goes on from there; a saved UI stays as it was saved until it is updated.
 
+local checkbox = use "checkbox"
 local icon_button = use "icon-button"
 local relative_time = use "relative-time"
 local ui_sketch = use "ui-sketch"
@@ -14,6 +15,7 @@ type State = {
 	open: boolean,
 	-- The user is naming one to save beside those there are.
 	naming: boolean,
+	home: boolean?,
 	name: string,
 	-- The versions, the newest first, and the UI it is saved as.
 	list: { any },
@@ -88,6 +90,7 @@ local function offer(props: Props, state: State, still: boolean): { any }
 				ui.column { grow = true, gap = "none", ui.text { "Save this UI", weight = "semibold" }, ui.text { "As it is now, with what you ticked and typed. Find it in Saved UIs.", size = "small", tone = "muted", wrap = true } },
 			},
 			ui.input { id = "name", class = "ui-bookmark-name", focus = true, value = state.name, placeholder = "Name", change = "name", submit = "save" },
+			checkbox { label = "Make this my home when Simple opens", checked = state.home, disabled = busy, msg = "home" },
 			ui.button { "Save", variant = "primary", icon = "bookmark", disabled = busy or string.match(state.name, "%S") == nil, msg = "save" },
 		}
 	end
@@ -152,6 +155,7 @@ return component {
 			-- With nothing to go back to, there is only saving it.
 			state.naming = (props.version.count or 0) < 2 and not props.version.saved
 			state.name = ""
+			state.home = false
 			if state.open then
 				local sends = look(props, "look")
 				table.insert(sends, list(props))
@@ -161,10 +165,12 @@ return component {
 			state.open = false
 		elseif msg == "new" then
 			state.naming = true
+		elseif msg == "home" then
+			state.home = not state.home
 		elseif msg == "save" or (type(msg) == "table" and msg.msg == "save") then
 			if string.match(state.name, "%S") and not state.waiting then
 				state.waiting = true
-				return state, look(props, { save_ui = props.chat, name = state.name, title = props.title })
+				return state, look(props, { save_ui = props.chat, name = state.name, title = props.title, id = if state.home then "save-home" else nil })
 			end
 		elseif msg == "update" then
 			state.waiting = true
@@ -201,7 +207,10 @@ return component {
 			end
 			local sends: { any } = { list(props) }
 			if msg.action == "save_ui" or msg.action == "update_ui" then
-				state.naming = false
+				state.naming, state.home = false, false
+				if msg.reply == "save-home" then
+					table.insert(sends, { to = "parent", msg = { start_with = msg.saved } })
+				end
 				-- The saved one opens with what was ticked, too.
 				table.insert(sends, restore(msg.saved, msg.state))
 			else

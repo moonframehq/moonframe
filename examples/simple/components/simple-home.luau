@@ -1,0 +1,185 @@
+-- Simple's built-in Home. The provider publishes live chats and a revision
+-- for the archive. Ask for just the first page while this view is on screen.
+local example_field = use "example-field"
+local history_watch = use "history-watch"
+local start_picker = use "start-picker"
+
+type Props = { start: string, service: any, width: number? }
+type State = { choosing: boolean, recent: { any }?, problem: string? }
+
+local RECENT = 5
+
+local function row(chat: any, icon: string, detail: string?, active: boolean?): Element
+	return ui.row {
+		class = "home-row",
+		align = "center",
+		msg = { open = { chat = chat.chat, cwd = chat.cwd, title = chat.title } },
+		ui.icon { name = icon :: any, size = "small", tone = if active then "accent" else "muted" },
+		ui.text { chat.title or "New chat", truncate = true, weight = if active then "medium" else nil },
+		ui.spacer(),
+		detail and ui.text { detail, size = "small", tone = "muted", truncate = true },
+	}
+end
+
+local function link(icon: string, title: string, msg: any): Element
+	return ui.row {
+		class = "home-row",
+		align = "center",
+		msg = msg,
+		ui.icon { name = icon :: any, size = "small", tone = "muted" },
+		ui.text { title, truncate = true },
+		ui.spacer(),
+		ui.icon { name = "chevron-right", size = "small", tone = "muted" },
+	}
+end
+
+local function activity(service: any, state: State): Element
+	local working: { any }, waiting: { any }, recent: { any } = {}, {}, {}
+	local live: { [string]: boolean } = {}
+	for _, chat in service.chats or {} do
+		if chat.owner ~= "shell" or chat.status ~= "live" or not string.match(chat.cwd or "", "window%-%d+$") then
+			continue
+		end
+		local view = chat.view or {}
+		if not chat.waiting and view.status ~= "working" then
+			continue
+		end
+		live[chat.id] = true
+		local item = { chat = chat.id, title = view.title, cwd = chat.cwd }
+		if chat.waiting then
+			table.insert(waiting, row(item, "circle-help", "Needs a reply", true))
+		else
+			table.insert(working, row(item, "circle-dot", chat.agent, true))
+		end
+	end
+	for _, chat in state.recent or {} do
+		if not live[chat.chat] then
+			table.insert(recent, row(chat, if chat.unread then "mail" else "message-square", chat.time, chat.unread))
+		end
+	end
+	local unread = service.history and service.history.unread or 0
+	return ui.column {
+		grow = true,
+		style = { gap = 22 },
+		if #waiting > 0
+			then ui.column { gap = "none", ui.text { "Waiting for you", weight = "semibold" }, table.unpack(waiting) }
+			else ui.column {
+				class = "home-summary",
+				align = "center",
+				gap = "small",
+				msg = if unread > 0 then "show-chats" else nil,
+				ui.icon { name = if unread > 0 then "mail" else "circle-check", size = "large", tone = "accent" },
+				ui.text { if unread > 0 then `{unread} unread {if unread == 1 then "chat" else "chats"}` else "All caught up", weight = "semibold" },
+				ui.text { if unread > 0 then "Open earlier chats" else "Chats that need a reply will appear here.", tone = "muted", size = "small", wrap = true },
+			},
+		#working > 0 and ui.column { gap = "none", ui.text { "Working now", weight = "semibold" }, table.unpack(working) },
+		ui.column {
+			gap = "none",
+			ui.row {
+				align = "center",
+				ui.text { "Recent chats", weight = "semibold" },
+				ui.spacer(),
+				ui.button { "All chats", variant = "ghost", small = true, msg = "show-chats" },
+			},
+			state.problem and ui.text { state.problem, tone = "warning", wrap = true },
+			#recent == 0 and not state.problem and ui.text { "Your recent conversations will appear here.", tone = "muted", size = "small", wrap = true },
+			table.unpack(recent),
+		},
+	}
+end
+
+return component {
+	title = "Simple Home",
+	category = "Simple",
+	icon = "house",
+	description = "Chat activity, a way to build a custom home, and what to show at launch.",
+	when = "Simple's shell shows it on Home unless a saved UI takes its place.",
+	props = {
+		["start"] = "the launch choice, as in start-picker",
+		["service"] = "the shell's app.chat, only when Home is visible",
+		["width"] = "space available for the dashboard",
+	},
+	styles = {
+		[".home-page"] = { padding = { 32, 24 }, gap = 28 },
+		[".home-summary"] = { padding = { 28, 14 }, radius = 14, border = "all", border_color = "border" },
+		[".home-row"] = { padding = { 10, 6 }, gap = 10, radius = 7 },
+		[".home-row:hover"] = { background = "list-hover" },
+		[".home-build"] = { padding = 16, gap = 10, radius = 14, background = "secondary/55" },
+	},
+	example = { start = "home" },
+
+	init = function(_: any): State
+		return { choosing = false }
+	end,
+
+	update = function(state: State, msg: any)
+		if msg == "choose" or msg == "close" then
+			state.choosing = msg == "choose" and not state.choosing
+			return state
+		end
+		if type(msg) == "table" then
+			if msg.reply == "home:recent" then
+				-- Keep only what the rows show, never a copy of the replies.
+				local recent = {}
+				for _, chat in msg.rows or {} do
+					table.insert(recent, { chat = chat.chat, cwd = chat.cwd, title = chat.title, unread = chat.unread, time = if chat.day == "Yesterday" then chat.day else chat.time })
+				end
+				state.recent = recent
+				state.problem = if msg.ok then nil else msg.error
+				return state
+			elseif msg.starts then
+				state.choosing = false
+				msg = { start_with = msg.starts }
+			elseif msg.start_from then
+				msg = { start_from = `Build a custom home screen for Simple as a window that works on its own. {msg.start_from}` }
+			end
+		end
+		return state, { { to = "parent", msg = msg } }
+	end,
+
+	build = function(props: Props, state: State)
+		local service = props.service or {}
+		local revision = service.history and service.history.revision
+		local wide = (props.width or 960) >= 740
+		local options = ui.column {
+			width = if wide then 246 else nil,
+			shrink = false,
+			style = { gap = 20 },
+			ui.column {
+				ui.text { "When Simple opens", weight = "semibold" },
+				start_picker { open = state.choosing, start = props.start, saved = service.saved, width = 230 },
+			},
+			ui.column {
+				class = "home-build",
+				ui.row { align = "center", ui.icon { name = "sparkles", size = "small", tone = "accent" }, ui.text { "Build your home", weight = "semibold" } },
+				ui.text { "Describe what you want here. In the new chat, bookmark the result as your home.", size = "small", tone = "muted", wrap = true },
+				example_field { id = "build", placeholder = "My tasks and calendar…" },
+			},
+			ui.column {
+				gap = "none",
+				link("bookmark", "Saved UIs", "show-saved"),
+				service.examples and not service.examples.hidden and link("layout-grid", "Examples", "examples"),
+				link("settings", "Chat settings", "settings"),
+			},
+		}
+		local chats = activity(service, state)
+		return ui.column {
+			grow = true,
+			scroll = true,
+			align = "center",
+			revision and history_watch { id = `recent-{revision % 97}`, msg = { ask = { history = "recent", limit = RECENT, id = "home:recent" } } },
+			ui.column {
+				class = "home-page",
+				width = math.min(944, props.width or 944),
+				shrink = false,
+				ui.row {
+					align = "center",
+					ui.text { "Home", size = "title", weight = "semibold" },
+					ui.spacer(),
+					ui.button { "New chat", icon = "plus", variant = "primary", msg = "new" },
+				},
+				if wide then ui.row { align = "start", style = { gap = 44 }, chats, options } else ui.column { gap = "large", options, chats },
+			},
+		}
+	end,
+}
