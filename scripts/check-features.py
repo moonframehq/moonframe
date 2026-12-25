@@ -73,7 +73,7 @@ def main():
     # Off in the library, on in the starter: Ghostty needs Zig, and few apps
     # need a street map, LaTeX, live video or what long runs ask of the machine.
     opt_in = {"accounts", "audio", "awake", "calendars", "chat-ui", "connections", "crash", "diagram", "diskmap", "displays", "dock", "documents", "exec", "feeds", "files", "fs", "ghostty", "guard", "hotkey", "html", "http", "location", "map", "math", "mcp-servers", "media", "memories", "messaging", "msgvault", "notes", "past", "pi", "planner", "procs", "projects", "restart",
-              "secrets", "share", "socket", "speech", "status-item", "storage", "tcp", "terminals", "torrent", "tracks", "transcripts", "video", "web-view", "words"}
+              "secrets", "share", "shared", "socket", "speech", "status-item", "storage", "tcp", "terminals", "torrent", "tracks", "transcripts", "video", "web-view", "words"}
     expected_defaults = set(library["default"]) | opt_in | {"gpui"}
     assert set(starter["default"]) == expected_defaults, set(starter["default"]) ^ expected_defaults
     check_moondata()
