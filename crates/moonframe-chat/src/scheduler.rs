@@ -197,7 +197,7 @@ impl Worker {
                 !self.home.dir.join("enabled").try_exists()?,
                 "Missing scheduler credential"
             );
-            lock(&self.shared).scheduler.recover(HashSet::new());
+            crate::link::recover_permissions(&mut lock(&self.shared), HashSet::new());
             return Ok(false);
         }
         if enable {
@@ -213,7 +213,7 @@ impl Worker {
     // snapshot covers both that in-flight window and subsequent holds.
     fn recover_guards(&self) -> Result<()> {
         let guards = serde_json::from_value(self.home.admin("guards", json!({}))?)?;
-        lock(&self.shared).scheduler.recover(guards);
+        crate::link::recover_permissions(&mut lock(&self.shared), guards);
         Ok(())
     }
 

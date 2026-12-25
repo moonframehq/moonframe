@@ -184,7 +184,7 @@ impl Runtime {
         self.recovering = true;
     }
 
-    pub(super) fn recover(&mut self, handles: HashSet<String>) {
+    pub(crate) fn recover(&mut self, handles: HashSet<String>) {
         self.recovered = handles;
         self.recovering = false;
     }
