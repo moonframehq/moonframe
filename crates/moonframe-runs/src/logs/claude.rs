@@ -31,7 +31,7 @@ pub(super) fn name(path: &Path, session: &mut Session) {
     let parent = parent.to_string_lossy();
     session.id = format!("{parent}/{stem}");
     session.parent = Some(parent.into_owned());
-    session.helper = true;
+    session.closed = true;
     let about = std::fs::read(path.with_extension("meta.json")).ok();
     let about: Option<Value> = about.and_then(|about| serde_json::from_slice(&about).ok());
     if let Some(about) = about {

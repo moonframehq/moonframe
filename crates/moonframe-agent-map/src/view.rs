@@ -154,8 +154,12 @@ impl AgentMapView {
     pub fn set_board(&mut self, board: Arc<Board>, cx: &mut Context<Self>) {
         // What each was drawn at, by id, as indexes are another board's.
         let was = self.layout.before(&self.board);
+        let drawn = self.drawn();
         // The playhead stays at its moment, unless that fell off the start.
         self.at = self.at.map(|at| at.max(board.from));
+        self.layout = Arc::new(self.layout.moved(&self.board, &board, &drawn));
+        self.from.clear();
+        self.eased = None;
         self.board = board;
         self.hovered = None;
         self.color(cx);
@@ -333,20 +337,11 @@ impl AgentMapView {
         } else {
             1.5
         };
-        // Indexes into the old layout mean nothing on a new board.
         let drawn: HashMap<String, (f32, f32)> = self.drawn();
         let laid = cx.background_spawn({
             let board = Arc::clone(&board);
             async move { layout::lay_out(&board, group, since, aspect, &before) }
         });
-        if self.layout.spots.len() != self.board.agents.len() {
-            // Until the layout comes, the old places under the new indexes.
-            let spots = self.board.agents.iter().map(|_| None).collect();
-            self.layout = Arc::new(Layout {
-                circles: Vec::new(),
-                spots,
-            });
-        }
         self.laying_out = Some(cx.spawn(async move |view, cx| {
             let layout = laid.await;
             let _ = view.update(cx, |view, cx| {

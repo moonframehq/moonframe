@@ -176,10 +176,13 @@ pub(crate) fn write(logs: &Logs, now: i64, days: i64) -> Board {
 }
 
 /// Its id on the map: `past:claude:<session>` for one the `past` provider can
-/// carry on, which a helper or a chat of an app on Moonframe is not.
+/// carry on: neither a helper's nor a script's, nor a chat of an app on
+/// Moonframe, and with a folder and something the user typed or named.
 fn name_of(log: &Log) -> String {
     let id = id(log.app, &log.session.id);
-    if log.session.helper || project::own(&log.session.cwd) {
+    let session = &log.session;
+    let blank = session.cwd.is_empty() || (session.named.is_none() && session.typed.is_none());
+    if session.closed || blank || project::own(&session.cwd) {
         id
     } else {
         format!("past:{id}")

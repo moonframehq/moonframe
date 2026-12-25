@@ -62,8 +62,9 @@ pub(crate) struct Session {
     pub(crate) typed: Option<String>,
     /// The id of the one that started it.
     pub(crate) parent: Option<String>,
-    /// A helper within another's session, not one the user can open.
-    pub(crate) helper: bool,
+    /// Not one the user can open: a helper within another's session, or one
+    /// run for a script.
+    pub(crate) closed: bool,
     /// The sessions it goes on from.
     pub(crate) after: Vec<String>,
     pub(crate) turns: Turns,

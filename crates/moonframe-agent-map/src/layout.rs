@@ -70,6 +70,38 @@ impl Layout {
         before
     }
 
+    /// This layout of `old` for the sessions of `new`, until that has its own:
+    /// each where it is `drawn`, by id. One new there has no place yet.
+    pub fn moved(&self, old: &Board, new: &Board, drawn: &HashMap<String, (f32, f32)>) -> Self {
+        let index: HashMap<&str, usize> = new
+            .agents
+            .iter()
+            .enumerate()
+            .map(|(at, agent)| (agent.id.as_str(), at))
+            .collect();
+        let mut spots = vec![None; new.agents.len()];
+        for (agent, spot) in old.agents.iter().zip(&self.spots) {
+            if let (Some(&at), Some(spot), Some(&(x, y))) =
+                (index.get(agent.id.as_str()), spot, drawn.get(&agent.id))
+            {
+                spots[at] = Some(Spot { x, y, r: spot.r });
+            }
+        }
+        let circles = self.circles.iter().map(|circle| {
+            let mut circle = circle.clone();
+            circle.members = circle
+                .members
+                .iter()
+                .filter_map(|&member| index.get(old.agents[member].id.as_str()).copied())
+                .collect();
+            circle
+        });
+        Self {
+            circles: circles.collect(),
+            spots,
+        }
+    }
+
     /// The box all circles fit in: left, top, right, bottom.
     pub fn bounds(&self) -> Option<[f32; 4]> {
         self.circles.iter().map(|circle| circle.spot).fold(

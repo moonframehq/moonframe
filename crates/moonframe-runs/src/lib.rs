@@ -29,11 +29,11 @@ use {
     moonframe_providers::{Handle, Mods, Native, Origin, from_json, to_json},
     serde_json::{Value, json},
     std::{
-        path::PathBuf,
         sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
         thread,
         time::{Duration, Instant, SystemTime, UNIX_EPOCH},
     },
+    watch::Watch,
 };
 
 /// The days read unless asked otherwise, and the most.
@@ -61,7 +61,10 @@ enum Heard {
         days: i64,
     },
     /// This mod looks no longer.
-    Leave(String),
+    Leave {
+        origin: Origin,
+        from: String,
+    },
     Stop,
 }
 
@@ -80,7 +83,7 @@ impl Native for Runs {
         host.publish_json(&json!({ "available": true }));
         thread::Builder::new()
             .name("runs".to_owned())
-            .spawn(move || serve(&host, &heard, changes, home))
+            .spawn(move || serve(&host, &heard, changes, Logs::new(&home)))
             .map_err(|error| error.to_string())?;
         self.inbox = Some(inbox);
         Ok(())
@@ -114,7 +117,10 @@ impl Native for Runs {
                 days: message["days"].as_i64().unwrap_or(DAYS).clamp(1, MOST_DAYS),
             }
         } else {
-            Heard::Leave(from.to_owned())
+            Heard::Leave {
+                origin: host.origin(),
+                from: from.to_owned(),
+            }
         };
         if let Some(inbox) = &self.inbox {
             let _ = inbox.send(heard);
@@ -141,10 +147,9 @@ struct Looker {
     told: bool,
 }
 
-fn serve(host: &Handle, heard: &Receiver<Heard>, changes: Sender<Heard>, home: PathBuf) {
-    let mut logs = Logs::new(&home);
+fn serve(host: &Handle, heard: &Receiver<Heard>, changes: Sender<Heard>, mut logs: Logs) {
     // Watched only once someone looked.
-    let mut watch = None;
+    let mut watch: Option<Watch> = None;
     let mut lookers: Vec<Looker> = Vec::new();
     let mut stale = 0_u64;
     let mut looked = Instant::now();
@@ -174,21 +179,30 @@ fn serve(host: &Handle, heard: &Receiver<Heard>, changes: Sender<Heard>, home: P
                     due = Some(Instant::now().max(looked + REST));
                 }
             },
-            Some(Heard::Leave(name)) => lookers.retain(|looker| looker.name != name),
+            Some(Heard::Leave { origin, from }) => {
+                lookers.retain(|looker| looker.name != from || looker.origin != origin);
+            },
             Some(Heard::Look { origin, from, days }) => {
                 if watch.is_none() {
-                    watch = watch::watch(&logs.roots(), changes.clone());
+                    watch = Watch::new(&logs.roots(), changes.clone());
+                }
+                // An agent may have been installed since.
+                if let Some(watch) = &mut watch {
+                    watch.follow();
                 }
                 let now = now();
                 logs.read(now - days * 86_400_000);
                 let made = board::write(&logs, now, days);
                 working = made.working;
                 looked = Instant::now();
-                due = None;
+                lookers.retain(|looker| looker.name != from || looker.origin != origin);
+                // What was due is on this one's board, and news to the others.
+                if due.take().is_some() {
+                    tell(host, &mut lookers, &mut stale);
+                }
                 let parts = parts(&made.text);
                 let told = json!({ "runs": { "board": parts, "sessions": made.sessions } });
                 send(host, origin, &from, &told);
-                lookers.retain(|looker| looker.name != from || looker.origin != origin);
                 lookers.push(Looker {
                     origin,
                     name: from,
@@ -198,14 +212,19 @@ fn serve(host: &Handle, heard: &Receiver<Heard>, changes: Sender<Heard>, home: P
             // It is time to tell.
             None => {
                 due = None;
-                stale += 1;
-                for looker in lookers.iter_mut().filter(|looker| !looker.told) {
-                    looker.told = true;
-                    let note = json!({ "runs_stale": stale });
-                    send(host, looker.origin, &looker.name, &note);
-                }
+                tell(host, &mut lookers, &mut stale);
             },
         }
+    }
+}
+
+/// Says to each that looked, once, that there is more.
+fn tell(host: &Handle, lookers: &mut [Looker], stale: &mut u64) {
+    *stale += 1;
+    for looker in lookers.iter_mut().filter(|looker| !looker.told) {
+        looker.told = true;
+        let note = json!({ "runs_stale": *stale });
+        send(host, looker.origin, &looker.name, &note);
     }
 }
 

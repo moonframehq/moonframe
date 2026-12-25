@@ -73,7 +73,7 @@ fn claude_turns_and_the_helpers_they_start() {
     let helper = find("lead/agent-1");
     assert_eq!(helper.session.parent.as_deref(), Some("lead"));
     assert_eq!(helper.session.named.as_deref(), Some("Find the cause"));
-    assert!(helper.session.helper);
+    assert!(helper.session.closed);
 }
 
 #[test]
@@ -141,9 +141,14 @@ fn codex_says_when_tasks_start_and_end() {
         event(10, "task_started"),
         event(20, "turn_aborted"),
     ]);
+    write(&day.join("rollout-3.jsonl"), &[
+        meta("c", r#""exec""#),
+        event(1, "task_started"),
+    ]);
     let mut logs = logs(home.path());
     logs.read(0);
     let find = |id: &str| logs.iter().find(|log| log.session.id == id).unwrap();
+    assert!(!find("a").session.closed && find("b").session.closed && find("c").session.closed);
     assert_eq!(seconds(find("a")), [(1, 60)]);
     assert_eq!(find("a").session.typed.as_deref(), Some("Review it"));
     assert_eq!(find("b").session.parent.as_deref(), Some("a"));

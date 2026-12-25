@@ -138,3 +138,29 @@ fn layout_cost() {
         );
     }
 }
+
+#[test]
+fn another_board_keeps_each_where_it_was_drawn() {
+    let old = many(2, 4);
+    let layout = lay_out(&old, Group::Project, 0, 1.5, &Before::default());
+    let drawn: HashMap<String, (f32, f32)> = (old.agents.iter().enumerate())
+        .map(|(at, agent)| (agent.id.clone(), (at as f32, 0.0)))
+        .collect();
+    // The first two are gone, and there is a new one before the others.
+    let mut new = many(2, 4);
+    new.agents.drain(..2);
+    new.agents.insert(0, Agent {
+        id: "new".to_owned(),
+        ..Agent::default()
+    });
+    let moved = layout.moved(&old, &new, &drawn);
+    assert!(moved.spots[0].is_none());
+    for (agent, spot) in new.agents.iter().zip(&moved.spots).skip(1) {
+        assert_eq!(spot.map(|spot| (spot.x, spot.y)), Some(drawn[&agent.id]));
+    }
+    for circle in &moved.circles {
+        for &member in &circle.members {
+            assert_eq!(new.agents[member].project, circle.key);
+        }
+    }
+}

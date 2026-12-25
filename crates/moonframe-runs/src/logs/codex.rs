@@ -60,10 +60,12 @@ fn about(bytes: &[u8], session: &mut Session) {
     let text = |key: &str| about[key].as_str().unwrap_or_default().to_owned();
     session.id = text("id");
     session.cwd = text("cwd");
+    // `codex exec` ran for a script.
+    session.closed = about["source"] == "exec";
     // One that another started says so in place of the app it was typed in.
     let started = &about["source"]["subagent"];
     if !started.is_null() {
-        session.helper = true;
+        session.closed = true;
         let spawn = &started["thread_spawn"];
         session.parent = spawn["parent_thread_id"].as_str().map(str::to_owned);
         let role = spawn["agent_nickname"].as_str().or(started.as_str());

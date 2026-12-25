@@ -39,8 +39,10 @@ fn hit(view: &AgentMapView, at: Point<Pixels>) -> Option<usize> {
     );
     let moment = view.moment();
     let mut near = (REACH / zoom, None);
-    for (agent, spot) in view.layout.spots.iter().enumerate() {
-        let Some(spot) = spot else {
+    // Where each is drawn, which is on its way after another grouping.
+    let part = view.eased_by();
+    for agent in 0..view.layout.spots.len() {
+        let Some(spot) = view.spot(agent, part) else {
             continue;
         };
         let far = (spot.x - wx).hypot(spot.y - wy) - spot.r;
