@@ -75,6 +75,11 @@ impl Place {
             .unwrap_or_else(|| format!("~/.local/state/{CHATS}/{}/{}", self.key, self.window))
     }
 
+    /// The folder around its window's, once it is known.
+    pub(super) fn base(&self) -> Option<&str> {
+        Some(self.folder.as_deref()?.rsplit_once('/')?.0)
+    }
+
     /// The name of its window's folder.
     pub(crate) fn window(&self) -> &str {
         &self.window
@@ -93,7 +98,7 @@ impl Place {
     }
 
     /// Shell lines that set `dir`, its window's folder, and `base`, around it.
-    fn lines(&self) -> String {
+    pub(super) fn lines(&self) -> String {
         match &self.folder {
             Some(folder) => format!("dir={}\nbase=\"${{dir%/*}}\"\n", shell_quote(folder)),
             None => format!(
@@ -183,6 +188,8 @@ pub(crate) struct Start<'a> {
     /// Its settings, encoded.
     pub(crate) settings: Option<&'a str>,
     pub(crate) asks: bool,
+    /// Its agent gets this computer's tools (see `tools`).
+    pub(crate) tools: bool,
 }
 
 /// Starts the chat, unless it already runs, and answers its folder once it
@@ -203,24 +210,31 @@ pub(super) fn start(start: &Start<'_>) -> String {
         Some(settings) => format!("export {SETTINGS_ENV}={}\n", shell_quote(settings)),
         None => format!("unset {SETTINGS_ENV}\n"),
     };
+    let offer = start.tools.then(|| super::tools::offer(start.place));
+    let offer = offer.flatten().unwrap_or_default();
     format!(
         "umask 077
+set --
+gave=
 {find}{place}{RUNNING}{listening}mkdir -p \"$dir\" || exit 1
 dir=\"$(cd \"$dir\" && pwd -P)\" || exit 1
 base=\"${{dir%/*}}\"
 if ! running; then
   rm -f \"$state/sheprd/chats/{endpoint}.sock\" \"$state/herdr/acp/{endpoint}.sock\"
+  rm -rf \"$base/tools\"
   unset HC_TERMINAL_ID HC_TERMINAL_SOCKET HERDR_PANE_ID HERDR_SOCKET_PATH
   export {ENDPOINT_ENV}={endpoint}
-  {settings}  cd \"$dir\" || exit 1
+  {settings}{offer}  cd \"$dir\" || exit 1
   trap '' HUP
   if command -v setsid >/dev/null 2>&1; then
-    setsid \"$program\" {words} </dev/null >/dev/null 2>\"$base/log\" &
+    setsid \"$program\" \"$@\" {words} </dev/null >/dev/null 2>\"$base/log\" &
   else
     set -m
-    \"$program\" {words} </dev/null >/dev/null 2>\"$base/log\" &
+    \"$program\" \"$@\" {words} </dev/null >/dev/null 2>\"$base/log\" &
   fi
   echo $! >\"$base/pid\"
+elif [ -f \"$base/tools/serve.sh\" ]; then
+  gave=gave
 fi
 tries=0
 until listening; do
@@ -232,6 +246,7 @@ until listening; do
   tries=$((tries + 1))
   sleep 0.2
 done
+[ -z \"$gave\" ] || echo gave
 printf 'at %s\\n' \"$dir\"
 ",
         find = find_program(),

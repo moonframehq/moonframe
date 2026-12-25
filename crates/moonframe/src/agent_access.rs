@@ -65,6 +65,12 @@ pub(crate) fn address() -> PathBuf {
 /// same app that answers them already keeps doing so, such as the one the
 /// user has open while a variant or a picture of it is drawn.
 pub(crate) fn listen(windows: Windows) {
+    let drawn = windows.clone();
+    moonframe_providers::mcp::offer_look(Box::new(move |name| {
+        let (which, name) = (Which::Drawing(name.to_owned()), name.to_owned());
+        let (text, _) = drawn.on(which, WAIT, move |app, _, cx| app.look_at(&name, cx))?;
+        Ok(text)
+    }));
     let start = move || {
         if socket::answers(&address()) {
             tracing::info!("another run of this app answers its agents");

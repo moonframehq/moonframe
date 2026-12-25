@@ -598,7 +598,7 @@ impl Drop for Chats {
     fn drop(&mut self) {
         let mut state = lock(&self.state);
         state.detached = true;
-        state.remote.wake_all();
+        state.hang_up();
         let recordings: Vec<Chat> = state
             .chats
             .extract_if(.., |chat| chat.agent == recording::AGENT)
@@ -698,6 +698,7 @@ impl Chats {
                 .map(Some)
             },
             "look_host" => self.look_host(message),
+            "tools" => self.set_tools(host, owner, message),
             "start" => self.start_chat(host, owner, message).map(Some),
             "warm" => {
                 // Nothing waits on it: a chat it can't start ahead says why

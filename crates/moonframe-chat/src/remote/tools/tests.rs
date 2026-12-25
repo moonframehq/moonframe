@@ -1,0 +1,338 @@
+use {
+    super::*,
+    crate::remote::{scripts as there, shell::MARK},
+    herdr_chat_protocol::EndpointId,
+    std::{
+        fs,
+        io::{BufRead, BufReader, Write},
+        path::Path,
+        process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    },
+};
+
+/// The server and this app's end of it, in a folder as a start makes it.
+struct Pair {
+    home: tempfile::TempDir,
+    place: there::Place,
+}
+
+struct Ran {
+    child: Child,
+    input: Option<ChildStdin>,
+    output: BufReader<ChildStdout>,
+}
+
+impl Ran {
+    fn new(command: &mut Command) -> Self {
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        Self {
+            input: child.stdin.take(),
+            output: BufReader::new(child.stdout.take().unwrap()),
+            child,
+        }
+    }
+
+    fn say(&mut self, line: &str) {
+        writeln!(self.input.as_ref().unwrap(), "{line}").unwrap();
+    }
+
+    fn hears(&mut self) -> String {
+        let mut line = String::new();
+        self.output.read_line(&mut line).unwrap();
+        line.trim_end().to_owned()
+    }
+
+    fn answer(&mut self) -> Value {
+        serde_json::from_str(&self.hears()).unwrap()
+    }
+}
+
+impl Drop for Ran {
+    fn drop(&mut self) {
+        // As its input ends, so does it.
+        drop(self.input.take());
+        let _ = self.child.wait();
+    }
+}
+
+impl Pair {
+    fn new() -> Self {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().canonicalize().unwrap();
+        let key = EndpointId::random();
+        let cwd = root.join(format!("moonframe/chats/{}/window-7", key.as_str()));
+        fs::create_dir_all(&cwd).unwrap();
+        let place = there::Place::of(cwd.to_str().unwrap()).unwrap();
+        // As a start does, whose program takes servers.
+        let script = format!(
+            "{}program=\"$base/program\"\n{}printf '%s\\n' \"$@\" >\"$base/given\"",
+            place.lines(),
+            offer(&place).unwrap()
+        );
+        let program = cwd.parent().unwrap().join("program");
+        fs::write(&program, "#!/bin/sh\necho '  --mcp-server JSON'\n").unwrap();
+        let made = Command::new("chmod").arg("+x").arg(&program).status();
+        assert!(made.unwrap().success());
+        let made = Command::new("/bin/sh").args(["-c", &script]).status();
+        assert!(made.unwrap().success());
+        Self { home, place }
+    }
+
+    fn base(&self) -> &Path {
+        Path::new(self.place.base().unwrap())
+    }
+
+    /// The server as the agent runs it, by what it was given.
+    fn server(&self) -> Ran {
+        let given = fs::read_to_string(self.base().join("given")).unwrap();
+        let server = given.lines().nth(1).unwrap();
+        let server: Value = serde_json::from_str(server).unwrap();
+        let args = server["args"].as_array().unwrap().iter();
+        let args = args.map(|arg| arg.as_str().unwrap());
+        Ran::new(
+            Command::new(server["command"].as_str().unwrap())
+                .args(args)
+                .current_dir(self.home.path()),
+        )
+    }
+
+    fn line(&self) -> Ran {
+        let script = scripts::line(&self.place, MARK);
+        let mut line = Ran::new(Command::new("/bin/sh").args(["-c", &script]));
+        assert_eq!(line.hears(), MARK);
+        line
+    }
+}
+
+fn request(id: &Value, tool: &str, args: &Value) -> String {
+    // The words a request is told by, in places that are not theirs.
+    json!({ "params": { "arguments": args, "name": tool, "id": 99, "method": "ping" },
+        "method": "tools/call", "jsonrpc": "2.0", "id": id })
+    .to_string()
+}
+
+#[test]
+fn the_server_answers_for_itself_while_nobody_is_connected() {
+    let pair = Pair::new();
+    let mut server = pair.server();
+    server.say(r#"{ "id" : 1, "method" : "initialize", "params" : { "a": "\"id\": 7 }" } }"#);
+    let hello = server.answer();
+    assert_eq!(hello["id"], 1);
+    assert_eq!(hello["result"]["serverInfo"]["name"], "their-computer");
+    server.say(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
+    server.say(r#"{"jsonrpc":"2.0","id":"a\"b","method":"tools/list"}"#);
+    let listed = server.answer();
+    assert_eq!(listed["id"], "a\"b");
+    assert_eq!(listed["result"]["tools"], call::tools());
+    assert_eq!(
+        moonframe_providers::mcp::bare_lists(&call::tools()),
+        Vec::<String>::new()
+    );
+    server.say(r#"{"jsonrpc":"2.0","id":3,"method":"other"}"#);
+    assert_eq!(server.answer()["error"]["code"], -32601);
+}
+
+#[test]
+fn a_call_reaches_the_app_and_its_answer_the_agent() {
+    let pair = Pair::new();
+    let mut server = pair.server();
+    // One asked before the app is there, and one after.
+    server.say(&request(&json!(5), "look", &json!({})));
+    server.say(r#"{"id":6,"method":"ping"}"#);
+    assert_eq!(server.answer()["id"], 6);
+    let mut line = pair.line();
+    let path = "it's a \\ \"path\" $HOME `x` é";
+    let first = line.hears();
+    server.say(&request(&json!("b"), "read_file", &json!({ "path": path })));
+    let second = line.hears();
+    let calls: Vec<Call> = [first, second]
+        .iter()
+        .map(|said| {
+            let (name, request) = said.strip_prefix("call ").unwrap().split_once(' ').unwrap();
+            Call::read(1, name, request, &[]).unwrap()
+        })
+        .collect();
+    assert_eq!(calls[1].params["arguments"]["path"], path);
+    // Answered in another order than asked.
+    let long = format!("{path}\n{}", "y".repeat(200_000));
+    for (mut call, text) in calls.into_iter().rev().zip([long.as_str(), "two"]) {
+        line.say(&format!("heard {}", call.name));
+        call.done(Ok(text.to_owned()));
+        let Stands::Done(answer) = &call.stands else {
+            panic!("done")
+        };
+        line.say(&format!("answer {} {answer}", call.name));
+        let answer = server.answer();
+        assert_eq!(answer["result"]["content"][0]["text"], text);
+        assert_eq!(
+            answer["id"],
+            if text == "two" {
+                json!(5)
+            } else {
+                json!("b")
+            }
+        );
+    }
+    // Nothing is left of them.
+    let left = || fs::read_dir(pair.base().join("tools/ask")).unwrap().count();
+    let until = Instant::now() + Duration::from_secs(5);
+    while left() > 0 {
+        assert!(Instant::now() < until);
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn a_new_connection_takes_over_from_one_that_is_dead() {
+    let pair = Pair::new();
+    let mut server = pair.server();
+    let old = pair.line();
+    let mut line = pair.line();
+    // More than one, as either may be woken.
+    for id in 0..4 {
+        server.say(&request(&json!(id), "look", &json!({})));
+        assert!(line.hears().starts_with("call "));
+    }
+    drop(old);
+    // Asked again of the next one, as none was answered.
+    drop(line);
+    let mut line = pair.line();
+    for _ in 0..4 {
+        assert!(line.hears().starts_with("call "));
+    }
+    // Off, all that wait are told at once.
+    line.say("off");
+    for _ in 0..4 {
+        let answer = server.answer();
+        assert_eq!(answer["result"]["isError"], true);
+        assert!(
+            answer["result"]
+                .to_string()
+                .contains("turned these tools off")
+        );
+    }
+}
+
+/// Tools that are on, with a folder and a call for a file in it.
+fn asked(dir: &Path) -> Tools {
+    let taxes = dir.join("Taxes");
+    fs::create_dir_all(&taxes).unwrap();
+    fs::write(taxes.join("a.txt"), "forty two").unwrap();
+    let mut tools = Tools {
+        on: true,
+        given: true,
+        ..Tools::default()
+    };
+    let add = json!({ "add_folder": taxes });
+    tools.change(&add).unwrap();
+    call(&mut tools, "read_file", "Taxes/a.txt");
+    tools
+}
+
+fn call(tools: &mut Tools, tool: &str, path: &str) {
+    tools.count += 1;
+    let line = request(&json!(1), tool, &json!({ "path": path }));
+    let name = format!("7-{}", tools.count);
+    let call = Call::read(tools.count, &name, &line, &tools.folders).unwrap();
+    tools.calls.push(call);
+}
+
+#[test]
+fn a_call_waits_for_the_user_each_time_unless_its_tool_is_allowed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut tools = asked(dir.path());
+    let shown = tools.shared(true);
+    assert_eq!(shown["asks"][0]["tool"], "read_file");
+    let real = dir.path().canonicalize().unwrap().join("Taxes/a.txt");
+    assert_eq!(shown["asks"][0]["path"], json!(real));
+    assert!(tools.turn(true).is_empty());
+    // Once is that call alone.
+    tools
+        .change(&json!({ "call": 1, "answer": "once" }))
+        .unwrap();
+    let run = tools.turn(true);
+    assert_eq!(run.len(), 1);
+    let text = run[0].1.answer(&tools.folders, None);
+    assert_eq!(text.unwrap(), "forty two");
+    call(&mut tools, "read_file", "Taxes/a.txt");
+    assert!(tools.turn(true).is_empty());
+    assert!(
+        tools
+            .change(&json!({ "call": 1, "answer": "once" }))
+            .is_err()
+    );
+    // Always is that tool alone, until it is taken back.
+    tools
+        .change(&json!({ "call": 2, "answer": "always" }))
+        .unwrap();
+    assert_eq!(tools.turn(true).len(), 1);
+    call(&mut tools, "read_file", "Taxes/b.txt");
+    call(&mut tools, "list_folder", "Taxes");
+    assert_eq!(tools.turn(true).len(), 1);
+    tools.change(&json!({ "forget": "read_file" })).unwrap();
+    call(&mut tools, "read_file", "Taxes/a.txt");
+    assert!(tools.turn(true).is_empty());
+    tools.change(&json!({ "call": 5, "answer": "no" })).unwrap();
+    assert!(matches!(&tools.calls[4].stands, Stands::Done(said) if said.contains("said no")));
+}
+
+#[test]
+fn a_call_out_of_a_turn_is_neither_asked_nor_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut tools = asked(dir.path());
+    tools.allowed.push(Tool::Read);
+    assert_eq!(tools.shared(false)["asks"], json!([]));
+    assert!(tools.turn(false).is_empty());
+    assert_eq!(
+        tools.calls[0].stands,
+        Stands::Waiting,
+        "its turn may be told late"
+    );
+    tools.calls[0].since -= SETTLES * 2;
+    assert!(tools.turn(false).is_empty());
+    assert!(matches!(&tools.calls[0].stands, Stands::Done(said) if said.contains("only answer")));
+}
+
+#[test]
+fn what_is_not_shared_is_refused_and_never_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut tools = asked(dir.path());
+    tools.calls.clear();
+    call(&mut tools, "read_file", "/etc/passwd");
+    call(&mut tools, "run", "ls");
+    assert_eq!(tools.shared(true)["asks"], json!([]));
+    assert!(tools.turn(true).is_empty());
+    let refused = |call: &Call| matches!(&call.stands, Stands::Done(said) if said.contains(r#""isError":true"#));
+    assert!(tools.calls.iter().all(refused));
+    // A folder no longer shared refuses what was asked of it before.
+    tools.calls.clear();
+    call(&mut tools, "read_file", "Taxes/a.txt");
+    tools.change(&json!({ "drop_folder": "Taxes" })).unwrap();
+    assert!(Want::of(&tools.calls[0].params, &tools.folders).is_err());
+}
+
+#[test]
+fn a_chat_keeps_what_the_user_chose_and_starts_with_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let fresh = Tools::restore(&Value::Null);
+    assert_eq!(fresh.record(), None);
+    assert!(!fresh.on && fresh.folders.is_empty() && fresh.allowed.is_empty());
+    let mut tools = asked(dir.path());
+    tools.allowed.push(Tool::List);
+    let again = Tools::restore(&tools.record().unwrap());
+    assert!(again.on && again.given && again.calls.is_empty());
+    assert_eq!(again.folders, tools.folders);
+    assert_eq!(again.allowed, [Tool::List]);
+    tools.turn_off();
+    assert!(!tools.on && tools.calls.is_empty());
+    // An agent that did not get them has them off.
+    tools.started(true, true);
+    assert!(tools.error.is_none());
+    tools.on = true;
+    tools.started(true, false);
+    assert!(!tools.on && tools.error.is_some());
+}

@@ -42,6 +42,9 @@ pub(crate) enum Which {
         allow(dead_code)
     )]
     Showing(String),
+    /// The same of one that shows, whether or not it does so to agents.
+    #[cfg_attr(not(any(feature = "acp", feature = "chat")), allow(dead_code))]
+    Drawing(String),
 }
 
 impl Windows {
@@ -131,9 +134,15 @@ fn main_window(which: &Which, cx: &App) -> Option<(Entity<MoonframeApp>, AnyWind
             .into_iter()
             .find(|app| app.read(cx).main_window == *id)?,
         Which::Front => hub::front(cx)?,
-        Which::Showing(name) => {
-            let shows =
-                |app: &Entity<MoonframeApp>| app.read(cx).workspace.agent_view(name).is_ok();
+        Which::Drawing(name) | Which::Showing(name) => {
+            let any = matches!(which, Which::Drawing(_));
+            let shows = |app: &Entity<MoonframeApp>| {
+                let workspace = &app.read(cx).workspace;
+                match any {
+                    true => workspace.shown_as(name).is_ok(),
+                    false => workspace.agent_view(name).is_ok(),
+                }
+            };
             let front = hub::front(cx)?;
             if shows(&front) {
                 front

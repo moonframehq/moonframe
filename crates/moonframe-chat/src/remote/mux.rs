@@ -197,22 +197,24 @@ fn reap(mut child: Child) {
     let _ = child.wait();
 }
 
-/// Reads past what the login shell there says first, up to [`MARK`]'s line.
-fn skip_noise(from: &mut impl Read) {
+/// Reads past what the login shell there says first, up to [`MARK`]'s line;
+/// false where that never came.
+pub(super) fn skip_noise(from: &mut impl Read) -> bool {
     let mark = format!("{MARK}\n").into_bytes();
     let mut last = Vec::new();
     let mut byte = [0];
     // One at a time: what follows the mark is the program's.
     for _ in 0..NOISE {
         if from.read_exact(&mut byte).is_err() {
-            return;
+            return false;
         }
         if last.len() == mark.len() {
             last.remove(0);
         }
         last.push(byte[0]);
         if last == mark {
-            return;
+            return true;
         }
     }
+    false
 }

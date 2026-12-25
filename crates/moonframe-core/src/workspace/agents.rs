@@ -66,6 +66,17 @@ impl Workspace {
     /// The mod `asked` names whose view agents may use: itself where it
     /// shows, else the one copy of it that does, as a shell mounts one.
     pub fn agent_view(&self, asked: &str) -> Result<String, String> {
+        let name = self.shown_as(asked)?;
+        if !self.agent_views().contains(&name) {
+            return Err(format!(
+                "`{name}` does not offer its view to agents (`agents = true` in its mod)"
+            ));
+        }
+        Ok(name)
+    }
+
+    /// The name the mod `asked` shows under now, itself or its one copy.
+    pub fn shown_as(&self, asked: &str) -> Result<String, String> {
         if self.slot(asked).is_none() {
             return Err(format!("no mod named `{asked}`"));
         }
@@ -82,11 +93,6 @@ impl Workspace {
             },
             (None, _) => return Err(format!("`{asked}` does not show now")),
         };
-        if !self.agent_views().contains(name) {
-            return Err(format!(
-                "`{name}` does not offer its view to agents (`agents = true` in its mod)"
-            ));
-        }
         Ok(name.clone())
     }
 

@@ -9,7 +9,7 @@ use {
         mux::Lines,
         scripts::{self, Place, Start},
         shell::{Fault, Machine},
-        window,
+        tools, window,
     },
     crate::{Phase, Shared, State, connection::Line, link, lock},
     herdr_chat_protocol::EndpointId,
@@ -31,7 +31,7 @@ pub(super) struct Goal {
     pub(super) host: String,
     pub(super) hosts: Hosts,
     lines: Arc<Lines>,
-    name: String,
+    pub(super) name: String,
     pub(super) place: Place,
     /// How often [`Goal::bell`] rang by then.
     rung: u64,
@@ -78,7 +78,7 @@ pub(crate) fn attach(shared: Shared, host: Handle, id: String) {
 
 /// Starts the program of chat `id` there, or finds it running, and attaches.
 pub(super) fn launch(shared: &Shared, host: &Handle, id: &str, load: Option<&str>, asks: bool) {
-    let (goal, agent, settings) = {
+    let (goal, agent, settings, tools) = {
         let state = lock(shared);
         let Some(goal) = goal(&state, id) else {
             return;
@@ -88,7 +88,8 @@ pub(super) fn launch(shared: &Shared, host: &Handle, id: &str, load: Option<&str
         };
         // A session that goes on keeps its own settings.
         let settings = chat.settings.clone().filter(|_| load.is_none());
-        (goal, chat.agent.clone(), settings)
+        let tools = chat.host.as_ref().is_some_and(|on| on.tools.is_on());
+        (goal, chat.agent.clone(), settings, tools)
     };
     let started = goal.hosts.machine(&goal.host).and_then(|machine| {
         machine.try_anew();
@@ -99,11 +100,13 @@ pub(super) fn launch(shared: &Shared, host: &Handle, id: &str, load: Option<&str
             load,
             settings: settings.as_deref(),
             asks,
+            tools,
         });
         let said = machine.run(&script, SAID)?;
-        at(&goal.place, &said).ok_or_else(|| {
+        let cwd = at(&goal.place, &said).ok_or_else(|| {
             Fault::Failed("the chat started, but not where it was asked to".to_owned())
-        })
+        })?;
+        Ok((cwd, tools::gave(&said)))
     });
     let mut state = lock(shared);
     if state.detached {
@@ -117,8 +120,11 @@ pub(super) fn launch(shared: &Shared, host: &Handle, id: &str, load: Option<&str
         return;
     };
     match started {
-        Ok(cwd) => {
+        Ok((cwd, given)) => {
             chat.cwd = cwd;
+            if let Some(on) = &mut chat.host {
+                on.tools.started(tools, given);
+            }
             chat.phase = Phase::Reconnecting;
             state.unsaved = true;
             state.touch(id);
