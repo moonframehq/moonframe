@@ -106,7 +106,14 @@ The Mac minis' Tart VMs are managed from herdr-gpui
   and 8 GB of swap each: four on a Framework Desktop and three on a Ryzen
   9950X3D. Each carries its host's label (`framework`, `9950x3d`) and the
   shared `mf-linux` that `CI_LINUX_RUNNER` names, and builds through
-  `sccache` on the shared cache.
+  `sccache` on the shared cache. Each VM also runs a Sheprd runner, and
+  runs one job at a time: while one runner has a job, a service in the VM
+  stops the other. Each host suspends idle VMs and resumes them when a job
+  asks for their labels.
+- Keep the cache's `AWS_*` keys out of the runner's `.env`: jobs inherit
+  it, and a tool that finds AWS credentials may act on them (pi then picks
+  an Amazon Bedrock model, failing Pilot's test). `RUSTC_WRAPPER` names a
+  small script that loads the keys and runs `sccache`.
 - Zig comes from `mlugg/setup-zig` in the job itself.
 - The job-start hook above, with `jq` and Git, on both, and the
   job-completed hook (The build directory, below).
