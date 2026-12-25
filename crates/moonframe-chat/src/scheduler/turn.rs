@@ -86,8 +86,10 @@ pub(super) fn identity(s: &State, id: &str, pin: Option<&V>) -> Result<V> {
 }
 
 pub(super) enum Signal {
-    Started(String),
+    // keep-sorted start
     End(Outcome, &'static str),
+    Started(String),
+    // keep-sorted end
 }
 
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
@@ -102,8 +104,10 @@ pub(super) enum Outcome {
 }
 
 pub(super) enum Guard {
-    Observing(Turn),
+    // keep-sorted start
     AwaitingReview,
+    Observing(Turn),
+    // keep-sorted end
 }
 
 pub(super) struct Turn {

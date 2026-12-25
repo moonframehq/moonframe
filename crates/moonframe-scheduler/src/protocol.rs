@@ -27,9 +27,11 @@ impl Catalog {
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Phase {
-    New,
+    // keep-sorted start
     AwaitingInitialized,
+    New,
     Ready,
+    // keep-sorted end
 }
 
 pub(super) struct Session {

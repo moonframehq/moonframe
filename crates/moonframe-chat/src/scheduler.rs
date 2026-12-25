@@ -33,11 +33,13 @@ fn string<'a>(v: &'a V, k: &str) -> Result<&'a str> {
 }
 
 enum Event {
+    // keep-sorted start
     Changed,
     Disconnected,
-    Ui(V),
     Forget(String),
     Stop,
+    Ui(V),
+    // keep-sorted end
 }
 
 #[derive(Default)]
