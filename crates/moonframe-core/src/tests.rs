@@ -118,6 +118,7 @@ mod simple_history;
 mod simple_panes;
 mod simple_past;
 mod simple_plugins;
+mod simple_remote;
 mod simple_reopen;
 mod simple_saved;
 mod simple_tabs;

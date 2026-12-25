@@ -90,6 +90,15 @@ not installed, with the first agent that is.
   files in that window's folder, and the command that checks them. The
   components that came with the app it reads without asking too. A window
   can show a web page, so this also lets it reach the web.
+- A chat may run on another of your computers: pick it in the line under a new
+  chat's box, where Sheprd has one saved. Nothing is installed there; it needs
+  Sheprd's chat program and an agent. The chat goes on there while this
+  computer sleeps, is offline or has Simple closed, and is there again when you
+  are back; a computer that can't be reached says so, and what was said stays
+  readable. The window its agent makes is copied here and runs confined, as one
+  someone sent you: it reaches nothing of yours. That agent gets none of the
+  app's tools, accounts or memories, and works in a folder of its own,
+  `~/.local/state/moonframe/chats` there, which stays after you delete the chat.
 - When a turn ends, the agent may suggest up to three next messages over the
   box: click one to send it, Option-click to edit it first. **Auto** beside
   them sends the first one by itself, turn after turn, until the agent has

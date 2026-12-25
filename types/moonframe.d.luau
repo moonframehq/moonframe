@@ -5744,6 +5744,8 @@ type UseAgentChatProps = {
 	read brief: string?,
 	read modes: { [string]: string }?,
 	read compact: boolean?,
+	read machines: boolean?,
+	read remote_brief: string?,
 	read room: any?,
 	read continued: boolean?,
 	read warm: boolean?,
@@ -6117,6 +6119,11 @@ type UseChannelRowProps = {
 	read to: string?,
 	read tooltip: string?,
 }
+type UseChatActionsProps = {
+	read usage: any,
+	read working: boolean?,
+	read accepts: boolean?,
+}
 type UseChatBoxProps = {
 	read field: any,
 	read settings: { any }?,
@@ -6206,6 +6213,16 @@ type UseChatEmptyProps = {
 }
 type UseChatFilesChip = any
 type UseChatFilesProps = { read files: { string }, read start: UseChatFilesChip? }
+type UseChatMachineProps = {
+	read hosts: { any }?,
+	read picked: string?,
+	read host: any,
+	read open: boolean?,
+	read toggle: any,
+	read event: string?,
+	read plain: boolean?,
+	read to: string?,
+}
 type UseChatMarkProps = { read row: any }
 type UseChatMarkdownProps = {
 	read text: string?,
@@ -9308,11 +9325,13 @@ type UseProps = {
 	["channel-details"]: UseChannelDetailsProps,
 	["channel-header"]: UseChannelHeaderProps,
 	["channel-row"]: UseChannelRowProps,
+	["chat-actions"]: UseChatActionsProps,
 	["chat-box"]: UseChatBoxProps,
 	["chat-composer"]: UseChatComposerProps,
 	["chat-controls"]: UseChatControlsProps,
 	["chat-empty"]: UseChatEmptyProps,
 	["chat-files"]: UseChatFilesProps,
+	["chat-machine"]: UseChatMachineProps,
 	["chat-mark"]: UseChatMarkProps,
 	["chat-markdown"]: UseChatMarkdownProps,
 	["chat-message"]: UseChatMessageProps,

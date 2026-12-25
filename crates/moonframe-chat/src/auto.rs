@@ -398,7 +398,7 @@ impl Chats {
         for chat in chats.iter_mut().filter(|chat| chat.phase == Phase::Live) {
             // The next turn changes the files this one is kept by, and what
             // the user sent goes first.
-            if versions.waits(chat) || !chat.held.is_empty() {
+            if versions.waits(chat) || chat.waiting() > 0 {
                 continue;
             }
             let held = autos.holds(&chat.id);
