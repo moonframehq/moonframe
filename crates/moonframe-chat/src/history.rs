@@ -20,8 +20,9 @@
 //! can show the user their chats, and is told nothing of them.
 //!
 //! `app.chat.history` counts them, and its `revision` changes when a page may
-//! be out of date; `deleted`, once there is one, how many chats went since
-//! launch: only then is an older page missing any. What was said is kept as a turn ends, never as it streams.
+//! be out of date. History and search pages carry a `deletions` counter so
+//! readers know when to refresh older pages as well as the newest.
+//! What was said is kept as a turn ends, never as it streams.
 //! A chat the app runs for itself, among the user's files over it but outside
 //! `[settings] cwd`, is no part of it.
 //!
@@ -401,13 +402,13 @@ impl Chats {
             host: host.clone(),
             stop: Arc::clone(&state.history.stop),
             revision: now_ms(),
+            deletions: 0,
             changed: false,
             purge: false,
             unkept: Vec::new(),
             unrecorded: None,
             undeleted: Vec::new(),
             deleted: HashSet::new(),
-            gone: 0,
             unheard: Vec::new(),
         };
         state.history.shared = summary;

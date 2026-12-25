@@ -4,6 +4,8 @@ interval = 0.25
 kind     = "native"
 
 [settings]
+# Only this guarded mod can review schedules or enable the local service.
+scheduler = "schedules"
 # The agent a new chat starts with, or while it is not installed here, the
 # first that is; the line under the box offers the others.
 agent = "claude"

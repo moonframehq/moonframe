@@ -920,7 +920,7 @@ return mod<<State>> {
 		local has_panel = has_tabs or chat ~= nil
 		local wanted = state.panel == true or (has_tabs and state.panel == nil)
 		local has_status = filled "status" or filled "status-right"
-		local apps: any = simple_apps { app = app, chats = all_chats(state, app) }
+		local apps: any = simple_apps { app = app, chats = all_chats(state, app), schedules = state.app == "schedules" }
 		-- A launcher has no room for it; its button makes some.
 		local launcher = empty and not opened and (app.window.height or CHAT.height) < 300
 		local framed = apps.any and not launcher

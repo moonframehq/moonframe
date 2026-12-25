@@ -9,8 +9,8 @@ use {
         history, lock, own, program, send,
     },
     herdr_chat_protocol::{
-        ClientKind, ClientMessage, Command, CommandId, EndpointId, PermissionId, ServerMessage,
-        VERSION, read_frame, write_frame,
+        ClientKind, ClientMessage, Command, CommandId, EndpointId, ServerMessage, VERSION,
+        read_frame, write_frame,
     },
     moonframe_providers::Handle,
     serde_json::json,
@@ -74,6 +74,8 @@ fn run_with(
         };
         let gone = ended || !listens(address) || failures > RETRIES;
         let mut state = lock(shared);
+        #[cfg(unix)]
+        state.scheduler.disconnect(id);
         if state.detached {
             return;
         }
@@ -172,8 +174,6 @@ fn session(
             chat.writer = Some(writer);
         }
     }
-    // Requests answered here, while the program still shows them as open.
-    let mut answered = Vec::new();
     loop {
         let message = match read_frame::<_, ServerMessage>(&mut reader) {
             Ok(Some(message)) => message,
@@ -196,16 +196,20 @@ fn session(
                 chat.transcript = Some(*transcript);
                 chat.output_revisions.on_snapshot();
                 chat.phase = Phase::Live;
+                #[cfg(unix)]
+                state.scheduler.disconnect(id);
             },
-            ServerMessage::Change { change, cursor } => {
+            ServerMessage::Change { ref change, cursor } => {
                 let applied = chat
                     .transcript
                     .as_mut()
-                    .map(|transcript| transcript.apply(&change));
+                    .map(|transcript| transcript.apply(change));
                 match applied {
                     Some(Ok(())) => {
                         chat.cursor = Some(cursor);
-                        chat.output_revisions.on_change(&change);
+                        chat.output_revisions.on_change(change);
+                        #[cfg(unix)]
+                        state.scheduler.observe(id, &message);
                     },
                     // Out of step: start over from a snapshot.
                     Some(Err(_)) | None => {
@@ -216,8 +220,10 @@ fn session(
             },
             ServerMessage::Ack {
                 id: command,
-                rejected,
+                ref rejected,
             } => {
+                #[cfg(unix)]
+                state.scheduler.observe(id, &message);
                 if let Some(pending) = state.pending.remove(&command) {
                     let answer = match rejected {
                         Some(why) => json!({
@@ -240,8 +246,13 @@ fn session(
             | ServerMessage::Outline { .. } => {},
         }
         let builds = state.builds;
-        if let Some(chat) = state.chat_mut(id)
-            && !answer_own(chat, builds, &mut answered)
+        #[cfg(unix)]
+        let automatic = !state.scheduler.suppresses_approvals(id);
+        #[cfg(not(unix))]
+        let automatic = true;
+        if automatic
+            && let Some(chat) = state.chat_mut(id)
+            && !answer_own(chat, builds)
         {
             return false;
         }
@@ -274,15 +285,53 @@ fn session(
     }
 }
 
+// Recheck requests skipped during recovery without waiting for another
+// server message. The agent may be waiting for this answer to continue.
+#[cfg(unix)]
+pub(crate) fn recover_permissions(
+    state: &mut crate::State,
+    guards: std::collections::HashSet<String>,
+) {
+    let warm = state.warm.iter_mut().map(|warm| &mut warm.chat);
+    let pending: Vec<_> = state
+        .chats
+        .iter_mut()
+        .chain(warm)
+        .filter(|chat| {
+            !state.detached
+                && !chat.closing
+                && chat.phase == Phase::Live
+                && chat
+                    .transcript
+                    .as_ref()
+                    .is_some_and(|t| !t.permissions.is_empty())
+                && state.scheduler.suppresses_approvals(&chat.id)
+        })
+        .collect();
+    state.scheduler.recover(guards);
+    for chat in pending {
+        if state.scheduler.suppresses_approvals(&chat.id) {
+            continue;
+        }
+        if !answer_own(chat, state.builds)
+            && let Some(line) = chat.writer.take()
+        {
+            line.close();
+        }
+    }
+}
+
 /// Answers what the chat's agent needs no user for (see `own`), once each:
 /// all it asks in a mode that never asks, else, where it `builds`, what
-/// changes its window; false when the connection dropped. `answered` holds those still open.
-fn answer_own(chat: &mut Chat, builds: bool, answered: &mut Vec<PermissionId>) -> bool {
+/// changes its window; false when the connection dropped.
+fn answer_own(chat: &mut Chat, builds: bool) -> bool {
     let (Some(transcript), Some(writer)) = (&chat.transcript, &mut chat.writer) else {
         return true;
     };
-    answered.retain(|id| transcript.permissions.iter().any(|asked| asked.id == *id));
-    if transcript.permissions.len() == answered.len() {
+    writer
+        .answered
+        .retain(|id| transcript.permissions.iter().any(|asked| asked.id == *id));
+    if transcript.permissions.len() == writer.answered.len() {
         return true;
     }
     let cwd = Path::new(&chat.cwd);
@@ -298,10 +347,10 @@ fn answer_own(chat: &mut Chat, builds: bool, answered: &mut Vec<PermissionId>) -
         let Command::Answer { permission, .. } = &answer else {
             continue;
         };
-        if answered.contains(permission) {
+        if writer.answered.contains(permission) {
             continue;
         }
-        answered.push(*permission);
+        writer.answered.push(*permission);
         if !command(writer, CommandId::random(), answer, false) {
             return false;
         }

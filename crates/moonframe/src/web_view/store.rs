@@ -10,7 +10,7 @@ use {
     futures::{
         channel::{mpsc::UnboundedSender, oneshot},
         executor::block_on,
-        future::{BoxFuture, FutureExt as _, Shared, join_all},
+        future::{BoxFuture, FutureExt, Shared, join_all},
     },
     moonframe_core::Data,
     moonframe_providers::from_json,
@@ -99,16 +99,21 @@ static OPEN: LazyLock<Mutex<HashMap<PathBuf, InUse>>> = LazyLock::new(Mutex::def
 /// it is on the disk. The threads save: nothing waits on this one.
 pub(super) fn flush() -> BoxFuture<'static, ()> {
     let mut saves = Vec::new();
-    // One still saving stays listed: a page that opens it again waits for it.
-    for used in (OPEN.lock().unwrap_or_else(PoisonError::into_inner)).values() {
+    (OPEN.lock().unwrap_or_else(PoisonError::into_inner)).retain(|_, used| {
+        if used.ended() {
+            return false;
+        }
         if let Some(page) = used.page.upgrade() {
             let (done, saved) = oneshot::channel();
             let _ = page.asks.send(Ask::Save(done));
             saves.push(saved.shared());
         } else {
+            // A reopen during or after this flush must still wait for the
+            // previous writer, even if the flush future itself is dropped.
             saves.push(used.saved.clone());
         }
-    }
+        true
+    });
     Box::pin(async move {
         join_all(saves).await;
     })
