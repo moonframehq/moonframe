@@ -261,22 +261,31 @@ fn readable(path: &Path) -> Option<String> {
     }
     let file = file.to_str()?;
     // The file engine trims a path, which would then name another file.
-    (file.trim() == file).then(|| file.to_owned())
+    // On Windows it goes through `cmd`, which reads these as its own.
+    let commands =
+        cfg!(windows) && file.contains(['&', '|', '<', '>', '^', '%', '!', '"', '(', ')']);
+    (file.trim() == file && !commands).then(|| file.to_owned())
+}
+
+/// The folder that shows `path`: itself, or the one it is in. Never a file,
+/// which a file browser given it would open.
+fn folder_of(path: &Path) -> Option<&Path> {
+    if path.is_dir() {
+        return Some(path);
+    }
+    path.parent().filter(|over| path.exists() && over.is_dir())
 }
 
 /// Shows `path` in the system's file browser, without opening it.
 fn reveal(path: &Path) {
+    let Some(folder) = folder_of(path) else {
+        return;
+    };
     let mut command = if cfg!(target_os = "macos") {
         let mut command = Command::new("/usr/bin/open");
         command.arg("-R").arg(path);
         command
     } else {
-        // These take a folder: this one, or the one the file is in.
-        let folder = if path.is_dir() {
-            path
-        } else {
-            path.parent().unwrap_or(path)
-        };
         let mut command = Command::new(if cfg!(windows) {
             "explorer"
         } else {
@@ -436,6 +445,11 @@ mod tests {
             shown(file(name));
         }
         shown(dir.join("gone.txt"));
+        // Only a folder is ever given to the file browser.
+        assert_eq!(folder_of(&budget), Some(dir.as_path()));
+        assert_eq!(folder_of(&dir), Some(dir.as_path()));
+        assert_eq!(folder_of(&dir.join("gone.txt")), None);
+        assert_eq!(folder_of(&dir.join("a.jar/gone")), None);
         // Trimmed by the file engine, this would be the app.
         shown(dir.join("Trip.app "));
         for path in ["~/budget.csv", "budget.csv"] {
