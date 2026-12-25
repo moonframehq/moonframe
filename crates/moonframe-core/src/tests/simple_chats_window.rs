@@ -246,8 +246,12 @@ fn words_are_searched_everywhere_and_a_later_question_wins() {
 fn own_page(ws: &mut Workspace, key: &str, first: usize, count: usize, next: Option<&str>) {
     let rows: Vec<_> = (first..first + count)
         .map(|n| {
-            json!({ "chat": format!("c{n}"), "title": format!("Own {n}."), "cwd": "/",
-                "at": "2026-12-24T14:20:00", "updated": 9000 - n })
+            json!({ "chat": format!("c{n}"), "title": format!("Own {n}."),
+                "cwd": format!("/mods/window-{n}"), "folder_name": "Work", "messages": n,
+                "at": "2026-12-24T14:20:00", "updated": 9000 - n,
+                "before": format!("{n} some words said just before the one that was "),
+                "found": "redirect",
+                "after": format!(" and {n} more words that came right after it in there") })
         })
         .collect();
     let answer = json!({ "ok": true, "reply": format!("own:{}", turn(ws)), key: rows,
@@ -283,7 +287,12 @@ fn every_page_of_simples_own_chats_is_listed() {
     let more = asked(&mut ws, "chat", "after");
     assert_eq!(more[0].get("search"), Some(&"redirect".into()));
     // There is an end to it, and it is told.
-    own_page(&mut ws, "hits", 2, 4998, Some("p3"));
+    // It comes a page at a time, and all of it fits in the component's memory.
+    for page in 1..5 {
+        own_page(&mut ws, "hits", page * 400 - 398, 400, Some("p3"));
+        assert_eq!(asked(&mut ws, "chat", "after").len(), 1, "page {page}");
+    }
+    own_page(&mut ws, "hits", 1602, 398, Some("p3"));
     assert!(ws.take_outbox().is_empty());
 }
 
