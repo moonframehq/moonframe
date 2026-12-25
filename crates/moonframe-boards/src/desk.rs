@@ -36,12 +36,14 @@ pub struct Desk {
 }
 
 enum Role {
+    // keep-sorted start
     /// This app asks no more.
     Closed,
     Guest(Door),
     Host(Kept),
     /// Not known: at first, and when the app that kept them went.
     Open,
+    // keep-sorted end
 }
 
 /// Held for as long as this app keeps the boards.
@@ -69,8 +71,10 @@ impl Door {
 }
 
 enum Way {
+    // keep-sorted start
     Guest(Door),
     Host(Arc<Host>),
+    // keep-sorted end
 }
 
 impl Desk {

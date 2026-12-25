@@ -93,8 +93,10 @@ impl Draft {
 /// was sent before.
 #[derive(Debug)]
 pub(crate) enum Drafted {
+    // keep-sorted start
     Again(Made),
     New(Draft),
+    // keep-sorted end
 }
 
 impl Board {

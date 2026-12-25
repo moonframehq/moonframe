@@ -32,6 +32,7 @@ pub(crate) type Chosen = WindowId;
 /// Which main window work is for.
 #[derive(Clone, Debug, Default)]
 pub(crate) enum Which {
+    // keep-sorted start block=yes
     At(Chosen),
     #[default]
     Front,
@@ -42,6 +43,7 @@ pub(crate) enum Which {
         allow(dead_code)
     )]
     Showing(String),
+    // keep-sorted end
 }
 
 impl Windows {
