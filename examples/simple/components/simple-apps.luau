@@ -9,7 +9,8 @@
 type Props = {
 	-- The shell's `app`; without it, as in a preview, it draws an empty row.
 	app: any,
-	schedules: boolean?,
+	-- The app that shows over the chats.
+	open: string?,
 	-- Every chat there is, each `{ window, chat }`.
 	chats: { any }?,
 }
@@ -17,6 +18,10 @@ type Props = {
 -- How many apps just made show under the line. An older one is still its
 -- chat's window, to keep from there.
 local RECENT = 3
+
+-- Simple's own apps start off the bar: opened from the View menu, each is there
+-- while it shows, and stays if the user keeps it.
+local OWN = { agents = true }
 
 return component {
 	title = "Simple Apps",
@@ -27,6 +32,7 @@ return component {
 	props = {
 		["app"] = "the shell's `app`",
 		["chats"] = "every chat there is, each `{ window, chat }`",
+		["open"] = "the app that shows over the chats",
 	},
 	example = {},
 
@@ -79,10 +85,14 @@ return component {
 		-- taken off is offered again from the bar.
 		local removed: { any } = {}
 		for _, name in (app.regions and app.regions.activity) or {} do
-			if name == "schedules" and not props.schedules and not (app.chat and app.chat.scheduler and app.chat.scheduler.enabled) then
+			if name == "schedules" and props.open ~= name and not (app.chat and app.chat.scheduler and app.chat.scheduler.enabled) then
 				continue
 			end
-			if not hidden[name] or (name == "schedules" and props.schedules) then
+			if OWN[name] then
+				if props.open == name then add(recent, name, false) end
+				continue
+			end
+			if not hidden[name] or (name == "schedules" and props.open == name) then
 				add(kept, name, true)
 			else
 				local kind = kinds[name]

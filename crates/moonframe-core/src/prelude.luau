@@ -70,6 +70,29 @@ ui.diagram = function(props: any)
 		__line = caller_line(),
 	}
 end
+-- `ui.agent_map { id = "map", data = json, group = "project" }`: agent
+-- sessions over time (the `agent-map` feature); every key but `id`, `class`
+-- and `style` is its props.
+ui.agent_map = function(props: any)
+	if type(props) ~= "table" then
+		error("ui.agent_map takes a table", 2)
+	end
+	local inner = {}
+	for key, value in props do
+		if key ~= "id" and key ~= "class" and key ~= "style" then
+			inner[key] = value
+		end
+	end
+	return {
+		type = "view",
+		name = "agent_map",
+		id = props.id,
+		class = props.class,
+		style = props.style,
+		props = inner,
+		__line = caller_line(),
+	}
+end
 -- `ui.web_view { id = "plan", folder = "../web", data = ... }`: a page this
 -- package brings (the `web-view` feature, macOS); every key but `id`, `class`
 -- and `style` is its props.

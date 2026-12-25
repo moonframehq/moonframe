@@ -1,0 +1,12 @@
+# When each agent session on this computer worked and which one started it, out
+# of the logs Claude Code, Codex and Pi keep, for the Agents app's map
+# (mods/agents). Nothing is read until the map is on screen, and nothing read
+# is written or published: `app.runs` says only that there is a provider.
+# Native: Rust built into the app (crates/moonframe-runs, the `runs` feature).
+interval = 60.0
+kind     = "native"
+
+[settings]
+# Titles and folders say much about the user: only that app may ask, never a
+# window an agent wrote. It is named as the shell mounts it.
+readers = ["agents#shown"]
