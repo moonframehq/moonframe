@@ -351,7 +351,9 @@ local machine_screen = use "machine-screen"
 type Part = { text: string?, machine: string?, label: string? }
 
 -- `text` cut where a line is only a link to a machine, outside code; nil
--- when there is none, which is most answers.
+-- when there is none, which is most answers. Each piece is a document of
+-- its own, so every one starts with the answer's link definitions, and its
+-- footnotes go to the last, which draws them at the end as one would.
 local function machine_parts(text: string): { Part }?
 	if not string.find(text, "](machine:", 1, true) then
 		return nil
@@ -360,6 +362,8 @@ local function machine_parts(text: string): { Part }?
 	local kept: { string } = {}
 	local fence: string? = nil
 	local found = false
+	local links: { string } = {}
+	local notes: { string } = {}
 	-- Code stays code, as `rewritten` reads it: fenced, or indented.
 	local is_code = indented_code()
 	for _, line in string.split(text, "\n") do
@@ -374,7 +378,15 @@ local function machine_parts(text: string): { Part }?
 			-- kept as it is
 		elseif mark then
 			fence = mark
-		elseif name then
+		elseif string.match(line, "^ ? ? ?%[%^[^%]]+%]:") then
+			table.insert(notes, line)
+			continue
+		elseif string.match(line, "^ ? ? ?%[[^%]]+%]:%s*%S") then
+			table.insert(links, line)
+			continue
+		-- `ui.machine` takes names of 64 characters at most: a longer one
+		-- stays a link.
+		elseif name and #name <= 64 then
 			found = true
 			if #kept > 0 then
 				table.insert(parts, { text = table.concat(kept, "\n") })
@@ -390,6 +402,23 @@ local function machine_parts(text: string): { Part }?
 	end
 	if #kept > 0 then
 		table.insert(parts, { text = table.concat(kept, "\n") })
+	end
+	-- Definitions lead each piece: what streams in grows at its end.
+	if #notes > 0 then
+		local last = parts[#parts]
+		if last.text then
+			last.text = table.concat(notes, "\n") .. "\n\n" .. last.text
+		else
+			table.insert(parts, { text = table.concat(notes, "\n") })
+		end
+	end
+	if #links > 0 then
+		local shared = table.concat(links, "\n") .. "\n\n"
+		for _, part in parts do
+			if part.text then
+				part.text = shared .. part.text
+			end
+		end
 	end
 	return parts
 end

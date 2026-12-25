@@ -11,6 +11,13 @@ fn screens(text: &str) -> usize {
 
 /// The same for an answer with `id`, or none.
 fn screens_of(id: Option<&str>, text: &str) -> usize {
+    drawn(id, text)
+        .matches("Component(\"machine-screen\")")
+        .count()
+}
+
+/// What the answer with `id` and `text` draws, failing on a problem.
+fn drawn(id: Option<&str>, text: &str) -> String {
     let dir = tempfile::tempdir().unwrap();
     let components = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/components");
     for name in ["chat-markdown", "machine-screen"] {
@@ -38,8 +45,6 @@ fn screens_of(id: Option<&str>, text: &str) -> usize {
     assert_eq!(slot.error().map(ToString::to_string), None);
     // Each screen is an instance of the component, drawn apart.
     format!("{:?}", slot.view())
-        .matches("Component(\"machine-screen\")")
-        .count()
 }
 
 #[test]
@@ -67,4 +72,21 @@ fn a_link_in_code_or_in_a_sentence_stays_text() {
 fn an_answer_without_an_id_keeps_the_link() {
     // Answers without ids of their own would share one screen.
     assert_eq!(screens_of(None, "[a](machine:default)"), 0);
+}
+
+#[test]
+fn a_name_too_long_for_a_screen_stays_a_link() {
+    let name = "m".repeat(65);
+    assert_eq!(screens(&format!("[a](machine:{name})")), 0);
+    assert_eq!(screens(&format!("[a](machine:{})", &name[1..])), 1);
+}
+
+#[test]
+fn every_piece_around_a_screen_keeps_the_answers_link_definitions() {
+    let view = drawn(
+        Some("answer"),
+        "See the [guide][docs].\n\n[a](machine:default)\n\nAnd [again][docs].\n\n[docs]: https://example.com",
+    );
+    // Once in each of the two documents around the card.
+    assert_eq!(view.matches("[docs]: https://example.com").count(), 2);
 }
