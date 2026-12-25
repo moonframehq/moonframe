@@ -122,6 +122,20 @@ local function open(state: State, chat: string, view: View, focus: boolean): any
 	}
 end
 
+-- The window of an open one comes forward as it is: no `size`, which
+-- would grow one the user made smaller.
+local function raise(state: State, chat: string, view: View): any
+	local ask = open(state, chat, view, false)
+	ask.msg.size = nil
+	return ask
+end
+
+-- The chat on screen: none while Earlier Chats covers it, so coming back
+-- to it brings its windows forward too.
+local function on_screen(props: Props): string?
+	return if props.hidden then nil else props.chat
+end
+
 local function close(state: State, chat: string, key: string): any
 	return { to = "app:window", msg = { close = state.mods[chat], id = copy_of(key) } }
 end
@@ -197,14 +211,14 @@ local function shown(state: State, props: Props, chat: string?, opened: { [strin
 	local was = state.shown
 	state.turned += 1
 	state.shown = chat
-	if not chat or chat == was or chat ~= props.chat or not state.mods[chat] then
+	if not chat or chat == was or chat ~= on_screen(props) or not state.mods[chat] then
 		return {}
 	end
 	local sends: { any } = {}
 	for key, now in state.chats[chat] or {} do
 		local view = if now.at == "window" and not now.away and not (opened and opened[key]) then find(props, key) else nil
 		if view then
-			table.insert(sends, open(state, chat, view, false))
+			table.insert(sends, raise(state, chat, view))
 		end
 	end
 	return sends
@@ -377,7 +391,7 @@ return component {
 				end
 			end
 			table.insert(sends, placed(state))
-			for _, send in shown(state, props, props.chat, opened) do
+			for _, send in shown(state, props, on_screen(props), opened) do
 				table.insert(sends, send)
 			end
 			return state, sends
@@ -415,7 +429,7 @@ return component {
 		local changes = unplaced(state, props, app)
 		-- A view can't send: this does, once for each time.
 		local asks = changes and simple_once { id = `place-{state.asked}`, msg = { changes = changes, chat = props.chat } }
-		local turns = props.chat ~= state.shown and simple_once { id = `shown-{state.turned}`, msg = { shown = props.chat or "" } }
+		local turns = on_screen(props) ~= state.shown and simple_once { id = `shown-{state.turned}`, msg = { shown = on_screen(props) or "" } }
 		local now = (props.chat and state.chats[props.chat]) or {}
 		local rows: { any } = {}
 		local hidden = false

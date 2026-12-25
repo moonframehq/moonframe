@@ -362,6 +362,15 @@ fn a_chats_windows_come_forward_as_it_shows_again() {
     assert_eq!(opened.len(), 1);
     assert_eq!(opened[0].instance.key(PLACES), "window-7#shown");
     assert!(!opened[0].focus);
+    // As it is: a window made smaller stays so.
+    assert_eq!(opened[0].size, None);
     assert!(closed.is_empty());
+    // Earlier Chats covers it, and closing the list brings them forward too.
+    ws.send(SHELL, SHELL, "history".into());
+    assert!(windows(&mut ws).0.is_empty());
+    ws.send(SHELL, SHELL, "history".into());
+    let (opened, _) = windows(&mut ws);
+    assert_eq!(opened.len(), 1);
+    assert_eq!(opened[0].instance.key(PLACES), "window-7#shown");
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
