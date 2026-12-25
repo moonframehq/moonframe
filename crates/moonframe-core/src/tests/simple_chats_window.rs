@@ -295,6 +295,31 @@ fn every_page_of_simples_own_chats_is_listed() {
     assert!(has(&ws, "3 chats"), "{}", shown(&ws));
 }
 
+/// The first page then has what was the first chat of the second.
+#[test]
+fn a_chat_deleted_between_two_pages_repeats_no_other() {
+    let (_user, mut ws) = open("");
+    own_page(&mut ws, "rows", 0, 3, Some("p2"));
+    ws.take_outbox();
+    share(&mut ws, 2);
+    assert_eq!(asked(&mut ws, "chat", "history").len(), 1);
+    // "c0" is gone, so "c3" comes in this page, and in the next one again.
+    own_page(&mut ws, "rows", 1, 3, Some("p2 now"));
+    let more = asked(&mut ws, "chat", "after");
+    assert_eq!(more[0].get("after"), Some(&"p2".into()));
+    own_page(&mut ws, "rows", 3, 2, None);
+    let text = shown(&ws);
+    assert!(
+        text.contains("4 chats") && !text.contains("Own 0."),
+        "{text}"
+    );
+    assert_eq!(
+        text.matches("Own 3.").count(),
+        text.matches("Own 4.").count(),
+        "{text}"
+    );
+}
+
 /// A component has little memory, and a user may have any number of chats.
 #[test]
 fn as_many_chats_are_held_as_there_is_room_for() {
@@ -345,9 +370,8 @@ fn as_many_chats_are_held_as_there_is_room_for() {
                     })
                     .collect();
                 others += 200;
-                let reached = rows.last().unwrap()["at"].clone();
                 let answer = json!({ "ok": true, "action": "find", "reply": format!("others:{}", seq(&ws)),
-                    "rows": rows, "today": "2026-12-24", "looked": 1, "total": 2, "reached": reached, "done": false });
+                    "rows": rows, "today": "2026-12-24", "looked": 1, "total": 2, "done": false });
                 say(&mut ws, "past", &answer);
                 stopped = !asked(&mut ws, "past", "stop").is_empty();
             }
