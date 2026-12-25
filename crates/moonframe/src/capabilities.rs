@@ -60,6 +60,7 @@ fn compiled() -> std::collections::BTreeMap<String, bool> {
         "math",
         "mcp-servers",
         "media",
+        "memories",
         "messaging",
         "moondata",
         "msgvault",

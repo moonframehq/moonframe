@@ -77,6 +77,7 @@ default = [
   "math",
   "mcp-servers",
   "media",
+  "memories",
   "messaging",
   "msgvault",
   "notes",
@@ -160,6 +161,9 @@ fs        = ["moonframe/fs"]
 ghostty   = ["moonframe/ghostty"]
 git       = ["moonframe/git"]
 location  = ["moonframe/location"]
+# `app.memories`, what the user and their agents asked to remember, for
+# `use "memories"`, and the tools `moonframe mcp memories` gives agents.
+memories = ["moonframe/memories"]
 # What draws the window: the same Luau on either, and a build names one. `gpui`
 # is the whole app, which any capability above brings in by itself. `rune` is
 # moonframe-rune, a smaller renderer (see the README), and wins if both are on:

@@ -32,7 +32,8 @@ Mac, so every frame's work fits in 8.33 ms, and input shows on the next one.
 - Measure, never guess. `just tabbench` times switching ten busy terminal
   tabs against 8.33 ms; the `profiler` feature's `MOONFRAME_FRAME_LOG` logs
   any app's frames; `RUST_LOG=moonframe::perf=debug` names slow frames,
-  messages and views. A frame draws only while the window is on screen, so
+  messages and views; `MOONFRAME_TRACE=/abs/trace.json` lays them out as
+  nested spans per thread for ui.perfetto.dev. A frame draws only while the window is on screen, so
   run with `--foreground` or in a Sheprd VM.
 - A change to a hot path (rendering, layout, terminals, providers, Luau
   views) states its before and after numbers in its PR, both builds run back

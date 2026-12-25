@@ -1,6 +1,7 @@
 //! Times the agent chat drawing again as an answer streams in, at the
-//! length a long conversation has, plain and `compact`, and with a request
-//! waiting on the user:
+//! length a long conversation has, plain and `compact`, with a request
+//! waiting on the user, and with a group of tool calls in each turn, two of
+//! them of the memory tools (drawn as lines while `app.memories` is there):
 //!
 //!   cargo bench --locked -p moonframe-core --bench agent_chat_bench
 //!
@@ -58,9 +59,59 @@ fn request() -> Data {
     ])
 }
 
+/// What an agent did in a turn: files read, a memory found and one saved.
+fn tools(turn: usize) -> Data {
+    let calls = [
+        ("read", "Read src/lib.rs", "one\ntwo"),
+        ("execute", "cargo test", "test result: ok"),
+        (
+            "other",
+            "mcp__moonframe-memories__memory_search",
+            "[memories 1]",
+        ),
+        (
+            "other",
+            "mcp__moonframe-memories__memory_add",
+            "[memories 2]",
+        ),
+    ];
+    let items: Vec<Data> = calls
+        .iter()
+        .map(|(kind, title, detail)| {
+            Data::map([
+                ("type", "tool".into()),
+                ("id", format!("{turn}-{title}").as_str().into()),
+                ("kind", (*kind).into()),
+                ("title", (*title).into()),
+                ("status", "done".into()),
+                ("detail", (*detail).into()),
+                ("files", Data::List(Vec::new())),
+                ("steps", 0.into()),
+            ])
+        })
+        .collect();
+    Data::map([
+        ("type", "tools".into()),
+        ("key", format!("t{turn}").as_str().into()),
+        ("title", "Read 1 file, used 3 tools".into()),
+        ("status", "done".into()),
+        ("count", 4.into()),
+        ("failed", 0.into()),
+        ("more", 0.into()),
+        ("files", Data::List(Vec::new())),
+        ("items", Data::List(items)),
+    ])
+}
+
+fn memories() -> Data {
+    let memory = |id: &str| Data::map([("id", id.into()), ("text", "Trains, not flights.".into())]);
+    Data::map([("list", Data::List(vec![memory("1"), memory("2")]))])
+}
+
 /// The chat as `app.chat` has it, its last answer grown to `length` words;
-/// with `asks`, a long command waits on the user under it.
-fn service(length: usize, asks: bool) -> Data {
+/// with `asks`, a long command waits on the user under it, and with `works`,
+/// each turn has its tool calls.
+fn service(length: usize, asks: bool, works: bool) -> Data {
     let mut rows = Vec::new();
     for turn in 0..TURNS {
         rows.push(row(
@@ -68,6 +119,9 @@ fn service(length: usize, asks: bool) -> Data {
             format!("u{turn}"),
             format!("What about number {turn}?"),
         ));
+        if works {
+            rows.push(tools(turn));
+        }
         let words = if turn + 1 == TURNS {
             length
         } else {
@@ -101,7 +155,7 @@ fn service(length: usize, asks: bool) -> Data {
     ])
 }
 
-fn bench(label: &str, compact: bool, asks: bool) -> BenchResult {
+fn bench(label: &str, compact: bool, asks: bool, works: bool) -> BenchResult {
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let app = std::env::var_os("MOONFRAME_CHAT_APP").map_or(repo.join("app"), PathBuf::from);
     let shell = tempfile::tempdir()?;
@@ -118,10 +172,13 @@ return mod {{ view = function() return chat {{ id = "bench", chat = "c", {} }} e
         ),
     )?;
     let mut workspace = Workspace::open(Roots::new([app, shell.path().to_owned()]), false);
+    if works {
+        workspace.set_host("memories", memories());
+    }
     let mut samples: Vec<Duration> = Vec::with_capacity(ITERATIONS);
     let mut views = 0;
     for step in 0..WARMUP + ITERATIONS {
-        let value = service(step % 200, asks);
+        let value = service(step % 200, asks, works);
         let started = Instant::now();
         let drawn = workspace.set_host("chat", value);
         if step >= WARMUP {
@@ -149,11 +206,12 @@ return mod {{ view = function() return chat {{ id = "bench", chat = "c", {} }} e
 
 fn main() -> BenchResult {
     println!("=== Agent chat, {TURNS} turns, a word more each time ===");
-    bench("plain", false, false)?;
+    bench("plain", false, false, false)?;
+    bench("tool calls in each turn", false, false, true)?;
     // A copy from before `compact` has only the plain one.
     if std::env::var_os("MOONFRAME_CHAT_PLAIN").is_none() {
-        bench("compact", true, false)?;
-        bench("compact, a long request waiting", true, true)?;
+        bench("compact", true, false, false)?;
+        bench("compact, a long request waiting", true, true, false)?;
     }
     Ok(())
 }

@@ -32,10 +32,29 @@ pub fn offer_windowed(servers: Scoped) {
     }
 }
 
-/// The servers for a chat by `agent`, and those for its own `window`. The
+type Words = fn() -> Option<String>;
+static WORDS: Mutex<Option<Words>> = Mutex::new(None);
+
+/// Offers words for the agent of every new chat, before its first prompt:
+/// what the user pinned for all of them to know.
+pub fn offer_words(words: Words) {
+    if let Ok(mut offered) = WORDS.lock() {
+        *offered = Some(words);
+    }
+}
+
+/// The words for a new chat, as they are now.
+pub fn words() -> Option<String> {
+    let words = WORDS.lock().ok().and_then(|slot| *slot)?;
+    words()
+}
+
+/// The servers for a chat by `agent`, and those for its own `window`, whose
+/// name `{window}` in the arguments of the others becomes. The
 /// caller names the window from what it started, never from what one asked.
 pub fn for_window(window: Option<&str>, agent: &str) -> Vec<Value> {
-    let mut result = servers("", agent);
+    let mut result = offered();
+    fill(&mut result, "", agent, window.unwrap_or_default());
     let windowed = WINDOWED.lock().ok().and_then(|slot| *slot);
     if let (Some(window), Some(list)) = (window, windowed) {
         result.extend(list(window));
@@ -66,10 +85,14 @@ pub fn offer(servers: fn() -> Vec<Value>) {
 /// `{agent}` in their arguments become those, so a server can tell whose
 /// work it does. `run` is empty for a session the app keeps no run of.
 pub fn servers(run: &str, agent: &str) -> Vec<Value> {
-    let offered = OFFERED.lock().ok().and_then(|offered| *offered);
-    let mut servers = offered.map(|list| list()).unwrap_or_default();
-    fill(&mut servers, run, agent);
+    let mut servers = offered();
+    fill(&mut servers, run, agent, "");
     servers
+}
+
+fn offered() -> Vec<Value> {
+    let offered = OFFERED.lock().ok().and_then(|offered| *offered);
+    offered.map(|list| list()).unwrap_or_default()
 }
 
 /// Where `schema` has a list with no `items`: some models' services (Gemini's)
@@ -100,12 +123,15 @@ pub fn bare_lists(schema: &Value) -> Vec<String> {
     found
 }
 
-fn fill(servers: &mut [Value], run: &str, agent: &str) {
+fn fill(servers: &mut [Value], run: &str, agent: &str, window: &str) {
     for server in servers {
         if let Some(Value::Array(args)) = server.get_mut("args") {
             for arg in args {
                 if let Value::String(text) = arg {
-                    *text = text.replace("{run}", run).replace("{agent}", agent);
+                    *text = text
+                        .replace("{run}", run)
+                        .replace("{agent}", agent)
+                        .replace("{window}", window);
                 }
             }
         }
@@ -128,7 +154,7 @@ mod tests {
             json!({"name": "a", "command": "/bin/a", "args": ["--run", "{run}", "--agent", "{agent}"], "env": []}),
             json!({"name": "b", "command": "/bin/b", "args": ["x{agent}y"], "env": []}),
         ];
-        fill(&mut servers, "r1", "codex");
+        fill(&mut servers, "r1", "codex", "");
         assert_eq!(
             servers[0]["args"],
             json!(["--run", "r1", "--agent", "codex"])
@@ -137,7 +163,7 @@ mod tests {
         // A session with no run gets an empty one.
         let mut servers =
             vec![json!({"name": "a", "command": "/bin/a", "args": ["{run}"], "env": []})];
-        fill(&mut servers, "", "claude");
+        fill(&mut servers, "", "claude", "window-1");
         assert_eq!(servers[0]["args"], json!([""]));
     }
 }

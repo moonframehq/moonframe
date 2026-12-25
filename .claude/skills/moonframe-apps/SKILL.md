@@ -302,6 +302,9 @@ Anything over 8 ms
 (a frame, message, publish or provider read) is logged at `info` always,
 and over 16 ms at `warn`; fast ones stay at `debug`. Measure in a release build
 (`target/release/moonframe`): debug is several times slower.
+`MOONFRAME_TRACE=/absolute/trace.json` writes the same work as nested spans
+per thread, with arrows across threads for provider calls, for
+ui.perfetto.dev to show as a timeline.
 
 To compare two builds (before and after a change, or an app against the
 host app it embeds):

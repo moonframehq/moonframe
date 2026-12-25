@@ -124,6 +124,10 @@ accounts = ["dep:moonframe-accounts", "secrets"]
 # The `location` native provider and `moonframe mcp location`: where the Mac
 # is, for an agent that asks (macOS, from an app bundle).
 location = ["dep:moonframe-location"]
+# The `memories` native provider (`app.memories`) and `moonframe mcp memories`:
+# what the user and their agents asked to remember, for `use "memories"`.
+# Off by default; the starter turns it on.
+memories = ["dep:moonframe-memories"]
 # The `past` native provider: the chats the user had with coding agents in
 # other apps, for an app that offers to carry one on (examples/simple).
 past = ["dep:moonframe-past"]
@@ -384,6 +388,7 @@ moonframe-html-view           = { optional = true, workspace = true }
 moonframe-location            = { optional = true, workspace = true }
 moonframe-mcp-servers         = { optional = true, workspace = true }
 moonframe-media               = { optional = true, workspace = true }
+moonframe-memories            = { optional = true, workspace = true }
 moonframe-msgvault            = { optional = true, workspace = true }
 moonframe-mux                 = { optional = true, workspace = true }
 moonframe-notes               = { optional = true, workspace = true }

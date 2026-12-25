@@ -74,6 +74,8 @@ pub(crate) fn publish_lines(
 
 /// Reads `text` as JSON, timing it for the perf log.
 fn parse(name: &str, text: &str) -> Result<Data, Error> {
+    let _span =
+        moonframe_core::span!("provider.parse", provider = name, bytes = text.len()).entered();
     let started = Instant::now();
     let parsed = json::data(text);
     let elapsed = started.elapsed();

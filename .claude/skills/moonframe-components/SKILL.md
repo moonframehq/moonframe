@@ -23,7 +23,7 @@ Text-like elements take their main value positionally: `ui.text "hi"`,
 
 | Element | Use it for | Keys (besides children) |
 | --- | --- | --- |
-| `ui.row { ... }`, `ui.column { ... }` | any box of children; with `msg`/`command` the whole box is clickable (rows, tabs, tiles); `drag = true` makes it a title bar that moves the window | frame keys, `align`, `justify`, `wrap`, `selected`, `drag`, `key` (names it among its siblings: with a `transition` rule it grows in as it appears and shrinks away as it goes; with `rise` it fills its box and comes up from below it whole, once the one it replaces has sunk away; in a column that scrolls, scrolled down, the first keyed child starting on screen stays where it is as children arrive, go or move above it, the next one showing when it goes itself, in the GPUI window), `msg`/`to`, `command` or `window` (a mod opened in a window of its own), pointer keys, extras |
+| `ui.row { ... }`, `ui.column { ... }` | any box of children; with `msg`/`command` the whole box is clickable (rows, tabs, tiles); `drag = true` makes it a title bar that moves the window | frame keys, `align`, `justify`, `wrap`, `selected`, `drag`, `key` (names it among its siblings: with a `transition` rule it grows in as it appears and shrinks away as it goes; with `rise` it fills its box and comes up from below it whole, once the one it replaces has sunk away; with `pop`, for an icon, it fades in where it is as its icons grow from their middle; in a column that scrolls, scrolled down, the first keyed child starting on screen stays where it is as children arrive, go or move above it, the next one showing when it goes itself, in the GPUI window), `msg`/`to`, `command` or `window` (a mod opened in a window of its own), pointer keys, extras |
 | `ui.panel { ... }` | a titled section with header actions over a body | frame keys, `title`, `actions = { elements }` |
 | `ui.hsplit { ... }`, `ui.vsplit { ... }` | areas the user resizes by dragging; a clicked divider also moves with the arrow keys (16 px, 64 with Shift), Home and End take the pane before it to its `min` and `max`, and a double-click puts back the `reset` size of a pane beside it (the one before, else after), else a starting `size` the same way; children must be `ui.pane` | `id`, `divider`, `resize` (sent once the user lets go of a divider, or moves it by key or double-click, with `sizes`, each pane's whole pixels in order, 0 for a hidden one: keep them in state and pass them back as the panes' `size`, and they survive a relaunch), `to` |
 | `ui.pane { ... }` | one side of a split; slides in and out when `visible` changes; `lazy = true` starts what it mounts only once it first shows, and keeps it asleep (not run, not drawn) while hidden | `size`, `reset` (the size a double-click on its divider puts it back to, apart from `size`: the app's default when `size` passes back the user's kept one; else the starting `size`), `min`, `max`, `fixed`, `visible`, `lazy`, `gap`, `padding`, `surface`, `scroll` |
@@ -422,6 +422,9 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`connect-card`](#connect-card) | Agents | In a chat of your own that shows `app.connections.asks`; `agent-chat` has it already. The mod that draws it must be in the `connections` provider's `askers`. |
 | [`diagram-card`](#diagram-card) | Agents | In a chat or an agent run, for the `app.diagrams` entry its `diagram_*` tool calls showed (`tool-group` and `agent-run` draw it from their `diagrams` prop). For a diagram the mod owns use `ui.diagram`; for Mermaid in an answer a ```mermaid fence draws by itself. |
 | [`feedback`](#feedback) | Agents | Let the user ask for a change to the app itself, from inside it, and follow what the agent does (`app.acp`). For one run on its own use `agent-run`; for a plain form use `dialog`; for chatting with an agent use `composer`. |
+| [`memories`](#memories) | Agents | In the bar of an app with chats that has the `memories` provider (`app.memories`); the mod that draws it must be in the provider's `managers`. `agent-chat` shows what a chat recalled and saved by itself. |
+| [`memory-find`](#memory-find) | Agents | Inside a component that shows older memories, as `memory-lines` does; put `app.memories.revision` in its id to ask again as they change. |
+| [`memory-lines`](#memory-lines) | Agents | `tool-group` draws it for the `memory_*` calls in it, given `memories = app.memories`; for the whole list use `memories`. |
 | [`accordion`](#accordion) | Containers | A stack of foldable sections of the same kind: a merge request's checks, files and activity, or groups of settings. The mod decides whether opening one closes the others. For one foldable block use `collapsible`; for sidebar groups use `sidebar-section`; for switching between views use `tabs`. |
 | [`card`](#card) | Containers | A titled box around related content inside a panel or page; for a whole sidebar section use `ui.panel`, for a plain heading use `section`. |
 | [`channel-details`](#channel-details) | Containers | Inspecting a chat channel or direct message beside a conversation: topic, description, notification level, pinned messages, shared files, and member directory. For a generic sliding side drawer use `sheet`; for message search use `search-results`; for an activity inbox use `activity-feed`. |
@@ -471,6 +474,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`chat-prompt`](#chat-prompt) | Data | A user's row in an agent conversation of your own; `agent-chat` draws it already. For messages between people use `message-row`. |
 | [`chat-pulls`](#chat-pulls) | Data | A chat of your own on the `chat` provider; `agent-chat` draws it already. |
 | [`chat-question`](#chat-question) | Data | A permission in `app.chat`'s view that carries a `question`; `agent-chat` draws it already. For a yes/no permission use the permission's options as buttons; for a form of your own use `form-grid`. |
+| [`chat-rows`](#chat-rows) | Data | Inside `agent-chat` only, or a transcript of your own look. |
 | [`chat-status`](#chat-status) | Data | Under a conversation of your own drawn from `app.chat`; `agent-chat` draws it already. |
 | [`chat-suggested`](#chat-suggested) | Data | A chat of your own whose shell hears `app/suggested`; `agent-chat` draws it already. For what the chat's agent suggests use `chat-next`. |
 | [`chat-waiting`](#chat-waiting) | Data | Between an agent conversation from `app.chat`'s view and its composer; `agent-chat` draws it already. For one run's question use `agent-run`; for a plain confirmation use `confirm`. |
@@ -907,6 +911,71 @@ feedback { open = state.open, dismiss = "close", value = state.text, text = stat
 ```
 
 A whole mod using it, with state: `app/components/demos/feedback.luau`.
+
+#### `memories`
+
+**Memories.** The brain button: what the user and their agents asked to remember, to search, pin for every new chat, correct and forget.
+
+**When:** In the bar of an app with chats that has the `memories` provider (`app.memories`); the mod that draws it must be in the provider's `managers`. `agent-chat` shows what a chat recalled and saved by itself.
+
+| Prop | Meaning |
+| --- | --- |
+| `closed` | and as it closes |
+| `id` | names it, as an app draws one: "memories" |
+| `memories` | `app.memories`; nothing shows without it, nor until there is a memory |
+| `name` | the app's name, for the memories that are only its own |
+| `opened` | sent to the parent as the panel opens |
+| `room` | what the app's window grows to, at least, for the panel to fit: { width, height } |
+| `titles` | the chats' names by the window each writes, to say where a memory is from |
+| `to` | where changes go (default "provider:memories") |
+
+**Styles:** `.memories` `.memories-actions` `.memories-button` `.memories-dot` `.memories-dot:none` `.memories-editor` `.memories-heading` `.memories-row` `.memories-row:hover` `.memories-undo` `.memories-words` `.memories-row:hover .memories-actions`
+
+```lua
+local memories = use "memories"
+
+-- in the shell's bar; providers/memories/provider.toml has `managers = ["shell"]`:
+memories { id = "memories", memories = app.memories, name = "Simple" }
+```
+
+#### `memory-find`
+
+**Memory Find.** Asks for memories `app.memories` is too short to list, once, and tells its parent; draws nothing.
+
+**When:** Inside a component that shows older memories, as `memory-lines` does; put `app.memories.revision` in its id to ask again as they change.
+
+| Prop | Meaning |
+| --- | --- |
+| `ask` | what it asks the provider: `{ get = ids }`, at most 100, or `{ search = words }` |
+| `id` | names it: one for each question, and revision |
+| `to` | where it asks (default "provider:memories") |
+
+```lua
+local memory_find = use "memory-find"
+
+memory_find { ask = { get = { "1" } }, id = "example", to = "demo" }
+```
+
+#### `memory-lines`
+
+**Memory Lines.** What an agent recalled and remembered, as quiet lines in its chat, what waits for the user to keep it whole, with Keep, Edit and No.
+
+**When:** `tool-group` draws it for the `memory_*` calls in it, given `memories = app.memories`; for the whole list use `memories`.
+
+| Prop | Meaning |
+| --- | --- |
+| `calls` | the `memory_*` calls, items of a tool group: { id, title, status, detail? } |
+| `id` | names it: the chat's and the group's |
+| `memories` | `app.memories`, for their words as they are now |
+| `to` | where changes go (default "provider:memories"), whose `managers` the drawing mod must be in |
+
+**Styles:** `.memory-line` `.memory-line-found` `.memory-line-waiting`
+
+```lua
+local memory_lines = use "memory-lines"
+
+memory_lines { calls = { { detail = "[memories 1]", id = "a", status = "done", title = "memory_search" }, { detail = "[memories 2]", id = "b", status = "done", title = "memory_add" } }, id = "example", memories = { list = { { every = false, id = "1", pinned = false, text = "Takes the train rather than a flight." }, { agent = "claude", every = false, id = "2", pinned = false, text = "Prefers small hotels near the station.", waiting = true } } }, to = "demo" }
+```
 
 ### Containers
 
@@ -2533,6 +2602,18 @@ chat_pulls { pulls = { { number = 42, repo = "moonframehq/moonframe", state = "M
 local chat_question = use "chat-question"
 
 chat_question { id = "example", permission = { id = 1, question = { header = "Tab detail", multiple = false, options = { { description = "Shortest; best for many tabs", label = "Title only" }, { description = "Shows which agent runs there", label = "Title and agent" } }, text = "How much should each tab show?" }, title = "How should tabs show?" } }
+```
+
+#### `chat-rows`
+
+**Chat Rows.** The functions that read the rows of a conversation: which draws a diagram's card, and which came before; it draws nothing.
+
+**When:** Inside `agent-chat` only, or a transcript of your own look.
+
+```lua
+local chat_rows = use "chat-rows"
+
+chat_rows { shows = true }
 ```
 
 #### `chat-status`
@@ -4454,9 +4535,11 @@ A whole mod using it, with state: `app/components/demos/timeline.luau`.
 | Prop | Meaning |
 | --- | --- |
 | `cards` | which group draws each diagram's card, its id to the group's `key`: a chat passes the first group to show it, so a diagram draws once however many groups change it |
+| `chat` | the chat's id, which with the group's `key` names those lines |
 | `diagrams` | `app.diagrams.diagrams`: the diagrams its `diagram_*` calls showed (`group.diagrams`, each drawn while the run that showed it here is its latest writer) draw as cards, open or folded, in place of the calls |
 | `group` | a `ToolGroup` from `app.chat`: { key, title, status ("running" "done" "failed"), count, failed, current?, files = { { path, added?, removed?, new } }, more, diagrams? = { { id, run? } }, items = { { type = "tool", id, kind, title, status, detail?, output_key?, files, steps } or { type = "thought", gist, text } } } |
 | `inspect` | enable clicking a detail to send { inspect, page, fetch } or { close_output = true } |
+| `memories` | `app.memories`: its `memory_*` calls draw as quiet lines (`memory-lines`), in place of the group when it has no others |
 | `msg` | message a click on the header sends (the mod flips `open`) |
 | `open` | show its calls |
 | `output` | the expanded detail { key, page, text?, more? } |
