@@ -2183,6 +2183,7 @@ A whole mod using it, with state: `app/components/demos/transport-bar.luau`.
 | `placeholder` | the composer's grey text |
 | `remote_brief` | the `brief` of an agent there, as what is said of this computer is not true of it; `{machine}` in it becomes that one's name |
 | `room` | sent when more shows than the empty field on its line (a menu, files, a longer prompt, the chat starting), for a window that opens only as high as that |
+| `sending` | sent to the mod as a first prompt asks for a new chat, before `started` says it did |
 | `start` | more for the `start` a first prompt sends (such as `seed`), but not for `warm` |
 | `started` | sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, `prompt` to its first words and `state` to what a `seed` keeps |
 | `suggested` | what the app's shell heard on `app/suggested`, { n, text, by }: an installed package's words for the box, which the user sends |
@@ -2659,7 +2660,7 @@ chat_question { id = "example", permission = { id = 1, question = { header = "Ta
 
 #### `chat-rows`
 
-**Chat Rows.** The functions that read the rows of a conversation: which draws a diagram's card, and which came before; it draws nothing.
+**Chat Rows.** The functions that read the rows of a conversation: which draws a diagram's card, which came before, and the slash commands a draft completes; it draws nothing.
 
 **When:** Inside `agent-chat` only, or a transcript of your own look.
 
