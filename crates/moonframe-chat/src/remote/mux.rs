@@ -149,9 +149,10 @@ fn start(machine: &Machine) -> Result<Mux, Fault> {
     thread::Builder::new()
         .name("chat-line".to_owned())
         .spawn(move || {
+            // Free again once the program has ended.
+            let _channel = channel;
             ends.end_when_idle(IDLE);
             reap(child);
-            drop(channel);
         })
         .map_err(|error| Fault::Failed(error.to_string()))?;
     let greeted = pipes
