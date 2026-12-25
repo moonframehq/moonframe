@@ -87,7 +87,23 @@ pub(super) fn identity(s: &State, id: &str, pin: Option<&V>) -> Result<V> {
 
 pub(super) enum Signal {
     Started(String),
-    End(&'static str, &'static str),
+    End(Outcome, &'static str),
+}
+
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Outcome {
+    // keep-sorted start
+    Canceled,
+    Completed,
+    Failed,
+    Unknown,
+    // keep-sorted end
+}
+
+pub(super) enum Guard {
+    Observing(Turn),
+    AwaitingReview,
 }
 
 pub(super) struct Turn {
@@ -101,9 +117,9 @@ pub(super) struct Turn {
     tx: Sender<Signal>,
 }
 
-impl Turn {
+impl Guard {
     pub(super) fn new(cmd: CommandId, text: String, tx: Sender<Signal>, deadline: Instant) -> Self {
-        Self {
+        Self::Observing(Turn {
             deadline,
             cmd,
             text,
@@ -112,14 +128,19 @@ impl Turn {
             started: false,
             end: None,
             tx,
-        }
+        })
     }
+}
 
+impl Turn {
     fn observe(&mut self, m: &ServerMessage) -> Option<Signal> {
         match m {
             ServerMessage::Ack { id, rejected } if *id == self.cmd => {
                 if rejected.is_some() {
-                    return Some(Signal::End("failed", "Agent refused the guarded command"));
+                    return Some(Signal::End(
+                        Outcome::Failed,
+                        "Agent refused the guarded command",
+                    ));
                 }
                 self.ack = true;
             },
@@ -131,7 +152,7 @@ impl Turn {
                     self.entry = Some(format!("{}_{}", self.cmd.0, entry.id.0));
                 },
                 EntryKind::User { .. } => {
-                    return Some(Signal::End("unknown", "Another prompt intervened"));
+                    return Some(Signal::End(Outcome::Unknown, "Another prompt intervened"));
                 },
                 EntryKind::Turn(t) if self.entry.is_some() => self.end = Some(t.end),
                 _ => {},
@@ -147,9 +168,9 @@ impl Turn {
             let _ = self.tx.send(Signal::Started(entry.clone()));
         }
         Some(match self.end? {
-            TurnEnd::Done => Signal::End("completed", ""),
-            TurnEnd::Cancelled => Signal::End("canceled", "Turn canceled"),
-            _ => Signal::End("failed", "Agent did not complete the turn"),
+            TurnEnd::Done => Signal::End(Outcome::Completed, ""),
+            TurnEnd::Cancelled => Signal::End(Outcome::Canceled, "Turn canceled"),
+            _ => Signal::End(Outcome::Failed, "Agent did not complete the turn"),
         })
     }
 }
@@ -159,9 +180,7 @@ impl Runtime {
     // Keep suppressing automatic permissions for late activity until the
     // operator releases the hold or we see matching terminal evidence.
     fn active(&self, id: &str) -> bool {
-        self.turns
-            .get(id)
-            .is_some_and(|turn| Instant::now() < turn.deadline)
+        matches!(self.turns.get(id), Some(Guard::Observing(turn)) if Instant::now() < turn.deadline)
     }
 
     pub(super) fn reconciled(&mut self, id: &str) {
@@ -170,25 +189,39 @@ impl Runtime {
         }
     }
 
-    pub(crate) fn running(&self, id: &str) -> bool {
+    pub(crate) fn suppresses_approvals(&self, id: &str) -> bool {
         self.turns.contains_key(id)
     }
 
     pub(crate) fn observe(&mut self, id: &str, m: &ServerMessage) {
-        if let Some(turn) = self.turns.get_mut(id)
-            && let Some(signal) = turn.observe(m)
-        {
-            let _ = turn.tx.send(signal);
-            self.turns.remove(id);
+        let Some(Guard::Observing(turn)) = self.turns.get_mut(id) else {
+            return;
+        };
+        let Some(signal) = turn.observe(m) else {
+            return;
+        };
+        if let Signal::End(Outcome::Unknown, reason) = signal {
+            return self.hold(id, reason);
         }
+        let _ = turn.tx.send(signal);
+        self.turns.remove(id);
     }
 
     pub(crate) fn disconnect(&mut self, id: &str) {
-        if let Some(turn) = self.turns.remove(id) {
-            let _ = turn
-                .tx
-                .send(Signal::End("unknown", "Lost the chat connection"));
-        }
+        self.hold(id, "Lost the chat connection");
+    }
+
+    // Losing the observer ends receipt tracking, but the agent can still
+    // be working. Snapshots and late events cannot lift this guard.
+    fn hold(&mut self, id: &str, reason: &'static str) {
+        let Some(guard) = self.turns.get_mut(id) else {
+            return;
+        };
+        let Guard::Observing(turn) = guard else {
+            return;
+        };
+        let _ = turn.tx.send(Signal::End(Outcome::Unknown, reason));
+        *guard = Guard::AwaitingReview;
     }
 }
 
@@ -225,6 +258,6 @@ pub(super) fn dispatch(
     );
     s.scheduler
         .turns
-        .insert(id.to_owned(), Turn::new(cmd, text, tx, deadline));
+        .insert(id.to_owned(), Guard::new(cmd, text, tx, deadline));
     Ok(rx)
 }

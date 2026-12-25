@@ -8,7 +8,7 @@ use {
         path::PathBuf,
         time::{Duration, Instant},
     },
-    turn::Signal,
+    turn::{Outcome, Signal},
 };
 
 impl Worker {
@@ -220,7 +220,7 @@ fn track(home: Home, mut receipt: V, rx: mpsc::Receiver<Signal>, deadline: Insta
         let signal = rx
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
             .unwrap_or(Signal::End(
-                "unknown",
+                Outcome::Unknown,
                 "Lost turn evidence or exceeded time limit",
             ));
         receipt["request_id"] = json!(request());

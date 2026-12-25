@@ -7,7 +7,7 @@ use {
         Transcript, TurnEnd, TurnSummary,
     },
     std::time::Instant,
-    turn::{Signal, busy, identity},
+    turn::{Guard, Outcome, Signal, busy, identity},
 };
 
 fn conversation() -> State {
@@ -67,11 +67,7 @@ fn new_socket_may_resume_same_session_only() {
     assert!(identity(&s, "1-1", None).is_err());
 }
 
-#[test]
-fn only_a_sleeping_matching_chat_is_asked_to_resume() {
-    let mut s = conversation();
-    let pin = identity(&s, "1-1", None).unwrap();
-    s.chats[0].phase = Phase::Ended(wake::ASLEEP.to_owned());
+fn worker(s: State) -> (tempfile::TempDir, Worker) {
     let folder = tempfile::tempdir().unwrap();
     let host = Handle::new(
         "chat",
@@ -88,6 +84,39 @@ fn only_a_sleeping_matching_chat_is_asked_to_resume() {
         selected: None,
     };
     fs::create_dir(&worker.home.dir).unwrap();
+    (folder, worker)
+}
+
+#[test]
+fn run_now_requires_the_approved_revision_and_identity() -> Result<()> {
+    let s = conversation();
+    let pin = identity(&s, "1-1", None)?;
+    let (_folder, worker) = worker(s);
+    let review = json!({"job_id":"j","revision":1,"operation":"run_now",
+        "plan":{"delivery":{"kind":"wake_conversation","target":"b"}}});
+    save(&worker.home.dir.join("chat-b"), "1-1")?;
+    assert!(worker.pin(&review).is_err());
+    let path = worker.pin_path(&review)?;
+    save(&path, &pin.to_string())?;
+    lock(&worker.shared).chats[0].endpoint = Some(EndpointId::random());
+    assert_eq!(worker.pin(&review)?, Some(pin.clone()));
+
+    for field in ["model", "mode", "session", "chat", "kind"] {
+        let mut changed = pin.clone();
+        changed[field] = json!("different");
+        save(&path, &changed.to_string())?;
+        assert!(worker.pin(&review).is_err(), "{field}");
+        assert_eq!(read(&path)?, changed);
+    }
+    Ok(())
+}
+
+#[test]
+fn only_a_sleeping_matching_chat_is_asked_to_resume() {
+    let mut s = conversation();
+    let pin = identity(&s, "1-1", None).unwrap();
+    s.chats[0].phase = Phase::Ended(wake::ASLEEP.to_owned());
+    let (_folder, worker) = worker(s);
     let d = json!({"job_id":"j","revision":1,"binding_id":"b"});
     save(&worker.home.dir.join("chat-b"), "1-1").unwrap();
     save(&worker.pin_path(&d).unwrap(), &pin.to_string()).unwrap();
@@ -123,7 +152,7 @@ fn unrelated_or_failed_turn_cannot_complete_a_wake() {
         let mut rt = Runtime::default();
         rt.turns.insert(
             "c".into(),
-            turn::Turn::new(
+            Guard::new(
                 cmd,
                 "tagged".into(),
                 tx,
@@ -169,20 +198,54 @@ fn unrelated_or_failed_turn_cannot_complete_a_wake() {
         assert_eq!(
             state,
             if competing {
-                "unknown"
+                Outcome::Unknown
             } else {
-                "failed"
+                Outcome::Failed
             }
         );
-        assert!(!rt.running("c"));
+        assert_eq!(rt.suppresses_approvals("c"), competing);
     }
+}
+
+#[test]
+fn disconnect_keeps_permissions_manual_until_review() {
+    let mut s = conversation();
+    let (tx, rx) = mpsc::channel();
+    let cmd = CommandId::random();
+    let guard = Guard::new(
+        cmd,
+        "tagged".into(),
+        tx,
+        Instant::now() + Duration::from_secs(60),
+    );
+    s.scheduler.turns.insert("1-1".into(), guard);
+    s.scheduler.disconnect("1-1");
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(Signal::End(Outcome::Unknown, _))
+    ));
+    // The reconnect snapshot also calls disconnect. Neither it nor a late
+    // acknowledgement can vouch for what happened in the missing interval.
+    s.scheduler.disconnect("1-1");
+    s.scheduler.observe("1-1", &ServerMessage::Ack {
+        id: cmd,
+        rejected: None,
+    });
+    s.chats[0].transcript.as_mut().unwrap().status = Status::Working;
+    assert!(busy(&s, "1-1"));
+    assert!(s.scheduler.suppresses_approvals("1-1"));
+    s.chats[0].transcript.as_mut().unwrap().status = Status::Idle;
+    assert!(!busy(&s, "1-1"));
+    assert!(s.scheduler.suppresses_approvals("1-1"));
+    s.scheduler.reconciled("1-1");
+    assert!(!s.scheduler.suppresses_approvals("1-1"));
 }
 
 #[test]
 fn lost_turn_evidence_allows_reconciliation_only_after_timeout_and_idle() {
     let mut s = conversation();
     let observe = |deadline| {
-        turn::Turn::new(
+        Guard::new(
             CommandId::random(),
             "tagged".into(),
             mpsc::channel().0,
@@ -195,7 +258,7 @@ fn lost_turn_evidence_allows_reconciliation_only_after_timeout_and_idle() {
     );
     assert!(busy(&s, "1-1"));
     s.scheduler.reconciled("1-1");
-    assert!(s.scheduler.running("1-1"));
+    assert!(s.scheduler.suppresses_approvals("1-1"));
     s.scheduler
         .turns
         .insert("1-1".into(), observe(Instant::now()));
@@ -203,9 +266,9 @@ fn lost_turn_evidence_allows_reconciliation_only_after_timeout_and_idle() {
     assert!(busy(&s, "1-1"));
     s.chats[0].transcript.as_mut().unwrap().status = Status::Idle;
     assert!(!busy(&s, "1-1"));
-    assert!(s.scheduler.running("1-1"));
+    assert!(s.scheduler.suppresses_approvals("1-1"));
     s.scheduler.reconciled("1-1");
-    assert!(!s.scheduler.running("1-1"));
+    assert!(!s.scheduler.suppresses_approvals("1-1"));
 }
 
 #[test]

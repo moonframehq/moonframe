@@ -249,8 +249,11 @@ fn session(
         }
         let builds = state.builds;
         #[cfg(unix)]
-        let builds = builds && !state.scheduler.running(id);
-        if let Some(chat) = state.chat_mut(id)
+        let automatic = !state.scheduler.suppresses_approvals(id);
+        #[cfg(not(unix))]
+        let automatic = true;
+        if automatic
+            && let Some(chat) = state.chat_mut(id)
             && !answer_own(chat, builds, &mut answered)
         {
             return false;

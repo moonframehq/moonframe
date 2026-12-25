@@ -43,7 +43,7 @@ enum Event {
 #[derive(Default)]
 pub(super) struct Runtime {
     pub(super) badge: V,
-    turns: HashMap<String, turn::Turn>,
+    turns: HashMap<String, turn::Guard>,
     waiting: HashSet<String>,
     resume: HashSet<String>,
 }
@@ -316,6 +316,19 @@ impl Worker {
             return Ok(None);
         }
         let chat = self.target(string(d, "target")?)?;
+        // Run now reuses the job revision. Review and dispatch must both
+        // validate the original approval, even after a session reconnect.
+        if r["operation"] == "run_now" {
+            let pin = read(&self.pin_path(r)?).context("Missing local approval")?;
+            ensure!(
+                pin["chat"] == chat && pin["kind"] == d["kind"],
+                "Conversation changed"
+            );
+            if d["kind"] == "wake_conversation" {
+                turn::identity(&lock(&self.shared), &chat, Some(&pin))?;
+            }
+            return Ok(Some(pin));
+        }
         let mut pin = if d["kind"] == "wake_conversation" {
             turn::identity(&lock(&self.shared), &chat, None)?
         } else {

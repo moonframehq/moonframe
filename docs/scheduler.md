@@ -30,7 +30,10 @@ and leave the wake option off.
 Reviews expire in ten minutes. Only the guarded Schedules activity can
 enable or approve in Simple. A job expands to show its last twenty
 runs and delivery outcomes. **Run now**, **Pause**, **Resume** and
-**Delete** also go through review. The inbox combines local notifications
+**Delete** also go through review. **Run now** checks the same approved
+conversation settings as the recurring job. If the model or permission
+mode has changed, restore it or review an updated schedule before running.
+The inbox combines local notifications
 and passive chat results labeled with their destination. A new result
 while open requests a generic desktop notification without its contents.
 The badge exposes only status and counts. The activity has no agent controls.
@@ -52,7 +55,9 @@ One authorized wake can submit one prompt. The host correlates the ACK,
 tagged user entry and matching turn summary. The wall limit bounds how
 long Simple waits for evidence. ACP has no turn-scoped cancel here, so
 an agent may run longer. A timeout or lost connection yields an unknown
-outcome and holds further deliveries. Check the conversation, then use
+outcome and holds further deliveries. After a disconnect, automatic
+approvals stay off across reconnects until you review the hold.
+Check the conversation, then use
 **Review hold** to release future work. An ambiguous turn is never resent.
 
 The native provider setting is `scheduler = "schedules"`. The directory
