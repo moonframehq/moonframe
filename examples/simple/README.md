@@ -265,7 +265,7 @@ shows once there is one, and the top bar and status line join it as a frame.
   app or saved UI that is there opens; it never starts a chat
   (components/app-go).
 - An app can have a chat beside it, the shell's own: a window publishes
-  `{ n = heard + 1, app = "<its mod>", show = "side" | "full" | false,
+  `{ n = heard + 1, app = "<its mod>", key, show = "side" | "full" | false,
   context? = { title?, text } }` on `simple/app-chat`, and hears
   `{ heard, app, show, refused? }` on `simple/app-chat-shown`. The panel opens
   beside the app, or over it with a **Back to …** button, and closes from its
@@ -273,7 +273,9 @@ shows once there is one, and the top bar and status line join it as a frame.
   **Copy scenario** would: you read them, change them and send them. The
   window never sends a prompt or starts an agent: the panel's chat is the
   app's own chat, or one the first message you send starts
-  (components/app-chat).
+  (components/app-chat). `key` is the app's `props.chat_key`, which no other
+  window sees, so none can pass its words off as the app's; it changes after
+  each ask.
 - Simple claims `simple:` links. The link button of an app's top bar copies
   `simple://app/<id>`, and **Copy Link** in a saved UI's menu
   `simple://saved/<id>`; opened in a browser, a note or a terminal

@@ -3,8 +3,8 @@
 -- The panel is the shell's, drawn here, and the app only asks, on the topic
 -- `simple/app-chat`:
 --
---   { n = heard + 1, app = "<its mod>", show = "side" | "full" | false,
---     context = { title?, text }? }
+--   { n = heard + 1, app = "<its mod>", key = props.chat_key,
+--     show = "side" | "full" | false, context = { title?, text }? }
 --
 -- `show` opens the panel beside the app or over it, or closes it; `context`
 -- puts words in its message box, as `app:suggest` does, with the app's name on
@@ -13,6 +13,11 @@
 -- `simple/app-chat-shown`, `{ heard, app, show, refused? }`, as each changes.
 -- A window can't start an agent or prompt one: the panel's chat starts as the
 -- user sends a first message, as any chat of the shell's.
+--
+-- A topic doesn't say who published, so the app shown gets a key in its props
+-- (`chat_key`) that no other window sees, and an ask without it is refused.
+-- Every window can read the topic, so a key is used once: the app gets another
+-- with each ask that carried it.
 
 local icon_button = use "icon-button"
 local simple_chat = use "simple-chat"
@@ -34,6 +39,8 @@ type State = {
 	loading: string?,
 	-- Why the last ask was not done, for the app.
 	refused: string?,
+	-- What the app shown must send as `key`: a new one each launch, never on a topic.
+	key: string,
 }
 
 type Props = {
@@ -51,6 +58,11 @@ local MAX_TEXT, MAX_LINES, MAX_TITLE = 2000, 40, 60
 -- Characters that show as nothing or turn what is around them: an agent
 -- would read what the user can't see.
 local UNSEEN = { { 0x00AD, 0x00AD }, { 0x034F, 0x034F }, { 0x061C, 0x061C }, { 0x180E, 0x180E }, { 0x200B, 0x200F }, { 0x202A, 0x202E }, { 0x2060, 0x206F }, { 0xFE00, 0xFE0F }, { 0xFEFF, 0xFEFF }, { 0xE0000, 0xE007F } }
+
+-- A key no other window can guess: math.random is seeded per run.
+local function new_key(): string
+	return string.format("%08x%08x", math.random(0, 0x7fffffff), math.random(0, 0x7fffffff))
+end
 
 -- What is wrong with `text`, if anything.
 local function unfit(text: any, most: number, lines: number): string?
@@ -127,6 +139,12 @@ local function asked(state: State, props: Props, ask: any): { any }
 		state.refused = "only the app shown may ask for its chat"
 		return {}
 	end
+	if ask.key ~= state.key then
+		state.refused = "send `key = props.chat_key`, the key of the app shown"
+		return {}
+	end
+	-- It was on the topic, for any window to read.
+	state.key = new_key()
 	local context = ask.context
 	if context ~= nil then
 		local problem = if type(context) ~= "table" then "is not { title?, text }" else unfit(context.text, MAX_TEXT, MAX_LINES)
@@ -178,7 +196,7 @@ return component {
 
 	init = function(previous: any, props: Props)
 		local kept: any = previous or {}
-		local state: State = { heard = kept.heard or 0, open = kept.open or {}, chats = kept.chats or {}, given = kept.given or 0 }
+		local state: State = { heard = kept.heard or 0, open = kept.open or {}, chats = kept.chats or {}, given = kept.given or 0, key = new_key() }
 		local open = props.open
 		local sends = if open and state.open[open.id] then load(state, chat_of(state, open)) else {}
 		table.insert(sends, told(state, props))
@@ -220,7 +238,7 @@ return component {
 	build = function(props: Props, state: State)
 		local open, app = props.open, props.app or {}
 		local how = open and state.open[open.id]
-		local shown = open and ui.mount { open.id, id = "shown", props = { shown = true } }
+		local shown = open and ui.mount { open.id, id = "shown", props = { shown = true, chat_key = state.key } }
 		if not how then
 			return shown or ui.column { grow = true }
 		end
