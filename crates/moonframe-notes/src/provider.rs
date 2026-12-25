@@ -10,7 +10,7 @@
 //! What a mod shows it asks for as a live query (see `views`):
 //! `{ watch = { id, kind, ... } }` is answered `{ view = id, data }` now and
 //! again whenever the answer changes; `{ unwatch = id }` stops it. Any mod may
-//! watch, unless `[settings] readers` names those that may.
+//! watch, unless `[settings] readers` names those that may (see `readers`).
 //!
 //! Changes, only from the mods in `[settings] writers`. Those also in
 //! `[settings] editors` are a person's; every other writer is an agent, whose
@@ -42,6 +42,7 @@ mod enhance;
 mod folder;
 mod live;
 mod quota;
+mod readers;
 mod save;
 mod search;
 mod session;
@@ -182,12 +183,6 @@ impl Provider {
         !self.editors.contains(from)
     }
 
-    /// Whether `from`, or the mod that drew it, may read the vault's notes.
-    fn may_read(&self, from: &str) -> bool {
-        let owner = from.split('/').next().unwrap_or(from);
-        (self.readers.as_ref()).is_none_or(|readers| readers.contains(owner))
-    }
-
     fn mods_in(host: &Handle, setting: &str) -> Vec<String> {
         to_json(host.settings())
             .get(setting)
@@ -240,47 +235,6 @@ impl Provider {
         }
     }
 
-    fn summary(&self) -> Value {
-        let Some(vault) = &self.vault else {
-            return json!({ "available": false, "missing": self.missing_path(), "reason": self.reason.clone().unwrap_or_else(|| "no vault".to_string()) });
-        };
-        let Some(index) = vault.reader() else {
-            return json!({ "available": false, "reason": "no index" });
-        };
-        let count = |folder: &str| index.count(folder).unwrap_or(0);
-        let today = self.today();
-        let import = self
-            .import
-            .lock()
-            .ok()
-            .map(|state| state.clone())
-            .unwrap_or_default();
-        json!({
-            "available": true,
-            "vault": { "path": vault.root().display().to_string(), "name": vault.root().file_name().map(|name| name.to_string_lossy().into_owned()) },
-            "status": if self.indexing { "indexing" } else { "ready" },
-            "counts": { "all": count(""), "notes": count("notes"), "wiki": count("wiki"), "briefings": count("briefings"), "raw": count("raw"), "journal": count("journal"), "files": index.file_count().unwrap_or(0) },
-            "types": index.types(false).unwrap_or_default().into_iter().take(24).collect::<Vec<_>>(),
-            "tags": index.tags().unwrap_or_default().into_iter().take(40).collect::<Vec<_>>(),
-            "today": today,
-            "today_path": format!("journal/{today}.md"),
-            "import": if import.running || import.report.is_some() || import.error.is_some() {
-                json!({ "running": import.running, "phase": import.phase, "done": import.done, "total": import.total, "report": import.report, "error": import.error })
-            } else { Value::Null },
-            "enhancing": self.enhancing(),
-            "version": self.version,
-        })
-    }
-
-    fn publish(&mut self, host: &Handle) {
-        let summary = self.summary();
-        let line = summary.to_string();
-        if self.published.as_ref() != Some(&line) {
-            host.publish_json(&summary);
-            self.published = Some(line);
-        }
-    }
-
     /// Runs the views again and sends those whose answer changed.
     fn refresh_views(&mut self, host: &Handle, only: Option<&(String, String)>) {
         let today = self.today();
@@ -303,6 +257,10 @@ impl Provider {
                 continue;
             }
             let kind = view.query.get("kind").and_then(Value::as_str).unwrap_or("");
+            // Sent with what is published, which has it.
+            if kind == "summary" {
+                continue;
+            }
             if kind == "search" {
                 let force_send = view.sent.is_none();
                 view.sent = Some(String::new());
@@ -415,16 +373,7 @@ impl Native for Provider {
             .cloned()
             .unwrap_or_default();
         // Before the live blocks, whose queries read the vault too.
-        let reads = message.get("watch").is_some() || message.get("live").is_some();
-        if reads && !self.may_read(from) {
-            let id = message["watch"]["id"].as_str().unwrap_or("view");
-            let problem =
-                format!("{from} may not read the vault (providers/notes [settings] readers)");
-            send(
-                host,
-                from,
-                json!({ "view": id, "data": { "error": problem } }),
-            );
+        if self.refuse_reader(host, from, &message) {
             return;
         }
         let kind = message
@@ -632,7 +581,11 @@ impl Provider {
                 // running the view again would only cost the provider.
                 return;
             }
-            self.refresh_views(host, Some(&key));
+            if kind == Some("summary") {
+                self.publish(host);
+            } else {
+                self.refresh_views(host, Some(&key));
+            }
             return;
         }
         if let Some(id) = message.get("unwatch").and_then(Value::as_str) {

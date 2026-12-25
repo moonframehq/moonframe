@@ -2,7 +2,7 @@
 //! the `notes` provider for, and who may write through it.
 use {
     super::{
-        plugin_packages::{Opened, data, host, sent, simple, state, tell, words},
+        plugin_packages::{Opened, data, sent, simple, state, tell, words},
         *,
     },
     crate::SHELL,
@@ -17,10 +17,16 @@ const NOTES: &str = "provider:notes";
 fn opened() -> Opened {
     let (user, mut ws) = simple("commonplace");
     let sample = include_str!("../../../../apps/moonbase/crates/moonbase/embed/sample.json");
-    host(&mut ws, "notes", serde_json::from_str(sample).unwrap());
+    let summary: Value = serde_json::from_str(sample).unwrap();
     // Loaded, it asks for nothing: that would start the provider.
     assert_eq!(sent(&mut ws, "notes"), []);
     ws.send(SHELL, SHELL, data(json!({ "activity": "commonplace" })));
+    tell(
+        &mut ws,
+        NOTES,
+        PLUGIN,
+        json!({ "view": "summary", "data": summary }),
+    );
     tell(
         &mut ws,
         NOTES,

@@ -26,13 +26,16 @@ HEAD = """\
 MOD = [
     ('local PROVIDER = "provider:moonbase:app"', 'local PROVIDER = "provider:notes"'),
     ('\ttitle = "Moonbase",\n', '\tregion = "activity",\n\ttab = { title = "Commonplace", icon = "book-open" },\n'),
-    ('app["moonbase:app"]', "app.notes"),
+    # Every plugin of Simple can read `app.notes` and hear a topic, so what the
+    # vault holds comes to this one alone, and it says nothing of what is open.
+    ('app["moonbase:app"]', "state.views.summary"),
+    ("again: boolean?): { any }\n\tlocal sends: { any } = {}\n", 'again: boolean?): { any }\n\tlocal sends: { any } = { { to = PROVIDER, msg = { watch = { id = "summary", kind = "summary" } } } }\n'),
     # Simple keeps the mod loaded beside the one its bar shows: only the shown
     # one asks for notes or reads them, so nothing starts until the plugin is opened.
     ("init = function(previous: State?): (State, { any })", "init = function(previous: State?, props: any): (State, { any })"),
     ("\t\tstate.ws_seen = nil\n\t\treturn state, watches(state, true)\n", "\t\tstate.ws_seen = nil\n\t\treturn state, if props and props.shown then watches(state, true) else {}\n"),
     ("view = function(state: State, app)\n", 'view = function(state: State, app, props: any)\n\t\tif not (props and props.shown) then\n\t\t\treturn ui.icon "book-open"\n\t\tend\n'),
-    ("topic:moonbase/open", "topic:commonplace/open"),
+    ('\ttable.insert(sends, { to = "topic:moonbase/open", msg = { path = path } })\n', ""),
 ]
 
 # An entry's style applies to it alone, a plugin's to the whole app: only the

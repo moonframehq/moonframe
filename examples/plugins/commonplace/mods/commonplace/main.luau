@@ -81,7 +81,7 @@ local function note_watches(state: State): { any }
 end
 
 local function watches(state: State, again: boolean?): { any }
-	local sends: { any } = {}
+	local sends: { any } = { { to = PROVIDER, msg = { watch = { id = "summary", kind = "summary" } } } }
 	if state.layout == "journal" then
 		table.insert(sends, { to = PROVIDER, msg = { watch = { id = "days", kind = "journal", days = 4 } } })
 		table.insert(sends, { to = PROVIDER, msg = { watch = { id = "inbox", kind = "note", path = "inbox.md" } } })
@@ -129,7 +129,6 @@ local function open_note(state: State, path: string): (State, { any })
 	for _, send in sends do
 		send.msg.again = true
 	end
-	table.insert(sends, { to = "topic:commonplace/open", msg = { path = path } })
 	return state, sends
 end
 
@@ -477,7 +476,7 @@ return mod {
 		if not (props and props.shown) then
 			return ui.icon "book-open"
 		end
-		local notes = app.notes
+		local notes = state.views.summary
 		if not notes then
 			return ui.column { grow = true, class = "mb-frame", align = "center", justify = "center", ui.text { "Opening the vault…", class = "mb-muted" } }
 		end
