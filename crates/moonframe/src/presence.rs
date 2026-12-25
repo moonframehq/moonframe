@@ -22,7 +22,7 @@ pub(crate) use {
 use {
     crate::render::spots::{Spot, Wanted},
     gpui_kit::*,
-    moonframe_core::{Acting, Action, ViewAct, Workspace, agent_mod},
+    moonframe_core::{Acting, Action, Node, ViewAct, Workspace, agent_mod},
     std::{
         cell::{Cell, RefCell},
         collections::BTreeSet,
@@ -104,6 +104,20 @@ pub(crate) struct Plan {
     pub(crate) asks: Option<String>,
     /// What the field holds that a key would send.
     pub(crate) typed: Option<String>,
+    /// The field is secret: neither what it holds nor what an agent puts in
+    /// it is shown.
+    pub(crate) secret: bool,
+}
+
+impl Plan {
+    /// What the user is shown of the act beside its question: what the field
+    /// holds, or what the agent `passed`.
+    pub(crate) fn shown<'a>(&'a self, passed: Option<&'a str>) -> Option<&'a str> {
+        if self.secret {
+            return Some("(hidden)");
+        }
+        self.typed.as_deref().or(passed)
+    }
 }
 
 impl Presence {
@@ -371,6 +385,7 @@ impl crate::app::MoonframeApp {
         };
         Ok(Plan {
             typed,
+            secret: matches!(target.node, Node::Input(input) if input.secret),
             acting: target.acting,
             asks: target.asks,
         })

@@ -8,9 +8,9 @@ use {
     moonframe_connections::{Question, Who, shared},
     serde_json::json,
     std::{
-        collections::BTreeMap,
+        collections::{BTreeMap, BTreeSet},
         sync::{
-            Arc, Condvar, Mutex, PoisonError,
+            Arc, Condvar, Mutex, MutexGuard, PoisonError,
             atomic::{AtomicBool, Ordering},
         },
     },
@@ -30,6 +30,9 @@ pub(crate) struct Access {
     answered: Condvar,
     /// How often each chat was gone: a yes to one that went since is void.
     gone: Mutex<BTreeMap<String, u64>>,
+    /// Chats that are gone while the boards still say what they may use:
+    /// they may use none until that is taken back.
+    owed: Mutex<BTreeSet<String>>,
     /// The app is closing.
     over: Arc<AtomicBool>,
 }
@@ -47,6 +50,7 @@ impl Access {
             asking: Mutex::default(),
             answered: Condvar::new(),
             gone: Mutex::default(),
+            owed: Mutex::default(),
             over: Arc::default(),
         }
     }
@@ -66,7 +70,22 @@ impl Access {
     pub(crate) fn revoke(&self, desk: &Desk, chat: &str) -> Result<(), String> {
         let mut gone = self.gone.lock().unwrap_or_else(PoisonError::into_inner);
         *gone.entry(chat.to_owned()).or_default() += 1;
-        desk.done(&json!({ "ask": "revoke", "chat": chat }))?;
+        self.owed().insert(chat.to_owned());
+        self.settle(desk, chat)
+    }
+
+    fn owed(&self) -> MutexGuard<'_, BTreeSet<String>> {
+        self.owed.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Takes back what a chat that is gone might use, if that failed before:
+    /// an error while it still does.
+    fn settle(&self, desk: &Desk, chat: &str) -> Result<(), String> {
+        let mut owed = self.owed();
+        if owed.contains(chat) {
+            desk.done(&json!({ "ask": "revoke", "chat": chat }))?;
+            owed.remove(chat);
+        }
         Ok(())
     }
 
@@ -77,7 +96,8 @@ impl Access {
     }
 
     /// Whether `chat` may use `board`, without asking the user.
-    pub(crate) fn allowed(desk: &Desk, chat: &str, board: &str) -> Result<bool, String> {
+    pub(crate) fn allowed(&self, desk: &Desk, chat: &str, board: &str) -> Result<bool, String> {
+        self.settle(desk, chat)?;
         let open = desk.done(&json!({ "ask": "open", "chat": chat, "board": board }))?;
         Ok(open["allowed"] == true)
     }
@@ -98,6 +118,7 @@ impl Access {
         board: &str,
     ) -> Result<(), String> {
         let ended = || "that chat ended meanwhile".to_owned();
+        self.settle(desk, chat)?;
         let open = desk.done(&json!({ "ask": "open", "chat": chat, "board": board }))?;
         if open["allowed"] == true {
             return Ok(());

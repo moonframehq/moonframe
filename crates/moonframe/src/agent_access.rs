@@ -315,7 +315,7 @@ fn act(windows: &Windows, who: &str, asked: Act) -> Result<String, String> {
     presence::may_act(who)?;
     if let Some(question) = &plan.asks {
         let about = "It is about to click this in the window.";
-        let with = plan.typed.as_deref().or(asked.value.as_deref());
+        let with = plan.shown(asked.value.as_deref());
         confirmed(windows, window, question, about, with)?;
         // They may have pressed Stop since.
         presence::may_act(who)?;

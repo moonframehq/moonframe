@@ -145,8 +145,9 @@ impl Boards {
         if let Some(window) = heard.revoke {
             if agent_mod(from).split('#').next() == Some(SHELL) {
                 let chat = self.access.chat(&window);
-                self.access.revoke(&self.desk, &chat)?;
+                // First, as the other may fail.
                 views.end(&window);
+                self.access.revoke(&self.desk, &chat)?;
             }
             return Ok(());
         }
@@ -156,7 +157,7 @@ impl Boards {
         if let Some(board) = heard.watch {
             let turn = views.turn(from, origin);
             match self.chat(from)? {
-                Some(chat) if !Access::allowed(&self.desk, &chat, &board)? => {
+                Some(chat) if !self.access.allowed(&self.desk, &chat, &board)? => {
                     self.ask(views, (from, origin, turn), chat, board)?;
                 },
                 _ => views.show(from, origin, turn, &board)?,

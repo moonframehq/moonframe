@@ -212,7 +212,7 @@ fn a_yes_for_a_chat_that_went_meanwhile_is_void() {
     access.revoke(&desk, "d/window-2").unwrap();
     answers.send(true).unwrap();
     assert!(waiting.join().unwrap().unwrap_err().contains("ended"));
-    assert!(!Access::allowed(&desk, "d/window-2", "plan").unwrap());
+    assert!(!access.allowed(&desk, "d/window-2", "plan").unwrap());
     // Asked anew, a yes counts.
     let waiting = enters();
     asked.recv().unwrap();
@@ -337,7 +337,12 @@ fn a_late_yes_shows_nothing_to_a_view_that_went_on() {
     rig.heard(TWO, |msg| msg["board"]["state"] == "asking");
     rig.tell(TWO, &json!({ "watch": "two" }));
     say.send(()).unwrap();
-    let allowed = || Access::allowed(&rig.boards.desk, "late/window-2", "one").unwrap();
+    let allowed = || {
+        rig.boards
+            .access
+            .allowed(&rig.boards.desk, "late/window-2", "one")
+            .unwrap()
+    };
     while !allowed() {
         thread::sleep(Duration::from_millis(2));
     }
@@ -362,7 +367,7 @@ fn a_chat_that_ended_before_it_was_asked_for_gets_no_yes() {
     access.revoke(desk, "ended/window-2").unwrap();
     let entered = access.enter_since(went, desk, "ended/window-2", "one");
     assert!(entered.unwrap_err().contains("ended"));
-    assert!(!Access::allowed(desk, "ended/window-2", "one").unwrap());
+    assert!(!access.allowed(desk, "ended/window-2", "one").unwrap());
 }
 
 #[test]
@@ -413,4 +418,30 @@ fn a_copy_leaves_out_a_board_that_would_make_it_too_large() {
     let left_out = crate::copied::fill_from(open, "window-1", &mut state);
     assert_eq!(left_out, ["the diagram flow"]);
     assert_eq!(state, kept);
+}
+
+#[test]
+fn a_chat_that_ended_uses_no_board_though_that_was_not_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rig = rig(dir.path(), "owed", true);
+    make(&rig, &["one"]);
+    rig.tell(ONE, &json!({ "watch": "one" }));
+    rig.heard(ONE, |msg| msg["board"]["state"] == "ready");
+    // The boards are out of reach as the chat ends.
+    rig.boards.desk.close();
+    rig.tell("shell", &json!({ "revoke": "window-1" }));
+    let views = rig.boards.views.as_ref().unwrap();
+    assert!(views.board(ONE, rig.host.origin()).is_none());
+    let access = &rig.boards.access;
+    assert!(
+        access
+            .allowed(&rig.boards.desk, "owed/window-1", "one")
+            .is_err()
+    );
+    // Taken back as soon as they are there again.
+    let desk = Desk::new(&dir.path().join("boards.sqlite"));
+    let allowed = json!({ "ask": "open", "chat": "owed/window-1", "board": "one" });
+    assert_eq!(desk.done(&allowed).unwrap()["allowed"], true);
+    assert!(!access.allowed(&desk, "owed/window-1", "one").unwrap());
+    assert_eq!(desk.done(&allowed).unwrap()["allowed"], false);
 }

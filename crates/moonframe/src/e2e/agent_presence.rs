@@ -219,3 +219,33 @@ fn a_key_nothing_takes_leaves_the_agent_at_work(cx: &mut TestAppContext) {
     window.keys("q");
     assert!(may_act("keyed-none").is_ok());
 }
+
+#[gpui_kit::test]
+fn a_question_about_a_secret_field_does_not_show_it(cx: &mut TestAppContext) {
+    let shell = r##"
+return mod {
+	agents = { view = true },
+	init = function() return { log = "" } end,
+	update = function(state, msg) logged(state, "sent") end,
+	view = function(state)
+		return shell(state, ui.column {
+			ui.input { id = "token", placeholder = "Token", value = "hunter2", secret = true, submit = "save" },
+			ui.input { id = "name", placeholder = "Name", value = "Ana", submit = "save" },
+			ui.button { "Save", msg = "save", asks = "Save it?" },
+		})
+	end,
+}
+"##;
+    let mut window = open(cx, shell);
+    for (name, shown) in [("Token", "(hidden)"), ("Name", "Ana")] {
+        let field = window.reference("textbox", name);
+        let app = window.app.clone();
+        let enter = ViewAct::Press("enter".into());
+        let plan = window
+            .cx
+            .update(|_, cx| app.update(cx, |app, cx| app.agent_plan(SHELL, &field, &enter, cx)));
+        let plan = plan.unwrap();
+        assert_eq!(plan.asks.as_deref(), Some("Save it?"));
+        assert_eq!(plan.shown(Some("enter")), Some(shown));
+    }
+}

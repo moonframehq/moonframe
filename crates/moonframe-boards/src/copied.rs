@@ -61,7 +61,7 @@ pub(crate) fn fill_from(
         }
         // The state may name a board this chat was never let into.
         let sent = open.and_then(|(desk, access)| {
-            let allowed = Access::allowed(desk, &access.chat(window), &board).ok()?;
+            let allowed = access.allowed(desk, &access.chat(window), &board).ok()?;
             let read = json!({ "ask": "read", "board": board });
             let read = allowed.then(|| desk.done(&read).ok()).flatten()?;
             let sent = json!({ "board": board, "items": text(&read["items"]) });

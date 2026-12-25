@@ -131,7 +131,7 @@ pub(crate) fn run(
     let given = args["board"].as_str().filter(|board| !board.is_empty());
     let mine = || {
         let board = given.ok_or("give the board's id, as `board`")?;
-        if !Access::allowed(desk, chat, board)? {
+        if !access.allowed(desk, chat, board)? {
             return Err(format!(
                 "this chat has not opened `{board}`: call board_open first, if the user wants it here"
             ));
