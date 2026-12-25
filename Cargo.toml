@@ -115,6 +115,9 @@ gpui-platform-capture = { default-features = false, package = "gpui_platform", v
 # Vector maps drawn on the GPU, for `map-vector`. A fork of 0.8.1
 # on the official GPUI; back to a version once a release is on it.
 gpui-maps = { default-features = false, git = "https://github.com/moonframehq/gpui-maps", rev = "982bcbe5f8d2b02c39859460d3f10beab09bcbec" }
+# When jobs run (moonframe-scheduler), shared with Moltis and Sheprd. To work on
+# it beside this app, patch it to a local checkout as below.
+moonkit-schedule = { git = "https://github.com/moonframehq/moonkit", rev = "695743f35380fc69428b86acf486eb2b17a0484f" }
 # The parser `gpui-kit` renders with, read here for headings and footnotes.
 latex-rust = { default-features = false, features = ["std"], version = "3.0" }
 markdown   = "1.0"

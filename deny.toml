@@ -77,11 +77,13 @@ allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 # herdr-gpui's crates (terminals in herdr-core, the git provider), and
 # libghostty-rs until a release pins a Ghostty that builds with Zig 0.17;
 # our fork of gpui-maps until a release is on GPUI 0.3.0;
+# moonkit, the crates we share with Moltis and Sheprd;
 # and Rune, which ships only as revisions of its `dev` branch; each pinned to a
 # commit in Cargo.toml.
 allow-git = [
   "https://github.com/anomalyco/rune",
   "https://github.com/moonframehq/gpui-maps",
+  "https://github.com/moonframehq/moonkit",
   "https://github.com/penso/herdr-gpui",
   "https://github.com/tobi/disktree",
   "https://github.com/uzaaft/libghostty-rs",
