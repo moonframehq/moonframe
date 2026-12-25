@@ -176,6 +176,7 @@ impl Extras {
             context,
             copy: fields.get("copy")?,
             accessibility_label: fields.get("accessibility_label")?,
+            asks: fields.get("asks")?,
             held: fields.get("held")?.unwrap_or(false),
         })
     }

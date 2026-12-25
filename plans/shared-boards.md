@@ -1,7 +1,8 @@
 # Agents at work on one UI
 
-Status (2026-12-24): step 3, shared boards, is built; the other steps are not.
-"Built in step 3" below says where it differs from this plan. The looks were
+Status (2026-12-24): steps 1 and 3 are built, the agents' pointers and shared
+boards; the other steps are not. "Built in step 1" and "Built in step 3" below
+say where they differ from this plan. The looks were
 drawn first:
 `design/simple-agent-clicks/` (`mockups.luau`, `together.luau`, `notes.luau`, `pins.luau`).
 
@@ -244,6 +245,27 @@ Each is one or more pull requests that work by themselves.
 | 5 | Tables: `listing`, and msgvault by reference | A second chat works on a table of results after you allow it, and can search nothing. |
 | 6 | The relay: read, then edit, then text typed together | Agents on two Macs edit one board. Removing the guest stops theirs at once. |
 
+### Built in step 1
+
+`crates/moonframe/src/presence.rs` has the pointers, `render/spots.rs` finds
+where the element is drawn, and `agent_access.rs` paces the acts.
+
+- **A chat's pass** is checked on every call, as the boards do, since Pause and
+  Stop go by whose agent asks. An agent with no window of its own speaks for no
+  chat, so it is held while any is. A program of the user's that reads the pass
+  files could still pass for a chat.
+- **A pause waits up to 45 seconds**, then the call says the user is using the
+  window. A pause is forgotten a minute later; Stop holds until Allow.
+- **A list's rows are named by their index**, not their place among the rows
+  built, so scrolling one into view keeps its `ref`.
+- **A mod in a window of its own** is used without a pointer yet, as only the
+  main window draws them.
+- **Cost** of a frame of 500 rows with a button each, in release: 14.5 ms before
+  and 14.3 ms after with no agent, 14.3 ms with one on its way, 15.9 ms with
+  twenty (`e2e::agent_presence_bench`).
+- **Providers that use a view** (`moonframe.view`) are refused a control with
+  `asks`: nobody is there to ask.
+
 ### Built in step 3
 
 `crates/moonframe-boards` keeps the boards, `app/components/diagram-board.luau`
@@ -256,8 +278,9 @@ draws one with its `board` prop, and Simple's chats draw on them.
   leaves what others changed since.
 - **Claims, notes and threads** are step 4. Until then two agents can work on
   the same shape, and the later one is refused and reads it again.
-- **A copy of a chat sent to someone has no boards in it.** Its window says the
-  diagram is in the app it was made in. A snapshot in the copy would fix it.
+- **A copy of a chat holds its boards as they were when it was sent**, at most
+  600 KiB of them. Its reader can change them, for themselves only. One that
+  does not fit is listed with what the copy leaves out.
 - **Nothing on screen deletes a board.** The provider can (`remove`, for the
   mods in `[settings] managers`).
 

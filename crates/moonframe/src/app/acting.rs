@@ -182,7 +182,22 @@ impl MoonframeApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        match self.workspace.view_act(name, reaches, reference, act)? {
+        let target = self.workspace.view_target(name, reaches, reference, act)?;
+        if let Some(question) = target.asks {
+            return Err(format!("the user has to say yes first: {question}"));
+        }
+        let acting = target.acting;
+        self.do_acting(acting, window, cx)
+    }
+
+    /// Does what an act on a view sends.
+    pub(crate) fn do_acting(
+        &mut self,
+        acting: Acting,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        match acting {
             Acting::Send { owner, action } => self.dispatch(&owner, &action, window, cx),
             Acting::Copy { owner, text, then } => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));

@@ -20,7 +20,7 @@
 
 use {
     crate::{
-        access::{self, Access},
+        access::Access,
         agents::{self, Answering},
         desk::Desk,
         window::{self, Views},
@@ -109,7 +109,7 @@ impl Boards {
         self.desk.done(&json!({ "ask": "list", "chat": "" }))?;
         crate::copied::opened(&self.desk, &self.access);
         self.views = Some(Arc::new(Views::new(host.clone(), Arc::clone(&self.desk))));
-        let tools = access::secret(&self.key).and_then(|secret| {
+        let tools = moonframe_providers::mcp::pass::secret(&self.key).and_then(|secret| {
             let (desk, access) = (Arc::clone(&self.desk), Arc::clone(&self.access));
             agents::listen(&address(host.dir(), &self.key), &secret, desk, access)
         });

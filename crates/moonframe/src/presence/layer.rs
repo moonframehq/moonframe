@@ -1,0 +1,279 @@
+//! What is drawn over the window for its agents.
+
+use {
+    super::{Agent, GLIDE, Hold, RING, held, looks},
+    crate::app::MoonframeApp,
+    gpui_kit::{component::ActiveTheme as _, prelude::FluentBuilder as _, *},
+    std::time::Instant,
+};
+
+const POINTER: Pixels = px(26.);
+/// Where the icon's tip is in it.
+const TIP: Pixels = px(3.5);
+/// How far the outline is from the element.
+const OUT: Pixels = px(3.);
+/// How far a click's ring spreads.
+const SPREAD: f32 = 12.;
+
+impl MoonframeApp {
+    /// The agents at work in the main window; none draws nothing.
+    pub(crate) fn presence_layer(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.presence.is_empty() {
+            return None;
+        }
+        let still = cx.reduce_motion();
+        let now = Instant::now();
+        let mut moving = false;
+        let mut drawn: Vec<AnyElement> = Vec::new();
+        for agent in self.presence.0.borrow().iter() {
+            let hold = held::of(&agent.who);
+            let looks = looks::of(&agent.who);
+            let color = looks.hsla(cx.theme().is_dark());
+            if hold.is_none() {
+                moving |= !still && agent.moves(now);
+                drawn.extend(agent.outline(color, now, still, cx));
+            }
+            drawn.extend(agent.pill(&looks, color, hold, cx));
+            if hold.is_none() {
+                drawn.extend(agent.pointer(&looks, color, now, cx));
+            }
+        }
+        if moving {
+            window.request_animation_frame();
+        }
+        let presence = self.presence.clone();
+        // Drawn with the topmost layers, so after all they are over: only
+        // then is every element's place known.
+        let settle = canvas(
+            move |_, window, _| {
+                if presence.settle(still) {
+                    window.request_animation_frame();
+                }
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_0();
+        Some(
+            deferred(div().absolute().inset_0().children(drawn).child(settle))
+                .with_priority(crate::render::TOAST_LAYER)
+                .into_any_element(),
+        )
+    }
+}
+
+impl Agent {
+    fn moves(&self, now: Instant) -> bool {
+        self.glide.is_some_and(|glide| glide.moves(now))
+            || self
+                .acted
+                .is_some_and(|acted| now.saturating_duration_since(acted) < RING)
+            || self.arriving(now) < 1.
+    }
+
+    /// How far its outline has faded in, from 0 to 1.
+    fn arriving(&self, now: Instant) -> f32 {
+        self.glide.map_or(1., |glide| {
+            let past = now.saturating_duration_since(glide.since).as_secs_f32();
+            (past / GLIDE.as_secs_f32()).min(1.)
+        })
+    }
+
+    /// The outline of the element, and the ring of a click on it.
+    fn outline(&self, color: Hsla, now: Instant, still: bool, cx: &App) -> Vec<AnyElement> {
+        let Some((bounds, corners)) = self.outlined else {
+            return Vec::new();
+        };
+        let ring = |out: Pixels, width: Pixels, color: Hsla| {
+            let around = bounds.dilate(out);
+            // A square corner stays square, a pill stays one.
+            let most = bounds.size.width.min(bounds.size.height) / 2.;
+            let round = |radius: Pixels| {
+                if radius > px(0.) {
+                    radius.min(most) + out
+                } else {
+                    px(4.)
+                }
+            };
+            div()
+                .absolute()
+                .left(around.origin.x)
+                .top(around.origin.y)
+                .w(around.size.width)
+                .h(around.size.height)
+                .rounded_tl(round(corners.top_left))
+                .rounded_tr(round(corners.top_right))
+                .rounded_br(round(corners.bottom_right))
+                .rounded_bl(round(corners.bottom_left))
+                .border(width)
+                .border_color(color)
+        };
+        let shown = if still {
+            1.
+        } else {
+            self.arriving(now)
+        };
+        let edge = cx.theme().background.opacity(shown);
+        let mut drawn = vec![
+            // A thin edge of the window's color, for a like-colored element.
+            ring(OUT + px(1.), px(1.), edge).into_any_element(),
+            ring(OUT, px(2.), color.opacity(shown))
+                .bg(color.opacity(0.1 * shown))
+                .into_any_element(),
+        ];
+        let past = self.acted.map(|acted| now.saturating_duration_since(acted));
+        if let Some(past) = past.filter(|past| *past < RING && !still) {
+            let t = past.as_secs_f32() / RING.as_secs_f32();
+            let ring = ring(OUT + px(SPREAD * t), px(2.), color.opacity(0.7 * (1. - t)));
+            drawn.push(ring.into_any_element());
+        }
+        drawn
+    }
+
+    fn pointer(
+        &self,
+        looks: &looks::Looks,
+        color: Hsla,
+        now: Instant,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        let at = self.glide?.at(now);
+        let theme = cx.theme();
+        let (front, edge) = looks.icons();
+        let drawn = |path: String, color: Hsla| {
+            svg()
+                .path(path)
+                .absolute()
+                .top_0()
+                .left_0()
+                .size(POINTER)
+                .text_color(color)
+        };
+        let pointer = div()
+            .absolute()
+            .left(at.x - TIP)
+            .top(at.y - TIP)
+            .size(POINTER)
+            .child(drawn(edge, theme.background))
+            .child(drawn(front, color))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(20.))
+                    .top(px(20.))
+                    .px_2()
+                    .py(px(1.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(theme.background)
+                    .bg(color)
+                    .text_color(theme.background)
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .whitespace_nowrap()
+                    .child(looks.name.clone()),
+            );
+        Some(pointer.into_any_element())
+    }
+
+    /// Who is at work, at the foot of the view they work in, or its
+    /// top.
+    fn pill(
+        &self,
+        looks: &looks::Looks,
+        color: Hsla,
+        hold: Option<Hold>,
+        cx: &mut Context<MoonframeApp>,
+    ) -> Option<AnyElement> {
+        let area = self.area?;
+        let theme = cx.theme();
+        let (muted, hover, border) = (theme.muted_foreground, theme.secondary, theme.border);
+        let (back, front) = (theme.popover, theme.popover_foreground);
+        let said = match hold {
+            None => format!("{} is using this", looks.name),
+            Some(Hold::Paused) => format!("{} is paused", looks.name),
+            Some(Hold::Stopped) => format!("{} is stopped", looks.name),
+        };
+        let button = |label: &'static str, to: Option<Hold>| {
+            let who = self.who.clone();
+            div()
+                .id(SharedString::from(format!("agent-{label}-{who}")))
+                .debug_selector(move || format!("agent-{label}"))
+                .px_2()
+                .py(px(2.))
+                .rounded_full()
+                .cursor_pointer()
+                .text_color(muted)
+                .hover(move |style| style.bg(hover).text_color(front))
+                .child(label)
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    cx.stop_propagation();
+                    app.hold_agent(&who, to, cx);
+                }))
+        };
+        let buttons = match hold {
+            None => vec![
+                button("Pause", Some(Hold::Paused)),
+                button("Stop", Some(Hold::Stopped)),
+            ],
+            Some(Hold::Paused) => vec![button("Resume", None), button("Stop", Some(Hold::Stopped))],
+            Some(Hold::Stopped) => vec![button("Allow", None)],
+        };
+        let place = self.pill.clone();
+        let pill = div()
+            .relative()
+            .flex()
+            .items_center()
+            .gap_1()
+            .pl_3()
+            .pr_1()
+            .py_1()
+            .rounded_full()
+            .border_1()
+            .border_color(border)
+            .bg(back)
+            .text_color(front)
+            .text_sm()
+            .shadow_md()
+            .whitespace_nowrap()
+            .occlude()
+            .child(
+                div()
+                    .size(px(8.))
+                    .mr_1()
+                    .rounded_full()
+                    .bg(color)
+                    .when(hold.is_some(), |dot| dot.bg(color.opacity(0.4))),
+            )
+            .child(div().mr_1().child(said))
+            .children(buttons)
+            .child(
+                canvas(
+                    move |bounds, _, _| place.set(Some(bounds)),
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .child(crate::browser::cover());
+        Some(
+            div()
+                .absolute()
+                .left(area.origin.x)
+                .top(if self.pill_on_top {
+                    area.top() + px(16.)
+                } else {
+                    area.bottom() - px(52.)
+                })
+                .w(area.size.width)
+                .flex()
+                .justify_center()
+                .child(pill)
+                .into_any_element(),
+        )
+    }
+}

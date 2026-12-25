@@ -313,6 +313,9 @@ pub struct Extras {
     /// What a screen reader calls a clickable row, column, button or item,
     /// over its label, tooltip or the words inside it.
     pub accessibility_label: Option<String>,
+    /// `asks`: what the app asks the user before an agent clicks it, however
+    /// much that agent may do unasked. The user's own click asks nothing.
+    pub asks: Option<String>,
     /// `held = true`: a click's `msg` says which keys were held (`shift`,
     /// `alt`, `ctrl`, `cmd`, `secondary`, each `true` when it was), as a
     /// list's ⌘-click or ⇧-click selection needs; the press still reaches

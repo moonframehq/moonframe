@@ -1,0 +1,181 @@
+//! The element an act is for: what doing it sends, the node that takes it, so
+//! the host can show where that is, and what to ask the user before.
+
+use {
+    super::{
+        Acting, Flow, Reading, ViewAct, Visited, action, click, disabled_control, fill,
+        parse_reference, spare,
+    },
+    crate::{Action, Node, Workspace},
+};
+
+/// The element an act is for.
+#[derive(Clone, Debug)]
+pub struct ViewTarget<'w> {
+    /// What takes it: the control clicked, the option chosen, the field.
+    /// The very node that is drawn, so a host finds it as it draws.
+    pub node: &'w Node,
+    /// The whole view of the mod that was named.
+    pub root: &'w Node,
+    pub acting: Acting,
+    /// The question (`asks`) the user answers before an agent does this.
+    pub asks: Option<String>,
+}
+
+impl Workspace {
+    /// The element of the mod `name`'s view that doing `act` to `reference`
+    /// is for, and what that sends.
+    pub fn view_target<'w>(
+        &'w self,
+        name: &'w str,
+        reaches: &dyn Fn(&str) -> bool,
+        reference: &str,
+        act: &ViewAct,
+    ) -> Result<ViewTarget<'w>, String> {
+        let reading = Reading::new(reaches);
+        let root = self.view_root(name, &reading)?;
+        let (at, around) = self.referred(&reading, root, name, reference)?;
+        // The element, then those around it, nearest first.
+        let mut chain = around;
+        chain.push(at);
+        chain.reverse();
+        let (node, acting) = match act {
+            ViewAct::Click => {
+                let acting = click(&chain)?;
+                let taker = chain.iter().find(|at| super::is_option(at.node));
+                (taker.map_or(at.node, |at| at.node), acting)
+            },
+            ViewAct::Fill(text) => (at.node, fill(at, text)?),
+            // Do not turn activation of a disabled row into an enclosing
+            // dialog's default action. Other keys, including Escape, bubble.
+            ViewAct::Press(key)
+                if matches!(key.as_str(), "enter" | "space")
+                    && matches!(at.node, Node::Stack(_))
+                    && disabled_control(at.node) =>
+            {
+                return Err("it is disabled".to_owned());
+            },
+            ViewAct::Press(key) => (at.node, self.press(&reading, &chain, key)?),
+            ViewAct::Select(option) => {
+                let chosen = self.option(&reading, at, option)?;
+                (chosen.node, click(&[chosen])?)
+            },
+        };
+        Ok(ViewTarget {
+            node,
+            root: root.node,
+            asks: self.asked_before(name, reaches, &chain, &acting),
+            acting,
+        })
+    }
+
+    /// The element `reference` of the view `root`, and those around it.
+    fn referred<'w>(
+        &'w self,
+        reading: &Reading<'_>,
+        root: Visited<'w>,
+        name: &str,
+        reference: &str,
+    ) -> Result<(Visited<'w>, Vec<Visited<'w>>), String> {
+        let named = reference.starts_with('@');
+        let wanted = if named {
+            Vec::new()
+        } else {
+            parse_reference(reference)?
+        };
+        let mut ambiguous = false;
+        let mut found = None;
+        let (mut path, mut around) = spare();
+        self.walk(
+            reading,
+            root,
+            &mut path,
+            &mut around,
+            &mut |path, at, around| {
+                if named {
+                    if at.named_ref().as_deref() == Some(reference) {
+                        if found.is_some() {
+                            ambiguous = true;
+                            return Flow::Stop;
+                        }
+                        found = Some((at, around.to_vec()));
+                    }
+                    Flow::Into
+                } else if path == wanted.as_slice() {
+                    found = Some((at, around.to_vec()));
+                    Flow::Stop
+                } else if wanted.starts_with(path) {
+                    Flow::Into
+                } else {
+                    Flow::Over
+                }
+            },
+        );
+        if named && (ambiguous || reading.spent()) {
+            return Err("cannot uniquely resolve the named control".to_owned());
+        }
+        found.ok_or_else(|| {
+            format!("no element `{reference}` in `{name}`'s view; read the tree again")
+        })
+    }
+
+    /// The question of a control in the view that sends what `acting` does:
+    /// a key or a menu that does the same as its click asks the same.
+    fn asked_before(
+        &self,
+        name: &str,
+        reaches: &dyn Fn(&str) -> bool,
+        chain: &[Visited<'_>],
+        acting: &Acting,
+    ) -> Option<String> {
+        let (from, sends) = match acting {
+            Acting::Send { owner, action } => (owner, action.clone()),
+            Acting::Copy {
+                owner,
+                then: Some(action),
+                ..
+            } => (owner, action.clone()),
+            Acting::FieldKey {
+                owner,
+                to,
+                msg: Some(msg),
+                ..
+            } => (owner, Action::Send {
+                to: to.clone(),
+                msg: msg.clone(),
+            }),
+            _ => return None,
+        };
+        let asked = |at: &Visited<'_>| {
+            asks(at.node)
+                .filter(|_| at.owner == from && action(at.node) == Some(&sends))
+                .cloned()
+        };
+        // The element itself first: a read of a huge view ends early.
+        if let Some(question) = chain.iter().find_map(asked) {
+            return Some(question);
+        }
+        let reading = Reading::new(reaches);
+        let root = self.view_root(name, &reading).ok()?;
+        let (mut path, mut around) = spare();
+        let mut question = None;
+        self.walk(&reading, root, &mut path, &mut around, &mut |_, at, _| {
+            question = asked(&at);
+            if question.is_some() {
+                Flow::Stop
+            } else {
+                Flow::Into
+            }
+        });
+        question
+    }
+}
+
+fn asks(node: &Node) -> Option<&String> {
+    match node {
+        Node::Button(button) => button.extras.asks.as_ref(),
+        Node::Item(item) => item.extras.asks.as_ref(),
+        Node::Stack(stack) => stack.extras.asks.as_ref(),
+        _ => None,
+    }
+}

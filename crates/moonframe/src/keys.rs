@@ -62,6 +62,7 @@ pub(crate) fn intercept(cx: &mut Context<MoonframeApp>) -> Subscription {
                 if !app.owns(window.window_handle().window_id()) {
                     return false;
                 }
+                app.agents_yield(window, cx);
                 // The repeats of a key that acted once go nowhere, even
                 // once what took its press has closed.
                 if crate::key_repeat::swallowed(&event.keystroke.key) {

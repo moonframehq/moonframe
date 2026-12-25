@@ -3,13 +3,16 @@
 
 use {
     crate::{
-        access::{Access, pass, write_private},
+        access::Access,
         desk::Desk,
         mcp::{SERVER, fresh},
         provider::{NAME, OPENS},
         window,
     },
-    moonframe_providers::mcp::socket::{self, Listening},
+    moonframe_providers::mcp::{
+        pass::{pass, write_private},
+        socket::{self, Listening},
+    },
     serde::Deserialize,
     serde_json::{Value, json},
     std::{

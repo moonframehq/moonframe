@@ -9,6 +9,10 @@
 // keep-sorted start
 mod activity_dispatch_bench;
 mod agent_chat;
+#[cfg(any(feature = "acp", feature = "chat"))]
+mod agent_presence;
+#[cfg(any(feature = "acp", feature = "chat"))]
+mod agent_presence_bench;
 mod both_backends;
 mod carry_modifiers;
 mod chat_toolbar;

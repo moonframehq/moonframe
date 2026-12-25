@@ -356,6 +356,10 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
     icon-only button is named by its `tooltip`, else its icon, and a row or
     column with `msg`, `command` or `copy` shows as a button named by its
     `tooltip`, else the words inside it.
+  - `asks = "Delete these 3 photos?"` (`row`, `column`, `button`, `item`,
+    with a click) has the app ask the user that before an agent clicks it,
+    or does the same with a key, whatever the agent may do unasked. For what
+    deletes, sends or spends. The user's own click asks nothing.
   - `held = true` (`row`, `column`, `button`, `item`, with `msg`) adds the
     keys held to the click's message: `shift`, `alt`, `ctrl`, `cmd` and
     `secondary` (⌘ on macOS, Ctrl elsewhere), each `true` when held, a

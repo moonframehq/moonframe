@@ -15,7 +15,7 @@ workspace = true
 desktop = ["moonframe-providers/desktop"]
 # The `acp` native provider (`app.acp`): coding agents run for mods over
 # the Agent Client Protocol.
-acp = ["dep:moonframe-acp"]
+acp = ["dep:moonframe-acp", "moonframe-providers/passes"]
 # The terminal emulators `ui.terminal` can run on. `ghostty` builds
 # libghostty-vt with Zig (see mise.toml), so an app on the
 # library opts into it; the starter (crates/moonframe-app) has both.
@@ -38,7 +38,7 @@ calendars = ["connections", "dep:moonframe-calendars"]
 capture = ["dep:gpui-apple-capture", "dep:gpui-capture", "dep:gpui-platform-capture", "dep:image"]
 # The `chat` native provider (`app.chat`): agent chats run by Sheprd's
 # sheprd-acp, attached over its chat protocol.
-chat = ["dep:moonframe-chat"]
+chat = ["dep:moonframe-chat", "moonframe-providers/passes"]
 # Test builds only: scripted ACP sessions for native recordings.
 chat-recording = ["chat", "moonframe-chat/chat-recording"]
 # Umbrella opt-in for chat UI components and icons (Slack/Discord/Teams style).

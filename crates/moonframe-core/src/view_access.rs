@@ -10,10 +10,13 @@ mod diagram;
 mod projection;
 pub(crate) mod query;
 mod shown;
+mod target;
 // keep-sorted end
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests;
+
+pub use target::ViewTarget;
 
 use {
     crate::{Action, Data, KeyChord, Node, Workspace},
@@ -341,68 +344,8 @@ impl Workspace {
         reference: &str,
         act: &ViewAct,
     ) -> Result<Acting, String> {
-        let reading = Reading::new(reaches);
-        let root = self.view_root(name, &reading)?;
-        let named = reference.starts_with('@');
-        let wanted = if named {
-            Vec::new()
-        } else {
-            parse_reference(reference)?
-        };
-        let mut ambiguous = false;
-        let mut found = None;
-        let mut path = Vec::new();
-        let mut around = Vec::new();
-        self.walk(
-            &reading,
-            root,
-            &mut path,
-            &mut around,
-            &mut |path, at, around| {
-                if named {
-                    if at.named_ref().as_deref() == Some(reference) {
-                        if found.is_some() {
-                            ambiguous = true;
-                            return Flow::Stop;
-                        }
-                        found = Some((at, around.to_vec()));
-                    }
-                    Flow::Into
-                } else if path == wanted.as_slice() {
-                    found = Some((at, around.to_vec()));
-                    Flow::Stop
-                } else if wanted.starts_with(path) {
-                    Flow::Into
-                } else {
-                    Flow::Over
-                }
-            },
-        );
-        if named && (ambiguous || reading.spent()) {
-            return Err("cannot uniquely resolve the named control".to_owned());
-        }
-        let (at, around) = found.ok_or_else(|| {
-            format!("no element `{reference}` in `{name}`'s view; read the tree again")
-        })?;
-        // The element, then those around it, nearest first.
-        let mut chain = around;
-        chain.push(at);
-        chain.reverse();
-        match act {
-            ViewAct::Click => click(&chain),
-            ViewAct::Fill(text) => fill(at, text),
-            // Do not turn activation of a disabled row into an enclosing
-            // dialog's default action. Other keys, including Escape, bubble.
-            ViewAct::Press(key)
-                if matches!(key.as_str(), "enter" | "space")
-                    && matches!(at.node, Node::Stack(_))
-                    && disabled_control(at.node) =>
-            {
-                Err("it is disabled".to_owned())
-            },
-            ViewAct::Press(key) => self.press(&reading, &chain, key),
-            ViewAct::Select(option) => self.select(&reading, at, option),
-        }
+        self.view_target(name, reaches, reference, act)
+            .map(|target| target.acting)
     }
 
     /// Locate the unique node matching `target` inside `owner`'s own built
@@ -483,6 +426,11 @@ impl Workspace {
         }
         around.push(at);
         let mut go_on = true;
+        // A row keeps its place as the list scrolls and builds others.
+        let first = match at.node {
+            Node::List(list) => list.start,
+            _ => 0,
+        };
         for (index, child) in self.children(at).into_iter().enumerate() {
             let entered = child.owner != at.owner
                 || matches!(
@@ -495,7 +443,7 @@ impl Workspace {
             {
                 continue;
             }
-            path.push(index);
+            path.push(first + index);
             go_on = self.walk(reading, child, path, around, visit);
             path.pop();
             if !go_on {
@@ -707,14 +655,14 @@ impl Workspace {
 
     /// The option named `option` inside `at`: an item, a button or a
     /// clickable row, by its whole name, else the only one whose name has it.
-    fn select(
-        &self,
+    fn option<'w>(
+        &'w self,
         reading: &Reading<'_>,
-        at: Visited<'_>,
+        at: Visited<'w>,
         option: &str,
-    ) -> Result<Acting, String> {
+    ) -> Result<Visited<'w>, String> {
         let wanted = option.trim().to_lowercase();
-        let mut options: Vec<(String, Visited<'_>)> = Vec::new();
+        let mut options: Vec<(String, Visited<'w>)> = Vec::new();
         let mut path = Vec::new();
         let mut around = Vec::new();
         self.walk(
@@ -753,8 +701,13 @@ impl Workspace {
                 ));
             },
         };
-        click(&[chosen])
+        Ok(chosen)
     }
+}
+
+/// A walk's place and what is around it, as it begins.
+fn spare<'w>() -> (Vec<usize>, Vec<Visited<'w>>) {
+    (Vec::new(), Vec::new())
 }
 
 /// Its role, if a person would name it; `around` are the elements it is

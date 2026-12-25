@@ -1,0 +1,159 @@
+//! An agent at work in a window: its pointer goes to an element, scrolled
+//! into view if need be, before the act is done, and the user can take over.
+
+use {
+    super::*,
+    crate::presence::{Plan, may_act},
+    moonframe_core::{SHELL, ViewAct},
+    std::sync::mpsc,
+};
+
+/// Boxes to tick in a box that shows the first few.
+const CHORES: &str = r##"
+return mod {
+	agents = { view = true },
+	init = function() return { log = "", ticked = {} } end,
+	update = function(state, msg)
+		state.ticked[msg] = not state.ticked[msg]
+		logged(state, msg)
+	end,
+	view = function(state)
+		local rows = {}
+		for i = 1, 30 do
+			local id = `chore-{i}`
+			table.insert(rows, ui.row { class = id, height = 30, shrink = false, msg = id,
+				ui.text(if state.ticked[id] then `[x] Chore {i}` else `[ ] Chore {i}`) })
+		end
+		return shell(state, ui.column { class = "chores", height = 150, scroll = true, table.unpack(rows) })
+	end,
+}
+"##;
+
+/// The same in a list, which builds only the rows near those that show.
+const LISTED: &str = r##"
+return mod {
+	agents = { view = true },
+	init = function() return { log = "" } end,
+	update = function(state, msg) logged(state, msg) end,
+	view = function(state)
+		return shell(state, ui.column { class = "chores",
+			ui.list { id = "chores", count = 200, row_height = 30, height = 150,
+				row = function(i) return ui.row { class = `chore-{i}`, height = 30, msg = `chore-{i}`, ui.text(`[ ] Chore {i}`) } end },
+		})
+	end,
+}
+"##;
+
+type Going = (Plan, Option<mpsc::Receiver<bool>>);
+
+impl Window<'_> {
+    fn goes(&mut self, who: &str, reference: &str) -> Going {
+        let app = self.app.clone();
+        self.cx.update(|_, cx| {
+            app.update(cx, |app, cx| {
+                app.agent_goes(who, SHELL, reference, &ViewAct::Click, cx)
+                    .unwrap()
+            })
+        })
+    }
+
+    fn acts(&mut self, who: &str, reference: &str, plan: &Plan) -> Result<(), String> {
+        let app = self.app.clone();
+        let done = self.cx.update(|window, cx| {
+            app.update(cx, |app, cx| {
+                let what = (SHELL, reference, &ViewAct::Click);
+                app.agent_acts(who, what, plan, window, cx)
+            })
+        });
+        self.settle();
+        done
+    }
+
+    /// The agent ticks `chore`, seen before it happens.
+    fn ticks(&mut self, who: &str, chore: &'static str, name: &str) {
+        let reference = self.reference("button", name);
+        let before = self.log();
+        let (plan, seen) = self.goes(who, &reference);
+        self.settle();
+        assert_eq!(seen.unwrap().try_recv(), Ok(true), "{name} is drawn");
+        assert_eq!(self.log(), before, "nothing is done yet");
+        let (list, row) = (self.bounds("chores"), self.bounds(chore));
+        assert!(
+            row.top() >= list.top() && row.bottom() <= list.bottom(),
+            "{row:?} shows in {list:?}"
+        );
+        self.acts(who, &reference, &plan).unwrap();
+        assert_eq!(self.log(), format!("{before}|{chore}"));
+    }
+}
+
+#[gpui_kit::test]
+fn an_agent_ticks_boxes_that_come_into_view_first(cx: &mut TestAppContext) {
+    let mut window = open(cx, CHORES);
+    assert!(!window.shows("agent-Pause"));
+    window.ticks("ticks", "chore-1", "[ ] Chore 1");
+    assert!(window.shows("agent-Pause"));
+    window.ticks("ticks", "chore-25", "[ ] Chore 25");
+    window.ticks("ticks", "chore-2", "[ ] Chore 2");
+}
+
+#[gpui_kit::test]
+fn a_row_of_a_list_comes_into_view_too(cx: &mut TestAppContext) {
+    let mut window = open(cx, LISTED);
+    window.ticks("listed", "chore-3", "[ ] Chore 3");
+    // The last row built is below those that show.
+    let app = window.app.clone();
+    let name = window.cx.read_entity(&app, |app, cx| {
+        let tree = app.read_view(SHELL, &|_| true, cx).unwrap();
+        let mut rows = tree.nodes.iter().filter(|node| node.role == "button");
+        rows.next_back().unwrap().name.clone()
+    });
+    let row: &'static str = Box::leak(name.replace("[ ] Chore ", "chore-").into_boxed_str());
+    window.ticks("listed", row, &name);
+}
+
+#[gpui_kit::test]
+fn the_user_clicking_there_pauses_the_agent_and_the_pill_lets_it_go_on(cx: &mut TestAppContext) {
+    let mut window = open(cx, CHORES);
+    window.ticks("pausing", "chore-1", "[ ] Chore 1");
+    let own = window.bounds("chore-3").center();
+    window.click_at(own);
+    // Their click does what it says, and the agent waits.
+    assert!(window.log().ends_with("|chore-3"));
+    assert!(window.shows("agent-Resume"));
+    window.click("agent-Resume");
+    assert!(may_act("pausing").is_ok());
+    // Pressing the pill is no click in the view: it does not pause.
+    assert!(window.shows("agent-Pause"));
+    window.click("agent-Stop");
+    let error = may_act("pausing").unwrap_err();
+    assert!(error.contains("stopped"), "{error}");
+    assert!(may_act("another").is_ok());
+    window.click("agent-Allow");
+    assert!(may_act("pausing").is_ok());
+}
+
+#[gpui_kit::test]
+fn an_act_on_a_view_that_changed_on_the_way_is_refused(cx: &mut TestAppContext) {
+    let shell = r##"
+return mod {
+	agents = { view = true },
+	init = function() return { log = "" } end,
+	update = function(state, msg) logged(state, msg) end,
+	view = function(state)
+		return shell(state, ui.column {
+			if state.log == "" then ui.button { "Archive", msg = "archive" } else ui.button { "Delete", msg = "delete" },
+			ui.button { "Swap", msg = "swap" },
+		})
+	end,
+}
+"##;
+    let mut window = open(cx, shell);
+    let archive = window.reference("button", "Archive");
+    let (plan, _) = window.goes("changed", &archive);
+    let swap = window.reference("button", "Swap");
+    window.act(&swap, ViewAct::Click);
+    let error = window.acts("changed", &archive, &plan).unwrap_err();
+    assert!(error.contains("the view changed"), "{error}");
+    assert_eq!(window.log(), "|swap");
+}

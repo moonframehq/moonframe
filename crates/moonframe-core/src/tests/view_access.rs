@@ -373,3 +373,53 @@ fn a_shortcut_field_records_the_key_and_a_copy_button_copies() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn an_acts_target_is_the_drawn_node_and_says_what_to_ask_first() {
+    let page = r#"return mod { view = function()
+        return ui.column {
+          ui.button { "Wipe", msg = "wipe", asks = "Delete everything?" },
+          ui.row { msg = "send", asks = "Send it?", ui.text "Send" },
+          ui.overlay { open = true, keys = { x = "wipe" }, content = ui.column {
+              ui.button { "Keep", msg = "keep" } } },
+          ui.input { id = "q", placeholder = "Search", change = "typed" },
+          ui.popover { open = true, content = ui.column {
+              ui.item { "Spend", msg = "spend", asks = "Pay 3?" } }, ui.button { "More", msg = "more" } },
+        }
+    end }"#;
+    let dir = app(&[("page", page)]);
+    let workspace = Workspace::open(dir.path(), false);
+    let target = |role: &str, name: &str, act: ViewAct| {
+        let reference = find(&workspace, role, name);
+        workspace
+            .view_target("page", &anyone, &reference, &act)
+            .unwrap()
+    };
+    let asks = |role, name, act| target(role, name, act).asks;
+    assert_eq!(
+        asks("button", "Wipe", ViewAct::Click).as_deref(),
+        Some("Delete everything?")
+    );
+    assert_eq!(
+        asks("button", "Send", ViewAct::Click).as_deref(),
+        Some("Send it?")
+    );
+    assert_eq!(asks("button", "Keep", ViewAct::Click), None);
+    // Another way to the same message asks the same.
+    assert_eq!(
+        asks("button", "Keep", ViewAct::Press("x".into())).as_deref(),
+        Some("Delete everything?")
+    );
+    assert_eq!(
+        asks("popover", "", ViewAct::Select("Spend".into())).as_deref(),
+        Some("Pay 3?")
+    );
+    assert_eq!(asks("textbox", "Search", ViewAct::Fill("a".into())), None);
+
+    let keep = target("button", "Keep", ViewAct::Click);
+    assert!(matches!(keep.node, Node::Button(button) if button.label == "Keep"));
+    let spend = target("popover", "", ViewAct::Select("Spend".into()));
+    assert!(matches!(spend.node, Node::Item(_)));
+    let root = workspace.slot("page").and_then(|slot| slot.view()).unwrap();
+    assert!(std::ptr::eq(keep.root, root));
+}

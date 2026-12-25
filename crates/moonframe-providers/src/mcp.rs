@@ -4,6 +4,8 @@
 //! launch, read as each session starts.
 
 // keep-sorted start
+#[cfg(feature = "passes")]
+pub mod pass;
 pub mod socket;
 pub mod stdio;
 // keep-sorted end
@@ -57,7 +59,10 @@ pub fn for_window(window: Option<&str>, agent: &str) -> Vec<Value> {
     fill(&mut result, "", agent, window.unwrap_or_default());
     let windowed = WINDOWED.lock().ok().and_then(|slot| *slot);
     if let (Some(window), Some(list)) = (window, windowed) {
-        result.extend(list(window));
+        // One that knows whose it is stands in for the one that does not.
+        let own = list(window);
+        result.retain(|server| own.iter().all(|own| own["name"] != server["name"]));
+        result.extend(own);
     }
     result
 }

@@ -3,7 +3,7 @@
 use {
     super::*,
     crate::mcp,
-    moonframe_providers::{Editable, Event, from_json},
+    moonframe_providers::{Editable, Event, from_json, mcp::pass},
     std::{sync::Mutex, thread, time::Instant},
 };
 
@@ -218,11 +218,11 @@ fn a_pass_speaks_for_its_own_window_only() {
     let pass = std::fs::read_to_string(text(7)).unwrap();
     assert!(!servers[0].to_string().contains(&pass));
     let socket = address(rig.host.dir(), &rig.boards.key);
-    let own = access::pass(&access::secret(&rig.boards.key).unwrap(), "window-1");
+    let own = pass::pass(&pass::secret(&rig.boards.key).unwrap(), "window-1");
     let ask = |window: &str, pass: &str| mcp::ask(&socket, window, pass, "board_list", &json!({}));
     assert!(ask("window-1", &own).is_ok());
     assert!(ask("window-2", &own).is_err());
-    assert!(ask("", &access::pass("", "")).is_err());
+    assert!(ask("", &pass::pass("", "")).is_err());
 }
 
 #[test]

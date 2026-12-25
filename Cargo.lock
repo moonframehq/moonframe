@@ -8637,7 +8637,6 @@ dependencies = [
 name = "moonframe-boards"
 version = "1.11.0"
 dependencies = [
- "getrandom 0.4.3",
  "moonframe-connections",
  "moonframe-core",
  "moonframe-packages",
@@ -8645,7 +8644,6 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
- "sha2 0.11.1",
  "tempfile",
  "tracing",
 ]
@@ -9167,6 +9165,7 @@ dependencies = [
  "chrono",
  "dispatch2",
  "futures",
+ "getrandom 0.4.3",
  "libc",
  "moonframe-core",
  "moonframe-desktop",
