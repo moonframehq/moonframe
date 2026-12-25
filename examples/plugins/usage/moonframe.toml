@@ -1,0 +1,5 @@
+[plugin]
+access      = "Your AI services' sign-ins on this computer, to ask them for usage"
+description = "Your AI plans' usage in the status line: Claude, Codex, Copilot and more"
+miniature   = '{"mark":[{"icon":{"name":"gauge","ink":"muted-foreground"}},{"bar":{"width":0.2,"ink":"muted-foreground/40"}}]}'
+title       = "Usage"
