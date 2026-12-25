@@ -1,5 +1,5 @@
 use {
-    crate::{Archive, Error, Result},
+    crate::{Archive, Error, OperationState, Result},
     moonmail_core::FolderChange,
     rusqlite::{Connection, OptionalExtension, params},
     serde::{Deserialize, Serialize},
@@ -27,7 +27,7 @@ pub struct FolderOperation {
     pub change: FolderChange,
     #[serde(skip_serializing)]
     pub members: Vec<FolderMember>,
-    pub state: String,
+    pub state: OperationState,
     pub detail: String,
 }
 
@@ -36,7 +36,7 @@ pub struct FolderOperationSummary {
     pub id: i64,
     pub account: String,
     pub change: FolderChange,
-    pub state: String,
+    pub state: OperationState,
     pub detail: String,
 }
 
@@ -193,7 +193,7 @@ fn plan(db: &Connection, account: &str, edit: FolderEdit, remote: bool) -> Resul
         account: account.into(),
         change,
         members,
-        state: "queued".into(),
+        state: OperationState::Queued,
         detail: String::new(),
     })
 }
@@ -316,7 +316,7 @@ impl Archive {
                 account: account.into(),
                 change: serde_json::from_str(&change)?,
                 members: serde_json::from_str(&members)?,
-                state: "queued".into(),
+                state: OperationState::Queued,
                 detail: String::new(),
             })
         })
@@ -343,10 +343,13 @@ impl Archive {
     pub fn finish_folder_edit(
         &mut self,
         operation: &FolderOperation,
-        state: &str,
+        state: OperationState,
         detail: &str,
     ) -> Result<()> {
-        if !matches!(state, "done" | "unknown" | "failed") {
+        if !matches!(
+            state,
+            OperationState::Done | OperationState::Unknown | OperationState::Failed
+        ) {
             return Err(Error::Invalid("Invalid folder operation outcome"));
         }
         let tx = self.connection.transaction()?;
@@ -354,7 +357,7 @@ impl Archive {
         if changed != 1 {
             return Err(Error::Invalid("Folder operation is no longer running"));
         }
-        if state == "done" {
+        if state == OperationState::Done {
             apply(&tx, operation)?;
         }
         tx.commit()?;

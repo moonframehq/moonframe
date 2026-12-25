@@ -1,5 +1,5 @@
 use {
-    crate::{Archive, Error, Result},
+    crate::{Archive, DeletionState, Error, Result},
     moonmail_core::{MailboxRole, MessageId},
     rusqlite::params,
 };
@@ -11,7 +11,7 @@ pub struct RemoteOperation {
     pub mailbox: String,
     pub epoch: u32,
     pub uid: u32,
-    pub state: String,
+    pub state: DeletionState,
     pub kind: String,
     pub message_id: Option<String>,
     pub subject: Option<String>,
@@ -230,20 +230,17 @@ impl Archive {
         )? == 1)
     }
 
-    pub fn finish_expunge(&mut self, id: i64, state: &str) -> Result<()> {
-        if !matches!(
-            state,
-            "done" | "unsupported" | "stale" | "queued" | "dismissed"
-        ) {
+    pub fn finish_expunge(&mut self, id: i64, state: DeletionState) -> Result<()> {
+        if state == DeletionState::Unknown {
             return Err(Error::Invalid("Invalid deletion state"));
         }
         let tx = self.connection.transaction()?;
-        let changed = if state == "dismissed" {
+        let changed = if state == DeletionState::Dismissed {
             tx.execute(
                 "UPDATE expunge_operations SET state=?2 WHERE id=?1 AND state IN ('unknown','stale','unsupported')",
                 params![id, state],
             )?
-        } else if state == "queued" {
+        } else if state == DeletionState::Queued {
             tx.execute(
                 "UPDATE expunge_operations SET state='queued' WHERE id=?1 AND state IN ('unknown','unsupported')",
                 [id],
@@ -254,11 +251,11 @@ impl Archive {
                 params![id, state],
             )?
         };
-        if changed == 1 && state == "done" {
+        if changed == 1 && state == DeletionState::Done {
             tx.execute("DELETE FROM deletion_inventory WHERE (mailbox_id,epoch,uid)=(SELECT m.id,e.epoch,e.uid FROM expunge_operations e JOIN mailboxes m ON m.account=e.account AND m.name=e.mailbox WHERE e.id=?1 AND e.state='done' AND e.epoch>0)",[id])?;
             tx.execute("DELETE FROM occurrences WHERE (mailbox_id,epoch,uid)=(SELECT m.id,e.epoch,e.uid FROM expunge_operations e JOIN mailboxes m ON m.account=e.account AND m.name=e.mailbox WHERE e.id=?1 AND e.state='done' AND e.epoch>0)",[id])?;
         }
-        if changed == 1 && matches!(state, "done" | "dismissed") {
+        if changed == 1 && matches!(state, DeletionState::Done | DeletionState::Dismissed) {
             tx.execute("UPDATE drafts SET pending_remote_delete=0 WHERE id=(SELECT draft_id FROM expunge_operations WHERE id=?1) AND NOT EXISTS(SELECT 1 FROM expunge_operations WHERE draft_id=drafts.id AND state NOT IN ('done','dismissed'))",[id])?;
         }
         tx.commit()?;

@@ -163,7 +163,7 @@ fn keyword_failures_keep_the_local_intent_and_do_not_block_later_sync() -> Resul
             case == "offline"
         );
         assert_eq!(
-            db.keyword_operations(ACCOUNT, 0)?[0].state,
+            db.keyword_operations(ACCOUNT, 0)?[0].state.as_str(),
             if case == "offline" {
                 "queued"
             } else {
@@ -278,7 +278,10 @@ fn imap_journals_are_skipped_and_cancellation_keeps_new_jmap_intents_queued() ->
         client.sync(ACCOUNT, &mut db, &blobs, |_| {}, || !first.replace(false)),
         Err(moonmail_network::Error::Cancelled)
     ));
-    assert_eq!(db.keyword_operations(ACCOUNT, 0)?[0].state, "queued");
+    assert_eq!(
+        db.keyword_operations(ACCOUNT, 0)?[0].state.as_str(),
+        "queued"
+    );
     w.join().unwrap();
     Ok(())
 }
