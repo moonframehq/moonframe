@@ -5,7 +5,8 @@
 # https://taplo.tamasfe.dev/configuration/formatter-options.html
 
 # Build output holds dependencies' own TOML (Ghostty's sources, for one).
-exclude = ["apps/**", "runtimes/**", "target/**"]
+# The products with a binary of their own have their own taplo.toml.
+exclude = ["apps/moon*/**", "apps/msgvault/**", "runtimes/**", "target/**"]
 
 [formatting]
 align_comments        = false

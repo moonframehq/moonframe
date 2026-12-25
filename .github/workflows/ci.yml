@@ -395,13 +395,14 @@ jobs:
           EXAMPLES: ${{ needs.changes.outputs.examples }}
         run: |
           if jq -e 'index("*")' <<<"$EXAMPLES" >/dev/null; then
-            just types examples
+            just types-apps
             scripts/check-examples.sh target/debug/moonframe
           else
             user=$(mktemp -d)
             while read -r app; do
-              just types "examples/$app"
-              target/debug/moonframe --user "$user" app link "examples/$app" --yes
+              folder=$(python3 -B scripts/profiles.py find "$app")
+              just types "$folder"
+              target/debug/moonframe --user "$user" app link "$folder" --yes
               target/debug/moonframe --user "$user" --profile "$app" --check
             done < <(jq -r '.[]' <<<"$EXAMPLES")
           fi

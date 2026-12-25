@@ -250,7 +250,7 @@ do {
         fill(cx, CGRect(x: 300, y: y, width: width, height: 20), 10, color(0x1f2937, line == 3 ? 0.9 : 0.16))
     }
     fill(cx, CGRect(x: 614, y: 434, width: 14, height: 52), 7, color(0x1a9ad6))
-    save(cx, "examples/folio/icon.png")
+    save(cx, "apps/folio/icon.png")
 }
 
 // Tidings: a list of emails, unread ones dotted, beside the open one.
