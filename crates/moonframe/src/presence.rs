@@ -8,9 +8,11 @@
 //! the window's; in a window that is not drawn nothing is waited for. With
 //! no agent at work the window does nothing for this.
 
+// keep-sorted start
 mod held;
 mod layer;
 mod looks;
+// keep-sorted end
 
 pub(crate) use {
     held::{Hold, may_act},
@@ -20,7 +22,7 @@ pub(crate) use {
 use {
     crate::render::spots::{Spot, Wanted},
     gpui_kit::*,
-    moonframe_core::{Acting, ViewAct, Workspace, agent_mod},
+    moonframe_core::{Acting, Action, ViewAct, Workspace, agent_mod},
     std::{
         cell::{Cell, RefCell},
         collections::BTreeSet,
@@ -48,7 +50,11 @@ const LOOKS_FOR: u32 = 2;
 
 /// The agents at work in one window.
 #[derive(Clone, Default)]
-pub(crate) struct Presence(Rc<RefCell<Vec<Agent>>>);
+pub(crate) struct Presence {
+    agents: Rc<RefCell<Vec<Agent>>>,
+    /// Where the user pressed last: a control there may have the keyboard.
+    press: Rc<Cell<Option<Point<Pixels>>>>,
+}
 
 struct Agent {
     /// The window of its chat.
@@ -111,7 +117,7 @@ impl Presence {
         (reference, act): (&str, &ViewAct),
         reaches: BTreeSet<String>,
     ) -> Option<mpsc::Receiver<bool>> {
-        let mut agents = self.0.borrow_mut();
+        let mut agents = self.agents.borrow_mut();
         let now = Instant::now();
         let at = agents.iter().position(|agent| agent.who == who);
         let at = at.unwrap_or_else(|| {
@@ -154,7 +160,7 @@ impl Presence {
     /// The nodes the next frame notes the place of: none, unless an agent
     /// is on its way to one.
     pub(crate) fn wanted(&self, workspace: &Workspace) -> Wanted {
-        let agents = self.0.borrow();
+        let agents = self.agents.borrow();
         let mut wanted = Wanted::new();
         for agent in agents.iter() {
             let Some(target) = &agent.target else {
@@ -174,7 +180,7 @@ impl Presence {
     /// put their elements, and tells those that wait. Whether to draw again.
     fn settle(&self, still: bool) -> bool {
         let mut again = false;
-        for agent in self.0.borrow_mut().iter_mut() {
+        for agent in self.agents.borrow_mut().iter_mut() {
             let Some(target) = &mut agent.target else {
                 continue;
             };
@@ -229,7 +235,7 @@ impl Presence {
     /// The agent `who` did what it went there for.
     fn acted(&self, who: &str) {
         let now = Instant::now();
-        for agent in self.0.borrow_mut().iter_mut() {
+        for agent in self.agents.borrow_mut().iter_mut() {
             if agent.who == who {
                 agent.acted = agent.outlined.is_some().then_some(now);
                 agent.seen = now;
@@ -240,7 +246,7 @@ impl Presence {
     /// Forgets the agents that are done; whether any went.
     fn tidy(&self) -> bool {
         let now = Instant::now();
-        let mut agents = self.0.borrow_mut();
+        let mut agents = self.agents.borrow_mut();
         let before = agents.len();
         agents.retain(|agent| {
             let past = now.saturating_duration_since(agent.seen);
@@ -262,7 +268,7 @@ impl Presence {
     /// so for longer. Whether any was.
     fn pause(&self, is: impl Fn(&Agent) -> bool) -> bool {
         let mut paused = false;
-        for agent in self.0.borrow_mut().iter_mut() {
+        for agent in self.agents.borrow_mut().iter_mut() {
             let there = match held::of(&agent.who) {
                 None => agent.seen.elapsed() < LINGERS,
                 Some(hold) => hold == Hold::Paused,
@@ -278,22 +284,35 @@ impl Presence {
 
     /// The user pressed at `position`.
     pub(crate) fn pressed(&self, position: Point<Pixels>) -> bool {
-        self.pause(|agent| {
-            agent.area.is_some_and(|area| area.contains(&position))
-                && !agent
-                    .pill
-                    .get()
-                    .is_some_and(|pill| pill.contains(&position))
-        })
+        let on_pill = self.agents.borrow().iter().any(|agent| {
+            let pill = agent.pill.get();
+            pill.is_some_and(|pill| pill.contains(&position))
+        });
+        // The pill has no use for keys, and letting an agent go on is not
+        // working where it does.
+        self.press.set((!on_pill).then_some(position));
+        !on_pill && self.pause(|agent| agent.is_at(position))
     }
 
-    /// The user typed in a field of the mod `owner`.
-    pub(crate) fn typed(&self, owner: &str) -> bool {
+    /// A key went to a view of the mod `owner`.
+    fn typed(&self, owner: &str) -> bool {
         self.pause(|agent| agent_mod(owner) == agent_mod(&agent.of))
     }
 
+    /// A key went to whatever the user pressed last.
+    fn typed_at_press(&self) -> bool {
+        let press = self.press.get();
+        press.is_some_and(|press| self.pause(|agent| agent.is_at(press)))
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
-        self.0.borrow().is_empty()
+        self.agents.borrow().is_empty()
+    }
+}
+
+impl Agent {
+    fn is_at(&self, position: Point<Pixels>) -> bool {
+        self.area.is_some_and(|area| area.contains(&position))
     }
 }
 
@@ -382,7 +401,7 @@ impl crate::app::MoonframeApp {
     /// Lets an agent go on, or not, as the pill says.
     fn hold_agent(&mut self, who: &str, hold: Option<Hold>, cx: &mut Context<Self>) {
         held::set(who, hold);
-        for agent in self.presence.0.borrow_mut().iter_mut() {
+        for agent in self.presence.agents.borrow_mut().iter_mut() {
             if agent.who == who {
                 agent.seen = Instant::now();
             }
@@ -396,13 +415,57 @@ impl crate::app::MoonframeApp {
         cx.notify();
     }
 
-    /// A key was pressed: agents at work where it is typed wait.
+    /// A key was pressed: agents at work where the keyboard is wait. Those
+    /// where a shortcut or an overlay's key goes instead are told by
+    /// [`Self::agents_yield_to`].
     pub(crate) fn agents_yield(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.presence.is_empty() {
             return;
         }
-        let field = self.inputs.focused(window, cx);
-        if field.is_some_and(|(wiring, _)| self.presence.typed(&wiring.owner)) {
+        let paused = match self.types_in(window, cx) {
+            Some(owner) => self.presence.typed(&owner),
+            None => {
+                let stacks = self.focus_keys.get(&window.window_handle().window_id());
+                let mut paused = false;
+                for stack in stacks.into_iter().flatten() {
+                    if stack.holds_focus(window, cx) {
+                        paused |= self.presence.typed(&stack.owner);
+                    }
+                }
+                // A diagram, a divider or a list may have it without either.
+                paused | (self.is_main(window) && self.presence.typed_at_press())
+            },
+        };
+        if paused {
+            self.user_took_over(cx);
+        }
+    }
+
+    /// The mod whose field or terminal has the keyboard.
+    fn types_in(&self, window: &Window, cx: &App) -> Option<String> {
+        if let Some((wiring, _)) = self.inputs.focused(window, cx) {
+            return Some(wiring.owner);
+        }
+        #[cfg(feature = "terminal")]
+        if let Some((key, _)) = self.terminals.focused(window) {
+            return Some(key);
+        }
+        None
+    }
+
+    /// The user's key does `action` for the mod `from`: agents at work in
+    /// its view, or in the one that hears it, wait.
+    pub(crate) fn agents_yield_to(&mut self, from: &str, action: &Action, cx: &mut Context<Self>) {
+        if self.presence.is_empty() {
+            return;
+        }
+        let mut paused = self.presence.typed(from);
+        if let Action::Send { to: Some(to), .. } = action
+            && let Some(to) = self.workspace.recipient(from, to)
+        {
+            paused |= self.presence.typed(&to);
+        }
+        if paused {
             self.user_took_over(cx);
         }
     }

@@ -10,7 +10,7 @@ use {
     serde::Deserialize,
     serde_json::{Value, json},
     std::{
-        collections::BTreeMap,
+        collections::{BTreeMap, VecDeque},
         sync::{Condvar, Mutex, MutexGuard, PoisonError},
     },
 };
@@ -19,6 +19,8 @@ use {
 const NEWS: usize = 40;
 /// Boards kept.
 const MOST: usize = 1_000;
+/// Waits told to end that did not hear it yet.
+const WAKES: usize = 256;
 /// The longest title.
 const TITLE: usize = 80;
 
@@ -80,6 +82,12 @@ enum Asked {
     Wait {
         board: String,
         since: u64,
+        /// What [`Self::Wake`] names it by.
+        token: Option<String>,
+    },
+    /// Whoever waits with that token waits no more.
+    Wake {
+        token: String,
     },
     // keep-sorted end
 }
@@ -97,6 +105,8 @@ struct Kept {
     boards: BTreeMap<String, Board>,
     /// Another number once anything changed.
     told: u64,
+    /// Waits to end: one may be told so before it began.
+    wakes: VecDeque<String>,
 }
 
 impl Host {
@@ -127,11 +137,17 @@ impl Host {
             Err(error) => return Some(json!({ "error": error.to_string() })),
         };
         let mut kept = self.lock();
-        if let Asked::Wait { board, since } = &asked {
+        if let Asked::Wait {
+            board,
+            since,
+            token,
+        } = &asked
+        {
             kept = self
                 .moved
                 .wait_while(kept, |kept| {
                     kept.store.is_some()
+                        && !kept.woken(token.as_deref())
                         && kept
                             .board(board)
                             .is_ok_and(|board| board.revision() == *since)
@@ -149,6 +165,15 @@ impl Host {
 }
 
 impl Kept {
+    /// Whether the wait with that token is to end, which is said once.
+    fn woken(&mut self, token: Option<&str>) -> bool {
+        let at = self
+            .wakes
+            .iter()
+            .position(|wake| Some(wake.as_str()) == token);
+        at.and_then(|at| self.wakes.remove(at)).is_some()
+    }
+
     fn store(&mut self) -> Result<&mut Store, Refused> {
         self.store
             .as_mut()
@@ -237,7 +262,15 @@ impl Kept {
                 self.board(&board)?;
                 json!({ "view": self.store()?.view(&board)? })
             },
-            Asked::Wait { board, since } => self.board(&board)?.read(Some(since)),
+            Asked::Wait { board, since, .. } => self.board(&board)?.read(Some(since)),
+            Asked::Wake { token } => {
+                if self.wakes.len() >= WAKES {
+                    self.wakes.pop_front();
+                }
+                self.wakes.push_back(token);
+                self.told += 1;
+                json!({})
+            },
         })
     }
 

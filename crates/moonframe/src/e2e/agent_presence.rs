@@ -157,3 +157,59 @@ return mod {
     assert!(error.contains("the view changed"), "{error}");
     assert_eq!(window.log(), "|swap");
 }
+
+/// Rows with a key of their own, a page key and a dialog's.
+const KEYED: &str = r##"
+return mod {
+	agents = { view = true },
+	keys = { right = "page" },
+	init = function() return { log = "", open = false } end,
+	update = function(state, msg)
+		if msg == "open" then state.open = true elseif msg == "close" then state.open = false end
+		logged(state, msg)
+	end,
+	view = function(state)
+		return shell(state, ui.column { class = "chores",
+			ui.row { class = "chore-1", height = 30, msg = "chore-1", ui.text "Tick" },
+			ui.row { class = "open", height = 30, msg = "open", ui.text "Open" },
+			ui.column { class = "deck", height = 60, keys = { j = "next" }, ui.text "Deck" },
+			ui.overlay { open = state.open, width = 200, height = 60, dismiss = "close", keys = { left = "inside" }, content = ui.text "Dialog" },
+		})
+	end,
+}
+"##;
+
+#[gpui_kit::test]
+fn a_key_the_view_takes_pauses_the_agent_there(cx: &mut TestAppContext) {
+    let mut window = open(cx, KEYED);
+    // By the page's shortcut, with the keyboard nowhere in particular.
+    window.ticks("keyed-page", "chore-1", "Tick");
+    window.keys("right");
+    assert!(window.log().ends_with("|page"));
+    assert!(window.shows("agent-Resume"));
+    window.click("agent-Resume");
+    assert!(may_act("keyed-page").is_ok());
+
+    // By a row that has the keyboard.
+    window.click("deck");
+    window.click("agent-Resume");
+    window.keys("j");
+    assert!(window.log().ends_with("|next"));
+    assert!(window.shows("agent-Resume"));
+    window.click("agent-Resume");
+
+    // By a dialog over it.
+    window.click("open");
+    window.click("agent-Resume");
+    window.keys("left");
+    assert!(window.log().ends_with("|inside"));
+    assert!(window.shows("agent-Resume"));
+}
+
+#[gpui_kit::test]
+fn a_key_nothing_takes_leaves_the_agent_at_work(cx: &mut TestAppContext) {
+    let mut window = open(cx, KEYED);
+    window.ticks("keyed-none", "chore-1", "Tick");
+    window.keys("q");
+    assert!(may_act("keyed-none").is_ok());
+}

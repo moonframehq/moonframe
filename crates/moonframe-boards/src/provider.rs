@@ -23,12 +23,12 @@ use {
         access::Access,
         agents::{self, Answering},
         desk::Desk,
-        window::{self, Views},
+        window::{self, Turn, Views},
     },
     moonframe_connections::shared,
     moonframe_core::{Data, agent_mod},
     moonframe_packages::paths,
-    moonframe_providers::{Handle, Mods, Native, mcp::socket, to_json},
+    moonframe_providers::{Handle, Mods, Native, mcp::socket, native::Origin, to_json},
     serde::Deserialize,
     serde_json::{Value, json},
     std::{
@@ -154,12 +154,12 @@ impl Boards {
             views.leave(from, origin);
         }
         if let Some(board) = heard.watch {
-            views.leave(from, origin);
+            let turn = views.turn(from, origin);
             match self.chat(from)? {
                 Some(chat) if !Access::allowed(&self.desk, &chat, &board)? => {
-                    self.ask(views, host, from, chat, board)?;
+                    self.ask(views, (from, origin, turn), chat, board)?;
                 },
-                _ => views.show(from, origin, &board)?,
+                _ => views.show(from, origin, turn, &board)?,
             }
         }
         if let Some(board) = heard.remove {
@@ -203,16 +203,15 @@ impl Boards {
         Ok(())
     }
 
-    /// Asks the user whether `chat` may use `board`, and shows it if so.
+    /// Asks the user whether `chat` may use `board`, and shows it if so and
+    /// the view still wants it.
     fn ask(
         &self,
         views: &Arc<Views>,
-        host: &Handle,
-        from: &str,
+        (from, origin, turn): (&str, Origin, Turn),
         chat: String,
         board: String,
     ) -> Result<(), String> {
-        let origin = host.origin();
         views.send(
             origin,
             from,
@@ -224,17 +223,19 @@ impl Boards {
             Arc::clone(&self.access),
         );
         let from = from.to_owned();
+        // Now, not when the thread runs: the chat may be gone by then.
+        let went = access.went(&chat);
         std::thread::Builder::new()
             .name("boards-ask".to_owned())
             .spawn(move || {
-                let entered = access.enter(&desk, &chat, &board);
+                let entered = access.enter_since(went, &desk, &chat, &board);
                 let (state, shown) = match entered {
-                    Ok(()) => ("unavailable", views.show(&from, origin, &board)),
+                    Ok(()) => ("unavailable", views.show(&from, origin, turn, &board)),
                     Err(error) => ("refused", Err(error)),
                 };
                 if let Err(error) = shown {
                     let told = json!({ "id": board, "state": state, "error": error });
-                    views.send(origin, &from, &json!({ "board": told }));
+                    views.tell(&from, origin, turn, &json!({ "board": told }));
                 }
             })
             .map(drop)
@@ -246,6 +247,9 @@ impl Drop for Boards {
     fn drop(&mut self) {
         self.access.close();
         self.answering = None;
+        if let Some(views) = &self.views {
+            views.close();
+        }
         self.desk.close();
     }
 }

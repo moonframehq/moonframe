@@ -29,7 +29,7 @@ impl MoonframeApp {
         let now = Instant::now();
         let mut moving = false;
         let mut drawn: Vec<AnyElement> = Vec::new();
-        for agent in self.presence.0.borrow().iter() {
+        for agent in self.presence.agents.borrow().iter() {
             let hold = held::of(&agent.who);
             let looks = looks::of(&agent.who);
             let color = looks.hsla(cx.theme().is_dark());

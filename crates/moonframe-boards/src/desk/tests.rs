@@ -315,3 +315,51 @@ fn a_chat_uses_its_own_boards_until_it_is_over() {
             .is_err()
     );
 }
+
+#[test]
+fn only_an_app_with_the_pass_is_answered() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("boards.sqlite");
+    let (desk, guest) = (Desk::new(&file), Desk::new(&file));
+    let board = made(&desk);
+    let socket = address(&file);
+    let remove = json!({ "ask": "remove", "board": board });
+    for line in [
+        remove.clone(),
+        json!({ "asked": remove }),
+        json!({ "pass": "", "asked": remove }),
+        json!({ "pass": pass::pass("", APPS), "asked": remove }),
+    ] {
+        let answer = socket::ask(&socket, &line.to_string()).unwrap();
+        assert_eq!(answer, json!({ "closed": true }).to_string());
+    }
+    guest
+        .done(&json!({ "ask": "read", "board": board }))
+        .unwrap();
+    assert!(!guest.keeps());
+}
+
+#[test]
+fn a_wait_ends_when_it_is_told() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("boards.sqlite");
+    let desks = [Desk::new(&file), Desk::new(&file)];
+    let board = made(&desks[0]);
+    for (number, desk) in desks.iter().enumerate() {
+        desk.done(&json!({ "ask": "list", "chat": "a" })).unwrap();
+        let token = number.to_string();
+        let wait = json!({ "ask": "wait", "board": board, "since": 0, "token": token });
+        // Told before it began, then while it waits.
+        desk.wake(&token);
+        assert_eq!(desk.done(&wait).unwrap()["revision"], 0);
+        thread::scope(|scope| {
+            let waits = scope.spawn(|| desk.done(&wait));
+            thread::sleep(Duration::from_millis(50));
+            desk.wake("another");
+            thread::sleep(Duration::from_millis(50));
+            assert!(!waits.is_finished());
+            desk.wake(&token);
+            assert_eq!(waits.join().unwrap().unwrap()["revision"], 0);
+        });
+    }
+}

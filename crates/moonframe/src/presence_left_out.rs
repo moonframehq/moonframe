@@ -3,7 +3,7 @@
 use {
     crate::{app::MoonframeApp, render::spots::Wanted},
     gpui_kit::*,
-    moonframe_core::Workspace,
+    moonframe_core::{Action, Workspace},
 };
 
 #[derive(Clone, Default)]
@@ -17,10 +17,6 @@ impl Presence {
     pub(crate) fn pressed(&self, _: Point<Pixels>) -> bool {
         false
     }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        true
-    }
 }
 
 impl MoonframeApp {
@@ -33,6 +29,8 @@ impl MoonframeApp {
     }
 
     pub(crate) fn agents_yield(&mut self, _: &Window, _: &mut Context<Self>) {}
+
+    pub(crate) fn agents_yield_to(&mut self, _: &str, _: &Action, _: &mut Context<Self>) {}
 
     pub(crate) fn user_took_over(&mut self, _: &mut Context<Self>) {}
 }

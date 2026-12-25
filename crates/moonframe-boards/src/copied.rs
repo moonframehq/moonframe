@@ -19,8 +19,9 @@ use {
 
 /// The component whose state names the board it shows.
 const SHOWS: &str = "diagram-board#";
-/// The most bytes of boards in a copy, which holds 1 MiB of saved state.
-const MOST: usize = 600 << 10;
+/// The most bytes of saved state a copy holds, as JSON (`copy.rs` of
+/// `moonframe-chat`), with some left for what its sender's clean-up adds.
+const MOST: usize = (1 << 20) - (16 << 10);
 
 /// The boards of this app, once they are open.
 static OPEN: Mutex<Option<(Weak<Desk>, Weak<Access>)>> = Mutex::new(None);
@@ -48,7 +49,8 @@ pub(crate) fn fill_from(
     state: &mut Value,
 ) -> Vec<String> {
     let mut left_out = Vec::new();
-    let mut room = MOST;
+    // As it is written, quotes and line ends escaped.
+    let mut room = MOST.saturating_sub(state.to_string().len());
     for (part, kept) in state.as_object_mut().into_iter().flatten() {
         let shows = part.rsplit('/').next().unwrap_or(part);
         let Some(board) = kept["board"].as_str().map(str::to_owned) else {
@@ -58,16 +60,16 @@ pub(crate) fn fill_from(
             continue;
         }
         // The state may name a board this chat was never let into.
-        let items = open.and_then(|(desk, access)| {
+        let sent = open.and_then(|(desk, access)| {
             let allowed = Access::allowed(desk, &access.chat(window), &board).ok()?;
             let read = json!({ "ask": "read", "board": board });
             let read = allowed.then(|| desk.done(&read).ok()).flatten()?;
-            let items = text(&read["items"]);
-            room = room.checked_sub(items.len())?;
-            Some(items)
+            let sent = json!({ "board": board, "items": text(&read["items"]) });
+            room = room.checked_sub(sent.to_string().len() + r#","sent":"#.len())?;
+            Some(sent)
         });
-        match items {
-            Some(items) => kept["sent"] = json!({ "board": board, "items": items }),
+        match sent {
+            Some(sent) => kept["sent"] = sent,
             None => left_out.push(format!("the diagram {board}")),
         }
     }

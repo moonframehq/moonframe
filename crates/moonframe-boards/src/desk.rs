@@ -1,10 +1,17 @@
 //! Where boards are asked for. Of the user's apps that have boards, the one
 //! that opened their file first keeps them; the others ask it over a socket
 //! only the user can open. When it closes, the next one that asks takes over.
+//!
+//! That socket does whatever it is asked, for any chat, so it answers only who
+//! shows the pass of the user's apps: a chat's agent has another socket, with
+//! a pass of its own (see `agents`). The key is in a file beside the boards.
 
 use {
     crate::{host::Host, store::Store},
-    moonframe_providers::mcp::socket::{self, Listening},
+    moonframe_providers::mcp::{
+        pass,
+        socket::{self, Listening},
+    },
     serde_json::{Value, json},
     std::{
         fs::{File, TryLockError},
@@ -20,6 +27,8 @@ use {
 const TAKES: Duration = Duration::from_secs(5);
 /// The longest question, under what a socket reads.
 const LONGEST: usize = 900 * 1024;
+/// Who the pass of the user's apps is for: no window has this name.
+const APPS: &str = "apps";
 
 pub struct Desk {
     file: PathBuf,
@@ -29,7 +38,7 @@ pub struct Desk {
 enum Role {
     /// This app asks no more.
     Closed,
-    Guest(PathBuf),
+    Guest(Door),
     Host(Kept),
     /// Not known: at first, and when the app that kept them went.
     Open,
@@ -43,8 +52,24 @@ struct Kept {
     _lock: File,
 }
 
+/// Where another app is asked, and the pass it wants.
+#[derive(Clone)]
+struct Door {
+    socket: PathBuf,
+    pass: String,
+}
+
+impl Door {
+    /// Asks once: none when nobody answers who knows the pass.
+    fn ask(&self, asked: &Value) -> Option<Value> {
+        let line = json!({ "pass": self.pass, "asked": asked }).to_string();
+        let answer = socket::ask(&self.socket, &line).ok()?;
+        serde_json::from_str(&answer).ok()
+    }
+}
+
 enum Way {
-    Guest(PathBuf),
+    Guest(Door),
     Host(Arc<Host>),
 }
 
@@ -78,8 +103,7 @@ impl Desk {
     /// Asks, and waits for the answer: never on the window's thread. What
     /// was refused is an answer too, with `error`.
     pub fn ask(&self, asked: &Value) -> Result<Value, String> {
-        let line = asked.to_string();
-        if line.len() > LONGEST {
+        if asked.to_string().len() > LONGEST {
             return Err("that is too much at once: send it in parts".to_owned());
         }
         let mut pause = Duration::from_millis(5);
@@ -89,16 +113,14 @@ impl Desk {
             let guest = matches!(way, Way::Guest(_));
             let answer = match &way {
                 Way::Host(host) => host.answer(asked),
-                Way::Guest(path) => {
+                Way::Guest(door) => {
                     // It may have waited long for a change; only from when
                     // the other app went does it count.
-                    let answer = socket::ask(path, &line);
-                    if answer.is_err() && asked["ask"] == "wait" && pause.as_millis() == 5 {
+                    let answer = door.ask(asked);
+                    if answer.is_none() && asked["ask"] == "wait" && pause.as_millis() == 5 {
                         since = Instant::now();
                     }
                     answer
-                        .ok()
-                        .and_then(|line| serde_json::from_str(&line).ok())
                 },
             };
             match answer {
@@ -119,6 +141,21 @@ impl Desk {
         }
     }
 
+    /// Ends the wait that was asked with `token`, wherever it waits. Told once:
+    /// where there is nobody to tell, nothing waits either.
+    pub(crate) fn wake(&self, token: &str) {
+        let asked = json!({ "ask": "wake", "token": token });
+        let way = match &*self.role() {
+            Role::Guest(door) => Way::Guest(door.clone()),
+            Role::Host(kept) => Way::Host(Arc::clone(&kept.host)),
+            Role::Closed | Role::Open => return,
+        };
+        match way {
+            Way::Guest(door) => door.ask(&asked),
+            Way::Host(host) => host.answer(&asked),
+        };
+    }
+
     /// Asks, with what was refused as an error.
     pub(crate) fn done(&self, asked: &Value) -> Result<Value, String> {
         let answer = self.ask(asked)?;
@@ -134,7 +171,7 @@ impl Desk {
             *role = self.take()?;
         }
         match &*role {
-            Role::Guest(path) => Ok(Way::Guest(path.clone())),
+            Role::Guest(door) => Ok(Way::Guest(door.clone())),
             Role::Host(kept) => Ok(Way::Host(Arc::clone(&kept.host))),
             Role::Closed | Role::Open => Err("the app is closing".to_owned()),
         }
@@ -146,27 +183,38 @@ impl Desk {
         if let Some(folder) = self.file.parent() {
             std::fs::create_dir_all(folder).map_err(failed)?;
         }
-        let path = address(&self.file);
+        let socket = address(&self.file);
+        let key = self.file.with_extension("key");
         let lock = private(&self.file.with_extension("lock")).map_err(failed)?;
         match lock.try_lock() {
             Ok(()) => {},
-            Err(TryLockError::WouldBlock) => return Ok(Role::Guest(path)),
+            // The app that has the lock makes the key: until it did there is
+            // none, and it is asked for again.
+            Err(TryLockError::WouldBlock) => {
+                let secret = std::fs::read_to_string(&key).unwrap_or_default();
+                return Ok(Role::Guest(Door {
+                    socket,
+                    pass: pass::pass(&secret, APPS),
+                }));
+            },
             Err(TryLockError::Error(error)) => return Err(failed(error)),
         }
         private(&self.file).map_err(failed)?;
         let host = Arc::new(Host::new(Store::open(&self.file)?));
         let asked = Arc::clone(&host);
-        let listening = socket::serve(&path, "boards", move |line| {
-            serde_json::from_str(line)
-                .map_or_else(
-                    |error| json!({ "error": error.to_string() }),
-                    |line| {
-                        asked
-                            .answer(&line)
-                            .unwrap_or_else(|| json!({ "closed": true }))
-                    },
-                )
-                .to_string()
+        let listening = pass::secret(&key).and_then(|secret| {
+            let own = pass::pass(&secret, APPS);
+            socket::serve(&socket, "boards", move |line| {
+                let line: Value = serde_json::from_str(line).unwrap_or_default();
+                // An app that read the key too early reads it again.
+                if line["pass"].as_str() != Some(own.as_str()) {
+                    return json!({ "closed": true }).to_string();
+                }
+                asked
+                    .answer(&line["asked"])
+                    .unwrap_or_else(|| json!({ "closed": true }))
+                    .to_string()
+            })
         });
         Ok(Role::Host(Kept {
             host,

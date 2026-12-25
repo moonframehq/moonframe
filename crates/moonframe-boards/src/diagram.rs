@@ -117,9 +117,7 @@ impl Holds {
             ),
             Self::Flag => ok(value.is_boolean(), "true or false"),
             Self::Item(kind) => {
-                let there = text.and_then(|id| board.there(id)).is_some_and(|other| {
-                    other.kind() == kind && other.text("page") == item.text("page")
-                });
+                let there = text.is_some_and(|id| on_page(board, item, id, kind));
                 there
                     .then_some(())
                     .ok_or_else(|| format!("the id of a {kind} on the same page"))
@@ -151,8 +149,16 @@ impl Holds {
     }
 }
 
-/// What goes with something removed: all on a page, and the links of a
-/// shape. What the change itself gave (`named`) is not among them, but refused.
+/// The items `item` is on, or between.
+pub(crate) fn stands_on(item: &Item) -> impl Iterator<Item = &str> {
+    ["from", "layer", "page", "to"]
+        .into_iter()
+        .map(|name| item.text(name))
+        .filter(|id| !id.is_empty())
+}
+
+/// What goes with something removed, or moved to another page: all on a
+/// page, and the links of a shape. What the change itself gave (`named`) is not among them, but refused.
 pub(crate) fn lost(board: &Board, named: &BTreeSet<&str>) -> Vec<String> {
     let mut lost: BTreeSet<&str> = BTreeSet::new();
     for kinds in [&["layer", "shape"][..], &["link"]] {
@@ -160,17 +166,26 @@ pub(crate) fn lost(board: &Board, named: &BTreeSet<&str>) -> Vec<String> {
             if !kinds.contains(&item.kind()) || named.contains(id) {
                 continue;
             }
-            let there = |name: &str| {
+            let end = |name: &str| {
                 let to = item.text(name);
-                board.there(to).is_some() && !lost.contains(to)
+                on_page(board, item, to, "shape") && !lost.contains(to)
             };
-            let ends = item.kind() != "link" || (there("from") && there("to"));
-            if !(there("page") && ends) {
+            let page = board.there(item.text("page"));
+            let page = page.is_some_and(|page| page.kind() == "page");
+            let ends = item.kind() != "link" || (end("from") && end("to"));
+            if !(page && ends) {
                 lost.insert(id);
             }
         }
     }
     lost.into_iter().map(str::to_owned).collect()
+}
+
+/// Whether `id` is a `kind` on the page `item` is on.
+fn on_page(board: &Board, item: &Item, id: &str, kind: &str) -> bool {
+    board
+        .there(id)
+        .is_some_and(|other| other.kind() == kind && other.text("page") == item.text("page"))
 }
 
 /// The shapes whose layer went, which are on the bottom one from then on.
@@ -182,7 +197,7 @@ pub(crate) fn strays(board: &Board, named: &BTreeSet<&str>) -> Vec<String> {
             item.kind() == "shape"
                 && !layer.is_empty()
                 && !named.contains(id)
-                && board.there(layer).is_none()
+                && !on_page(board, item, layer, "layer")
         })
         .map(|(id, _)| id.to_owned())
         .collect()

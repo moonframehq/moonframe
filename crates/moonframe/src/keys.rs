@@ -157,6 +157,7 @@ impl MoonframeApp {
                     to: top.to.clone(),
                     msg: msg.clone(),
                 };
+                self.agents_yield_to(&top.owner, &action, cx);
                 self.dispatch_via(
                     &top.owner,
                     &action,
@@ -211,9 +212,11 @@ impl MoonframeApp {
             );
         match taken {
             Some(Some((owner, to, msg))) => {
+                let action = Action::Send { to, msg };
+                self.agents_yield_to(&owner, &action, cx);
                 self.dispatch_via(
                     &owner,
-                    &Action::Send { to, msg },
+                    &action,
                     moonframe_activity::Via::Key,
                     crate::app::shortcut_chord(keystroke),
                     window,
@@ -300,6 +303,7 @@ impl MoonframeApp {
                 to: None,
                 msg: msg.clone(),
             };
+            self.agents_yield_to(owner, &action, cx);
             self.dispatch_via(
                 owner,
                 &action,
@@ -336,6 +340,7 @@ impl MoonframeApp {
                 to: None,
                 msg: moonframe_core::Data::map([("typed", text.to_owned().into())]),
             };
+            self.agents_yield_to(&owner, &action, cx);
             self.dispatch_via(
                 &owner,
                 &action,

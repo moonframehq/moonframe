@@ -256,6 +256,9 @@ where the element is drawn, and `agent_access.rs` paces the acts.
   files could still pass for a chat.
 - **A pause waits up to 45 seconds**, then the call says the user is using the
   window. A pause is forgotten a minute later; Stop holds until Allow.
+- **A click or a key in the view pauses its agent**: typing in a field or
+  terminal there, the keys of a row, dialog or shortcut of its mod, and any key
+  after a press in it. Keys that go elsewhere do not.
 - **A list's rows are named by their index**, not their place among the rows
   built, so scrolling one into view keeps its `ref`.
 - **A mod in a window of its own** is used without a pointer yet, as only the
@@ -278,13 +281,20 @@ draws one with its `board` prop, and Simple's chats draw on them.
   leaves what others changed since.
 - **Claims, notes and threads** are step 4. Until then two agents can work on
   the same shape, and the later one is refused and reads it again.
-- **A copy of a chat holds its boards as they were when it was sent**, at most
-  600 KiB of them. Its reader can change them, for themselves only. One that
+- **A copy of a chat holds its boards as they were when it was sent**, as
+  far as they fit in the 1 MiB of saved state a copy has. Its reader can change them, for themselves only. One that
   does not fit is listed with what the copy leaves out.
 - **A change made in a window counts as yours**, for undo too. An agent writes
   its window's code, so that code can make a change that reads as yours, on the
   boards its chat may use. Telling your hand from the window's needs the host
   to draw the board's tools.
+- **The user's apps show each other a pass**, made from a key beside the boards
+  file, as the socket between them does whatever it is asked. An agent's own
+  socket takes only that chat's pass. As with a chat's pass, a program of the
+  user's that reads the key could use it.
+- **Removing a page or a shape takes what stands on it**, and moving one to
+  another page takes its links. It is refused when someone else worked on any of
+  that since; an undo leaves it to them instead.
 - **Nothing on screen deletes a board.** The provider can (`remove`, for the
   mods in `[settings] managers`).
 

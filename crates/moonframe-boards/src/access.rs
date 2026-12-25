@@ -70,7 +70,8 @@ impl Access {
         Ok(())
     }
 
-    fn went(&self, chat: &str) -> u64 {
+    /// How often `chat` was gone so far, for [`Self::enter_since`].
+    pub(crate) fn went(&self, chat: &str) -> u64 {
         let gone = self.gone.lock().unwrap_or_else(PoisonError::into_inner);
         gone.get(chat).copied().unwrap_or_default()
     }
@@ -84,6 +85,19 @@ impl Access {
     /// Lets `chat` use `board` if the user agrees, whom it waits for: one
     /// question for all who ask for the same meanwhile.
     pub(crate) fn enter(&self, desk: &Desk, chat: &str, board: &str) -> Result<(), String> {
+        self.enter_since(self.went(chat), desk, chat, board)
+    }
+
+    /// As [`Self::enter`], for a chat that asked when it `went` that often:
+    /// once it is gone the user is not asked, and a yes is void.
+    pub(crate) fn enter_since(
+        &self,
+        went: u64,
+        desk: &Desk,
+        chat: &str,
+        board: &str,
+    ) -> Result<(), String> {
+        let ended = || "that chat ended meanwhile".to_owned();
         let open = desk.done(&json!({ "ask": "open", "chat": chat, "board": board }))?;
         if open["allowed"] == true {
             return Ok(());
@@ -107,13 +121,17 @@ impl Access {
                 answer: None,
             });
             drop(asking);
-            let went = self.went(chat);
             let title = open["title"].as_str().unwrap_or(board);
-            let answer = (self.ask)(&question(board, title), &self.over).and_then(|yes| {
+            let asked = if self.went(chat) == went {
+                (self.ask)(&question(board, title), &self.over)
+            } else {
+                Err(ended())
+            };
+            let answer = asked.and_then(|yes| {
                 if yes {
                     let gone = self.gone.lock().unwrap_or_else(PoisonError::into_inner);
                     if gone.get(chat).copied().unwrap_or_default() != went {
-                        return Err("that chat ended meanwhile".to_owned());
+                        return Err(ended());
                     }
                     desk.done(&json!({ "ask": "allow", "chat": chat, "board": board }))?;
                 }

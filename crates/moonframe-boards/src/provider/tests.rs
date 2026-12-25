@@ -309,3 +309,108 @@ fn a_copy_to_send_holds_the_boards_its_chat_may_use() {
     assert_eq!(left_out, ["the diagram flow"]);
     assert_eq!(state, kept);
 }
+
+/// Boards named `names`, which `window-1` made.
+fn make(rig: &Rig, names: &[&str]) {
+    for name in names {
+        rig.tool("window-1", "board_open", &json!({ "title": name }))
+            .unwrap();
+    }
+}
+
+#[test]
+fn a_late_yes_shows_nothing_to_a_view_that_went_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rig = rig(dir.path(), "late", true);
+    // Each answer waits for a word here.
+    let (say, said) = std::sync::mpsc::channel::<()>();
+    let said = Mutex::new(said);
+    let ask = move |_: &_, _: &_| {
+        said.lock().unwrap().recv().unwrap();
+        Ok(true)
+    };
+    rig.boards.access = Arc::new(Access::new("late", Box::new(ask)));
+    make(&rig, &["one", "two"]);
+    let two = json!({ "ask": "allow", "chat": "late/window-2", "board": "two" });
+    rig.boards.desk.done(&two).unwrap();
+    rig.tell(TWO, &json!({ "watch": "one" }));
+    rig.heard(TWO, |msg| msg["board"]["state"] == "asking");
+    rig.tell(TWO, &json!({ "watch": "two" }));
+    say.send(()).unwrap();
+    let allowed = || Access::allowed(&rig.boards.desk, "late/window-2", "one").unwrap();
+    while !allowed() {
+        thread::sleep(Duration::from_millis(2));
+    }
+    // Long enough for it to have been shown.
+    thread::sleep(Duration::from_millis(100));
+    let views = rig.boards.views.as_ref().unwrap();
+    assert_eq!(views.board(TWO, rig.host.origin()).unwrap(), "two");
+    let sent = rig.sent.lock().unwrap();
+    assert!(
+        sent.iter()
+            .all(|(_, msg)| msg["board"]["id"] != "one" || msg["board"]["state"] == "asking")
+    );
+}
+
+#[test]
+fn a_chat_that_ended_before_it_was_asked_for_gets_no_yes() {
+    let dir = tempfile::tempdir().unwrap();
+    let rig = rig(dir.path(), "ended", true);
+    make(&rig, &["one"]);
+    let (desk, access) = (&rig.boards.desk, &rig.boards.access);
+    let went = access.went("ended/window-2");
+    access.revoke(desk, "ended/window-2").unwrap();
+    let entered = access.enter_since(went, desk, "ended/window-2", "one");
+    assert!(entered.unwrap_err().contains("ended"));
+    assert!(!Access::allowed(desk, "ended/window-2", "one").unwrap());
+}
+
+#[test]
+fn nothing_waits_for_a_board_no_view_shows() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rig = rig(dir.path(), "waits", true);
+    make(&rig, &["one", "two"]);
+    let waited = |rig: &Rig| rig.boards.views.as_ref().unwrap().waited();
+    let until = |rig: &Rig, names: &[&str]| {
+        let end = Instant::now() + Duration::from_secs(20);
+        while waited(rig) != names {
+            assert!(Instant::now() < end, "{:?}", waited(rig));
+            thread::sleep(Duration::from_millis(2));
+        }
+    };
+    rig.tell(ONE, &json!({ "watch": "one" }));
+    until(&rig, &["one"]);
+    // Shown again at once: whoever waits goes on, or another does.
+    rig.tell(ONE, &json!({ "watch": "one" }));
+    let args = json!({ "board": "one", "seen": 0, "ops": draw(5) });
+    rig.tool("window-1", "board_change", &args).unwrap();
+    rig.heard(ONE, |msg| msg["board"]["revision"] == 1);
+    rig.tell(ONE, &json!({ "watch": "two" }));
+    until(&rig, &["two"]);
+    rig.tell(ONE, &json!({ "leave": true }));
+    until(&rig, &[]);
+}
+
+#[test]
+fn a_copy_leaves_out_a_board_that_would_make_it_too_large() {
+    let dir = tempfile::tempdir().unwrap();
+    let rig = rig(dir.path(), "large", true);
+    make(&rig, &["flow"]);
+    // Two bytes each as it is written, one before.
+    let label = "\"".repeat(3_900);
+    let mut ops = vec![draw(0)[0].clone()];
+    ops.extend((0..140).map(|n| {
+        json!({ "op": "put", "id": format!("s{n}"), "kind": "shape", "fields":
+            { "page": "p", "kind": "box", "x": n, "y": 0, "w": 90, "h": 40, "label": label } })
+    }));
+    for ops in ops.chunks(70) {
+        let args = json!({ "board": "flow", "seen": 9, "ops": ops });
+        rig.tool("window-1", "board_change", &args).unwrap();
+    }
+    let open = Some((&*rig.boards.desk, &*rig.boards.access));
+    let mut state = json!({ "#shown/diagram-board#d": { "board": "flow" } });
+    let kept = state.clone();
+    let left_out = crate::copied::fill_from(open, "window-1", &mut state);
+    assert_eq!(left_out, ["the diagram flow"]);
+    assert_eq!(state, kept);
+}

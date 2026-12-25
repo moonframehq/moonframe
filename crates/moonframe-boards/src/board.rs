@@ -229,7 +229,7 @@ impl Board {
                 .into_iter()
                 .map(|n| (n, State::Over))
                 .collect();
-            board.rules(draft, &change.by, &named)?;
+            board.rules(draft, &change.by, &named, Some(change))?;
             Ok(State::Done)
         })
     }
@@ -270,7 +270,7 @@ impl Board {
                     State::Undone
                 },
             ));
-            board.rules(draft, by, &BTreeSet::new())?;
+            board.rules(draft, by, &BTreeSet::new(), None)?;
             Ok(State::Over)
         })
     }
@@ -582,17 +582,37 @@ impl Board {
                 (part.now.clone(), part.was.clone())
             }
         };
-        // One others worked on stays, though who made it takes that back.
+        let goes = |part: &Part| part.slot == THERE && ways(part).1.value != Value::Bool(true);
+        // One others worked on stays, though who made it takes that back; so
+        // does one their work stands on, such as its page.
+        let mut stays: BTreeSet<&str> = BTreeSet::new();
+        if self.kind == crate::diagram::KIND
+            && entry.parts.iter().any(|part| goes(part) || carries(part))
+        {
+            for (_, item) in self.all_there() {
+                if item.others(by) > entry.revision {
+                    stays.extend(crate::diagram::stands_on(item));
+                }
+            }
+        }
+        stays.extend(
+            entry
+                .parts
+                .iter()
+                .filter(|part| goes(part))
+                .map(|part| part.item.as_str())
+                .filter(|id| {
+                    self.items
+                        .get(*id)
+                        .is_some_and(|item| item.others(by) > entry.revision)
+                }),
+        );
         let stays: BTreeSet<&str> = entry
             .parts
             .iter()
-            .filter(|part| part.slot == THERE && ways(part).1.value != Value::Bool(true))
+            .filter(|part| goes(part) || carries(part))
             .map(|part| part.item.as_str())
-            .filter(|id| {
-                self.items
-                    .get(*id)
-                    .is_some_and(|item| item.others(by) > entry.revision)
-            })
+            .filter(|id| stays.contains(id))
             .collect();
         entry
             .parts
@@ -610,23 +630,35 @@ impl Board {
     }
 
     /// What the board's kind asks: `named` are the items the change gave,
-    /// which must be right; the others follow.
+    /// which must be right; the others follow, unless someone else worked on
+    /// them since the writer of `change` looked.
     fn rules(
         &mut self,
         draft: &mut Draft,
         by: &str,
         named: &BTreeSet<&str>,
+        change: Option<&Change>,
     ) -> Result<(), Refused> {
         if self.kind != crate::diagram::KIND {
             return Ok(());
         }
         // An undo may bring back what stood on something gone since.
         let removes = draft.were.keys().any(|id| self.there(id).is_none());
-        if removes || named.is_empty() {
+        let moves = draft
+            .parts
+            .values()
+            .any(|part| carries(part) && draft.were.get(&part.item).is_some_and(Option::is_some));
+        if removes || moves || named.is_empty() {
             for lost in crate::diagram::lost(self, named) {
+                if let Some(change) = change {
+                    self.unseen(change, &lost, None)?;
+                }
                 self.set(draft, by, &lost, THERE, false.into());
             }
             for stray in crate::diagram::strays(self, named) {
+                if let Some(change) = change {
+                    self.unseen(change, &stray, Some(&["layer"]))?;
+                }
                 self.set(draft, by, &stray, "layer", Value::Null);
             }
         }
@@ -637,6 +669,11 @@ impl Board {
         }
         Ok(())
     }
+}
+
+/// Whether what stands on the item may not any more, once this is another.
+fn carries(part: &Part) -> bool {
+    matches!(part.slot.as_str(), KIND | "page")
 }
 
 fn named(fields: &Fields) -> Result<(), Refused> {

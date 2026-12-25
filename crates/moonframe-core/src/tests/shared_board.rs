@@ -392,3 +392,43 @@ fn a_window_someone_sent_shows_its_board_as_it_was_and_theirs_to_change() {
         "no board of the reader's is asked for"
     );
 }
+
+#[test]
+fn all_of_it_told_again_keeps_what_the_user_did() {
+    let (_dir, mut ws) = shown();
+    tell(
+        &mut ws,
+        ONE,
+        r#"{ moved = { { id = "a", x = 70, y = 9 } } }"#,
+    );
+    sent(&mut ws);
+    // Too much changed at once: no `since`, nor a number for the view.
+    let again = whole(1).replace("view = 1, ", "").replace("Till", "Shop");
+    hear(
+        &mut ws,
+        ONE,
+        &again.replace("revision = 3", "revision = 900"),
+    );
+    let now = look(&ws, "window-1");
+    assert!(
+        now.contains(r#""Cart" at 70,9"#) && now.contains("Shop"),
+        "{now}"
+    );
+    tell(
+        &mut ws,
+        ONE,
+        r#"{ created = { kind = "box", x = 5, y = 6, w = 70, h = 30 } }"#,
+    );
+    let told = sent(&mut ws);
+    assert!(told[0].1.contains(r#"id = "1-"#), "{told:?}");
+    assert!(told[0].1.contains("seen = 900"), "{told:?}");
+}
+
+#[test]
+fn a_board_it_showed_before_is_not_heard() {
+    let (_dir, mut ws) = shown();
+    let before = look(&ws, "window-1");
+    let other = whole(9).replace(r#"id = "flow""#, r#"id = "other""#);
+    hear(&mut ws, ONE, &other.replace("Cart", "Wrong"));
+    assert_eq!(look(&ws, "window-1"), before);
+}

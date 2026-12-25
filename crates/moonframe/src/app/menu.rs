@@ -148,6 +148,9 @@ impl MoonframeApp {
                 } else {
                     moonframe_activity::Via::Menu
                 };
+                if key.is_some() {
+                    self.agents_yield_to(&from, &action, cx);
+                }
                 self.dispatch_via(&from, &action, via, key.map(str::to_owned), window, cx);
                 true
             },

@@ -296,3 +296,78 @@ fn a_reader_who_saw_too_little_reads_all_of_it() {
             .is_none()
     );
 }
+
+#[test]
+fn a_page_or_shape_someone_works_on_unseen_is_not_removed() {
+    for (id, theirs) in [
+        (
+            "p",
+            json!({ "op": "set", "id": "a", "fields": { "label": "Mine" } }),
+        ),
+        ("p", shape("c", 400)),
+        ("a", link("m", "a", "b")),
+    ] {
+        let mut board = plan();
+        let seen = board.revision();
+        board.apply(&change("bob", seen, json!([theirs]))).unwrap();
+        let before = board.read(None);
+        let remove = json!([{ "op": "remove", "id": id }]);
+        let refused = board.apply(&change("cat", seen, remove.clone()));
+        assert!(refused.unwrap_err().why.contains("Nothing was done"));
+        assert_eq!(board.read(None), before);
+        board
+            .apply(&change("cat", board.revision(), remove))
+            .unwrap();
+    }
+}
+
+#[test]
+fn undoing_a_page_leaves_it_to_who_drew_on_it() {
+    let mut board = plan();
+    let page = json!({ "op": "put", "id": "q", "kind": "page", "fields": { "title": "Two" } });
+    board.apply(&change("bob", 1, json!([page]))).unwrap();
+    let mut drawn = shape("c", 0);
+    drawn["fields"]["page"] = "q".into();
+    board.apply(&change("cat", 2, json!([drawn]))).unwrap();
+    // There is nothing else of bob's to take back.
+    assert!(board.undo("bob", "none", false).is_err());
+    assert_eq!(ids(&board), ["p", "a", "b", "l", "q", "c"]);
+    // Nor do the shapes go that someone linked since.
+    board
+        .apply(&change("cat", 3, json!([link("m", "b", "a")])))
+        .unwrap();
+    board.draft_undo("ann", false);
+    assert_eq!(ids(&board), ["p", "a", "b", "q", "c", "m"]);
+}
+
+#[test]
+fn what_stands_on_a_moved_item_follows_or_goes() {
+    let mut board = plan();
+    let ops = json!([
+        { "op": "put", "id": "q", "kind": "page", "fields": { "title": "Two" } },
+        { "op": "put", "id": "top", "kind": "layer", "fields": { "page": "p", "title": "Top" } },
+        { "op": "set", "id": "b", "fields": { "layer": "top" } },
+    ]);
+    board.apply(&change("ann", 1, ops)).unwrap();
+    let moved = |id: &str| json!([{ "op": "set", "id": id, "fields": { "page": "q" } }]);
+    // The link was changed by someone who did not see it go.
+    let dashed = json!([{ "op": "set", "id": "l", "fields": { "dashed": true } }]);
+    board.apply(&change("bob", 2, dashed)).unwrap();
+    assert!(board.apply(&change("cat", 2, moved("a"))).is_err());
+    board.apply(&change("cat", 3, moved("a"))).unwrap();
+    assert!(board.there("l").is_none() && board.there("a").is_some());
+    board.apply(&change("cat", 4, moved("top"))).unwrap();
+    assert!(field(&board, "b", "layer").is_null());
+    // A page that is none any more has nothing on it.
+    let kind = json!([{ "op": "put", "id": "p", "kind": "layer", "fields": { "page": "q", "title": "Was" } }]);
+    board.apply(&change("cat", 5, kind)).unwrap();
+    assert!(board.there("b").is_none());
+    for (id, item) in board.all_there() {
+        crate::diagram::check(&board, id, item).unwrap();
+    }
+    // Each can be taken back, and all is as it was.
+    for _ in 0..3 {
+        board.draft_undo("cat", false);
+    }
+    assert!(board.there("l").is_some() && field(&board, "b", "layer") == "top");
+}

@@ -377,17 +377,28 @@ local function watch(state: any, props: any): { any }
 end
 
 local function told(state: any, board: any)
+	if board.id and board.id ~= state.board then
+		-- Of one it showed before.
+		return
+	end
 	state.heard = (state.heard or 0) + 1
 	state.status = board.state
 	if board.state ~= "ready" then
 		state.problem = board.error
 		return
 	elseif board.since == nil then
-		-- All of it: another view from now on, as the provider counts them.
-		drop(state)
-		state.held = `{board.id}:{board.view}`
-		boards[state.held] = new(board.view)
-		state.problem = nil
+		local known = held_of(state)
+		if board.view then
+			-- All of it: another view from now on, as the provider counts them.
+			drop(state)
+			state.held = `{board.id}:{board.view}`
+			boards[state.held] = new(board.view)
+			state.problem = nil
+		elseif known then
+			-- All of it again, as too much changed at once to tell: what the
+			-- user did, and the numbers of this view, stay.
+			known.items, known.revision = {}, 0
+		end
 	end
 	local held = held_of(state)
 	if held then

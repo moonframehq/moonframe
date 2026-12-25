@@ -221,13 +221,11 @@ impl Render for MoonframeApp {
             .font_family(theme.font_family.clone())
             .text_size(theme.font_size)
             .relative()
-            .when(!self.presence.is_empty(), |root| {
-                root.capture_any_mouse_down(cx.listener(|app, event: &MouseDownEvent, _, cx| {
-                    if app.presence.pressed(event.position) {
-                        app.user_took_over(cx);
-                    }
-                }))
-            })
+            .capture_any_mouse_down(cx.listener(|app, event: &MouseDownEvent, _, cx| {
+                if app.presence.pressed(event.position) {
+                    app.user_took_over(cx);
+                }
+            }))
             // The shell takes what the branch bar leaves.
             .child(div().flex_1().min_h_0().child(body))
             .children(crate::branch_bar::label().map(crate::branch_bar::render))
