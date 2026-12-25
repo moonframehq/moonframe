@@ -23,6 +23,8 @@ type Props = {
 	-- The chat's window, and the tabs it lists.
 	mod: string?,
 	listed: any,
+	-- Where each of the chat's views shows (components/window-places).
+	views: { { id: string, title: string, at: string } }?,
 	-- The panel's width, which it keeps as it slides.
 	width: number?,
 }
@@ -216,6 +218,46 @@ local function dragged(state: State, keep: Kept, msg: any, props: Props)
 	end
 end
 
+-- The chat's views shown elsewhere: in windows of their own, or hidden. A
+-- click brings one forward, or back in sight; the button puts it beside the
+-- chat.
+local function elsewhere(props: Props): Element?
+	local rows: { any } = {}
+	for _, view in props.views or {} do
+		if view.at ~= "window" and view.at ~= "hidden" then
+			continue
+		end
+		local hidden = view.at == "hidden"
+		table.insert(rows, ui.row {
+			key = view.id,
+			class = "panel-away",
+			height = 32,
+			align = "center",
+			tooltip = if hidden then "Show it beside the chat" else "Bring its window to the front",
+			msg = { place = view.id, at = if hidden then "beside" else "window" },
+			ui.icon { name = if hidden then "eye-off" else "picture-in-picture-2", size = "small", tone = "muted" },
+			ui.text { view.title, size = "small", truncate = true },
+			ui.spacer(),
+			not hidden and icon_button {
+				icon = if string.sub(view.id, 1, 4) == "tab-" then "panel-right" else "columns-2",
+				size = "small",
+				tooltip = "Put it beside the chat",
+				msg = { place = view.id, at = "beside" },
+			},
+		})
+	end
+	if #rows == 0 then
+		return nil
+	end
+	return ui.column {
+		class = "panel-elsewhere",
+		shrink = false,
+		gap = "none",
+		ui.text { "In other windows", size = "small", tone = "muted", weight = "medium", style = { padding = { 0, 6, 4, 6 } } },
+		table.unpack(rows),
+	}
+end
+
 -- Tells the shell, which keeps whether the chat has an empty tab.
 local function blank(props: Props, open: boolean): { any }
 	return { { to = "parent", msg = { blank = { chat = props.chat, open = open } } } }
@@ -247,9 +289,15 @@ return component {
 		["blank"] = "it has an empty tab, opened with +",
 		["mod"] = "the chat's window, once written",
 		["listed"] = "the tabs it lists: { id, title }",
+		["views"] = "where each of the chat's views shows: { id, title, at }",
 		["width"] = "held as the panel slides, so nothing in it wraps anew",
 	},
-	example = { id = "example", plugins = {} },
+	styles = {
+		[".panel-elsewhere"] = { padding = 8, border = "top", border_color = "border" },
+		[".panel-away"] = { padding = { 0, 6 }, gap = 8, radius = 7 },
+		[".panel-away:hover"] = { background = "list-hover" },
+	},
+	example = { id = "example", plugins = {}, chat = "a", views = { { id = "main", title = "Christmas evening", at = "window" }, { id = "pane-notes", title = "Notes", at = "hidden" } } },
 
 	init = function(previous: any): State
 		local state = previous or {}
@@ -280,6 +328,9 @@ return component {
 			return state, blank(props, false)
 		elseif msg.close then
 			keep.closed[msg.close] = true
+		elseif msg.place then
+			-- Where its views show is the shell's to say.
+			return state, { { to = "parent", msg = msg } }
 		elseif msg.add and props.chat then
 			keep.front = BLANK
 			state.menu = false
@@ -389,6 +440,7 @@ return component {
 				},
 			},
 			body,
+			elsewhere(props),
 		}
 	end,
 }

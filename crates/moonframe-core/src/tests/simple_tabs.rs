@@ -410,3 +410,23 @@ fn the_panel_keeps_the_width_the_user_dragged_it_to() {
     assert!(shell.contains("size: Some(420.0)"), "{shell}");
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
+
+#[test]
+fn the_panel_lists_what_shows_in_other_windows() {
+    let source = window(BUDGET, "");
+    let (_dir, mut ws) = on_chat(&[], Some(&source));
+    sized(&mut ws, 1900, 900);
+    let place = Data::map([("place", "main".into()), ("at", "window".into())]);
+    ws.send(SHELL, SHELL, place);
+    let words_now = words(&ws);
+    let at = words_now.iter().position(|word| word == "In other windows");
+    assert_eq!(
+        words_now.get(at.unwrap() + 1).map(String::as_str),
+        Some("Trip")
+    );
+    // Its button puts it back beside the chat, and the list goes.
+    let back = Data::map([("place", "main".into()), ("at", "beside".into())]);
+    ws.send(PANEL, PANEL, back);
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    assert!(!words(&ws).iter().any(|word| word == "In other windows"));
+}

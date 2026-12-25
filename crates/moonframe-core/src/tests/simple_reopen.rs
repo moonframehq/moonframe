@@ -152,9 +152,9 @@ fn each_chats_windows_open_again_as_it_shows() {
     assert_eq!(panes(&mut ws), ["window-2#shown"]);
     ws.send(SHELL, SHELL, open("a", 1));
     assert_eq!(panes(&mut ws), ["window-1#shown"]);
-    // Once each.
+    // Once each; shown again, an open one comes forward.
     ws.send(SHELL, SHELL, open("b", 2));
-    assert!(panes(&mut ws).is_empty());
+    assert_eq!(panes(&mut ws), ["window-2#shown"]);
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
 

@@ -334,3 +334,34 @@ fn a_view_whose_window_is_refused_stays_beside() {
     assert!(windows(&mut ws).0.is_empty());
     assert_eq!(beside(&ws), ["shown"]);
 }
+
+#[test]
+fn a_chats_windows_come_forward_as_it_shows_again() {
+    let (dir, mut ws) = on_chat(1900, "");
+    place(&mut ws, "main", "window");
+    windows(&mut ws);
+    // Another chat shows: nothing of this one's comes forward.
+    write(
+        &dir.path().join("user"),
+        "mods/window-8/main.luau",
+        &window(""),
+    );
+    ws.reload();
+    let other = Data::map([
+        ("started", Data::Integer(2)),
+        ("chat", "b".into()),
+        ("cwd", "/mods/window-8".into()),
+        ("prompt", "notes".into()),
+    ]);
+    ws.send(SHELL, SHELL, other);
+    assert!(windows(&mut ws).0.is_empty());
+    // Back on the first, its window comes forward, the keyboard staying.
+    let open = Data::map([("chat", "a".into()), ("window", Data::Integer(7))]);
+    ws.send(SHELL, SHELL, Data::map([("open", open)]));
+    let (opened, closed) = windows(&mut ws);
+    assert_eq!(opened.len(), 1);
+    assert_eq!(opened[0].instance.key(PLACES), "window-7#shown");
+    assert!(!opened[0].focus);
+    assert!(closed.is_empty());
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
