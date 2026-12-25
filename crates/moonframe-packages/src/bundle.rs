@@ -592,9 +592,16 @@ mod tests {
         let entry = desktop_entry("Notes", "dev.example.notes", "notes", &[]);
         assert!(entry.contains("\nExec=notes\n"));
         assert!(!entry.contains("MimeType"));
-        let schemes = ["notes".to_owned(), "https".to_owned(), "notes-beta".to_owned()];
+        let schemes = [
+            "notes".to_owned(),
+            "https".to_owned(),
+            "notes-beta".to_owned(),
+        ];
         let entry = desktop_entry("Notes", "dev.example.notes", "notes", &schemes);
-        assert!(entry.contains("\nExec=notes %u\n"), "the link is its argument");
+        assert!(
+            entry.contains("\nExec=notes %u\n"),
+            "the link is its argument"
+        );
         assert!(
             entry.contains("\nMimeType=x-scheme-handler/notes;x-scheme-handler/notes-beta;\n"),
             "{entry}"
