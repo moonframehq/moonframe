@@ -708,7 +708,12 @@ fn read_only_account_syncs_but_never_changes_the_server() -> Result {
         Some(Error::ReadOnly)
     ));
     let archive = Archive::open(a.root.path())?;
-    assert!(archive.outbox()?.iter().all(|item| item.state == "queued"));
+    assert!(
+        archive
+            .outbox()?
+            .iter()
+            .all(|item| item.state.as_str() == "queued")
+    );
     assert!(
         archive
             .dry_runs(10)?

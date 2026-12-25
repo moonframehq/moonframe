@@ -4,7 +4,7 @@ use {
         WriteAccess, store::SyncStore,
     },
     moonmail_core::BlobStore,
-    moonmail_store::{Archive, ArchiveWriterHandle, FileBlobs},
+    moonmail_store::{Archive, ArchiveWriterHandle, FileBlobs, OutboxState},
     std::path::Path,
 };
 
@@ -33,7 +33,7 @@ pub fn transmit_queued<S: Submission, B: BlobStore>(
     submission: &mut S,
 ) -> DeliveryResult<S::Error, B::Error> {
     let item = archive.outbox_item(id)?;
-    if item.account != account || item.state != "queued" {
+    if item.account != account || item.state != OutboxState::Queued {
         return Err(DeliveryError::Ineligible);
     }
     let raw = blobs.get(&item.blob).map_err(DeliveryError::Blob)?;
@@ -41,11 +41,11 @@ pub fn transmit_queued<S: Submission, B: BlobStore>(
         return Err(DeliveryError::Ineligible);
     }
     match submission.submit(access, &item.sender, &item.recipients, &raw) {
-        Ok(()) => archive.send_result(id, "sent", "Accepted by mail server")?,
+        Ok(()) => archive.send_result(id, OutboxState::Sent, "Accepted by mail server")?,
         Err(error) => {
             let state = match S::failure(&error) {
-                SubmissionFailure::NotSubmitted => "failed",
-                SubmissionFailure::Unknown => "unknown",
+                SubmissionFailure::NotSubmitted => OutboxState::Failed,
+                SubmissionFailure::Unknown => OutboxState::Unknown,
             };
             archive.send_result(id, state, &error.to_string())?;
             return Err(DeliveryError::Submission(error));
@@ -73,7 +73,7 @@ fn transmit_queued_store<S: Submission, B: BlobStore>(
     submission: &mut S,
 ) -> DeliveryResult<S::Error, B::Error> {
     let item = store.reader().outbox_item(id)?;
-    if item.account != account || item.state != "queued" {
+    if item.account != account || item.state != OutboxState::Queued {
         return Err(DeliveryError::Ineligible);
     }
     let raw = blobs.get(&item.blob).map_err(DeliveryError::Blob)?;
@@ -83,13 +83,13 @@ fn transmit_queued_store<S: Submission, B: BlobStore>(
     match submission.submit(access, &item.sender, &item.recipients, &raw) {
         Ok(()) => {
             store.write_high("send_result", move |archive| {
-                archive.send_result(id, "sent", "Accepted by mail server")
+                archive.send_result(id, OutboxState::Sent, "Accepted by mail server")
             })?;
         },
         Err(error) => {
             let state = match S::failure(&error) {
-                SubmissionFailure::NotSubmitted => "failed",
-                SubmissionFailure::Unknown => "unknown",
+                SubmissionFailure::NotSubmitted => OutboxState::Failed,
+                SubmissionFailure::Unknown => OutboxState::Unknown,
             };
             let detail = error.to_string();
             store.write_high("send_result", move |archive| {
@@ -122,7 +122,7 @@ where
         },
         access => access?,
     };
-    if item.account != account.email || item.state != "queued" {
+    if item.account != account.email || item.state != OutboxState::Queued {
         return Err(Error::Invalid(
             "Outbox account or state does not allow submission",
         ));
@@ -228,7 +228,7 @@ where
     let account = Account::load_for(root, &item.account)?
         .ok_or(Error::Invalid("Reconnect the message's sending account"))?;
     let access = sendable_or_record(&archive, &account)?;
-    if item.account != account.email || item.state != "queued" {
+    if item.account != account.email || item.state != OutboxState::Queued {
         return Err(Error::Invalid(
             "Outbox account or state does not allow submission",
         ));
@@ -351,7 +351,7 @@ pub fn send_smtp_with(
     let item = archive.outbox_item(id)?;
     if account.transport != crate::Transport::Imap
         || item.account != account.email
-        || item.state != "queued"
+        || item.state != OutboxState::Queued
     {
         return Err(
             DeliveryError::<crate::SubmitError, moonmail_store::BlobError>::Ineligible.into(),
@@ -390,7 +390,7 @@ pub fn send_smtp_with_graph_fallback(
     let item = archive.outbox_item(id)?;
     if account.transport != crate::Transport::Imap
         || item.account != account.email
-        || item.state != "queued"
+        || item.state != OutboxState::Queued
     {
         return Err(
             DeliveryError::<crate::SubmitError, moonmail_store::BlobError>::Ineligible.into(),

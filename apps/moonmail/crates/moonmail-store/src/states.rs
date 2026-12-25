@@ -123,6 +123,109 @@ words! {
     }
 }
 
+words! {
+    /// Where an outgoing message stands.
+    OutboxState {
+        // keep-sorted start
+        /// Withdrawn, or returned to drafts, before anything was sent.
+        Cancelled = "cancelled",
+        /// The server proved it did not accept the message.
+        Failed = "failed",
+        Queued = "queued",
+        /// Claimed: a submission may be on its way to the server.
+        Sending = "sending",
+        Sent = "sent",
+        /// Submitted, but the answer was lost. Never retried by itself.
+        Unknown = "unknown",
+        // keep-sorted end
+    }
+}
+
+words! {
+    /// Whether synced Sent mail holds the message, matched by Message-ID.
+    SentStatus {
+        // keep-sorted start
+        /// More than one message has its Message-ID.
+        Ambiguous = "ambiguous",
+        Missing = "missing",
+        /// Not looked for yet.
+        Pending = "pending",
+        /// The account has no Sent folder to look in.
+        Unavailable = "unavailable",
+        /// Queued without a Message-ID to look for.
+        Untracked = "untracked",
+        Visible = "visible",
+        // keep-sorted end
+    }
+}
+
+words! {
+    /// Where filing an accepted message in the IMAP Sent folder stands.
+    SentCopyState {
+        // keep-sorted start
+        /// The server acknowledged the copy; it was not read back yet.
+        Confirm = "confirm",
+        /// Claimed: an APPEND may be on its way to the server.
+        Copying = "copying",
+        /// To be filed once the message is accepted.
+        Pending = "pending",
+        /// Filed by a client that does not read it back.
+        Saved = "saved",
+        /// The server files it by itself.
+        Server = "server",
+        /// The APPEND's answer was lost. Never appended again by itself.
+        Unknown = "unknown",
+        /// Seen in the Sent folder.
+        Verified = "verified",
+        /// Look for the server's copy, and file one only if there is none.
+        Verify = "verify",
+        // keep-sorted end
+    }
+}
+
+words! {
+    /// How an AI hook's run went.
+    HookRunState {
+        // keep-sorted start
+        Done = "done",
+        Failed = "failed",
+        /// Not run: the hook reached its hourly limit.
+        RateLimited = "rate_limited",
+        Running = "running",
+        /// Not run: the message is gone or outside the hook's scope.
+        Skipped = "skipped",
+        TimedOut = "timed_out",
+        // keep-sorted end
+    }
+}
+
+words! {
+    /// Where an outside client's request to the open app stands.
+    RequestState {
+        // keep-sorted start
+        /// The user declined it.
+        Denied = "denied",
+        Done = "done",
+        /// Superseded, or left from an earlier session.
+        Expired = "expired",
+        Failed = "failed",
+        /// Waits for the app to act, or for the user to answer a `send`.
+        Pending = "pending",
+        // keep-sorted end
+    }
+}
+
+words! {
+    /// What a keyword rule did with a message it matched.
+    RuleRunState {
+        // keep-sorted start
+        Applied = "applied",
+        /// The archive refused the rule's action.
+        Blocked = "blocked",
+        // keep-sorted end
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -170,6 +273,24 @@ mod tests {
         assert!(check("graph_draft_cleanups", "state")?.is_subset(&deletion));
         assert!(check("draft_uploads", "state")?.is_subset(&deletion));
         Ok(())
+    }
+
+    /// These tables have no CHECK, so only the enums say what they hold.
+    #[test]
+    fn every_word_reads_back_as_its_state() {
+        fn check<T: FromSql + fmt::Debug + PartialEq + fmt::Display>(all: &[T]) {
+            for state in all {
+                let word = state.to_string();
+                let read = T::column_result(ValueRef::Text(word.as_bytes())).unwrap();
+                assert_eq!(&read, state);
+            }
+        }
+        check(OutboxState::ALL);
+        check(SentStatus::ALL);
+        check(SentCopyState::ALL);
+        check(HookRunState::ALL);
+        check(RequestState::ALL);
+        check(RuleRunState::ALL);
     }
 
     #[test]

@@ -895,7 +895,7 @@ fn queue_only_restoration_and_cancellation_preserve_other_drafts_without_network
     mail.handle(data(json!({"action":"queue_only","id":draft_id})))?;
     assert!(mail.draft.is_none() && mail.job.is_none());
     let item = mail.archive()?.outbox()?.remove(0);
-    assert_eq!(item.state, "queued");
+    assert_eq!(item.state.as_str(), "queued");
     assert_eq!(item.recipients, ["peer@example.org", "hidden@example.org"]);
     mail.handle(data(json!({"action":"compose"})))?;
     let other = mail
@@ -919,7 +919,10 @@ fn queue_only_restoration_and_cancellation_preserve_other_drafts_without_network
     mail.handle(data(json!({"action":"queue_only","id":restored_id})))?;
     let second = mail.archive()?.outbox()?.remove(0);
     mail.handle(data(json!({"action":"outbox_cancel","id":second.id})))?;
-    assert_eq!(mail.archive()?.outbox_item(second.id)?.state, "cancelled");
+    assert_eq!(
+        mail.archive()?.outbox_item(second.id)?.state.as_str(),
+        "cancelled"
+    );
     assert!(
         mail.handle(data(json!({"action":"outbox_retry","id":second.id})))
             .is_err()
