@@ -402,10 +402,8 @@ mod tests {
 
     #[test]
     fn the_apps_in_apps_are_listed_with_the_examples() {
-        let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .canonicalize()
-            .unwrap();
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let repo = repo.canonicalize().unwrap_or(repo);
         let demos = Demos {
             app: repo.join("examples/demo"),
             places: vec![repo.join("examples"), repo.join("apps")],

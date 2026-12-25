@@ -25,7 +25,7 @@ return component {
 	build = function(props: any)
 		local steps = props.steps or {}
 		local done = 0
-		local rows = {}
+		local rows: { any } = {}
 		for _, step in steps do
 			if step.done then done += 1 end
 			table.insert(rows, ui.column { gap = "none",

@@ -2,12 +2,12 @@ local getting_started = use "getting-started"
 local function loose(items: { any }): { any } return items end
 
 return mod {
-	init = function() return { expanded = "source", connected = false } end,
-	update = function(state, msg)
+	init = function(): any return { expanded = "source", connected = false } end,
+	update = function(state: any, msg: any)
 		if type(msg) == "table" and msg.step then state.expanded = if state.expanded == msg.step then nil else msg.step
 		elseif msg == "connect" then state.connected = not state.connected end
 	end,
-	view = function(state)
+	view = function(state: any)
 		return getting_started {
 			title = "Make yourself at home", expanded = state.expanded,
 			steps = loose {

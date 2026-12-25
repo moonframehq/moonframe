@@ -97,6 +97,10 @@ class Engine:
             new["sizes"] = shown["sizes"]
         if root:
             branch, files, total = gitx.status(root, shown["show_ignored"])
+            if branch is None:  # an empty list would read as a clean repository
+                new["error"] = "Git could not inspect this repository safely."
+                self.state = new
+                return
             new.update(repo=True, root=root, branch=branch, files=files, total=total,
                        worktrees=gitx.worktrees(root), badges=gitx.badges(root, path, files))
             counts = {}

@@ -33,7 +33,7 @@ return component {
 	},
 	example = { title = "Dark mode for the settings page", identifier = "APP-150", blocked_by = "APP-142", labels = { "feature" }, seconds = 86400, priority = "high", assignee = "Jamie" },
 	build = function(props: any)
-		local labels = {}
+		local labels: { any } = {}
 		if props.blocked_by then table.insert(labels, pill { label = `Blocked by {props.blocked_by}`, tone = "danger" }) end
 		for _, label in props.labels or {} do table.insert(labels, pill { label = label }) end
 		return ui.column {

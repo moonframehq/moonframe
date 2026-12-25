@@ -3,12 +3,12 @@ local issue_card = use "issue-card"
 local segmented = use "segmented"
 
 return mod {
-	init = function() return { density = "comfortable", opened = false } end,
-	update = function(state, msg)
+	init = function(): any return { density = "comfortable", opened = false } end,
+	update = function(state: any, msg: any)
 		if type(msg) == "table" and msg.density then state.density = msg.density
 		elseif msg == "open" then state.opened = not state.opened end
 	end,
-	view = function(state)
+	view = function(state: any)
 		return ui.column { gap = "large",
 			segmented { selected = state.density, event = "density", options = {
 				{ id = "comfortable", label = "Comfortable" }, { id = "compact", label = "Compact" },

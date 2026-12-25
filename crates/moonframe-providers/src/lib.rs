@@ -87,6 +87,7 @@ pub mod program;
 mod publication;
 mod run_state;
 mod running;
+pub mod said;
 #[cfg(feature = "secrets")]
 mod secrets;
 #[cfg(all(unix, feature = "socket"))]
