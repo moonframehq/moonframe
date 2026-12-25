@@ -101,9 +101,9 @@ fn publish(window: &mut Runtime<Ui>, root: &Path, trial: &Trial, change: Change)
     let wake = window
         .state
         .watching
-        .as_ref()
+        .as_mut()
         .unwrap()
-        .wait_for_full(&wakes);
+        .wait_and_stop(&wakes);
     let commits = window.stats.commits;
     let begin = Instant::now();
     window.frame(FRAME);
