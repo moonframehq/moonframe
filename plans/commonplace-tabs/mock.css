@@ -1,4 +1,4 @@
-/* Commonplace's dark palette (examples/commonplace/style.luau), drawn over
+/* Commonplace's dark palette (apps/commonplace/style.luau), drawn over
    a capture of the real window (base.png) to show agent tabs on its right. */
 :root {
   --bg: #151517; --fg: #dedcd6; --card: #1e1e21; --border: #2b2b2f;

@@ -30,7 +30,7 @@ moonframe --profile cabinet
   its history, filter, scroll position and selection. Cabinet drops stale
   selections when the listing changes. Tabs last for the window session,
   or come back after a restart in a host that keeps a
-  [desktop session](../desktop-session/README.md).
+  [desktop session](../../examples/desktop-session/README.md).
 - **Navigation:** type the start of a filename to select it. Use ⇧⌘G to
   enter a path or choose a folder suggestion. In an unfiltered List,
   click a disclosure arrow or use → and ← to expand and collapse folders
@@ -74,7 +74,7 @@ moonframe --profile cabinet
   a drag. The status bar shows the operation and destination. Escape
   cancels the drag and returns to the starting folder.
 - To preview a WAV in a separate window, drag it onto the
-  [configured Player](../player/README.md). Use a normal drag in GPUI on
+  [configured Player](../../examples/player/README.md). Use a normal drag in GPUI on
   macOS or Wayland. In Rune on macOS, hold **Option–Command** before
   starting an external drag. A plain drag or Option alone stays local.
   Rune on Wayland still requires **Play with Player**.

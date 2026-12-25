@@ -140,6 +140,14 @@ def matches(path, *globs):
     return any(fnmatchcase(path, pattern) for pattern in globs)
 
 
+def luau_app(top, name):
+    """Whether `top`/`name` is a Luau app on Moonframe's own binary
+    (scripts/profiles.py), in apps/ or examples/."""
+    manifest = ROOT / top / name / "moonframe.toml"
+    return (top in {"apps", "examples"} and re.fullmatch("[a-z0-9_-]+", name) is not None
+            and manifest.is_file() and "[app]" in manifest.read_text())
+
+
 @cache
 def consumers():
     graph = {}
@@ -289,9 +297,13 @@ def plan(files=None, *, nightly=False):
             flags.add("repository")
         elif path in {"scripts/component-types.py", "scripts/provider-types.py", "scripts/test_provider_types.py"}:
             flags.update(["lint", "types"])
-        elif path == "scripts/check-examples.sh":
+        elif path in {"scripts/check-examples.sh", "scripts/profiles.py"}:
             flags.update(["build", "ui"])
             examples.add("*")
+            if base == "profiles.py":
+                # The releases and the site find their apps with it too.
+                flags.add("site")
+                packages.update(PACKAGE)
         elif matches(path, *TOOLING_GLOBS):
             if path.endswith((".rs", ".toml", ".luau", ".sh", ".swift", ".py")):
                 flags.add("repository")
@@ -325,7 +337,7 @@ def plan(files=None, *, nightly=False):
             packages.update(["linux"] if "linux" in path else PACKAGE)
             if "linux" in path:
                 flags.update(["build", "rune", "features"])
-        elif top == "examples" and "/providers/" not in path and (ROOT / top / name / "moonframe.toml").is_file() and "[app]" in (ROOT / top / name / "moonframe.toml").read_text() and re.fullmatch("[a-z0-9_-]+", name) and not path.endswith((".rs", "Cargo.toml", "Cargo.lock")):
+        elif luau_app(top, name) and "/providers/" not in path and not path.endswith((".rs", "Cargo.toml", "Cargo.lock")):
             flags.add("ui")
             examples.add(name)
             if base == "moonframe.toml":
@@ -356,16 +368,16 @@ def plan(files=None, *, nightly=False):
                 select(TYPED, "ui")
             elif name in {"mods", "providers"}:
                 select(PRODUCTS, "ui")
-        elif path.startswith(("app/providers/", "examples/")) and "/providers/" in path and path.endswith((".rs", "Cargo.toml", "Cargo.lock", ".wit")):
+        elif path.startswith(("app/providers/", "apps/", "examples/")) and "/providers/" in path and path.endswith((".rs", "Cargo.toml", "Cargo.lock", ".wit")):
             directory = path.split("/providers/", 1)[0]
             if name in {"plugins", "portable"} or path.startswith("examples/helpdesk/"):
                 # These providers also have native tests.
                 flags.update(["lint", "providers", "build"])
-            elif re.fullmatch(r"app|examples/[a-z0-9_-]+", directory):
+            elif re.fullmatch(r"app|(apps|examples)/[a-z0-9_-]+", directory):
                 provider_dirs.add(directory)
             else:
                 full()
-        elif top == "examples" and "/providers/" in path and (ROOT / top / name / "moonframe.toml").is_file() and "[app]" in (ROOT / top / name / "moonframe.toml").read_text() and re.fullmatch("[a-z0-9_-]+", name):
+        elif luau_app(top, name) and "/providers/" in path:
             flags.add("ui")
             examples.add(name)
             if name == "t3-overview":

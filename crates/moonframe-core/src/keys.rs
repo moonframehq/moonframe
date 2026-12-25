@@ -291,10 +291,11 @@ impl Keys {
     }
 
     /// An element's `keys` and its `once`, the keys among them that act
-    /// once per press: each named as in `keys` and one of them. `layer`
-    /// keys (an overlay's, a popover's) may be one key that types text.
-    pub(crate) fn from_fields(fields: &crate::read::Fields, layer: bool) -> Result<Self, Error> {
-        let mut keys = if layer {
+    /// once per press: each named as in `keys` and one of them. `near`
+    /// keys (an overlay's, a popover's, those of a row or column focus is
+    /// inside) may be one key that types text; a mod's own may not.
+    pub(crate) fn from_fields(fields: &crate::read::Fields, near: bool) -> Result<Self, Error> {
+        let mut keys = if near {
             fields.get::<LayerKeys>("keys")?.map(|keys| keys.0)
         } else {
             fields.get::<Keys>("keys")?
@@ -304,7 +305,7 @@ impl Keys {
             return Ok(keys);
         };
         let cx = fields.cx().key("once");
-        let parse = if layer {
+        let parse = if near {
             Chord::parse_typed
         } else {
             Chord::parse

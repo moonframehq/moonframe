@@ -33,6 +33,7 @@ type Props = {
 	start: any,
 	chip: { icon: string?, label: string, msg: any }?,
 	suggested: any,
+	card: { key: string, element: any }?,
 	title: string?,
 	started: any,
 	link: any,
@@ -88,6 +89,7 @@ local chat_next = use "chat-next"
 local chat_notice = use "chat-notice"
 local chat_prompt = use "chat-prompt"
 local chat_pulls = use "chat-pulls"
+local chat_rows: any = use "chat-rows" {}
 local chat_status = use "chat-status"
 local chat_suggested = use "chat-suggested"
 local chat_waiting = use "chat-waiting"
@@ -315,33 +317,6 @@ local function pick(picks: any, send: string?, setting: string, choice: any)
 	end
 end
 
--- The group that draws each diagram's card among `rows`: the first to
--- show it as it stands now (by the run that last wrote it), so a diagram
--- the agent shows, explains and then patches draws once, and one a
--- resumed chat's new session shows again draws where it showed it.
-local function card_owners(rows: { any }, first: number, diagrams: { any }?): { [string]: string }
-	local runs: { [string]: string | boolean } = {}
-	for _, d in diagrams or {} do
-		if d.from == "agent" and d.id then
-			runs[d.id] = d.run or true
-		end
-	end
-	local owners: { [string]: string } = {}
-	for index = first, #rows do
-		local row = rows[index]
-		if row.type == "tools" then
-			for _, shown in row.diagrams or {} do
-				local run = runs[shown.id]
-				local current = run ~= nil and (shown.run == nil or shown.run == run)
-				if current and not owners[shown.id] then
-					owners[shown.id] = row.key
-				end
-			end
-		end
-	end
-	return owners
-end
-
 local function row_element(row: any, state: State, props: Props, diagrams: { any }?, owners: { [string]: string }?, memories: any): any
 	local kind = row.type
 	if kind == "user" then
@@ -393,20 +368,6 @@ local function row_element(row: any, state: State, props: Props, diagrams: { any
 		return chat_mark { row = row }
 	end
 	return nil
-end
-
--- How many rows came before this chat, from a continued session.
-local function continued_rows(rows: { any }, view: any): number
-	local key = view and view.continued
-	if key == nil then
-		return 0
-	end
-	for index, row in rows do
-		if row.key == key then
-			return index
-		end
-	end
-	return 0
 end
 
 local function empty_state(props: Props, service: any): any
@@ -614,6 +575,7 @@ return component {
 		["start"] = "more for the `start` a first prompt sends (such as `seed`), but not for `warm`",
 		["chip"] = "what a new chat starts from, over the field like a file: { icon?, label, msg }, `msg` sent to the mod by its ×",
 		["suggested"] = "what the app's shell heard on `app/suggested`, { n, text, by }: an installed package's words for the box, which the user sends",
+		["card"] = "more under one row of the conversation, { key, element }: `key` is the row's in `app.chat`, such as a card for what a tool found",
 		["title"] = "the empty chat's heading (default \"Ask the agent\")",
 		["started"] = "sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, `prompt` to its first words and `state` to what a `seed` keeps",
 		["link"] = "sent to the mod with `url` when a link in an answer is clicked",
@@ -900,7 +862,7 @@ end
 			local earlier = first - 1 + ((view and view.hidden) or 0)
 			-- A continued session's conversation from before this chat
 			-- stays folded until asked for.
-			local before = continued_rows(rows, view)
+			local before = chat_rows.continued(rows, view)
 			if before > 0 and not props.continued and not state.folds["continued"] and first <= before then
 				first = before + 1
 				table.insert(children, ui.row {
@@ -925,11 +887,14 @@ end
 				})
 			end
 			local diagrams = app.diagrams and app.diagrams.diagrams
-			local owners = card_owners(rows, first, diagrams)
+			local owners = chat_rows.card_owners(rows, first, diagrams)
 			for index = first, #rows do
 				local element = row_element(rows[index], state, props, diagrams, owners, app.memories)
 				if element then
 					table.insert(children, element)
+				end
+				if props.card and props.card.key == rows[index].key then
+					table.insert(children, props.card.element)
 				end
 			end
 			if state.waiting then

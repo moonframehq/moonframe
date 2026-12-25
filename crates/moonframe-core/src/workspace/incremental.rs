@@ -86,6 +86,11 @@ impl PreparedShell {
     pub fn module_name(&self) -> Option<&str> {
         self.0.module.as_deref()
     }
+
+    /// The code it was prepared from, as read from disk.
+    pub fn source(&self) -> &str {
+        &self.0.source
+    }
 }
 
 /// Watchers should reset only the evaluated owners' resources.

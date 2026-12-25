@@ -19,9 +19,9 @@ permissions: {}
 # finishes, but a newer push replaces the one still waiting, so a burst of
 # merges queues one run, for the newest commit, rather than one each: the
 # hosted runners take 20 jobs at a time (5 on macOS) and a full run is about
-# 66. Releases ship main's HEAD, whose run is never the one replaced, and
-# Changes diffs from the last commit that passed, so a skipped commit's files
-# are still checked.
+# 66. A started run always finishes and releases its commit (`release`
+# below), and Changes and the release plan diff from the last commit that
+# passed, so a replaced commit's files are still checked and released.
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref != 'refs/heads/main' }}
@@ -398,13 +398,14 @@ jobs:
           EXAMPLES: ${{ needs.changes.outputs.examples }}
         run: |
           if jq -e 'index("*")' <<<"$EXAMPLES" >/dev/null; then
-            just types examples
+            just types-apps
             scripts/check-examples.sh target/debug/moonframe
           else
             user=$(mktemp -d)
             while read -r app; do
-              just types "examples/$app"
-              target/debug/moonframe --user "$user" app link "examples/$app" --yes
+              folder=$(python3 -B scripts/profiles.py find "$app")
+              just types "$folder"
+              target/debug/moonframe --user "$user" app link "$folder" --yes
               target/debug/moonframe --user "$user" --profile "$app" --check
             done < <(jq -r '.[]' <<<"$EXAMPLES")
           fi
@@ -776,6 +777,23 @@ jobs:
                 seen="${seen:-} $kind"
               fi
             done
+
+  # Releases the apps this push changed, once every check above passed, from
+  # this run so the attestations name the commit it checked: a newer merge
+  # meanwhile does not stop it. Not part of `ci-passed`: a failed release
+  # fails the run, and the next passing run releases what this one did not.
+  release:
+    name: Release
+    needs: ci-passed
+    if: >-
+      github.repository == 'moonframehq/moonframe' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write # publish the release
+      actions: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/release-products.yml # zizmor: ignore[self-repository]
 
   # One stable context for branch protection: every job above passed, or
   # was skipped because Changes found nothing for it to check. Not `always()`:

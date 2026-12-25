@@ -28,6 +28,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import tabbench  # noqa: E402
+from profiles import profiles  # noqa: E402
 
 REPO = tabbench.REPO
 COLOR = re.compile(r"\x1b\[[0-9;]*m")
@@ -74,7 +75,7 @@ def run_once(args, out, index):
     user = root / "user"
     command = [args.binary, "--user", str(user), "--release"]
     if args.app != "app":
-        tabbench.link_app(args.binary, user, env, REPO / "examples" / args.app)
+        tabbench.link_app(args.binary, user, env, profiles()[args.app])
         command += ["--profile", args.app]
     else:
         command.append(str(REPO / "app"))
@@ -123,14 +124,10 @@ def main():
     args = parse_args()
     if not Path(args.binary).exists():
         sys.exit(f"viewbench: no {args.binary}; build it with: cargo build --release -p moonframe-app")
-    examples = sorted(
-        path.parent.name
-        for path in (REPO / "examples").glob("*/moonframe.toml")
-        if "[app]" in path.read_text()
-    )
+    examples = sorted(profiles())
     # Only names of apps here: never a path, which could reach outside.
     if args.app != "app" and args.app not in examples:
-        sys.exit(f"viewbench: no example app named {args.app}; these are: {', '.join(examples)}")
+        sys.exit(f"viewbench: no app named {args.app}; these are: {', '.join(examples)}")
     if args.seed and not Path(args.seed).is_dir():
         sys.exit(f"viewbench: --seed {args.seed} is not a folder")
     out = Path(args.out).resolve() if args.out else Path(tempfile.mkdtemp(prefix="viewbench-"))

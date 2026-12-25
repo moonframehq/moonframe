@@ -1,8 +1,19 @@
 # Building Moonframe products
 
 The framework lives in `crates/`. The built-in profile and its shared components
-live in `app/`. Keep small profiles and sample hosts in `examples/`. A product
-under `apps/` owns its binary, features, version, packaging and justfile.
+live in `app/`. The products we ship are in `apps/`; samples, small profiles and
+the packages they share are in `examples/`. A product is one of two kinds:
+
+- **With a binary of its own** (Moonbase, Moonmail, Moonmap, Moonmux, msgvault):
+  it owns its crates, features, version, packaging and justfile. The rest of
+  this page is about these.
+- **A Luau app on Moonframe's binary** (Cabinet, Commonplace, Folio): a folder
+  with a `moonframe.toml`, as in `examples/`, opened with `just app folio`. Its
+  `[release]` table ships it with Moonframe's version, in the `apps-v<version>`
+  release ([releasing](releasing.md#apps)).
+
+`scripts/profiles.py` lists the Luau apps of both folders. A script that goes
+over them uses it, so moving an app from `examples/` to `apps/` loses no check.
 
 Everything is one Cargo workspace, with one `Cargo.lock` and one `target/`.
 Dependency versions live in the root `Cargo.toml`. A crate that needs more of
@@ -27,8 +38,8 @@ just product moonmux test              # test on this machine
 just build-app msgvault                # locked release build in target/release
 just product moonmail package          # macOS archive in apps/moonmail/dist
 just product moonmail run-read-only    # forward an app-specific recipe
-just check-apps                        # all five on macOS
-just app sonora                        # example profile
+just check-apps                        # the five with a binary, on macOS
+just app folio                         # Luau app, in apps/ or examples/
 ```
 
 For all app-specific options, run `just --list` in the app directory.
@@ -86,7 +97,7 @@ workflows. An unexpected skip fails the gate.
 | Shared native Luau VM | MoonSwift and MoonKotlin |
 | Kotlin runtime | Host VM tests and Android library build |
 | Kotlin tests or fixtures only | Host VM tests |
-| Example UI | Changed profiles on one Linux runner |
+| Luau app or example UI | Changed profiles on one Linux runner |
 | Packaging | Relevant product or framework packages and platform families |
 | Dependency manifests or locks | Relevant advisory checks alongside applicable builds |
 
@@ -103,7 +114,7 @@ or superseded run cannot hide changes. Unknown paths, comparisons at the
 fail the planner. Replay counts the historical duration of jobs removed, with
 no estimate for new jobs or cache effects.
 
-When adding a product, register its runners in [plan.py](../scripts/ci/plan.py),
+When adding a product with a binary, register its runners in [plan.py](../scripts/ci/plan.py),
 provide its local recipes, and test the selection in
 [test_plan.py](../scripts/ci/test_plan.py). Keep the root `Cargo.lock` current
 when changing shared crate versions or dependencies. Check the app with
@@ -128,8 +139,11 @@ and Windows packages lack platform signing. Moonmail uses an ad hoc Mac
 signature, and its hosted package omits the optional Google desktop client.
 
 Releases are automatic: when CI passes on a main commit that changed
-files under `apps/<name>/`, [release-products.yml](../.github/workflows/release-products.yml)
+files under `apps/<name>/`, its own run calls
+[release-products.yml](../.github/workflows/release-products.yml), which
 releases each such app whose version has no `<name>-v<version>` tag yet.
+A merge while that run is going does not stop it, and a commit whose run
+was replaced or failed is released by the next passing run.
 Bump the version in the same pull request to ship a
 change; without a bump the run only leaves a notice. Each app goes through
 [release-product.yml](../.github/workflows/release-product.yml): a macOS

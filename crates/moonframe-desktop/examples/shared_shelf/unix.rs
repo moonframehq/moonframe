@@ -147,7 +147,7 @@ impl CabinetWavOwner {
     fn open_cabinet(snapshot: &Data) -> Workspace {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let roots = Roots::bundled(root.join("app"), vec![], AppLayer {
-            path: root.join("examples/cabinet"),
+            path: root.join("apps/cabinet"),
             keep: vec![],
         });
         let mut ws = Workspace::open_with(roots, false, None);

@@ -26,9 +26,9 @@ description = "Small chat whose agent builds the window you need beside it"
 windows = false
 
 # Its chat is handed all of `app`, and reads these. An agent's window uses the
-# reader and a machine's screen, which nothing here does.
+# reader, the listings and a machine's screen, which nothing here does.
 [bundle.dynamic]
-components = ["feed-reader", "machine-screen"]
+components = ["account-mail", "feed-reader", "listing", "machine-screen"]
 providers = [
   "acp",
   "calendars",
@@ -39,6 +39,7 @@ providers = [
   "machines",
   "mcp",
   "memories",
+  "msgvault",
   "places",
   "projects",
 ]

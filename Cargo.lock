@@ -8509,6 +8509,7 @@ dependencies = [
  "moonframe-mcp-servers",
  "moonframe-media",
  "moonframe-memories",
+ "moonframe-msgvault",
  "moonframe-mux",
  "moonframe-notes",
  "moonframe-packages",
@@ -8978,6 +8979,21 @@ dependencies = [
  "moonframe-packages",
  "moonframe-providers",
  "rusqlite",
+ "serde_json",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
+name = "moonframe-msgvault"
+version = "1.11.0"
+dependencies = [
+ "chrono",
+ "moonframe-connections",
+ "moonframe-core",
+ "moonframe-packages",
+ "moonframe-providers",
+ "serde",
  "serde_json",
  "tempfile",
  "tracing",

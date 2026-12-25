@@ -20,7 +20,7 @@ behavioral parity or compare Finder and Cabinet frame rates.
 
 The comparisons marked **Cabinet** below describe the original inspection.
 This first implementation covers part of the round trip. See the
-[Cabinet guide](../examples/cabinet/README.md#moving-files-and-getting-back)
+[Cabinet guide](../apps/cabinet/README.md#moving-files-and-getting-back)
 for shortcuts and recovery limits.
 
 | Workflow | Implemented | Remaining gap |
@@ -97,8 +97,8 @@ compiled menu. Addresses below are unslid arm64e virtual addresses.
 * **Cabinet** refers to the working tree based on c26410440382, including
   pending browser and preview changes. The shell and browser source hashes
   began 091b57a3e19c and 33e42093f5fb. Check current code before filing gaps.
-  Paths below use [shell](../examples/cabinet/main.luau),
-  [browser](../examples/cabinet/mods/browser/main.luau) and
+  Paths below use [shell](../apps/cabinet/main.luau),
+  [browser](../apps/cabinet/mods/browser/main.luau) and
   [fs](../crates/moonframe-fs/src/).
 
 ## 1. Make writes reversible and explain partial failures
@@ -378,7 +378,7 @@ parent. Keep machine-wide results outside the folder-scoped assistant.
 **Tags and favorites.** Finder exposes tagging controls, suggestions, a tag
 column, and TPropertyTagInfoApplicator.applyValue:toNodes: at 0x1000caa8c.
 Cabinet [locations.rs](../crates/moonframe-fs/src/locations.rs#L22) supplies
-fixed favorite candidates and six colors. The [sidebar](../examples/cabinet/mods/sidebar/main.luau#L115)
+fixed favorite candidates and six colors. The [sidebar](../apps/cabinet/mods/sidebar/main.luau#L115)
 passes the current path for each tag. Make each tag a real query or hide
 inert rows. Use URL tag metadata, retain custom names and multiple tags,
 and verify edits both ways with Finder. Let users pin, reorder and remove
@@ -517,7 +517,7 @@ window back into native nodes.
 
 ### Native row reuse
 
-Cabinet now freezes each ordinary [list row](../examples/cabinet/components/cabinet-list.luau)
+Cabinet now freezes each ordinary [list row](../apps/cabinet/components/cabinet-list.luau)
 when building it. The context menu stays outside the memo so its commands
 reflect the current selection. The shared [reader](../crates/moonframe-core/src/node/read/reuse.rs)
 uses the checked-row transfer from [PR #440](https://github.com/moonframehq/moonframe/pull/440)

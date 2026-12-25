@@ -198,7 +198,7 @@ fn cabinet(root: &Path, dir: &Path) -> Workspace {
         }
     };
     let roots = Roots::bundled(root.join("app"), vec![], AppLayer {
-        path: root.join("examples/cabinet"),
+        path: root.join("apps/cabinet"),
         keep: vec![],
     });
     let mut ws = Workspace::open_with(roots, false, None);

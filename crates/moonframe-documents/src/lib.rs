@@ -1,5 +1,5 @@
 //! The `library` native provider: a folder of markdown documents, one file
-//! each, for a writing app (`examples/folio`). It works on the user's own
+//! each, for a writing app (`apps/folio`). It works on the user's own
 //! files, so it needs the user's access, which Wasm has not.
 //!
 //! Publishes `app.library`:
