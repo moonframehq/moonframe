@@ -33,6 +33,8 @@ type Page = {
 	remove: { string }?,
 	mermaid: string?,
 	dot: string?,
+	-- What the layer of a page without any is called, on a board.
+	base: string?,
 }
 type Props = { id: string, pages: { Page }?, board: string? }
 type Change = { value: any, base: any }
@@ -174,7 +176,7 @@ end
 local function layers_of(page: Page, state: State): { Layer }
 	local out: { Layer } = table.clone(page.layers or {})
 	if #out == 0 then
-		table.insert(out, { id = "base", title = "Layer 1" })
+		table.insert(out, { id = page.base or "base", title = "Layer 1" })
 	end
 	local theirs = ids_of(out)
 	for _, layer in state.layers[page.id] or {} do
@@ -828,9 +830,9 @@ local function step(state: State, msg: any, props: Props, held: any?): { any }
 	return {}
 end
 
--- Speaks up when the parent names another board.
-local function follow(props: Props): any
-	return props.board and board_follow { id = `{props.id}-{props.board}`, board = props.board }
+-- Speaks up when the parent names another board, or pages instead of one.
+local function follow(props: Props, board: string?): any
+	return board and board_follow { id = `{props.id}-{props.board or ""}`, board = props.board or "" }
 end
 
 return component {
@@ -900,13 +902,14 @@ return component {
 		if props.board then
 			return state, shared.watch(state, props)
 		end
+		local sends = if given_props.board then {} else shared.apart(state, props)
 		settle(props, state)
 		fit_saved(state)
-		return state
+		return state, sends
 	end,
 
 	leave = function(state: State, props: Props): { any }
-		return if props.board and not shared.sent(props, state) then shared.leave(state) else {}
+		return if (props.board or state.board) and not shared.sent(props, state) then shared.leave(state) else {}
 	end,
 
 	update = function(state: State, msg: any, given_props: Props)
@@ -914,7 +917,13 @@ return component {
 		if props.board then
 			return state, shared.update(state, msg, props, step)
 		end
-		local sends = step(state, msg, props)
+		local sends = if given_props.board then {} else shared.apart(state, props)
+		if shared.of_board(msg) then
+			return state, sends
+		end
+		for _, send in step(state, msg, props) do
+			table.insert(sends, send)
+		end
 		fit_saved(state)
 		return state, sends
 	end,
@@ -923,7 +932,7 @@ return component {
 		local came = shared.sent(given_props, state)
 		local props, held = shared.with(came or given_props, state)
 		if props.board and not held then
-			return ui.column { class = "diagram-board", grow = true, follow(props), shared.waiting(state, app) }
+			return ui.column { class = "diagram-board", grow = true, follow(props, props.board), shared.waiting(state, app) }
 		end
 		settle(props, state)
 		local page = current(props, state)
@@ -954,7 +963,8 @@ return component {
 			grow = true,
 			gap = "none",
 			keys = { ["secondary-z"] = "undo", ["secondary-shift-z"] = "redo" },
-			follow(props),
+			-- A copy someone sent was never on a board of this app.
+			follow(props, props.board or (not came and state.board or nil)),
 			tab_strip(props, page, state),
 			toolbar(props, page, state, editable),
 			props.board and state.problem and ui.row { class = "diagram-board-note", ui.text { state.problem, size = "small", tone = "muted", wrap = true } },

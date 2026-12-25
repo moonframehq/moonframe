@@ -432,3 +432,62 @@ fn a_board_it_showed_before_is_not_heard() {
     hear(&mut ws, ONE, &other.replace("Cart", "Wrong"));
     assert_eq!(look(&ws, "window-1"), before);
 }
+
+#[test]
+fn each_page_has_layers_of_its_own() {
+    let (_dir, mut ws) = shown();
+    let page = r#"{ id = "q", kind = "page", order = "2", fields = { title = "Other" } }"#;
+    hear(&mut ws, ONE, &news(4, page, ""));
+    let draw = r#"{ created = { kind = "box", x = 5, y = 6, w = 70, h = 30 } }"#;
+    tell(&mut ws, ONE, r#""add-layer""#);
+    assert!(sent(&mut ws)[0].1.contains(r#"id = "p-base""#));
+    // Another page has none yet, whatever the first has.
+    tell(&mut ws, ONE, r#"{ page = "q" }"#);
+    tell(&mut ws, ONE, draw);
+    let told = sent(&mut ws);
+    assert!(told[0].1.contains(r#"page = "q""#), "{told:?}");
+    assert!(!told[0].1.contains("layer"), "{told:?}");
+    tell(&mut ws, ONE, r#""add-layer""#);
+    let told = sent(&mut ws);
+    assert!(told[0].1.contains(r#"id = "q-base""#), "{told:?}");
+    assert_eq!(told[0].1.matches(r#"op = "put""#).count(), 2, "{told:?}");
+}
+
+#[test]
+fn pages_given_instead_of_a_board_are_the_users_to_change() {
+    let (dir, mut ws) = shown();
+    tell(&mut ws, ONE, r#"{ selected = { "a" } }"#);
+    let file = dir.path().join("mods/window-1/main.luau");
+    let source = fs::read_to_string(&file).unwrap();
+    let pages = r#"pages = { { id = "p", title = "Own", shapes = {
+        { id = "a", kind = "box", x = 1, y = 2, w = 90, h = 40, label = "Mine" } } } }"#;
+    fs::write(&file, source.replace(r#"board = "flow""#, pages)).unwrap();
+    ws.reload();
+    let told = sent(&mut ws);
+    assert!(
+        told.iter()
+            .any(|(from, msg)| from == ONE && msg.contains("leave = true")),
+        "{told:?}"
+    );
+    // What the board still says is not of these pages.
+    hear(&mut ws, ONE, &news(4, &shape("c", 600, "Late"), ""));
+    tell(
+        &mut ws,
+        ONE,
+        r#"{ moved = { { id = "a", x = 70, y = 9 } } }"#,
+    );
+    let now = look(&ws, "window-1");
+    assert!(now.contains(r#""Mine" at 70,9"#), "{now}");
+    assert!(!now.contains("Late"), "{now}");
+    assert!(sent(&mut ws).is_empty(), "the board hears nothing of it");
+    tell(&mut ws, ONE, r#""undo""#);
+    assert!(look(&ws, "window-1").contains(r#""Mine" at 1,2"#));
+    // The board again, as it is there.
+    fs::write(&file, source).unwrap();
+    ws.reload();
+    let told = sent(&mut ws);
+    assert!(
+        told.iter().any(|(_, msg)| msg.contains("watch = \"flow\"")),
+        "{told:?}"
+    );
+}

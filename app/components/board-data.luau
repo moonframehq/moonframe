@@ -139,13 +139,26 @@ local function there(held: Held): { [string]: Item }
 	return items
 end
 
+-- The id the layer a page seems to have, while it has none, is put on the
+-- board with: the page's own, as an id is of one item on the whole board.
+local function base_of(items: { [string]: Item }, page: string): string
+	local stem = `{string.sub(page, 1, 50)}-base`
+	local id, count = stem, 1
+	while items[id] do
+		count += 1
+		id = `{stem}{count}`
+	end
+	return id
+end
+
 -- A diagram's items as the pages `diagram-board` draws.
 local function pages(held: Held): { any }
 	if held.pages then
 		return held.pages
 	end
+	local all = there(held)
 	local items: { Item } = {}
-	for _, item in there(held) do
+	for _, item in all do
 		table.insert(items, item)
 	end
 	table.sort(items, function(a: Item, b: Item)
@@ -158,7 +171,7 @@ local function pages(held: Held): { any }
 	local by_id: { [string]: any } = {}
 	for _, item in items do
 		if item.kind == "page" then
-			local page = { id = item.id, title = item.fields.title, shapes = {}, links = {}, layers = {} }
+			local page = { id = item.id, title = item.fields.title, shapes = {}, links = {}, layers = {}, base = base_of(all, item.id) }
 			by_id[item.id] = page
 			table.insert(out, page)
 		end
@@ -239,8 +252,9 @@ local function write(held: Held, page: any, records: { [string]: any })
 				fields[name] = change.value
 			end
 			fields.id = nil
-			-- The layer a page without any seems to have.
-			if fields.layer and not there(held)[fields.layer] then
+			-- Not the layer a page without any seems to have, nor another page's.
+			local layer = fields.layer and there(held)[fields.layer]
+			if not (layer and layer.kind == "layer" and layer.fields.page == page.id) then
 				fields.layer = nil
 			end
 			if record.made then
@@ -360,6 +374,28 @@ end
 local function leave(state: View): { any }
 	drop(state)
 	return { ask { leave = true } }
+end
+
+-- What the user did on a board is not of the pages the parent gives now: the
+-- view starts over, and the provider hears it left.
+local function apart(state: any, props: any): { any }
+	if not state.board and not state.held then
+		return {}
+	end
+	for _, field in { "records", "pages", "layers", "names", "hidden", "active", "undo", "redo", "selected", "keeping", "seen" } do
+		state[field] = {}
+	end
+	for _, page in props.pages or {} do
+		state.seen[page.id] = true
+	end
+	state.page, state.naming = nil, nil
+	state.board, state.status, state.problem = nil, nil, nil
+	return leave(state)
+end
+
+-- Whether `msg` is of a board, which may come after the view left it.
+local function of_board(msg: any): boolean
+	return type(msg) == "table" and (msg.board or msg.changed or msg.follow) ~= nil
 end
 
 -- Asks for the board anew. What the user did on another, or on pages, is not
@@ -486,6 +522,8 @@ local function waiting(state: View, app: any): any
 end
 
 local all = {
+	apart = apart,
+	of_board = of_board,
 	held = held_of,
 	with = with,
 	sent = sent,

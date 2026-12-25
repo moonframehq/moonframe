@@ -418,6 +418,9 @@ fn an_acts_target_is_the_drawn_node_and_says_what_to_ask_first() {
           ui.overlay { open = true, keys = { x = "wipe", a = "archive" }, content = ui.column {
               ui.button { "Keep", msg = "keep" } } },
           ui.input { id = "q", placeholder = "Search", change = "typed" },
+          ui.button { "Copy key", copy = "secret", asks = "Copy the key?" },
+          ui.button { "Same key", copy = "secret", msg = "copied" },
+          ui.button { "Copy name", copy = "name" },
           ui.popover { open = false, content = ui.item { "Archive", msg = "archive", asks = "Archive it?" },
               ui.button { "Menu", msg = "menu" } },
           ui.popover { open = true, content = ui.column {
@@ -457,6 +460,15 @@ fn an_acts_target_is_the_drawn_node_and_says_what_to_ask_first() {
         Some("Pay 3?")
     );
     assert_eq!(asks("textbox", "Search", ViewAct::Fill("a".into())), None);
+    // What only copies asks too, and another control that copies the same.
+    for name in ["Copy key", "Same key"] {
+        assert_eq!(
+            asks("button", name, ViewAct::Click).as_deref(),
+            Some("Copy the key?"),
+            "{name}"
+        );
+    }
+    assert_eq!(asks("button", "Copy name", ViewAct::Click), None);
 
     let keep = target("button", "Keep", ViewAct::Click);
     assert!(matches!(keep.node, Node::Button(button) if button.label == "Keep"));

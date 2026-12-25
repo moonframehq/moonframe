@@ -3,7 +3,7 @@
 
 use {
     super::{
-        Acting, Flow, Reading, ViewAct, Visited, action, click, disabled_control, fill,
+        Acting, Flow, Reading, ViewAct, Visited, action, click, copied, disabled_control, fill,
         parse_reference, spare,
     },
     crate::{Action, Node, Workspace},
@@ -122,7 +122,7 @@ impl Workspace {
         })
     }
 
-    /// The question of a control in the view that sends what `acting` does:
+    /// The question of a control in the view that sends or copies what `acting` does:
     /// a key or a menu that does the same as its click asks the same.
     fn asked_before(
         &self,
@@ -132,27 +132,30 @@ impl Workspace {
         act: &ViewAct,
         acting: &Acting,
     ) -> Option<String> {
-        let (from, sends) = match acting {
-            Acting::Send { owner, action } => (owner, action.clone()),
-            Acting::Copy {
-                owner,
-                then: Some(action),
-                ..
-            } => (owner, action.clone()),
+        let (from, copies, sends) = match acting {
+            Acting::Send { owner, action } => (owner, None, Some(action.clone())),
+            Acting::Copy { owner, text, then } => (owner, Some(text), then.clone()),
             Acting::FieldKey {
                 owner,
                 to,
                 msg: Some(msg),
                 ..
-            } => (owner, Action::Send {
-                to: to.clone(),
-                msg: msg.clone(),
-            }),
+            } => {
+                let sends = Action::Send {
+                    to: to.clone(),
+                    msg: msg.clone(),
+                };
+                (owner, None, Some(sends))
+            },
             _ => return None,
+        };
+        let same = |node: &Node| {
+            (sends.is_some() && action(node) == sends.as_ref())
+                || (copies.is_some() && copied(node) == copies)
         };
         let asked = |at: &Visited<'_>| {
             asks(at.node)
-                .filter(|_| at.owner == from && action(at.node) == Some(&sends))
+                .filter(|_| at.owner == from && same(at.node))
                 .cloned()
         };
         // The element itself first: the rest of a huge view is not all read.

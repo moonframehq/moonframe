@@ -445,3 +445,26 @@ fn a_chat_that_ended_uses_no_board_though_that_was_not_kept() {
     assert!(!access.allowed(&desk, "owed/window-1", "one").unwrap());
     assert_eq!(desk.done(&allowed).unwrap()["allowed"], false);
 }
+
+#[test]
+fn chats_of_two_apps_with_a_profile_of_one_name_are_two() {
+    let names = [
+        app("moonframe", Some("work")),
+        app("other", Some("work")),
+        app("other", None),
+        app("other-work", None),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let desk = Desk::new(&dir.path().join("boards.sqlite"));
+    let access = names
+        .each_ref()
+        .map(|name| Access::new(name, Box::new(|_, _| Ok(false))));
+    let make = json!({
+        "ask": "make", "title": "Plan", "kind": "diagram", "chat": access[0].chat("window-1"),
+    });
+    desk.done(&make).unwrap();
+    let may = access
+        .each_ref()
+        .map(|access| access.allowed(&desk, &access.chat("window-1"), "plan"));
+    assert_eq!(may, [Ok(true), Ok(false), Ok(false), Ok(false)]);
+}

@@ -48,19 +48,26 @@ const SHELL: &str = "shell";
 pub(crate) const YOU: &str = "you";
 
 pub fn native() -> Box<dyn Native> {
-    let profile = moonframe_providers::profile().unwrap_or(paths::name());
+    let profile = moonframe_providers::profile();
+    let key = profile.unwrap_or(paths::name());
     Box::new(Boards::new(
         // One file for all of the user's apps, whatever each is named, so
         // that two of them can show one board.
         paths::state_dir()
             .with_file_name("moonframe")
             .join("boards.sqlite"),
-        paths::state_dir().join(format!("boards-{profile}.key")),
+        paths::state_dir().join(format!("boards-{key}.key")),
         Access::new(
-            profile,
+            &app(paths::name(), profile),
             Box::new(|question, over: &Arc<AtomicBool>| shared().ask_unless(question, over)),
         ),
     ))
+}
+
+/// Whose chats these are, in the one file: two apps may have profiles of one
+/// name, and neither name holds a `/`.
+fn app(name: &str, profile: Option<&str>) -> String {
+    profile.map_or_else(|| name.to_owned(), |profile| format!("{name}/{profile}"))
 }
 
 pub(crate) struct Boards {
