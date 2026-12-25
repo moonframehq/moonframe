@@ -74,6 +74,18 @@ local HEADING, NAME, REQUESTS = 32, 32, 26
 -- Pull requests a row has room for.
 local PULLS = 2
 
+-- Timers the app's clock runs for a mod at once: one a snooze. Past them,
+-- Snooze is not offered, rather than refused.
+local TIMERS = 16
+
+local function snoozes(state: State): number
+	local count = 0
+	for _ in state.snoozed do
+		count += 1
+	end
+	return count
+end
+
 local function timer(id: string): string
 	return `snooze-{id}`
 end
@@ -178,7 +190,7 @@ local function actions(state: State, thread: Thread): Element?
 	local buttons: { Element } = {}
 	if thread.group == "snoozed" then
 		table.insert(buttons, icon_button { icon = "alarm-clock-off", size = "small", tooltip = "Wake", msg = { wake = thread.id } })
-	elseif thread.group == "inbox" then
+	elseif thread.group == "inbox" and snoozes(state) < TIMERS then
 		local clock = icon_button { icon = "alarm-clock", size = "small", tooltip = "Snooze", msg = { menu = thread.id } }
 		-- The menu is built only while open: each row in sight has the button.
 		if state.menu == thread.id then
@@ -328,7 +340,7 @@ return mod<<State>> {
 			state.settled[msg.unsettle] = nil
 		elseif msg.menu ~= nil then
 			state.menu = if msg.menu == false or msg.menu == state.menu then nil else msg.menu
-		elseif msg.snooze_for and state.menu then
+		elseif msg.snooze_for and state.menu and snoozes(state) < TIMERS then
 			local id = state.menu :: string
 			state.menu = nil
 			for _, snooze in SNOOZES do

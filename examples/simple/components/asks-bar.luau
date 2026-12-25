@@ -3,9 +3,10 @@
 -- chat first, with `›` to the next.
 --
 -- A question with a few choices is answered here; a request to act, only
--- while it is short enough to read whole (as `chat-waiting` asks before
--- allowing a long one), and only once: "always" waits for the chat itself.
--- Anything else, and a guest's prompt, has only Open. It draws what the
+-- while its title is all it says and short enough to read whole (as
+-- `chat-waiting` asks before allowing a long one), and only once: "always"
+-- waits for the chat itself. Anything else, such as a request whose call
+-- says more, or a guest's prompt, has only Open. It draws what the
 -- shell reads of `app.chat`, and answers the `chat` provider as the chat's
 -- own view does: `{ answer = chat, permission, option | answers }`.
 
@@ -30,7 +31,7 @@ local function waiting(props: Props): { Asked }
 	local service = props.app and props.app.chat
 	for _, chat in (service and service.chats) or {} do
 		local permissions = chat.view and chat.view.permissions
-		if chat.owner == "shell" and chat.id ~= props.current and chat.waiting and permissions and permissions[1] and not permissions[1].guest then
+		if chat.owner == "shell" and chat.id ~= props.current and chat.waiting and permissions and permissions[1] then
 			table.insert(found, { chat = chat, permission = permissions[1] })
 		end
 	end
@@ -59,7 +60,10 @@ local function answers(asked: Asked): { Element }
 		end
 		return out
 	end
-	if #(permission.title or "") > SHORT then
+	-- What it runs may be in the call's own title, which the bar does not
+	-- show: such a request, a long one and a guest's are allowed in the chat.
+	local title = permission.title or ""
+	if permission.guest or #title > SHORT or (permission.tool ~= nil and permission.tool ~= title) then
 		return out
 	end
 	for _, option in permission.options or {} do
@@ -132,6 +136,9 @@ return component {
 		local chat, permission = asked.chat, asked.permission
 		local title = (chat.view and chat.view.title) or "A chat"
 		local said: string = (if permission.question then permission.question.text else permission.title) or ""
+		if permission.guest then
+			said = `{permission.guest}: {permission.guest_text or said}`
+		end
 		local children: { any } = {
 			ui.column {
 				grow = true,

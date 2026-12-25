@@ -150,3 +150,73 @@ fn another_chats_question_shows_over_the_box_and_the_shown_ones_does_not() {
     show(&mut ws, "a", 1);
     assert!(!words(&ws).contains("asks"));
 }
+
+/// A request to act, as its chat's view has it: `tool` is what the call
+/// itself says, and `guest` names someone else who wrote it.
+fn request(id: &str, window: u32, title: &str, tool: Option<&str>, guest: Option<&str>) -> Data {
+    let option = |id: &str, name: &str, kind: &str| {
+        Data::map([
+            ("id", id.into()),
+            ("name", name.into()),
+            ("kind", kind.into()),
+        ])
+    };
+    let mut permission = vec![
+        ("id", Data::Integer(9)),
+        ("title", title.into()),
+        (
+            "options",
+            Data::List(vec![
+                option("a", "Allow once", "allow_once"),
+                option("r", "Deny", "reject_once"),
+            ]),
+        ),
+    ];
+    if let Some(tool) = tool {
+        permission.push(("tool", tool.into()));
+    }
+    if let Some(guest) = guest {
+        permission.push(("guest", guest.into()));
+        permission.push(("guest_text", "Deploy it now".into()));
+    }
+    let view = Data::map([
+        ("status", "idle".into()),
+        ("title", format!("Trip {id}").as_str().into()),
+        ("permissions", Data::List(vec![Data::map(permission)])),
+    ]);
+    Data::map([
+        ("id", id.into()),
+        ("owner", SHELL.into()),
+        ("cwd", format!("/mods/window-{window}").as_str().into()),
+        ("status", "live".into()),
+        ("waiting", true.into()),
+        ("view", view),
+    ])
+}
+
+#[test]
+fn only_a_request_shown_whole_is_allowed_from_the_bar() {
+    let user = tempfile::tempdir().unwrap();
+    let mut ws = simple(user.path());
+    let cases = [
+        (None, None, true),
+        (Some("rm -rf ~/work && npm install"), None, false),
+        (None, Some("Bob via tma"), false),
+    ];
+    for (tool, guest, allowed) in cases {
+        let asking = request("b", 2, "Run npm install", tool, guest);
+        publish(&mut ws, vec![chat("a", 1, None), asking]);
+        show(&mut ws, "a", 1);
+        let shown = words(&ws);
+        assert!(shown.contains("Trip b"), "{shown}");
+        assert_eq!(
+            shown.contains("Allow once"),
+            allowed,
+            "{tool:?} {guest:?}: {shown}"
+        );
+        assert!(shown.contains("Open"), "{shown}");
+        if guest.is_some() {
+            assert!(shown.contains("Deploy it now"), "{shown}");
+        }
+    }
+}

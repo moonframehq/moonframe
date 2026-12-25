@@ -2161,6 +2161,7 @@ A whole mod using it, with state: `app/components/demos/transport-bar.luau`.
 
 | Prop | Meaning |
 | --- | --- |
+| `above` | an element right over the message box, such as what another chat asks |
 | `agent` | the agent a new chat starts (default `app.chat.default`); the composer offers the others |
 | `asks` | false where there is no room for a `connect-card`, what the app asks before its agents read an account (default true) |
 | `brief` | text for the agent before the first prompt of a chat it starts, once: what the app is and what it may do; needs no `context`, which goes with every prompt instead |

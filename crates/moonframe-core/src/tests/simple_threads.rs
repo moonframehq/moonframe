@@ -384,6 +384,31 @@ fn a_snoozed_chat_waits_for_its_time_unless_it_asks() {
     assert_eq!(keys(&ws), ["group-inbox", "thread-a"]);
 }
 
+#[test]
+fn snooze_is_offered_while_the_clock_has_a_timer_for_it() {
+    let user = tempfile::tempdir().unwrap();
+    let mut ws = simple(true, user.path());
+    let chats = (0..18)
+        .map(|n| chat(&format!("c{n}"), n + 1, "idle", false))
+        .collect();
+    publish(&mut ws, chats);
+    for n in 0..17 {
+        click(
+            &mut ws,
+            Data::map([("menu", format!("c{n}").as_str().into())]),
+        );
+        click(&mut ws, Data::map([("snooze_for", "1h".into())]));
+    }
+    // The clock runs 16 for a mod: the 17th was not asked for.
+    assert_eq!(timers(&mut ws).len(), 16);
+    let snoozed = keys(&ws)
+        .iter()
+        .filter(|key| key.starts_with("thread-"))
+        .count();
+    assert_eq!(snoozed, 18);
+    assert!(!format!("{:?}", ws.slot(THREADS).unwrap().view()).contains("\"Snooze\""));
+}
+
 /// What the sidebar adds each time a chat streams, with as many chats as
 /// Simple keeps. Run by hand:
 /// `cargo test --release -p moonframe-core sidebar_cost -- --ignored --nocapture`
