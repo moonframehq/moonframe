@@ -148,6 +148,21 @@ pub(crate) fn listen(cx: &Context<MoonframeApp>) {
                     {
                         cx.drop_image(picture, None);
                     }
+                    // A slot opened: screens in sight that were refused
+                    // one (see `capture::MOST_SHOWN`) ask again as they draw.
+                    let waiting: HashSet<EntityId> = STATE.with_borrow(|state| {
+                        state
+                            .elements
+                            .values()
+                            .filter(|element| {
+                                element.visible && !capture::running(&element.setup.target)
+                            })
+                            .map(|element| element.setup.entity)
+                            .collect()
+                    });
+                    for view in waiting {
+                        cx.notify(view);
+                    }
                 },
             });
         }
@@ -382,11 +397,18 @@ pub(crate) fn release(key: &str, position: Point<Pixels>, clicks: usize) {
     };
     let moved = f32::from(position.x - pressed.at.x).hypot(f32::from(position.y - pressed.at.y));
     let act = if moved < DRAG {
+        let (x, y) = pressed.guest;
+        // The first click of a double went already: this one only adds
+        // to it.
+        if clicks == 2 {
+            control::send_second_click(&target, x, y, pressed.right);
+            return;
+        }
         Act::Click {
-            x: pressed.guest.0,
-            y: pressed.guest.1,
+            x,
+            y,
             right: pressed.right,
-            double: clicks == 2,
+            double: false,
         }
     } else if let Some(to) = here {
         Act::Drag {

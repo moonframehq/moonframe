@@ -43,6 +43,39 @@ pub(super) fn send(target: &Target, act: Act) {
     enqueue(target, act, IDLE, perform);
 }
 
+/// Queues the second click of a double click on `target`: it takes the
+/// place of the first while that waits in the queue, else it follows the
+/// first as a click of its own, so the guest gets two clicks, never three.
+pub(super) fn send_second_click(target: &Target, x: u32, y: u32, right: bool) {
+    second_click(target, x, y, right, IDLE, perform);
+}
+
+fn second_click(target: &Target, x: u32, y: u32, right: bool, idle: Duration, perform: Perform) {
+    let first = Act::Click {
+        x,
+        y,
+        right,
+        double: false,
+    };
+    {
+        let mut queues = queues();
+        if let Some(last) = queues
+            .get_mut(target)
+            .and_then(|queue| queue.acts.back_mut())
+            .filter(|last| **last == first)
+        {
+            *last = Act::Click {
+                x,
+                y,
+                right,
+                double: true,
+            };
+            return;
+        }
+    }
+    enqueue(target, first, idle, perform);
+}
+
 /// Drops what `target` has queued and not yet started: control was let go.
 pub(super) fn cancel(target: &Target) {
     if let Some(queue) = queues().get_mut(target) {
@@ -226,6 +259,36 @@ mod tests {
             Act::Key("k0".into()),
             Act::Key("after".into()),
         ]);
+    }
+
+    #[test]
+    fn a_double_click_sends_two_clicks_never_three() {
+        let click = |double| Act::Click {
+            x: 3,
+            y: 4,
+            right: false,
+            double,
+        };
+        // The first still queued behind a slow command: one double click.
+        let target = machine("control-double-queued-test");
+        enqueue(&target, Act::Key("k".into()), IDLE, slow);
+        // Queued once the thread runs the key, which takes a while.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while ran(&target.name).is_empty() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(1));
+        }
+        enqueue(&target, click(false), IDLE, slow);
+        second_click(&target, 3, 4, false, IDLE, slow);
+        assert_eq!(settle(&target.name, 2), vec![
+            Act::Key("k".into()),
+            click(true)
+        ]);
+        // The first already run: a second click of its own.
+        let target = machine("control-double-ran-test");
+        enqueue(&target, click(false), IDLE, record);
+        settle(&target.name, 1);
+        second_click(&target, 3, 4, false, IDLE, record);
+        assert_eq!(settle(&target.name, 2), vec![click(false), click(false)]);
     }
 
     #[test]
