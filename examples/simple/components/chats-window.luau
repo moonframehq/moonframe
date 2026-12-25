@@ -77,10 +77,10 @@ type View = {
 local views: { [string]: View } = {}
 
 local TALL = 34
--- The most of Simple's own one answer brings, and the most held: a component has
--- 8 MB, which 5000 with the words a search found in each do not fit in.
+-- The most of Simple's own one answer brings, and the most held, as many as
+-- `past` finds.
 local PAGE = 400
-local MOST = 2000
+local MOST = 5000
 -- Shorter words are in nearly every chat.
 local SHORT = 2
 
@@ -161,24 +161,22 @@ local function follow(state: State, props: Props)
 	view.bar, view.words, view.project = nil, props.words or "", props.project or ""
 end
 
--- One of Simple's own. Thousands are held at once in a few MB, and a field in a
--- constructor takes its room even as nil: only what a row has is set.
 local function own_row(row: any): any
-	local chat: any = { id = `simple:{row.chat}`, app = "simple", name = "Simple", title = if row.title and row.title ~= "" then row.title else "New chat", at = row.at or "", updated = row.updated or 0 }
-	local window = tonumber(string.match(row.cwd or "", "window%-(%d+)$") or "")
-	if window then
-		chat.window = window
-	end
-	if row.folder_name then
-		chat.project = row.folder_name
-	end
-	for _, field in { "messages", "unread", "before", "found", "after" } do
-		local value = row[field]
-		if value ~= nil then
-			chat[field] = value
-		end
-	end
-	return chat
+	return {
+		id = `simple:{row.chat}`,
+		app = "simple",
+		name = "Simple",
+		title = if row.title and row.title ~= "" then row.title else "New chat",
+		project = row.folder_name,
+		at = row.at or "",
+		updated = row.updated or 0,
+		messages = row.messages,
+		unread = row.unread,
+		window = tonumber(string.match(row.cwd or "", "window%-(%d+)$") or ""),
+		before = row.before,
+		found = row.found,
+		after = row.after,
+	}
 end
 
 -- Empties what an older question brought, as the first answer to a newer comes.
@@ -415,7 +413,7 @@ local function status(view: View): (string, string?)
 		local far = if progress.total > 0 then `{math.floor(100 * progress.looked / progress.total)}%` else nil
 		return if searching(view) then "Searching what was said" else "Looking for your chats", `{far or ""} · {chats.plural(shown, "chat")} so far`
 	end
-	return chats.plural(shown, "chat"), if view.own_more or (progress and progress.more) then "Only the newest are here; pick fewer days for older ones" else nil
+	return chats.plural(shown, "chat"), if view.own_more or (progress and progress.more) then "The newest 5000 are here; pick fewer days for older ones" else nil
 end
 
 return component {
