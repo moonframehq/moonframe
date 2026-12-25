@@ -98,7 +98,8 @@ The Mac minis' Tart VMs are managed from herdr-gpui
   Rust through `rustup` on the runner's `PATH` (`~/actions-runner/.path`),
   Python 3, and swap: one compiler process of the app takes several GB.
 - Zig comes from `mlugg/setup-zig` in the job itself.
-- The job-start hook above, with `jq` and Git, on both.
+- The job-start hook above, with `jq` and Git, on both, and the
+  job-completed hook (The build directory, below).
 
 One runner takes one job at a time.
 
@@ -121,6 +122,22 @@ if that is not enough.
 | `MOONFRAME_CI_TARGET_LIMIT_GB` | 60 |
 | `MOONFRAME_CI_MIN_FREE_GB` | 25 |
 | `MOONFRAME_CI_STALE_DAYS` | 3 |
+| `MOONFRAME_CI_AFTER_FREE_GB` | 25 |
 
 Set them in the runner's `.env` and restart it. A VM that also builds
 Sheprd keeps that `target/` too, so the two limits share one disk.
+
+That pruning runs only when a moonframe job starts, so a long moonframe
+build could still leave the other organization's next job short of disk.
+Each runner therefore also keeps a copy of
+`scripts/ci-runner-job-completed.sh`, named in
+`ACTIONS_RUNNER_HOOK_JOB_COMPLETED`: after every job, when the disk has
+less than `MOONFRAME_CI_AFTER_FREE_GB` free, it drops this checkout's
+incremental caches, then its whole `target/` if that is not enough. It
+never touches another runner's directory and never fails the job.
+The threshold is generous because a runner with sccache (a shared S3 cache
+named in its `.env` by `RUSTC_WRAPPER` and `SCCACHE_*`) rebuilds a dropped
+`target/` mostly from that cache: a clean `moonframe-app` build took 98 s
+warm against 378 s without it.
+CI sets `CARGO_INCREMENTAL=0` too (rust-cache does on hosted runners), so
+incremental caches only come from local-style builds.

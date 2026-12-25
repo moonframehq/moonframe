@@ -34,7 +34,8 @@ class Selection(unittest.TestCase):
 
     def test_tooling_does_not_trigger_unrelated_app_builds(self):
         for file in ["scripts/sealed_plan.py", "scripts/tabbench.py", "scripts/ci-runner-job-started.sh",
-                     "app/providers/audio/published.json", ".github/workflows/ci.yml"]:
+                     "scripts/ci-runner-job-completed.sh", "app/providers/audio/published.json",
+                     ".github/workflows/ci.yml"]:
             self.assertFalse(plan([file])["products"], file)
         self.assertEqual(plan(["scripts/embed-dylibs.sh"])["package"], ["macos"])
 
