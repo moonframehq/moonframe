@@ -291,18 +291,55 @@ class CleanupNeedsTheHook(unittest.TestCase):
             return str(old)
         self.assertFalse(self.cleans(stale))
 
-    def test_a_job_builds_without_a_cache_out_of_reach(self):
-        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        wrapper, job_env = folder / "sccache-wrap", folder / "env"
-        failed = "echo 'sccache: error: Server startup failed: %s' >&2; exit 2"
-        for does, off in (("exit 0", False), (failed % "Address in use", False),
-                          (failed % "cache storage failed to read", True)):
-            wrapper.write_text(f'#!/bin/sh\n[ "$1" = --start-server ] || exit 1\n{does}\n')
-            wrapper.chmod(0o755)
+    def test_a_runners_compile_cache_goes_through_our_wrapper(self):
+        job_env = Path(self.enterContext(tempfile.TemporaryDirectory())) / "env"
+        for cache in ("/opt/cache", ""):
             job_env.write_text("")
             self.assertTrue(self.cleans(lambda checkout: str(checkout / "scripts/ci-runner-job-started.sh"),
-                                        RUSTC_WRAPPER=str(wrapper), GITHUB_ENV=str(job_env)))
-            self.assertEqual(job_env.read_text(), "RUSTC_WRAPPER=\n" if off else "", does)
+                                        RUSTC_WRAPPER=cache, GITHUB_ENV=str(job_env)))
+            lines = job_env.read_text().splitlines()
+            if not cache:
+                self.assertEqual(lines, [])
+                continue
+            self.assertEqual(lines[0], "CI_COMPILE_CACHE=/opt/cache")
+            self.assertRegex(lines[1], r"^RUSTC_WRAPPER=/.*/scripts/ci-rustc-wrapper\.sh$")
+
+
+class CompileCache(unittest.TestCase):
+    """A runner's compile cache saves time while it works, and never fails a
+    build when it does not."""
+
+    def setUp(self):
+        self.temp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.summary = self.temp / "summary"
+        self.calls = self.temp / "calls"
+        self.compiler = self.script("rustc", 'echo "compiled $1"; echo warned >&2; exit "$2"')
+
+    def script(self, name, body):
+        path = self.temp / name
+        path.write_text(f"#!/bin/sh\n{body}\n")
+        path.chmod(0o755)
+        return path
+
+    def compile(self, cache, code=0):
+        env = {**os.environ, "RUNNER_TEMP": str(self.temp), "GITHUB_STEP_SUMMARY": str(self.summary),
+               "CI_COMPILE_CACHE": str(self.script("cache", f"echo call >> {self.calls}\n{cache}"))}
+        ran = subprocess.run([ROOT / "scripts/ci-rustc-wrapper.sh", self.compiler, "a b", str(code)],
+                             env=env, capture_output=True, text=True)
+        return ran.returncode, ran.stdout, ran.stderr
+
+    def test_the_cache_answers_while_it_works(self):
+        for code in (0, 1, 2):
+            self.assertEqual(self.compile('exec "$@"', code), (code, "compiled a b\n", "warned\n"))
+        self.assertEqual(self.calls.read_text().count("call"), 3)
+        self.assertFalse(self.summary.exists())
+
+    def test_a_job_builds_without_a_cache_out_of_reach(self):
+        fails = "echo 'sccache: error: Server startup failed: no route' >&2; exit 2"
+        for code in (0, 1):
+            self.assertEqual(self.compile(fails, code), (code, "compiled a b\n", "warned\n"))
+        self.assertEqual(self.calls.read_text().count("call"), 1, "asked once a job")
+        self.assertEqual(self.summary.read_text().count("no route"), 1)
 
 
 class JobCompletedHook(unittest.TestCase):

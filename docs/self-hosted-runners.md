@@ -139,8 +139,8 @@ The threshold is generous because a runner with sccache (a shared S3 cache
 named in its `.env` by `RUSTC_WRAPPER` and `SCCACHE_*`) rebuilds a dropped
 `target/` mostly from that cache: a clean `moonframe-app` build took 98 s
 warm against 378 s without it.
-When a runner can't reach that cache as a job starts,
-`scripts/ci-clean-self-hosted.sh` says so in a warning and turns
-`RUSTC_WRAPPER` off for the job, which then builds without it.
+When a runner can't reach that cache, `scripts/ci-rustc-wrapper.sh`, through
+which jobs use it, compiles without it for the rest of the job and says so in
+the run's summary.
 CI sets `CARGO_INCREMENTAL=0` too (rust-cache does on hosted runners), so
 incremental caches only come from local-style builds.

@@ -291,7 +291,7 @@ def plan(files=None, *, nightly=False, main=False):
             flags.update(["swift", "build"])
         elif path.startswith(("scripts/ci/test_", "scripts/ci/replay.py", "scripts/test_ci_runners.py",
                               "scripts/ci-clean-self-hosted.sh", "scripts/ci-runner-job-started.sh",
-                              "scripts/ci-runner-job-completed.sh")):
+                              "scripts/ci-runner-job-completed.sh", "scripts/ci-rustc-wrapper.sh")):
             flags.add("planner")
         elif path.startswith("scripts/ci/"):
             full()
