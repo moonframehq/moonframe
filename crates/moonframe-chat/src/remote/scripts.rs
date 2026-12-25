@@ -196,9 +196,7 @@ pub(crate) struct Start<'a> {
 /// listens. It is in a group of its own and holds none of the connection's
 /// files, so it outlives both that and this app.
 pub(super) fn start(start: &Start<'_>) -> String {
-    let mut words = ["--headless", "--cwd", "\"$dir\""]
-        .map(str::to_owned)
-        .to_vec();
+    let mut words = ["--cwd", "\"$dir\""].map(str::to_owned).to_vec();
     match start.load {
         Some(session) => words.extend(["--load".to_owned(), shell_quote(session)]),
         None => words.push("--choose".to_owned()),
@@ -227,10 +225,10 @@ if ! running; then
   {settings}{offer}  cd \"$dir\" || exit 1
   trap '' HUP
   if command -v setsid >/dev/null 2>&1; then
-    setsid \"$program\" \"$@\" {words} </dev/null >/dev/null 2>\"$base/log\" &
+    setsid \"$program\" --headless \"$@\" {words} </dev/null >/dev/null 2>\"$base/log\" &
   else
     set -m
-    \"$program\" \"$@\" {words} </dev/null >/dev/null 2>\"$base/log\" &
+    \"$program\" --headless \"$@\" {words} </dev/null >/dev/null 2>\"$base/log\" &
   fi
   echo $! >\"$base/pid\"
 elif [ -f \"$base/tools/serve.sh\" ]; then

@@ -86,8 +86,9 @@
 //! moonframe-chat-view's `ChatView`): whole for the chats shown, its last
 //! rows for the others. With `[settings] raw = true` a chat also carries
 //! herdr's own `transcript` (see `project`). `host` is the computer a chat runs
-//! on, nil for this one: `{ id, name, away?, mod? }`, with why it can't be
-//! reached now and the mod its window runs as. `hosts` are the user's others:
+//! on, nil for this one: `{ id, name, away?, mod?, tools }`, with why it can't be
+//! reached now, the mod its window runs as, and what of this computer its agent
+//! may use, which `{ tools = chat, .. }` changes (see `remote::tools`). `hosts` are the user's others:
 //! `{ id, name, state, error?, agents?, controls? }`, with `state` `"unknown"
 //! "looking" "failed" "ready"`. `default` is the agent a new
 //! chat starts with: `[settings] agent`, or while that is not installed here

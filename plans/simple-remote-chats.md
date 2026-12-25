@@ -90,11 +90,34 @@ versions, saved UIs, and the app's own tools and check command.
 ## Second pull request: tools of this computer
 
 An MCP server Simple offers the remote agent, over the same login. Off by
-default; turned on per chat, by the user, on this computer. First tools: `look`
-at the chat's own window (what it shows, its errors), and `read_file` /
-`list_folder` in folders the user picked for that chat. Each call asks, unless
-the user allowed that tool in that chat. No shell, no writing. Not started until
-the first is open.
+default; turned on per chat, by the user, on this computer. `look` at the chat's
+own window (what it shows, its errors), and `read_file` / `list_folder` in
+folders the user picked for that chat. No shell, no writing.
+
+**Path.** `multiplex` opens streams from here only, to sockets that listen
+already, and nothing that is sure to be on a host can listen on one. So the
+server is a `/bin/sh` script in the chat's folder there (`tools/serve.sh`),
+given to the agent by `sheprd-acp --mcp-server`. It puts each call in a file;
+`tools/line.sh`, run from here on one more channel of the login, prints the
+calls and writes the answers. No port is open on either computer. It answers
+`initialize` and `tools/list` itself, so an agent starts while this computer is
+away; a call then fails after 15 s and says why.
+
+**Asking.** This app asks, not the agent, and shows the real path: Allow, Always
+in this chat (that tool), Don't allow. A call is taken only while the chat's
+agent is in a turn. Anything that runs there as the same user could write a
+call, so what the question says is all the user should go by.
+
+**Files.** A path starts with the shared folder's name. Links are followed
+first, and what they lead to has to be in the folder. Hidden names are neither
+read nor listed. A home folder, or what holds it, can't be shared. The path is
+looked up again after the answer, and refused if it leads elsewhere by then.
+
+**Turning on and off.** Servers are given to an agent as it starts, so one that
+runs is ended between turns and started again on its session. Off takes effect at
+once, and the script tells the agent so. At most four chats of a computer have
+the tools, as each takes a channel. Records: `host.tools = { on, given, folders,
+allowed }` on the chat, absent for one that never had them.
 
 ## Tests
 

@@ -8,7 +8,9 @@ LC_ALL=C
 export LC_ALL
 cd "${0%/*}" || exit 1
 mkdir -p ask answer
-[ -p bell ] || mkfifo bell 2>/dev/null
+# The other end may make it at the same moment.
+mkfifo bell 2>/dev/null
+[ -p bell ] || exit 1
 own=$$
 count=0
 rmdir "lock-$own" 2>/dev/null

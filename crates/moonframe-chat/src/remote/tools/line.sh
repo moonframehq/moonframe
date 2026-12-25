@@ -4,7 +4,9 @@
 umask 077
 cd "$base/tools" 2>/dev/null || exit 1
 mkdir -p ask answer
-[ -p bell ] || mkfifo bell || exit 1
+# The other end may make it at the same moment.
+mkfifo bell 2>/dev/null
+[ -p bell ] || exit 1
 rm -f off
 echo $$ >line
 exec 3<>bell

@@ -94,8 +94,16 @@ not installed, with the first agent that is.
   are back; a computer that can't be reached says so, and what was said stays
   readable. The window its agent makes is copied here and runs confined, as one
   someone sent you: it reaches nothing of yours. That agent gets none of the
-  app's tools, accounts or memories, and works in a folder of its own,
+  app's accounts or memories, and works in a folder of its own,
   `~/.local/state/moonframe/chats` there, which stays after you delete the chat.
+- Once such a chat has started, click the computer's name under the box to let
+  its agent use a little of this one: look at what the chat's window shows, and
+  list and read text files in folders you share with that chat. It is off until
+  you turn it on, for each chat. You are asked each time, with the real path,
+  unless you choose **Always in this chat**. It can't change or run anything
+  here, hidden files stay hidden, and what it reads goes to that computer and to
+  the company that runs its model. Its agent starts again, on the same
+  conversation, to get this; turning it off takes effect at once.
 - When a turn ends, the agent may suggest up to three next messages over the
   box: click one to send it, Option-click to edit it first. **Auto** beside
   them sends the first one by itself, turn after turn, until the agent has

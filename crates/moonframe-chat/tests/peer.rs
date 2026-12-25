@@ -141,6 +141,8 @@ fn serve(args: &[String]) {
                     #[cfg(not(unix))]
                     let edit = Vec::new();
                     let heard = format!("heard {text}");
+                    #[cfg(unix)]
+                    let text_of = text.clone();
                     let said = [
                         EntryKind::User {
                             text,
@@ -158,7 +160,13 @@ fn serve(args: &[String]) {
                             entry: Entry { id, kind },
                         });
                     }
-                    changes.push(status(Status::Idle));
+                    #[cfg(unix)]
+                    let works = remote::reads(&text_of, args);
+                    #[cfg(not(unix))]
+                    let works = false;
+                    if !works {
+                        changes.push(status(Status::Idle));
+                    }
                     changes.extend(edit);
                     let mut answers = Vec::new();
                     for change in changes {

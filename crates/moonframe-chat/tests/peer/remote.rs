@@ -85,6 +85,40 @@ pub(crate) fn edit(prompt: &str, id: u64) -> Vec<Change> {
     ]
 }
 
+/// Where the chat there works, what the app's tools answered.
+const TOLD: &str = "told";
+
+/// Whether `prompt` is `read <path>`, for which the agent calls the tool of
+/// the server its program was given in `args`, and works from then on.
+pub(crate) fn reads(prompt: &str, args: &[String]) -> bool {
+    let Some(path) = prompt.strip_prefix("read ") else {
+        return false;
+    };
+    let given = args.iter().position(|arg| arg == "--mcp-server");
+    let given = given.expect("it has the tools") + 1;
+    let server: Value = serde_json::from_str(&args[given]).unwrap();
+    let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": "read_file", "arguments": { "path": path } } });
+    thread::spawn(move || {
+        let args = server["args"].as_array().unwrap().iter();
+        let mut child = Program::new(server["command"].as_str().unwrap())
+            .args(args.map(|arg| arg.as_str().unwrap()))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        writeln!(input, "{call}").unwrap();
+        let mut said = String::new();
+        let mut output = io::BufReader::new(child.stdout.take().unwrap());
+        io::BufRead::read_line(&mut output, &mut said).unwrap();
+        fs::write(TOLD, said).unwrap();
+        drop(input);
+        let _ = child.wait();
+    });
+    true
+}
+
 /// The app answered: it is no longer asked, and a file says how.
 pub(crate) fn allowed(
     transcript: &mut Transcript,
@@ -161,7 +195,9 @@ impl There {
 }
 
 fn kill(pid: &str) {
-    let ended = Program::new("kill").args(["-KILL", pid.trim()]).status();
+    let ended = Program::new("kill")
+        .args(["-KILL", "--", pid.trim()])
+        .status();
     assert!(ended.unwrap().success());
 }
 
@@ -198,6 +234,68 @@ impl App {
     fn anew(&mut self) {
         self.seen.lock().unwrap().clear();
     }
+}
+
+/// The user turns this computer's tools on for `chat`, which works in `cwd`.
+fn a_file_here_is_read_there(
+    app: &mut App,
+    there: &There,
+    folder: &Path,
+    (chat, cwd): (&Value, &Path),
+) {
+    let shared = folder.join("Taxes");
+    fs::create_dir_all(&shared).unwrap();
+    fs::write(shared.join("a.txt"), "forty two").unwrap();
+    let told = cwd.join(TOLD);
+    let shown = app.chat("the tools", |chat| chat["host"]["tools"].is_object());
+    assert_eq!(shown["host"]["tools"]["on"], false);
+    let before = there.pid();
+
+    // Its agent starts again on its session to get them.
+    app.anew();
+    app.send(&json!({ "tools": chat, "on": true }));
+    assert_eq!(app.answer("tools")["ok"], true, "{}", app.last());
+    app.chat("it has them", |chat| {
+        let tools = &chat["host"]["tools"];
+        chat["status"] == "live" && tools["on"] == true && tools["busy"] == false
+    });
+    assert_ne!(before, there.pid());
+    app.send(&json!({ "tools": chat, "add_folder": shared }));
+
+    // It asks with the real path, and gets nothing before the user said yes.
+    app.anew();
+    app.send(&json!({ "prompt": "read Taxes/a.txt", "chat": chat }));
+    let asks = |chat: &Value| chat["host"]["tools"]["asks"][0]["id"].is_u64();
+    let asked = app.chat("it asks", asks);
+    let ask = asked["host"]["tools"]["asks"][0].clone();
+    assert_eq!(ask["path"], json!(shared.join("a.txt")));
+    assert!(!told.exists());
+    app.send(&json!({ "tools": chat, "call": ask["id"], "answer": "always" }));
+    let said = app.wait("it is told", |_| {
+        fs::read_to_string(&told).ok().filter(|t| t.ends_with('\n'))
+    });
+    assert!(said.contains("forty two"), "{said}");
+    fs::remove_file(&told).unwrap();
+
+    // Allowed in this chat, it is told again unasked, on a new connection too.
+    there.cut();
+    app.anew();
+    app.chat("it is noticed", |chat| chat["status"] == "reconnecting");
+    app.send(&json!({ "prompt": "read Taxes/a.txt", "chat": chat }));
+    app.wait("it is told again", |_| {
+        fs::read_to_string(&told).ok().filter(|t| t.ends_with('\n'))
+    });
+    fs::remove_file(&told).unwrap();
+
+    // Off, it gets nothing more, though its program still has the server.
+    app.send(&json!({ "tools": chat, "on": false }));
+    app.send(&json!({ "prompt": "read Taxes/a.txt", "chat": chat }));
+    let said = app.wait("it is refused", |_| {
+        fs::read_to_string(&told).ok().filter(|t| t.ends_with('\n'))
+    });
+    assert!(said.contains("turned these tools off"), "{said}");
+    app.send(&json!({ "prompt": "done", "chat": chat }));
+    app.shows("heard done");
 }
 
 pub(crate) fn a_chat_on_another_computer_outlives_what_happens_to_it(folder: &Path) {
@@ -293,10 +391,13 @@ pub(crate) fn a_chat_on_another_computer_outlives_what_happens_to_it(folder: &Pa
     let copied = fs::read_to_string(cwd.join("files/1/notes.txt"));
     assert_eq!(copied.unwrap(), "some notes");
 
+    a_file_here_is_read_there(&mut app, &there, folder, (&chat, &cwd));
+
     // The computer starts again: its program is gone, and goes on when asked.
     app.anew();
     let pid = there.pid();
-    kill(&pid);
+    // With the agent under it, as that computer stopping would.
+    kill(&format!("-{}", pid.trim()));
     there.cut();
     app.chat("it ended", |chat| chat["status"] == "ended");
     app.send(&json!({ "resume": chat }));
