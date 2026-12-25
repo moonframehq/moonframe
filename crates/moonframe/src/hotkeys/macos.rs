@@ -317,6 +317,29 @@ mod tests {
         // What only shift types, and keys a Mac lacks, have none.
         assert_eq!(key_code("?"), None);
         assert_eq!(key_code("f21"), None);
+        // What the chat provider refuses to keep is what has none here.
+        let typed = (' '..='~').chain(['é', '§']).map(String::from);
+        let named = [
+            "enter",
+            "tab",
+            "space",
+            "backspace",
+            "escape",
+            "insert",
+            "home",
+        ]
+        .into_iter()
+        .chain([
+            "pageup", "delete", "end", "pagedown", "left", "right", "down", "up",
+        ])
+        .map(str::to_owned);
+        let function = (0..=24).map(|number| format!("f{number}"));
+        for key in typed.chain(named).chain(function) {
+            if let Ok(chord) = Chord::parse(&format!("ctrl-alt-{key}")) {
+                let code = key_code(&chord.key);
+                assert_eq!(chord.on_mac_keyboard(), code.is_some(), "{key}");
+            }
+        }
         let chord = Chord::parse("secondary-shift-k").unwrap_or_else(|problem| panic!("{problem}"));
         assert_eq!(modifiers(&chord), CMD_KEY | SHIFT_KEY);
     }
