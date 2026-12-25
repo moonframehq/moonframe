@@ -2,7 +2,10 @@
 //! marked. The `chat` provider answers so for the app's own chats and `past`
 //! for those of other apps, so one view draws both.
 
-use serde_json::{Value, json};
+use {
+    serde_json::{Value, json},
+    std::borrow::Cow,
+};
 
 /// The messages of a page.
 const PAGE: usize = 40;
@@ -13,6 +16,11 @@ const LONG: usize = 6000;
 /// The most words looked for, and the most marked in one message.
 const MAX_WORDS: usize = 12;
 const MAX_MARKS: usize = 20;
+/// The most letters of a search that are read.
+const MAX_SEARCH: usize = 200;
+/// How much of a long message is shown on each side of a word past its cut,
+/// in bytes.
+const ASIDE: usize = 600;
 /// How much is shown around what was found, in characters.
 const LEAD: usize = 40;
 const REST: usize = 120;
@@ -32,6 +40,9 @@ pub struct Words(Vec<Vec<char>>);
 impl Words {
     pub fn new(text: &str) -> Self {
         let mut words: Vec<Vec<char>> = Vec::new();
+        // Whoever asks may send any text, and each letter costs a look.
+        let end = text.char_indices().nth(MAX_SEARCH);
+        let text = end.map_or(text, |(end, _)| &text[..end]);
         for word in text.split_whitespace() {
             let word: Vec<char> = word.chars().flat_map(char::to_lowercase).collect();
             if !words.contains(&word) && words.len() < MAX_WORDS {
@@ -62,18 +73,23 @@ impl Words {
             .collect()
     }
 
-    /// Where the words are in `text`, `[from, to)` in bytes, in order.
+    /// Where the words are in `text`, `[from, to)` in bytes, in order. Each
+    /// word there is marked at least once, however often another is.
     fn marks(&self, text: &str) -> Vec<(usize, usize)> {
-        let mut marks: Vec<(usize, usize)> = Vec::new();
+        let mut found: Vec<(usize, (usize, usize))> = Vec::new();
         for word in &self.0 {
             let mut from = 0;
-            while marks.len() < MAX_MARKS * MAX_WORDS
-                && let Some((start, end)) = find(&text[from..], word)
-            {
-                marks.push((from + start, from + end));
+            for nth in 0..MAX_MARKS {
+                let Some((start, end)) = find(&text[from..], word) else {
+                    break;
+                };
+                found.push((nth, (from + start, from + end)));
                 from += end;
             }
         }
+        found.sort_unstable();
+        found.truncate(MAX_MARKS);
+        let mut marks: Vec<(usize, usize)> = found.into_iter().map(|(_, mark)| mark).collect();
         marks.sort_unstable();
         let mut last = 0;
         marks.retain(|(start, end)| {
@@ -85,8 +101,38 @@ impl Words {
             };
             apart
         });
-        marks.truncate(MAX_MARKS);
         marks
+    }
+
+    /// What is shown of `text`: all of it, or when it is long its start, and
+    /// what is around each word first said after that. And whether its end is
+    /// left out.
+    fn excerpt<'a>(&self, text: &'a str) -> (Cow<'a, str>, bool) {
+        let start = text.floor_char_boundary(LONG);
+        if start == text.len() {
+            return (Cow::Borrowed(text), false);
+        }
+        let mut parts = vec![(0, start)];
+        let past = self.0.iter().filter_map(|word| find(text, word));
+        parts.extend(past.filter(|(_, to)| *to > start).map(|(from, to)| {
+            (
+                text.floor_char_boundary(from.saturating_sub(ASIDE)),
+                text.ceil_char_boundary(to + ASIDE),
+            )
+        }));
+        parts.sort_unstable();
+        let mut shown = String::new();
+        let mut last = 0;
+        for (from, to) in parts {
+            if from > last {
+                shown.push_str("\n\n…\n\n");
+            }
+            if to > last {
+                shown.push_str(&text[from.max(last)..to]);
+                last = to;
+            }
+        }
+        (Cow::Owned(shown), last < text.len())
     }
 
     /// The first word found in `text`, with what is around it on one line:
@@ -181,12 +227,12 @@ pub fn page(said: &[Said], words: &Words, at: Option<usize>) -> Value {
         .iter()
         .take(PAGE)
         .map(|one| {
-            let text = &one.text[..one.text.floor_char_boundary(LONG)];
+            let (text, cut) = words.excerpt(&one.text);
             let mut message = json!({ "user": one.user, "text": text });
-            if text.len() < one.text.len() {
+            if cut {
                 message["cut"] = json!(true);
             }
-            let mut marks = words.marks(text);
+            let mut marks = words.marks(&text);
             if !marks.is_empty() {
                 // Marked, it shows as plain text: the stars of bold words would
                 // be there to read.
@@ -274,9 +320,63 @@ mod tests {
         assert_eq!(found, "Redirect");
         assert!(after.starts_with(" loops x") && after.ends_with('…'));
         let said = [Said { user: false, text }];
-        let page = page(&said, &words, None);
-        assert_eq!(page["messages"][0]["cut"], true);
+        let cut = |words: &Words| page(&said, words, None)["messages"][0]["cut"].clone();
+        assert_eq!(cut(&Words::new("no such")), true);
+        // Up to its end, which is near the word.
+        assert_eq!(cut(&words), Value::Null);
         assert_eq!(words.within("no such"), [false]);
         assert_eq!(words.around("no such"), None);
+    }
+
+    /// What `page` marks in its first message.
+    fn marked(page: &Value) -> Vec<String> {
+        let message = &page["messages"][0];
+        let text: Vec<char> = message["text"].as_str().unwrap().chars().collect();
+        let marks: Vec<[usize; 2]> = serde_json::from_value(message["marks"].clone()).unwrap();
+        let of = |[from, to]: &[usize; 2]| text[from - 1..*to].iter().collect();
+        marks.iter().map(of).collect()
+    }
+
+    #[test]
+    fn words_past_the_cut_of_a_long_message_are_shown_and_marked() {
+        let filler = "é log line\n".repeat(2000);
+        let text = format!("start\n{filler}the Redirect loops\n{filler}a Guard\n{filler}");
+        for user in [true, false] {
+            let said = [Said {
+                user,
+                text: text.clone(),
+            }];
+            let page = page(&said, &Words::new("redirect guard"), None);
+            let shown = page["messages"][0]["text"].as_str().unwrap();
+            assert!(shown.starts_with("start\n") && shown.len() < LONG + 5 * ASIDE);
+            assert_eq!(shown.matches("\n\n…\n\n").count(), 2);
+            assert_eq!(page["messages"][0]["cut"], true);
+            assert_eq!(marked(&page), ["Redirect", "Guard"]);
+        }
+        // One across the cut, or just after it, goes on from there.
+        for before in LONG - 4..LONG + 4 {
+            let text = format!("{}redirect", "x".repeat(before));
+            let said = [Said { user: true, text }];
+            let page = page(&said, &Words::new("redirect"), None);
+            assert_eq!(page["messages"][0]["text"], said[0].text);
+            assert_eq!(page["messages"][0]["cut"], Value::Null);
+        }
+    }
+
+    #[test]
+    fn a_word_said_often_leaves_a_mark_for_each_other() {
+        let text = format!("{}guard", "the ".repeat(100));
+        let said = [Said { user: true, text }];
+        let marked = marked(&page(&said, &Words::new("the guard"), None));
+        assert_eq!(marked.len(), MAX_MARKS);
+        assert_eq!(marked.last().unwrap(), "guard");
+    }
+
+    #[test]
+    fn only_the_start_of_a_huge_search_is_read() {
+        let words = Words::new(&"é".repeat(1_000_000));
+        assert_eq!(words.each().next().unwrap().chars().count(), MAX_SEARCH);
+        let words = Words::new(&"a b c d e f g h i j k l m n ".repeat(100_000));
+        assert_eq!(words.len(), MAX_WORDS);
     }
 }

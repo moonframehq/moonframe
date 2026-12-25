@@ -73,8 +73,17 @@ fn map(value: &serde_json::Value) -> Data {
 
 /// The number of its last question.
 fn seq(ws: &Workspace) -> i64 {
+    number(ws, "seq")
+}
+
+/// The same for Simple's own chats.
+fn turn(ws: &Workspace) -> i64 {
+    number(ws, "turn")
+}
+
+fn number(ws: &Workspace, field: &str) -> i64 {
     let state = ws.slot(CHATS).unwrap().state().unwrap().unwrap();
-    state.get("seq").and_then(Data::as_f64).unwrap() as i64
+    state.get(field).and_then(Data::as_f64).unwrap() as i64
 }
 
 fn say(ws: &mut Workspace, provider: &str, answer: &serde_json::Value) {
@@ -85,7 +94,7 @@ fn say(ws: &mut Workspace, provider: &str, answer: &serde_json::Value) {
 /// Two chats of Simple's, and two of other apps' found so far.
 fn answer(ws: &mut Workspace, done: bool) {
     let seq = seq(ws);
-    let own = json!({ "ok": true, "action": "history", "reply": format!("own:{seq}"),
+    let own = json!({ "ok": true, "action": "history", "reply": format!("own:{}", turn(ws)),
         "today": "2026-12-24", "rows": [
         { "chat": "b", "title": "Fix the build", "cwd": "/mods/window-12", "messages": 4,
           "at": "2026-12-24T14:20:00", "updated": 40 },
@@ -231,6 +240,51 @@ fn words_are_searched_everywhere_and_a_later_question_wins() {
         "looked": 9, "total": 10, "done": true }),
     );
     assert_eq!(listed(&ws), ["The login redirect"]);
+}
+
+/// A page of Simple's own chats, numbered from `first`.
+fn own_page(ws: &mut Workspace, key: &str, first: usize, count: usize, next: Option<&str>) {
+    let rows: Vec<_> = (first..first + count)
+        .map(|n| {
+            json!({ "chat": format!("c{n}"), "title": format!("Own {n}."), "cwd": "/",
+                "at": "2026-12-24T14:20:00", "updated": 9000 - n })
+        })
+        .collect();
+    let answer = json!({ "ok": true, "reply": format!("own:{}", turn(ws)), key: rows,
+        "today": "2026-12-24", "next": next });
+    say(ws, "chat", &answer);
+}
+
+#[test]
+fn every_page_of_simples_own_chats_is_listed() {
+    let (_user, mut ws) = open("");
+    ws.take_outbox();
+    let has = |ws: &Workspace, count: &str| shown(ws).contains(count);
+    own_page(&mut ws, "rows", 0, 2, Some("p2"));
+    let more = asked(&mut ws, "chat", "after");
+    assert_eq!(more[0].get("after"), Some(&"p2".into()));
+    assert_eq!(more[0].get("days").and_then(Data::as_f64), Some(7.0));
+    own_page(&mut ws, "rows", 2, 2, None);
+    assert!(ws.take_outbox().is_empty());
+    assert!(has(&ws, "4 chats"), "{}", shown(&ws));
+    // One went on: the list stays whole while its pages come again.
+    share(&mut ws, 2);
+    assert_eq!(asked(&mut ws, "chat", "history").len(), 1);
+    own_page(&mut ws, "rows", 0, 2, Some("p2"));
+    assert!(has(&ws, "4 chats"), "{}", shown(&ws));
+    own_page(&mut ws, "rows", 2, 1, None);
+    assert!(has(&ws, "3 chats"), "{}", shown(&ws));
+    // A search is of the same days, and goes on to its end too.
+    ws.take_outbox();
+    told(&mut ws, json!({ "field": "words", "value": "redirect" }));
+    let search = asked(&mut ws, "chat", "search");
+    assert_eq!(search[0].get("days").and_then(Data::as_f64), Some(7.0));
+    own_page(&mut ws, "hits", 0, 2, Some("p2"));
+    let more = asked(&mut ws, "chat", "after");
+    assert_eq!(more[0].get("search"), Some(&"redirect".into()));
+    // There is an end to it, and it is told.
+    own_page(&mut ws, "hits", 2, 4998, Some("p3"));
+    assert!(ws.take_outbox().is_empty());
 }
 
 #[test]

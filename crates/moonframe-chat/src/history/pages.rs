@@ -98,6 +98,12 @@ pub(super) struct Now<'a> {
 }
 
 impl Now<'_> {
+    fn today(&self) -> String {
+        let mut today = span::stamp(self.time, &Local);
+        today.truncate("2026-03-14".len());
+        today
+    }
+
     fn read(&self, row: &Row<'_>) -> rusqlite::Result<Found> {
         let (id, updated): (String, i64) = (row.get(1)?, row.get(8)?);
         let (day, at) = day::label(time(updated), self.time, &Local);
@@ -137,8 +143,24 @@ impl Db {
         limit: usize,
         now: &Now<'_>,
     ) -> Result<Value> {
-        let mut values: Vec<Sql> = Vec::new();
-        let mut sql = format!("SELECT {FIELDS} FROM chats WHERE 1{}", place.limits());
+        let sql = format!("SELECT {FIELDS} FROM chats WHERE 1");
+        let (found, next) = self.newest(sql, Vec::new(), (place, span), after, limit, now)?;
+        let rows: Vec<Value> = found.into_iter().map(|found| found.row).collect();
+        Ok(json!({ "rows": rows, "next": next, "today": now.today() }))
+    }
+
+    /// The chats `sql` with its `values` picks, of `place` and the days `span`
+    /// after `after`, newest first; and the `next` page's `after`, if any.
+    fn newest(
+        &self,
+        mut sql: String,
+        mut values: Vec<Sql>,
+        (place, span): (Place, Option<Span>),
+        after: Option<&str>,
+        limit: usize,
+        now: &Now<'_>,
+    ) -> Result<(Vec<Found>, Option<String>)> {
+        sql.push_str(place.limits());
         values.extend(place.folder());
         if let Some(span) = span {
             let (from, before) = span.limits(&Local);
@@ -162,36 +184,30 @@ impl Db {
             .last()
             .filter(|_| more)
             .map(|last| format!("{}:{}", last.updated, last.n));
-        let rows: Vec<Value> = found.into_iter().map(|found| found.row).collect();
-        let now = span::stamp(now.time, &Local);
-        Ok(json!({ "rows": rows, "next": next, "today": now.get(..10) }))
+        Ok((found, next))
     }
 
-    /// The chats of `place` where every word of `text` was said, the last one
-    /// perhaps not typed whole yet.
+    /// The chats of `place`, of the days `span` if any, where every word of
+    /// `text` was said, the last one perhaps not typed whole yet: a page of
+    /// them, as [`Self::page`] has it.
     pub(super) fn search(
         &self,
         text: &str,
-        place: Place,
+        within: (Place, Option<Span>),
+        after: Option<&str>,
         limit: usize,
         now: &Now<'_>,
     ) -> Result<Value> {
         let terms = terms(text);
         if terms.is_empty() {
-            return Ok(json!({ "hits": [], "more": false }));
+            return Ok(json!({ "hits": [], "more": false, "today": now.today() }));
         }
-        let mut values = vec![Sql::Text(query(&terms))];
-        values.extend(place.folder());
-        values.push(Sql::Integer(count(limit + 1)));
         let sql = format!(
             "SELECT {FIELDS} FROM chats
-             WHERE n IN (SELECT rowid FROM words WHERE words MATCH ?){}
-             ORDER BY updated DESC, n DESC LIMIT ?",
-            place.limits()
+             WHERE n IN (SELECT rowid FROM words WHERE words MATCH ?)"
         );
-        let mut found = self.all(&sql, params_from_iter(values), |row| now.read(row))?;
-        let more = found.len() > limit;
-        found.truncate(limit);
+        let values = vec![Sql::Text(query(&terms))];
+        let (found, next) = self.newest(sql, values, within, after, limit, now)?;
         let mut hits = Vec::with_capacity(found.len());
         for mut found in found {
             if let Some([before, word, after]) = self.around(found.n, &terms)? {
@@ -201,7 +217,8 @@ impl Db {
             }
             hits.push(found.row);
         }
-        Ok(json!({ "hits": hits, "more": more }))
+        let more = next.is_some();
+        Ok(json!({ "hits": hits, "more": more, "next": next, "today": now.today() }))
     }
 
     /// A page of what was said in the chat `id` (moonframe-providers' `said`).
@@ -215,7 +232,14 @@ impl Db {
                 text: one.text,
             })
             .collect();
-        Ok(said::page(&said, &said::Words::new(words), at))
+        // Cut as the search cuts them, so what it found is what is marked.
+        let mut wanted = Vec::new();
+        let words = start(words);
+        words::each(words, |word, _| {
+            wanted.push(&words[word.start..word.end]);
+            wanted.len() < MAX_WORDS
+        });
+        Ok(said::page(&said, &said::Words::new(&wanted.join(" ")), at))
     }
 
     /// The words around a match in the chat `n`: in the last message with all
@@ -242,14 +266,15 @@ impl Db {
     }
 }
 
+/// What is read of a search's `text`.
+fn start(text: &str) -> &str {
+    &text[..text.floor_char_boundary(MAX_SEARCH)]
+}
+
 /// The words `text` looks for, each once but the last.
 pub(super) fn terms(text: &str) -> Vec<String> {
-    let mut end = text.len().min(MAX_SEARCH);
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
     let mut terms: Vec<String> = Vec::new();
-    words::each(&text[..end], |_, word| {
+    words::each(start(text), |_, word| {
         terms.push(word.to_owned());
         terms.len() < MAX_WORDS
     });

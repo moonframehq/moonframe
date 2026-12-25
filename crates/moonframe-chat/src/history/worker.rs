@@ -412,14 +412,18 @@ impl Worker {
             },
             "search" => {
                 let place = message.get("folder").and_then(Value::as_str);
-                let place = place.map_or(Ok(Place::All), Place::read)?;
+                let within = (
+                    place.map_or(Ok(Place::All), Place::read)?,
+                    Span::read(message, now, &chrono::Local)?,
+                );
+                let after = message.get("after").and_then(Value::as_str);
                 let now = Now {
                     time: now,
                     working: &working(),
                 };
-                let mut hits = self
-                    .db
-                    .search(named()?, place, pages::limit(message), &now)?;
+                let mut hits =
+                    self.db
+                        .search(named()?, within, after, pages::limit(message), &now)?;
                 hits["seq"] = message.get("seq").cloned().unwrap_or_default();
                 return Ok(Some(hits));
             },

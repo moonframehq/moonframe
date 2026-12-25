@@ -186,6 +186,82 @@ fn a_components_find_is_answered_and_a_newer_one_ends_it() {
     assert_eq!(told["carry_on"]["cwd"], json!(home.path().join("notes")));
 }
 
+/// Rows scrolled into sight ask before those that were are all counted.
+#[test]
+fn a_newer_count_joins_one_that_is_not_done() {
+    let home = home();
+    let mut list = list(home.path());
+    let mut count = Count::new(&json!({ "count": ["claude:claude-1", "pi:pi-1"] }), &list);
+    count.step(&mut list);
+    count.add(&json!({ "count": ["codex:codex-1", "pi:pi-1", "gemini:gemini-1"] }));
+    let mut counts = json!({});
+    loop {
+        let step = count.step(&mut list);
+        if let Some(mut says) = step.says {
+            let says = says["counts"].as_object_mut().unwrap();
+            counts.as_object_mut().unwrap().append(says);
+        }
+        if step.done {
+            break;
+        }
+    }
+    let all =
+        json!({ "claude:claude-1": 2, "codex:codex-1": 2, "gemini:gemini-1": 2, "pi:pi-1": 2 });
+    assert_eq!(counts, all);
+}
+
+/// In the provider too, however the questions come.
+#[test]
+fn every_count_a_component_asks_for_is_told() {
+    let home = home();
+    let (seen, events) = watch();
+    let settings = json!({ "components": ["window-*/chats-window"] });
+    let settings = moonframe_providers::from_json(&settings).unwrap();
+    let host = Handle::new("past", Path::new("."), settings, events);
+    let mut past = Past::default();
+    past.home = Some(home.path().to_owned());
+    past.start(&host).unwrap();
+    let names = [
+        "claude:claude-1",
+        "codex:codex-1",
+        "copilot:copilot-1",
+        "gemini:gemini-1",
+        "pi:pi-1",
+    ];
+    for name in names {
+        let message = moonframe_providers::from_json(&json!({ "count": [name] })).unwrap();
+        past.receive(&host, "window-1/chats-window#c", message);
+    }
+    let counted = || -> std::collections::BTreeSet<String> {
+        let seen = seen.lock().unwrap();
+        let told = seen.iter().filter_map(|event| match event {
+            Event::Sent { msg, .. } => Some(to_json(msg)),
+            _ => None,
+        });
+        told.filter_map(|msg| {
+            Some(
+                msg["counts"]
+                    .as_object()?
+                    .keys()
+                    .cloned()
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .flatten()
+        .collect()
+    };
+    let started = Instant::now();
+    while counted().len() < names.len() {
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "{:?}",
+            counted()
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(counted().iter().eq(names));
+}
+
 /// How long looking through all of this computer's chats takes, told in
 /// numbers only:
 /// `cargo test -p moonframe-past --release find_cost -- --ignored --nocapture`.

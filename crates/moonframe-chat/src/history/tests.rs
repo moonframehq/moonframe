@@ -251,6 +251,18 @@ fn a_component_the_settings_name_may_read_the_history_and_no_more() {
     );
     let hits = ask(view, json!({ "search": "secret", "id": "h" }));
     assert_eq!(hits["hits"].as_array().unwrap().len(), 1);
+    // A search keeps to the days asked too.
+    for (days, found) in [
+        (json!({ "days": 1 }), 1),
+        (json!({ "to": "2001-01-02" }), 0),
+    ] {
+        let mut sent = json!({ "search": "secret", "id": days.to_string() });
+        sent.as_object_mut()
+            .unwrap()
+            .extend(days.as_object().unwrap().clone());
+        let hits = ask(view, sent);
+        assert_eq!(hits["hits"].as_array().unwrap().len(), found, "{days}");
+    }
     // It is all it may ask, and the window that draws it may ask nothing.
     for (from, sent) in [
         ("window-1", json!({ "history": "recent", "id": "a" })),

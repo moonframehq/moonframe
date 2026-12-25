@@ -34,6 +34,9 @@ type State = {
 	side: boolean,
 	-- Numbers the questions, so an answer to an older one is dropped.
 	seq: number,
+	-- The same for the pages of Simple's own chats, which are asked for alone
+	-- when one of them goes on.
+	turn: number,
 	-- The number of the last thing the shell was asked on `simple/open`.
 	shell: number,
 	-- Counts what was heard, so each draws.
@@ -42,6 +45,9 @@ type State = {
 
 type View = {
 	held: any,
+	-- Simple's own, as their pages come; and there are more than are shown.
+	coming: { any },
+	own_more: boolean,
 	title: string,
 	words: string,
 	project: string,
@@ -71,8 +77,10 @@ type View = {
 local views: { [string]: View } = {}
 
 local TALL = 34
--- The most of Simple's own one answer brings.
-local MOST = 400
+-- The most of Simple's own one answer brings, and the most held, as many as
+-- `past` finds.
+local PAGE = 400
+local MOST = 5000
 -- Shorter words are in nearly every chat.
 local SHORT = 2
 
@@ -90,7 +98,7 @@ end
 local function view_of(state: State, props: Props): View
 	local view = views[state.id]
 	if not view then
-		view = { held = chats.new(), title = "", words = props.words or "", project = props.project or "", stale = false, loaded = false, first = 1, last = 0, counting = {}, going = false } :: View
+		view = { held = chats.new(), coming = {}, own_more = false, title = "", words = props.words or "", project = props.project or "", stale = false, loaded = false, first = 1, last = 0, counting = {}, going = false } :: View
 		views[state.id] = view
 	end
 	return view
@@ -119,16 +127,25 @@ local function dated(state: State, msg: any): any
 	return msg
 end
 
--- Simple's own: a page of them, or those in which the words were said.
-local function ask_own(state: State, view: View): any
-	local id = `own:{state.seq}`
-	local msg = if searching(view) then { search = view.words, limit = MOST, id = id } else dated(state, { history = "recent", limit = MOST, id = id })
-	return { to = "provider:chat", msg = msg }
+-- Simple's own, or those in which the words were said: the page after the
+-- one whose `next` is `after`, or the first.
+local function ask_own(state: State, view: View, after: string?): any
+	if not after then
+		state.turn += 1
+		view.coming = {}
+	end
+	local msg: any = { limit = PAGE, after = after, id = `own:{state.turn}` }
+	if searching(view) then
+		msg.search = view.words
+	else
+		msg.history = "recent"
+	end
+	return { to = "provider:chat", msg = dated(state, msg) }
 end
 
 local function ask(state: State, view: View): { any }
 	state.seq += 1
-	view.stale, view.progress, view.problem = true, nil, nil
+	view.stale, view.progress, view.problem, view.counting = true, nil, nil, {}
 	return {
 		ask_own(state, view),
 		{ to = "provider:past", msg = dated(state, { find = true, words = if searching(view) then view.words else nil, id = `others:{state.seq}` }) },
@@ -206,21 +223,29 @@ local function open(state: State, view: View, index: number): { any }
 end
 
 local function answered(state: State, view: View, msg: any): { any }?
-	if msg.reply == `own:{state.seq}` then
+	if msg.reply == `own:{state.turn}` then
 		if not msg.ok then
 			view.problem = msg.error or "Your chats can't be read."
 			return nil
 		end
 		begin(view)
 		view.held.today = msg.today or view.held.today
-		view.held.own = {}
 		for _, row in msg.rows or msg.hits or {} do
-			local date = string.sub(row.at or "", 1, 10)
-			-- A search of Simple's looks through all days.
-			if (state.from == nil or date >= state.from) and (state.to == nil or date <= state.to) then
-				table.insert(view.held.own, own_row(row))
-			end
+			table.insert(view.coming, own_row(row))
 		end
+		local on = msg.next ~= nil and #view.coming < MOST
+		local asks: { any } = if on then { ask_own(state, view, msg.next) } else {}
+		-- Asked again as one went on, what is there stays until all came.
+		if on and #view.coming <= #view.held.own then
+			return asks
+		end
+		view.held.own = if on then table.clone(view.coming) else view.coming
+		view.own_more = msg.next ~= nil and not on
+		settle(state, view)
+		for _, send in count(view) do
+			table.insert(asks, send)
+		end
+		return asks
 	elseif msg.reply == `others:{state.seq}` then
 		if not msg.ok then
 			return nil
@@ -388,7 +413,7 @@ local function status(view: View): (string, string?)
 		local far = if progress.total > 0 then `{math.floor(100 * progress.looked / progress.total)}%` else nil
 		return if searching(view) then "Searching what was said" else "Looking for your chats", `{far or ""} · {chats.plural(shown, "chat")} so far`
 	end
-	return chats.plural(shown, "chat"), if progress and progress.more then "The newest 5000 are here; pick fewer days for older ones" else nil
+	return chats.plural(shown, "chat"), if view.own_more or (progress and progress.more) then "The newest 5000 are here; pick fewer days for older ones" else nil
 end
 
 return component {
@@ -426,9 +451,9 @@ return component {
 	subscribe = { "simple/chats" },
 
 	init = function(previous: State?, props: Props)
-		local state: State = previous or { id = props.id or "chats", days = 7, asked = "", off = {}, side = false, seq = 0, shell = 0, heard = 0 }
+		local state: State = previous or { id = props.id or "chats", days = 7, asked = "", off = {}, side = false, seq = 0, turn = 0, shell = 0, heard = 0 }
 		-- One a version before this kept has less.
-		state.off = state.off or {}
+		state.off, state.turn = state.off or {}, state.turn or 0
 		if state.asked ~= wanted(props) then
 			follow(state, props)
 		end

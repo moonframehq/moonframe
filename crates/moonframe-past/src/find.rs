@@ -148,25 +148,39 @@ impl Find {
     }
 }
 
-/// `count`: how many messages some chats have, by `<app>:<session>`.
+/// `count`: how many messages some chats have, by `<app>:<session>`, told as
+/// they are counted.
 pub(crate) struct Count {
     left: VecDeque<String>,
     look: Look,
     counts: Map<String, Value>,
+    told: Instant,
 }
 
 impl Count {
     pub(crate) fn new(message: &Value, list: &List) -> Self {
-        let names = message["count"].as_array().into_iter().flatten();
-        Self {
-            left: names
-                .filter_map(Value::as_str)
-                .take(MANY)
-                .map(str::to_owned)
-                .collect(),
+        let mut count = Self {
+            left: VecDeque::new(),
             look: list.look(None),
             counts: Map::new(),
+            told: Instant::now(),
+        };
+        count.add(message);
+        count
+    }
+
+    /// Counts those of `message` too, before the ones still left: they are
+    /// what is in sight now.
+    pub(crate) fn add(&mut self, message: &Value) {
+        let names = message["count"].as_array().into_iter().flatten();
+        let names: Vec<&str> = names.filter_map(Value::as_str).take(MANY).collect();
+        for name in names.into_iter().rev() {
+            if !self.left.iter().any(|left| left == name) {
+                self.left.push_front(name.to_owned());
+            }
         }
+        // As many as a window can hold.
+        self.left.truncate(MOST);
     }
 
     pub(crate) fn step(&mut self, list: &mut List) -> Step {
@@ -177,8 +191,15 @@ impl Count {
             self.counts.insert(name, json!(count));
         }
         let done = self.left.is_empty();
-        let says = done.then(|| json!({ "counts": self.counts }));
-        Step { says, done }
+        if !done && (self.counts.is_empty() || self.told.elapsed() < OFTEN) {
+            return Step { says: None, done };
+        }
+        self.told = Instant::now();
+        let counts = std::mem::take(&mut self.counts);
+        Step {
+            says: Some(json!({ "counts": counts, "done": done })),
+            done,
+        }
     }
 }
 

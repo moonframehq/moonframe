@@ -142,7 +142,7 @@ fn history_cost() {
         for _ in 0..400usize.div_ceil(texts.len()) {
             for text in &texts {
                 let started = Instant::now();
-                let found = db.search(text, Place::All, 50, &now).unwrap();
+                let found = db.search(text, (Place::All, None), None, 50, &now).unwrap();
                 took.push(started.elapsed());
                 hits = hits.max(found["hits"].as_array().unwrap().len());
             }

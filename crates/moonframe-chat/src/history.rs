@@ -4,8 +4,8 @@
 //! `keep` beside those that run, and the rest is asked for:
 //! - `{ history = "recent" | "favorites" | <folder>, after?, limit? }` for a
 //!   page of chats, newest first, with `days = 7` or `from` and `to` those of
-//!   some days ([`span`]), and `{ search = text, folder?, .. }` for
-//!   those in which it was said;
+//!   some days ([`span`]), and `{ search = text, folder?, .. }` for those in
+//!   which it was said, with the same days, `after` and `limit`;
 //! - `{ read_chat = chat, words?, at? }` for a page of what was said in one
 //!   (moonframe-providers' `said`);
 //! - `{ open_past = chat, wake? }` loads one, as `focus` shows one that is;

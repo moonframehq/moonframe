@@ -25,7 +25,9 @@
 //!   part and `reached` how far back it got. `words` are looked for in all that
 //!   was said, each somewhere in the chat, and a row then has `before`, `found`
 //!   and `after`. Another `find` of the same mod ends it, as `{ stop = true }` does;
-//! - `{ count = { "<app>:<session>", .. } }`, how many messages those have;
+//! - `{ count = { "<app>:<session>", .. } }`, how many messages those have, told
+//!   in parts as `{ counts, done }`. Another `count` of the same mod joins it,
+//!   its chats first, and is what the parts from then on answer;
 //! - `{ read = { app, session }, words?, at? }`, a page of what was said in one
 //!   (moonframe-providers' `said`);
 //! - `{ carry_on = { app, session } }` asks the app's shell to go on with one:
@@ -37,7 +39,7 @@
 //! the mod before its `/`, are answered: titles and folders say much about a
 //! user, and an app may run mods an agent wrote. Reading happens
 //! on a thread of its own, which sleeps until asked; of the questions one mod
-//! has waiting, it answers the last.
+//! has waiting, it answers the last, but for `count`.
 
 // keep-sorted start
 mod apps;
@@ -106,7 +108,21 @@ fn action(message: &Value) -> Option<&'static str> {
 /// A question that takes many steps.
 struct Work {
     question: Question,
-    look: Box<dyn FnMut(&mut List) -> Step>,
+    look: Long,
+}
+
+enum Long {
+    Count(Box<Count>),
+    Find(Box<Find>),
+}
+
+impl Long {
+    fn step(&mut self, list: &mut List) -> Step {
+        match self {
+            Self::Count(count) => count.step(list),
+            Self::Find(find) => find.step(list),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -212,10 +228,11 @@ fn serve(host: &Handle, questions: &Receiver<Question>, mut list: List) {
         }
         while !waiting.is_empty() {
             let question = waiting.remove(0);
-            // Typing asks at each key: only the last one still matters.
+            // Typing asks at each key: only the last one still matters. The
+            // chats a `count` names are asked for once, so none is dropped.
             let action = question.action();
             let again = |later: &Question| {
-                action != Some("carry_on")
+                !matches!(action, Some("carry_on" | "count"))
                     && later.action() == action
                     && later.same_asker(&question)
             };
@@ -225,7 +242,7 @@ fn serve(host: &Handle, questions: &Receiver<Question>, mut list: List) {
         }
         // Each in turn, a chat at a time.
         if let Some(mut work) = works.pop_front() {
-            let step = (work.look)(&mut list);
+            let step = work.look.step(&mut list);
             if list.stopped() {
                 return;
             }
@@ -247,17 +264,25 @@ fn take(host: &Handle, question: Question, list: &mut List, works: &mut VecDeque
     } else {
         action
     };
+    if action == Some("count") {
+        for work in works.iter_mut() {
+            if let Long::Count(count) = &mut work.look
+                && work.question.same_asker(&question)
+            {
+                count.add(&question.message);
+                work.question = question;
+                return;
+            }
+        }
+    }
     works.retain(|work| work.question.action() != replaced || !work.question.same_asker(&question));
     let message = &question.message;
-    let look: Box<dyn FnMut(&mut List) -> Step> = match action {
+    let look = match action {
         Some("find") => match Find::new(message, list) {
-            Ok(mut find) => Box::new(move |list| find.step(list)),
+            Ok(find) => Long::Find(Box::new(find)),
             Err(error) => return reply(host, &question, Err(error)),
         },
-        Some("count") => {
-            let mut count = Count::new(message, list);
-            Box::new(move |list| count.step(list))
-        },
+        Some("count") => Long::Count(Box::new(Count::new(message, list))),
         Some("list") => {
             if let Some(found) = list.answer(&Ask::read(message)) {
                 reply(host, &question, Ok(found));
