@@ -35,30 +35,36 @@ impl fmt::Debug for Line {
 }
 
 impl Line {
+    #[cfg(all(test, unix))]
+    pub(super) fn to_nobody() -> Self {
+        Self(mpsc::channel().0)
+    }
+
     /// Sends `line`, which waits for nothing; false when the connection ended.
     pub(super) fn send(&self, line: String) -> bool {
         self.0.send(line).is_ok()
     }
 }
 
-/// Opens the connection of chat `id` and reads it until it ends, on a thread.
-pub(super) fn open(shared: &Shared, host: &Handle, id: &str) {
+/// Opens the connection `attempt` of chat `id` and reads it until it ends, on
+/// a thread.
+pub(super) fn open(shared: &Shared, host: &Handle, id: &str, attempt: u64) {
     let (worker, wakes, chat) = (Arc::clone(shared), host.clone(), id.to_owned());
     let spawned = thread::Builder::new()
         .name("chat-tools".to_owned())
         .spawn(move || {
-            if let Err(error) = hold(&worker, &wakes, &chat) {
+            if let Err(error) = hold(&worker, &wakes, (&chat, attempt)) {
                 tracing::debug!("chat: a line for tools: {error}");
             }
-            super::ended(&mut lock(&worker), &chat);
+            super::ended(&mut lock(&worker), &chat, attempt);
             wakes.wake();
         });
     if spawned.is_err() {
-        super::ended(&mut lock(shared), id);
+        super::ended(&mut lock(shared), id, attempt);
     }
 }
 
-fn hold(shared: &Shared, host: &Handle, id: &str) -> io::Result<()> {
+fn hold(shared: &Shared, host: &Handle, (id, attempt): (&str, u64)) -> io::Result<()> {
     let Some(goal) = attach::goal(&lock(shared), id) else {
         return Ok(());
     };
@@ -76,7 +82,7 @@ fn hold(shared: &Shared, host: &Handle, id: &str) -> io::Result<()> {
     let pipes = child.stdout.take().zip(child.stdin.take());
     let child = Arc::new(Mutex::new(child));
     let result = match pipes {
-        Some((stdout, stdin)) => talk(shared, host, id, &child, stdout, stdin),
+        Some((stdout, stdin)) => talk(shared, host, (id, attempt), &child, stdout, stdin),
         None => Err(io::ErrorKind::BrokenPipe.into()),
     };
     let mut child = child.lock().unwrap_or_else(PoisonError::into_inner);
@@ -88,7 +94,7 @@ fn hold(shared: &Shared, host: &Handle, id: &str) -> io::Result<()> {
 fn talk(
     shared: &Shared,
     host: &Handle,
-    id: &str,
+    (id, attempt): (&str, u64),
     child: &Arc<Mutex<Child>>,
     mut stdout: impl Read,
     mut stdin: impl Write + Send + 'static,
@@ -116,7 +122,7 @@ fn talk(
         })?;
     let line = Line(sends);
     // Turned off, or closed, while it was made.
-    if !super::opened(&mut lock(shared), id, line) {
+    if !super::opened(&mut lock(shared), id, attempt, line) {
         return Ok(());
     }
     host.wake();

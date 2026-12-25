@@ -23,6 +23,7 @@
 
 // keep-sorted start
 mod call;
+mod exact;
 mod files;
 mod line;
 mod scripts;
@@ -30,12 +31,12 @@ mod scripts;
 
 pub(super) use scripts::{gave, offer};
 use {
-    crate::{Chat, Chats, Phase, Shared, State, lock},
+    crate::{Chat, Chats, Phase, Shared, State, lock, send},
     call::{Call, Stands, Tool, Want},
     files::Folder,
     herdr_chat_protocol::Status,
     line::Line,
-    moonframe_providers::Handle,
+    moonframe_providers::{Handle, owner},
     serde_json::{Value, json},
     std::{
         path::{Path, PathBuf},
@@ -74,6 +75,9 @@ pub(crate) struct Tools {
     /// The number of the last call.
     count: u64,
     line: Connection,
+    /// The number of the last connection made: what an older one still says of
+    /// itself is no longer true.
+    attempt: u64,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -106,7 +110,7 @@ impl Tools {
         if !self.on && !self.given && self.folders.is_empty() && self.allowed.is_empty() {
             return None;
         }
-        let folders: Vec<_> = self.folders.iter().map(|folder| &folder.path).collect();
+        let folders: Vec<_> = self.folders.iter().map(Folder::record).collect();
         Some(json!({
             "on": self.on, "given": self.given, "folders": folders, "allowed": self.allowed(),
         }))
@@ -119,11 +123,8 @@ impl Tools {
             let list = record[key].as_array().into_iter().flatten();
             list.filter_map(Value::as_str)
         };
-        let mut folders = Vec::new();
-        for path in texts("folders") {
-            // One that is gone, as a disk taken out, is no longer shared.
-            let _ = files::add(&mut folders, Path::new(path), home().as_deref());
-        }
+        let folders = record["folders"].as_array().into_iter().flatten();
+        let folders = folders.filter_map(Folder::restore).collect();
         Self {
             on: on("on"),
             given: on("given"),
@@ -158,6 +159,7 @@ impl Tools {
     /// The agent was started, with them where `given`; `asked` says whether it
     /// was to get them.
     pub(super) fn started(&mut self, asked: bool, given: bool) {
+        self.over();
         self.given = given;
         self.restarts = Restarts::No;
         if asked && !given {
@@ -177,6 +179,13 @@ impl Tools {
     /// Lets go of the connection: the app closes, or the computer slept.
     pub(super) fn hang_up(&mut self) {
         self.line = Connection::None;
+    }
+
+    /// The agent's program ended, and what it had of them with it: the folder
+    /// the connection reads is made anew as it starts again.
+    fn over(&mut self) {
+        self.calls.clear();
+        self.hang_up();
     }
 
     /// What is to be done now for a chat that is live and, `working`, in a
@@ -207,6 +216,15 @@ impl Tools {
     }
 }
 
+impl Chat {
+    /// Its program is being ended, to start again with tools: all that is sent
+    /// waits for the next one.
+    pub(crate) fn restarts(&self) -> bool {
+        let host = self.host.as_ref();
+        host.is_some_and(|host| host.tools.restarts != Restarts::No)
+    }
+}
+
 fn home() -> Option<PathBuf> {
     moonframe_providers::program::home()
 }
@@ -221,21 +239,26 @@ fn tools<'a>(state: &'a mut State, id: &str) -> Option<&'a mut Tools> {
     Some(&mut host.tools)
 }
 
-/// The connection of chat `id` is there; false when it is wanted no more.
-fn opened(state: &mut State, id: &str, line: Line) -> bool {
+/// The connection `attempt` of chat `id` is there; false when it is wanted no
+/// more.
+fn opened(state: &mut State, id: &str, attempt: u64, line: Line) -> bool {
     if state.detached {
         return false;
     }
-    let Some(tools) = tools(state, id).filter(|tools| tools.on) else {
+    let Some(tools) = tools(state, id).filter(|tools| tools.on && tools.attempt == attempt) else {
         return false;
     };
+    // Let go of while it was made.
+    if !matches!(tools.line, Connection::Opening(_)) {
+        return false;
+    }
     tools.line = Connection::Up(line);
     true
 }
 
-/// The connection of chat `id` ended, or could not be made.
-fn ended(state: &mut State, id: &str) {
-    let Some(tools) = tools(state, id) else {
+/// The connection `attempt` of chat `id` ended, or could not be made.
+fn ended(state: &mut State, id: &str, attempt: u64) {
+    let Some(tools) = tools(state, id).filter(|tools| tools.attempt == attempt) else {
         return;
     };
     let wait = match &tools.line {
@@ -343,21 +366,24 @@ fn restart(shared: &Shared, host: &Handle, id: &str) {
         .name("chat-tools-on".to_owned())
         .spawn(move || {
             let goal = super::attach::goal(&lock(&worker), &chat);
-            let Some(goal) = goal else {
-                return;
+            let ended = match &goal {
+                Some(goal) => goal
+                    .hosts
+                    .machine(&goal.host)
+                    .and_then(|machine| machine.run(&super::scripts::end(&goal.place), 1024))
+                    .map_err(|fault| fault.told(&goal.name)),
+                None => Err("where it works on its computer is not known".to_owned()),
             };
-            let ended = goal
-                .hosts
-                .machine(&goal.host)
-                .and_then(|machine| machine.run(&super::scripts::end(&goal.place), 1024));
             let mut state = lock(&worker);
-            if let Some(tools) = tools(&mut state, &chat) {
+            if let Some(tools) = tools(&mut state, &chat)
+                && tools.restarts == Restarts::Ending
+            {
                 match ended {
                     Ok(_) => tools.restarts = Restarts::Starting,
-                    Err(fault) => {
+                    Err(why) => {
                         tools.restarts = Restarts::No;
                         tools.on = false;
-                        tools.error = Some(fault.told(&goal.name));
+                        tools.error = Some(why);
                     },
                 }
                 state.unsaved = true;
@@ -378,10 +404,16 @@ impl Chats {
     pub(crate) fn set_tools(
         &self,
         host: &Handle,
-        owner: &str,
+        (from, owner): (&str, &str),
         message: &Value,
     ) -> Result<Option<Value>, String> {
         let id = message["tools"].as_str().unwrap_or_default();
+        if let Some(path) = message["add_folder"].as_str() {
+            let reply = message.get("id").cloned();
+            let reply = reply.unwrap_or_else(|| json!("tools"));
+            share(&self.state, host, (from, id), Path::new(path), reply)?;
+            return Ok(None);
+        }
         let mut state = lock(&self.state);
         let chat = state.chat(id).filter(|chat| chat.owner == owner);
         let there = chat.and_then(|chat| Some((chat, chat.host.as_ref()?)));
@@ -426,12 +458,13 @@ impl Chats {
                     continue;
                 };
                 if over && tools.restarts == Restarts::Starting {
+                    // What was sent meanwhile now waits as for any that starts.
                     tools.restarts = Restarts::No;
                     starts.push((chat.owner.clone(), chat.id.clone()));
                     continue;
                 }
-                if over && !tools.calls.is_empty() {
-                    tools.calls.clear();
+                if over {
+                    tools.over();
                 }
                 if !live || !tools.on || !tools.given {
                     continue;
@@ -443,26 +476,75 @@ impl Chats {
                 };
                 if let Some(wait) = wait {
                     tools.line = Connection::Opening(wait);
-                    opens.push(chat.id.clone());
+                    tools.attempt += 1;
+                    opens.push((chat.id.clone(), tools.attempt));
                 }
                 let run = tools.turn(works).into_iter();
                 runs.extend(run.map(|(call, want)| (chat.id.clone(), call, want)));
             }
         }
-        for id in opens {
-            line::open(&self.state, host, &id);
+        for (id, attempt) in opens {
+            line::open(&self.state, host, &id, attempt);
         }
         for (id, call, want) in runs {
             run(&self.state, host, id, call, want);
         }
         for (owner, id) in starts {
-            if let Err(error) = self.resume(host, &owner, &id)
-                && let Some(tools) = tools(&mut lock(&self.state), &id)
-            {
-                tools.error = Some(error);
+            let resumed = self.resume(host, &owner, &id);
+            let mut state = lock(&self.state);
+            let (Some(chat), Err(error)) = (state.chat_mut(&id), resumed) else {
+                continue;
+            };
+            if let Some(on) = &mut chat.host {
+                on.tools.error = Some(error.clone());
             }
+            chat.drop_waiting();
+            state.settle(host, &id, &error);
         }
     }
+}
+
+/// Shares the folder at `path` with the chat `id` of who sent `reply`, once a
+/// thread looked at where it is: its disk may be slow, or gone.
+fn share(
+    shared: &Shared,
+    host: &Handle,
+    (from, id): (&str, &str),
+    path: &Path,
+    reply: Value,
+) -> Result<(), String> {
+    let (worker, host, path) = (Arc::clone(shared), host.clone(), path.to_owned());
+    let (from, id) = (from.to_owned(), id.to_owned());
+    let add = move || {
+        let picked = files::pick(&path, home().as_deref());
+        let mut state = lock(&worker);
+        if state.detached {
+            return;
+        }
+        let ours = state
+            .chat(&id)
+            .is_some_and(|chat| chat.owner == owner(&from));
+        let tools = tools(&mut state, &id).filter(|_| ours);
+        let result = tools
+            .ok_or_else(|| "no such chat on another computer".to_owned())
+            .and_then(|tools| files::add(&mut tools.folders, picked?));
+        if result.is_ok() {
+            state.unsaved = true;
+            state.touch(&id);
+        }
+        drop(state);
+        let mut answer = json!({ "action": "tools", "chat": id, "ok": result.is_ok(),
+            "reply": reply });
+        if let Err(error) = result {
+            answer["error"] = json!(error);
+        }
+        send(&host, &from, &answer);
+        host.wake();
+    };
+    let spawned = thread::Builder::new()
+        .name("chat-folder".to_owned())
+        .spawn(add);
+    spawned.map(|_| ()).map_err(|error| error.to_string())
 }
 
 /// Why the tools of `chat`, on the computer `on`, can't be turned on now.
@@ -497,7 +579,9 @@ fn refused(state: &State, chat: &Chat, on: &super::Host) -> Option<String> {
     let background = chat.transcript.as_ref();
     let background =
         background.is_some_and(|told| told.activities.iter().any(|one| one.is_running()));
-    if working(chat) || background || !chat.held.is_empty() {
+    let sent = state.pending.values();
+    let sent = sent.filter(|sent| sent.chat == chat.id && sent.action == "prompt");
+    if working(chat) || background || chat.waiting() > 0 || sent.count() > 0 {
         return Some("Its agent is at work: turn them on once it is done.".to_owned());
     }
     None
@@ -507,9 +591,6 @@ impl Tools {
     /// What else `{ tools = .. }` may say.
     fn change(&mut self, message: &Value) -> Result<(), String> {
         let text = |key: &str| message[key].as_str();
-        if let Some(path) = text("add_folder") {
-            return files::add(&mut self.folders, Path::new(path), home().as_deref());
-        }
         if let Some(name) = text("drop_folder") {
             self.folders.retain(|folder| folder.name != name);
             return Ok(());

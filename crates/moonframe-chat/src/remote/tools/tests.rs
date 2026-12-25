@@ -227,8 +227,8 @@ fn asked(dir: &Path) -> Tools {
         given: true,
         ..Tools::default()
     };
-    let add = json!({ "add_folder": taxes });
-    tools.change(&add).unwrap();
+    let real = files::pick(&taxes, None).unwrap();
+    files::add(&mut tools.folders, real).unwrap();
     call(&mut tools, "read_file", "Taxes/a.txt");
     tools
 }
@@ -346,4 +346,110 @@ fn a_call_that_waits_ends_with_its_chat() {
     ended.args(["-c", &there::end(&pair.place)]);
     assert!(ended.stdout(Stdio::null()).status().unwrap().success());
     assert!(server.hears().contains("turned these tools off"));
+}
+
+#[test]
+fn a_shared_folder_keeps_the_name_the_chat_knows_it_by() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut tools = Tools::default();
+    for one in ["a/Notes", "b/Notes"] {
+        fs::create_dir_all(dir.path().join(one)).unwrap();
+        let real = files::pick(&dir.path().join(one), None).unwrap();
+        files::add(&mut tools.folders, real).unwrap();
+    }
+    tools.change(&json!({ "drop_folder": "Notes" })).unwrap();
+    assert_eq!(tools.folders[0].name, "Notes 2");
+    let again = Tools::restore(&tools.record().unwrap());
+    assert_eq!(again.folders, tools.folders);
+}
+
+/// A chat with tools on another computer, live and at rest.
+fn live(dir: &Path) -> (Chats, Handle, crate::tests::Seen) {
+    let (chats, host, seen) = crate::tests::chats(
+        dir,
+        r#"{ "starters": ["chat"], "store": "STORE", "program": "/nowhere/sheprd-acp" }"#,
+    );
+    let mut on = crate::remote::Host::new("box".to_owned(), "The box".to_owned());
+    (on.tools.on, on.tools.given) = (true, true);
+    let cwd = "/home/me/moonframe/chats/0123456789abcdef0123456789abcdef/window-3".to_owned();
+    lock(&chats.state).chats.push(Chat {
+        host: Some(on),
+        phase: Phase::Live,
+        ..Chat::starting("c".to_owned(), "chat".to_owned(), "claude".to_owned(), cwd)
+    });
+    (chats, host, seen)
+}
+
+fn pipe() -> Line {
+    Line::to_nobody()
+}
+
+#[test]
+fn an_older_connection_says_nothing_of_the_one_there_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let (chats, ..) = live(dir.path());
+    let mut state = lock(&chats.state);
+    let up = |state: &mut State| matches!(tools(state, "c").unwrap().line, Connection::Up(_));
+    let opening = |state: &mut State, attempt| {
+        let tools = tools(state, "c").unwrap();
+        tools.line = Connection::Opening(FIRST);
+        tools.attempt = attempt;
+    };
+    opening(&mut state, 1);
+    assert!(opened(&mut state, "c", 1, pipe()));
+    // Let go of, and made anew, before the first one ended.
+    tools(&mut state, "c").unwrap().hang_up();
+    opening(&mut state, 2);
+    ended(&mut state, "c", 1);
+    assert!(!opened(&mut state, "c", 1, pipe()));
+    assert!(opened(&mut state, "c", 2, pipe()));
+    ended(&mut state, "c", 1);
+    assert!(up(&mut state));
+    // Its program was started again: the folder that connection reads is gone.
+    tools(&mut state, "c").unwrap().started(true, true);
+    assert!(!up(&mut state));
+    // Nor does one come up that was let go of while it was made.
+    opening(&mut state, 3);
+    tools(&mut state, "c").unwrap().over();
+    assert!(!opened(&mut state, "c", 3, pipe()));
+}
+
+#[test]
+fn what_is_sent_while_it_starts_again_waits_for_the_next_program() {
+    use moonframe_providers::Native as _;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut chats, host, seen) = live(dir.path());
+    let ((_, writer), _server) = crate::connection::pair();
+    {
+        let mut state = lock(&chats.state);
+        state.chats[0].writer = Some(writer);
+        tools(&mut state, "c").unwrap().restarts = Restarts::Ending;
+    }
+    let ask =
+        |text: &str| crate::tests::message(&json!({ "prompt": text, "chat": "c" }).to_string());
+    chats.receive(&host, "chat", ask("one"));
+    chats.send_held();
+    assert_eq!(lock(&chats.state).chats[0].held.len(), 1);
+    // Its program ended, and it is not there for anyone else to start.
+    assert!(!crate::link::dropped(
+        &chats.state,
+        &host,
+        "c",
+        Some("over")
+    ));
+    chats.receive(&host, "chat", ask("two"));
+    assert_eq!(lock(&chats.state).chats[0].held.len(), 2);
+    assert!(crate::tests::replies(&seen).is_empty());
+    assert!(chats.resume(&host, "chat", "c").is_err());
+    // One that can't be started again answers them.
+    tools(&mut lock(&chats.state), "c").unwrap().restarts = Restarts::Starting;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while crate::tests::replies(&seen).len() < 2 {
+        assert!(Instant::now() < deadline);
+        chats.tick(&host);
+        thread::sleep(Duration::from_millis(5));
+    }
+    let state = lock(&chats.state);
+    assert_eq!(state.chats[0].waiting(), 0);
+    assert!(!state.chats[0].restarts() && state.pending.is_empty());
 }

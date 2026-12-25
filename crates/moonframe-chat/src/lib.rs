@@ -712,7 +712,7 @@ impl Chats {
                 .map(Some)
             },
             "look_host" => self.look_host(message),
-            "tools" => self.set_tools(host, owner, message),
+            "tools" => self.set_tools(host, (from, owner), message),
             "start" => self.start_chat(host, owner, message).map(Some),
             "warm" => {
                 // Nothing waits on it: a chat it can't start ahead says why
@@ -834,6 +834,7 @@ fn send_command(
     let (command, answered) = auto::mark(state, id, command);
     let suggests = state.suggests;
     let waits = hold::waits(state, id, &command);
+    let restarts = state.chat(id).is_some_and(Chat::restarts);
     let chat = state
         .chat_mut(id)
         .filter(|chat| chat.owner == owner(from))
@@ -847,7 +848,7 @@ fn send_command(
                 return Err("the chat's program did not take it".to_owned());
             }
         },
-        None if !matches!(chat.phase, Phase::Starting | Phase::Reconnecting) => {
+        None if !restarts && !matches!(chat.phase, Phase::Starting | Phase::Reconnecting) => {
             return Err("the chat is not running".to_owned());
         },
         _ => {

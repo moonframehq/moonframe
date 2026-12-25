@@ -187,6 +187,9 @@ impl Chats {
             if !matches!(chat.phase, Phase::Ended(_) | Phase::Failed(_)) {
                 return Err("the chat is still running".to_owned());
             }
+            if chat.restarts() {
+                return Err("the chat is starting again already".to_owned());
+            }
             if let Some(why) = chat.lost().filter(|_| keeps) {
                 chat.phase = Phase::Failed(why.clone());
                 state.dirty = true;

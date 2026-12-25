@@ -3,10 +3,13 @@
 //! that is on this computer. Links are followed first, and what they lead to
 //! has to be in the folder too. Nothing hidden (`.git`, `.env`) is read or told.
 
-use std::{
-    fs::{self, File},
-    io::{Read, Seek, SeekFrom},
-    path::{Component, Path, PathBuf},
+use {
+    super::exact::{self, About},
+    serde_json::{Value, json},
+    std::{
+        io::{self, Read, Seek, SeekFrom},
+        path::{Component, Path, PathBuf},
+    },
 };
 
 /// The most of a file one call answers, in bytes, and names of a folder.
@@ -32,12 +35,9 @@ pub(super) struct Target {
     there: bool,
 }
 
-/// Adds the folder at `path`, which the user picked, to `folders`.
-pub(super) fn add(
-    folders: &mut Vec<Folder>,
-    path: &Path,
-    home: Option<&Path>,
-) -> Result<(), String> {
+/// Where the folder at `path`, which the user picked, really is, if it may be
+/// shared. It waits on the disk, which may be one of the network.
+pub(super) fn pick(path: &Path, home: Option<&Path>) -> Result<PathBuf, String> {
     let real = path.canonicalize().map_err(|error| error.to_string())?;
     if !real.is_dir() || real.to_str().is_none() {
         return Err("that is not a folder that can be shared".to_owned());
@@ -46,6 +46,11 @@ pub(super) fn add(
     if real.parent().is_none() || home.is_some_and(|home| home.starts_with(&real)) {
         return Err("that is all of your files: pick a folder among them".to_owned());
     }
+    Ok(real)
+}
+
+/// Adds the folder `real`, as [`pick`] has it, to `folders`.
+pub(super) fn add(folders: &mut Vec<Folder>, real: PathBuf) -> Result<(), String> {
     if folders.iter().any(|folder| folder.path == real) {
         return Ok(());
     }
@@ -60,6 +65,24 @@ pub(super) fn add(
         .unwrap_or(name);
     folders.push(Folder { name, path: real });
     Ok(())
+}
+
+impl Folder {
+    pub(super) fn record(&self) -> Value {
+        json!({ "name": self.name, "path": self.path })
+    }
+
+    /// From [`Self::record`], with the name the chat knows it by. Whether it
+    /// is still there is looked at as it is read: nothing is followed out of
+    /// it even if a link took its place.
+    pub(super) fn restore(record: &Value) -> Option<Self> {
+        let name = record["name"].as_str().filter(|name| !name.is_empty())?;
+        let path = PathBuf::from(record["path"].as_str()?);
+        path.is_absolute().then(|| Self {
+            name: name.to_owned(),
+            path,
+        })
+    }
 }
 
 /// What `asked` names in one of `folders`. One that is not there is a target
@@ -140,27 +163,28 @@ pub(super) fn list(folders: &[Folder], target: &Target) -> Result<String, String
         .iter()
         .find(|folder| target.path.starts_with(&folder.path))
         .ok_or_else(|| NOT_SHARED.to_owned())?;
-    let read = fs::read_dir(&target.path).map_err(|error| error.to_string())?;
+    let read = exact::entries(&target.path).map_err(|error| error.to_string())?;
     let mut found: Vec<(bool, String)> = Vec::new();
-    for entry in read.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
+    for (name, about) in read {
         // One that can't be asked for by its name is not told.
         if hidden(&name) || name.chars().any(odd) {
             continue;
         }
-        let Ok(real) = entry.path().canonicalize() else {
-            continue;
+        let about = match about {
+            About::Link => {
+                let real = target.path.join(&name).canonicalize();
+                let real = real.ok().filter(|real| {
+                    let inner = real.strip_prefix(&root.path);
+                    inner.is_ok_and(open)
+                });
+                real.map_or(About::Other, |real| exact::about(&real))
+            },
+            about => about,
         };
-        if !real.strip_prefix(&root.path).is_ok_and(open) {
-            continue;
-        }
-        let Ok(about) = real.metadata() else {
-            continue;
-        };
-        if about.is_dir() {
-            found.push((false, format!("{name}/")));
-        } else if about.is_file() {
-            found.push((true, format!("{name} ({} bytes)", about.len())));
+        match about {
+            About::File(size) => found.push((true, format!("{name} ({size} bytes)"))),
+            About::Folder => found.push((false, format!("{name}/"))),
+            About::Link | About::Other => {},
         }
     }
     if found.is_empty() {
@@ -182,12 +206,14 @@ pub(super) fn list(folders: &[Folder], target: &Target) -> Result<String, String
 /// The text of the file `target` from the byte `offset`, at most [`PAGE`].
 pub(super) fn read(target: &Target, offset: u64) -> Result<String, String> {
     const NO_FILE: &str = "There is no such file.";
-    // Looked at first: opening what is no file, such as a pipe, may never end.
-    if !target.there || !target.path.is_file() {
+    if !target.there {
         return Err(NO_FILE.to_owned());
     }
-    let failed = |error: std::io::Error| error.to_string();
-    let mut file = File::open(&target.path).map_err(failed)?;
+    let failed = |error: io::Error| error.to_string();
+    let mut file = exact::file(&target.path).map_err(|error| match error.kind() {
+        io::ErrorKind::PermissionDenied => failed(error),
+        _ => NO_FILE.to_owned(),
+    })?;
     let size = file.metadata().map_err(failed)?.len();
     file.seek(SeekFrom::Start(offset)).map_err(failed)?;
     let mut bytes = Vec::new();
@@ -223,7 +249,14 @@ pub(super) fn read(target: &Target, offset: u64) -> Result<String, String> {
 #[cfg(all(test, unix))]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use {super::*, std::os::unix::fs::symlink};
+    use {
+        super::*,
+        std::{fs, os::unix::fs::symlink},
+    };
+
+    fn share(folders: &mut Vec<Folder>, path: &Path, home: Option<&Path>) -> Result<(), String> {
+        add(folders, pick(path, home)?)
+    }
 
     fn shared(dir: &Path) -> Vec<Folder> {
         let taxes = dir.join("Taxes");
@@ -238,7 +271,7 @@ mod tests {
         symlink(taxes.join("2025"), taxes.join("last")).unwrap();
         symlink(dir, taxes.join("up")).unwrap();
         let mut folders = Vec::new();
-        add(&mut folders, &taxes, None).unwrap();
+        share(&mut folders, &taxes, None).unwrap();
         folders
     }
 
@@ -275,6 +308,22 @@ mod tests {
     }
 
     #[test]
+    fn a_file_swapped_for_a_link_after_the_user_said_yes_is_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let folders = shared(dir.path());
+        let file = find(&folders, "Taxes/2025/a.txt").unwrap();
+        let folder = find(&folders, "Taxes/2025").unwrap();
+        let year = dir.path().join("Taxes/2025");
+        fs::remove_dir_all(&year).unwrap();
+        let out = dir.path().join("out");
+        fs::create_dir(&out).unwrap();
+        fs::write(out.join("a.txt"), "secret").unwrap();
+        symlink(&out, &year).unwrap();
+        assert_eq!(read(&file, 0).unwrap_err(), "There is no such file.");
+        assert!(list(&folders, &folder).is_err());
+    }
+
+    #[test]
     fn a_folder_tells_only_what_can_be_asked_for() {
         let dir = tempfile::tempdir().unwrap();
         let folders = shared(dir.path());
@@ -293,11 +342,11 @@ mod tests {
         fs::create_dir_all(home.join("b/Notes")).unwrap();
         let mut folders = Vec::new();
         for all in [Path::new("/"), dir.path(), &home, &home.join("a/..")] {
-            assert!(add(&mut folders, all, Some(&home)).is_err(), "{all:?}");
+            assert!(share(&mut folders, all, Some(&home)).is_err(), "{all:?}");
         }
-        assert!(add(&mut folders, &home.join("none"), Some(&home)).is_err());
+        assert!(share(&mut folders, &home.join("none"), Some(&home)).is_err());
         for one in ["a/Notes", "b/Notes", "a/Notes"] {
-            add(&mut folders, &home.join(one), Some(&home)).unwrap();
+            share(&mut folders, &home.join(one), Some(&home)).unwrap();
         }
         let names: Vec<&str> = folders.iter().map(|folder| folder.name.as_str()).collect();
         assert_eq!(names, ["Notes", "Notes 2"]);

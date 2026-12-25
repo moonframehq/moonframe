@@ -255,12 +255,18 @@ fn a_file_here_is_read_there(
     app.anew();
     app.send(&json!({ "tools": chat, "on": true }));
     assert_eq!(app.answer("tools")["ok"], true, "{}", app.last());
+    // What is sent meanwhile is for the program that has them.
+    app.send(&json!({ "prompt": "kept", "chat": chat }));
     app.chat("it has them", |chat| {
         let tools = &chat["host"]["tools"];
         chat["status"] == "live" && tools["on"] == true && tools["busy"] == false
     });
     assert_ne!(before, there.pid());
+    app.shows("heard kept");
+    assert_eq!(app.answer("prompt")["ok"], true, "{}", app.last());
+    app.anew();
     app.send(&json!({ "tools": chat, "add_folder": shared }));
+    assert_eq!(app.answer("tools")["ok"], true, "{}", app.last());
 
     // It asks with the real path, and gets nothing before the user said yes.
     app.anew();
@@ -283,6 +289,19 @@ fn a_file_here_is_read_there(
     app.chat("it is noticed", |chat| chat["status"] == "reconnecting");
     app.send(&json!({ "prompt": "read Taxes/a.txt", "chat": chat }));
     app.wait("it is told again", |_| {
+        fs::read_to_string(&told).ok().filter(|t| t.ends_with('\n'))
+    });
+    fs::remove_file(&told).unwrap();
+
+    // Its program ends and goes on: its calls come to the new folder of it.
+    app.anew();
+    kill(&there.pid());
+    there.cut();
+    app.chat("it ended", |chat| chat["status"] == "ended");
+    app.send(&json!({ "resume": chat }));
+    app.chat("it runs again", |chat| chat["status"] == "live");
+    app.send(&json!({ "prompt": "read Taxes/a.txt", "chat": chat }));
+    app.wait("it is told by the next one", |_| {
         fs::read_to_string(&told).ok().filter(|t| t.ends_with('\n'))
     });
     fs::remove_file(&told).unwrap();
