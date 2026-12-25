@@ -4,7 +4,7 @@
 use {
     crate::{
         Chats, Phase, attach, end_chat, history::Ask, lock, missing, place, program, recording,
-        versions,
+        remote, versions,
     },
     moonframe_providers::Handle,
     serde_json::{Value, json},
@@ -149,7 +149,7 @@ impl Chats {
                     },
                     Err(error) => {
                         chat.phase = Phase::Failed(error.clone());
-                        chat.held.clear();
+                        chat.drop_waiting();
                         state.settle(&host, &id, &error);
                         state.touch(&id);
                     },
@@ -177,7 +177,7 @@ impl Chats {
         owner: &str,
         id: &str,
     ) -> Result<Option<Value>, String> {
-        let (agent, cwd, session) = {
+        let (agent, cwd, session, there) = {
             let mut state = lock(&self.state);
             let keeps = state.history.on();
             let chat = state
@@ -186,6 +186,9 @@ impl Chats {
                 .ok_or_else(|| "no such chat".to_owned())?;
             if !matches!(chat.phase, Phase::Ended(_) | Phase::Failed(_)) {
                 return Err("the chat is still running".to_owned());
+            }
+            if chat.restarts() {
+                return Err("the chat is starting again already".to_owned());
             }
             if let Some(why) = chat.lost().filter(|_| keeps) {
                 chat.phase = Phase::Failed(why.clone());
@@ -201,8 +204,13 @@ impl Chats {
                 chat.agent.clone(),
                 PathBuf::from(&chat.cwd),
                 chat.session.clone(),
+                chat.host.is_some(),
             )
         };
+        if there {
+            self.launch_there(host, id, session);
+            return Ok(Some(json!({ "chat": id })));
+        }
         self.launch(host, id, &agent, &cwd, session);
         Ok(Some(json!({ "chat": id })))
     }
@@ -229,7 +237,9 @@ impl Chats {
             state.history.forget(id, Some(ask));
         }
         state.unsaved |= chat.agent != recording::AGENT;
+        state.leave(&chat);
         drop(state);
+        remote::go_on(&self.state);
         versions::closed(&self.state, &[(chat.id.clone(), chat.cwd.clone())]);
         end_chat(&mut chat);
         #[cfg(unix)]

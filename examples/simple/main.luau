@@ -232,7 +232,7 @@ local function tells(state: State, app: any): any
 	for id, found in (simple_apps { app = app, chats = all_chats(state, app) } :: any).all do
 		table.insert(apps, { id = id, title = found.title, kept = found.kept, shown = id == state.app })
 	end
-	local told: { [string]: any } = { apps = apps, chats = chats, list_open = state.history, window_hidden = state.alone, saved_uis = app.chat and app.chat.saved }
+	local told: { [string]: any } = { apps = apps, chats = chats, list_open = state.history, window_hidden = state.alone, saved_uis = app.chat and app.chat.saved, opens_with = state.start }
 	local folders: { any } = {}
 	for _, folder in (app.chat and app.chat.history and app.chat.history.folders) or {} do
 		table.insert(folders, { id = folder.id, name = folder.name })
@@ -661,7 +661,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg.open_ui then
 		return state, open_saved(state, msg.open_ui)
 	elseif msg.start_with then
-		state.start = msg.start_with
+		state.start = msg.value or msg.start_with
 	elseif msg.seed ~= nil then
 		-- A chat already begun keeps its own window: this is for a new one.
 		fresh(state)
@@ -755,8 +755,8 @@ local function step(state: State, msg: any): (State?, { any }?)
 		if string.match(msg.url or "", "^https?://") then
 			return state, { { to = "app:open", msg = msg.url } }
 		end
-	elseif msg.carry_on then
-		-- From `provider:past`, for the chat the user picked in `chats-window`.
+	elseif msg.carry_on then -- From `provider:past`, for the chat picked in `chats-window` or the app Agents.
+		state.app = nil
 		return state, { { to = "provider:chat", msg = { start = msg.carry_on.app, load = msg.carry_on.session, cwd = msg.carry_on.cwd, id = msg.carry_on.title } } }
 	elseif msg.forget then
 		return forget(state, msg.forget, msg.window or window_number(msg.cwd))
@@ -888,8 +888,9 @@ return mod<<State>> {
 		end
 		local seed: any = opened or (if empty then entry(app, "saved", state.seed) else nil)
 		local written = chat ~= nil and table.find(app.mods, `window-{chat.window}`) ~= nil
-		-- What someone sent, or an example, runs as a mod of its own, or of the app's.
-		local received = if copy and copy.window then `received:{copy.id}` elseif example then example.mod or `received:example-{example.id}` else nil
+		local live = chat and record(app, chat.chat)
+		-- What someone sent, an example or a chat elsewhere runs as a mod of its own, or of the app's.
+		local received = if copy and copy.window then `received:{copy.id}` elseif example then example.mod or `received:example-{example.id}` elseif live and live.host then live.host.mod else nil
 		local window_mod = if received and table.find(app.mods, received) then received elseif written and chat then `window-{chat.window}` elseif opened then opened.id else nil
 		local shown = if opened then kind_of(app, opened.id) else chat and window_of(app, chat.window)
 		local raw_place = if example and example.mod then (kind_of(app, example.mod) or {}).props elseif received and window_mod then app.received and app.received[window_mod] else shown and shown.props
@@ -920,7 +921,7 @@ return mod<<State>> {
 		local has_panel = has_tabs or chat ~= nil
 		local wanted = state.panel == true or (has_tabs and state.panel == nil)
 		local has_status = filled "status" or filled "status-right"
-		local apps: any = simple_apps { app = app, chats = all_chats(state, app), schedules = state.app == "schedules" }
+		local apps: any = simple_apps { app = app, chats = all_chats(state, app), open = state.app }
 		-- A launcher has no room for it; its button makes some.
 		local launcher = empty and not opened and (app.window.height or CHAT.height) < 300
 		local framed = apps.any and not launcher
@@ -932,7 +933,6 @@ return mod<<State>> {
 		-- In a window too narrow for it too, its button makes room.
 		local beside_panel = rail + (if sidebar then SIDEBAR else 0) + (if beside then BOTH_BESIDE_PANEL else BESIDE_PANEL)
 		local panel = has_panel and wanted and not launcher and (app.window.width or CHAT.width) >= beside_panel + PANEL
-		local live = chat and record(app, chat.chat)
 		-- What packages show takes, once there is room.
 		local around = rail + (if has_sidebar and state.sidebar then SIDEBAR else 0) + (if has_panel and wanted then PANEL else 0)
 		local mac = app.window.platform == "macos" and not app.window.fullscreen
@@ -972,7 +972,7 @@ return mod<<State>> {
 			state.refused and ui.row { class = "simple-refused", shrink = false, justify = "center", ui.text { state.refused, size = "small", tone = "warning", wrap = true } },
 			body,
 			simple_helpers {
-				service = service,
+				service = service, hidden = app.window.hidden,
 				fresh = not chat and not state.history,
 				begin = state.begin ~= nil,
 				tight = (app.window.width or ROOM.width) - taken.width <= CHAT.width,

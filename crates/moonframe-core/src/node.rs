@@ -524,7 +524,8 @@ pub struct Polyline {
     pub color: Option<crate::Color>,
     /// The stroke's width in pixels; a straight one may be as wide as a box.
     pub stroke: f32,
-    pub dashed: bool,
+    /// The pixels drawn and left out, over and over; none for a whole line.
+    pub dash: Option<[f32; 2]>,
     /// Rounds each corner by this many pixels, as an elbow connector does.
     pub radius: f32,
     /// Which ends get an arrowhead.

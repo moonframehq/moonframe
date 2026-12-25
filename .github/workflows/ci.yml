@@ -352,7 +352,7 @@ jobs:
         with:
           tool: just@1.58.0,taplo@0.10.0
           fallback: none
-      - run: just check-file-size check-sorted check-invariants test-sealed-bundles
+      - run: just check-file-size check-sorted check-invariants commonplace-plugin-check test-sealed-bundles
       - if: needs.changes.outputs.lint != 'true'
         run: taplo fmt --check
       - if: needs.changes.outputs.site == 'true'
@@ -789,7 +789,11 @@ jobs:
   release:
     name: Release
     needs: ci-passed
+    # The gate's result by name: without a status function, `if` also needs
+    # every job upstream of the gate to have succeeded, and those it lets
+    # skip would skip the release.
     if: >-
+      !cancelled() && needs.ci-passed.result == 'success' &&
       github.repository == 'moonframehq/moonframe' &&
       github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:

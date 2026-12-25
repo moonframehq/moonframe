@@ -10,8 +10,9 @@
 //!
 //! Messages (only from mods in provider.toml's `[settings] starters`, or
 //! component instances they drew; a chat obeys only the mod that started
-//! it; those in `keepers` may send only `keep_chats` and `hide_examples`, and the
-//! `components` only `history`, `read_chat` and `search`).
+//! it; those in `keepers` may send only `keep_chats`, `hide_examples`,
+//! `menu_bar` and `new_chat_keys`, see `quick`, and the `components` only
+//! `history`, `read_chat` and `search`).
 //! Each may carry an `id`, which its answer `{ reply = id, action, ok,
 //! error? }` carries back to the sender:
 //! - `{ start = "<agent>", cwd?, load?, context? }` starts a chat in `cwd`
@@ -28,6 +29,13 @@
 //!   another agent started. With `builds = true` an agent changes the
 //!   window whose folder it works in, and reads the app's components, without
 //!   asking (see `own`).
+//!   `host = "<id>"` starts it on another of the user's computers, one of
+//!   `app.chat.hosts` (see `remote`), in a folder of its own there. With it
+//!   `start = ""` starts the agent `prefers` names, or, where that computer
+//!   lacks it, one it has; `modes[agent]` is then the mode it starts in.
+//!   `{machine}` in `context` becomes that computer's name.
+//! - `{ look_host = "<id>" }` asks such a computer which agents it has;
+//!   `{ look_host = true }` reads which computers there are.
 //! - `{ warm = "<agent>", .. }`, with what `start` takes but `load` and
 //!   `context`, starts the agent ahead: the next `start` that asks for the
 //!   same takes it, with no wait (see `warm`). Not answered.
@@ -70,18 +78,23 @@
 //! - Anything else looks for agents again and publishes.
 //!
 //! `app.chat` is `{ available, reason?, warning?, program, agents, default,
-//! cwd, chats, controls, list_only_mods? }`, where `controls[agent]` is `{ name,
+//! cwd, chats, controls, hosts, list_only_mods? }`, where `controls[agent]` is `{ name,
 //! mode?, model?, effort?, settings }`, the pickers of a chat not started yet, in the shape
 //! of a chat's `view` (none before the agent first ran); a chat is `{ id,
 //! owner, agent, cwd, created, status, error?, session?, favorite, waiting,
-//! asks?, unread, view? }`, with `status` `"starting" "live" "reconnecting" "ended"
+//! asks?, unread, view?, host? }`, with `status` `"starting" "live" "reconnecting" "ended"
 //! "failed"`, `waiting` while its agent asks something, `asks` what kind of
 //! thing (`"question"`, one with choices, or `"permission"`), `unread` once
 //! a turn ended while no window showed it, until one does (only in an app
 //! that keeps a history), and `view` what a view draws (see
 //! moonframe-chat-view's `ChatView`): whole for the chats shown, its last
 //! rows for the others. With `[settings] raw = true` a chat also carries
-//! herdr's own `transcript` (see `project`). `default` is the agent a new
+//! herdr's own `transcript` (see `project`). `host` is the computer a chat runs
+//! on, nil for this one: `{ id, name, away?, mod?, tools }`, with why it can't be
+//! reached now, the mod its window runs as, and what of this computer its agent
+//! may use, which `{ tools = chat, .. }` changes (see `remote::tools`). `hosts` are the user's others:
+//! `{ id, name, state, error?, agents?, controls? }`, with `state` `"unknown"
+//! "looking" "failed" "ready"`. `default` is the agent a new
 //! chat starts with: `[settings] agent`, or while that is not installed here
 //! the first that is (see `missing`). `[settings] keep` is how many
 //! chats are remembered (24, at most 200) before the oldest ended ones go.
@@ -122,7 +135,9 @@ mod place;
 mod program;
 mod project;
 mod publish;
+mod quick;
 mod recording;
+mod remote;
 mod room;
 #[cfg(unix)]
 mod scheduler;
@@ -168,7 +183,10 @@ pub(crate) struct Chat {
     pub(crate) id: String,
     pub(crate) owner: String,
     pub(crate) agent: String,
+    /// A path on `host`, when that is set: never to be read here.
     pub(crate) cwd: String,
+    /// The computer its agent runs on, when that is another (see `remote`).
+    pub(crate) host: Option<remote::Host>,
     pub(crate) created: u64,
     pub(crate) pid: Option<u32>,
     pub(crate) endpoint: Option<EndpointId>,
@@ -203,6 +221,7 @@ impl Chat {
             owner,
             agent,
             cwd,
+            host: None,
             created: now_ms(),
             pid: None,
             endpoint: None,
@@ -270,10 +289,14 @@ pub(crate) struct State {
     pub(crate) history: history::History,
     /// Versions of the chats' windows, and the UIs saved from them.
     pub(crate) versions: versions::Versions,
+    /// Chats on the user's other computers.
+    pub(crate) remote: remote::Remote,
     /// Auto, by chat.
     pub(crate) autos: auto::Autos,
     /// The apps kept in the activity bar, and those taken off it.
     pub(crate) bar: bar::Bar,
+    /// A new chat from any other app.
+    pub(crate) quick: quick::Quick,
 }
 
 impl State {
@@ -288,7 +311,7 @@ impl State {
     }
 
     /// Answers, with `why`, every command `chat` never acknowledged, keeping
-    /// commands still buffered in `chat.held` when `include_held` is false so
+    /// commands still buffered in `chat.held`, or waiting for their files, when `include_held` is false so
     /// a reconnect cannot execute a command the caller was already told failed.
     pub(crate) fn settle_with_held(
         &mut self,
@@ -301,7 +324,10 @@ impl State {
             Vec::new()
         } else {
             self.chat(chat)
-                .map(|c| c.held.iter().map(|(id, _)| *id).collect())
+                .map(|c| {
+                    let held = c.held.iter().map(|(id, _)| *id);
+                    held.chain(c.uploading()).collect()
+                })
                 .unwrap_or_default()
         };
         let unanswered: Vec<CommandId> = self
@@ -311,13 +337,19 @@ impl State {
             .map(|(id, _)| *id)
             .collect();
         for id in unanswered {
-            if let Some(pending) = self.pending.remove(&id) {
-                let answer = json!({
-                    "reply": pending.reply, "action": pending.action, "ok": false, "error": why,
-                });
-                send(host, &pending.to, &answer);
-            }
+            self.refuse(host, id, why);
         }
+    }
+
+    /// Answers the command `id`, with `why` it is not done.
+    pub(crate) fn refuse(&mut self, host: &Handle, id: CommandId, why: &str) {
+        let Some(pending) = self.pending.remove(&id) else {
+            return;
+        };
+        let answer = json!({
+            "reply": pending.reply, "action": pending.action, "ok": false, "error": why,
+        });
+        send(host, &pending.to, &answer);
     }
 
     /// Answers, with `why`, every command `chat` never acknowledged.
@@ -480,6 +512,7 @@ impl Native for Chats {
             // permission before the worker has recovered durable guards.
             lock(&self.state).scheduler.begin_recovery();
         }
+        self.find_hosts(&settings);
         self.restore(host);
         self.launched();
         let kept = self
@@ -520,6 +553,7 @@ impl Native for Chats {
         // Before anything starts the next turn.
         versions::watch(&self.state, host);
         self.send_held();
+        self.tick_remote(host);
         self.drive_autos();
         #[cfg(unix)]
         self.tick_scheduler(host);
@@ -581,6 +615,7 @@ impl Drop for Chats {
     fn drop(&mut self) {
         let mut state = lock(&self.state);
         state.detached = true;
+        state.hang_up();
         let recordings: Vec<Chat> = state
             .chats
             .extract_if(.., |chat| chat.agent == recording::AGENT)
@@ -617,7 +652,7 @@ impl Drop for Chats {
 }
 
 /// What a page of settings may change, without driving chats.
-const KEEPS: &[&str] = &["hide_examples", "keep_chats"];
+const KEEPS: &[&str] = &["hide_examples", "keep_chats", "menu_bar", "new_chat_keys"];
 
 type Handled = Option<(&'static str, Result<Option<Value>, String>)>;
 
@@ -653,6 +688,7 @@ impl Chats {
                 state.copies.unpin(host.origin().window());
             }
             if message.get("wake") == Some(&Value::Bool(true)) {
+                lock(&self.state).reach(chat);
                 self.wake(host, owner(from), chat);
             }
             return None;
@@ -678,6 +714,8 @@ impl Chats {
                 )
                 .map(Some)
             },
+            "look_host" => self.look_host(message),
+            "tools" => self.set_tools(host, (from, owner), message),
             "start" => self.start_chat(host, owner, message).map(Some),
             "warm" => {
                 // Nothing waits on it: a chat it can't start ahead says why
@@ -706,6 +744,9 @@ impl Chats {
             },
             "favorite" => keep::favorite(&self.state, owner, message),
             "keep_app" | "drop_app" => bar::handle(&self.state, action, message),
+            action if quick::ACTIONS.contains(&action) => {
+                quick::handle(&self.state, action, message)
+            },
             "close" => {
                 let id = text("close").unwrap_or_default();
                 self.close(host, (from, owner), id, message)
@@ -740,17 +781,7 @@ impl Chats {
                 match command {
                     Ok(command) => {
                         let reply = message.get("id").cloned().unwrap_or_else(|| json!(action));
-                        let sent = self.command(from, id, command, reply, action);
-                        // The start's context belongs to the first prompt sent,
-                        // even one that brought its own instead.
-                        if action == "prompt"
-                            && sent.is_ok()
-                            && let Some(chat) = lock(&self.state).chat_mut(id)
-                        {
-                            chat.context = None;
-                            chat.fresh = false;
-                        }
-                        sent
+                        self.command(from, id, command, reply, action)
                     },
                     Err(error) => Err(error),
                 }
@@ -769,44 +800,15 @@ impl Chats {
         reply: Value,
         action: &'static str,
     ) -> Result<Option<Value>, String> {
-        let mut state = lock(&self.state);
-        let (command, answered) = auto::mark(&state, id, command);
-        let suggests = state.suggests;
-        let waits = hold::waits(&state, id, &command);
-        let chat = state
-            .chat_mut(id)
-            .filter(|chat| chat.owner == owner(from))
-            .ok_or_else(|| "no such chat".to_owned())?;
-        let command_id = CommandId::random();
-        match chat.writer.as_mut() {
-            Some(writer) if !waits && chat.held.is_empty() => {
-                if !link::command(writer, command_id, command, suggests) {
-                    return Err("the chat's program did not take it".to_owned());
-                }
-            },
-            None if !matches!(chat.phase, Phase::Starting | Phase::Reconnecting) => {
-                return Err("the chat is not running".to_owned());
-            },
-            _ => {
-                if !chat.hold(command_id, command) {
-                    return Err("the chat is not ready yet".to_owned());
-                }
-            },
-        }
-        state.autos.answered(id, answered);
-        state.pending.insert(command_id, Pending {
-            chat: id.to_owned(),
-            to: from.to_owned(),
-            reply,
-            action,
-        });
-        // Answered when the program acknowledges it.
-        Ok(None)
+        send_command(&mut lock(&self.state), from, id, command, (reply, action))
     }
 
     /// `context`, after the words the app has for new chats while `id` is one.
     fn with_words(&self, id: &str, context: Option<String>) -> Option<String> {
-        let fresh = lock(&self.state).chat(id).is_some_and(|chat| chat.fresh);
+        // They are of the app's own tools, which an agent elsewhere has not.
+        let fresh = lock(&self.state)
+            .chat(id)
+            .is_some_and(|chat| chat.fresh && chat.host.is_none());
         let words = fresh.then(moonframe_providers::mcp::words).flatten();
         match (words, context) {
             (Some(words), Some(context)) => Some(format!("{context}\n\n{words}")),
@@ -824,13 +826,70 @@ impl Chats {
     }
 }
 
+/// Sends `command` as [`Chats::command`] does.
+fn send_command(
+    state: &mut State,
+    from: &str,
+    id: &str,
+    command: Command,
+    (reply, action): (Value, &'static str),
+) -> Result<Option<Value>, String> {
+    let (command, answered) = auto::mark(state, id, command);
+    let suggests = state.suggests;
+    let waits = hold::waits(state, id, &command);
+    let restarts = state.chat(id).is_some_and(Chat::restarts);
+    let chat = state
+        .chat_mut(id)
+        .filter(|chat| chat.owner == owner(from))
+        .ok_or_else(|| "no such chat".to_owned())?;
+    let command_id = CommandId::random();
+    let prompts = matches!(command, Command::Prompt { .. });
+    let uploads = chat.uploads(&command);
+    match chat.writer.as_mut() {
+        Some(writer) if !uploads && !waits && chat.held.is_empty() => {
+            if !link::command(writer, command_id, command, suggests) {
+                return Err("the chat's program did not take it".to_owned());
+            }
+        },
+        None if !restarts && !matches!(chat.phase, Phase::Starting | Phase::Reconnecting) => {
+            return Err("the chat is not running".to_owned());
+        },
+        _ => {
+            let kept = if uploads {
+                chat.upload(command_id, command)
+            } else {
+                chat.hold(command_id, command)
+            };
+            if !kept {
+                return Err("the chat is not ready yet".to_owned());
+            }
+        },
+    }
+    // The start's context belongs to the first prompt sent, even one that
+    // brought its own instead.
+    if prompts {
+        chat.context = None;
+        chat.fresh = false;
+    }
+    state.autos.answered(id, answered);
+    state.pending.insert(command_id, Pending {
+        chat: id.to_owned(),
+        to: from.to_owned(),
+        reply,
+        action,
+    });
+    // Answered when the program acknowledges it.
+    Ok(None)
+}
+
 /// Ends a chat's program, when it is still the one the chat started. It waits
 /// on other programs: `chat` is out of the state, and that unlocked.
 fn end_chat(chat: &mut Chat) {
     if let Some(writer) = chat.writer.take() {
         writer.close();
     }
-    let alive = chat.endpoint.as_ref().is_some_and(program::alive);
+    let here = chat.endpoint.as_ref().filter(|_| chat.host.is_none());
+    let alive = here.is_some_and(program::alive);
     if alive && let Some(pid) = chat.pid {
         program::end(pid);
     }

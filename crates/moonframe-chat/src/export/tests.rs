@@ -34,6 +34,7 @@ fn a_chat_is_exported_with_its_note_tools_pictures_and_files() {
     let source = Source {
         agent: "codex".to_owned(),
         cwd: dir.path().to_owned(),
+        there: false,
         created: 5,
         session: None,
         transcript: Some(transcript(json!([
@@ -82,6 +83,7 @@ fn a_chat_with_nothing_left_of_it_says_so() {
     let source = Source {
         agent: "codex".to_owned(),
         cwd: dir.path().to_owned(),
+        there: false,
         created: 0,
         session: None,
         transcript: None,
@@ -209,6 +211,7 @@ fn each_text_is_cleaned_by_itself() {
     let source = Source {
         agent: "codex".to_owned(),
         cwd: "/nowhere".into(),
+        there: false,
         created: 0,
         session: None,
         transcript: Some(transcript(json!([

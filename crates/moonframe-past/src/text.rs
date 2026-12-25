@@ -61,7 +61,7 @@ pub(crate) fn lines(bytes: &[u8]) -> impl DoubleEndedIterator<Item = Value> + '_
 }
 
 /// The text of a message's `content`: a string, or parts with a `text`.
-pub(crate) fn content(content: &Value) -> String {
+pub fn content(content: &Value) -> String {
     match content {
         Value::String(text) => text.clone(),
         Value::Array(parts) => parts
@@ -101,7 +101,7 @@ pub(crate) fn each(path: &Path, look: &Look, mut tell: impl FnMut(&Value) -> boo
 }
 
 /// The first line the user typed in a prompt.
-pub(crate) fn typed(prompt: &str) -> Option<String> {
+pub fn typed(prompt: &str) -> Option<String> {
     shown(own(prompt)?)
 }
 

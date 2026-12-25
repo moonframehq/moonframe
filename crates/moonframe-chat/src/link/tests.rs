@@ -30,6 +30,7 @@ fn cursor_reconnect_becomes_live_without_a_snapshot() {
         held: Vec::new(),
         closing: false,
         favorite: false,
+        host: None,
         past: history::Past::default(),
     });
     let host = Handle::new("chat", Path::new("."), Data::Nil, Arc::new(|_| {}));
@@ -90,6 +91,7 @@ fn chat(id: &str, writer: Option<Line>) -> Chat {
         held: Vec::new(),
         closing: false,
         favorite: false,
+        host: None,
         past: history::Past::default(),
     }
 }
@@ -150,7 +152,7 @@ fn dropping_the_provider_ends_its_connections_not_its_chats() {
     assert!(closing(&shared, "kept"));
     // The connection is shut: the program's side reads its end.
     let mut byte = [0; 1];
-    assert_eq!(io::Read::read(&mut program, &mut byte).unwrap(), 0);
+    assert_eq!(Read::read(&mut program, &mut byte).unwrap(), 0);
 }
 
 #[test]

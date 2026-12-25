@@ -125,7 +125,7 @@ impl Chats {
         message: &Value,
     ) -> Result<(), String> {
         let ask = self.ask(message, "warm")?;
-        if self.program.is_none() || ask.agent == recording::AGENT {
+        if self.program.is_none() || ask.host.is_some() || ask.agent == recording::AGENT {
             return Ok(());
         }
         let stale = {

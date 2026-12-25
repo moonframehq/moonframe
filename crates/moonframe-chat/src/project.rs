@@ -41,6 +41,9 @@ pub(crate) fn record(chat: &Chat) -> Value {
     if let Some(asks) = asks(chat) {
         record["asks"] = json!(asks);
     }
+    if let Some(host) = chat.shared_host() {
+        record["host"] = host;
+    }
     record
 }
 
