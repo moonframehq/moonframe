@@ -71,6 +71,9 @@ use {
     watch::Watch,
 };
 
+#[cfg(feature = "history")]
+use wiki::run_lock::Going;
+
 /// How long without a keystroke before an edit is written.
 const QUIET: Duration = Duration::from_millis(500);
 
@@ -482,6 +485,10 @@ impl Provider {
             vault.request_scan(false);
         }
         #[cfg(feature = "history")]
+        if self.run_elsewhere_ended(host) {
+            changed = true;
+        }
+        #[cfg(feature = "history")]
         if self
             .external_dirty
             .is_some_and(|at| at.elapsed() >= EXTERNAL_QUIET)
@@ -681,6 +688,12 @@ impl Provider {
     #[cfg(feature = "history")]
     fn wiki(&mut self, host: &Handle, from: &str, reply: Value, message: &Value) {
         let today = self.today();
+        // One another app left when it quit is salvaged before the next.
+        if let Some(vault) = &mut self.vault
+            && vault.run_lock().going() == Going::CutShort
+        {
+            wiki::recover(vault);
+        }
         let answer = match &self.vault {
             _ if self.automated(from) => {
                 Err("only [settings] editors may run the wiki".to_string())
@@ -695,12 +708,36 @@ impl Provider {
             object.insert("reply".to_string(), reply);
         }
         send(host, from, answer);
+        // Another app that quit during the run left its held saves here.
+        if message.get("finish").is_some()
+            && let Some(vault) = &mut self.vault
+            && !vault.wiki_held()
+        {
+            wiki::recover(vault);
+        }
         // A run that ended lets go of the saves it held: tried now, so the
         // editor's "Not saved" clears at once and not after the backoff.
         if self.vault.as_ref().is_some_and(|vault| !vault.wiki_held()) {
             self.retry_held(host);
         }
         self.changed(host);
+    }
+
+    /// Whether a wiki run another app had going has ended since the last
+    /// tick. One that app quit in the middle of is salvaged here, and the
+    /// saves and outside edits the run held back are taken in.
+    #[cfg(feature = "history")]
+    fn run_elsewhere_ended(&mut self, host: &Handle) -> bool {
+        let Some(vault) = &mut self.vault else {
+            return false;
+        };
+        let Some(Going::No | Going::CutShort) = vault.run_lock().awaited() else {
+            return false;
+        };
+        wiki::recover(vault);
+        self.external_dirty = Some(Instant::now());
+        self.retry_held(host);
+        true
     }
 
     fn start_import(&mut self, host: &Handle, from: &str, reply: Value, import: &Value) {
