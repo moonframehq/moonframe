@@ -1,6 +1,6 @@
 # Countdown
 
-The days until a trip or a deadline, in the line under the chat. For [Simple](../../simple).
+The days until a trip or a deadline, in the line under the chat. For [Simple](../../../apps/simple).
 
 From a checkout of this repository:
 

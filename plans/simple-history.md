@@ -100,7 +100,7 @@ send these to the mod that drew them.
 | Part | Files |
 | --- | --- |
 | **History** | `crates/moonframe-chat/` but `examples.rs`, `examples/`; its crate's `Cargo.toml`, `Cargo.lock` |
-| **List** | `examples/simple/main.luau`, `style.luau`, `chat-history` and the components it is made of, settings, `examples/simple-threads`, `crates/moonframe-core/src/tests/simple*.rs` |
-| **Examples** | `examples/simple/examples/`, `example-*.luau`, `simple-chat.luau`, `crates/moonframe-chat/src/examples.rs` and `examples/`, `tests/simple_examples.rs` |
+| **List** | `apps/simple/main.luau`, `style.luau`, `chat-history` and the components it is made of, settings, `examples/simple-threads`, `crates/moonframe-core/src/tests/simple*.rs` |
+| **Examples** | `apps/simple/examples/`, `example-*.luau`, `simple-chat.luau`, `crates/moonframe-chat/src/examples.rs` and `examples/`, `tests/simple_examples.rs` |
 
 README, `types/` and the skills are changed last, by the orchestrator.

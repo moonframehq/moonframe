@@ -1,6 +1,6 @@
 # Weather
 
-The week ahead in the places you pick, in the panel on the right. For [Simple](../../simple).
+The week ahead in the places you pick, in the panel on the right. For [Simple](../../../apps/simple).
 
 From a checkout of this repository:
 

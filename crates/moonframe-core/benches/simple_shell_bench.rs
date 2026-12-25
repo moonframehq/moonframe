@@ -120,7 +120,7 @@ fn bench(label: &str, chats: usize, signed_in: Option<usize>, scene: Scene) -> B
     let roots = Roots::new([
         repo.join("app"),
         repo.join("examples/projects"),
-        repo.join("examples/simple"),
+        repo.join("apps/simple"),
         user.path().to_owned(),
     ]);
     let mut workspace = Workspace::open(roots, false);
@@ -134,7 +134,7 @@ fn bench(label: &str, chats: usize, signed_in: Option<usize>, scene: Scene) -> B
     if matches!(scene, Scene::Home) {
         // A checkout from before Home has no such view to time.
         if !repo
-            .join("examples/simple/components/simple-home.luau")
+            .join("apps/simple/components/simple-home.luau")
             .is_file()
         {
             return Ok(());

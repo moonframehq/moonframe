@@ -1,6 +1,6 @@
 # Checklist
 
-A to-do list for each of your chats, in the panel on the right. For [Simple](../../simple).
+A to-do list for each of your chats, in the panel on the right. For [Simple](../../../apps/simple).
 
 From a checkout of this repository:
 

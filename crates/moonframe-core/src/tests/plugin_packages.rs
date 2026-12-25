@@ -16,7 +16,12 @@ fn open(app: Option<&str>, plugin: &str) -> Opened {
     let layer = app.map(|app| {
         packages.insert(0, root.join("examples/projects"));
         AppLayer {
-            path: root.join("examples").join(app),
+            // A product in apps/, else a sample in examples/.
+            path: ["apps", "examples"]
+                .map(|top| root.join(top).join(app))
+                .into_iter()
+                .find(|path| path.is_dir())
+                .unwrap_or_else(|| root.join("examples").join(app)),
             keep: Vec::new(),
         }
     });

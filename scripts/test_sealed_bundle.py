@@ -117,7 +117,7 @@ class PlanTests(unittest.TestCase):
 
     def test_simple_can_be_sealed_with_its_native_providers(self):
         repo = Path(__file__).resolve().parent.parent
-        plan = Plan(repo / "app", repo / "examples/simple", [repo / "examples/projects"])
+        plan = Plan(repo / "app", repo / "apps/simple", [repo / "examples/projects"])
         self.assertLessEqual({"agent-map", "calendars", "connections", "mcp-servers", "msgvault", "past", "runs"}, plan.chosen["features"])
         # Only the windows its agents write use the reader, and what it draws with.
         self.assertLessEqual({"feed-reader", "feed-follow", "notice"}, plan.chosen["components"])

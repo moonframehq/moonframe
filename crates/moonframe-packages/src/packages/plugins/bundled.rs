@@ -661,7 +661,7 @@ access = "Web requests to Open-Meteo"
         let simple = crate::paths::Folders {
             builtin: repo.join("app"),
             host: Some(moonframe_core::AppLayer {
-                path: repo.join("examples/simple"),
+                path: repo.join("apps/simple"),
                 keep: Vec::new(),
             }),
             user: None,
