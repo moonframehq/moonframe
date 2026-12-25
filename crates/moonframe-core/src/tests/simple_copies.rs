@@ -30,7 +30,7 @@ fn simple(entries: &Entries) -> (tempfile::TempDir, Workspace) {
     );
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let app = AppLayer {
-        path: root.join("examples/simple"),
+        path: root.join("apps/simple"),
         keep: Vec::new(),
     };
     let roots = Roots::profile(

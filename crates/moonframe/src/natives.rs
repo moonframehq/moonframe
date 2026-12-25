@@ -52,6 +52,8 @@ pub(crate) fn natives() -> Natives {
         ("procs", procs),
         ("projects", projects),
         ("repo", repo),
+        ("runs", runs),
+        ("shared", shared),
         ("shell", shell),
         ("speech", speech),
         ("terminals", terminals),
@@ -158,6 +160,16 @@ fn memories() -> Box<dyn Native> {
     Box::new(LeftOut)
 }
 
+#[cfg(feature = "shared")]
+fn shared() -> Box<dyn Native> {
+    moonframe_sync::provider::native()
+}
+
+#[cfg(not(feature = "shared"))]
+fn shared() -> Box<dyn Native> {
+    Box::new(LeftOut)
+}
+
 #[cfg(feature = "mcp-servers")]
 fn mcp() -> Box<dyn Native> {
     moonframe_mcp_servers::native()
@@ -261,6 +273,16 @@ fn past() -> Box<dyn Native> {
 
 #[cfg(not(feature = "past"))]
 fn past() -> Box<dyn Native> {
+    Box::new(LeftOut)
+}
+
+#[cfg(feature = "runs")]
+fn runs() -> Box<dyn Native> {
+    moonframe_runs::native()
+}
+
+#[cfg(not(feature = "runs"))]
+fn runs() -> Box<dyn Native> {
     Box::new(LeftOut)
 }
 
@@ -496,6 +518,7 @@ fn words() -> Box<dyn Native> {
         feature = "planner",
         feature = "procs",
         feature = "projects",
+        feature = "runs",
         feature = "transcripts",
         feature = "shell",
         feature = "speech",
@@ -581,6 +604,7 @@ mod tests {
             "procs",
             "projects",
             "repo",
+            "runs",
             "shell",
             "terminals",
             "torrent",

@@ -171,3 +171,21 @@ return mod {{ view = function() return ui.column {{
         assert!(!lines.contains(r#""No" selected"#), "{lines}");
     }
 }
+
+#[test]
+fn a_mod_that_never_drew_is_looked_at_for_what_is_wrong() {
+    let dir = folder();
+    write(dir.path(), "mods/secret/main.luau", "return mod {");
+    write(dir.path(), "mods/hidden/main.luau", "return mod {");
+    let ws = Workspace::open(dir.path(), false);
+    for name in ["secret", "hidden"] {
+        let looked = ws.looked_as(name).unwrap();
+        assert!(looked.starts_with(name), "{looked}");
+        assert!(ws.slot(&looked).unwrap().view().is_none());
+        assert!(!ws.view_problems(&[looked].into()).is_empty());
+    }
+    // One that works shows where it does, and what is wrong elsewhere is not
+    // taken for its own.
+    assert!(ws.looked_as("garden").unwrap().starts_with("garden#"));
+    assert!(ws.looked_as("hid").is_err());
+}

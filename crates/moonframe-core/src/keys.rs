@@ -141,6 +141,35 @@ impl Chord {
         typed && !(self.ctrl || self.alt || self.cmd || self.secondary)
     }
 
+    /// Whether macOS can take its key from every app (`app:hotkey`): one that
+    /// sits on an ANSI keyboard. It has none for `?`, which shift types, nor
+    /// for `f21`.
+    pub fn on_mac_keyboard(&self) -> bool {
+        let mut chars = self.key.chars();
+        if let (Some(only), None) = (chars.next(), chars.next()) {
+            return only.is_ascii_lowercase()
+                || only.is_ascii_digit()
+                || "=-][';\\,/.`".contains(only);
+        }
+        let function = self.key.strip_prefix('f').and_then(|n| n.parse().ok());
+        function.map_or(NAMED.contains(&self.key.as_str()), |number: u32| {
+            (1..=20).contains(&number)
+        })
+    }
+
+    /// Whether it may be taken from every app (`app:hotkey`): a function key,
+    /// or two modifiers, at least one of them not shift.
+    pub fn for_every_app(&self) -> bool {
+        let function = self
+            .key
+            .strip_prefix('f')
+            .is_some_and(|number| number.parse::<u32>().is_ok());
+        let cmd = self.cmd || self.secondary;
+        let held = [self.ctrl, self.alt, self.shift, cmd];
+        let count = held.into_iter().filter(|on| *on).count();
+        function || (count >= 2 && (self.ctrl || self.alt || cmd))
+    }
+
     /// Whether `pressed` is this chord, on macOS (`mac`) or elsewhere,
     /// where `secondary` means Ctrl rather than ⌘.
     pub fn matches(&self, pressed: &Pressed, mac: bool) -> bool {

@@ -9,6 +9,8 @@
 // keep-sorted start
 mod activity_dispatch_bench;
 mod agent_chat;
+#[cfg(feature = "agent-map")]
+mod agent_map;
 mod both_backends;
 mod carry_modifiers;
 mod chat_toolbar;
@@ -94,6 +96,8 @@ mod secret_input;
 mod settings;
 #[cfg(feature = "connections")]
 mod settings_pages;
+#[cfg(feature = "shared")]
+mod shared_documents;
 mod simple_drag;
 mod spinner;
 mod split_resize;

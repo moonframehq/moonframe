@@ -1,7 +1,7 @@
 # Usage
 
 Your AI plans' usage in the status line: Claude, Codex, Copilot, Cursor, Gemini,
-OpenRouter and about ninety more. For the starter app and [Simple](../../simple).
+OpenRouter and about ninety more. For the starter app and [Simple](../../../apps/simple).
 
 From a checkout of this repository:
 

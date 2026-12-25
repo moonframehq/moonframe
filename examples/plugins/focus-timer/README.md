@@ -1,6 +1,6 @@
 # Focus Timer
 
-Time to focus, then a break, in the status line. For the starter app and [Simple](../../simple).
+Time to focus, then a break, in the status line. For the starter app and [Simple](../../../apps/simple).
 
 From a checkout of this repository:
 

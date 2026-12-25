@@ -1,4 +1,4 @@
-//! Simple's shell (`examples/simple`) opens as it was closed, and keeps the
+//! Simple's shell (`apps/simple`) opens as it was closed, and keeps the
 //! chats marked as favorites at hand.
 use {
     super::*,
@@ -9,7 +9,7 @@ use {
 fn roots(user: &Path) -> Roots {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let app = AppLayer {
-        path: root.join("examples/simple"),
+        path: root.join("apps/simple"),
         keep: Vec::new(),
     };
     Roots::profile(

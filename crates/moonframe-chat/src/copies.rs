@@ -365,6 +365,8 @@ pub(crate) fn handle(
 struct Sent {
     transcript: herdr_chat_protocol::Transcript,
     cwd: PathBuf,
+    /// Its agent runs on another computer, whose paths mean nothing here.
+    there: bool,
     title: String,
     from: Option<String>,
     state: Option<Value>,
@@ -419,7 +421,8 @@ impl Sent {
                 .told()
                 .cloned()
                 .ok_or("this chat ended: resume it, then send it")?,
-            cwd: PathBuf::from(&chat.cwd),
+            cwd: chat.window_here(),
+            there: chat.host.is_some(),
             title: title.to_owned(),
             from: text("from").map(str::to_owned),
             state: message
@@ -434,7 +437,8 @@ impl Sent {
     fn write(self) -> Result<Value, String> {
         let home = std::env::home_dir();
         // Another chat's folder may be a whole repository.
-        let window = place::is_window(&self.cwd, moonframe_providers::editable());
+        let window = (self.there && self.cwd.is_absolute())
+            || place::is_window(&self.cwd, moonframe_providers::editable());
         let source = Source {
             title: &self.title,
             from: self.from.as_deref(),

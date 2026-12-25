@@ -420,12 +420,12 @@ const GATED: &[(&str, &str, &[&str])] = &[
     ),
     (
         "location",
-        include_str!("../../../examples/simple/providers/location/provider.toml"),
+        include_str!("../../../apps/simple/providers/location/provider.toml"),
         &["components"],
     ),
     (
         "memories",
-        include_str!("../../../examples/simple/providers/memories/provider.toml"),
+        include_str!("../../../apps/simple/providers/memories/provider.toml"),
         &["managers"],
     ),
     (

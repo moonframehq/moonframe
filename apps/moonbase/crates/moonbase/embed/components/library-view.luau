@@ -243,9 +243,10 @@ return component {
 	icon = "layers",
 	description = "Embedded Library layout: sections, tags, note list, block editor, and backlinks.",
 	props = {
-		state = "embedded Moonbase mod state",
-		notes = "published summary from the moonbase:app notes provider",
+		state = "the mod's state",
+		notes = "the notes provider's published summary",
 	},
+	example = { state = { views = {}, tabs = {}, folded = {}, sent = {}, pages = 1, round = 1, query = "", ws_query = "", section = "notes", tab = "links" }, notes = {} },
 	build = function(props: any)
 		local state = props.state or {}
 		local notes = props.notes or {}

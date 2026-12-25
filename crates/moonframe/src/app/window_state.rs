@@ -16,6 +16,7 @@ pub(crate) fn window_state(titlebar: Titlebar, window: &Window, cx: &App) -> Win
         maximized: window.is_maximized(),
         fullscreen: window.is_fullscreen(),
         active: window.is_window_active(),
+        hidden: staying::hidden(window),
         display: window
             .display(cx)
             .map(|display| display_number(display.id())),

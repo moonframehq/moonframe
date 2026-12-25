@@ -1,4 +1,4 @@
-//! Simple's `chats-window` (`examples/simple`): what it asks the `chat` and
+//! Simple's `chats-window` (`apps/simple`): what it asks the `chat` and
 //! `past` providers, what it shows of the answers, and what a click does.
 use {super::*, crate::SHELL, serde_json::json};
 
@@ -23,7 +23,7 @@ return mod {{ view = function() return chats_window {{ id = "c"{props} }} end }}
     let roots = [
         root.join("app"),
         root.join("examples/projects"),
-        root.join("examples/simple"),
+        root.join("apps/simple"),
         user.path().to_owned(),
     ];
     let mut ws = Workspace::open(crate::Roots::new(roots), false);
@@ -418,7 +418,8 @@ fn as_many_chats_are_held_as_there_is_room_for() {
                     .collect();
                 others += 200;
                 let answer = json!({ "ok": true, "action": "find", "reply": format!("others:{}", seq(&ws)),
-                    "rows": rows, "today": "2026-12-24", "looked": 1, "total": 2, "done": false });
+                    "rows": rows, "today": "2026-12-24", "looked": 1, "total": 2, "done": false,
+                    "reached_at": 90_000_000 - (2 * others - 1) });
                 say(&mut ws, "past", &answer);
                 stopped = !asked(&mut ws, "past", "stop").is_empty();
             }
@@ -434,6 +435,39 @@ fn as_many_chats_are_held_as_there_is_room_for() {
             assert!(ws.problems().is_empty(), "{:?}", ws.problems());
         }
     }
+}
+
+/// A search may find nothing in other apps' chats while Simple's own fill the
+/// window: it ends once it gets to chats there is no room for.
+#[test]
+fn a_search_that_finds_nothing_ends_when_the_window_is_full() {
+    let (_user, mut ws) = open(", days = 0");
+    let nothing = |ws: &mut Workspace, reached_at: usize| {
+        let answer = json!({ "ok": true, "action": "find", "reply": format!("others:{}", seq(ws)),
+            "rows": [], "today": "2026-12-24", "looked": 1, "total": 2, "done": false,
+            "reached_at": reached_at });
+        say(ws, "past", &answer);
+        !asked(ws, "past", "stop").is_empty()
+    };
+    let mut own = 0;
+    let mut asks = true;
+    while asks {
+        assert!(own < 20_000, "it never says it has enough");
+        assert!(!nothing(&mut ws, 1), "there is room for older ones");
+        let rows: Vec<_> = (own..own + 200)
+            .map(|n| {
+                json!({ "chat": format!("c{n}"), "title": format!("Plan a trip {n}"), "cwd": "/",
+                    "at": "2026-12-23T09:00:00", "updated": 90_000_000 - n })
+            })
+            .collect();
+        own += 200;
+        let answer = json!({ "ok": true, "reply": format!("own:{}", turn(&ws)),
+            "rows": rows, "today": "2026-12-24", "next": "more" });
+        say(&mut ws, "chat", &answer);
+        asks = !asked(&mut ws, "chat", "after").is_empty();
+    }
+    assert!(!nothing(&mut ws, 90_000_000), "newer ones may still come");
+    assert!(nothing(&mut ws, 1));
 }
 
 #[test]
@@ -593,7 +627,7 @@ return mod { tab = { title = "Chats" }, view = function() return chats_window { 
     );
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let app = crate::AppLayer {
-        path: root.join("examples/simple"),
+        path: root.join("apps/simple"),
         keep: Vec::new(),
     };
     let packages = vec![root.join("examples/projects")];

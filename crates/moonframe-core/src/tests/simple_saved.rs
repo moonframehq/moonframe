@@ -8,6 +8,7 @@ use {
 };
 
 const BOOKMARK: &str = "shell/ui-bookmark#versions-1";
+const HOME: &str = "shell/simple-home#home";
 const SAVED: &str = "shell/saved-uis#saved";
 
 const TICKS: &str = r#"return mod {
@@ -24,7 +25,7 @@ fn map<const N: usize>(fields: [(&'static str, Data); N]) -> Data {
 fn roots(user: &Path) -> Roots {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let app = AppLayer {
-        path: root.join("examples/simple"),
+        path: root.join("apps/simple"),
         keep: Vec::new(),
     };
     Roots::profile(
@@ -87,6 +88,10 @@ fn publish(ws: &mut Workspace, current: &str, status: &str) {
             ("saved", Data::List(vec![saved])),
         ]),
     );
+}
+
+fn start(ws: &Workspace) -> Option<Data> {
+    ws.slot(SHELL)?.state()?.ok()?.get("start").cloned()
 }
 
 fn show(ws: &mut Workspace) {
@@ -267,7 +272,7 @@ fn a_window_that_moved_on_offers_to_update_what_it_is_saved_as() {
 }
 
 #[test]
-fn simple_opens_with_the_saved_ui_picked_and_its_first_prompt_starts_a_chat_on_it() {
+fn a_saved_home_opens_full_width_and_editing_starts_a_chat_on_it() {
     let user = folder();
     // Each with a component that keeps a state of its own.
     for name in ["window-2", "saved-1"] {
@@ -308,6 +313,9 @@ fn simple_opens_with_the_saved_ui_picked_and_its_first_prompt_starts_a_chat_on_i
     let step = "saved-1#shown/step#s";
     ws.send(step, step, "next".into());
     let seat = "shell/agent-chat#talk-3".to_owned();
+    assert!(ws.slot(&seat).is_none());
+    assert!(text(&ws, SHELL).contains("Edit in chat"));
+    ws.send(SHELL, SHELL, map([("open_ui", "saved-1".into())]));
     ws.send(&seat, &seat, map([("suggest", "Plan tomorrow".into())]));
     let sent = settle(&mut ws);
     let start = find(&sent, "start");
@@ -328,6 +336,234 @@ fn simple_opens_with_the_saved_ui_picked_and_its_first_prompt_starts_a_chat_on_i
     // What was ticked before the chat began goes on in its own window.
     assert!(text(&ws, "window-2#shown").contains("window-2 ticked 1"));
     assert!(text(&ws, "window-2#shown/step#s").contains("step 1"));
+}
+
+#[test]
+fn home_is_optional_and_a_missing_saved_home_still_allows_a_new_choice() {
+    let user = folder();
+    let memory = Memory::default();
+    let mut ws = launch(user.path(), &memory);
+    assert!(ws.slot(HOME).is_none());
+    ws.send(SHELL, SHELL, "home".into());
+    assert!(text(&ws, HOME).contains("Build your home"));
+    publish(&mut ws, "v2", "working");
+    assert!(text(&ws, HOME).contains("Working now"));
+    ws.send(HOME, HOME, "choose".into());
+    assert!(text(&ws, HOME).contains("My day"));
+    ws.send(HOME, HOME, map([("starts", "home".into())]));
+    show(&mut ws);
+    ws.flush();
+
+    let mut ws = launch(user.path(), &memory);
+    assert!(text(&ws, HOME).contains("When Simple opens"));
+    assert!(ws.slot("window-1#shown").is_none());
+    ws.send(HOME, HOME, map([("starts", "saved-1".into())]));
+    assert!(text(&ws, SHELL).contains("Edit in chat"));
+    ws.flush();
+
+    fs::remove_dir_all(user.path().join("mods/saved-1")).unwrap();
+    let mut ws = launch(user.path(), &memory);
+    assert!(text(&ws, HOME).contains("Build your home"));
+    ws.send(HOME, HOME, map([("starts", "new".into())]));
+    ws.flush();
+    let ws = launch(user.path(), &memory);
+    assert!(ws.slot(HOME).is_none());
+    assert!(!text(&ws, SHELL).contains("Edit in chat"));
+}
+
+#[test]
+fn deleting_a_custom_home_does_not_make_the_next_ui_with_its_number_home() {
+    let user = folder();
+    let mut ws = launch(user.path(), &Memory::default());
+    ws.send(SHELL, SHELL, "show-saved".into());
+    ws.send(SAVED, SAVED, map([("menu", "saved-1".into())]));
+    ws.send(SAVED, SAVED, map([("act", "start".into())]));
+    assert_eq!(start(&ws), Some("saved-1".into()));
+    let deletion = |ok: bool| {
+        map([
+            ("action", "delete_ui".into()),
+            ("saved", "saved-1".into()),
+            ("ok", ok.into()),
+        ])
+    };
+    let delete = |ws: &mut Workspace| {
+        ws.send(SAVED, SAVED, map([("menu", "saved-1".into())]));
+        ws.send(SAVED, SAVED, map([("act", "delete".into())]));
+        let (_, from, _) = ws
+            .take_outbox()
+            .into_iter()
+            .find(|(_, _, msg)| msg.get("delete_ui") == Some(&"saved-1".into()))
+            .unwrap();
+        assert_eq!(from, SHELL);
+    };
+    delete(&mut ws);
+    ws.send(SHELL, SHELL, deletion(false));
+    assert_eq!(start(&ws), Some("saved-1".into()));
+    assert!(
+        settle(&mut ws)
+            .iter()
+            .any(|msg| msg.get("list_ui").is_some())
+    );
+    delete(&mut ws);
+    ws.send(SHELL, SHELL, "home".into());
+    ws.send(SHELL, SHELL, deletion(true));
+    assert_eq!(start(&ws), Some("home".into()));
+    assert!(
+        !settle(&mut ws)
+            .iter()
+            .any(|msg| msg.get("list_ui").is_some())
+    );
+    assert!(text(&ws, HOME).contains("Build your home"));
+}
+
+#[test]
+fn home_reads_recent_chats_only_while_visible_and_opens_the_one_picked() {
+    let user = folder();
+    let mut ws = launch(user.path(), &Memory::default());
+    let history = |revision| map([("history", map([("revision", Data::Integer(revision))]))]);
+    ws.set_host("chat", history(1));
+    ws.send(SHELL, SHELL, "home".into());
+    let recent = |msg: &Data| msg.get("id") == Some(&"home:recent".into());
+    assert!(settle(&mut ws).iter().any(recent));
+    let answer = map([
+        ("reply", "home:recent".into()),
+        ("ok", true.into()),
+        (
+            "rows",
+            Data::List(vec![map([
+                ("chat", "a".into()),
+                ("title", "Training plan".into()),
+                ("cwd", "/mods/window-1".into()),
+            ])]),
+        ),
+    ]);
+    ws.send(SHELL, SHELL, answer.clone());
+    assert!(text(&ws, HOME).contains("Training plan"));
+    assert!(!settle(&mut ws).iter().any(recent));
+    ws.set_host("chat", history(2));
+    assert!(settle(&mut ws).iter().any(recent));
+    ws.send(
+        HOME,
+        HOME,
+        map([(
+            "open",
+            map([("chat", "a".into()), ("cwd", "/mods/window-1".into())]),
+        )]),
+    );
+    ws.send(SHELL, SHELL, answer);
+    ws.set_host("chat", history(3));
+    let sent = settle(&mut ws);
+    assert!(!sent.iter().any(recent));
+    assert_eq!(find(&sent, "open_past").get("open_past"), Some(&"a".into()));
+}
+
+#[test]
+fn the_home_prompt_starts_a_build_and_only_a_successful_bookmark_changes_startup() {
+    let user = folder();
+    let mut ws = launch(user.path(), &Memory::default());
+    ws.send(SHELL, SHELL, "home".into());
+    let field = "shell/simple-home#home/example-field#build";
+    ws.send(
+        field,
+        field,
+        map([("msg", "send".into()), ("value", "My agenda".into())]),
+    );
+    let sent = settle(&mut ws);
+    assert_eq!(
+        find(&sent, "start").get("id"),
+        Some(&"agent-chat-start".into())
+    );
+    let seat = "shell/agent-chat#talk-2";
+    ws.send(
+        seat,
+        seat,
+        map([
+            ("reply", "agent-chat-start".into()),
+            ("ok", true.into()),
+            ("chat", "a".into()),
+            ("cwd", "/mods/window-1".into()),
+        ]),
+    );
+    let sent = settle(&mut ws);
+    let prompt = format!("{:?}", find(&sent, "prompt"));
+    assert!(prompt.contains("custom home") && prompt.contains("My agenda"));
+    let bookmark = "shell/ui-bookmark#versions-2";
+    ws.send(bookmark, bookmark, "toggle".into());
+    ws.send(bookmark, bookmark, "new".into());
+    ws.send(bookmark, bookmark, "home".into());
+    ws.send(
+        bookmark,
+        bookmark,
+        map([("msg", "name".into()), ("value", "My day".into())]),
+    );
+    ws.send(bookmark, bookmark, "save".into());
+    let sent = settle(&mut ws);
+    let ask = find(&sent, "save_ui");
+    ws.send(SHELL, SHELL, home_reply(ask, false));
+    assert_eq!(start(&ws), Some("last".into()));
+    assert!(text(&ws, bookmark).contains("Save failed"));
+    settle(&mut ws);
+
+    // Leave before even the window state has come back. Both replies
+    // must go to the shell, long after the originating bookmark is gone.
+    ws.send("window-1#shown", "window-1#shown", "tick".into());
+    ws.send(bookmark, bookmark, "save".into());
+    let (from, snapshot) = ws
+        .take_requests()
+        .into_iter()
+        .find_map(|(from, request)| {
+            if let Request::WindowState(snapshot) = request {
+                return Some((from, snapshot));
+            }
+            None
+        })
+        .unwrap();
+    assert_eq!(from, SHELL);
+    ws.send(SHELL, SHELL, "home".into());
+    let answer = ws.answer_window_state(&snapshot, Default::default());
+    ws.send(&from, &from, answer);
+    let (_, from, ask) = ws
+        .take_outbox()
+        .into_iter()
+        .find(|(_, _, msg)| msg.get("save_ui").is_some())
+        .unwrap();
+    assert_eq!(from, SHELL);
+    assert_eq!(ticks(&ask), Some(Data::Integer(1)));
+    ws.send(&from, &from, home_reply(&ask, true));
+    assert_eq!(start(&ws), Some("saved-1".into()));
+    settle(&mut ws);
+    assert!(text(&ws, "saved-1#shown").contains("ticked 1"));
+}
+
+fn home_reply(ask: &Data, ok: bool) -> Data {
+    map([
+        ("action", "save_ui".into()),
+        ("reply", ask.get("id").unwrap().clone()),
+        ("ok", ok.into()),
+        ("error", "Save failed".into()),
+        ("saved", "saved-1".into()),
+        ("state", ask.get("state").unwrap().clone()),
+    ])
+}
+
+#[test]
+fn a_late_home_save_preserves_a_newer_launch_choice() {
+    let user = folder();
+    let mut ws = launch(user.path(), &Memory::default());
+    show(&mut ws);
+    settle(&mut ws);
+    let ask = map([("save_ui", "a".into()), ("name", "Agenda".into())]);
+    ws.send(
+        SHELL,
+        SHELL,
+        map([("save_home", ask), ("mod", "window-1".into())]),
+    );
+    let sent = settle(&mut ws);
+    ws.send(SHELL, SHELL, "show-saved".into());
+    ws.send(SAVED, SAVED, map([("starts", "new".into())]));
+    ws.send(SHELL, SHELL, home_reply(find(&sent, "save_ui"), true));
+    settle(&mut ws);
+    assert_eq!(start(&ws), Some("new".into()));
 }
 
 #[test]
@@ -447,7 +683,7 @@ fn pictures_cost() {
 #[test]
 fn a_saved_ui_reads_nothing_said_in_the_chats() {
     let settings = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples/simple/providers/chat/provider.toml");
+        .join("../../apps/simple/providers/chat/provider.toml");
     let settings = fs::read_to_string(settings).unwrap();
     let named = settings
         .lines()

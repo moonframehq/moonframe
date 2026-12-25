@@ -162,7 +162,8 @@ impl Chat {
         answered.next()?;
         let gone = match &self.session {
             None => true,
-            Some(id) => self.agent == "claude" && session::gone(id),
+            // Another computer keeps its own.
+            Some(id) => self.host.is_none() && self.agent == "claude" && session::gone(id),
         };
         gone.then(|| {
             "The agent no longer has this conversation, so it can't go on. You can still read it, \

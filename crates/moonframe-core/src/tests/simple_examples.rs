@@ -1,4 +1,4 @@
-//! The example chats Simple ships (`examples/simple/examples`): each window
+//! The example chats Simple ships (`apps/simple/examples`): each window
 //! runs confined, as the app hosts it, and works when it is used; the cards
 //! and the conversation ask the shell for what the user picks.
 
@@ -27,7 +27,7 @@ return mod {
 "#;
 
 fn folder() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/simple/examples")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/simple/examples")
 }
 
 fn ids() -> Vec<String> {
@@ -54,7 +54,7 @@ fn simple(view: &str, hosted: &[String]) -> (tempfile::TempDir, Workspace) {
     write(user.path(), "main.luau", &LISTENS.replace("VIEW", view));
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let app = AppLayer {
-        path: root.join("examples/simple"),
+        path: root.join("apps/simple"),
         keep: Vec::new(),
     };
     let roots = Roots::profile(
@@ -242,6 +242,24 @@ fn a_window_does_what_its_chat_says() {
     let write = Data::map([("write", true.into()), ("value", "To the soup".into())]);
     ws.send(&toast, &toast, write);
     assert!(tree(&ws, &toast).lines().contains("3 words"));
+
+    // An answer moves what was asked to the answers, until it is taken back.
+    let (_user, mut ws, office) = open("office");
+    press(&mut ws, &office, "Decide");
+    assert!(tree(&ws, &office).lines().contains("2 things to decide"));
+    press(&mut ws, &office, "Yes");
+    let decided = tree(&ws, &office).lines();
+    assert!(decided.contains("1 thing to decide") && decided.contains("no result yet"));
+    press(&mut ws, &office, "Take back");
+    assert!(tree(&ws, &office).lines().contains("2 things to decide"));
+    for (page, shows) in [
+        ("Goals", "Slipping"),
+        ("Map", "3 things need a look"),
+        ("Activity", "Working now"),
+    ] {
+        press(&mut ws, &office, page);
+        assert!(tree(&ws, &office).lines().contains(shows), "{page}");
+    }
 
     // Starring wins whatever matters, and the chat's links post its words.
     let (_user, mut ws, star) = open("star");
