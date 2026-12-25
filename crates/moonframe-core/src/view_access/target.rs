@@ -58,7 +58,10 @@ impl Workspace {
             ViewAct::Press(key) => (at.node, self.press(&reading, &chain, key)?),
             ViewAct::Select(option) => {
                 let chosen = self.option(&reading, at, option)?;
-                (chosen.node, click(&[chosen])?)
+                let acting = click(&[chosen])?;
+                // Its own question counts first, as a clicked control's does.
+                chain.insert(0, chosen);
+                (chosen.node, acting)
             },
         };
         Ok(ViewTarget {
@@ -172,10 +175,12 @@ impl Workspace {
                 Flow::Into
             }
         });
-        // A key has no control of its own to say it asks, and not all was read.
-        question.or_else(|| match act {
-            ViewAct::Press(key) if reading.spent() => Some(format!("Press {key} here?")),
-            _ => None,
+        // Not all was read, so a control that asks may have been missed.
+        question.or_else(|| {
+            reading.spent().then(|| match act {
+                ViewAct::Press(key) => format!("Press {key} here?"),
+                _ => "Let the agent do this?".to_owned(),
+            })
         })
     }
 }

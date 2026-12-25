@@ -375,6 +375,41 @@ fn a_shortcut_field_records_the_key_and_a_copy_button_copies() {
 }
 
 #[test]
+fn a_view_too_large_to_read_whole_asks_rather_than_miss_a_question() {
+    // More than one read visits, in mods that each draw what one may.
+    let page = r#"return mod { view = function()
+        local mounts = {}
+        for i = 1, 60 do mounts[i] = ui.mount { "large", id = `m{i}` } end
+        return ui.column {
+          ui.popover { open = true, content = ui.column {
+              ui.item { "Spend", msg = "spend", asks = "Pay 3?" }, ui.item { "Keep", msg = "keep" } },
+              ui.button { "More", msg = "more" } },
+          ui.column(mounts),
+        }
+    end }"#;
+    let large = r#"return mod { view = function()
+        local cells = {}
+        for i = 1, 1000 do cells[i] = ui.spacer() end
+        return ui.row(cells)
+    end }"#;
+    let dir = app(&[("page", page), ("large", large)]);
+    let workspace = Workspace::open(dir.path(), false);
+    assert!(
+        workspace.problems().is_empty(),
+        "{:?}",
+        workspace.problems()
+    );
+    let popover = find(&workspace, "popover", "");
+    let asks = |option: &str| {
+        let act = ViewAct::Select(option.into());
+        let target = workspace.view_target("page", &anyone, &popover, &act);
+        target.unwrap().asks
+    };
+    assert_eq!(asks("Spend").as_deref(), Some("Pay 3?"));
+    assert_eq!(asks("Keep").as_deref(), Some("Let the agent do this?"));
+}
+
+#[test]
 fn an_acts_target_is_the_drawn_node_and_says_what_to_ask_first() {
     let page = r#"return mod { view = function()
         return ui.column {
