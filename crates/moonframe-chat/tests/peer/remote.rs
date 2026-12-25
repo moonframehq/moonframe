@@ -298,6 +298,7 @@ fn a_file_here_is_read_there(
     kill(&there.pid());
     there.cut();
     app.chat("it ended", |chat| chat["status"] == "ended");
+    app.anew();
     app.send(&json!({ "resume": chat }));
     app.chat("it runs again", |chat| chat["status"] == "live");
     app.send(&json!({ "prompt": "read Taxes/a.txt", "chat": chat }));
