@@ -1,11 +1,13 @@
 //! Simple is one receiver of the shared protocol. All socket and disk work,
 //! including callbacks while the activity is hidden, belongs to this worker.
 //! Only a small badge goes to app.chat. Plans and results go to the guarded mod.
+// keep-sorted start
 mod client;
 mod delivery;
 #[cfg(test)]
 mod tests;
 mod turn;
+// keep-sorted end
 
 use {
     crate::{Chats, Shared, lock, send},
@@ -19,6 +21,7 @@ use {
         path::Path,
         sync::mpsc::{self, Sender},
         thread,
+        time::Duration,
     },
 };
 
@@ -93,11 +96,25 @@ struct Worker {
     listener: Option<client::Listener>,
 }
 
+// Only an enabled service without a listener needs a timer. UI commands
+// and shutdown can interrupt even the longest backoff.
+fn next_event(rx: &mpsc::Receiver<Event>, retry: Option<Duration>) -> Option<Event> {
+    let Some(delay) = retry else {
+        return rx.recv().ok();
+    };
+    match rx.recv_timeout(delay) {
+        Ok(event) => Some(event),
+        Err(mpsc::RecvTimeoutError::Timeout) => Some(Event::Changed),
+        Err(mpsc::RecvTimeoutError::Disconnected) => None,
+    }
+}
+
 impl Worker {
     fn listen(&mut self, rx: mpsc::Receiver<Event>) {
         let mut previous = V::Null;
         let mut queued = None;
-        while let Some(event) = queued.take().or_else(|| rx.recv().ok()) {
+        let mut retry = None;
+        while let Some(event) = queued.take().or_else(|| next_event(&rx, retry)) {
             let message = match event {
                 Event::Stop => break,
                 Event::Forget(id) => {
@@ -129,6 +146,13 @@ impl Worker {
                 data["connected"] = json!(self.listener.is_some());
                 data
             });
+            retry = if self.listener.is_none() && self.home.dir.join("enabled").is_file() {
+                Some(retry.map_or(Duration::from_secs(1), |delay| {
+                    (delay * 2).min(Duration::from_secs(30))
+                }))
+            } else {
+                None
+            };
             if data != previous || message["scheduler"] == "refresh" {
                 let badge = json!({
                     "enabled":data["enabled"]==true,
@@ -161,13 +185,13 @@ impl Worker {
             if !self.home.start(op == "enable")? {
                 return Ok(json!({"enabled":false}));
             }
-            self.listener = Some(self.home.subscribe(self.tx.clone())?);
             if op == "enable" {
                 let warm = lock(&self.shared).warm.take();
                 if let Some(warm) = warm {
                     self.forget_warm(warm);
                 }
             }
+            self.listener = Some(self.home.subscribe(self.tx.clone())?);
         }
         let mut rpc = self.home.rpc("agent")?;
         match op {
@@ -196,6 +220,7 @@ impl Worker {
                     "release_hold",
                     json!({"id":m["delivery_id"],"binding_id":m["binding_id"]}),
                 )?;
+                lock(&self.shared).scheduler.reconciled(&chat);
             },
             "select" => self.selected = m["job_id"].as_str().map(str::to_owned),
             "approve" | "decline" => self.decide(m, op)?,

@@ -4,6 +4,14 @@ use {
 };
 
 impl Store<'_> {
+    fn page_kind(name: &str) -> &'static str {
+        if name == "receiver_pending" {
+            "receiver_page"
+        } else {
+            "page"
+        }
+    }
+
     fn page_tag(grant: &str, name: &str, a: &V) -> String {
         let mut filter = a.clone();
         filter["cursor"] = V::Null;
@@ -19,8 +27,10 @@ impl Store<'_> {
         if items.len() > size {
             let key = id();
             let tag = Self::page_tag(grant, name, a);
+            let kind = Self::page_kind(name);
+            self.check_capacity(kind)?;
             self.put(
-                "page",
+                kind,
                 &key,
                 &json!({"tag":tag,"items":items}),
                 Some(self.now + 300),
@@ -52,6 +62,7 @@ impl Store<'_> {
         while let Some(row) = rows.next()? {
             if items.len() as i64 == limit(a) {
                 let key = id();
+                self.check_capacity("cursor")?;
                 self.put(
                     "cursor",
                     &key,
@@ -101,7 +112,7 @@ impl Store<'_> {
             let start = offset
                 .parse::<usize>()
                 .map_err(|_| anyhow::anyhow!("invalid"))?;
-            let snapshot = self.get("page", key)?;
+            let snapshot = self.get(Self::page_kind(name), key)?;
             ensure!(snapshot["tag"] == Self::page_tag(grant, name, a), "denied");
             let items = snapshot["items"].as_array().context("invalid")?;
             ensure!(start < items.len(), "invalid");
@@ -115,11 +126,34 @@ impl Store<'_> {
             }
             return Ok(out);
         }
+        // Reads never enter the replay cache, even if a future schema
+        // permits an optional request ID on a read.
+        match name {
+            "schedule_get" => return self.detail(text(a, "job_id")),
+            "schedule_review" => return self.get("review", text(a, "review_id")),
+            "schedule_list" => return self.list(grant, name, a),
+            "schedule_actions" => {
+                let mut page = self.list(grant, name, a)?;
+                self.targets(&mut page, grant, current)?;
+                return Ok(page);
+            },
+            "receiver_pending" | "receiver_status" => return self.receiver(name, a, grant),
+            _ => {},
+        }
+        let receiver = name.starts_with("receiver_");
+        let kind = if receiver {
+            "receiver_request"
+        } else {
+            "request"
+        };
         let cache_key = digest(format!("{grant}/{name}/{}", text(a, "request_id")));
         let fingerprint = digest(a.to_string());
-        if a["request_id"].is_string()
-            && let Some(cached) = self.find("request", &cache_key)?
-        {
+        let mut cached = self.find(kind, &cache_key)?;
+        if receiver && cached.is_none() {
+            // Version 1 shared one request table across roles.
+            cached = self.find("request", &cache_key)?;
+        }
+        if let Some(cached) = cached {
             ensure!(cached["hash"] == fingerprint, "request_reused");
             if name == "receiver_authorize" {
                 let d = self.get("delivery", text(a, "delivery_id"))?;
@@ -143,36 +177,24 @@ impl Store<'_> {
             }
             return Ok(cached["response"].clone());
         }
-        let data = match name {
-            "schedule_get" => self.detail(text(a, "job_id"))?,
-            "schedule_review" => self.get("review", text(a, "review_id"))?,
-            "schedule_list" | "schedule_runs" => self.list(grant, name, a)?,
-            "schedule_actions" => {
-                let mut page = self.list(grant, name, a)?;
-                self.targets(&mut page, grant, current)?;
-                page
-            },
-            n if n.starts_with("receiver_") => self.receiver(name, a, grant)?,
-            _ => self.propose(name, a, current)?,
+        ensure!(a["request_id"].is_string(), "invalid");
+        self.check_capacity(kind)?;
+        let data = if receiver {
+            self.receiver(name, a, grant)?
+        } else {
+            self.propose(name, a, current)?
         };
-        if a["request_id"].is_string() {
-            let mut cache = json!({"hash":fingerprint});
-            if name != "receiver_authorize" {
-                cache["response"] = data.clone();
-            }
-            if name == "receiver_claim" {
-                cache["lease_id"] = data["lease_id"].clone()
-            }
-            if name == "receiver_accept" {
-                cache["lease_id"] = a["lease_id"].clone()
-            }
-            self.put(
-                "request",
-                &cache_key,
-                &cache,
-                Some(self.now + RETAIN + 86400),
-            )?;
+        let mut cache = json!({"hash":fingerprint});
+        if name != "receiver_authorize" {
+            cache["response"] = data.clone();
         }
+        if name == "receiver_claim" {
+            cache["lease_id"] = data["lease_id"].clone()
+        }
+        if name == "receiver_accept" {
+            cache["lease_id"] = a["lease_id"].clone()
+        }
+        self.put(kind, &cache_key, &cache, Some(self.now + RETAIN + 86400))?;
         Ok(data)
     }
 

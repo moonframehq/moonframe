@@ -6,6 +6,7 @@ use {
         Change, CommandId, Cursor, EndpointId, Entry, EntryId, EntryKind, ServerMessage, Status,
         Transcript, TurnEnd, TurnSummary,
     },
+    std::time::Instant,
     turn::{Signal, busy, identity},
 };
 
@@ -98,8 +99,15 @@ fn unrelated_or_failed_turn_cannot_complete_a_wake() {
         let (tx, rx) = mpsc::channel();
         let cmd = CommandId::random();
         let mut rt = Runtime::default();
-        rt.turns
-            .insert("c".into(), turn::Turn::new(cmd, "tagged".into(), tx));
+        rt.turns.insert(
+            "c".into(),
+            turn::Turn::new(
+                cmd,
+                "tagged".into(),
+                tx,
+                Instant::now() + Duration::from_secs(60),
+            ),
+        );
         let ack = |id| ServerMessage::Ack { id, rejected: None };
         let user = |text: &str| {
             push(EntryKind::User {
@@ -146,4 +154,52 @@ fn unrelated_or_failed_turn_cannot_complete_a_wake() {
         );
         assert!(!rt.running("c"));
     }
+}
+
+#[test]
+fn lost_turn_evidence_allows_reconciliation_only_after_timeout_and_idle() {
+    let mut s = conversation();
+    let observe = |deadline| {
+        turn::Turn::new(
+            CommandId::random(),
+            "tagged".into(),
+            mpsc::channel().0,
+            deadline,
+        )
+    };
+    s.scheduler.turns.insert(
+        "1-1".into(),
+        observe(Instant::now() + Duration::from_secs(60)),
+    );
+    assert!(busy(&s, "1-1"));
+    s.scheduler.reconciled("1-1");
+    assert!(s.scheduler.running("1-1"));
+    s.scheduler
+        .turns
+        .insert("1-1".into(), observe(Instant::now()));
+    s.chats[0].transcript.as_mut().unwrap().status = Status::Working;
+    assert!(busy(&s, "1-1"));
+    s.chats[0].transcript.as_mut().unwrap().status = Status::Idle;
+    assert!(!busy(&s, "1-1"));
+    assert!(s.scheduler.running("1-1"));
+    s.scheduler.reconciled("1-1");
+    assert!(!s.scheduler.running("1-1"));
+}
+
+#[test]
+fn failed_subscription_retries_without_an_event_and_stop_interrupts_backoff() {
+    let (tx, rx) = mpsc::channel();
+    for _ in 0..2 {
+        assert!(matches!(
+            next_event(&rx, Some(Duration::ZERO)),
+            Some(Event::Changed)
+        ));
+    }
+    tx.send(Event::Stop).unwrap();
+    assert!(matches!(
+        next_event(&rx, Some(Duration::from_secs(30))),
+        Some(Event::Stop)
+    ));
+    drop(tx);
+    assert!(next_event(&rx, None).is_none());
 }

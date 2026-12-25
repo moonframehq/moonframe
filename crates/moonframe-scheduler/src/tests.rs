@@ -238,3 +238,91 @@ fn snapshot_changes_advance_once_even_after_reopening() -> Result<()> {
     assert_eq!(s.admin("snapshot", &input)?["version"], 3);
     Ok(())
 }
+
+#[test]
+fn replay_capacity_preserves_retries_and_receiver_progress() -> Result<()> {
+    let mut db = store::open(Path::new(":memory:"))?;
+    let s = at(&db, NOW);
+    let args = reminder();
+    let first = s.call("agent", "", "schedule_propose", &args)?;
+    for n in 1..store::REQUEST_LIMIT {
+        s.put("request", &n.to_string(), &json!({}), Some(NOW + n))?;
+    }
+    assert_eq!(s.call("agent", "", "schedule_propose", &args)?, first);
+    let err = s
+        .call("another", "", "schedule_propose", &reminder())
+        .err()
+        .context("expected rate limit")?;
+    assert_eq!(err.to_string(), "rate_limited");
+    assert_eq!(s.rows("review")?.len(), 1);
+    s.call("agent", "", "schedule_list", &json!({"request_id":id()}))?;
+    s.call(
+        "host",
+        "",
+        "receiver_register",
+        &json!({"request_id":id(),
+        "installation_id":"test","modes":["chat"],"background":false}),
+    )?;
+    assert_eq!(s.rows("receiver_request")?.len(), 1);
+    store::advance(&mut db, NOW + 1)?;
+    at(&db, NOW + 1).call("agent", "", "schedule_propose", &reminder())?;
+    Ok(())
+}
+
+#[test]
+fn snapshot_capacity_expires_without_evicting_live_cursors() -> Result<()> {
+    let mut db = store::open(Path::new(":memory:"))?;
+    let s = at(&db, NOW);
+    let args = json!({"limit":1});
+    let page = || s.page("g", "schedule_list", &args, vec![json!(1), json!(2)]);
+    let first = page()?;
+    for _ in 1..64 {
+        page()?;
+    }
+    assert_eq!(
+        page().err().context("expected rate limit")?.to_string(),
+        "rate_limited"
+    );
+    let next = s.call(
+        "g",
+        "",
+        "schedule_list",
+        &json!({"cursor":first["next_cursor"]}),
+    )?;
+    assert_eq!(next["items"], json!([2]));
+    s.check_capacity("receiver_page")?;
+    store::advance(&mut db, NOW + 300)?;
+    at(&db, NOW + 300).check_capacity("page")?;
+    Ok(())
+}
+
+#[test]
+fn migration_preserves_legacy_receiver_keys_and_accounts_for_expiry() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("state");
+    let db = store::open(&path)?;
+    let args =
+        json!({"request_id":"old","installation_id":"test","modes":["chat"],"background":false});
+    let response = at(&db, NOW).call("host", "", "receiver_register", &args)?;
+    db.execute_batch(
+        "DROP TRIGGER cache_insert; DROP TRIGGER cache_delete;
+        DROP TABLE cache_usage; PRAGMA user_version=1;
+        UPDATE records SET kind='request' WHERE kind='receiver_request';",
+    )?;
+    drop(db);
+    let mut db = store::open(&path)?;
+    let s = at(&db, NOW);
+    assert_eq!(s.call("host", "", "receiver_register", &args)?, response);
+    assert!(s.rows("receiver_request")?.is_empty());
+    let entries = |db: &Connection| {
+        db.query_row(
+            "SELECT entries FROM cache_usage WHERE kind='request'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )
+    };
+    assert_eq!(entries(&db)?, 1);
+    store::advance(&mut db, NOW + 31 * 86400)?;
+    assert_eq!(entries(&db)?, 0);
+    Ok(())
+}

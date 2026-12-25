@@ -168,7 +168,7 @@ impl Worker {
         let rx = {
             let mut state = lock(&self.shared);
             ensure!(Utc::now() < end, "Authorization expired");
-            turn::dispatch(&mut state, chat, pin, text)?
+            turn::dispatch(&mut state, chat, pin, text, deadline)?
         };
         // After enqueue, failure to track must be ambiguous, never a retry.
         let home = self.home.clone();

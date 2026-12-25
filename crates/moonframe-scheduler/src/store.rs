@@ -1,13 +1,12 @@
 use super::*;
 
 pub(super) const RETAIN: i64 = 30 * 86400;
+pub(super) const REQUEST_LIMIT: i64 = 2048;
 
 pub(super) fn open(path: &Path) -> Result<Connection> {
     let db = Connection::open(path)?;
-    ensure!(
-        db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))? <= 1,
-        "unsupported database version"
-    );
+    let version = db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?;
+    ensure!(version <= 2, "unsupported database version");
     db.execute_batch("PRAGMA journal_mode=WAL;
     PRAGMA synchronous=FULL;
     CREATE TABLE IF NOT EXISTS grants(token TEXT PRIMARY KEY, scope TEXT, role TEXT, binding TEXT);
@@ -22,7 +21,32 @@ pub(super) fn open(path: &Path) -> Result<Connection> {
         WHERE kind='delivery' AND json_extract(body,'$.state') IN ('pending','claimed','accepted','authorized','started');
     CREATE INDEX IF NOT EXISTS retention ON events(created);
     CREATE TABLE IF NOT EXISTS streams(scope TEXT PRIMARY KEY, n INTEGER NOT NULL);
-    PRAGMA user_version=1;")?;
+    ")?;
+    if version < 2 {
+        // Count existing replay keys too. These records are insert-only until
+        // expiry. Keep accounting in the same transaction without scanning a
+        // month of receipts on every callback.
+        db.execute_batch(
+            "BEGIN IMMEDIATE;
+        CREATE TABLE cache_usage(scope TEXT, kind TEXT, entries INTEGER NOT NULL,
+                                 PRIMARY KEY(scope,kind));
+        INSERT INTO cache_usage SELECT scope,kind,count(*) FROM records
+            WHERE kind IN ('request','page','cursor') GROUP BY scope,kind;
+        CREATE TRIGGER cache_insert AFTER INSERT ON records
+            WHEN NEW.kind IN ('request','receiver_request','page','receiver_page','cursor')
+            BEGIN
+                INSERT INTO cache_usage VALUES(NEW.scope,NEW.kind,1)
+                ON CONFLICT(scope,kind) DO UPDATE SET entries=entries+1;
+            END;
+        CREATE TRIGGER cache_delete AFTER DELETE ON records
+            WHEN OLD.kind IN ('request','receiver_request','page','receiver_page','cursor')
+            BEGIN
+                UPDATE cache_usage SET entries=entries-1 WHERE scope=OLD.scope AND kind=OLD.kind;
+            END;
+        PRAGMA user_version=2;
+        COMMIT;",
+        )?;
+    }
     Ok(db)
 }
 
@@ -44,6 +68,28 @@ pub(super) fn fields(v: &V, names: &str) -> V {
 }
 
 impl Store<'_> {
+    // Never evict a live key. Replaying it could repeat a mutation. Keep
+    // receiver capacity independent of agent activity, including pagination.
+    pub fn check_capacity(&self, kind: &str) -> Result<()> {
+        let limit = match kind {
+            "request" => REQUEST_LIMIT,
+            "receiver_request" => 200_000,
+            "page" | "receiver_page" => 64,
+            "cursor" => 4096,
+            _ => bail!("invalid"),
+        };
+        ensure!(
+            !self
+                .db
+                .prepare_cached(
+                    "SELECT 1 FROM cache_usage WHERE scope=? AND kind=? AND entries>=?"
+                )?
+                .exists(params![self.scope, kind, limit])?,
+            "rate_limited"
+        );
+        Ok(())
+    }
+
     pub fn find(&self, kind: &str, key: &str) -> Result<Option<V>> {
         let raw = self
             .db

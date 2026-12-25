@@ -7,7 +7,7 @@ use {
         Change, Command, CommandId, EndpointId, EntryKind, OptionCategory, OptionKind,
         ServerMessage, Status, TurnEnd, automation::chat_key,
     },
-    std::sync::mpsc::Receiver,
+    std::{sync::mpsc::Receiver, time::Instant},
 };
 
 pub(super) fn busy(s: &State, id: &str) -> bool {
@@ -20,7 +20,7 @@ pub(super) fn busy(s: &State, id: &str) -> bool {
     match c.phase {
         Phase::Starting | Phase::Reconnecting => true,
         Phase::Live => {
-            s.scheduler.running(id)
+            s.scheduler.active(id)
                 || s.autos.occupied(id)
                 || s.versions.waits(c)
                 || !c.held.is_empty()
@@ -91,6 +91,7 @@ pub(super) enum Signal {
 }
 
 pub(super) struct Turn {
+    deadline: Instant,
     cmd: CommandId,
     text: String,
     ack: bool,
@@ -101,8 +102,9 @@ pub(super) struct Turn {
 }
 
 impl Turn {
-    pub(super) fn new(cmd: CommandId, text: String, tx: Sender<Signal>) -> Self {
+    pub(super) fn new(cmd: CommandId, text: String, tx: Sender<Signal>, deadline: Instant) -> Self {
         Self {
+            deadline,
             cmd,
             text,
             ack: false,
@@ -156,6 +158,21 @@ impl Turn {
 }
 
 impl Runtime {
+    // After the receipt deadline an idle conversation can be reconciled.
+    // Keep suppressing automatic permissions for late activity until the
+    // operator releases the hold or we see matching terminal evidence.
+    fn active(&self, id: &str) -> bool {
+        self.turns
+            .get(id)
+            .is_some_and(|turn| Instant::now() < turn.deadline)
+    }
+
+    pub(super) fn reconciled(&mut self, id: &str) {
+        if !self.active(id) {
+            self.turns.remove(id);
+        }
+    }
+
     pub(crate) fn running(&self, id: &str) -> bool {
         self.turns.contains_key(id)
     }
@@ -178,7 +195,13 @@ impl Runtime {
     }
 }
 
-pub(super) fn dispatch(s: &mut State, id: &str, pin: &V, text: String) -> Result<Receiver<Signal>> {
+pub(super) fn dispatch(
+    s: &mut State,
+    id: &str,
+    pin: &V,
+    text: String,
+    deadline: Instant,
+) -> Result<Receiver<Signal>> {
     identity(s, id, Some(pin))?;
     ensure!(!busy(s, id), "Conversation became busy");
     let c = s.chat_mut(id).context("Missing chat")?;
@@ -205,6 +228,6 @@ pub(super) fn dispatch(s: &mut State, id: &str, pin: &V, text: String) -> Result
     );
     s.scheduler
         .turns
-        .insert(id.to_owned(), Turn::new(cmd, text, tx));
+        .insert(id.to_owned(), Turn::new(cmd, text, tx, deadline));
     Ok(rx)
 }

@@ -268,7 +268,11 @@ per plan or source result, 100 concurrent pending reviews per scope,
 a 30-second lease and a 15-second dispatch window. Wakes reserve one
 turn, at most ten per binding per UTC day with a minute between starts.
 Metadata history lasts roughly 30 days. Successful mutation keys last
-31 days. List snapshots expire after five minutes. Run history pages use
+31 days. Each scope can retain 2,048 agent mutations and 200,000 receiver
+mutations independently. At capacity, new mutations return `rate_limited`
+until keys expire. Retries still replay. Reads use no mutation keys. List
+snapshots (64 per role per scope) and run cursors (4,096 per scope)
+expire after five minutes. Run history pages use
 a descending sequence cursor with live delivery status. Keep cursors per
 grant. On cursor_gap rebuild state and resume at snapshot_cursor.
 
