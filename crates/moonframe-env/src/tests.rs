@@ -267,4 +267,43 @@ mod provider {
         let a: Value = env.snapshot()["vars"][0].clone();
         assert_ne!(a["shown"], "new");
     }
+
+    /// A keyring locked as the app starts, unlocked later.
+    struct Locked(Memory, Arc<Mutex<bool>>);
+
+    impl Keep for Locked {
+        fn load(&self) -> Result<Option<SecretString>, String> {
+            if *self.1.lock().unwrap() {
+                return Err("the keyring is locked".to_owned());
+            }
+            self.0.load()
+        }
+
+        fn save(&self, record: &SecretString) -> Result<(), String> {
+            self.0.save(record)
+        }
+    }
+
+    #[test]
+    fn a_keyring_unlocked_later_is_read_on_try_again_and_never_written_over() {
+        let memory = Memory::default();
+        env(&memory).manage(&json!({ "save": { "name": "KEPT", "value": "1", "scope": {} } }));
+        let locked = Arc::new(Mutex::new(true));
+        let mut env = Env::new(Some(Box::new(Locked(memory.clone(), locked.clone()))));
+        env.load();
+        assert!(env.snapshot()["unread"].is_string());
+        let answer = env
+            .manage(&json!({ "save": { "name": "NEW", "value": "2", "scope": {} } }))
+            .unwrap();
+        assert!(answer["error"].as_str().unwrap().contains("Try again"));
+        *locked.lock().unwrap() = false;
+        env.manage(&json!({ "retry": true }));
+        assert!(env.snapshot()["unread"].is_null());
+        let names: Vec<&str> = env.vars.iter().map(|var| var.name.as_str()).collect();
+        assert_eq!(names, ["KEPT"]);
+        let answer = env
+            .manage(&json!({ "save": { "name": "NEW", "value": "2", "scope": {} } }))
+            .unwrap();
+        assert!(answer["saved"].is_u64());
+    }
 }

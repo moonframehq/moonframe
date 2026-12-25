@@ -15,8 +15,6 @@ type Draft = {
 	-- The variable edited; nil for a new one.
 	id: number?,
 	name: string,
-	-- What the user typed; for a secret kept already, empty keeps it.
-	value: string,
 	secret: boolean,
 	-- It was kept as a secret: its value is not here to send again.
 	kept_secret: boolean,
@@ -36,11 +34,15 @@ type State = {
 	-- The id whose Delete was pressed once.
 	removing: number?,
 	importing: boolean,
-	import_text: string,
 	told: string?,
 }
 
 local PROVIDER = "provider:env"
+
+-- What the user typed as a value (for a secret kept already, empty keeps
+-- it) and the .env text pasted: in this module's memory, never in state,
+-- which is saved to disk as it changes.
+local typed = { value = "", import = "" }
 local AGENTS = { "claude", "codex" }
 
 local function find(env: any, id: number): any
@@ -53,6 +55,8 @@ local function find(env: any, id: number): any
 end
 
 local function draft_of(var: any?): Draft
+	-- A plain value shows whole, so it is edited in place.
+	typed.value = if var and not var.secret then var.shown else ""
 	local scope = (var and var.scope) or { kind = "everywhere" }
 	local agents: { [string]: boolean } = {}
 	for _, agent in scope.agents or {} do
@@ -61,8 +65,6 @@ local function draft_of(var: any?): Draft
 	return {
 		id = var and var.id,
 		name = (var and var.name) or "",
-		-- A plain value shows whole, so it is edited in place.
-		value = if var and not var.secret then var.shown else "",
 		secret = if var then var.secret else true,
 		kept_secret = var ~= nil and var.secret,
 		kind = scope.kind or "everywhere",
@@ -131,7 +133,7 @@ local function editor(state: State, props: Props): any
 			ui.input { id = "env-name", value = draft.name, placeholder = "NAME", mono = true, width = 220, change = { field = "name" } },
 			ui.input {
 				id = if draft.secret then "env-secret" else "env-value",
-				value = draft.value,
+				value = typed.value,
 				placeholder = if kept then "Leave empty to keep the current value" else "Value",
 				secret = draft.secret,
 				mono = true,
@@ -201,12 +203,12 @@ local function importer(state: State): any
 		class = "env-editor",
 		gap = "small",
 		ui.text { "Paste a .env file. Each NAME=value line is kept as a secret, given everywhere; one of a name already there is replaced.", size = "small", tone = "muted", wrap = true },
-		ui.input { id = "env-import", value = state.import_text, multiline = true, rows = 6, mono = true, placeholder = "GITHUB_TOKEN=ghp_…", change = { field = "import" } },
+		ui.input { id = "env-import", value = typed.import, multiline = true, rows = 6, mono = true, placeholder = "GITHUB_TOKEN=ghp_…", change = { field = "import" } },
 		ui.row {
 			gap = "small",
 			ui.row { grow = true },
 			ui.button { "Cancel", small = true, variant = "ghost", msg = "cancel" },
-			ui.button { "Import", small = true, variant = "primary", disabled = state.import_text == "", msg = "import" },
+			ui.button { "Import", small = true, variant = "primary", disabled = typed.import == "", msg = "import" },
 		},
 	}
 end
@@ -242,7 +244,8 @@ return component {
 
 	init = function(previous: any): State
 		local state = previous or {}
-		return { filter = state.filter or "all", query = state.query or "", busy = false, importing = false, import_text = "" }
+		typed.value, typed.import = "", ""
+		return { filter = state.filter or "all", query = state.query or "", busy = false, importing = false }
 	end,
 
 	update = function(state: State, msg: any, props: Props): (State?, { any }?)
@@ -252,6 +255,7 @@ return component {
 			state.importing, state.open, state.draft, state.told = true, nil, nil, nil
 		elseif msg == "cancel" then
 			state.open, state.draft, state.problem, state.removing, state.importing = nil, nil, nil, nil, false
+			typed.value, typed.import = "", ""
 		elseif msg == "secret" and state.draft then
 			state.draft.secret = not state.draft.secret
 		elseif msg == "save" or (type(msg) == "table" and msg.msg == "save") then
@@ -260,12 +264,12 @@ return component {
 				return nil, nil
 			end
 			if type(msg) == "table" and msg.value ~= nil then
-				draft.value = msg.value
+				typed.value = msg.value
 			end
 			local save: any = { id = draft.id, name = draft.name, secret = draft.secret, scope = scope_of(draft) }
 			-- Empty keeps a secret's value; a plain one is sent as it reads.
-			if draft.value ~= "" or draft.id == nil or not draft.kept_secret then
-				save.value = draft.value
+			if typed.value ~= "" or draft.id == nil or not draft.kept_secret then
+				save.value = typed.value
 			end
 			state.busy, state.problem = true, nil
 			return state, { { to = PROVIDER, msg = { save = save } } }
@@ -281,14 +285,15 @@ return component {
 			state.open, state.draft, state.removing = nil, nil, nil
 			return state, { { to = PROVIDER, msg = { delete = id } } }
 		elseif msg == "import" then
-			local text = state.import_text
-			state.import_text, state.importing = "", false
+			local text = typed.import
+			typed.import, state.importing = "", false
 			return state, { { to = PROVIDER, msg = { import = text } } }
 		elseif type(msg) ~= "table" then
 			return nil, nil
 		elseif msg.edit then
 			if state.open == msg.edit then
 				state.open, state.draft = nil, nil
+				typed.value = ""
 			else
 				local var = find(props.env, msg.edit)
 				state.open, state.draft, state.problem, state.removing, state.importing = msg.edit, draft_of(var), nil, nil, false
@@ -302,11 +307,14 @@ return component {
 		elseif msg.field == "query" then
 			state.query = msg.value or ""
 		elseif msg.field == "import" then
-			state.import_text = msg.value or ""
+			typed.import = msg.value or ""
+		elseif msg.field == "value" then
+			typed.value = msg.value or ""
 		elseif msg.field and state.draft then
 			(state.draft :: any)[msg.field] = msg.value or ""
 		elseif msg.saved then
 			state.busy, state.open, state.draft = false, nil, nil
+			typed.value = ""
 		elseif msg.error then
 			state.busy, state.problem = false, msg.error
 		elseif msg.imported then
@@ -359,7 +367,7 @@ return component {
 				gap = "small",
 				align = "center",
 				ui.text { if env.unread then `The saved variables can't be read: {env.unread}` else `Your last change is not saved: {env.unsaved}`, tone = "warning", size = "small", wrap = true },
-				env.unsaved and ui.button { "Try again", small = true, variant = "outline", to = PROVIDER, msg = { retry = true } },
+				ui.button { "Try again", small = true, variant = "outline", to = PROVIDER, msg = { retry = true } },
 			},
 			ui.row {
 				align = "center",

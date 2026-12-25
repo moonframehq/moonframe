@@ -319,6 +319,11 @@ impl Terminals {
             .spawn(move || {
                 // The user's variables for this folder; the shell integration's
                 // come after them, so they can't be replaced.
+                // The folder the shell starts in, home when none is named,
+                // as every backend would: its variables are that folder's.
+                if spawn.open.cwd.is_none() {
+                    spawn.open.cwd = std::env::var_os("HOME").map(PathBuf::from);
+                }
                 let mut env = moonframe_env::for_launch(spawn.open.cwd.as_deref(), None);
                 env.append(&mut spawn.open.env);
                 spawn.open.env = env;

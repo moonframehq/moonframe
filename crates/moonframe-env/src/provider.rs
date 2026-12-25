@@ -147,6 +147,17 @@ impl Env {
 
     /// What the page asked; the answer for the mod that asked.
     pub(crate) fn manage(&mut self, message: &Value) -> Option<Value> {
+        if message["retry"] == true {
+            self.retry();
+            return None;
+        }
+        // What was kept can't be read: a change now would be lost, or
+        // would write over it once it can.
+        if let Some(unread) = &self.unread {
+            let error = format!("{unread}; unlock the keyring and press Try again");
+            let asked = message["save"].is_object() || message["import"].is_string();
+            return asked.then(|| json!({ "error": error }));
+        }
         if message["save"].is_object() {
             return Some(match self.save_one(&message["save"]) {
                 Ok(id) => json!({ "saved": id }),
@@ -164,10 +175,18 @@ impl Env {
         if let Some(text) = message["import"].as_str() {
             return Some(self.import(text, &message["scope"]));
         }
-        if message["retry"] == true {
-            self.changed();
-        }
         None
+    }
+
+    /// Reads what was kept again when it could not be read, as after the
+    /// keyring was unlocked; saves again what could not be saved.
+    fn retry(&mut self) {
+        if self.unread.is_some() {
+            self.load();
+            share(&self.vars);
+            return;
+        }
+        self.changed();
     }
 
     fn save_one(&mut self, asked: &Value) -> Result<u64, String> {
