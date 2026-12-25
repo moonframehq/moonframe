@@ -10,7 +10,8 @@
 //!
 //! Messages (only from mods in provider.toml's `[settings] starters`, or
 //! component instances they drew; a chat obeys only the mod that started
-//! it; those in `keepers` may send only `keep_chats` and `hide_examples`).
+//! it; those in `keepers` may send only `keep_chats` and `hide_examples`, and the
+//! `components` only `history`, `read_chat` and `search`).
 //! Each may carry an `id`, which its answer `{ reply = id, action, ok,
 //! error? }` carries back to the sender:
 //! - `{ start = "<agent>", cwd?, load?, context? }` starts a chat in `cwd`
@@ -134,7 +135,7 @@ use {
     herdr_chat_protocol::{Command, CommandId, Cursor, EndpointId, Transcript},
     link::attach,
     moonframe_core::Data,
-    moonframe_providers::{Handle, Mods, Native, owner, to_json},
+    moonframe_providers::{Components, Handle, Mods, Native, owner, to_json},
     serde_json::{Value, json},
     std::{
         collections::HashMap,
@@ -358,6 +359,8 @@ pub struct Chats {
     starters: Mods,
     /// Mods that may only change what [`KEEPS`] names (`keepers`).
     keepers: Mods,
+    /// Components that may only read the history (`components`).
+    components: Components,
     /// `[settings] keep`: chats kept, [`keep::DEFAULT`] when not set.
     keep: Option<usize>,
     program: Option<PathBuf>,
@@ -394,6 +397,7 @@ impl Native for Chats {
         let settings = to_json(host.settings());
         self.starters = Mods::from_settings(host.settings(), "starters");
         self.keepers = Mods::from_settings(host.settings(), "keepers");
+        self.components = Components::from_settings(host.settings(), "components");
         self.keep = keep::from_settings(&settings);
         self.list_only = (settings.get("list_only").and_then(Value::as_array))
             .cloned()
@@ -630,7 +634,9 @@ impl Chats {
         // Focus too: the chats shown are shared whole, so a mod that could
         // show one could read any chat.
         let keeps = KEEPS.contains(&action) && self.keepers.allows(from);
-        if !keeps && !self.starters.allows(from) {
+        // One message asks for one thing: another action would have come first.
+        let reads = history::READS.contains(&action) && self.components.allows(from);
+        if !keeps && !reads && !self.starters.allows(from) {
             let why = format!(
                 "`{from}` may not drive chats: only the mods in providers/chat's `starters` may"
             );

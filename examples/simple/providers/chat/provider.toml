@@ -32,6 +32,10 @@ keepers = ["settings-chats"]
 # So do the UIs saved from them, and installed plugins, unless the user allowed
 # one to read chats.
 list_only = ["saved-*", "window-*"]
+# But the app's own `chats-window` may show the user all of them, and what was
+# said, in such a window: it asks for them itself, and tells the window nothing.
+# A `*` is a number.
+components = ["own-chats/chats-window", "saved-*/chats-window", "window-*/chats-window"]
 # Every chat is kept with what was said in it, in a database beside the chats'
 # records, until the user deletes it or picks how long chats stay. Lists ask
 # for them in pages, and can search them.

@@ -9164,6 +9164,7 @@ dependencies = [
  "chrono",
  "moonframe-core",
  "moonframe-providers",
+ "regex",
  "rusqlite",
  "serde",
  "serde_json",

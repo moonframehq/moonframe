@@ -4,6 +4,7 @@
 // keep-sorted start
 pub(crate) mod agents;
 mod confine;
+pub(crate) mod guard;
 mod kept;
 mod list_rows;
 mod reads;
@@ -12,6 +13,7 @@ mod reads;
 pub(crate) use list_rows::{ListRefresh, find_list, find_list_mut, visit_lists_mut};
 
 use {
+    self::guard::Guard,
     crate::{
         About, AppMenu, Chrome, Data, Error, Keys, List, ListWindow, ModWindowSize, Node, Rules,
         SHELL, Stylesheet, TabKind,
@@ -224,9 +226,7 @@ struct Definition {
     /// Sent with the files or picture pasted while no text field or
     /// terminal has focus.
     paste: Option<Data>,
-    /// No other mod may message it, or for a component, nothing but what
-    /// draws it and what it draws.
-    guarded: bool,
+    guarded: Guard,
     /// What agents may do with it.
     agents: Option<agents::Agents>,
     meta: Meta,
@@ -259,7 +259,7 @@ impl Definition {
             about: None,
             keys: Keys::default(),
             paste: None,
-            guarded: table.get::<Option<bool>>("guarded")?.unwrap_or_default(),
+            guarded: Guard::of_component(&table.get("guarded")?)?,
             agents: None,
             meta: Meta::default(),
         })
@@ -322,7 +322,7 @@ impl Definition {
             about: fields.get("about")?,
             keys: Keys::from_fields(&fields, false)?,
             paste: fields.get("paste")?,
-            guarded,
+            guarded: Guard::of_mod(guarded),
             agents,
             meta: Meta {
                 region: fields.get("region")?,
@@ -747,8 +747,8 @@ impl Module {
         &self.definition.keys
     }
 
-    /// Whether no other mod may message it.
-    pub(crate) fn guarded(&self) -> bool {
+    /// Who may message it.
+    pub(crate) fn guarded(&self) -> Guard {
         self.definition.guarded
     }
 

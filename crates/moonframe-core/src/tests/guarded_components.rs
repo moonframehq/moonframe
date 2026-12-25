@@ -71,3 +71,23 @@ fn only_what_draws_a_guarded_component_reaches_it() {
     ws.send(part, part, Data::from("typed"));
     assert_eq!(ws.take_outbox().len(), 1);
 }
+
+#[test]
+fn one_that_is_alone_does_not_hear_what_draws_it() {
+    let (dir, _) = window();
+    let file = dir.path().join("components/finder.luau");
+    let body = fs::read_to_string(&file).unwrap();
+    fs::write(&file, body.replace("guarded = true", "guarded = \"alone\"")).unwrap();
+    let mut ws = Workspace::open(dir.path(), false);
+    ws.take_outbox();
+    let (finder, part) = ("window/finder#one", "window/finder#one/part#p");
+    for (from, to) in [("window", finder), ("notes", finder), ("window", part)] {
+        ws.send(from, to, Data::from("find"));
+        assert!(ws.take_outbox().is_empty(), "{from} to {to}");
+    }
+    // Its own controls, what it draws and the providers still reach it.
+    for from in [finder, part, "provider:location"] {
+        ws.send(from, finder, Data::from("find"));
+        assert_eq!(ws.take_outbox().len(), 1, "{from}");
+    }
+}

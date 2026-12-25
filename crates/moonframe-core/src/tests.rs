@@ -109,6 +109,7 @@ mod simple;
 mod simple_accounts;
 mod simple_apps;
 mod simple_calendars;
+mod simple_chats_window;
 mod simple_copies;
 mod simple_examples;
 mod simple_history;
