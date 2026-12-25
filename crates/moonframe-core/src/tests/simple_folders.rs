@@ -34,6 +34,10 @@ fn open() -> (tempfile::TempDir, Workspace, String) {
 }
 
 fn listing(path: &str, entries: &[(&str, bool)]) -> (String, Data) {
+    listing_at(1, path, entries)
+}
+
+fn listing_at(revision: i64, path: &str, entries: &[(&str, bool)]) -> (String, Data) {
     let entries = entries.iter().map(|(name, dir)| {
         map([
             ("name", (*name).into()),
@@ -43,7 +47,7 @@ fn listing(path: &str, entries: &[(&str, bool)]) -> (String, Data) {
     });
     let listing = map([
         ("entries", Data::List(entries.collect())),
-        ("revision", 1.into()),
+        ("revision", revision.into()),
     ]);
     (path.to_owned(), listing)
 }
@@ -184,6 +188,38 @@ fn the_arrows_walk_as_in_the_finder() {
     act(&mut ws, &browser, "up".into());
     let asked = act(&mut ws, &browser, "up".into());
     assert_eq!(opened(&asked), (folder("/home"), None));
+}
+
+/// The provider lets go of the picture as the list changes.
+#[test]
+fn a_file_stays_picked_as_its_folder_changes_until_it_is_gone() {
+    let (_user, mut ws, browser) = open();
+    let told = |revision, names: &[(&str, bool)]| {
+        let directories = Data::map([listing_at(revision, "/home/trip", names)]);
+        let folder = map([("path", "/home/trip".into()), ("directories", directories)]);
+        map([("folder", folder), ("root", "/home/trip".into())])
+    };
+    let asked = |ws: &mut Workspace| -> Vec<Data> {
+        let out = ws.take_outbox().into_iter();
+        out.map(|(_, _, msg)| msg).collect()
+    };
+    hear(&mut ws, &browser, told(1, &[("beach.jpg", false)]));
+    hear(&mut ws, &browser, told(1, &[("beach.jpg", false)]));
+    let beach = click("/home/trip/beach.jpg", "/home/trip", 1, false);
+    act(&mut ws, &browser, beach);
+    hear(&mut ws, &browser, told(1, &[("beach.jpg", false)]));
+    assert_eq!(asked(&mut ws), []);
+
+    hear(
+        &mut ws,
+        &browser,
+        told(2, &[("a.jpg", false), ("beach.jpg", false)]),
+    );
+    let out = asked(&mut ws);
+    let picture = map([("selected", 2.into()), ("revision", 2.into())]);
+    assert_eq!(out[1].get("thumbs"), Some(&picture));
+    hear(&mut ws, &browser, told(3, &[("a.jpg", false)]));
+    assert_eq!(asked(&mut ws), [map([("preview", false.into())])]);
 }
 
 /// A list too long for a frame is looked through by the provider.

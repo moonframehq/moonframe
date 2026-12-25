@@ -566,5 +566,8 @@ mod tests {
         told.lock().unwrap().clear();
         folders.receive(&host, &name(1), Data::map([("refresh", true.into())]));
         until(&told, "told again", closed);
+        // A window that closes takes its own with it.
+        folders.receive(&host, "", Data::map([("closed", true.into())]));
+        assert!(folders.open.is_empty());
     }
 }

@@ -42,6 +42,9 @@ local MOST_OVER = 5
 -- state, which Moonframe saves to disk: it is asked again at each launch.
 local shown: { [string]: any } = {}
 local rows: { [string]: number } = {}
+-- The revision of the list the file was picked in: its picture is asked for by
+-- both, and let go of when the list changes.
+local picked_in: { [string]: any } = {}
 
 local function parent(path: string): string
 	local over = string.match(path, "^(.*)/[^/]+$")
@@ -128,6 +131,7 @@ local function pick(state: State, index: number): { any }
 	state.file = entry.path
 	state.seeking = nil
 	rows[state.id] = index
+	picked_in[state.id] = dir.revision
 	return {
 		{ to = FOLDERS, msg = { preview = entry.path, stepping = true } },
 		-- By row and revision: what the picture of it is made from.
@@ -235,7 +239,11 @@ local function heard(state: State, msg: any): { any }
 		return sends
 	end
 	local dir = directory(state, state.at)
-	if state.seeking and state.file and fs.path == state.at and dir and dir.entries and not dir.partial then
+	if state.file and fs.path == state.at and dir and dir.entries and not dir.partial then
+		if not state.seeking and dir.revision == picked_in[state.id] then
+			return {}
+		end
+		state.seeking = true
 		local index = row_of(dir.entries, state.file)
 		if index then
 			return pick(state, index)
