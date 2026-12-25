@@ -1,6 +1,6 @@
 //! A log of the server changes a read-only account held back.
 use {
-    crate::{Archive, Result},
+    crate::{Archive, KeywordState, Result, TransferKind},
     moonmail_core::FolderChange,
     rusqlite::{OptionalExtension, params},
     serde::Serialize,
@@ -193,7 +193,10 @@ impl Archive {
                 break;
             };
             after = last.id;
-            keywords.extend(page.into_iter().filter(|op| op.state == "queued"));
+            keywords.extend(
+                page.into_iter()
+                    .filter(|op| op.state == KeywordState::Queued),
+            );
             if keywords.len() >= KEEP as usize {
                 break;
             }
@@ -233,10 +236,10 @@ impl Archive {
             Some(account),
         )?;
         for op in moves {
-            let copy = op.kind == "copy";
+            let copy = op.kind == TransferKind::Copy;
             out.push(Pending {
                 key: format!("{}:{}", op.kind, op.id),
-                kind: if copy { "copy" } else { "move" },
+                kind: op.kind.as_str(),
                 action: format!(
                     "{} {} to {}",
                     if copy { "Copy" } else { "Move" },

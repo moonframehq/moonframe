@@ -2,7 +2,7 @@
 //! page's diff) and `lint`.
 
 use {
-    super::{LINT_ROWS, load, summary, text},
+    super::{LINT_ROWS, Status, load, summary, text},
     crate::{Error, History, Index, proposals, wiki},
     serde_json::{Value, json},
     std::path::Path,
@@ -23,7 +23,7 @@ pub(in crate::provider) fn view(
             let rows: Vec<Value> = runs
                 .iter()
                 .rev()
-                .filter(|run| run.status != "dropped")
+                .filter(|run| run.status != Status::Dropped)
                 .map(summary)
                 .collect();
             Ok(json!({ "rows": rows }))

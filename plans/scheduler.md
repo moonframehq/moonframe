@@ -64,7 +64,7 @@ To reproduce with a capture-enabled Moonframe binary at the repository root:
 
 ```sh
 tmp=$(mktemp -d)
-cp examples/simple/style.luau "$tmp/"
+cp apps/simple/style.luau "$tmp/"
 moonframe --user "$tmp" mockup check design/scheduler/mockups.luau
 moonframe --user "$tmp" mockup render design/scheduler/mockups.luau --out "$tmp/shots"
 ```
@@ -121,7 +121,7 @@ delivery. Defer arbitrary scripts, workflow graphs and remote runners.
   reconnect. Never run a path, arbitrary shell string or mod supplied by a
   tool. Jobs belong to an app installation and profile on one host.
 - **Simple** wires the guarded shell, chat destinations and activity region.
-  Use `examples/simple/components/simple-commands.luau`, the shell's
+  Use `apps/simple/components/simple-commands.luau`, the shell's
   `agents` declaration and `simple-chat.luau` brief to expose discovery.
   A generated window or an imported chat cannot approve a job. Shared UIs
   and chat exports never carry an active schedule or credentials.

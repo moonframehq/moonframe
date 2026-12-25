@@ -19,12 +19,9 @@ pub(crate) fn serve(wire: &mut Wire, shared: &Shared) -> Result {
     let mut recipients = Vec::new();
     loop {
         let line = wire.line(8192)?;
-        let request = match Request::parse(&mut line.iter()) {
-            Ok(request) => request,
-            Err(_) => {
-                wire.send("500 Invalid command\r\n")?;
-                continue;
-            },
+        let Ok(request) = Request::parse(&mut line.iter()) else {
+            wire.send("500 Invalid command\r\n")?;
+            continue;
         };
         match request {
             Request::Ehlo { .. } | Request::Helo { .. } => {

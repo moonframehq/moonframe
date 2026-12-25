@@ -1,4 +1,4 @@
-//! The tabs of Simple's panel (`examples/simple/components/side-panel`): the
+//! The tabs of Simple's panel (`apps/simple/components/side-panel`): the
 //! plugins', and those the chat's agent lists in its window.
 use {
     super::{

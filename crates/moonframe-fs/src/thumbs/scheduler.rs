@@ -417,15 +417,12 @@ fn process_job(shared: &Arc<Shared>, path: &Path, bucket: u32, is_verify: bool) 
         bump_canceled(shared);
         return false;
     }
-    let cache_path = match shared
+    let Ok(cache_path) = shared
         .disk
         .store(path, open_stamp, bucket, &decoded.png_bytes)
-    {
-        Ok(p) => p,
-        Err(_) => {
-            mark_live_failed(shared, path, bucket, false);
-            return false;
-        },
+    else {
+        mark_live_failed(shared, path, bucket, false);
+        return false;
     };
 
     let written_len = decoded.png_bytes.len() as u64;

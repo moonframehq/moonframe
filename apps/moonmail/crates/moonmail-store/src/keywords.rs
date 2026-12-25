@@ -1,5 +1,5 @@
 use {
-    crate::{Archive, Error, Result},
+    crate::{Archive, Error, KeywordState, Result},
     moonmail_core::{MessageId, canonical_keyword},
     rusqlite::{Connection, params},
     serde::Serialize,
@@ -16,7 +16,7 @@ pub struct KeywordOperation {
     pub uid: u32,
     pub keyword: String,
     pub value: bool,
-    pub state: String,
+    pub state: KeywordState,
     pub detail: String,
 }
 

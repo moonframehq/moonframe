@@ -16,18 +16,18 @@ local CHECKS = { "Format, Luau types, and providers", "Lint and test (macos-15)"
 
 local FILES: { [string]: { string } } = {
 	["simple-ideas"] = {
-		"M\t29\t1\texamples/simple/components/simple-chat.luau",
-		"M\t5\t0\texamples/simple/README.md",
-		"A\t307\t0\texamples/simple/components/simple-ideas.luau",
-		"A\t32\t0\texamples/simple/components/simple-once.luau",
-		"M\t10\t3\texamples/simple/main.luau",
+		"M\t29\t1\tapps/simple/components/simple-chat.luau",
+		"M\t5\t0\tapps/simple/README.md",
+		"A\t307\t0\tapps/simple/components/simple-ideas.luau",
+		"A\t32\t0\tapps/simple/components/simple-once.luau",
+		"M\t10\t3\tapps/simple/main.luau",
 	},
 	["simple-mcp-servers"] = {
 		"A\t172\t0\tcrates/moonframe-mcp-servers/src/edit.rs",
 		"A\t202\t0\tcrates/moonframe-mcp-servers/src/lib.rs",
 		"A\t224\t0\tcrates/moonframe-mcp-servers/src/view.rs",
-		"A\t343\t0\texamples/simple/components/mcp-servers.luau",
-		"M\t60\t6\texamples/simple/main.luau",
+		"A\t343\t0\tapps/simple/components/mcp-servers.luau",
+		"M\t60\t6\tapps/simple/main.luau",
 	},
 	["nimble-moon"] = {
 		"M\t42\t73\tapp/components/agent-chat.luau",
@@ -38,7 +38,7 @@ local FILES: { [string]: { string } } = {
 }
 
 local DIFFS = {
-	["examples/simple/README.md"] = [=====[
+	["apps/simple/README.md"] = [=====[
 @@ -16,6 +16,11 @@ such as Claude Code, signed in.
    or write more than a line. Earlier chats are under Cmd-Y.
  - An empty chat has its agent started ahead, so the first prompt does not wait
@@ -51,7 +51,7 @@ local DIFFS = {
  - Each chat has a number, and its window is the mod `window-<number>` its
    agent writes in `~/.config/moonframe/profiles/simple/mods`. It reloads as it
    is saved. The chat is the shell's own, so a window that breaks never takes]=====],
-	["examples/simple/components/simple-chat.luau"] = [=====[
+	["apps/simple/components/simple-chat.luau"] = [=====[
 @@ -5,7 +5,7 @@
  
  local agent_chat = use "agent-chat"
@@ -110,7 +110,7 @@ local DIFFS = {
  		}
  	end,
  }]=====],
-	["examples/simple/components/simple-ideas.luau"] = [=====[
+	["apps/simple/components/simple-ideas.luau"] = [=====[
 @@ -0,0 +1,307 @@
 +-- Ideas for what to try in Simple, from its agent. At each launch it asks an
 +-- agent, in a chat of its own that no list shows, for a few prompts that suit
@@ -157,7 +157,7 @@ local DIFFS = {
 +{chats}
 +</chats>
 +]=====],
-	["examples/simple/components/simple-once.luau"] = [=====[
+	["apps/simple/components/simple-once.luau"] = [=====[
 @@ -0,0 +1,32 @@
 +-- Sends its parent `msg` once, as it is first drawn. A view can't send, so a
 +-- parent that sees in `app` that it should act draws one, with an id of its
@@ -191,7 +191,7 @@ local DIFFS = {
 +		return ui.row { width = 0, shrink = false }
 +	end,
 +}]=====],
-	["examples/simple/main.luau"] = [=====[
+	["apps/simple/main.luau"] = [=====[
 @@ -14,6 +14,7 @@
  local chat_export = use "chat-export"
  local icon_button = use "icon-button"

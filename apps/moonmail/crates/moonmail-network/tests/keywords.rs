@@ -254,7 +254,9 @@ fn keyword_sync_retries_idempotently_recovers_restart_and_orders_before_transfer
         if matches!(scenario, "unsupported" | "epoch") {
             assert_eq!(server.copies, 0);
             assert_eq!(
-                archive.keyword_operations(&account.email, 0)?[0].state,
+                archive.keyword_operations(&account.email, 0)?[0]
+                    .state
+                    .as_str(),
                 "blocked"
             );
             synchronize(&mut server, &account, &mut archive, &blobs, |_| {})?;

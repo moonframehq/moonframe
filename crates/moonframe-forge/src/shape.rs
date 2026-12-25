@@ -107,6 +107,29 @@ pub fn person(
     })
 }
 
+/// How a check ended, or that it has not yet, whichever forge ran it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    // keep-sorted start
+    Failed,
+    Passed,
+    Pending,
+    Skipped,
+    // keep-sorted end
+}
+
+impl Outcome {
+    /// The word mods read.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Failed => "failed",
+            Self::Passed => "passed",
+            Self::Pending => "pending",
+            Self::Skipped => "skipped",
+        }
+    }
+}
+
 /// Counts of checks by outcome.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Checks {
@@ -117,16 +140,16 @@ pub struct Checks {
 }
 
 impl Checks {
-    pub fn add(&mut self, outcome: &str) {
+    pub fn add(&mut self, outcome: Outcome) {
         self.add_count(outcome, 1);
     }
 
-    pub fn add_count(&mut self, outcome: &str, count: u64) {
+    pub fn add_count(&mut self, outcome: Outcome, count: u64) {
         match outcome {
-            "passed" => self.passed += count,
-            "failed" => self.failed += count,
-            "skipped" => self.skipped += count,
-            _ => self.pending += count,
+            Outcome::Failed => self.failed += count,
+            Outcome::Passed => self.passed += count,
+            Outcome::Pending => self.pending += count,
+            Outcome::Skipped => self.skipped += count,
         }
     }
 
@@ -156,23 +179,27 @@ pub struct Standing<'a> {
 
 impl Standing<'_> {
     pub fn tone(&self) -> &'static str {
-        if self.state == "merged" {
-            "merged"
-        } else if self.state == "closed" {
-            "closed"
-        } else if self.draft {
-            "draft"
-        } else if self.conflicts || self.changes_requested || self.checks.failed > 0 {
-            "attention"
-        } else if self.checks.pending > 0 || self.review_required {
-            "waiting"
-        } else if self.ready {
-            "ready"
-        } else if self.held {
-            "held"
-        } else {
-            "waiting"
+        match self.state {
+            "merged" => return "merged",
+            "closed" => return "closed",
+            _ => {},
         }
+        if self.draft {
+            return "draft";
+        }
+        if self.conflicts || self.changes_requested || self.checks.failed > 0 {
+            return "attention";
+        }
+        if self.checks.pending > 0 || self.review_required {
+            return "waiting";
+        }
+        if self.ready {
+            return "ready";
+        }
+        if self.held {
+            return "held";
+        }
+        "waiting"
     }
 }
 

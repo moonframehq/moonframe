@@ -5,7 +5,7 @@ use {
     },
     mailparse::MailHeaderMap,
     moonmail_core::{BlobStore, MimeAttachments, MimeParser},
-    moonmail_store::{Draft, DraftAttachment, FileBlobs},
+    moonmail_store::{DeletionState, Draft, DraftAttachment, FileBlobs},
 };
 
 pub(crate) fn encode(draft: &Draft, message_id: &str, attachments: &FileBlobs) -> Result<Vec<u8>> {
@@ -268,9 +268,9 @@ pub(crate) fn deletions<I: RemoteChanges>(
                 .expunge_uid(access, &op.mailbox, op.epoch, op.uid)
                 .map_err(SyncError::Incoming)?;
             let state = match result {
-                ExpungeOutcome::Removed => "done",
-                ExpungeOutcome::Stale => "stale",
-                ExpungeOutcome::Unsupported => "unsupported",
+                ExpungeOutcome::Removed => DeletionState::Done,
+                ExpungeOutcome::Stale => DeletionState::Stale,
+                ExpungeOutcome::Unsupported => DeletionState::Unsupported,
             };
             store.write_low("finish_expunge", move |archive| {
                 archive.finish_expunge(op_id, state)

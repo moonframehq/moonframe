@@ -99,7 +99,7 @@ fn keyword_atoms_bulk_rollback_and_durable_aba_acknowledgments() -> Result {
         archive
             .keyword_operations("a", 0)?
             .iter()
-            .all(|op| op.state == "queued")
+            .all(|op| op.state.as_str() == "queued")
     );
     archive.queue_copies(&[b], Some(source), MoveTarget::Folder(destination))?;
     assert!(archive.set_keywords(&[a, b], "rollback", true).is_err());
@@ -155,7 +155,10 @@ fn complete_inventory_keyword_publication_pending_precedence_epoch_and_ingest_at
     archive.stage_sync_inventory(8, 1, &[item(1, &["replacement"])])?;
     archive.finish_sync_inventory(source)?;
     assert!(archive.message_keywords(a)?.is_empty());
-    assert_eq!(archive.keyword_operations("a", 0)?[0].state, "blocked");
+    assert_eq!(
+        archive.keyword_operations("a", 0)?[0].state.as_str(),
+        "blocked"
+    );
     Ok(())
 }
 

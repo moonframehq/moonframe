@@ -1,0 +1,7 @@
+# Documents a mod keeps that several people can change at once, and that merge
+# (CRDTs): `app.shared[<mod>][<name>]`, changed by sending `provider:shared`
+# `{ doc, set | insert | move | remove = path, ... }` (see types.luau). A mod
+# writes only its own. Kept in the app's state folder. A native provider: Rust
+# built into the app (crates/moonframe-sync, the `shared` feature).
+kind    = "native"
+publish = "latest"

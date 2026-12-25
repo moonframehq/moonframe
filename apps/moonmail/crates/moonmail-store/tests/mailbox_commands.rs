@@ -267,18 +267,18 @@ fn empty_mailbox_skips_moving_deletion_inventory_and_dismissed_expunge_is_retrya
     );
     let exp_id = archive.remote_operations(Some(ACCOUNT))?[0].id;
     assert!(archive.claim_expunge(exp_id)?);
-    archive.finish_expunge(exp_id, "unsupported")?;
-    archive.finish_expunge(exp_id, "queued")?;
+    archive.finish_expunge(exp_id, moonmail_store::DeletionState::Unsupported)?;
+    archive.finish_expunge(exp_id, moonmail_store::DeletionState::Queued)?;
     assert!(archive.claim_expunge(exp_id)?);
-    archive.finish_expunge(exp_id, "stale")?;
-    archive.finish_expunge(exp_id, "done")?;
+    archive.finish_expunge(exp_id, moonmail_store::DeletionState::Stale)?;
+    archive.finish_expunge(exp_id, moonmail_store::DeletionState::Done)?;
     assert_eq!(
         archive.total()?,
         1,
         "stale expunge must not transition to done and delete local occurrence"
     );
     // Dismissing allows re-queueing expunge later.
-    archive.finish_expunge(exp_id, "dismissed")?;
+    archive.finish_expunge(exp_id, moonmail_store::DeletionState::Dismissed)?;
     assert_eq!(
         archive.queue_empty_mailbox(ACCOUNT, trash, "Trash", 7, 50)?,
         1,
