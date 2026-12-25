@@ -125,13 +125,32 @@ pub(super) fn run(args: Vec<String>) -> Result<()> {
         Channel::Mcp => {
             let mut writer = stream.try_clone()?;
             std::thread::spawn(move || {
-                let _ = io::copy(&mut io::stdin().lock(), &mut writer);
+                let _ = forward(io::stdin().lock(), &mut writer);
                 let _ = writer.shutdown(std::net::Shutdown::Write);
             });
-            io::copy(&mut stream, &mut io::stdout().lock())?;
+            forward(io::BufReader::new(stream), io::stdout().lock())?;
         },
     }
     Ok(())
+}
+
+// On Linux io::copy can splice a socket into a pipe, holding the pipe lock
+// while waiting for the next request. The client needs to read the previous
+// reply first. Finish each write before waiting for more input.
+fn forward(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
+    loop {
+        let bytes = match input.fill_buf() {
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            other => other?,
+        };
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        output.write_all(bytes)?;
+        output.flush()?;
+        let count = bytes.len();
+        input.consume(count);
+    }
 }
 
 fn xml_path(path: &Path) -> Result<String> {

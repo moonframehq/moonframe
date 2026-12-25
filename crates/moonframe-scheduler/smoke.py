@@ -8,6 +8,7 @@ import select
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 from contextlib import ExitStack, contextmanager
@@ -55,6 +56,10 @@ class Client:
             [BIN, "mcp", root], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             env=dict(os.environ, MOONFRAME_SCHEDULER_TOKEN=token), bufsize=0,
         )
+        # A wedged bridge can hold the Linux pipe lock even after select()
+        # reports readable data. Killing it unblocks the reader in that case.
+        self.watchdog = threading.Timer(30, self.timeout)
+        self.watchdog.start()
         stack.callback(self.close)
         self.count = 0
         self.hints = []
@@ -63,10 +68,20 @@ class Client:
                  clientInfo={"name": "smoke", "version": "1"})
         self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
 
+    def timeout(self):
+        print("MCP bridge exceeded 30 seconds", file=sys.stderr)
+        self.p.kill()
+
     def close(self):
-        self.p.stdin.close()
-        self.p.wait(timeout=5)
-        self.p.stdout.close()
+        try:
+            self.p.stdin.close()
+            self.p.wait(timeout=5)
+        finally:
+            self.watchdog.cancel()
+            if self.p.poll() is None:
+                self.p.kill()
+                self.p.wait()
+            self.p.stdout.close()
 
     def send(self, message):
         self.p.stdin.write(json.dumps(message).encode() + b"\n")
