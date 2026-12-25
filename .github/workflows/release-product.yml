@@ -86,11 +86,19 @@ jobs:
           # The attestations record the run's commit and publish requires
           # it to be the packaged one.
           test "$EXPECTED" = "$GITHUB_SHA"
+          # Whether CI's gate job passed in a run: the run as a whole also
+          # fails when its own release did, which a manual retry recovers.
+          gate() {
+            gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$1/jobs?per_page=100" \
+              --jq '.jobs[] | select(.name == "CI passed") | .conclusion' | sed -n 1p
+          }
           if [[ $EVENT == workflow_dispatch ]]; then
-            # By hand: exactly main's HEAD, whose CI run passed.
+            # By hand: exactly main's HEAD, whose newest CI run's checks
+            # passed.
             test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
             runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$EXPECTED")
-            jq -e '.workflow_runs | max_by(.run_number) | .conclusion == "success"' <<<"$runs"
+            run=$(jq -er '.workflow_runs | max_by(.run_number) | .id' <<<"$runs")
+            test "$(gate "$run")" = success
           else
             # Automatic, from CI's own run of the push, still in progress:
             # its gate must have passed. Main may have moved on since; the
@@ -98,9 +106,7 @@ jobs:
             [[ $EVENT == push && $GITHUB_REF == refs/heads/main ]]
             run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID")
             jq -e --arg sha "$EXPECTED" '.path == ".github/workflows/ci.yml" and .head_sha == $sha' <<<"$run"
-            gate=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
-              --jq '.jobs[] | select(.name == "CI passed") | .conclusion' | sed -n 1p)
-            test "$gate" = success
+            test "$(gate "$GITHUB_RUN_ID")" = success
             status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$EXPECTED...main" --jq .status)
             [[ $status == identical || $status == ahead ]]
           fi
