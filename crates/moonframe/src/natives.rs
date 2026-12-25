@@ -54,6 +54,7 @@ pub(crate) fn natives() -> Natives {
         ("projects", projects),
         ("repo", repo),
         ("runs", runs),
+        ("shared", shared),
         ("shell", shell),
         ("speech", speech),
         ("terminals", terminals),
@@ -157,6 +158,16 @@ fn memories() -> Box<dyn Native> {
 
 #[cfg(not(feature = "memories"))]
 fn memories() -> Box<dyn Native> {
+    Box::new(LeftOut)
+}
+
+#[cfg(feature = "shared")]
+fn shared() -> Box<dyn Native> {
+    moonframe_sync::provider::native()
+}
+
+#[cfg(not(feature = "shared"))]
+fn shared() -> Box<dyn Native> {
     Box::new(LeftOut)
 }
 

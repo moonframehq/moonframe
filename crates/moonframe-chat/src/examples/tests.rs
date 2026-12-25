@@ -2,7 +2,7 @@ use super::*;
 
 /// The examples Simple ships.
 fn shipped() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/simple/examples")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/simple/examples")
 }
 
 fn example(folder: &Path, id: &str, order: i64) {

@@ -2,7 +2,7 @@
 
 [Excalidraw](https://github.com/excalidraw/excalidraw) as a tab in the panel on
 the right, and as something your agent can draw in with you. For the starter app
-and [Simple](../../simple), on macOS.
+and [Simple](../../../apps/simple), on macOS.
 
 From a checkout of this repository:
 
@@ -11,7 +11,7 @@ moonframe mod link examples/plugins/excalidraw
 moonframe --profile simple mod link examples/plugins/excalidraw
 ```
 
-- In [Simple](../../simple), each chat has a drawing of its own; in the starter
+- In [Simple](../../../apps/simple), each chat has a drawing of its own; in the starter
   app, each project has one. They are kept on this machine as you draw.
 - Ask Simple's agent for a sketch, a whiteboard or a wireframe and it opens one
   in a window. What you move, rename, draw or delete stays as the agent goes on,

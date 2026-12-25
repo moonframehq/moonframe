@@ -11,7 +11,7 @@ updates and uninstalls as people there expect, with no feature quietly missing.
 
 - **The release makes Windows apps.** `package.yml` builds each app a zip and a
   per-user Inno Setup installer, and `release.yml` signs both. Simple is left
-  out by `windows = false` in `examples/simple/moonframe.toml`.
+  out by `windows = false` in `apps/simple/moonframe.toml`.
 - **Signing is set up** (`WINDOWS_SIGNING_SUBJECT` and the Azure variables).
 - **Sheprd ships `sheprd-acp.exe`**, x64 and ARM64, signed. It is in the pinned
   release `20261220.350`, and has `--headless` and `--mcp-server`.
@@ -32,7 +32,7 @@ the things that make an app feel at home.
 | 2 | With no `HOME`, which Windows does not set, there is no user folder, and state goes to a new temporary folder at each launch. A chat works in the user folder, so none could start | `xdg()` in `moonframe-packages/src/paths.rs` |
 | 3 | The executable is a console program, so a console window opens with the app | no `windows_subsystem` in `moonframe-app` |
 | 4 | The executable has no icon of its own | `bundle-app.sh` ignores `icon` on Windows |
-| 5 | Simple hides the title bar and draws no minimize, maximize or close | `examples/simple/main.luau` |
+| 5 | Simple hides the title bar and draws no minimize, maximize or close | `apps/simple/main.luau` |
 | 6 | An agent can't use the app (`look`, `act`, `run`), as that goes over a Unix socket | `moonframe-providers/src/mcp/socket.rs` |
 | 7 | The check command starts with `\\?\C:\…` and is quoted for `cmd`; Claude Code may run it in Git Bash, which eats backslashes | `check_command` in `paths/editable.rs` |
 | 8 | A chat outlives the app, so its running `sheprd-acp.exe` would lock the install folder against updates and uninstalling | the installer and `update/install.rs` |
