@@ -162,8 +162,8 @@ impl<'w> Painter<'w> {
                 .as_ref()
                 .map_or(fallback, |color| self.palette.color(color));
             let corners = rounded(line);
-            shape = if line.dashed {
-                dashes(shape, &corners, (4., 3.), line.stroke, color)
+            shape = if let Some([on, off]) = line.dash {
+                dashes(shape, &corners, (on, off), line.stroke, color)
             } else {
                 shape.stroke(corners, line.stroke, color)
             };

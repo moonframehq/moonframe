@@ -71,6 +71,7 @@ mod listing;
 mod luau_mount;
 mod luau_mount_cost;
 mod maps;
+mod maps_of_work;
 mod markdown_links;
 mod markdown_tooltips;
 mod markdown_view_cost;
