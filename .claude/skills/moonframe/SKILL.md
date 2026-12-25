@@ -1604,7 +1604,7 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
   declares `chats.suggest` and was allowed it (docs/plugins.md, "Your chats").
   The app's shell hears `app/suggested` with `{ text, by }`, `by` the
   package's name as the app knows it, and passes `{ n, text, by }` to its
-  `agent-chat` as `suggested` (examples/simple/main.luau): it fills an empty
+  `agent-chat` as `suggested` (apps/simple/main.luau): it fills an empty
   box, or waits above one the user writes in. It never sends.
 - `app:window-state`, `msg` `{ mod, id?, sketch?, reply }`, from the shell alone:
   answers with `reply` plus `state`, what that mod and what it draws keep, to
@@ -3354,7 +3354,7 @@ memory until it is sent. An agent reading a mod's view sees `(hidden)` for a
 `secret` field.
 
 `app.accounts` (accounts; the `accounts` feature, on in the starter's binary,
-with a provider.toml as in `examples/simple/providers/accounts`): services a
+with a provider.toml as in `apps/simple/providers/accounts`): services a
 window and its agent use without ever holding a token. The provider signs in,
 and makes each request itself, only to the paths its table lists
 (`crates/moonframe-accounts/src/service.rs`; a new service is an entry there).
@@ -3367,7 +3367,7 @@ sends them) and answer (`{ answer = <ask id>, allow }`, `{ allow = <mod>,
 account }`, `{ revoke = <mod>, account? }`). They also hear `{ ask, what,
 text }`, all a change would send: show it whole, and keep it out of state.
 Agents that write a mod get the tools `accounts` and `account_request` in its
-name. `examples/simple/components/simple-accounts.luau` is the whole UI.
+name. `apps/simple/components/simple-accounts.luau` is the whole UI.
 
 | field | shape |
 |---|---|
@@ -3534,7 +3534,7 @@ crates/moonframe-memories): what the user and their agents want remembered, in
 one file all the user's apps share; each memory is for every app or this one.
 To add memories to an app with chats: ship `providers/memories/provider.toml`
 (`kind = "native"`, `start = "always"`, `[settings] managers = ["shell"]`, as
-examples/simple does) and draw `memories { id = "memories", memories =
+apps/simple does) and draw `memories { id = "memories", memories =
 app.memories, name = "<App>" }` in the shell's bar. Its button pops up with
 the first memory and has a dot when an agent saved one since. The rest comes by itself:
 the `chat` provider's new chats are told what is pinned with their first
@@ -3553,7 +3553,7 @@ what other apps changed.
 
 **Listings.** List what has dates, names and titles with `use "listing"`, not
 rows of your own: from its `items`, or from a provider that searches
-(`source = "provider:<name>"`, as `examples/simple/providers/msgvault`).
+(`source = "provider:<name>"`, as `apps/simple/providers/msgvault`).
 A source hears `{ watch = true }`, `{ leave = true }`, `{ open = id }`,
 `{ save | show = { id, file } }`, `{ look = "comfortable" | "console" }`,
 `{ stop = true }` and, from a `listing-card`, `{ window = true }` with its

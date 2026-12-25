@@ -4,7 +4,7 @@ A small chat for a quick idea. Ask a question and it stays a chat; ask for a
 road trip or a new project and the agent builds the window you need beside it.
 
 ```sh
-moonframe app link examples/simple
+moonframe app link apps/simple
 moonframe --profile simple
 ```
 
@@ -140,7 +140,7 @@ not installed, with the first agent that is.
   beside the first, each with layers to show and hide. What you move, rename,
   draw or delete stays as the agent goes on; it sees the diagram as you left
   it, and what you selected, so "make this one red" works.
-- With the [Excalidraw plugin](../plugins/excalidraw), ask for a sketch and the
+- With the [Excalidraw plugin](../../examples/plugins/excalidraw), ask for a sketch and the
   agent draws it in Excalidraw, where you draw too.
 - The map's "Go to My Location" button, under its zoom buttons, asks macOS
   where you are on each click, and marks it on the map. The position is not
@@ -268,7 +268,7 @@ own reads everything.
 
 For the date and timers a plugin has `app.clock`
 ([docs/plugins.md](../../docs/plugins.md#the-time)). There are a few to try in
-[examples/plugins](../plugins).
+[examples/plugins](../../examples/plugins).
 
 ### Tabs from the chat
 
@@ -305,7 +305,7 @@ A window can show more than one thing: a site's code, and the page it makes.
 ### A sidebar
 
 Simple has none, and a package can add one without changing Simple. Try
-[Simple Threads](../simple-threads), an inbox of your chats:
+[Simple Threads](../../examples/simple-threads), an inbox of your chats:
 
 ```sh
 moonframe --profile simple mod link examples/simple-threads

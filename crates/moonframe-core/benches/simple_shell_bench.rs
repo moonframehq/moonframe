@@ -111,7 +111,7 @@ fn bench(label: &str, chats: usize, signed_in: Option<usize>, apps: bool) -> Ben
     let roots = Roots::new([
         repo.join("app"),
         repo.join("examples/projects"),
-        repo.join("examples/simple"),
+        repo.join("apps/simple"),
         user.path().to_owned(),
     ]);
     let mut workspace = Workspace::open(roots, false);

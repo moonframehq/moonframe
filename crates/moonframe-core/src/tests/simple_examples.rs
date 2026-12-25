@@ -1,4 +1,4 @@
-//! The example chats Simple ships (`examples/simple/examples`): each window
+//! The example chats Simple ships (`apps/simple/examples`): each window
 //! runs confined, as the app hosts it, and works when it is used; the cards
 //! and the conversation ask the shell for what the user picks.
 
@@ -27,7 +27,7 @@ return mod {
 "#;
 
 fn folder() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/simple/examples")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/simple/examples")
 }
 
 fn ids() -> Vec<String> {
@@ -48,7 +48,7 @@ fn simple(view: &str, hosted: &[String]) -> (tempfile::TempDir, Workspace) {
     write(user.path(), "main.luau", &LISTENS.replace("VIEW", view));
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let app = AppLayer {
-        path: root.join("examples/simple"),
+        path: root.join("apps/simple"),
         keep: Vec::new(),
     };
     let roots = Roots::profile(

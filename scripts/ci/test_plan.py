@@ -140,8 +140,9 @@ class Selection(unittest.TestCase):
     def test_registry_and_locks(self):
         self.assertEqual({p.parent.name for p in ROOT.glob("apps/*/justfile")}, set(PRODUCTS))
         self.assertEqual(consumers()["moonframe"], set(PRODUCTS))
-        # One workspace, one lock: an app has neither of its own.
-        self.assertFalse([*ROOT.glob("apps/**/Cargo.lock")])
+        # One workspace, one lock: a product has neither of its own. A Luau
+        # app's Wasm providers build on their own, each with its lock.
+        self.assertFalse([path for app in PRODUCTS for path in (ROOT / "apps" / app).glob("**/Cargo.lock")])
         for app in PRODUCTS:
             for path in (ROOT / "apps" / app).glob("**/Cargo.toml"):
                 if "target" not in path.parts:

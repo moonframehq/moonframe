@@ -54,9 +54,9 @@ Run `just product moonmap`, build with `just build-app moonmap`, or preview
 the jobs for a change with `just ci-plan`. See the [monorepo guide](docs/monorepo.md)
 for testing, packaging, and independent releases.
 
-[Cabinet](apps/cabinet), [Commonplace](apps/commonplace) and [Folio](apps/folio)
-are products in Luau alone, on Moonframe's own binary: open one with
-`just app folio`. They ship with each Moonframe release.
+[Cabinet](apps/cabinet), [Commonplace](apps/commonplace), [Folio](apps/folio) and
+[Simple](apps/simple) are products in Luau alone, on Moonframe's own binary:
+open one with `just app folio`. They ship with each Moonframe release.
 
 ## Gallery
 
@@ -261,7 +261,7 @@ recipes.
 ```text
 app/                    the built-in app: shell, mods, components, providers, style
 apps/                   the products: some with a binary and releases of their
-                        own, some in Luau alone (Cabinet, Commonplace, Folio)
+                        own, some in Luau alone (Cabinet, Commonplace, Folio, Simple)
 runtimes/               MoonSwift and MoonKotlin
 crates/moonframe-core/  reads Luau into checked element trees, styles, components
 crates/moonframe/       the library: the window, drawn with GPUI, inspector, menus
@@ -453,7 +453,7 @@ description, website, copyright }`); the menu bar carries the app's title.
 About panel and Send feedback button. The dashboards and chats run on sample
 data or a scripted agent, labelled as such.
 
-The real ones, with Cabinet, Commonplace and Folio in `apps/`, also ship on
+The real ones, with Cabinet, Commonplace, Folio and Simple in `apps/`, also ship on
 their own, with nothing else to install: Cairn and Cinder (which run the
 coding agent you have), Daybook, Hangar, Lantern, Pilot (which runs the pi you have), Sessions,
 Switchyard, T3 Overview (which needs Python 3 and T3 Code; see

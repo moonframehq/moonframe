@@ -1,4 +1,4 @@
-//! Where a plugin shows in Simple (`examples/simple`): the panel on the right
+//! Where a plugin shows in Simple (`apps/simple`): the panel on the right
 //! and the status line under the chat, by the starter app's region names. The
 //! panel's tabs are in `simple_tabs`.
 use {
@@ -21,7 +21,7 @@ pub(super) fn simple(regions: &[&str]) -> (tempfile::TempDir, Workspace) {
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let app = AppLayer {
-        path: root.join("examples/simple"),
+        path: root.join("apps/simple"),
         keep: Vec::new(),
     };
     let roots = Roots::profile(
