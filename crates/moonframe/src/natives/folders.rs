@@ -261,10 +261,16 @@ fn readable(path: &Path) -> Option<String> {
     }
     let file = file.to_str()?;
     // The file engine trims a path, which would then name another file.
-    // On Windows it goes through `cmd`, which reads these as its own.
-    let commands =
-        cfg!(windows) && file.contains(['&', '|', '<', '>', '^', '%', '!', '"', '(', ')']);
-    (file.trim() == file && !commands).then(|| file.to_owned())
+    let plain = !cfg!(windows) || plain(file);
+    (file.trim() == file && plain).then(|| file.to_owned())
+}
+
+/// Whether `cmd`, which opens files on Windows, reads all of `path` as one
+/// name: letters, digits and the few signs it gives no meaning. (Spaces are
+/// quoted on the way there.)
+fn plain(path: &str) -> bool {
+    path.chars()
+        .all(|c| c.is_alphanumeric() || r"\/:?._- ".contains(c))
 }
 
 /// The folder that shows `path`: itself, or the one it is in. Never a file,
@@ -445,6 +451,10 @@ mod tests {
             shown(file(name));
         }
         shown(dir.join("gone.txt"));
+        assert!(plain(r"\\?\C:\Été 2026\trip_1-a.txt"));
+        for sign in "&|<>^%!\"(),;=\u{a0}\n".chars() {
+            assert!(!plain(&format!(r"C:\a{sign}b.txt")), "{sign:?}");
+        }
         // Only a folder is ever given to the file browser.
         assert_eq!(folder_of(&budget), Some(dir.as_path()));
         assert_eq!(folder_of(&dir), Some(dir.as_path()));
