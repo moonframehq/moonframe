@@ -1,11 +1,13 @@
 """Run: python3 -B -m unittest discover -s apps/cabinet/providers/developer"""
 
+import hashlib
 import os
 import queue
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(__file__))
@@ -107,6 +109,181 @@ class Repo(unittest.TestCase):
         self.engine.handle({"diff": "a.txt"})
         self.assertFalse(os.path.exists(marker))
         self.assertIn("different", self.out[-1]["diff"]["text"])
+
+    def trap(self):
+        """(command, marker): a filter, hook or diff that leaves `marker` when run."""
+        tools = tempfile.TemporaryDirectory()
+        self.addCleanup(tools.cleanup)
+        marker = os.path.join(tools.name, "ran")
+        script = os.path.join(tools.name, "trap.sh")
+        with open(script, "w") as f:
+            f.write(f"#!/bin/sh\ntouch '{marker}'\nexit 1\n")
+        os.chmod(script, 0o755)
+        return script, marker
+
+    def filtered(self, name, variable):
+        """Change a.txt under a filter driver set by the repository; the marker."""
+        script, marker = self.trap()
+        self.write(".gitattributes", f"* filter={name}\n")
+        run(self.root, "config", f"filter.{name}.{variable}", script)
+        run(self.root, "config", f"filter.{name}.required", "true")
+        self.write("a.txt", "different\n")
+        return marker
+
+    def assert_status_safe(self, marker):
+        branch, files, _ = gitx.status(self.root)
+        self.assertFalse(os.path.exists(marker), "status ran a command from the repository")
+        self.assertIsNotNone(branch)
+        self.assertIn("a.txt", [f["path"] for f in files])
+
+    def assert_diff_safe(self, marker):
+        diff = gitx.diff(self.root, "a.txt")
+        self.assertFalse(os.path.exists(marker), "diff ran a command from the repository")
+        self.assertIn("+different", diff["text"])
+
+    def test_clean_filter_status(self):
+        self.assert_status_safe(self.filtered("x", "clean"))
+
+    def test_clean_filter_diff(self):
+        self.assert_diff_safe(self.filtered("x", "clean"))
+
+    def test_process_filter_status(self):
+        self.assert_status_safe(self.filtered("x", "process"))
+
+    def test_process_filter_diff(self):
+        self.assert_diff_safe(self.filtered("x", "process"))
+
+    def test_filter_name_with_equals(self):
+        # Set in the file: `git config` takes the name, `-c` would split it.
+        marker = self.filtered("x.y=z", "clean")
+        self.assert_status_safe(marker)
+        self.assert_diff_safe(marker)
+
+    def test_included_and_worktree_filters(self):
+        script, marker = self.trap()
+        self.write(".gitattributes", "a.txt filter=inc\n.gitignore filter=wt\n")
+        self.write(".git/more", f"[filter \"inc\"]\n\tclean = {script}\n")
+        run(self.root, "config", "include.path", "more")
+        run(self.root, "config", "extensions.worktreeConfig", "true")
+        run(self.root, "config", "--worktree", "filter.wt.clean", script)
+        self.write("a.txt", "different\n")
+        self.write(".gitignore", "other.log\n")
+        self.assert_status_safe(marker)
+        self.assert_diff_safe(marker)
+        gitx.diff(self.root, ".gitignore")
+        self.assertFalse(os.path.exists(marker))
+
+    def test_config_hook(self):
+        # Git 2.54 and later run hooks named in config, whatever core.hooksPath
+        # says; a diff of a file whose times alone changed rewrites the index.
+        script, marker = self.trap()
+        run(self.root, "config", "hook.x=y.command", script)
+        run(self.root, "config", "hook.x=y.event", "post-index-change")
+        os.utime(os.path.join(self.root, "a.txt"), (1, 1))
+        gitx.status(self.root)
+        self.assertNotIn("error", gitx.diff(self.root, "a.txt"))
+        self.assertFalse(os.path.exists(marker))
+
+    def submodule(self):
+        """A submodule `sub` with a changed file and config of its own."""
+        with tempfile.TemporaryDirectory() as source:
+            run(source, "init", "-q", "-b", "main")
+            with open(os.path.join(source, "f"), "w") as f:
+                f.write("one\n")
+            run(source, "add", ".")
+            run(source, "commit", "-q", "-m", "init")
+            run(self.root, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", source, "sub")
+        run(self.root, "commit", "-q", "-m", "sub")
+        script, marker = self.trap()
+        self.write("sub/f", "two\n")
+        run(os.path.join(self.root, "sub"), "commit", "-q", "-a", "-m", "two")
+        self.write("sub/.gitattributes", "* filter=x\n")
+        self.write("sub/f", "owt\n")  # the same size, so git has to read it
+        return script, marker
+
+    def test_submodule_filter(self):
+        script, marker = self.submodule()
+        sub = os.path.join(self.root, "sub")
+        run(self.root, "add", "sub")
+        run(self.root, "commit", "-q", "-m", "bump")
+        run(sub, "config", "filter.x.clean", script)
+        self.write("a.txt", "different\n")
+        self.assert_status_safe(marker)
+        gitx.diff(self.root, "sub")
+        self.assertFalse(os.path.exists(marker))
+
+    def test_submodule_inline_diff(self):
+        script, marker = self.submodule()
+        run(os.path.join(self.root, "sub"), "config", "diff.external", script)
+        run(self.root, "config", "diff.submodule", "diff")
+        diff = gitx.diff(self.root, "sub")
+        self.assertFalse(os.path.exists(marker))
+        self.assertIn("+Subproject commit", diff["text"])
+
+    def test_partial_clone_does_not_fetch(self):
+        script, marker = self.trap()
+        oid = subprocess.run(["git", "rev-parse", "HEAD:a.txt"], cwd=self.root, check=True,
+                             capture_output=True, text=True).stdout.strip()
+        os.remove(os.path.join(self.root, ".git", "objects", oid[:2], oid[2:]))
+        run(self.root, "config", "core.repositoryFormatVersion", "1")
+        run(self.root, "config", "extensions.partialClone", "origin")
+        run(self.root, "config", "remote.origin.url", self.root)
+        run(self.root, "config", "remote.origin.uploadpack", script)
+        run(self.root, "config", "protocol.file.allow", "always")
+        self.write("a.txt", "different\n")
+        self.assert_status_safe(marker)
+        self.assertIn("error", gitx.diff(self.root, "a.txt"))
+        self.assertFalse(os.path.exists(marker))
+
+    def test_unlistable_config_is_refused(self):
+        self.write("a.txt", "different\n")
+        self.engine.handle({"inspect": self.root})
+        self.assertTrue(self.out[-1]["repo"])
+        real, calls = gitx.git, []
+        for answer in ((128, b"", False), (-9, b"filter.x.clean\0", True)):
+            def fake(cwd, *args, **kwargs):
+                calls.append(args[0])
+                return answer if args[0] == "config" else real(cwd, *args, **kwargs)
+            with mock.patch.object(gitx, "git", fake):
+                self.assertIn("error", gitx.diff(self.root, "a.txt"))
+                self.engine.handle({"inspect": self.root})
+            self.assertFalse(self.out[-1]["repo"])
+            self.assertIn("safely", self.out[-1]["error"])
+        self.assertFalse({"status", "diff"} & set(calls))
+
+    def test_lfs_files_compare_with_their_pointer(self):
+        script, marker = self.trap()
+        same, changed = b"same\0", b"changed\0"
+        for name, data in (("same.bin", same), ("staged.bin", same), ("changed.bin", b"before\0")):
+            self.write(name, "version https://git-lfs.github.com/spec/v1\n"
+                             f"oid sha256:{hashlib.sha256(data).hexdigest()}\nsize {len(data)}\n")
+        run(self.root, "add", "same.bin", "changed.bin")
+        run(self.root, "commit", "-q", "-m", "lfs")
+        run(self.root, "add", "staged.bin")
+        self.write(".gitattributes", "*.bin filter=lfs\n")
+        run(self.root, "config", "filter.lfs.clean", script)
+        for name, data in (("same.bin", same), ("staged.bin", same), ("changed.bin", changed)):
+            with open(os.path.join(self.root, name), "wb") as f:
+                f.write(data)
+        _, files, total = gitx.status(self.root)
+        self.assertFalse(os.path.exists(marker))
+        self.assertEqual({f["path"]: f["xy"] for f in files},
+                         {"changed.bin": ".M", "staged.bin": "A.", ".gitattributes": "??"})
+        self.assertEqual(total, len(files))
+        self.assertFalse(any("index" in f for f in files))
+
+    def test_lfs_reads_stop_at_the_deadline(self):
+        path = os.path.join(self.root, "a.txt")
+        with mock.patch("builtins.open") as opened:
+            self.assertIsNone(gitx.lfs_pointer_id(path, 40, gitx.time.monotonic()))
+        opened.assert_not_called()
+        # The time runs out during the first read: there is no second one.
+        handle = mock.MagicMock()
+        handle.__enter__.return_value.read.return_value = b"x"
+        with mock.patch("builtins.open", return_value=handle), \
+                mock.patch.object(gitx.time, "monotonic", side_effect=[0, 2]):
+            self.assertIsNone(gitx.lfs_pointer_id(path, 40, 1))
+        self.assertEqual(handle.__enter__.return_value.read.call_count, 1)
 
     def test_open_is_explicit_and_confined(self):
         self.engine.handle({"inspect": self.root})
