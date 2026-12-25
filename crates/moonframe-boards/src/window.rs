@@ -202,7 +202,7 @@ impl Views {
     }
 
     /// The boards a thread waits for.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn waited(&self) -> Vec<String> {
         self.lock().waited.keys().cloned().collect()
     }
