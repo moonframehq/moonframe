@@ -208,6 +208,20 @@ fn unrelated_or_failed_turn_cannot_complete_a_wake() {
 }
 
 #[test]
+fn recovering_before_attach_protects_the_first_snapshot() {
+    let mut rt = Runtime::default();
+    rt.begin_recovery();
+    rt.disconnect("survivor");
+    assert!(rt.suppresses_approvals("survivor"));
+    rt.recover(HashSet::from(["survivor".to_owned()]));
+    rt.disconnect("survivor");
+    assert!(rt.suppresses_approvals("survivor"));
+    assert!(!rt.suppresses_approvals("unrelated"));
+    rt.reconciled("survivor");
+    assert!(!rt.suppresses_approvals("survivor"));
+}
+
+#[test]
 fn disconnect_keeps_permissions_manual_until_review() {
     let mut s = conversation();
     let (tx, rx) = mpsc::channel();

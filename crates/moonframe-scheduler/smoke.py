@@ -177,6 +177,7 @@ def exercise():
         args = dict(**claim, request_id=request_id(), binding_id=binding, if_revision=1)
         dispatch = host.call("receiver_authorize", **args)
         assert host.call("receiver_authorize", **args) == dispatch
+        assert admin("guards") == ["session"]
         assert dispatch["result"] == {"status": "failed"}
         ref = dict(**target, dispatch_id=dispatch["dispatch_id"])
         host.call("receiver_receipt", **ref, request_id=request_id(), state="started", turn_id="t1")
@@ -185,6 +186,7 @@ def exercise():
         host.call("receiver_receipt", **ref, request_id=request_id(), state="completed", turn_id="t1")
         assert host.call("receiver_status", **target)["item"]["state"] == "completed"
         assert not host.call("receiver_pending", **r)["items"]
+        assert admin("guards") == []
         print("Passed restart recovery, exclusive claim, dispatch replay and matching turn")
         chat = Client(agent)
         when = datetime.fromtimestamp(time.time()+2, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -203,7 +205,8 @@ def exercise():
 
 
 with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
-    root = Path(tmp) / "test"
+    # Exceed sockaddr_un on both Linux and macOS, including during restart.
+    root = Path(tmp) / ("profile-" * 16)
     owner = subprocess.check_output([BIN, "init", root], text=True).strip()
     plist = subprocess.check_output([BIN, "launchd", root])
     assert owner.encode() not in plist

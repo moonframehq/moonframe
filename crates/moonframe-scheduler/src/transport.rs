@@ -5,7 +5,10 @@ use {
         cell::RefCell,
         fs::{self, OpenOptions},
         io::{self, BufRead, Write},
-        os::unix::fs::{DirBuilderExt, PermissionsExt},
+        os::unix::{
+            fs::{DirBuilderExt, PermissionsExt, symlink},
+            net::UnixStream as LocalStream,
+        },
         rc::Rc,
         time::Duration,
     },
@@ -23,6 +26,27 @@ moonframe-schedulerd launchd DIR       print a macOS LaunchAgent plist without i
 moonframe-schedulerd admin DIR SCOPE OP [JSON]  trusted operator (grant, revoke, reviews, review, approve, decline, publish, snapshot, withdraw, inbox, holds, release_hold)
 moonframe-schedulerd mcp DIR           stdio MCP bridge
 admin and mcp read MOONFRAME_SCHEDULER_TOKEN from the environment";
+
+// The socket always lives in the private state directory. For paths too
+// long for sockaddr_un, borrow a short directory alias just for the system
+// call. Removing the alias leaves the bound socket in its original place.
+fn with_socket<T>(dir: &Path, open: impl FnOnce(&Path) -> io::Result<T>) -> io::Result<T> {
+    let socket = dir.join("s");
+    if socket.as_os_str().len() < 104 {
+        return open(&socket);
+    }
+    let private = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")?;
+    let alias = private.path().join("state");
+    symlink(dir.canonicalize()?, &alias)?;
+    open(&alias.join("s"))
+}
+
+/// Connect to a running scheduler. The caller must still authenticate.
+pub fn connect(dir: &Path) -> io::Result<LocalStream> {
+    with_socket(dir, |path| LocalStream::connect(path))
+}
 
 pub(super) fn run(args: Vec<String>) -> Result<()> {
     if args.is_empty() || matches!(args[0].as_str(), "--help" | "-h" | "help") {
@@ -52,10 +76,6 @@ pub(super) fn run(args: Vec<String>) -> Result<()> {
         let state = dir.canonicalize()?;
         let program = xml_path(&exe)?;
         let root = xml_path(&state)?;
-        ensure!(
-            state.as_os_str().len() + 2 < 104,
-            "use a shorter state path for the Unix socket"
-        );
         println!(
             r#"<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0">
@@ -85,7 +105,7 @@ pub(super) fn run(args: Vec<String>) -> Result<()> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
-        return tokio::task::LocalSet::new().block_on(&runtime, serve(&path, &socket));
+        return tokio::task::LocalSet::new().block_on(&runtime, serve(&path, dir));
     }
     let channel = Channel::parse(&args[0]).context(HELP)?;
     // A chat passes only its public identifier through ACP's visible
@@ -104,7 +124,7 @@ pub(super) fn run(args: Vec<String>) -> Result<()> {
         token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit()),
         "invalid credential"
     );
-    let mut stream = std::os::unix::net::UnixStream::connect(socket)?;
+    let mut stream = connect(dir)?;
     writeln!(stream, "{} {token}", args[0])?;
     match channel {
         Channel::Admin => {
@@ -196,13 +216,13 @@ impl Service {
     }
 }
 
-async fn serve(path: &Path, socket: &Path) -> Result<()> {
+async fn serve(path: &Path, dir: &Path) -> Result<()> {
     let svc = Rc::new(Service {
         db: RefCell::new(store::open(path)?),
         catalog: Catalog::load()?,
         changes: watch::channel(0).0,
     });
-    let listener = UnixListener::bind(socket)?;
+    let listener = with_socket(dir, |path| UnixListener::bind(path))?;
     let mut changes = svc.changes.subscribe();
     let capacity = std::sync::Arc::new(tokio::sync::Semaphore::new(128));
     loop {

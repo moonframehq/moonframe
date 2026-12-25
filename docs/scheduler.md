@@ -56,7 +56,11 @@ tagged user entry and matching turn summary. The wall limit bounds how
 long Simple waits for evidence. ACP has no turn-scoped cancel here, so
 an agent may run longer. A timeout or lost connection yields an unknown
 outcome and holds further deliveries. After a disconnect, automatic
-approvals stay off across reconnects until you review the hold.
+approvals stay off across reconnects until you review the hold. On restart,
+Simple pauses automatic answers before reattaching agents. The operator
+command `scheduler_admin guards` returns the receiver handles with a saved
+hold or an authorized or started delivery. Once this check succeeds,
+unaffected conversations regain their normal settings.
 Check the conversation, then use
 **Review hold** to release future work. An ambiguous turn is never resent.
 
@@ -114,7 +118,10 @@ Install a stable copy of the executable and initialize a persistent state
 directory first. Stop any foreground copy. Running
 `moonframe-schedulerd launchd DIR` prints a LaunchAgent plist using the
 current executable and absolute state directory. It contains no credential.
-Use a short private state path since macOS limits Unix socket path length.
+For long state paths the service and its clients create a short-lived
+private directory alias under `/tmp` to bind or connect. The socket stays
+at `$state/s`. Native Rust clients can use `moonframe_scheduler::connect`
+to handle both short and long paths.
 Review the printed paths before installing. Avoid a temporary worktree or
 build path for the installed program. For a new installation where
 `$bin` and `$state` point at those permanent locations:

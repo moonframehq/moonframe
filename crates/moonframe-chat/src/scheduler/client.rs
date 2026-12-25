@@ -97,21 +97,24 @@ impl Home {
     pub(super) fn start(&self, enable: bool) -> Result<bool> {
         let token = self.dir.join("operator");
         let enabled = self.dir.join("enabled");
-        let needs_init = !token.exists();
-        let needs_enable = !enabled.exists();
+        let needs_init = !token.try_exists()?;
+        let needs_enable = !enabled.try_exists()?;
         if !enable && (needs_init || needs_enable) {
             return Ok(false);
         }
         if needs_init {
             self.initialize(&token)?;
         }
+        self.ensure_running()?;
         if needs_enable {
             save(&enabled, "1")?;
         }
+        Ok(true)
+    }
 
-        let socket = self.dir.join("s");
-        if UnixStream::connect(&socket).is_ok() {
-            return Ok(true);
+    fn ensure_running(&self) -> Result<()> {
+        if moonframe_scheduler::connect(&self.dir).is_ok() {
+            return Ok(());
         }
         let mut child = Command::new(&self.program)
             .args(self.args("serve"))
@@ -126,16 +129,16 @@ impl Home {
                 let _ = child.wait();
             })?;
         for _ in 0..100 {
-            if UnixStream::connect(&socket).is_ok() {
-                break;
+            if moonframe_scheduler::connect(&self.dir).is_ok() {
+                return Ok(());
             }
             thread::sleep(Duration::from_millis(25));
         }
-        Ok(true)
+        bail!("Scheduler did not start. Check the app installation and state directory.")
     }
 
     fn connect(&self) -> Result<UnixStream> {
-        let socket = UnixStream::connect(self.dir.join("s"))?;
+        let socket = moonframe_scheduler::connect(&self.dir)?;
         socket.set_read_timeout(Some(Duration::from_secs(4)))?;
         socket.set_write_timeout(Some(Duration::from_secs(4)))?;
         Ok(socket)
@@ -305,4 +308,18 @@ fn data(mut reply: V) -> Result<V> {
         )
     }
     Ok(reply["data"].take())
+}
+
+#[test]
+fn a_failed_launch_does_not_enable_the_scheduler() -> Result<()> {
+    let folder = tempfile::tempdir()?;
+    let home = Home {
+        dir: folder.path().to_owned(),
+        program: "/usr/bin/false".into(),
+        embedded: false,
+    };
+    save(&home.dir.join("operator"), "existing")?;
+    assert!(home.start(true).is_err());
+    assert!(!home.dir.join("enabled").exists());
+    Ok(())
 }

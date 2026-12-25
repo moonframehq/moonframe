@@ -180,6 +180,15 @@ impl Turn {
 }
 
 impl Runtime {
+    pub(crate) fn begin_recovery(&mut self) {
+        self.recovering = true;
+    }
+
+    pub(super) fn recover(&mut self, handles: HashSet<String>) {
+        self.recovered = handles;
+        self.recovering = false;
+    }
+
     // After the receipt deadline an idle conversation can be reconciled.
     // Keep suppressing automatic permissions for late activity until the
     // operator releases the hold or we see matching terminal evidence.
@@ -189,12 +198,13 @@ impl Runtime {
 
     pub(super) fn reconciled(&mut self, id: &str) {
         if !self.active(id) {
+            self.recovered.remove(id);
             self.turns.remove(id);
         }
     }
 
     pub(crate) fn suppresses_approvals(&self, id: &str) -> bool {
-        self.turns.contains_key(id)
+        self.recovering || self.recovered.contains(id) || self.turns.contains_key(id)
     }
 
     pub(crate) fn observe(&mut self, id: &str, m: &ServerMessage) {

@@ -39,6 +39,9 @@ use {
 };
 
 #[cfg(unix)]
+pub use transport::connect;
+
+#[cfg(unix)]
 fn id() -> String {
     uuid::Uuid::new_v4().simple().to_string()
 }

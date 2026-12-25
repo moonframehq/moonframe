@@ -160,7 +160,9 @@ fn cursors_are_scoped_and_report_compaction() -> Result<()> {
 
 #[test]
 fn lease_fencing_and_interrupted_wake() -> Result<()> {
-    let mut db = store::open(Path::new(":memory:"))?;
+    let folder = tempfile::tempdir()?;
+    let path = folder.path().join("scheduler.sqlite");
+    let mut db = store::open(&path)?;
     let s = at(&db, NOW);
     let r = s.receiver(
         "receiver_register",
@@ -191,10 +193,15 @@ fn lease_fencing_and_interrupted_wake() -> Result<()> {
     target["if_revision"] = review["revision"].clone();
     assert!(s.receiver("receiver_authorize", &target, "g").is_err());
     target["binding_id"] = b["binding_id"].clone();
+    assert_eq!(s.admin("guards", &json!({}))?, json!([]));
     s.receiver("receiver_authorize", &target, "g")?;
+    drop(db);
+    let mut db = store::open(&path)?;
+    assert_eq!(at(&db, NOW + 92).admin("guards", &json!({}))?, json!(["c"]));
     store::advance(&mut db, NOW + 200)?;
     let s = at(&db, NOW + 200);
     assert_eq!(s.get("delivery", key)?["state"], "unknown");
+    assert_eq!(s.admin("guards", &json!({}))?, json!(["c"]));
     assert_eq!(s.admin("holds", &json!({}))?[0]["delivery_id"], key);
     assert!(
         s.admin(
@@ -208,6 +215,7 @@ fn lease_fencing_and_interrupted_wake() -> Result<()> {
         &json!({"binding_id":b["binding_id"],"id":key}),
     )?;
     assert_eq!(s.admin("holds", &json!({}))?, json!([]));
+    assert_eq!(s.admin("guards", &json!({}))?, json!([]));
     assert!(s.receiver("receiver_claim", &target, "g").is_err());
     assert_eq!(s.rows("run")?.len(), 1);
     Ok(())

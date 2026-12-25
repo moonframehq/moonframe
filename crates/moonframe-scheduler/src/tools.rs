@@ -285,6 +285,23 @@ impl Store<'_> {
         Ok(V::Array(items))
     }
 
+    // A receiver can restart between authorization and its first receipt.
+    // Read both sides of the transition to an unknown outcome atomically.
+    fn guarded_handles(&self) -> Result<V> {
+        let mut q = self.db.prepare_cached(
+            "SELECT json_extract(body,'$.handle') FROM records
+             WHERE scope=?1 AND kind='binding' AND key IN (
+               SELECT key FROM records WHERE scope=?1 AND kind='hold'
+               UNION ALL
+               SELECT json_extract(body,'$.binding_id') FROM records
+               WHERE scope=?1 AND kind='delivery'
+                 AND json_extract(body,'$.state') IN ('authorized','started')
+             )",
+        )?;
+        let handles = q.query_map([self.scope], |r| r.get::<_, String>(0))?;
+        Ok(json!(handles.collect::<rusqlite::Result<Vec<_>>>()?))
+    }
+
     /// Local operator channel only, never listed to an MCP client.
     pub fn admin(&self, operation: &str, a: &V) -> Result<V> {
         let key = text(a, "id");
@@ -313,6 +330,7 @@ impl Store<'_> {
             "reviews" => self.operator_list("review", a),
             "review" => self.get("review", key),
             "approve" | "decline" => self.decide(key, operation == "approve"),
+            "guards" => self.guarded_handles(),
             "holds" => Ok(json!(self.rows("hold")?)),
             "release_hold" => {
                 let binding = text(a, "binding_id");

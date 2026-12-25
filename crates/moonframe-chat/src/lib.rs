@@ -465,6 +465,14 @@ impl Native for Chats {
         } else {
             Some(Vec::new())
         };
+        #[cfg(unix)]
+        let scheduler_enabled = settings["scheduler"] == "schedules" && self.store.is_some();
+        #[cfg(unix)]
+        if scheduler_enabled {
+            // restore() starts link threads immediately. Never answer a
+            // permission before the worker has recovered durable guards.
+            lock(&self.state).scheduler.begin_recovery();
+        }
         self.restore(host);
         self.launched();
         let kept = self
@@ -492,9 +500,7 @@ impl Native for Chats {
                 versions::Versions::restore(kept, moonframe_providers::editable(), cwds.as_deref());
         }
         #[cfg(unix)]
-        if settings["scheduler"] == "schedules"
-            && let Some(store) = &self.store
-        {
+        if scheduler_enabled && let Some(store) = &self.store {
             self.scheduler = scheduler::Bridge::start(host, self.state.clone(), store);
         }
         self.look_for_agents();

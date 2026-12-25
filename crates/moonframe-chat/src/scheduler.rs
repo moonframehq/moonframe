@@ -46,6 +46,8 @@ enum Event {
 pub(super) struct Runtime {
     pub(super) badge: V,
     turns: HashMap<String, turn::Guard>,
+    recovering: bool,
+    recovered: HashSet<String>,
     waiting: HashSet<String>,
     resume: HashSet<String>,
 }
@@ -191,13 +193,28 @@ impl Worker {
             return Ok(true);
         }
         if !self.home.start(enable)? {
+            ensure!(
+                !self.home.dir.join("enabled").try_exists()?,
+                "Missing scheduler credential"
+            );
+            lock(&self.shared).scheduler.recover(HashSet::new());
             return Ok(false);
         }
         if enable {
             self.forget_warm();
         }
-        self.listener = Some(self.home.subscribe(self.tx.clone())?);
+        let listener = self.home.subscribe(self.tx.clone())?;
+        self.recover_guards()?;
+        self.listener = Some(listener);
         Ok(true)
+    }
+
+    // The daemon commits authorization before we send a prompt. A single
+    // snapshot covers both that in-flight window and subsequent holds.
+    fn recover_guards(&self) -> Result<()> {
+        let guards = serde_json::from_value(self.home.admin("guards", json!({}))?)?;
+        lock(&self.shared).scheduler.recover(guards);
+        Ok(())
     }
 
     fn update(&mut self, m: &V) -> Result<V> {
@@ -254,6 +271,10 @@ impl Worker {
             _ => bail!("Unknown scheduler operation"),
         }
         let problem = self.pump().err();
+        // Replayed completion receipts can retire a recovered guard.
+        if !lock(&self.shared).scheduler.recovered.is_empty() {
+            self.recover_guards()?;
+        }
         let mut reviews = self.home.admin("reviews", json!({}))?;
         for r in reviews.as_array_mut().context("Missing reviews")? {
             match self.pin(r) {
