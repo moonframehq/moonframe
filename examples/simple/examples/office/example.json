@@ -1,0 +1,109 @@
+{
+ "order": 2,
+ "title": "Run an app with agents",
+ "kind": "Office",
+ "icon": "building-2",
+ "reply": "It's under Map. Click a part to see what it touches, or follow a whole loop, such as Going live.",
+ "next": {
+  "label": "Build my office",
+  "prompt": "Build me an office for what I run: what waits on my decision, my goals, who works on what, and a map of where it all runs. Ask me what I run first, and make up no figures.",
+  "placeholder": "Or say what you run"
+ },
+ "shown": 2,
+ "steps": [
+  {
+   "ask": "I run a recipe app, Crumb, with a few agents. Build me one place to follow it: what I have to decide, the goals, and what everyone works on.",
+   "answer": "Here's your office. **Decide** has two things waiting on you, **Goals** says how far each one is, and **Activity** shows every piece of work, with the last two days under it to go back through.\n\nThe figures are examples. Tell me where yours are, and I'll put them in."
+  },
+  {
+   "ask": "Add a map of where everything runs, and what talks to what.",
+   "answer": "It's under **Map**. Click a part to see what it touches, or follow a whole loop, such as **Going live**.\n\nThree parts need a look, so they're outlined."
+  }
+ ],
+ "picture": {
+  "width": 206,
+  "height": 104,
+  "marks": "0,0,206,104,secondary/60;10,14,26,4,muted-foreground/50;10,24,20,4,muted-foreground/30;10,34,24,4,foreground/60;10,44,16,4,muted-foreground/30;50,92,6,6,#5fb4ee;58,86,6,12,#5fb4ee;66,89,6,9,#e8747c;74,82,6,16,#5fb4ee;82,86,6,12,#62c896;90,90,6,8,#e8b445;98,84,6,14,#5fb4ee;106,80,6,18,#e8747c;114,87,6,11,#62c896;122,90,6,8,#5fb4ee;130,85,6,13,#e8b445;138,82,6,16,#5fb4ee;146,88,6,10,#e8747c;154,84,6,14,#62c896;162,90,6,8,#5fb4ee;170,86,6,12,#e8b445;178,83,6,15,#5fb4ee;186,88,6,10,#5fb4ee",
+  "lines": [
+   {
+    "points": [
+     82,
+     40,
+     128,
+     26,
+     170,
+     46
+    ],
+    "color": "muted-foreground",
+    "stroke": 1.5
+   }
+  ],
+  "dots": [
+   {
+    "x": 82,
+    "y": 40,
+    "color": "#5fb4ee"
+   },
+   {
+    "x": 70,
+    "y": 32,
+    "color": "#5fb4ee"
+   },
+   {
+    "x": 94,
+    "y": 30,
+    "color": "#5fb4ee"
+   },
+   {
+    "x": 72,
+    "y": 52,
+    "color": "#5fb4ee"
+   },
+   {
+    "x": 94,
+    "y": 52,
+    "color": "#5fb4ee"
+   },
+   {
+    "x": 128,
+    "y": 26,
+    "color": "#e8747c"
+   },
+   {
+    "x": 118,
+    "y": 16,
+    "color": "#e8747c"
+   },
+   {
+    "x": 140,
+    "y": 18,
+    "color": "#e8747c"
+   },
+   {
+    "x": 130,
+    "y": 40,
+    "color": "#e8747c"
+   },
+   {
+    "x": 170,
+    "y": 46,
+    "color": "#62c896"
+   },
+   {
+    "x": 158,
+    "y": 54,
+    "color": "#62c896"
+   },
+   {
+    "x": 182,
+    "y": 54,
+    "color": "#62c896"
+   },
+   {
+    "x": 172,
+    "y": 32,
+    "color": "#62c896"
+   }
+  ]
+ }
+}

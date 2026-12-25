@@ -107,6 +107,12 @@ connections = ["dep:moonframe-connections"]
 # `app.crash`: a panic leaves a report in the state folder, and the next
 # launch offers it. Off by default; the starter turns it on.
 crash = []
+# `ui.agent_map`: agent sessions over time, drawn by moonframe-agent-map.
+# Off by default; the starter turns it on.
+agent-map = ["dep:moonframe-agent-map", "moonframe-agent-map/view"]
+# The `runs` native provider: when the agent sessions on this computer
+# worked and who started them, for `ui.agent_map` (examples/simple).
+runs = ["dep:moonframe-runs"]
 # `ui.diagram`: diagrams drawn, laid out and edited by moonframe-diagram.
 # Off by default; the starter turns it on.
 diagram = ["dep:image", "dep:moonframe-diagram", "dep:moonframe-diagrams", "moonframe-diagram/view"]
@@ -366,6 +372,7 @@ markdown                      = { optional = true, workspace = true }
 moonframe-accounts            = { optional = true, workspace = true }
 moonframe-acp                 = { optional = true, workspace = true }
 moonframe-activity.workspace  = true
+moonframe-agent-map           = { optional = true, workspace = true }
 moonframe-audio               = { optional = true, workspace = true }
 moonframe-calendars           = { optional = true, workspace = true }
 moonframe-chat                = { optional = true, workspace = true }
@@ -399,6 +406,7 @@ moonframe-planner             = { optional = true, workspace = true }
 moonframe-procs               = { optional = true, workspace = true }
 moonframe-projects            = { optional = true, workspace = true }
 moonframe-providers.workspace = true
+moonframe-runs                = { optional = true, workspace = true }
 moonframe-shell               = { optional = true, workspace = true }
 moonframe-speech              = { optional = true, workspace = true }
 moonframe-store.workspace     = true
@@ -431,6 +439,10 @@ regex.workspace = true
 gpui-capture          = { features = ["test-support"], workspace = true }
 gpui-platform-capture = { features = ["test-support"], workspace = true }
 tempfile.workspace    = true
+
+# A benchmark's own time on a core (src/agent_map/bench.rs).
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { features = ["time"], workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-graphics-types = { optional = true, workspace = true }

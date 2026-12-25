@@ -311,8 +311,9 @@ return component {
 	icon = "layout-dashboard",
 	description = "Embedded Workspace layout: file tree, tabbed editor, and Wiki health card.",
 	props = {
-		state = "embedded Moonbase mod state",
+		state = "the mod's state",
 	},
+	example = { state = { views = {}, tabs = {}, folded = {}, sent = {}, pages = 1, round = 1, query = "", ws_query = "", section = "notes", tab = "links" } },
 	build = function(props: any)
 		local state = props.state or {}
 		return ui.hsplit {

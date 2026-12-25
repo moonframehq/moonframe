@@ -49,6 +49,21 @@ fn words_are_found_in_what_was_said_to_every_agent() {
     }
 }
 
+/// Whoever asked can then end it, though it finds nothing.
+#[test]
+fn a_find_says_how_far_back_it_got_without_a_match() {
+    let home = home();
+    let every = found(home.path(), json!({ "find": true }));
+    let oldest = every["rows"].as_array().unwrap().last().unwrap();
+    let none = found(
+        home.path(),
+        json!({ "find": true, "words": "kyoto harbor" }),
+    );
+    assert_eq!(column(&none, "session"), [""; 0]);
+    assert!(none["reached_at"].is_i64());
+    assert_eq!(none["reached_at"], oldest["updated"]);
+}
+
 #[test]
 fn a_find_keeps_to_the_days_agents_projects_and_titles_asked() {
     let home = home();

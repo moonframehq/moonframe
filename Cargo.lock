@@ -8581,6 +8581,7 @@ dependencies = [
  "moonframe-accounts",
  "moonframe-acp",
  "moonframe-activity",
+ "moonframe-agent-map",
  "moonframe-audio",
  "moonframe-calendars",
  "moonframe-chat",
@@ -8615,6 +8616,7 @@ dependencies = [
  "moonframe-procs",
  "moonframe-projects",
  "moonframe-providers",
+ "moonframe-runs",
  "moonframe-scheduler",
  "moonframe-shell",
  "moonframe-speech",
@@ -8700,6 +8702,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonframe-agent-map"
+version = "1.11.0"
+dependencies = [
+ "chrono",
+ "gpui-kit",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "moonframe-app"
 version = "1.11.0"
 dependencies = [
@@ -8757,6 +8769,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "iana-time-zone",
+ "libc",
  "moonframe-chat-view",
  "moonframe-core",
  "moonframe-packages",
@@ -9324,6 +9337,22 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ureq",
+]
+
+[[package]]
+name = "moonframe-runs"
+version = "1.11.0"
+dependencies = [
+ "chrono",
+ "memchr",
+ "moonframe-core",
+ "moonframe-past",
+ "moonframe-providers",
+ "notify",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
 ]
 
 [[package]]
