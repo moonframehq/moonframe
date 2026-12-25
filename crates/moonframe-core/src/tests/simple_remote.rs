@@ -222,3 +222,85 @@ fn what_the_brief_teaches_works_in_a_confined_window() {
         assert!(ws.problems().is_empty(), "{window}: {:?}", ws.problems());
     }
 }
+
+#[test]
+fn an_agent_elsewhere_gets_this_computers_tools_only_from_the_user() {
+    let (_user, mut ws) = simple(&Entries::default());
+    let chat = |tools: Value, status: &str| {
+        json!([{ "id": "a", "owner": SHELL, "agent": "claude", "status": "live",
+            "cwd": "/home/me/.local/state/moonframe/chats/0f/window-4",
+            "host": { "id": "studio", "name": "Studio", "tools": tools },
+            "view": { "status": status, "accepts": true, "title": "Disks", "rows": [] } }])
+    };
+    let off = json!({ "on": false, "busy": false, "folders": [], "allowed": [], "asks": [] });
+    publish(&mut ws, chat(off, "idle"), studio());
+    let open = json!({ "open": { "chat": "a", "window": 4 } });
+    ws.send(SHELL, SHELL, data(&open));
+    simple_plugins::sized(&mut ws, 1200, 760);
+    ws.take_outbox();
+
+    // Its computer's name opens them; the switch is off, and offers no folder.
+    let tools = format!("{TALK}/chat-machine/chat-tools#tools-a");
+    let tools = ws
+        .slot(&tools)
+        .map(|_| tools.clone())
+        .unwrap_or_else(|| format!("{TALK}/chat-tools#tools-a"));
+    ws.send(&tools, &tools, "toggle".into());
+    let shown = drawn(&ws, &tools);
+    assert!(shown.contains("Let it use this computer"), "{shown}");
+    assert!(!shown.contains("Share a folder"), "{shown}");
+    ws.send(&tools, &tools, data(&json!({ "ask": { "on": true } })));
+    let asked = sent(&mut ws, "tools").remove(0);
+    assert_eq!(asked.get("tools"), Some(&"a".into()));
+    assert_eq!(asked.get("on"), Some(&true.into()));
+    ws.send(
+        &tools,
+        &tools,
+        data(&json!({ "reply": "chat-tools", "ok": false, "error": "Not now." })),
+    );
+    assert!(drawn(&ws, &tools).contains("Not now."));
+
+    // On, a folder the user picks is shared, and a call shows its real path.
+    let on = json!({ "on": true, "busy": false, "allowed": ["look"],
+        "folders": [{ "name": "Taxes", "path": "/Users/me/Taxes" }],
+        "asks": [{ "id": 7, "tool": "read_file", "path": "/Users/me/Taxes/a.txt" }] });
+    publish(&mut ws, chat(on, "working"), studio());
+    let shown = drawn(&ws, &tools);
+    assert!(
+        shown.contains("Taxes") && shown.contains("without asking"),
+        "{shown}"
+    );
+    // The question came after the popover: that is out of its way, and a click
+    // has it back, with what may be revoked, while the question waits.
+    let open = |ws: &Workspace| match ws.slot(&tools).unwrap().view().unwrap() {
+        Node::Popover(popover) => popover.open,
+        other => panic!("{other:?}"),
+    };
+    assert!(!open(&ws));
+    ws.send(&tools, &tools, "toggle".into());
+    assert!(open(&ws));
+    ws.send(&tools, &tools, "toggle".into());
+    assert!(!open(&ws));
+    ws.send(
+        &tools,
+        &tools,
+        data(&json!({ "shared": true, "paths": ["/Users/me/Photos"] })),
+    );
+    let shared = sent(&mut ws, "tools").remove(0);
+    assert_eq!(shared.get("add_folder"), Some(&"/Users/me/Photos".into()));
+    ws.send(
+        &tools,
+        &tools,
+        data(&json!({ "shared": true, "cancelled": true })),
+    );
+    assert!(sent(&mut ws, "tools").is_empty());
+    let talk = drawn(&ws, TALK);
+    for part in [
+        "The agent on Studio wants to read a file",
+        "/Users/me/Taxes/a.txt",
+        "Don't allow",
+    ] {
+        assert!(talk.contains(part), "{part}: {talk}");
+    }
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}

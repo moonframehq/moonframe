@@ -1,7 +1,8 @@
 //! What waits for a chat before it goes to the chat's program: all while it
 //! starts, and what starts a turn until the window the last one left is kept
 //! as a version (see `versions`), as the agent would change its files while
-//! they are read.
+//! they are read. One that starts again to get tools (see `remote::tools`)
+//! takes nothing until then.
 use {
     super::{Chat, Chats, State, lock},
     herdr_chat_protocol::Command,
@@ -10,12 +11,13 @@ use {
 /// Commands a chat holds.
 pub(super) const MAX_HELD: usize = 8;
 
-/// Whether `command` waits for the window of chat `id` to be kept.
+/// Whether `command` waits for the window of chat `id` to be kept, or for its
+/// program to be started again.
 pub(super) fn waits(state: &State, id: &str, command: &Command) -> bool {
-    matches!(command, Command::Prompt { .. } | Command::SendNow { .. })
-        && state
-            .chat(id)
-            .is_some_and(|chat| state.versions.waits(chat))
+    let turns = matches!(command, Command::Prompt { .. } | Command::SendNow { .. });
+    state
+        .chat(id)
+        .is_some_and(|chat| chat.restarts() || (turns && state.versions.waits(chat)))
 }
 
 impl Chat {
@@ -49,7 +51,7 @@ impl Chats {
             chats, versions, ..
         } = &mut *state;
         for chat in chats.iter_mut().filter(|chat| !chat.held.is_empty()) {
-            if versions.waits(chat) {
+            if chat.restarts() || versions.waits(chat) {
                 continue;
             }
             let Some(writer) = chat.writer.as_mut() else {

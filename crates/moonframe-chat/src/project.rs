@@ -37,8 +37,8 @@ pub(crate) fn record(chat: &Chat) -> Value {
         "waiting": waiting(chat),
         "view": null,
     });
-    if let Some(host) = &chat.host {
-        record["host"] = host.shared();
+    if let Some(host) = chat.shared_host() {
+        record["host"] = host;
     }
     record
 }

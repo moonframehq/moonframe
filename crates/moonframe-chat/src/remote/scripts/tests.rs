@@ -63,6 +63,7 @@ fn a_computer_without_the_program_says_so() {
         load: None,
         settings: None,
         asks: true,
+        tools: false,
     });
     // One may be installed for all users of the computer the test runs on.
     let installed = ["Sheprd", "Herdr"]
@@ -153,6 +154,7 @@ fn what_a_chat_starts_with_is_never_run_by_the_shell() {
         load: Some(odd),
         settings: Some(odd),
         asks: false,
+        tools: false,
     });
     let quoted = shell_quote(odd);
     let named = script.matches("touch").count();

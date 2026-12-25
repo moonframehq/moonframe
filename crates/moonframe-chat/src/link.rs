@@ -96,7 +96,9 @@ pub(crate) fn dropped(shared: &Shared, host: &Handle, id: &str, ended: Option<&s
         return false;
     }
     let why = "the chat disconnected before answering";
-    state.settle_with_held(host, id, why, ended.is_some());
+    // One ended to start again with tools has what waits sent to the next.
+    let again = state.chat(id).is_some_and(Chat::restarts);
+    state.settle_with_held(host, id, why, ended.is_some() && !again);
     let Some(chat) = state.chat_mut(id) else {
         return false;
     };
@@ -105,7 +107,9 @@ pub(crate) fn dropped(shared: &Shared, host: &Handle, id: &str, ended: Option<&s
     if !closing {
         if let Some(why) = ended {
             chat.phase = Phase::Ended(why.to_owned());
-            chat.drop_waiting();
+            if !again {
+                chat.drop_waiting();
+            }
             state.unsaved |= chat.agent != crate::recording::AGENT;
             history::gone(&mut state, id);
             state.touch(id);
@@ -165,7 +169,7 @@ pub(crate) fn session(
         }
         let waits = state
             .chat(id)
-            .is_some_and(|chat| state.versions.waits(chat));
+            .is_some_and(|chat| chat.restarts() || state.versions.waits(chat));
         if let Some(chat) = state.chat_mut(id) {
             // What was sent while it started goes first, unless it waits for
             // its window too.

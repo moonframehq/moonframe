@@ -6,6 +6,7 @@ type Props = {
 	hosts: { any }?,
 	picked: string?,
 	host: any,
+	chat: any,
 	open: boolean?,
 	toggle: any,
 	event: string?,
@@ -13,6 +14,7 @@ type Props = {
 	to: string?,
 }
 
+local chat_tools = use "chat-tools"
 local dropdown = use "dropdown"
 
 -- What a menu says beside a computer it was asked about.
@@ -35,6 +37,7 @@ return component {
 		["hosts"] = "`app.chat.hosts`",
 		["picked"] = "the id of the one a new chat starts on; nil for this computer",
 		["host"] = "of a chat already started, its `host` in `app.chat.chats`: its name shows, and no menu",
+		["chat"] = "that chat: its name then opens what of this computer its agent may use (`chat-tools`)",
 		["open"] = "the menu shows",
 		["toggle"] = "message that opens and closes it",
 		["event"] = "key of the message a pick sends, default \"machine\": { machine = id }, with \"\" for this computer",
@@ -50,6 +53,16 @@ return component {
 	},
 
 	build = function(props: Props)
+		local chat = props.chat
+		if chat and props.host and props.host.tools then
+			return chat_tools {
+				id = `tools-{chat.id}`,
+				chat = chat.id,
+				host = props.host,
+				working = chat.view ~= nil and chat.view.status == "working",
+				to = props.to,
+			}
+		end
 		if props.host then
 			return ui.row {
 				class = "chat-machine",

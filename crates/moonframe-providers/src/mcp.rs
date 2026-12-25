@@ -49,6 +49,23 @@ pub fn words() -> Option<String> {
     words()
 }
 
+type Look = Box<dyn Fn(&str) -> Result<String, String> + Send + Sync>;
+static LOOK: Mutex<Option<std::sync::Arc<Look>>> = Mutex::new(None);
+
+/// Lets a provider read what a mod shows, as [`look`] does.
+pub fn offer_look(look: Look) {
+    if let Ok(mut offered) = LOOK.lock() {
+        *offered = Some(std::sync::Arc::new(look));
+    }
+}
+
+/// What the mod `name` shows, an element a line, and what is wrong with it. It
+/// waits on the app's window, so it is for a thread that may.
+pub fn look(name: &str) -> Result<String, String> {
+    let look = LOOK.lock().ok().and_then(|slot| slot.clone());
+    look.ok_or("the app has no window")?(name)
+}
+
 /// The servers for a chat by `agent`, and those for its own `window`, whose
 /// name `{window}` in the arguments of the others becomes. The
 /// caller names the window from what it started, never from what one asked.
