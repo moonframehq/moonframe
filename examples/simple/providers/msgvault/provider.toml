@@ -1,0 +1,17 @@
+# Searches of the user's msgvault archive (mail, chats, meetings), for this
+# app's agents once the user lets them: the app asks before the first one.
+# Read-only, through the `msgvault` command they installed.
+#
+# `app.msgvault = { available, error? }` says whether it can, and nothing
+# more, as every mod reads `app`. A chat's own window sends `{ watch = true }`
+# and hears `{ listing = { state, searches, rows, ... } }`: what that chat's
+# agent found, as it comes (the app's `listing` and `listing-card`). A
+# native provider: Rust built into the app (crates/moonframe-msgvault, the
+# `msgvault` feature).
+interval = 60.0
+kind     = "native"
+start    = "always"
+
+[settings]
+# True searches made-up mail instead, to try it without anyone's.
+sample = false

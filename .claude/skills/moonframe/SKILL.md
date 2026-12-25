@@ -1718,7 +1718,9 @@ return mod {
 A row or column takes `keys` of its own, named the same way, only while
 focus is inside it: a click anywhere in it gives it focus (a control in it
 keeps it there), and while no text field has focus its keys come before the
-mod's. A deck whose ← dismisses and → keeps once the reader is in it, while
+mod's. They may be a plain letter or symbol too (`j`, `/`), which a mod's
+own may not: a field or terminal inside keeps what is typed in it. A deck
+whose ← dismisses and → keeps once the reader is in it, while
 the page's arrows stay the page's elsewhere:
 
 ```lua
@@ -3567,6 +3569,21 @@ wait, then newest. Only
 text?, every?, pinned? }` (which keeps it too), `{ keep = memory }`, `{ forget = memory }`, `{ restore = memory }`,
 `{ search = "<words>" }` (with `found`, ids) and `{ look = true }`, which reads
 what other apps changed.
+
+**Listings.** List what has dates, names and titles with `use "listing"`, not
+rows of your own: from its `items`, or from a provider that searches
+(`source = "provider:<name>"`, as `examples/simple/providers/msgvault`).
+A source hears `{ watch = true }`, `{ leave = true }`, `{ open = id }`,
+`{ save | show = { id, file } }`, `{ look = "comfortable" | "console" }`,
+`{ stop = true }` and, from a `listing-card`, `{ window = true }` with its
+`board`. It answers `{ listing = { state, afresh?, rows, hits, searches,
+first, last, pick?, full?, look, beside?, error? } }`, with each row once
+(`{ id, from, subject, text, sent, year, day, date, size, files }`) and
+`afresh` when the list starts over; `state` is "ready", "empty", "asking",
+"refused", "off" or "unavailable". Then `{ message = { id, ... } }` for one
+opened, `{ file = { id, place, name, opened?, error? } }` and `{ made = {
+window, error? } }`. `use "account-mail"` fills a listing with the mail of an
+account in the `accounts` provider.
 
 `app.shell` (shell, native, crates/moonframe-shell): shell commands a mod
 runs for the user, in their login shell, with output in colour as it
