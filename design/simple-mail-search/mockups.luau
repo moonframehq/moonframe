@@ -1,6 +1,6 @@
 -- Mockups: Simple searching msgvault, with where the search is and an inbox
 -- of what it found. All the mail here is made up.
--- Draw them with Simple's look: copy examples/simple/style.luau into an empty
+-- Draw them with Simple's look: copy apps/simple/style.luau into an empty
 -- folder DIR, then `moonframe --user DIR mockup render FILE`.
 -- msgvault reports no progress of its own. A search is one call per year
 -- (`after:` and `before:`), newest first, so the bar is what was really read.

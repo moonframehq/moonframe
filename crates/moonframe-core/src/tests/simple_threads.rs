@@ -14,7 +14,7 @@ fn simple(package: bool, user: &Path) -> Workspace {
         packages.push(root.join("examples/simple-threads"));
     }
     let app = AppLayer {
-        path: root.join("examples/simple"),
+        path: root.join("apps/simple"),
         keep: Vec::new(),
     };
     // As it runs: without the starter's own mods.

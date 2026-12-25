@@ -8,7 +8,7 @@ use {
 fn simple(user: &Path) -> Workspace {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let app = AppLayer {
-        path: root.join("examples/simple"),
+        path: root.join("apps/simple"),
         keep: Vec::new(),
     };
     let packages = vec![root.join("examples/projects")];

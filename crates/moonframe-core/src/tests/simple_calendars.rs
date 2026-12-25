@@ -1,4 +1,4 @@
-//! Simple's `calendar-window` (`examples/simple`): what it asks the
+//! Simple's `calendar-window` (`apps/simple`): what it asks the
 //! `calendars` provider, and what it shows of the answer.
 use super::*;
 
@@ -18,7 +18,7 @@ fn open() -> (tempfile::TempDir, Workspace) {
     let roots = [
         root.join("app"),
         root.join("examples/projects"),
-        root.join("examples/simple"),
+        root.join("apps/simple"),
         user.path().to_owned(),
     ];
     let ws = Workspace::open(crate::Roots::new(roots), false);

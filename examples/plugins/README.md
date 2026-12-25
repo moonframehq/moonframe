@@ -1,6 +1,6 @@
 # Plugins
 
-Small plugins for the starter app and [Simple](../simple). Each folder is a
+Small plugins for the starter app and [Simple](../../apps/simple). Each folder is a
 package of its own: one mod, and a provider where it needs one.
 
 | Plugin | App | What it does |

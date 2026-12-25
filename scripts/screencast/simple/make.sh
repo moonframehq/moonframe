@@ -11,7 +11,7 @@ shift 2
 python3 "$here/film.py" "$skill" "$here/features/simple-tour.json" --machine "$machine" \
 	--tts elevenlabs:eric --langs en "$@"
 out=target/screencasts/default/elevenlabs-eric/simple-tour
-python3 "$here/screens.py" "$skill" "$out.en.mp4" "$out.mp4" examples/simple/icon.png
+python3 "$here/screens.py" "$skill" "$out.en.mp4" "$out.mp4" apps/simple/icon.png
 rm "$out.en.mp4" "$out.en.srt"
 ffmpeg -v error -y -ss 124 -i "$out.mp4" -frames:v 1 -q:v 3 "$out.jpg"
 echo "$out.mp4"

@@ -52,7 +52,7 @@ fn open(simple: bool, plugin: Option<&str>) -> BenchResult<Workspace> {
     let layer = simple.then(|| {
         packages.insert(0, repo.join("examples/projects"));
         AppLayer {
-            path: repo.join("examples/simple"),
+            path: repo.join("apps/simple"),
             keep: Vec::new(),
         }
     });

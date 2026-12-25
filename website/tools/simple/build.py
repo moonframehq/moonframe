@@ -12,7 +12,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 OUT = ROOT / "website/site/simple/live"
-PARTS = (ROOT / "app/components", ROOT / "examples/simple/components")
+PARTS = (ROOT / "app/components", ROOT / "apps/simple/components")
 ICONS = (ROOT / "assets/icons", ROOT / "crates/moonframe-rune/icons")
 
 

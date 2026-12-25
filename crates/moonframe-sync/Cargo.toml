@@ -1,0 +1,34 @@
+[package]
+description            = "Shared documents that merge (CRDTs, on Loro): edited by several people at once, saved on disk, synced by whatever transport the caller has"
+edition.workspace      = true
+license.workspace      = true
+name                   = "moonframe-sync"
+publish.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[features]
+# The `shared` native provider: `app.shared`, changed by `provider:shared`.
+provider = ["dep:moonframe-core", "dep:moonframe-packages", "dep:moonframe-providers"]
+
+[dependencies]
+loro.workspace      = true
+moonframe-core      = { optional = true, workspace = true }
+moonframe-packages  = { optional = true, workspace = true }
+moonframe-providers = { optional = true, workspace = true }
+thiserror.workspace = true
+tracing.workspace   = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace   = true
+# The benchmark compares Loro with yrs, the Rust Yjs.
+yrs.workspace = true
+
+[[bench]]
+harness = false
+name    = "sync_bench"
