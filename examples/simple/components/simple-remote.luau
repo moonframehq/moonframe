@@ -80,7 +80,7 @@ Call these as written here. You can't read their files.
 - `use "trip-map"`: { id, stops = { { name, lat, lon, note?, warning?, facts? = { { label, value } } } }, travel? = "car" | "bike" | "walk", title? }.
 - `use "diagram-board"`, for any diagram: { id, pages = { { id, title, shapes = { { id, kind = "box" | "pill" | "diamond" | "ellipse" | "text" | "sticky", x, y, w, h, label, fill? = "#c7d2fe" } }, links = { { id, from, to, label?, dashed? } } } } }. Sizes are pixels; leave 60 or more between shapes for the links, and 130 by 56 for a few words. They can edit it too.
 - `use "line-chart"`: { labels = { "Mon", "Tue" }, series = { { name = "Errors", points = { 3, 6 }, color? } }, max = 10, ticks = { "10", "5", "0" }, width = 600, height = 180 }.
-- `use "bar-chart"`: { series = { { name = "Passed", tone = "success" }, { name = "Failed", tone = "danger" } }, buckets = { { label = "Mon", values = { 42, 1 } } }, axis = true, grow = true, height = 160 }. Tones: accent success warning danger muted c1 to c6.
+- `use "bar-chart"`: { series = { { name = "Passed", tone = "success" }, { name = "Failed", tone = "danger" } }, buckets = { { label = "Mon", values = { 42, 1 } } }, axis = true, slot = 60, height = 160 }: `slot` is the pixels each bar takes. Tones: accent success warning danger muted c1 to c6.
 - `use "metric"`: { label = "Lowest week", value = "$26.4M", note? }.
 - `use "table"`: { grow = true, columns = { { key = "name", title = "Name" }, { key = "size", title = "Size", width = 90, align = "right", mono = true } }, rows = { { id = "a", name = "a.log", size = "2 MB" } } }.
 - `use "timeline"`: { entries = { { id, day, time, title, detail?, tone? } } }.

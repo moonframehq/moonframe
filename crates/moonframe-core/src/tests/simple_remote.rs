@@ -179,7 +179,7 @@ fn what_the_brief_teaches_works_in_a_confined_window() {
         r#"use "trip-map" { id = "t", travel = "bike", title = "T", stops = { { name = "A", lat = 1, lon = 2, note = "n", warning = "w", facts = { { label = "l", value = "v" } } } } }"#,
         r##"use "diagram-board" { id = "d", pages = { { id = "p", title = "P", shapes = { { id = "a", kind = "box", x = 0, y = 0, w = 130, h = 56, label = "A", fill = "#c7d2fe" }, { id = "b", kind = "sticky", x = 200, y = 0, w = 130, h = 56, label = "B" } }, links = { { id = "l", from = "a", to = "b", label = "x", dashed = true } } } } }"##,
         r#"use "line-chart" { labels = { "Mon", "Tue" }, series = { { name = "Errors", points = { 3, 6 } } }, max = 10, ticks = { "10", "5", "0" }, width = 600, height = 180 }"#,
-        r#"use "bar-chart" { series = { { name = "Passed", tone = "success" }, { name = "Failed", tone = "danger" } }, buckets = { { label = "Mon", values = { 42, 1 } } }, axis = true, grow = true, height = 160 }"#,
+        r#"use "bar-chart" { series = { { name = "Passed", tone = "success" }, { name = "Failed", tone = "danger" } }, buckets = { { label = "Mon", values = { 42, 1 } } }, axis = true, slot = 60, height = 160 }"#,
         r#"use "metric" { label = "Lowest week", value = "$26.4M", note = "n" }"#,
         r#"use "table" { grow = true, columns = { { key = "name", title = "Name" }, { key = "size", title = "Size", width = 90, align = "right", mono = true } }, rows = { { id = "a", name = "a.log", size = "2 MB" } } }"#,
         r#"use "timeline" { entries = { { id = "a", day = "Mon", time = "9:00", title = "T", detail = "d", tone = "accent" } } }"#,

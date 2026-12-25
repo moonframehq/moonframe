@@ -63,7 +63,8 @@ return component {
 				gap = "small",
 				align = "center",
 				ui.icon { name = "cloud-off", size = "small" },
-				ui.text { away, size = "small", wrap = true },
+				-- A narrow chat wraps the words, never the button.
+				ui.column { grow = true, ui.text { away, size = "small", wrap = true } },
 				ui.button { "Try now", small = true, variant = "ghost", msg = "try-now" },
 			}
 		end

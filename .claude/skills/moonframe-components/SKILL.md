@@ -463,10 +463,12 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`avatar`](#avatar) | Data | Stand for a person, space, project or agent by its name: comment authors, chat members, workspace switchers, people lists. Use `comment-card` for an authored message (it draws one), `status-dot` for a state alone. |
 | [`avatar-stack`](#avatar-stack) | Data | Who is in a group, in a card or a row (38 investors, 3 reviewers), when their names matter less than how many. For one person use `avatar`; for a list of people use `list` or `table`. |
 | [`bar-chart`](#bar-chart) | Data | Counts over time or per category: tokens per day, runs per hour, alerts per device, stacked by kind. For a tiny live trend in a status bar use `sparkline`; for one fraction use `meter`; for one headline number use `stat-tile`. |
+| [`chat-actions`](#chat-actions) | Data | `agent-chat` draws it; use it under the field of a chat of your own. In a small window `chat-box` has its own. |
 | [`chat-box`](#chat-box) | Data | `agent-chat { compact = true }` draws it; use it for a chat of your own in a small window. For a box with the agent's name and larger controls use `composer`. |
 | [`chat-controls`](#chat-controls) | Data | Under the composer of an agent conversation from `app.chat`, or where a mod starts one with a model the user picks; `agent-chat` draws it already. For one choice of your own use `dropdown`; for a page of settings use `settings-row`. |
 | [`chat-empty`](#chat-empty) | Data | `agent-chat` draws it; use it over a composer of your own. |
 | [`chat-files`](#chat-files) | Data | Over a chat's box; `agent-chat` draws it already. Its messages go to the module that draws it. |
+| [`chat-machine`](#chat-machine) | Data | In a composer of your own that starts chats on the `chat` provider; `agent-chat` draws it with `machines = true`. |
 | [`chat-mark`](#chat-mark) | Data | A chat of your own on the `chat` provider; `agent-chat` draws it already. For a notice with words that fold use `chat-notice`. |
 | [`chat-message`](#chat-message) | Data | Each turn of a conversation with an agent or a person, stacked in a scrolling column over a `composer`. For a comment on a pull request use `comment-card`; for a notification use `toast`. |
 | [`chat-next`](#chat-next) | Data | A chat of your own on the `chat` provider; `agent-chat` draws it already. For the ideas an empty chat starts with use `chat-empty`. |
@@ -2173,8 +2175,10 @@ A whole mod using it, with state: `app/components/demos/transport-bar.luau`.
 | `cwd` | the folder a new chat starts in (default the provider's) |
 | `id` | the instance's id (one per chat drawn) |
 | `link` | sent to the mod with `url` when a link in an answer is clicked |
+| `machines` | a new chat may start on another of the user's computers (`app.chat.hosts`), picked beside the agent |
 | `modes` | by agent, the mode a new chat starts in unless the user picks another (ids from `app.chat.controls`) |
 | `placeholder` | the composer's grey text |
+| `remote_brief` | the `brief` of an agent there, as what is said of this computer is not true of it; `{machine}` in it becomes that one's name |
 | `room` | sent when more shows than the empty field on its line (a menu, files, a longer prompt, the chat starting), for a window that opens only as high as that |
 | `start` | more for the `start` a first prompt sends (such as `seed`), but not for `warm` |
 | `started` | sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, `prompt` to its first words and `state` to what a `seed` keeps |
@@ -2377,6 +2381,24 @@ bar_chart {
 
 A whole mod using it, with state: `app/components/demos/bar-chart.luau`.
 
+#### `chat-actions`
+
+**Chat Actions.** The end of a chat composer's line of settings: the tokens and cost used, Stop while the agent works, and Send.
+
+**When:** `agent-chat` draws it; use it under the field of a chat of your own. In a small window `chat-box` has its own.
+
+| Prop | Meaning |
+| --- | --- |
+| `accepts` | false while nothing can be sent |
+| `usage` | a chat view's `usage`: { text = "14.1k / 200k", percent, cost? } |
+| `working` | the agent works: Stop shows, and Send queues |
+
+```lua
+local chat_actions = use "chat-actions"
+
+chat_actions { usage = { cost = "$0.10", percent = 7, text = "14.1k / 200k" }, working = true }
+```
+
 #### `chat-box`
 
 **Chat Box.** An agent chat's composer in two slim lines: the field with Add files and Send or Stop, and under it the settings it runs with, the context used and the cost.
@@ -2459,6 +2481,31 @@ chat_empty { icon = "message-square", suggestions = { "What does this app do?", 
 local chat_files = use "chat-files"
 
 chat_files { files = { "/tmp/route.gpx", "/tmp/photo.png" } }
+```
+
+#### `chat-machine`
+
+**Chat Machine.** Which computer a chat's agent runs on: a menu of this one and the user's others before the first prompt, then the other's name; nothing where there is only this one.
+
+**When:** In a composer of your own that starts chats on the `chat` provider; `agent-chat` draws it with `machines = true`.
+
+| Prop | Meaning |
+| --- | --- |
+| `event` | key of the message a pick sends, default "machine": { machine = id }, with "" for this computer |
+| `host` | of a chat already started, its `host` in `app.chat.chats`: its name shows, and no menu |
+| `hosts` | `app.chat.hosts` |
+| `open` | the menu shows |
+| `picked` | the id of the one a new chat starts on; nil for this computer |
+| `plain` | only small text, for a line of settings under a field |
+| `to` | mod to send messages to, if not the drawing one |
+| `toggle` | message that opens and closes it |
+
+**Styles:** `.chat-machine`
+
+```lua
+local chat_machine = use "chat-machine"
+
+chat_machine { hosts = { { agents = { "claude" }, id = "studio", name = "Studio", state = "ready" }, { agents = {  }, error = "Build VM can't be reached.", id = "vm", name = "Build VM", state = "failed" } }, picked = "studio" }
 ```
 
 #### `chat-mark`
@@ -2628,7 +2675,7 @@ chat_rows { shows = true }
 | --- | --- |
 | `chat` | the `app.chat` chat |
 | `open` | sub-agents and shells are listed rather than counted |
-| `toggle` | message sent when their count is clicked; Resume sends `"resume"` |
+| `toggle` | message sent when their count is clicked; Resume sends `"resume"`, and Try now, under a chat whose computer is away, `"try-now"` |
 
 **Styles:** `.agent-chat-ended` `.agent-chat-working`
 
