@@ -169,6 +169,8 @@ ship only their selected components.
 | `herdr-core` | herdr-core state storage and, with `terminal`, persistent terminals. |
 | `video` | `ui.video`: live frames from another process in a 16-bit, colour-managed Metal view (macOS). Off by default. See [Live video](video.md). |
 | `media` | The `media` native provider: previews an edit document into `ui.video` with its sound, and exports it to .mp4, through Moonframe's media engine. Off by default. See [Media](media.md). |
+| `agent-map` | `ui.agent_map`: agent sessions over time, laid out and drawn in Rust for thousands of them. Off by default; the starter has it. |
+| `runs` | The `runs` native provider: when each Claude Code, Codex and Pi session on this computer worked and which one started it, read from their logs, as `ui.agent_map` takes it. An app ships `providers/runs/provider.toml` with the mod that shows it in `readers`. Off by default. |
 | `map` | `ui.map` street maps: tiles from OpenStreetMap and other listed providers, pins, and routes along streets, fetched over HTTP. Off by default. |
 | `map-benchmark` | A `ui.map` run with `MOONFRAME_MAP_BENCHMARK` drives itself through input events, reports what that cost, and quits. For measuring; off by default. |
 | `map-vector` | `vector-*` map providers: OpenFreeMap vector tiles drawn on the GPU by [gpui-maps](https://github.com/swatmobility/gpui-maps), tiltable, under the same pins, routes and buttons as the raster map. Off by default: it brings in wgpu and the map engine. |
