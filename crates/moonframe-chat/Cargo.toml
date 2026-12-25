@@ -32,7 +32,10 @@ zip.workspace                   = true
 
 # Ending a chat: its program and the agent under it, as one process group.
 [target.'cfg(unix)'.dependencies]
-rustix = { features = ["process"], workspace = true }
+anyhow.workspace    = true
+iana-time-zone      = "0.1"
+moonframe-scheduler = { path = "../moonframe-scheduler" }
+rustix              = { features = ["process"], workspace = true }
 
 # When a program began, to tell it from a later one of the same number, and
 # whether one listens.

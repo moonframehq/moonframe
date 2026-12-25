@@ -35,15 +35,16 @@ fn interactive_review() {
     });
     settle(&mut w);
     let (post, events) = mpsc::channel();
-    w.state.watching = Some(
+    let watch = move |ui: &Ui| {
+        let post = post.clone();
         watch::watching(
-            &w.state,
+            ui,
             Arc::new(move || {
                 let _ = post.send(());
             }),
         )
-        .unwrap(),
-    );
+    };
+    w.state.watching = watch(&w.state);
     harness::journey(
         &mut w,
         &path,
@@ -58,11 +59,13 @@ fn interactive_review() {
         },
         |w, text| press(w, Key::Text(text.into())),
         |w| {
-            w.state.watching.as_ref().unwrap().wait_for_full(&events);
+            w.state.watching.as_mut().unwrap().wait_and_stop(&events);
             let before = w.stats.commits;
             w.frame(FRAME);
             assert!(w.stats.commits > before);
             settle(w);
+            while events.try_recv().is_ok() {}
+            w.state.watching = watch(&w.state);
         },
         |w, query, label| {
             harness::check(&w.state.workspace(), query);

@@ -10,7 +10,7 @@ use {
     futures::{
         channel::{mpsc::UnboundedSender, oneshot},
         executor::block_on,
-        future::{BoxFuture, join_all},
+        future::{BoxFuture, FutureExt, Shared, join_all},
     },
     moonframe_core::Data,
     moonframe_providers::from_json,
@@ -78,7 +78,7 @@ struct InUse {
     /// The page is going away ([`super::leaving`]): another may open.
     leaving: Arc<AtomicBool>,
     /// Disconnects as that thread ends, with everything saved.
-    saved: oneshot::Receiver<()>,
+    saved: Shared<oneshot::Receiver<()>>,
 }
 
 impl InUse {
@@ -86,8 +86,8 @@ impl InUse {
         self.page.strong_count() > 0 && !self.leaving.load(Ordering::Relaxed)
     }
 
-    fn ended(&mut self) -> bool {
-        self.page.strong_count() == 0 && self.saved.try_recv().is_err()
+    fn ended(&self) -> bool {
+        self.page.strong_count() == 0 && self.saved.clone().now_or_never().is_some()
     }
 }
 
@@ -100,15 +100,19 @@ static OPEN: LazyLock<Mutex<HashMap<PathBuf, InUse>>> = LazyLock::new(Mutex::def
 pub(super) fn flush() -> BoxFuture<'static, ()> {
     let mut saves = Vec::new();
     (OPEN.lock().unwrap_or_else(PoisonError::into_inner)).retain(|_, used| {
-        let page = used.page.upgrade();
-        if let Some(page) = &page {
+        if used.ended() {
+            return false;
+        }
+        if let Some(page) = used.page.upgrade() {
             let (done, saved) = oneshot::channel();
             let _ = page.asks.send(Ask::Save(done));
-            saves.push(saved);
+            saves.push(saved.shared());
         } else {
-            saves.push(std::mem::replace(&mut used.saved, oneshot::channel().1));
+            // A reopen during or after this flush must still wait for the
+            // previous writer, even if the flush future itself is dropped.
+            saves.push(used.saved.clone());
         }
-        page.is_some()
+        true
     });
     Box::pin(async move {
         join_all(saves).await;
@@ -171,7 +175,7 @@ impl Store {
             open.insert(file, InUse {
                 page,
                 leaving,
-                saved,
+                saved: saved.shared(),
             });
         }
         Ok(store)

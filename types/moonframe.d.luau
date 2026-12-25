@@ -6898,11 +6898,28 @@ type UseFileCardProps = {
 	read to: string?,
 	read width: number?,
 }
+type UseFileColumnsColumn = any
+type UseFileColumnsProps = {
+	read columns: { UseFileColumnsColumn },
+	read id: string?,
+	read event: string?,
+	read to: string?,
+	read width: number?,
+	read reveal: any,
+	read range: any,
+	read icon: ((entry: any, lit: boolean) -> any)?,
+	read row: ((row: any, entry: any, index: number, column: UseFileColumnsColumn) -> any)?,
+	read after: any,
+	read empty: string?,
+	read class: string?,
+}
 type UseFileIconProps = {
 	read name: string,
 	read dir: boolean?,
 	read open: boolean?,
 }
+type UseFilePreviewFile = any
+type UseFilePreviewProps = { read file: UseFilePreviewFile?, read image: string?, read actions: { any }?, read height: number? }
 type UseFilterBuilderCondition = any
 type UseFilterBuilderField = any
 type UseFilterBuilderProps = {
@@ -9355,7 +9372,9 @@ type UseProps = {
 	["feed-reader"]: UseFeedReaderProps,
 	["feedback"]: UseFeedbackProps,
 	["file-card"]: UseFileCardProps,
+	["file-columns"]: UseFileColumnsProps,
 	["file-icon"]: UseFileIconProps,
+	["file-preview"]: UseFilePreviewProps,
 	["filter-builder"]: UseFilterBuilderProps,
 	["filter-dropdown"]: UseFilterDropdownProps,
 	["find-bar"]: UseFindBarProps,

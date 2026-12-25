@@ -51,6 +51,8 @@ return style {
 		},
 		-- Miller columns grow in and shrink away as folders open and close.
 		[".cab-col"] = { transition = "slide-fade fast ease-out" },
+		-- As the list's and the icons' names: white on the blue, dark or light.
+		[".file-columns-row:picked"] = { background = "accent", color = "#ffffff" },
 		pane = { transition = "slide-fade fast ease-out" },
 		["input-caret"] = { background = "accent" },
 		["input-selection"] = { background = "accent/24" },
