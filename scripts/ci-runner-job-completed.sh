@@ -20,8 +20,21 @@ target=${GITHUB_WORKSPACE:-}/target
 [[ -n ${GITHUB_WORKSPACE:-} && -d $target && ! -L $target ]] || exit 0
 
 free_kb() { df -Pk "$GITHUB_WORKSPACE" | awk 'NR == 2 { print $4 }'; }
-low() { (( $(free_kb) < threshold * 1048576 )); }
-report() { echo "Under ${threshold} GB free after the job: $1 ($(( $(free_kb) / 1048576 )) GB free now)"; }
+low() {
+  local kb
+  kb=$(free_kb) || return 1
+  [[ $kb =~ ^[0-9]+$ ]] || return 1
+  (( 10#$kb < 10#$threshold * 1048576 ))
+}
+report() {
+  local kb
+  kb=$(free_kb) || kb=
+  if [[ $kb =~ ^[0-9]+$ ]]; then
+    echo "Under ${threshold} GB free after the job: $1 ($(( 10#$kb / 1048576 )) GB free now)"
+  else
+    echo "Under ${threshold} GB free after the job: $1"
+  fi
+}
 
 low || exit 0
 find "$target" -type d -name incremental -prune -exec rm -rf {} + 2>/dev/null
