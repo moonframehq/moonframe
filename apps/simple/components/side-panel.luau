@@ -57,6 +57,8 @@ local BLANK = "blank"
 local ROOM = 3
 -- Tabs an agent may list.
 local MOST = 8
+-- A row of what is in other windows.
+local ROW = 32
 
 local function kept(state: State, chat: string?): Kept
 	local key = chat or NEW
@@ -231,7 +233,7 @@ local function elsewhere(props: Props): Element?
 		table.insert(rows, ui.row {
 			key = view.id,
 			class = "panel-away",
-			height = 32,
+			height = ROW,
 			align = "center",
 			tooltip = if hidden then "Show it beside the chat" else "Bring its window to the front",
 			msg = { place = view.id, at = if hidden then "beside" else "window" },
@@ -254,7 +256,8 @@ local function elsewhere(props: Props): Element?
 		shrink = false,
 		gap = "none",
 		ui.text { "In other windows", size = "small", tone = "muted", weight = "medium", style = { padding = { 0, 6, 4, 6 } } },
-		table.unpack(rows),
+		-- A chat may have many out: five rows show, the others scroll.
+		ui.column { gap = "none", scroll = true, max_height = 5 * ROW, shrink = false, table.unpack(rows) },
 	}
 end
 
