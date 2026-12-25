@@ -20,7 +20,7 @@ of runner labels:
 ```json
 ["self-hosted", "macOS", "ARM64", "tart"]
 ["self-hosted", "Linux", "ARM64", "tart-linux"]
-["self-hosted", "Linux", "X64", "framework"]
+["self-hosted", "Linux", "X64", "mf-linux"]
 ```
 
 The `changes` job picks the runners once per run, and `checks`, `rune`,
@@ -102,9 +102,11 @@ The Mac minis' Tart VMs are managed from herdr-gpui
 - Ubuntu 24.04: passwordless `sudo` for `scripts/install-linux-deps.sh`,
   Rust through `rustup` on the runner's `PATH` (`~/actions-runner/.path`),
   Python 3, and swap: one compiler process of the app takes several GB.
-- The x86_64 Linux runners are four Ubuntu 24.04 libvirt VMs on a Framework
-  Desktop (8 vCPU and 16 GB each), registered with the `framework` label,
-  set up the same way, with `sccache` on the shared cache.
+- The x86_64 Linux runners are Ubuntu 24.04 libvirt VMs, 8 vCPU, 16 GB
+  and 8 GB of swap each: four on a Framework Desktop and three on a Ryzen
+  9950X3D. Each carries its host's label (`framework`, `9950x3d`) and the
+  shared `mf-linux` that `CI_LINUX_RUNNER` names, and builds through
+  `sccache` on the shared cache.
 - Zig comes from `mlugg/setup-zig` in the job itself.
 - The job-start hook above, with `jq` and Git, on both, and the
   job-completed hook (The build directory, below).

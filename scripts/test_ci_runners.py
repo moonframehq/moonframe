@@ -26,7 +26,7 @@ JOBS = dict(zip(SECTIONS[1::2], SECTIONS[2::2]))
 PRODUCT = (ROOT / ".github/workflows/products.yml").read_text().split("\n  product:\n", 1)[1]
 MACOS = '["self-hosted", "macOS", "ARM64", "tart"]'
 LINUX_ARM = '["self-hosted", "Linux", "ARM64", "tart-linux"]'
-LINUX = '["self-hosted", "Linux", "X64", "framework"]'
+LINUX = '["self-hosted", "Linux", "X64", "mf-linux"]'
 REPO = "moonframehq/moonframe"
 
 
