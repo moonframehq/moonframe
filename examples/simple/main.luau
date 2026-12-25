@@ -951,7 +951,7 @@ return mod<<State>> {
 		local bar = if open
 			then app_bar { app = open, back = state.from, lights = lights, accounts = app.accounts, chats = state.chats, live = app.chat and app.chat.chats }
 			else simple_bar {
-				app = app,
+				app = app, back = state.opened and state.from,
 				left = (framed or not sidebar) and ui.row { align = "center", lights, toggle },
 				favorites = if empty and not state.history then state.favorites else nil,
 				title = title,
@@ -994,7 +994,7 @@ return mod<<State>> {
 			open = open,
 			state = state,
 			status = line,
-			window = app.window, app = app,
+			window = app.window, saved = app.chat and app.chat.saved, mods = app.mods,
 		}
 	end,
 }

@@ -18,6 +18,8 @@ local window_places = use "window-places"
 type Props = {
 	app: any,
 	left: any,
+	-- A saved UI opened from an app (components/app-go): the way back to it.
+	back: any?,
 	favorites: { any }?,
 	title: string?,
 	joined: boolean?,
@@ -41,6 +43,7 @@ return component {
 	props = {
 		["app"] = "the shell's `app`",
 		["left"] = "what comes before the title: room for the window's buttons, the sidebar's",
+		["back"] = "what showed before a saved UI opened from an app, with its `title`: a button leads back",
 		["favorites"] = "the favorites offered over a new chat, one click away",
 		["title"] = "the chat's",
 		["joined"] = "a window shows beside the chat: or the panel: a line under the bar",
@@ -85,6 +88,7 @@ return component {
 			shrink = false,
 			align = "center",
 			props.left,
+			props.back and ui.button { props.back.title, icon = "arrow-left", small = true, variant = "ghost", tooltip = `Back to {props.back.title}`, msg = { go = { back = true } } },
 			#pills > 0 and favorite_pills { pills = pills },
 			ui.spacer(),
 			props.listed and segmented { small = true, event = "past", selected = if props.shelf then "saved" else "chats", options = { { id = "chats", label = "Chats" }, { id = "saved", label = "Saved UIs", icon = "bookmark" } } },

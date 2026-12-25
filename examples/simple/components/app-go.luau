@@ -18,8 +18,9 @@ type Props = {
 	id: string?,
 	-- What `simple-apps` returned.
 	apps: any,
-	-- The shell's `app`, for the saved UIs and the mods there are.
-	app: any,
+	-- `app.chat.saved` and `app.mods`: the saved UIs and the mods there are.
+	saved: { any }?,
+	mods: { string }?,
 	-- The shell's: the app shown, if one does, and the way back.
 	state: { app: string?, opened: string?, from: any? },
 }
@@ -31,7 +32,7 @@ local function here(props: Props): any
 		return { app = shown.id, title = shown.title }
 	end
 	local opened = props.state.opened
-	for _, saved in (props.app and props.app.chat and props.app.chat.saved) or {} do
+	for _, saved in props.saved or {} do
 		if saved.id == opened then
 			return { saved = saved.id, title = saved.name }
 		end
@@ -44,10 +45,10 @@ local function going(props: Props, target: Target, from: any): any
 	if type(target.app) == "string" and props.apps.all[target.app] then
 		return { activity = target.app, from = from }
 	end
-	if type(target.saved) ~= "string" or not table.find((props.app and props.app.mods) or {}, target.saved) then
+	if type(target.saved) ~= "string" or not table.find(props.mods or {}, target.saved) then
 		return nil
 	end
-	for _, saved in (props.app and props.app.chat and props.app.chat.saved) or {} do
+	for _, saved in props.saved or {} do
 		if saved.id == target.saved then
 			return { open_ui = saved.id, from = from }
 		end
@@ -63,7 +64,8 @@ return component {
 	when = "Simple's shell only: it hears `{ app }`, `{ saved }` or `{ back = true }` from the shell.",
 	props = {
 		["apps"] = "what `simple-apps` returned",
-		["app"] = "the shell's `app`",
+		["saved"] = "`app.chat.saved`, the saved UIs",
+		["mods"] = "`app.mods`, the mods there are",
 		["state"] = "the shell's state: `app`, `opened` and `from`",
 	},
 	example = { id = "example", apps = { all = {} }, state = {} },

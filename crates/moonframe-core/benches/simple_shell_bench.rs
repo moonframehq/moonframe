@@ -1,5 +1,6 @@
 //! Times Simple's window drawing again as an answer streams into a chat,
-//! with few and many chats, and with accounts the chats use:
+//! with few and many chats, with accounts the chats use, and with an app of
+//! the activity bar shown, with its chat panel open or not:
 //!
 //!   cargo bench --locked -p moonframe-core --bench simple_shell_bench
 //!
@@ -7,7 +8,7 @@
 //! checkout, so two versions can be measured back to back with one build.
 
 use {
-    moonframe_core::{Data, Roots, WindowState, Workspace},
+    moonframe_core::{Data, Roots, SHELL, WindowState, Workspace},
     std::{
         path::PathBuf,
         time::{Duration, Instant},
@@ -90,7 +91,24 @@ fn accounts(grants: usize) -> Data {
 /// without one draws nothing for.
 const APPS: usize = 12;
 
-fn bench(label: &str, chats: usize, signed_in: Option<usize>, apps: bool) -> BenchResult {
+/// What shows over the chats while the answer streams.
+#[derive(Clone, Copy, PartialEq)]
+enum Shown {
+    Chats,
+    /// The first app of the bar.
+    App,
+    /// That app with its chat panel beside it (examples/simple's `app-chat`),
+    /// which a checkout without one draws as `App`.
+    Panel,
+}
+
+fn bench(
+    label: &str,
+    chats: usize,
+    signed_in: Option<usize>,
+    apps: bool,
+    shown: Shown,
+) -> BenchResult {
     let repo = std::env::var_os("MOONFRAME_SIMPLE_REPO").map_or(
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."),
         PathBuf::from,
@@ -121,6 +139,23 @@ fn bench(label: &str, chats: usize, signed_in: Option<usize>, apps: bool) -> Ben
     });
     if let Some(grants) = signed_in {
         workspace.set_host("accounts", accounts(grants));
+    }
+    if shown != Shown::Chats {
+        // The bar holds the apps once the chat service says so.
+        let mut value = service(chats, 1);
+        if let Data::Map(fields) = &mut value {
+            let kept = (1..=APPS).map(|number| Data::from(format!("window-{number}").as_str()));
+            fields.insert(
+                "bar".to_owned(),
+                Data::map([("kept", Data::List(kept.collect()))]),
+            );
+        }
+        workspace.set_host("chat", value);
+        workspace.send(SHELL, SHELL, Data::map([("activity", "window-1".into())]));
+    }
+    // A checkout without the panel has no one hearing its topic.
+    if shown == Shown::Panel && workspace.hears("simple/app-chat") {
+        workspace.send(SHELL, "app-chat#app-chat", "side".into());
     }
     let mut samples: Vec<Duration> = Vec::with_capacity(ITERATIONS);
     let mut views = 0;
@@ -160,20 +195,31 @@ fn bench(label: &str, chats: usize, signed_in: Option<usize>, apps: bool) -> Ben
 fn main() -> BenchResult {
     println!("=== Simple's window, a word more each time (n={ITERATIONS}) ===");
     for chats in [3, 50] {
+        let label = |what: &str| format!("{chats} chats, {what}");
         bench(
-            &format!("{chats} chats, no accounts provider"),
+            &label("no accounts provider"),
             chats,
             None,
             false,
+            Shown::Chats,
         )?;
-        bench(&format!("{chats} chats, signed in"), chats, Some(0), false)?;
+        bench(&label("signed in"), chats, Some(0), false, Shown::Chats)?;
         bench(
-            &format!("{chats} chats, all allowed"),
+            &label("all allowed"),
             chats,
             Some(chats),
             false,
+            Shown::Chats,
         )?;
     }
-    bench("50 chats, 12 apps in the bar", 50, None, true)?;
+    bench("50 chats, 12 apps in the bar", 50, None, true, Shown::Chats)?;
+    bench("50 chats, an app shown", 50, None, true, Shown::App)?;
+    bench(
+        "50 chats, an app with its chat panel",
+        50,
+        None,
+        true,
+        Shown::Panel,
+    )?;
     Ok(())
 }

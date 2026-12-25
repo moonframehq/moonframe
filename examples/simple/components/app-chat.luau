@@ -45,8 +45,6 @@ type State = {
 
 type Props = {
 	id: string?,
-	-- The shell's `app`.
-	app: any,
 	-- The app shown, one of `simple-apps`.
 	open: any,
 }
@@ -102,18 +100,19 @@ local function told(state: State, props: Props): any
 	return { to = "topic:simple/app-chat-shown", msg = { heard = state.heard, app = app, show = (app and state.open[app]) or false, refused = state.refused } }
 end
 
--- Asks for the chat shown, which may be too old to be loaded, and to wake its
--- agent.
-local function load(state: State, chat: any): { any }
+-- Asks for the chat shown, which may be too old to be loaded, and to `wake`
+-- its agent: only when the user opened the panel, never for an app's ask, as
+-- the shell does for a window's (`loading` in main.luau).
+local function load(state: State, chat: any, wake: boolean): { any }
 	if not chat or state.loading == chat.chat then
 		return {}
 	end
 	state.loading = chat.chat
-	return { { to = "provider:chat", msg = { open_past = chat.chat, wake = true, id = `app-chat-past:{chat.chat}` } } }
+	return { { to = "provider:chat", msg = { open_past = chat.chat, wake = wake, id = `app-chat-past:{chat.chat}` } } }
 end
 
 -- Opens, moves or closes the panel over the app shown.
-local function show(state: State, props: Props, how: Show | false): { any }
+local function show(state: State, props: Props, how: Show | false, wake: boolean): { any }
 	local open = props.open
 	if not open then
 		return {}
@@ -123,7 +122,7 @@ local function show(state: State, props: Props, how: Show | false): { any }
 		state.context = if state.context and state.context.app == open.id then nil else state.context
 		return {}
 	end
-	return load(state, chat_of(state, open))
+	return load(state, chat_of(state, open), wake)
 end
 
 -- An app's ask, as the shell heard it on `simple/app-chat`.
@@ -166,7 +165,7 @@ local function asked(state: State, props: Props, ask: any): { any }
 	if how == nil and context then
 		how = state.open[open.id] or "side"
 	end
-	local sends = if how ~= nil then show(state, props, how) else {}
+	local sends = if how ~= nil then show(state, props, how, false) else {}
 	if context and how then
 		state.given += 1
 		local title = if context.title then `{open.title}: {context.title}` else open.title
@@ -182,7 +181,6 @@ return component {
 	description = "An app of Simple's activity bar, with a chat panel beside it or over it that the app may open and hand words to.",
 	when = "Simple's shell only: the shell hands it what apps ask on `simple/app-chat`.",
 	props = {
-		["app"] = "the shell's `app`",
 		["open"] = "the app shown, one of `simple-apps`",
 	},
 	styles = {
@@ -198,7 +196,7 @@ return component {
 		local kept: any = previous or {}
 		local state: State = { heard = kept.heard or 0, open = kept.open or {}, chats = kept.chats or {}, given = kept.given or 0, key = new_key() }
 		local open = props.open
-		local sends = if open and state.open[open.id] then load(state, chat_of(state, open)) else {}
+		local sends = if open and state.open[open.id] then load(state, chat_of(state, open), false) else {}
 		table.insert(sends, told(state, props))
 		return state, sends
 	end,
@@ -206,7 +204,7 @@ return component {
 	update = function(state: State, msg: any, props: Props): (State?, { any }?)
 		local sends: { any } = {}
 		if msg == "side" or msg == "full" or msg == "close" then
-			sends = show(state, props, if msg == "close" then false else msg)
+			sends = show(state, props, if msg == "close" then false else msg, true)
 		elseif type(msg) ~= "table" then
 			return nil, nil
 		elseif msg.topic == "simple/app-chat" then
@@ -235,8 +233,11 @@ return component {
 		return state, sends
 	end,
 
-	build = function(props: Props, state: State)
-		local open, app = props.open, props.app or {}
+	-- `app` is read here, not handed down as a prop: it changes with every word
+	-- an answer streams, and the frame would be drawn again for each.
+	build = function(props: Props, state: State, app: any)
+		local open = props.open
+		app = app or {}
 		local how = open and state.open[open.id]
 		local shown = open and ui.mount { open.id, id = "shown", props = { shown = true, chat_key = state.key } }
 		if not how then
@@ -273,6 +274,8 @@ return component {
 				started = { started = true },
 				link = "link",
 				inside = open.title,
+				-- No agent starts before the user sends: the app may have opened it.
+				warm = false,
 				suggested = if context and context.app == open.id then context else nil,
 			},
 		}

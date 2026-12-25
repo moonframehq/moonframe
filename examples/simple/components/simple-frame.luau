@@ -24,8 +24,10 @@ type Props = {
 	status: any,
 	-- The app's window, for what it grows to as the bar first shows.
 	window: any,
-	-- The shell's `app`, for components/app-go.
-	app: any,
+	-- `app.chat.saved` and `app.mods`, for components/app-go: not all of `app`,
+	-- which changes with every word an answer streams.
+	saved: { any }?,
+	mods: { string }?,
 }
 
 -- components/app-rail.
@@ -42,7 +44,8 @@ return component {
 		["chats"] = "the chats' splits",
 		["apps"] = "what `simple-apps` returned",
 		["window"] = "`app.window`",
-		["app"] = "the shell's `app`, for opening a saved UI when a window asks, and the app's chat panel",
+		["saved"] = "`app.chat.saved`, for opening a saved UI when a window asks",
+		["mods"] = "`app.mods`, the same",
 	},
 	example = { framed = false, chats = "The chats", apps = { kept = {}, recent = {}, all = {} }, state = { seen = {} }, window = {} },
 
@@ -66,13 +69,13 @@ return component {
 					ui.hsplit {
 						id = "activity",
 						ui.pane { visible = open == nil, gap = "none", props.chats },
-						ui.pane { visible = open ~= nil, lazy = true, gap = "none", app_chat { id = "app-chat", app = props.app, open = open } },
+						ui.pane { visible = open ~= nil, lazy = true, gap = "none", app_chat { id = "app-chat", open = open } },
 					},
 				},
 			},
 			framed and props.status and status_line(props.status),
 			-- What a window, the back button or a link asks to open.
-			app_go { id = "go", apps = props.apps, app = props.app, state = props.state },
+			app_go { id = "go", apps = props.apps, saved = props.saved, mods = props.mods, state = props.state },
 			-- A `simple://` link asks app-go too, through the shell.
 			simple_links { id = "links" },
 			props.state.app and not props.apps.all[props.state.app] and app_gone { id = `gone-{props.state.app}` },

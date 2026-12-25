@@ -6,7 +6,7 @@
 local agent_chat = use "agent-chat"
 local listing_card = use "listing-card"
 
-type Props = { app: any, seat: number | string, window: number?, locates: boolean?, chat: string?, started: any, link: any, launcher: boolean?, loading: boolean?, room: any?, ideas: { any }?, saved: { any }?, seed: any, suggested: any, blank: boolean?, inside: string? }
+type Props = { app: any, seat: number | string, window: number?, locates: boolean?, chat: string?, started: any, link: any, launcher: boolean?, loading: boolean?, room: any?, ideas: { any }?, saved: { any }?, seed: any, suggested: any, blank: boolean?, inside: string?, warm: boolean? }
 
 -- Goes with each prompt while the panel has an empty tab. An earlier chat may
 -- have started before its brief told of tabs, so this says how.
@@ -438,6 +438,7 @@ return component {
 		["seed"] = "the one a new chat starts from, { id, name, linked }: `linked` when it shows beside the chat already",
 		["ideas"] = "prompts to start from, { label, prompt }; simple starters without them",
 		["blank"] = "the panel shows an empty tab, which the agent is told it may fill",
+		["warm"] = "false: no agent starts before the first prompt (an app's panel)",
 		["inside"] = "the title of the app whose panel shows the chat (components/app-chat): the agent is told so",
 		["suggested"] = "a package's words for the message box, as `agent-chat` takes them",
 	},
@@ -460,7 +461,7 @@ return component {
 			chat = props.chat,
 			compact = true,
 			asks = not props.launcher,
-			warm = true,
+			warm = props.warm ~= false,
 			-- Its own window's folder and no other: once the user lets an
 			-- agent write without asking, that covers its folder, and a mod
 			-- under another name could get the rights a provider grants it.
@@ -470,8 +471,10 @@ return component {
 			room = props.room,
 			-- One whose agent was started again is still the same chat.
 			continued = true,
-			brief = brief(app, window, props.locates, props.seed),
-			context = if props.blank then BLANK elseif props.inside then inside(props.inside) else nil,
+			-- A first prompt's `context` takes the brief's place, so a new chat in an
+			-- app's panel has its note in the brief, and later prompts in `context`.
+			brief = brief(app, window, props.locates, props.seed) .. if props.inside and not props.chat then `\n\n{inside(props.inside)}` else "",
+			context = if props.blank then BLANK elseif props.inside and props.chat then inside(props.inside) else nil,
 			start = props.seed and { seed = props.seed.id, linked = props.seed.linked },
 			chip = props.seed and not props.seed.linked and { icon = "bookmark", label = props.seed.name, msg = { seed = false } } or nil,
 			agent = service and service.default,
