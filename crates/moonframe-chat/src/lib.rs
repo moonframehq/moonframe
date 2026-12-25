@@ -307,7 +307,7 @@ impl State {
     }
 
     /// Answers, with `why`, every command `chat` never acknowledged, keeping
-    /// commands still buffered in `chat.held` when `include_held` is false so
+    /// commands still buffered in `chat.held`, or waiting for their files, when `include_held` is false so
     /// a reconnect cannot execute a command the caller was already told failed.
     pub(crate) fn settle_with_held(
         &mut self,
@@ -320,7 +320,10 @@ impl State {
             Vec::new()
         } else {
             self.chat(chat)
-                .map(|c| c.held.iter().map(|(id, _)| *id).collect())
+                .map(|c| {
+                    let held = c.held.iter().map(|(id, _)| *id);
+                    held.chain(c.uploading()).collect()
+                })
                 .unwrap_or_default()
         };
         let unanswered: Vec<CommandId> = self
@@ -330,13 +333,19 @@ impl State {
             .map(|(id, _)| *id)
             .collect();
         for id in unanswered {
-            if let Some(pending) = self.pending.remove(&id) {
-                let answer = json!({
-                    "reply": pending.reply, "action": pending.action, "ok": false, "error": why,
-                });
-                send(host, &pending.to, &answer);
-            }
+            self.refuse(host, id, why);
         }
+    }
+
+    /// Answers the command `id`, with `why` it is not done.
+    pub(crate) fn refuse(&mut self, host: &Handle, id: CommandId, why: &str) {
+        let Some(pending) = self.pending.remove(&id) else {
+            return;
+        };
+        let answer = json!({
+            "reply": pending.reply, "action": pending.action, "ok": false, "error": why,
+        });
+        send(host, &pending.to, &answer);
     }
 
     /// Answers, with `why`, every command `chat` never acknowledged.
@@ -767,18 +776,7 @@ impl Chats {
                 match command {
                     Ok(command) => {
                         let reply = message.get("id").cloned().unwrap_or_else(|| json!(action));
-                        let sent =
-                            self.command_with_files(host, from, id, command, (reply, action));
-                        // The start's context belongs to the first prompt sent,
-                        // even one that brought its own instead.
-                        if action == "prompt"
-                            && sent.is_ok()
-                            && let Some(chat) = lock(&self.state).chat_mut(id)
-                        {
-                            chat.context = None;
-                            chat.fresh = false;
-                        }
-                        sent
+                        self.command(from, id, command, reply, action)
                     },
                     Err(error) => Err(error),
                 }
@@ -798,32 +796,6 @@ impl Chats {
         action: &'static str,
     ) -> Result<Option<Value>, String> {
         send_command(&mut lock(&self.state), from, id, command, (reply, action))
-    }
-
-    /// [`Self::command`], after the files a prompt brings were copied to the
-    /// chat's computer, where that is another.
-    fn command_with_files(
-        &self,
-        host: &Handle,
-        from: &str,
-        id: &str,
-        command: Command,
-        (reply, action): (Value, &'static str),
-    ) -> Result<Option<Value>, String> {
-        let files = remote::files_of(&command);
-        let there = lock(&self.state)
-            .chat(id)
-            .is_some_and(|chat| chat.host.is_some() && chat.owner == owner(from));
-        if files.is_empty() || !there {
-            return self.command(from, id, command, reply, action);
-        }
-        let (to, chat, answer) = (from.to_owned(), id.to_owned(), reply.clone());
-        let sent = move |state: &mut State, paths| {
-            let command = remote::with_paths(command, paths);
-            send_command(state, &to, &chat, command, (answer, action)).map(|_| ())
-        };
-        let whom = (from.to_owned(), reply);
-        remote::with_files(&self.state, host, id, files, whom, sent).map(|()| None)
     }
 
     /// `context`, after the words the app has for new chats while `id` is one.
@@ -865,8 +837,10 @@ fn send_command(
         .filter(|chat| chat.owner == owner(from))
         .ok_or_else(|| "no such chat".to_owned())?;
     let command_id = CommandId::random();
+    let prompts = matches!(command, Command::Prompt { .. });
+    let uploads = chat.uploads(&command);
     match chat.writer.as_mut() {
-        Some(writer) if !waits && chat.held.is_empty() => {
+        Some(writer) if !uploads && !waits && chat.held.is_empty() => {
             if !link::command(writer, command_id, command, suggests) {
                 return Err("the chat's program did not take it".to_owned());
             }
@@ -875,10 +849,21 @@ fn send_command(
             return Err("the chat is not running".to_owned());
         },
         _ => {
-            if !chat.hold(command_id, command) {
+            let kept = if uploads {
+                chat.upload(command_id, command)
+            } else {
+                chat.hold(command_id, command)
+            };
+            if !kept {
                 return Err("the chat is not ready yet".to_owned());
             }
         },
+    }
+    // The start's context belongs to the first prompt sent, even one that
+    // brought its own instead.
+    if prompts {
+        chat.context = None;
+        chat.fresh = false;
     }
     state.autos.answered(id, answered);
     state.pending.insert(command_id, Pending {

@@ -11,7 +11,11 @@ use {
         save::Words,
         span::Span,
     },
-    crate::{Chat, Phase, Shared, keep, lock, now_ms, recording, remote::Host, versions, wake},
+    crate::{
+        Chat, Phase, Shared, keep, lock, now_ms, recording,
+        remote::{self, Host},
+        versions, wake,
+    },
     moonframe_providers::Handle,
     serde_json::{Value, json},
     std::{
@@ -536,6 +540,9 @@ impl Worker {
                 chat.past.title = row.get(8)?;
                 let host: (Option<String>, Option<String>) = (row.get(9)?, row.get(10)?);
                 chat.host = host.0.zip(host.1).map(|(id, name)| Host::new(id, name));
+                if chat.host.is_some() {
+                    chat.endpoint = remote::Place::of(&chat.cwd).and_then(|place| place.endpoint());
+                }
                 Ok((row.get(0)?, chat))
             },
         )?;

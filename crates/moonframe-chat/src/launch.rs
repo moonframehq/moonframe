@@ -149,7 +149,7 @@ impl Chats {
                     },
                     Err(error) => {
                         chat.phase = Phase::Failed(error.clone());
-                        chat.held.clear();
+                        chat.drop_waiting();
                         state.settle(&host, &id, &error);
                         state.touch(&id);
                     },

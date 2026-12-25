@@ -105,7 +105,7 @@ pub(crate) fn dropped(shared: &Shared, host: &Handle, id: &str, ended: Option<&s
     if !closing {
         if let Some(why) = ended {
             chat.phase = Phase::Ended(why.to_owned());
-            chat.held.clear();
+            chat.drop_waiting();
             state.unsaved |= chat.agent != crate::recording::AGENT;
             history::gone(&mut state, id);
             state.touch(id);

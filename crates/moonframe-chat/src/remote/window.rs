@@ -12,7 +12,10 @@ use {
         versions::files::{self, Files, MAIN},
     },
     herdr_chat_protocol::{Cursor, EntryId, EntryKind, Status, ToolKind, ToolStatus},
-    std::path::{Path, PathBuf},
+    std::{
+        path::{Path, PathBuf},
+        time::{Duration, Instant},
+    },
 };
 
 /// The most files a window from elsewhere has, and bytes of all of them.
@@ -20,6 +23,11 @@ const MAX_FILES: usize = 64;
 const MAX_ALL: u64 = 4 << 20;
 /// Where they are kept, in the window's own folder here.
 const FOLDER: &str = "remote";
+
+/// How long after a look that failed the next one is, doubled each time, and
+/// at most.
+const FIRST: Duration = Duration::from_secs(2);
+const LONGEST: Duration = Duration::from_secs(10 * 60);
 
 /// What a look at the window there found.
 #[derive(Debug, PartialEq, Eq)]
@@ -42,6 +50,9 @@ pub(crate) struct Pulled {
     looked: Option<Cursor>,
     /// Being asked for now.
     busy: bool,
+    /// The last look failed: not asked for before this, and how long that
+    /// wait was.
+    after: Option<(Instant, Duration)>,
 }
 
 /// What makes the window worth another look: the tools that are done, and once
@@ -63,12 +74,12 @@ fn mark(chat: &Chat) -> Option<Mark> {
 /// Whether the window of `chat` may have changed since it was asked for; it
 /// counts as asked for then.
 pub(super) fn due(chat: &mut Chat) -> bool {
-    let cursor = chat.cursor;
+    let (cursor, now) = (chat.cursor, Instant::now());
     // Nothing was said since the last look, as in a chat at rest.
     if chat
         .host
         .as_ref()
-        .is_none_or(|on| on.pulled.busy || on.pulled.looked == cursor)
+        .is_none_or(|on| on.pulled.busy || on.pulled.looked == cursor || on.pulled.rests(now))
     {
         return false;
     }
@@ -198,29 +209,47 @@ pub(super) fn show(id: &str, folder: &Path) -> Option<String> {
 pub(super) fn pulled(
     state: &mut State,
     id: &str,
-    result: Result<(u64, Option<String>), Option<Fault>>,
+    result: Result<Option<(u64, Option<String>)>, Fault>,
 ) {
     let Some(host) = state.chat_mut(id).and_then(|chat| chat.host.as_mut()) else {
         return;
     };
     host.pulled.busy = false;
     match result {
-        Ok((sum, shown)) => {
+        Ok(found) => {
+            host.pulled.after = None;
+            let Some((sum, shown)) = found else {
+                return;
+            };
             host.pulled.sum = Some(sum);
             host.shown = shown;
             state.touch(id);
         },
-        // It is asked for again as it is reached again.
-        Err(Some(Fault::Away)) => {},
-        Err(Some(fault)) => tracing::warn!("chat: a window elsewhere is not read: {fault}"),
-        Err(None) => {},
+        Err(fault) => {
+            host.pulled.retry(Instant::now());
+            if fault != Fault::Away {
+                tracing::warn!("chat: a window elsewhere is not read: {fault}");
+            }
+        },
     }
 }
 
 impl Pulled {
     /// The chat was reached anew: its window may have changed meanwhile.
     pub(super) fn again(&mut self) {
-        (self.asked, self.looked) = (None, None);
+        (self.asked, self.looked, self.after) = (None, None, None);
+    }
+
+    /// It was not read: it is asked for again after a while.
+    fn retry(&mut self, now: Instant) {
+        let last = self.after.map(|(_, pause)| pause * 2);
+        let pause = last.unwrap_or(FIRST).min(LONGEST);
+        self.again();
+        self.after = Some((now + pause, pause));
+    }
+
+    fn rests(&self, now: Instant) -> bool {
+        self.after.is_some_and(|(after, _)| now < after)
     }
 
     pub(super) fn sum(&self) -> Option<u64> {
@@ -232,6 +261,28 @@ impl Pulled {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_look_that_failed_is_done_again_later_and_later() {
+        let mut pulled = Pulled {
+            looked: Some(Cursor::new_epoch()),
+            ..Pulled::default()
+        };
+        let now = Instant::now();
+        pulled.retry(now);
+        assert!(pulled.looked.is_none());
+        assert!(pulled.rests(now));
+        assert!(!pulled.rests(now + FIRST));
+        pulled.retry(now);
+        assert!(pulled.rests(now + FIRST));
+        for _ in 0..20 {
+            pulled.retry(now);
+        }
+        assert!(!pulled.rests(now + LONGEST));
+        // Reached anew, it is not waited for.
+        pulled.again();
+        assert!(!pulled.rests(now));
+    }
 
     fn told(files: &[(&str, &str)]) -> Vec<u8> {
         let files = files

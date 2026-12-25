@@ -23,6 +23,7 @@
 mod attach;
 mod edits;
 mod ending;
+mod files;
 mod hosts;
 mod mux;
 mod scripts;
@@ -37,8 +38,8 @@ pub(crate) use {
 };
 
 use {
-    crate::{Chat, Chats, Phase, Shared, State, lock, place, send, start::Ask},
-    herdr_chat_protocol::{Attachment, Command, EndpointId, PermissionId},
+    crate::{Chat, Chats, Phase, State, lock, place, start::Ask},
+    herdr_chat_protocol::{EndpointId, PermissionId},
     hosts::Hosts,
     moonframe_providers::Handle,
     serde_json::{Value, json},
@@ -68,6 +69,7 @@ pub(crate) struct Host {
     /// The mod of the chat's window.
     pub(crate) shown: Option<String>,
     pulled: window::Pulled,
+    uploads: files::Uploads,
     /// The edits its agent asked for that were looked at there.
     looked: Vec<PermissionId>,
 }
@@ -114,6 +116,7 @@ impl Chat {
             host.refused = false;
             if !std::mem::replace(&mut host.heard, true) {
                 host.pulled.again();
+                host.uploads.again();
                 host.looked.clear();
             }
         }
@@ -255,7 +258,8 @@ impl Chats {
         }
     }
 
-    /// Notices that the computer slept, and windows that changed.
+    /// Notices that the computer slept, windows that changed, and files to
+    /// copy.
     pub(crate) fn tick_remote(&mut self, host: &Handle) {
         let mut state = lock(&self.state);
         let now = (Instant::now(), SystemTime::now());
@@ -276,6 +280,7 @@ impl Chats {
             .collect();
         let asked = edits::due(&mut state);
         drop(state);
+        self.tick_uploads(host);
         for id in due {
             attach::pull(&self.state, host, id);
         }
@@ -300,78 +305,6 @@ impl Chats {
         if let Err(error) = hosts::look(&self.state, self.program.as_deref(), &self.path, None) {
             tracing::warn!("chat: other computers are not looked for: {error}");
         }
-    }
-}
-
-/// Copies the files of a prompt to chat `id`'s computer, on a thread, and
-/// then sends it: `sent` with the paths they have there.
-pub(crate) fn with_files(
-    shared: &Shared,
-    host: &Handle,
-    id: &str,
-    files: Vec<PathBuf>,
-    (to, reply): (String, Value),
-    sent: impl FnOnce(&mut State, Vec<String>) -> Result<(), String> + Send + 'static,
-) -> Result<(), String> {
-    let (shared, host, id) = (Arc::clone(shared), host.clone(), id.to_owned());
-    let copy = move || {
-        let (hosts, on, there) = {
-            let state = lock(&shared);
-            let on = state.chat(&id).and_then(|chat| chat.host.as_ref());
-            let on = on.map(|on| (on.id.clone(), on.name.clone()));
-            let there = state.chat(&id).and_then(|chat| Place::of(&chat.cwd));
-            (state.remote.hosts.clone(), on, there)
-        };
-        let (Some((on, name)), Some(there)) = (on, there) else {
-            return;
-        };
-        let copied = hosts
-            .machine(&on)
-            .and_then(|machine| {
-                files
-                    .iter()
-                    .map(|file| machine.copy(&there, file))
-                    .collect()
-            })
-            .map_err(|fault| fault.told(&name));
-        let mut state = lock(&shared);
-        if state.detached {
-            return;
-        }
-        let result = copied.and_then(|paths| sent(&mut state, paths));
-        drop(state);
-        if let Err(error) = result {
-            let answer = json!({ "reply": reply, "action": "prompt", "ok": false, "error": error });
-            send(&host, &to, &answer);
-        }
-    };
-    thread::Builder::new()
-        .name("chat-files".to_owned())
-        .spawn(copy)
-        .map(|_| ())
-        .map_err(|error| error.to_string())
-}
-
-/// The files here that `command` sends, for a chat elsewhere to be given.
-pub(crate) fn files_of(command: &Command) -> Vec<PathBuf> {
-    match command {
-        Command::Prompt { attachments, .. } => attachments
-            .iter()
-            .map(|file| PathBuf::from(&file.path))
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
-/// `command` with `paths`, on the chat's computer, for the files it sends.
-pub(crate) fn with_paths(command: Command, paths: Vec<String>) -> Command {
-    match command {
-        Command::Prompt { text, origin, .. } => Command::Prompt {
-            text,
-            origin,
-            attachments: paths.into_iter().map(|path| Attachment { path }).collect(),
-        },
-        command => command,
     }
 }
 

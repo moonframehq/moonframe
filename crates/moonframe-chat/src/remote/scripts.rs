@@ -85,6 +85,11 @@ impl Place {
         &self.key
     }
 
+    /// Where the chat's program listens there.
+    pub(crate) fn endpoint(&self) -> Option<EndpointId> {
+        self.key.parse().ok()
+    }
+
     /// `said` by a script as its folder, where it is this same place.
     pub(crate) fn found(&self, said: &str) -> Option<String> {
         let there = Self::of(said)?;
