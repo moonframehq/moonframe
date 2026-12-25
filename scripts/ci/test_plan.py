@@ -274,7 +274,8 @@ class Selection(unittest.TestCase):
     def test_main_builds_every_released_app_its_changes_reach(self):
         every = ["linux", "macos", "windows"]
         for path in ("examples/simple/main.luau", "apps/folio/mods/editor/main.luau",
-                     "crates/moonframe/src/lib.rs", "app/components/button.luau"):
+                     "crates/moonframe/src/lib.rs", "app/components/button.luau",
+                     "app/providers/t3/t3.py"):
             self.assertEqual(plan([path], main=True)["package"], every, path)
         # A pull request waits for four release builds only for packaging.
         self.assertEqual(plan(["examples/simple/main.luau"])["package"], [])

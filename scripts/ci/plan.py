@@ -429,8 +429,9 @@ def plan(files=None, *, nightly=False, main=False):
         provider_dirs.clear()
     if provider_dirs:
         flags.add("lint")
-    # The executable every bundle holds, or what every app loads.
-    if flags & {"build", "providers"} or "*" in examples:
+    # The executable every bundle holds, or the built-in app every bundle
+    # stages (scripts/bundle-app.sh), whatever in it changed.
+    if flags & {"build", "providers"} or "*" in examples or any(path.startswith("app/") for path in files or []):
         bundles.update(PACKAGE)
     if main:
         packages |= bundles
