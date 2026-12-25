@@ -94,10 +94,10 @@ return mod<<State>> {
 				},
 			}
 		end
-		local picked = machines[1]
-		for _, machine in machines do
+		local picked, index = machines[1], 1
+		for i, machine in machines do
 			if machine.name == state.picked then
-				picked = machine
+				picked, index = machine, i
 			end
 		end
 		local rows: { any } = {}
@@ -122,7 +122,9 @@ return mod<<State>> {
 				published.slots and ui.text { published.slots, size = "small", tone = "muted", truncate = true },
 				table.unpack(rows),
 			},
-			machine_screen { id = picked.name, name = picked.name },
+			-- An instance id is letters, digits, `-` and `_`: a machine's name
+			-- may have dots, so it is the name made safe, with its place.
+			machine_screen { id = `picked-{index}-{string.sub(string.gsub(picked.name, "[^%w_%-]", "-"), 1, 48)}`, name = picked.name },
 		}
 	end,
 }

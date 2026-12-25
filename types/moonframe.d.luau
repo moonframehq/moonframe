@@ -6256,8 +6256,10 @@ type UseChatMarkdownProps = {
 	read link: any,
 	read to: string?,
 	read tooltips: { [string]: string }?,
+	read id: string?,
 }
 type UseChatMarkdownSpan = any
+type UseChatMarkdownPart = any
 type UseChatMessageProps = {
 	read from: string?,
 	read author: string?,
@@ -7334,6 +7336,21 @@ type UseLoadingProps = {
 	read skeleton: boolean?,
 	read count: number?,
 	read widths: { number }?,
+}
+type UseMachineScreenStream = any
+type UseMachineScreenState = any
+type UseMachineScreenProps = {
+	read id: string?,
+	read name: string?,
+	read host: string?,
+	read compact: boolean?,
+	read expand: any,
+	read title: string?,
+	read control: boolean?,
+	read fps: number?,
+	read change: any,
+	read width: number?,
+	read height: number?,
 }
 type UseMailRowTag = any
 type UseMailRowProps = {
@@ -9398,6 +9415,7 @@ type UseProps = {
 	["line-chart"]: UseLineChartProps,
 	["list"]: UseListProps,
 	["loading"]: UseLoadingProps,
+	["machine-screen"]: UseMachineScreenProps,
 	["mail-row"]: UseMailRowProps,
 	["markdown-editor"]: UseMarkdownEditorProps,
 	["markdown"]: UseMarkdownProps,

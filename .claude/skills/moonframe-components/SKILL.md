@@ -1415,7 +1415,7 @@ A whole mod using it, with state: `app/components/demos/image-viewer.luau`.
 | `title` | the name shown over it, when not the machine's |
 | `width` | pixels; fills its parent when unset |
 
-**Styles:** `.machine-screen` `.machine-screen-bar` `.machine-screen-bar-compact` `.machine-screen-dot` `.machine-screen-frame` `.machine-screen-frame:selected` `.machine-screen-hint` `.machine-screen-live` `.machine-screen-name` `.machine-screen-pill` `.machine-screen-size` `.machine-screen-stage` `.machine-screen-stage-compact`
+**Styles:** `.machine-screen` `.machine-screen-bar` `.machine-screen-bar-compact` `.machine-screen-dot` `.machine-screen-frame` `.machine-screen-frame:selected` `.machine-screen-hint` `.machine-screen-live` `.machine-screen-name` `.machine-screen-picture` `.machine-screen-pill` `.machine-screen-size` `.machine-screen-stage` `.machine-screen-stage-compact`
 
 ```lua
 local machine_screen = use "machine-screen"
