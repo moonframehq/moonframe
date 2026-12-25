@@ -169,13 +169,29 @@ fn bundle(folders: &Folders, out: &Path) -> Result<PathBuf, String> {
     fs::create_dir_all(&applications).map_err(text)?;
     fs::write(
         applications.join(format!("{id}.desktop")),
-        format!(
-            "[Desktop Entry]\nType=Application\nName={title}\nExec={exe_name}\nIcon={id}\n\
-             StartupWMClass={id}\nCategories=Development;\n"
-        ),
+        desktop_entry(&title, &id, &exe_name, &folders.schemes()),
     )
     .map_err(text)?;
     Ok(bundle)
+}
+
+/// The Linux `.desktop` file: with `schemes`, it claims their links
+/// (`x-scheme-handler`), which the desktop then opens as `<exe> <link>`.
+fn desktop_entry(title: &str, id: &str, exe: &str, schemes: &[String]) -> String {
+    let handlers: String = schemes
+        .iter()
+        .filter(|scheme| crate::packages::valid_scheme(scheme))
+        .map(|scheme| format!("x-scheme-handler/{scheme};"))
+        .collect();
+    let (exec, mime) = if handlers.is_empty() {
+        (exe.to_owned(), String::new())
+    } else {
+        (format!("{exe} %u"), format!("MimeType={handlers}\n"))
+    };
+    format!(
+        "[Desktop Entry]\nType=Application\nName={title}\nExec={exec}\nIcon={id}\n\
+         StartupWMClass={id}\nCategories=Development;\n{mime}"
+    )
 }
 
 /// Writes `bundle` to `dist` as a GitHub release of `version` carries it:
@@ -569,6 +585,24 @@ mod tests {
         let schemes = ["https".to_owned()];
         let plist = info_plist("Notes", "dev.example.notes", "notes", "1.0.0", &schemes, "");
         assert!(!plist.contains("CFBundleURLTypes"));
+    }
+
+    #[test]
+    fn a_linux_bundle_claims_the_apps_schemes() {
+        let entry = desktop_entry("Notes", "dev.example.notes", "notes", &[]);
+        assert!(entry.contains("\nExec=notes\n"));
+        assert!(!entry.contains("MimeType"));
+        let schemes = ["notes".to_owned(), "https".to_owned(), "notes-beta".to_owned()];
+        let entry = desktop_entry("Notes", "dev.example.notes", "notes", &schemes);
+        assert!(entry.contains("\nExec=notes %u\n"), "the link is its argument");
+        assert!(
+            entry.contains("\nMimeType=x-scheme-handler/notes;x-scheme-handler/notes-beta;\n"),
+            "{entry}"
+        );
+        // Both bundlers say the same.
+        let script = include_str!("../../../scripts/bundle-app.sh");
+        assert!(script.contains("x-scheme-handler/$scheme;"));
+        assert!(script.contains("Exec=$bin${handlers:+ %u}"));
     }
 
     #[test]

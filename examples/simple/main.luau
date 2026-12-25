@@ -40,6 +40,7 @@ type Chat = { n: number, window: number, chat: string, title: string?, room: num
 type State = {
 	-- The app shown over the chats, and those opened once.
 	app: string?,
+	from: any?, -- the way back to what showed before, as components/app-go says
 	seen: { [string]: boolean },
 	-- The chat shown; nil for a new one.
 	current: number?,
@@ -162,10 +163,6 @@ local function entry(app: any, list: string, id: string?): any
 	return nil
 end
 
-local function record(app: any, id: string): any
-	return entry(app, "chats", id)
-end
-
 -- The chat provider's records by `id`, for what goes through every chat.
 local function records(app: any): { [string]: any }
 	local by_id = {}
@@ -255,7 +252,7 @@ local function tells(state: State, app: any): any
 		if chat.n == state.current then
 			local placed = state.placed[chat.chat]
 			told.views = if placed then placed.views else {}
-			local live = record(app, chat.chat)
+			local live = entry(app, "chats", chat.chat)
 			local versions = versions_of(app, chat)
 			told.versions = versions and versions.list
 			for _, name in { "model", "effort" } do
@@ -303,7 +300,7 @@ local function question(state: State, app: any, command: string, value: string?)
 	local id, choice = string.match(value or "", "^(%S+)%s*(.*)$")
 	for _, chat in all_chats(state, app) do
 		if `{chat.window}:{chat.chat}` == id then
-			local title = title_of(record(app, chat.chat), chat)
+			local title = title_of(entry(app, "chats", chat.chat), chat)
 			if command == "delete_chat" then
 				return `Delete the chat “{title}”?`
 			elseif command == "set_model" then
@@ -366,9 +363,9 @@ local function fresh(state: State)
 end
 
 -- Shows a saved UI beside a new chat, which starts on it.
-local function open_saved(state: State, id: string): { any }
+local function open_saved(state: State, id: string, from: any?): { any }
 	fresh(state)
-	state.opened = id
+	state.opened, state.from = id, from
 	state.history = false
 	state.roomy = true
 	return { { to = "app:grow", msg = CHAT } }
@@ -594,7 +591,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif type(msg) ~= "table" then
 		return nil, nil
 	elseif msg.activity ~= nil then
-		state.app = msg.activity or nil
+		state.app, state.from = msg.activity or nil, msg.from
 		if state.app then
 			state.seen[state.app], state.history = true, false
 			return state, { { to = "app:grow", msg = { width = CHAT.width + RAIL, height = CHAT.height } } }
@@ -659,7 +656,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg.past then
 		state.shelf = msg.past == "saved"
 	elseif msg.open_ui then
-		return state, open_saved(state, msg.open_ui)
+		return state, open_saved(state, msg.open_ui, msg.from)
 	elseif msg.start_with then
 		state.start = msg.value or msg.start_with
 	elseif msg.seed ~= nil then
@@ -678,6 +675,9 @@ local function step(state: State, msg: any): (State?, { any }?)
 		state.ideas = msg.ideas
 	elseif msg.topic == "simple/open" then
 		return state, asked(state, msg.value)
+	elseif msg.topic == "simple/go" or msg.go then
+		-- Opens an app or a saved UI, or goes back: components/app-go checks it. A window's ask is kept, so it is cleared.
+		return state, { { to = "app-go#go", msg = msg.go or msg.value }, msg.value and { to = "topic:simple/go", msg = false } or nil }
 	elseif msg.topic == "app/suggested" then
 		local last = state.suggested
 		-- For the new chat, if none is shown: a copy or an example may be over it.
@@ -842,7 +842,7 @@ return mod<<State>> {
 		return state, sends
 	end,
 
-	subscribe = { "app/window", "simple/open", "app/suggested" },
+	subscribe = { "app/window", "simple/open", "simple/go", "app/suggested" },
 
 	-- While no text field has the keyboard: a chat's window may have a ⌘F of
 	-- its own.
@@ -932,7 +932,7 @@ return mod<<State>> {
 		-- In a window too narrow for it too, its button makes room.
 		local beside_panel = rail + (if sidebar then SIDEBAR else 0) + (if beside then BOTH_BESIDE_PANEL else BESIDE_PANEL)
 		local panel = has_panel and wanted and not launcher and (app.window.width or CHAT.width) >= beside_panel + PANEL
-		local live = chat and record(app, chat.chat)
+		local live = chat and entry(app, "chats", chat.chat)
 		-- What packages show takes, once there is room.
 		local around = rail + (if has_sidebar and state.sidebar then SIDEBAR else 0) + (if has_panel and wanted then PANEL else 0)
 		local mac = app.window.platform == "macos" and not app.window.fullscreen
@@ -949,7 +949,7 @@ return mod<<State>> {
 		local with_panel = math.max(beside_panel, rail + (if sidebar then SIDEBAR else 0) + CHAT.width) + PANEL
 		-- Over the window and the panel alike.
 		local bar = if open
-			then app_bar { app = open, lights = lights, accounts = app.accounts, chats = state.chats, live = app.chat and app.chat.chats }
+			then app_bar { app = open, back = state.from, lights = lights, accounts = app.accounts, chats = state.chats, live = app.chat and app.chat.chats }
 			else simple_bar {
 				app = app,
 				left = (framed or not sidebar) and ui.row { align = "center", lights, toggle },
@@ -994,7 +994,7 @@ return mod<<State>> {
 			open = open,
 			state = state,
 			status = line,
-			window = app.window,
+			window = app.window, app = app,
 		}
 	end,
 }

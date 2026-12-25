@@ -1,0 +1,270 @@
+-- An app of the activity bar, with a chat beside it or over it that the app
+-- may ask for: the chat whose window it is, or one the panel started for it.
+-- The panel is the shell's, drawn here, and the app only asks, on the topic
+-- `simple/app-chat`:
+--
+--   { n = heard + 1, app = "<its mod>", show = "side" | "full" | false,
+--     context = { title?, text }? }
+--
+-- `show` opens the panel beside the app or over it, or closes it; `context`
+-- puts words in its message box, as `app:suggest` does, with the app's name on
+-- them: only the user sends them, and may change or take them out first. Only
+-- the app shown is heard, and what it asks is told back on
+-- `simple/app-chat-shown`, `{ heard, app, show, refused? }`, as each changes.
+-- A window can't start an agent or prompt one: the panel's chat starts as the
+-- user sends a first message, as any chat of the shell's.
+
+local icon_button = use "icon-button"
+local simple_chat = use "simple-chat"
+
+type Show = "side" | "full"
+
+type State = {
+	-- The `n` of the last ask acted on: a topic keeps its last value, so a
+	-- reload hears it again.
+	heard: number,
+	-- How the panel shows over each app it is open for.
+	open: { [string]: Show },
+	-- The chats the panel started, by app, for an app that is no chat's window.
+	chats: { [string]: { window: number, chat: string } },
+	-- The words an app last handed its panel's box, numbered as given.
+	context: { n: number, app: string, text: string, by: string }?,
+	given: number,
+	-- A chat asked for that is not loaded yet.
+	loading: string?,
+	-- Why the last ask was not done, for the app.
+	refused: string?,
+}
+
+type Props = {
+	id: string?,
+	-- The shell's `app`.
+	app: any,
+	-- The app shown, one of `simple-apps`.
+	open: any,
+}
+
+-- How wide the panel beside an app starts, and the least of each.
+local PANEL, LEAST = 380, 300
+-- The most an app may hand the box: all of it shows as the user reads it.
+local MAX_TEXT, MAX_LINES, MAX_TITLE = 2000, 40, 60
+-- Characters that show as nothing or turn what is around them: an agent
+-- would read what the user can't see.
+local UNSEEN = { { 0x00AD, 0x00AD }, { 0x034F, 0x034F }, { 0x061C, 0x061C }, { 0x180E, 0x180E }, { 0x200B, 0x200F }, { 0x202A, 0x202E }, { 0x2060, 0x206F }, { 0xFE00, 0xFE0F }, { 0xFEFF, 0xFEFF }, { 0xE0000, 0xE007F } }
+
+-- What is wrong with `text`, if anything.
+local function unfit(text: any, most: number, lines: number): string?
+	if type(text) ~= "string" or string.match(text, "^%s*$") then
+		return "is empty"
+	end
+	local count = utf8.len(text)
+	if not count then
+		return "is not UTF-8"
+	end
+	local _, breaks = string.gsub(text, "\n", "")
+	if count > most or breaks >= lines then
+		return `can be {most} characters on {lines} lines at most`
+	end
+	for _, code in utf8.codes(text) do
+		if code < 32 and code ~= 10 and code ~= 9 or code == 127 then
+			return "holds a control character"
+		end
+		for _, range in UNSEEN do
+			if code >= range[1] and code <= range[2] then
+				return `holds U+{string.format("%04X", code)}, which the user would not see`
+			end
+		end
+	end
+	return nil
+end
+
+-- The chat the panel shows for `open`: the one whose window it is, else the
+-- one it started for it.
+local function chat_of(state: State, open: any): any
+	return open.chat or state.chats[open.id]
+end
+
+-- What the app hears of the panel.
+local function told(state: State, props: Props): any
+	local app = props.open and props.open.id
+	return { to = "topic:simple/app-chat-shown", msg = { heard = state.heard, app = app, show = (app and state.open[app]) or false, refused = state.refused } }
+end
+
+-- Asks for the chat shown, which may be too old to be loaded, and to wake its
+-- agent.
+local function load(state: State, chat: any): { any }
+	if not chat or state.loading == chat.chat then
+		return {}
+	end
+	state.loading = chat.chat
+	return { { to = "provider:chat", msg = { open_past = chat.chat, wake = true, id = `app-chat-past:{chat.chat}` } } }
+end
+
+-- Opens, moves or closes the panel over the app shown.
+local function show(state: State, props: Props, how: Show | false): { any }
+	local open = props.open
+	if not open then
+		return {}
+	end
+	state.open[open.id] = how or nil
+	if not how then
+		state.context = if state.context and state.context.app == open.id then nil else state.context
+		return {}
+	end
+	return load(state, chat_of(state, open))
+end
+
+-- An app's ask, as the shell heard it on `simple/app-chat`.
+local function asked(state: State, props: Props, ask: any): { any }
+	if type(ask) ~= "table" or type(ask.n) ~= "number" or ask.n == state.heard then
+		return {}
+	end
+	state.heard = ask.n
+	state.refused = nil
+	local open = props.open
+	if not open or ask.app ~= open.id then
+		-- Another mod, or an app no longer shown: none asks for one it isn't.
+		state.refused = "only the app shown may ask for its chat"
+		return {}
+	end
+	local context = ask.context
+	if context ~= nil then
+		local problem = if type(context) ~= "table" then "is not { title?, text }" else unfit(context.text, MAX_TEXT, MAX_LINES)
+		if not problem and context.title ~= nil then
+			problem = unfit(context.title, MAX_TITLE, 1)
+			problem = if problem then `title {problem}` else nil
+		end
+		if problem then
+			state.refused = `context {problem}`
+			return {}
+		end
+	end
+	local how = ask.show
+	if how ~= nil and how ~= false and how ~= "side" and how ~= "full" then
+		state.refused = "`show` is \"side\", \"full\" or false"
+		return {}
+	end
+	-- Words for the box open the panel, as they are for the user to read.
+	if how == nil and context then
+		how = state.open[open.id] or "side"
+	end
+	local sends = if how ~= nil then show(state, props, how) else {}
+	if context and how then
+		state.given += 1
+		local title = if context.title then `{open.title}: {context.title}` else open.title
+		state.context = { n = state.given, app = open.id, text = context.text, by = title }
+	end
+	return sends
+end
+
+return component {
+	title = "App Chat",
+	category = "Simple",
+	icon = "panel-right",
+	description = "An app of Simple's activity bar, with a chat panel beside it or over it that the app may open and hand words to.",
+	when = "Simple's shell only: the shell hands it what apps ask on `simple/app-chat`.",
+	props = {
+		["app"] = "the shell's `app`",
+		["open"] = "the app shown, one of `simple-apps`",
+	},
+	styles = {
+		[".app-chat"] = { background = "secondary/50", border = "left", border_color = "border" },
+		[".app-chat:full"] = { border = "none" },
+		[".app-chat-head"] = { padding = { 0, 6, 0, 12 }, gap = 4, border = "bottom", border_color = "border" },
+	},
+	example = { id = "example", open = { id = "example", title = "Deal Desk" } },
+
+	subscribe = { "simple/app-chat" },
+
+	init = function(previous: any, props: Props)
+		local kept: any = previous or {}
+		local state: State = { heard = kept.heard or 0, open = kept.open or {}, chats = kept.chats or {}, given = kept.given or 0 }
+		local open = props.open
+		local sends = if open and state.open[open.id] then load(state, chat_of(state, open)) else {}
+		table.insert(sends, told(state, props))
+		return state, sends
+	end,
+
+	update = function(state: State, msg: any, props: Props): (State?, { any }?)
+		local sends: { any } = {}
+		if msg == "side" or msg == "full" or msg == "close" then
+			sends = show(state, props, if msg == "close" then false else msg)
+		elseif type(msg) ~= "table" then
+			return nil, nil
+		elseif msg.topic == "simple/app-chat" then
+			sends = asked(state, props, msg.value)
+		elseif msg.started and props.open then
+			-- The first message of a chat started here: it is this app's from now on.
+			local number = tonumber(string.match(msg.cwd or "", "window%-(%d+)$") or "")
+			if number then
+				state.chats[props.open.id] = { window = number, chat = msg.chat }
+				-- What a window of that number was let use is not this one's.
+				for _, name in { "accounts", "msgvault" } do
+					table.insert(sends, { to = `provider:{name}`, msg = { revoke = `window-{number}` } })
+				end
+			end
+		elseif msg.msg == "link" then
+			return state, { { to = "parent", msg = msg } }
+		elseif type(msg.reply) == "string" and string.match(msg.reply, "^app%-chat%-past:") then
+			if state.loading and msg.reply == `app-chat-past:{state.loading}` then
+				state.loading = nil
+				state.refused = if msg.ok then nil else msg.error
+			end
+		else
+			return nil, nil
+		end
+		table.insert(sends, told(state, props))
+		return state, sends
+	end,
+
+	build = function(props: Props, state: State)
+		local open, app = props.open, props.app or {}
+		local how = open and state.open[open.id]
+		local shown = open and ui.mount { open.id, id = "shown", props = { shown = true } }
+		if not how then
+			return shown or ui.column { grow = true }
+		end
+		local chat = chat_of(state, open)
+		local full = how == "full"
+		local context = state.context
+		local head = ui.row {
+			class = "app-chat-head",
+			height = 36,
+			shrink = false,
+			align = "center",
+			ui.icon { name = "message-circle", tone = "muted" },
+			ui.text { "Chat", size = "small", weight = "medium" },
+			ui.spacer(),
+			if full
+				then ui.button { `Back to {open.title}`, small = true, variant = "ghost", icon = "arrow-left", msg = "side" }
+				else icon_button { icon = "maximize-2", size = "small", tooltip = "Expand over the app", msg = "full" },
+			icon_button { icon = "x", size = "small", tooltip = "Close the chat", msg = "close" },
+		}
+		local panel = ui.column {
+			class = "app-chat",
+			state = if full then "full" else nil,
+			grow = true,
+			gap = "none",
+			head,
+			simple_chat {
+				app = app,
+				seat = `app-{open.id}`,
+				window = chat and chat.window,
+				chat = chat and chat.chat,
+				loading = chat ~= nil and state.loading == chat.chat,
+				started = { started = true },
+				link = "link",
+				inside = open.title,
+				suggested = if context and context.app == open.id then context else nil,
+			},
+		}
+		-- The app stays drawn under the panel over it, so it keeps where it was.
+		return ui.hsplit {
+			id = "app-chat-split",
+			ui.pane { min = LEAST, visible = not full, gap = "none", shown },
+			if full
+				then ui.pane { min = LEAST, gap = "none", panel }
+				else ui.pane { size = PANEL, reset = PANEL, min = LEAST, max = 640, fixed = true, gap = "none", panel },
+		}
+	end,
+}
