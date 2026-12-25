@@ -185,6 +185,13 @@ class Selection(unittest.TestCase):
             body = workflow.split(f"\n  {job}:\n")[1].split("runs-on:")[0]
             self.assertIn("github.event.action != 'closed'", body)
 
+    def test_release_follows_the_gate_whatever_it_skipped(self):
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        body = workflow.split("\n  release:\n")[1].split("permissions:")[0]
+        self.assertIn("needs: ci-passed", body)
+        # Jobs the gate lets skip must not skip the release.
+        self.assertIn("!cancelled() && needs.ci-passed.result == 'success'", body)
+
     def test_gate_selects_only_required_jobs(self):
         jobs = plan(["scripts/release/sign-macos.sh"])
         self.assertEqual(required_jobs(jobs, "pull_request"), ["package", "repository"])

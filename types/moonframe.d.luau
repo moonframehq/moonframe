@@ -2790,6 +2790,9 @@ export type Polyline = {
 	-- picture of many boxes in one element.
 	stroke: number?,
 	dashed: boolean?,
+	-- Pixels drawn and left out, over and over, instead of `dashed`'s own
+	-- { 4, 3 }: { 2, 4 } for dots, { 8, 5 } for long dashes; 1 to 64 each.
+	dash: { number }?,
 	-- Rounds each corner by this many pixels, as an elbow connector does.
 	radius: number?,
 	arrow: ("end" | "start" | "both")?,
@@ -3100,6 +3103,78 @@ export type DiagramProps = {
 	-- the path to `app:share`.
 	export: { format: ("png" | "svg")?, seq: any }?,
 	[string]: any,
+}
+
+-- `ui.agent_map` (the `agent-map` feature): agent sessions as bubbles, sized
+-- by the time each worked, in a circle for each group, joined to the one that
+-- started it, over a timeline to drag or play. It is laid out and drawn in
+-- Rust: panning, zooming, scrubbing and playing run no Luau, so it takes
+-- thousands. The mod hears `{ now = AgentMapNow }` (as the data, a pick or the
+-- playhead change, at most five times a second while that moves), `{ selected
+-- = id | false }` and `{ playing = boolean }`.
+export type AgentMapProps = {
+	id: string?,
+	class: Class?,
+	style: Style?,
+	-- JSON text, or its parts in a list when it is over 1 MiB: `{ from, at,
+	-- agents, links }`. `from` and `at` are milliseconds since 1970, and all
+	-- other times seconds after `from`. An agent is `{ id, parent, title,
+	-- project, app, host, runs = { { start, end } } }`, `end` -1 while it
+	-- works; a link is `{ from, to, time }`, `from` and `to` counted from 0.
+	data: string | { string } | nil,
+	-- "project" unless given.
+	group: ("project" | "app" | "host")?,
+	-- How many of the last days it shows, 1 to 90; 2 unless given.
+	days: number?,
+	-- One group's name: the others are faint.
+	only: string?,
+	-- A session's id.
+	selected: string?,
+	playing: boolean?,
+	-- For a provider that says when it has more: the map sends `{ look =
+	-- stale }` once for each new one, and only while it is on screen.
+	stale: any?,
+	-- Each is done once per new `seq`: back to now, all in view, a zoom.
+	camera: { live: boolean?, fit: boolean?, zoom_by: number?, seq: any }?,
+}
+
+-- One session in what `ui.agent_map` tells.
+export type AgentMapRow = {
+	id: string,
+	title: string,
+	project: string,
+	app: string,
+	host: string,
+	-- Its project's, as `#rrggbb`.
+	color: string,
+	working: boolean,
+	-- How long it has been at work, or idle, in seconds.
+	since: number,
+	-- Messages, in `with`.
+	count: number?,
+}
+
+export type AgentMapNow = {
+	-- As the user's clock says it: `Thu 9:08 PM`.
+	clock: string,
+	live: boolean,
+	working_count: number,
+	working: { AgentMapRow },
+	recent: { AgentMapRow },
+	groups: { { key: string, color: string?, seconds: number, working: number } },
+	-- What all of them worked, together.
+	seconds: number,
+	-- The one picked.
+	detail: {
+		row: AgentMapRow,
+		seconds: number,
+		started: string,
+		messages: number,
+		parent: AgentMapRow?,
+		children: { AgentMapRow },
+		children_count: number,
+		with: { AgentMapRow },
+	}?,
 }
 
 -- `ui.web_view` (the `web-view` feature, macOS): a page this package brings,
@@ -3678,6 +3753,7 @@ declare ui: {
 	luau: (props: string | LuauProps) -> Element,
 	diagram: (props: DiagramProps) -> Element,
 	web_view: (props: WebViewProps) -> Element,
+	agent_map: (props: AgentMapProps) -> Element,
 	html: (props: HtmlProps) -> Element,
 	tracks: (props: TracksProps) -> Element,
 	input: (props: InputProps) -> Element,
@@ -5734,6 +5810,20 @@ type UseActivityFeedProps = {
 	read to: string?,
 }
 type UseActivityFeedKindLook = any
+type UseActivityTimelineSeries = any
+type UseActivityTimelineBucket = any
+type UseActivityTimelineLabel = any
+type UseActivityTimelineProps = {
+	read id: string,
+	read series: { UseActivityTimelineSeries },
+	read buckets: { UseActivityTimelineBucket },
+	read labels: { UseActivityTimelineLabel }?,
+	read at: number?,
+	read event: string?,
+	read height: number?,
+	read play: boolean?,
+}
+type UseActivityTimelineState = any
 type UseAgentChatProps = {
 	read id: string?,
 	read asks: boolean?,
@@ -5744,6 +5834,8 @@ type UseAgentChatProps = {
 	read brief: string?,
 	read modes: { [string]: string }?,
 	read compact: boolean?,
+	read machines: boolean?,
+	read remote_brief: string?,
 	read room: any?,
 	read continued: boolean?,
 	read warm: boolean?,
@@ -5777,6 +5869,15 @@ type UseAheadBehindProps = {
 	read behind: number?,
 	read synced: boolean?,
 	read tooltip: string?,
+}
+type UseAnswerRowProps = {
+	read question: string,
+	read answer: string,
+	read result: string?,
+	read age: string?,
+	read undo: any,
+	read undo_label: string?,
+	read to: string?,
 }
 type UseAudioClipProps = {
 	read peaks: { number }?,
@@ -6117,6 +6218,11 @@ type UseChannelRowProps = {
 	read to: string?,
 	read tooltip: string?,
 }
+type UseChatActionsProps = {
+	read usage: any,
+	read working: boolean?,
+	read accepts: boolean?,
+}
 type UseChatBoxProps = {
 	read field: any,
 	read settings: { any }?,
@@ -6206,6 +6312,17 @@ type UseChatEmptyProps = {
 }
 type UseChatFilesChip = any
 type UseChatFilesProps = { read files: { string }, read start: UseChatFilesChip? }
+type UseChatMachineProps = {
+	read hosts: { any }?,
+	read picked: string?,
+	read host: any,
+	read chat: any,
+	read open: boolean?,
+	read toggle: any,
+	read event: string?,
+	read plain: boolean?,
+	read to: string?,
+}
 type UseChatMarkProps = { read row: any }
 type UseChatMarkdownProps = {
 	read text: string?,
@@ -6263,6 +6380,18 @@ type UseChatSuggestedProps = {
 	read draft: string?,
 	read offer: any,
 }
+type UseChatToolAskProps = {
+	read chat: any,
+	read to: string?,
+}
+type UseChatToolsProps = {
+	read id: string?,
+	read chat: string,
+	read host: any,
+	read working: boolean?,
+	read to: string?,
+}
+type UseChatToolsState = any
 type UseChatWaitingProps = {
 	read view: any,
 	read chat: string?,
@@ -6314,6 +6443,24 @@ type UseChoiceCardsProps = {
 	read event: string?,
 	read to: string?,
 }
+type UseClusterMapBubble = any
+type UseClusterMapGroup = any
+type UseClusterMapLink = any
+type UseClusterMapProps = {
+	read id: string,
+	read groups: { UseClusterMapGroup },
+	read links: { UseClusterMapLink }?,
+	read selected: string?,
+	read event: string?,
+	read controls: boolean?,
+	read height: number?,
+}
+type UseClusterMapDisc = any
+type UseClusterMapFront = any
+type UseClusterMapPlaced = any
+type UseClusterMapLayout = any
+type UseClusterMapView = any
+type UseClusterMapState = any
 type UseCodeViewProps = {
 	read text: string?,
 	read lines: { string }?,
@@ -6600,6 +6747,20 @@ type UseDayStripDay = any
 type UseDayStripProps = {
 	read days: { UseDayStripDay },
 	read selected: string?,
+	read event: string?,
+	read to: string?,
+}
+type UseDecisionCardOption = any
+type UseDecisionCardProps = {
+	read id: string,
+	read question: string,
+	read from: string?,
+	read age: string?,
+	read why: string?,
+	read after: string?,
+	read options: { UseDecisionCardOption }?,
+	read note: string?,
+	read change: any,
 	read event: string?,
 	read to: string?,
 }
@@ -7052,6 +7213,25 @@ type UseGhosttyTerminalProps = {
 	read exit: any,
 	read shell: any,
 	read style: any,
+}
+type UseGoalRowProps = {
+	read title: string,
+	read detail: string?,
+	read status: string?,
+	read tone: string?,
+	read value: string,
+	read of: string?,
+	read progress: number?,
+	read measure: string?,
+	read note: string?,
+	read effort: { number }?,
+	read effort_note: string?,
+	read who: string?,
+	read ask: string?,
+	read msg: any,
+	read ask_msg: any,
+	read to: string?,
+	read narrow: boolean?,
 }
 type UseGroupHeaderProps = {
 	read title: string,
@@ -8730,6 +8910,30 @@ type UseSystemLoadProps = {
 	read compact: boolean?,
 	read icons: boolean?,
 }
+type UseSystemMapItem = any
+type UseSystemMapSection = any
+type UseSystemMapPlace = any
+type UseSystemMapLink = any
+type UseSystemMapLoop = any
+type UseSystemMapProps = {
+	read id: string,
+	read places: { UseSystemMapPlace },
+	read links: { UseSystemMapLink }?,
+	read loops: { UseSystemMapLoop }?,
+	read selected: string?,
+	read columns: number?,
+	read legend: { [string]: string }?,
+	read event: string?,
+	read controls: boolean?,
+	read height: number?,
+}
+type UseSystemMapBox = any
+type UseSystemMapFrame = any
+type UseSystemMapTitle = any
+type UseSystemMapLayout = any
+type UseSystemMapRoute = any
+type UseSystemMapView = any
+type UseSystemMapState = any
 type UseSystemMessagePart = any
 type UseSystemMessageAction = any
 type UseSystemMessageProps = {
@@ -9286,9 +9490,11 @@ type UseProps = {
 	["action-tiles"]: UseActionTilesProps,
 	["activity-bar"]: UseActivityBarProps,
 	["activity-feed"]: UseActivityFeedProps,
+	["activity-timeline"]: UseActivityTimelineProps,
 	["agent-chat"]: UseAgentChatProps,
 	["agent-run"]: UseAgentRunProps,
 	["ahead-behind"]: UseAheadBehindProps,
+	["answer-row"]: UseAnswerRowProps,
 	["audio-clip"]: UseAudioClipProps,
 	["audio-meter"]: UseAudioMeterProps,
 	["avatar-stack"]: UseAvatarStackProps,
@@ -9308,11 +9514,13 @@ type UseProps = {
 	["channel-details"]: UseChannelDetailsProps,
 	["channel-header"]: UseChannelHeaderProps,
 	["channel-row"]: UseChannelRowProps,
+	["chat-actions"]: UseChatActionsProps,
 	["chat-box"]: UseChatBoxProps,
 	["chat-composer"]: UseChatComposerProps,
 	["chat-controls"]: UseChatControlsProps,
 	["chat-empty"]: UseChatEmptyProps,
 	["chat-files"]: UseChatFilesProps,
+	["chat-machine"]: UseChatMachineProps,
 	["chat-mark"]: UseChatMarkProps,
 	["chat-markdown"]: UseChatMarkdownProps,
 	["chat-message"]: UseChatMessageProps,
@@ -9323,6 +9531,8 @@ type UseProps = {
 	["chat-question"]: UseChatQuestionProps,
 	["chat-status"]: UseChatStatusProps,
 	["chat-suggested"]: UseChatSuggestedProps,
+	["chat-tool-ask"]: UseChatToolAskProps,
+	["chat-tools"]: UseChatToolsProps,
 	["chat-waiting"]: UseChatWaitingProps,
 	["chat-warm"]: UseChatWarmProps,
 	["chat-working"]: UseChatWorkingProps,
@@ -9330,6 +9540,7 @@ type UseProps = {
 	["checks"]: UseChecksProps,
 	["chips"]: UseChipsProps,
 	["choice-cards"]: UseChoiceCardsProps,
+	["cluster-map"]: UseClusterMapProps,
 	["code-view"]: UseCodeViewProps,
 	["collapsible"]: UseCollapsibleProps,
 	["command-palette"]: UseCommandPaletteProps,
@@ -9353,6 +9564,7 @@ type UseProps = {
 	["date-picker"]: UseDatePickerProps,
 	["date-tile"]: UseDateTileProps,
 	["day-strip"]: UseDayStripProps,
+	["decision-card"]: UseDecisionCardProps,
 	["diagram-board"]: UseDiagramBoardProps,
 	["diagram-card"]: UseDiagramCardProps,
 	["diagram"]: UseDiagramProps,
@@ -9388,6 +9600,7 @@ type UseProps = {
 	["form-grid"]: UseFormGridProps,
 	["gantt"]: UseGanttProps,
 	["ghostty-terminal"]: UseGhosttyTerminalProps,
+	["goal-row"]: UseGoalRowProps,
 	["group-header"]: UseGroupHeaderProps,
 	["guide-card"]: UseGuideCardProps,
 	["heat-grid"]: UseHeatGridProps,
@@ -9514,6 +9727,7 @@ type UseProps = {
 	["swatches"]: UseSwatchesProps,
 	["switch"]: UseSwitchProps,
 	["system-load"]: UseSystemLoadProps,
+	["system-map"]: UseSystemMapProps,
 	["system-message"]: UseSystemMessageProps,
 	["t3-composer"]: UseT3ComposerProps,
 	["t3-sessions"]: UseT3SessionsProps,

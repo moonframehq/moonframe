@@ -66,13 +66,37 @@ impl Workspace {
     /// The mod `asked` names whose view agents may use: itself where it
     /// shows, else the one copy of it that does, as a shell mounts one.
     pub fn agent_view(&self, asked: &str) -> Result<String, String> {
+        let name = self.shown_as(asked)?;
+        if !self.agent_views().contains(&name) {
+            return Err(format!(
+                "`{name}` does not offer its view to agents (`agents = true` in its mod)"
+            ));
+        }
+        Ok(name)
+    }
+
+    /// The name to look at the mod `asked` under: as it shows, or, of one that
+    /// never drew anything, where what is wrong with it is told.
+    pub fn looked_as(&self, asked: &str) -> Result<String, String> {
+        self.shown_as(asked).or_else(|why| {
+            let failed = self.problems().into_iter().find(|(name, _)| {
+                name.strip_prefix(asked)
+                    .is_some_and(|rest| rest.is_empty() || is_copy(rest))
+                    && self.slot(name).is_some_and(|slot| slot.view().is_none())
+            });
+            failed.map(|(name, _)| name.to_owned()).ok_or(why)
+        })
+    }
+
+    /// The name the mod `asked` shows under now, itself or its one copy.
+    fn shown_as(&self, asked: &str) -> Result<String, String> {
         if self.slot(asked).is_none() {
             return Err(format!("no mod named `{asked}`"));
         }
         let shown = self.shown();
         let mut found = shown.iter().filter(|name| {
             name.strip_prefix(asked)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with('#') && !rest.contains('/'))
+                .is_some_and(|rest| rest.is_empty() || is_copy(rest))
         });
         let name = match (found.next(), found.next()) {
             (Some(one), None) => one,
@@ -82,11 +106,6 @@ impl Workspace {
             },
             (None, _) => return Err(format!("`{asked}` does not show now")),
         };
-        if !self.agent_views().contains(name) {
-            return Err(format!(
-                "`{name}` does not offer its view to agents (`agents = true` in its mod)"
-            ));
-        }
         Ok(name.clone())
     }
 
@@ -152,4 +171,10 @@ impl Workspace {
             });
         Some((asked, found.about.clone()))
     }
+}
+
+/// Whether `rest`, what follows a mod's name, is of a copy of it that a shell
+/// mounted, and of nothing in that.
+fn is_copy(rest: &str) -> bool {
+    rest.starts_with('#') && !rest.contains('/')
 }

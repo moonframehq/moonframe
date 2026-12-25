@@ -8,6 +8,7 @@ plugins = [
   # keep-sorted start
   "../../examples/plugins/caffeine",
   "../../examples/plugins/checklist",
+  "../../examples/plugins/commonplace",
   "../../examples/plugins/countdown",
   "../../examples/plugins/focus-timer",
   "../../examples/plugins/notes",

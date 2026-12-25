@@ -23,6 +23,14 @@ not installed, with the first agent that is.
   Feed refresh and chat delivery need Simple open. The local daemon keeps
   time and queues work while Simple is closed. See the
   [scheduler guide](../../docs/scheduler.md) for limits and recovery.
+- **View → Agents** is a map of every session Claude Code, Codex and Pi had on
+  this computer over the last week, in Simple or elsewhere: a bubble each, as
+  large as the time it worked, in a circle for each project, joined to the one
+  that started it. Drag the timeline or press Play to see the days go by, and
+  pick a session for who started it, what it started, and **Carry On Here**.
+  Their logs are read where they are, only once the map is on screen, and
+  nothing of them is copied (`mods/agents`, `providers/runs`). Right-click it
+  in the activity bar to keep it there.
 - The first time it opens as a launcher, on a new chat, and grows as you send,
   open a menu or write more than a line. Earlier chats are under Cmd-Y.
 - It reopens as you left it: the same chat with its window, or the prompt you
@@ -90,6 +98,23 @@ not installed, with the first agent that is.
   files in that window's folder, and the command that checks them. The
   components that came with the app it reads without asking too. A window
   can show a web page, so this also lets it reach the web.
+- A chat may run on another of your computers: pick it in the line under a new
+  chat's box, where Sheprd has one saved. Nothing is installed there; it needs
+  Sheprd's chat program and an agent. The chat goes on there while this
+  computer sleeps, is offline or has Simple closed, and is there again when you
+  are back; a computer that can't be reached says so, and what was said stays
+  readable. The window its agent makes is copied here and runs confined, as one
+  someone sent you: it reaches nothing of yours. That agent gets none of the
+  app's accounts or memories, and works in a folder of its own,
+  `~/.local/state/moonframe/chats` there, which stays after you delete the chat.
+- Once such a chat has started, click the computer's name under the box to let
+  its agent use a little of this one: look at what the chat's window shows, and
+  list and read text files in folders you share with that chat. It is off until
+  you turn it on, for each chat. You are asked each time, with the real path,
+  unless you choose **Always in this chat**. It can't change or run anything
+  here, hidden files stay hidden, and what it reads goes to that computer and to
+  the company that runs its model. Its agent starts again, on the same
+  conversation, to get this; turning it off takes effect at once.
 - When a turn ends, the agent may suggest up to three next messages over the
   box: click one to send it, Option-click to edit it first. **Auto** beside
   them sends the first one by itself, turn after turn, until the agent has
@@ -159,6 +184,12 @@ not installed, with the first agent that is.
   beside the first, each with layers to show and hide. What you move, rename,
   draw or delete stays as the agent goes on; it sees the diagram as you left
   it, and what you selected, so "make this one red" works.
+- Ask for an office for what you run and the window has pages: what waits on
+  your decision, with your answers and what came of them (`decision-card`,
+  `answer-row`), the goals (`goal-row`), who works on what, with a timeline to
+  go back through (`cluster-map`, `activity-timeline`), and where it all runs
+  (`system-map`). The example "Run an app with agents" is one. The agent
+  hears an answer when it looks at the window: a window can't write in a chat.
 - With the [Excalidraw plugin](../../examples/plugins/excalidraw), ask for a sketch and the
   agent draws it in Excalidraw, where you draw too.
 - The map's "Go to My Location" button, under its zoom buttons, asks macOS

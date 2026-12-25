@@ -25,10 +25,15 @@ use {
 };
 
 #[cfg(unix)]
+#[path = "peer/remote.rs"]
+mod remote;
+#[cfg(unix)]
 #[path = "peer/schedules.rs"]
 mod schedules;
 
 const FOLDER: &str = "MOONFRAME_PEER_TEST";
+/// Set for the test of a chat on another computer.
+const THERE: &str = "MOONFRAME_PEER_THERE";
 /// The file that names where the agent listens, which is how it is known to run.
 const AGENT: &str = "agent-endpoint";
 
@@ -42,19 +47,30 @@ fn main() {
         Some("--help") => println!("Options:\n  --headless\n  --mcp-server JSON"),
         Some("agents") => println!("claude"),
         Some("--headless") => serve(&args),
+        #[cfg(unix)]
+        Some("multiplex") => remote::multiplex(),
         Some("peer-agent") => agent(),
         // Asked for its tests by a runner, or run by it.
         Some("--list") => {},
         _ => match std::env::var_os(FOLDER) {
+            #[cfg(unix)]
+            Some(folder) if std::env::var_os(THERE).is_some() => {
+                remote::a_chat_on_another_computer_outlives_what_happens_to_it(Path::new(&folder));
+            },
             Some(folder) => a_chat_starts_answers_outlives_the_app_and_ends(Path::new(&folder)),
-            None => again(),
+            None => {
+                again(false);
+                if cfg!(unix) {
+                    again(true);
+                }
+            },
         },
     }
 }
 
 /// Runs the test with a state folder of its own, and as an app opened from
 /// the desktop is on Windows: without a `HOME`.
-fn again() {
+fn again(there: bool) {
     let builder = tempfile::Builder::new();
     // Short, as a socket's path must be.
     let dir = if cfg!(unix) {
@@ -64,7 +80,11 @@ fn again() {
     }
     .unwrap();
     let folder = dir.path().canonicalize().unwrap();
-    let status = Program::new(std::env::current_exe().unwrap())
+    let mut test = Program::new(std::env::current_exe().unwrap());
+    if there {
+        test.env(THERE, "1");
+    }
+    let status = test
         .env(FOLDER, &folder)
         .env("XDG_STATE_HOME", &folder)
         .env_remove("MOONFRAME_SCHEDULER_BIN")
@@ -90,7 +110,11 @@ fn serve(args: &[String]) {
     let mut transcript = Transcript::new("Claude");
     transcript.status = Status::Idle;
     #[cfg(unix)]
-    schedules::session(&mut transcript, args);
+    if std::env::var_os(THERE).is_none() {
+        schedules::session(&mut transcript, args);
+    } else {
+        transcript.session = serde_json::from_value(json!({ "id": "there" })).unwrap();
+    }
     let mut cursor = Cursor::new_epoch();
     loop {
         let (mut reader, mut writer, _closer) = listener.accept().unwrap().split().unwrap();
@@ -111,7 +135,14 @@ fn serve(args: &[String]) {
                     id,
                     command: Command::Prompt { text, .. },
                 } => {
+                    let next = transcript.entries.last().map_or(1, |last| last.id.0 + 1);
+                    #[cfg(unix)]
+                    let edit = remote::edit(&text, next + 2);
+                    #[cfg(not(unix))]
+                    let edit = Vec::new();
                     let heard = format!("heard {text}");
+                    #[cfg(unix)]
+                    let text_of = text.clone();
                     let said = [
                         EntryKind::User {
                             text,
@@ -123,14 +154,20 @@ fn serve(args: &[String]) {
                     ];
                     let status = |status| Change::Status { status };
                     let mut changes = vec![status(Status::Working)];
-                    let next = transcript.entries.len() as u64 + 1;
                     for (kind, id) in said.into_iter().zip(next..) {
                         let id = EntryId(id);
                         changes.push(Change::Push {
                             entry: Entry { id, kind },
                         });
                     }
-                    changes.push(status(Status::Idle));
+                    #[cfg(unix)]
+                    let works = remote::reads(&text_of, args);
+                    #[cfg(not(unix))]
+                    let works = false;
+                    if !works {
+                        changes.push(status(Status::Idle));
+                    }
+                    changes.extend(edit);
                     let mut answers = Vec::new();
                     for change in changes {
                         cursor.seq += 1;
@@ -140,6 +177,11 @@ fn serve(args: &[String]) {
                     answers.push(ServerMessage::Ack { id, rejected: None });
                     answers
                 },
+                #[cfg(unix)]
+                ClientMessage::Command {
+                    id,
+                    command: Command::Answer { option, .. },
+                } => remote::allowed(&mut transcript, &mut cursor, id, &option),
                 #[cfg(unix)]
                 ClientMessage::Command {
                     id,
@@ -203,12 +245,16 @@ impl App {
             "scheduler":"schedules","starters": ["shell"], "program": std::env::current_exe().unwrap(),
             "cwd": if cfg!(unix){folder.join("mods/window-1")}else{folder.to_owned()}, "store": folder.join("chats.json"), "history": true,
         });
+        Self::with(folder, &settings)
+    }
+
+    fn with(folder: &Path, settings: &Value) -> Self {
         let seen: Arc<Mutex<Vec<Event>>> = Arc::default();
         let events: moonframe_providers::Events = {
             let seen = Arc::clone(&seen);
             Arc::new(move |event| seen.lock().unwrap().push(event))
         };
-        let host = Handle::new("chat", folder, from_json(&settings).unwrap(), events);
+        let host = Handle::new("chat", folder, from_json(settings).unwrap(), events);
         let mut chats = moonframe_chat::native();
         chats.start(&host).unwrap();
         Self { chats, host, seen }

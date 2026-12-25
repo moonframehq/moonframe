@@ -243,6 +243,24 @@ fn a_window_does_what_its_chat_says() {
     ws.send(&toast, &toast, write);
     assert!(tree(&ws, &toast).lines().contains("3 words"));
 
+    // An answer moves what was asked to the answers, until it is taken back.
+    let (_user, mut ws, office) = open("office");
+    press(&mut ws, &office, "Decide");
+    assert!(tree(&ws, &office).lines().contains("2 things to decide"));
+    press(&mut ws, &office, "Yes");
+    let decided = tree(&ws, &office).lines();
+    assert!(decided.contains("1 thing to decide") && decided.contains("no result yet"));
+    press(&mut ws, &office, "Take back");
+    assert!(tree(&ws, &office).lines().contains("2 things to decide"));
+    for (page, shows) in [
+        ("Goals", "Slipping"),
+        ("Map", "3 things need a look"),
+        ("Activity", "Working now"),
+    ] {
+        press(&mut ws, &office, page);
+        assert!(tree(&ws, &office).lines().contains(shows), "{page}");
+    }
+
     // Starring wins whatever matters, and the chat's links post its words.
     let (_user, mut ws, star) = open("star");
     let about = fs::read_to_string(folder().join("star/example.json")).unwrap();

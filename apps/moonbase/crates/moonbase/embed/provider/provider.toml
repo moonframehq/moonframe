@@ -5,4 +5,7 @@ kind     = "native"
 start    = "on-demand"
 
 [settings]
+# The person writes through it: without `editors` their edits would be recorded,
+# and held back, as an agent's.
+editors = ["moonbase:app"]
 writers = ["moonbase:app"]

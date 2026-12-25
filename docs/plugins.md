@@ -104,7 +104,8 @@ A mod with `region = "activity"` gets an icon in Simple's activity bar, named
 and drawn from its `tab = { title, icon }`, and draws over the whole window
 while it is picked: a calendar, a tracker, a game. It starts above the bar's
 line, and **Remove from Activity Bar** takes it off without removing the
-plugin. See [Tic-tac-toe](../examples/plugins/tic-tac-toe).
+plugin. See [Tic-tac-toe](../examples/plugins/tic-tac-toe), and
+[Commonplace](../examples/plugins/commonplace) for one with a provider.
 
 ## Your chats
 

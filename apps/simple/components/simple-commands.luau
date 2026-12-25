@@ -12,6 +12,7 @@ local MENUS: { { title: string, items: { any } } } = {
 	} },
 	{ title = "View", items = {
 		{ label = "Earlier Chats", msg = "history", shortcut = "secondary-y" },
+		{ label = "Agents", msg = { activity = "agents" } },
 		{ label = "Schedules", msg = { activity = "schedules" } },
 		{ label = "Saved UIs", msg = "show-saved", shortcut = "secondary-shift-y" },
 		{ label = "Show Only the Chat", msg = "alone", shortcut = "secondary-\\", checked = { alone = true } },

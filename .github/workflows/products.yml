@@ -10,8 +10,8 @@ on:
         required: false
         type: string
         default: ''
-      # The runners ci.yml's `changes` job picked for the macOS and ARM
-      # Linux legs, as JSON labels (docs/self-hosted-runners.md). Only test
+      # The runners ci.yml's `changes` job picked for the macOS, ARM Linux
+      # and x86 Linux legs, as JSON labels (docs/self-hosted-runners.md). Only test
       # legs take them; builds and packages, the bytes a release ships,
       # stay hosted. Empty, every leg is hosted.
       macos:
@@ -19,6 +19,10 @@ on:
         type: string
         default: ''
       linux_arm:
+        required: false
+        type: string
+        default: ''
+      linux:
         required: false
         type: string
         default: ''
@@ -77,7 +81,7 @@ jobs:
     name: ${{ matrix.app }} / ${{ matrix.task }} / ${{ matrix.runner }}
     # Moonmail's macOS test stays hosted: its S/MIME step needs a disposable
     # Mac (apps/moonmail/scripts/test-smime-vm.sh), and ours are kept.
-    runs-on: ${{ fromJSON(matrix.task == 'test' && matrix.runner == 'macos-15' && matrix.app != 'moonmail' && inputs.macos || matrix.task == 'test' && matrix.runner == 'ubuntu-24.04-arm' && inputs.linux_arm || toJSON(matrix.runner)) }}
+    runs-on: ${{ fromJSON(matrix.task == 'test' && matrix.runner == 'macos-15' && matrix.app != 'moonmail' && inputs.macos || matrix.task == 'test' && matrix.runner == 'ubuntu-24.04-arm' && inputs.linux_arm || matrix.task == 'test' && matrix.runner == 'ubuntu-24.04' && inputs.linux || toJSON(matrix.runner)) }}
     timeout-minutes: 90
     permissions:
       contents: read

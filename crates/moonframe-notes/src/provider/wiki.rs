@@ -13,6 +13,10 @@
 //! (`crate::proposals`, grouped by the run), adds the log entry, and commits
 //! the rest as the assistant's.
 //!
+//! Another app with the vault open sees the run through `run_lock`: it
+//! leaves the run's paths alone too, and can neither begin a run nor decide
+//! one until this one ends.
+//!
 //! Messages, only from `[settings] editors`, each answered `{ reply, action
 //! = "wiki", ok, ... | error }`:
 //! - `wiki = { begin = { op, title } }`: `op` is `ingest`, `query`, `lint`
@@ -59,6 +63,7 @@ mod view;
 // keep-sorted end
 
 pub(super) mod held;
+pub(super) mod run_lock;
 #[cfg(test)]
 mod tests;
 
@@ -201,15 +206,20 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 /// Acts on `message` (the `wiki` table) for an editor.
 pub(super) fn act(vault: &VaultSession, message: &Value, today: &str) -> Result<Value, Error> {
     let root = vault.root().to_path_buf();
+    // Before the runs are read, so no other app changes them meanwhile.
+    let _claim = vault.run_lock().claim()?;
     let mut runs = load(&root);
     let answer = if let Some(begin) = message.get("begin") {
-        self::begin(
+        let begun = self::begin(
             vault,
             &mut runs,
             text(begin, "op"),
             text(begin, "title"),
             today,
-        )?
+        )?;
+        // A run nothing records would hold the wiki with nothing to end it.
+        save(&root, &mut runs).inspect_err(|_| vault.hold_wiki(false))?;
+        return Ok(begun);
     } else if let Some(id) = message.get("finish").and_then(Value::as_str) {
         let abandon = message.get("abandon").and_then(Value::as_bool) == Some(true);
         if !runs
@@ -298,6 +308,7 @@ fn begin(
     let id = format!("w{now}");
     let drafts = drafts_folder(&id);
     fs::create_dir_all(vault.root().join(&drafts))?;
+    let start = history(vault)?.head_oid()?;
     vault.hold_wiki(true);
     runs.push(Run {
         id: id.clone(),
@@ -306,7 +317,7 @@ fn begin(
         day: today.to_string(),
         started_ms: now,
         status: "running".to_string(),
-        start: history(vault)?.head_oid()?,
+        start,
         ..Run::default()
     });
     let briefing = brief::place(vault, op, title, today);
@@ -523,8 +534,11 @@ fn finish(
 /// Runs still marked going as the vault opens were cut short by the app
 /// quitting: what they wrote is the assistant's, kept for review.
 /// Saves of its pages a person made meanwhile, kept as the app quit, are
-/// written then, as theirs.
+/// written then, as theirs. A run another app has going is left to it.
 pub(super) fn recover(vault: &mut VaultSession) {
+    let Ok(_claim) = vault.run_lock().claim() else {
+        return;
+    };
     let root = vault.root().to_path_buf();
     let mut runs = load(&root);
     let going: Vec<String> = runs
