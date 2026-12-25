@@ -445,7 +445,7 @@ fn mixed_move_undo_is_exact_and_rolls_back_atomically_on_failure() -> Result<()>
 
     // Complete the remote move on the server (copy UID 99 in archive_box) and retry undo!
     archive.record_move_copy(remote_op, 1, 99)?;
-    archive.finish_move(remote_op, "done", "Moved")?;
+    archive.finish_move(remote_op, moonmail_store::OperationState::Done, "Moved")?;
     let copied_remote = archive.ingest(
         &parser,
         &blobs,
@@ -475,7 +475,7 @@ fn mixed_move_undo_is_exact_and_rolls_back_atomically_on_failure() -> Result<()>
         archive
             .move_operations()?
             .iter()
-            .any(|op| op.id == unrelated_op && op.state == "queued")
+            .any(|op| op.id == unrelated_op && op.state.as_str() == "queued")
     );
     Ok(())
 }

@@ -250,7 +250,7 @@ fn standalone_copy_retains_source_records_outcomes_before_cancellation_and_never
         drop(archive);
         let mut archive = Archive::open(dir.path())?;
         archive.recover_interrupted_moves()?;
-        assert_eq!(archive.move_operations()?[0].kind, "copy");
+        assert_eq!(archive.move_operations()?[0].kind.as_str(), "copy");
         server.fallback = scenario;
         if scenario == "epoch" {
             server.epoch += 1;
@@ -284,7 +284,11 @@ fn standalone_copy_retains_source_records_outcomes_before_cancellation_and_never
             "record_failure" => "running",
             _ => "done",
         };
-        assert_eq!(archive.move_operations()?[0].state, expected, "{scenario}");
+        assert_eq!(
+            archive.move_operations()?[0].state.as_str(),
+            expected,
+            "{scenario}"
+        );
         assert_eq!(server.folders["INBOX"], vec![1]);
         assert_eq!(server.moves + server.removals, 0);
         assert_eq!(
@@ -385,7 +389,7 @@ fn copy_fallback_verifies_bytes_and_epochs_before_targeted_removal_and_never_ret
         assert_eq!(server.folders["INBOX"].is_empty(), removed, "{scenario}");
         let operation = archive.move_operations()?[0].clone();
         assert_eq!(
-            operation.state,
+            operation.state.as_str(),
             if matches!(scenario, "success" | "cancel_remove") {
                 "done"
             } else if scenario == "record_failure" {
@@ -445,12 +449,12 @@ fn offline_move_survives_reopen_applies_flags_and_refreshes_destination_in_same_
     archive.recover_interrupted_moves()?;
     server.fail_select = true;
     assert!(synchronize(&mut server, &account, &mut archive, &blobs, |_| {}).is_err());
-    assert_eq!(archive.move_operations()?[0].state, "queued");
+    assert_eq!(archive.move_operations()?[0].state.as_str(), "queued");
     server.fail_select = false;
     synchronize(&mut server, &account, &mut archive, &blobs, |_| {})?;
     assert_eq!(server.moves, 1);
     assert_eq!(server.flags, 1);
-    assert_eq!(archive.move_operations()?[0].state, "done");
+    assert_eq!(archive.move_operations()?[0].state.as_str(), "done");
     assert!(archive.pending_flags(&account.email)?.is_empty());
     let destination = archive.role_mailbox(&account.email, MailboxRole::Archive)?;
     assert_eq!(
@@ -500,7 +504,7 @@ fn cancellation_after_remote_move_records_outcome_before_stopping_and_never_repe
         ),
         Err(moonmail_network::SyncError::Cancelled)
     ));
-    assert_eq!(archive.move_operations()?[0].state, "queued");
+    assert_eq!(archive.move_operations()?[0].state.as_str(), "queued");
     assert_eq!(server.moves, 0);
     stop.set(false);
     server.cancel_on_move = Some(stop.clone());
@@ -515,7 +519,7 @@ fn cancellation_after_remote_move_records_outcome_before_stopping_and_never_repe
         ),
         Err(moonmail_network::SyncError::Cancelled)
     ));
-    assert_eq!(archive.move_operations()?[0].state, "done");
+    assert_eq!(archive.move_operations()?[0].state.as_str(), "done");
     assert_eq!(server.moves, 1);
     drop(archive);
     let mut archive = Archive::open(dir.path())?;
@@ -540,7 +544,7 @@ fn lost_move_response_is_uncertain_and_never_retried_after_restart() -> Result {
     server.lost_ack = true;
     assert!(synchronize(&mut server, &account, &mut archive, &blobs, |_| {}).is_err());
     let operation = archive.move_operations()?[0].clone();
-    assert_eq!(operation.state, "unknown");
+    assert_eq!(operation.state.as_str(), "unknown");
     assert!(!archive.claim_move(operation.id)?);
     assert!(archive.cancel_move(operation.id).is_err());
     assert!(
@@ -554,14 +558,14 @@ fn lost_move_response_is_uncertain_and_never_retried_after_restart() -> Result {
     server.lost_ack = false;
     synchronize(&mut server, &account, &mut archive, &blobs, |_| {})?;
     assert_eq!(server.moves, 1);
-    assert_eq!(archive.move_operations()?[0].state, "unknown");
+    assert_eq!(archive.move_operations()?[0].state.as_str(), "unknown");
     assert_eq!(
         archive.page(&MailQuery::default(), 10)?.rows.len(),
         1,
         "destination recovers via ordinary sync"
     );
     archive.dismiss_unknown_move(operation.id)?;
-    assert_eq!(archive.move_operations()?[0].state, "dismissed");
+    assert_eq!(archive.move_operations()?[0].state.as_str(), "dismissed");
     Ok(())
 }
 
@@ -600,7 +604,11 @@ fn changed_epoch_missing_destination_unsupported_and_cancelled_moves_never_mutat
             "crash" => "unknown",
             _ => "failed",
         };
-        assert_eq!(archive.move_operations()?[0].state, expected, "{scenario}");
+        assert_eq!(
+            archive.move_operations()?[0].state.as_str(),
+            expected,
+            "{scenario}"
+        );
         assert_eq!(server.folders["INBOX"], vec![1]);
     }
     Ok(())
@@ -707,7 +715,7 @@ fn reports_after_a_learning_folder_disappears_fall_back_to_junk_or_mark_in_place
                 archive
                     .keyword_operations(&account.email, 0)?
                     .iter()
-                    .any(|op| op.state == "blocked")
+                    .any(|op| op.state.as_str() == "blocked")
             );
         }
     }
@@ -748,7 +756,7 @@ fn a_move_another_app_already_made_is_done_and_a_vanished_one_fails_without_send
         } else {
             ("failed", "No longer in INBOX")
         };
-        assert_eq!(operation.state, state);
+        assert_eq!(operation.state.as_str(), state);
         assert!(operation.detail.starts_with(said), "{}", operation.detail);
         let inbox = archive.role_mailbox(&account.email, MailboxRole::Inbox)?;
         let filed_box = archive.role_mailbox(&account.email, MailboxRole::Archive)?;

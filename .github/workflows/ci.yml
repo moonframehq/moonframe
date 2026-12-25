@@ -90,10 +90,11 @@ jobs:
       workflows: ${{ steps.classify.outputs.workflows }}
       macos: ${{ steps.runners.outputs.macos }}
       linux_arm: ${{ steps.runners.outputs.linux_arm }}
+      linux: ${{ steps.runners.outputs.linux }}
     steps:
-      # The runners the macOS and ARM Linux legs take, as JSON for
-      # `runs-on`. The repository variables CI_MACOS_RUNNER and
-      # CI_LINUX_ARM_RUNNER, JSON label lists such as
+      # The runners the macOS, ARM Linux and x86 Linux legs take, as JSON
+      # for `runs-on`. The repository variables CI_MACOS_RUNNER,
+      # CI_LINUX_ARM_RUNNER and CI_LINUX_RUNNER, JSON label lists such as
       # '["self-hosted", "macOS", "ARM64", "tart"]', move them to our own
       # machines, for members' code only: main, a manual run, and a pull
       # request from a branch here that the owner, a member, or a
@@ -114,6 +115,7 @@ jobs:
             contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association)) }}
           MACOS: ${{ vars.CI_MACOS_RUNNER }}
           LINUX_ARM: ${{ vars.CI_LINUX_ARM_RUNNER }}
+          LINUX: ${{ vars.CI_LINUX_RUNNER }}
         run: |
           set -euo pipefail
           # pick OUTPUT LABELS HOSTED: LABELS when set and the code is
@@ -127,7 +129,11 @@ jobs:
               if name or (type == "array" and length > 0 and all(.[]; name)) then . else error("not labels") end' <<<"$labels")
             echo "$1=$labels"
           }
-          { pick macos "$MACOS" macos-15; pick linux_arm "$LINUX_ARM" ubuntu-24.04-arm; } | tee -a "$GITHUB_OUTPUT"
+          {
+            pick macos "$MACOS" macos-15
+            pick linux_arm "$LINUX_ARM" ubuntu-24.04-arm
+            pick linux "$LINUX" ubuntu-24.04
+          } | tee -a "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -242,7 +248,7 @@ jobs:
       matrix:
         runner: [macos-15, ubuntu-24.04, ubuntu-24.04-arm, windows-2025]
     # Our own Macs and ARM Linux VMs when the `changes` job picked them.
-    runs-on: ${{ fromJSON(matrix.runner == 'macos-15' && needs.changes.outputs.macos || matrix.runner == 'ubuntu-24.04-arm' && needs.changes.outputs.linux_arm || toJSON(matrix.runner)) }}
+    runs-on: ${{ fromJSON(matrix.runner == 'macos-15' && needs.changes.outputs.macos || matrix.runner == 'ubuntu-24.04-arm' && needs.changes.outputs.linux_arm || matrix.runner == 'ubuntu-24.04' && needs.changes.outputs.linux || toJSON(matrix.runner)) }}
     # Windows takes about two hours without a cache, which only a run that
     # passes on main saves.
     timeout-minutes: ${{ matrix.runner == 'windows-2025' && 150 || 90 }}
@@ -265,8 +271,10 @@ jobs:
         run: rustup toolchain install
       # Defender scans every file Cargo writes, which makes a cold Windows
       # build several times slower. The runner is thrown away afterwards.
+      # Only for speed: a runner whose Defender service is down still builds.
       - name: Stop Windows Defender scanning the build
         if: runner.os == 'Windows'
+        continue-on-error: true
         shell: pwsh
         run: Set-MpPreference -DisableRealtimeMonitoring $true
       # The `ghostty` terminal builds libghostty-vt with Zig (see mise.toml).
@@ -457,6 +465,7 @@ jobs:
       matrix: ${{ needs.changes.outputs.products }}
       macos: ${{ needs.changes.outputs.macos }}
       linux_arm: ${{ needs.changes.outputs.linux_arm }}
+      linux: ${{ needs.changes.outputs.linux }}
 
   # A pull request packages when packaging changes; main also whenever a
   # released app's bundle may have (scripts/ci/plan.py), so every app is
@@ -608,7 +617,7 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3]
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(needs.changes.outputs.linux) }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -616,13 +625,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          clean: ${{ runner.environment != 'self-hosted' }}
+      - name: Clean the self-hosted checkout but its build
+        if: runner.environment == 'self-hosted'
+        run: scripts/ci-clean-self-hosted.sh
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: scripts/install-linux-deps.sh
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
+      # Only for speed: a runner whose Defender service is down still builds.
       - name: Stop Windows Defender scanning the build
         if: runner.os == 'Windows'
+        continue-on-error: true
         shell: pwsh
         run: Set-MpPreference -DisableRealtimeMonitoring $true
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
@@ -634,6 +649,7 @@ jobs:
       # The `checks` job's cache, read only: most dependencies are built the
       # same, and saving another cache per job would overflow the 10 GB.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: runner.environment != 'self-hosted'
         with:
           shared-key: checks
           save-if: false
@@ -663,7 +679,7 @@ jobs:
       fail-fast: false
       matrix:
         runner: [macos-15, ubuntu-24.04]
-    runs-on: ${{ fromJSON(matrix.runner == 'macos-15' && needs.changes.outputs.macos || matrix.runner == 'ubuntu-24.04-arm' && needs.changes.outputs.linux_arm || toJSON(matrix.runner)) }}
+    runs-on: ${{ fromJSON(matrix.runner == 'macos-15' && needs.changes.outputs.macos || matrix.runner == 'ubuntu-24.04-arm' && needs.changes.outputs.linux_arm || matrix.runner == 'ubuntu-24.04' && needs.changes.outputs.linux || toJSON(matrix.runner)) }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -711,7 +727,7 @@ jobs:
       fail-fast: false
       matrix:
         runner: [macos-15, ubuntu-24.04]
-    runs-on: ${{ fromJSON(matrix.runner == 'macos-15' && needs.changes.outputs.macos || matrix.runner == 'ubuntu-24.04-arm' && needs.changes.outputs.linux_arm || toJSON(matrix.runner)) }}
+    runs-on: ${{ fromJSON(matrix.runner == 'macos-15' && needs.changes.outputs.macos || matrix.runner == 'ubuntu-24.04-arm' && needs.changes.outputs.linux_arm || matrix.runner == 'ubuntu-24.04' && needs.changes.outputs.linux || toJSON(matrix.runner)) }}
     timeout-minutes: 60
     permissions:
       contents: read

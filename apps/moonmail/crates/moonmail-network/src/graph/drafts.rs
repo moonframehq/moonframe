@@ -3,7 +3,7 @@ use {
     crate::{Account, AddressPattern, Service, WriteAccess, store::SyncStore},
     base64::Engine,
     moonmail_core::{BlobStore, MailboxRole},
-    moonmail_store::{Draft, FileBlobs},
+    moonmail_store::{DeletionState, Draft, FileBlobs},
     serde::Deserialize,
     serde_json::{Value, json},
 };
@@ -279,7 +279,7 @@ impl Client {
                 };
                 if !still_draft {
                     store.write_low("finish_graph_draft_cleanup", move |archive| {
-                        archive.finish_graph_draft_cleanup(op_id, "done")
+                        archive.finish_graph_draft_cleanup(op_id, DeletionState::Done)
                     })?;
                     continue;
                 }
@@ -292,12 +292,12 @@ impl Client {
                 match self.delete_message(access, &op.remote) {
                     Ok(()) | Err(GraphError::NotFound) => {
                         store.write_low("finish_graph_draft_cleanup", move |archive| {
-                            archive.finish_graph_draft_cleanup(op_id, "done")
+                            archive.finish_graph_draft_cleanup(op_id, DeletionState::Done)
                         })?;
                     },
                     Err(GraphError::Rejected(_)) => {
                         store.write_low("finish_graph_draft_cleanup", move |archive| {
-                            archive.finish_graph_draft_cleanup(op_id, "unsupported")
+                            archive.finish_graph_draft_cleanup(op_id, DeletionState::Unsupported)
                         })?;
                     },
                     Err(error) => {

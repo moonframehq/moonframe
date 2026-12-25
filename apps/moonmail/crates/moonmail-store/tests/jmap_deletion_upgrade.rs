@@ -34,7 +34,7 @@ fn v30_upgrade_preserves_queued_and_uncertain_imap_deletions()
     assert!(
         history
             .iter()
-            .any(|op| op.id == 13 && op.state == "unknown")
+            .any(|op| op.id == 13 && op.state.as_str() == "unknown")
     );
     assert!(db.jmap_deletions("fixture", 100)?.is_empty());
     Ok(())
@@ -58,7 +58,7 @@ fn early_jmap_v27_keeps_uncertain_deletions_and_installs_main_migrations()
     assert!(
         history
             .iter()
-            .any(|op| op.id == 42 && op.state == "unknown")
+            .any(|op| op.id == 42 && op.state.as_str() == "unknown")
     );
     assert_eq!(
         sql.query_row(

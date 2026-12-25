@@ -1,4 +1,4 @@
-//! Simple's activity bar (`examples/simple/components/simple-apps`, `app-rail`
+//! Simple's activity bar (`apps/simple/components/simple-apps`, `app-rail`
 //! and `simple-frame`): what it holds, and what shows over the chats.
 use {
     super::{

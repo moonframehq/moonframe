@@ -3,7 +3,7 @@
 //! accepted run of the assistant's.
 
 use {
-    super::{super::session::VaultSession, Run, history, now_ms, read, summary},
+    super::{super::session::VaultSession, Run, Status, history, now_ms, read, summary},
     crate::{
         Actor, Error,
         wiki::{self, Touched},
@@ -94,7 +94,7 @@ pub(super) fn file_back(
         title: question.to_string(),
         day: today.to_string(),
         started_ms: now_ms(),
-        status: "accepted".to_string(),
+        status: Status::Accepted,
         parent,
         commit,
         pages,

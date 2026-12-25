@@ -5,30 +5,35 @@ CI run asks for two or three (`checks`, `rune` and, when an app may be
 affected, `smoke` on `macos-15`). With many pull
 requests open at once, runs waited for a macOS runner long after Linux and
 Windows had finished, and the ARM Linux leg built cold every time, its cache
-left out to keep the others under GitHub's 10 GB. Our own machines take
-those legs instead, for members' code.
+left out to keep the others under GitHub's 10 GB. The twenty hosted jobs
+an organization gets at once then filled with x86_64 Linux legs, and runs
+queued for hours. Our own machines take those legs instead, for members'
+code.
 
 ## What runs where
 
-`CI_MACOS_RUNNER` and `CI_LINUX_ARM_RUNNER` are repository variables
+`CI_MACOS_RUNNER`, `CI_LINUX_ARM_RUNNER` and `CI_LINUX_RUNNER` are
+repository variables
 (Settings > Secrets and variables > Actions > Variables), each a JSON list
 of runner labels:
 
 ```json
 ["self-hosted", "macOS", "ARM64", "tart"]
 ["self-hosted", "Linux", "ARM64", "tart-linux"]
+["self-hosted", "Linux", "X64", "mf-linux"]
 ```
 
 The `changes` job picks the runners once per run, and `checks`, `rune`,
-`smoke` (Load affected products), and the apps' test legs in
-`products.yml` read them: the `macos-15` legs go to runners with every
-label in `CI_MACOS_RUNNER`, the `ubuntu-24.04-arm` legs to
-`CI_LINUX_ARM_RUNNER`. Everything else stays hosted: x86_64 Linux (the
-`features` shards, `lint`, the small jobs), Windows, the apps' build and
-package legs, `package.yml` and `release.yml`, which make what a release
-ships, and Moonmail's macOS test, whose S/MIME step needs a disposable Mac.
+`desktop`, `smoke` (Load affected products), the `features` shards, and
+the apps' test legs in `products.yml` read them: the `macos-15` legs go to
+runners with every label in `CI_MACOS_RUNNER`, the `ubuntu-24.04-arm` legs
+to `CI_LINUX_ARM_RUNNER`, and the `ubuntu-24.04` legs to `CI_LINUX_RUNNER`.
+Everything else stays hosted: `lint` and the small jobs, `mail` (it builds
+a Docker image), Windows, the apps' build and package legs, `package.yml`
+and `release.yml`, which make what a release ships, and Moonmail's macOS
+test, whose S/MIME step needs a disposable Mac.
 
-| Run | macOS and ARM Linux legs |
+| Run | macOS and Linux legs |
 |---|---|
 | `main`, a manual run | Our machines |
 | Pull request from a branch here, by the owner, a member, or a collaborator | Our machines |
@@ -97,6 +102,18 @@ The Mac minis' Tart VMs are managed from herdr-gpui
 - Ubuntu 24.04: passwordless `sudo` for `scripts/install-linux-deps.sh`,
   Rust through `rustup` on the runner's `PATH` (`~/actions-runner/.path`),
   Python 3, and swap: one compiler process of the app takes several GB.
+- The x86_64 Linux runners are Ubuntu 24.04 libvirt VMs, 8 vCPU, 16 GB
+  and 8 GB of swap each: four on a Framework Desktop and three on a Ryzen
+  9950X3D. Each carries its host's label (`framework`, `9950x3d`) and the
+  shared `mf-linux` that `CI_LINUX_RUNNER` names, and builds through
+  `sccache` on the shared cache. Each VM also runs a Sheprd runner, and
+  runs one job at a time: while one runner has a job, a service in the VM
+  stops the other. Each host suspends idle VMs and resumes them when a job
+  asks for their labels.
+- Keep the cache's `AWS_*` keys out of the runner's `.env`: jobs inherit
+  it, and a tool that finds AWS credentials may act on them (pi then picks
+  an Amazon Bedrock model, failing Pilot's test). `RUSTC_WRAPPER` names a
+  small script that loads the keys and runs `sccache`.
 - Zig comes from `mlugg/setup-zig` in the job itself.
 - The job-start hook above, with `jq` and Git, on both, and the
   job-completed hook (The build directory, below).

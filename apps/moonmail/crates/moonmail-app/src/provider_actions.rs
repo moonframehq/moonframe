@@ -133,7 +133,7 @@ impl Mail {
                     .and_then(Data::as_i64)
                     .context("Missing operation")?;
                 self.write_high("expunge_dismiss", move |archive| {
-                    archive.finish_expunge(id, "dismissed")
+                    archive.finish_expunge(id, moonmail_store::DeletionState::Dismissed)
                 })?;
             },
             "expunge_retry" => {
@@ -142,7 +142,7 @@ impl Mail {
                     .and_then(Data::as_i64)
                     .context("Missing operation")?;
                 self.write_high("expunge_retry", move |archive| {
-                    archive.finish_expunge(id, "queued")
+                    archive.finish_expunge(id, moonmail_store::DeletionState::Queued)
                 })?;
             },
             "folder_create" | "folder_rename" | "folder_delete" | "folder_cancel"

@@ -4,6 +4,7 @@ use {
         jmap::{Client, JmapError, Result, field},
         store::SyncStore,
     },
+    moonmail_store::{KeywordState, OperationState, TransferKind},
     serde_json::{Value, json},
 };
 pub(crate) fn pointer(id: &str) -> String {
@@ -176,7 +177,7 @@ impl Client {
             }
             for op in ops {
                 after = op.id;
-                if op.state != "queued" || op.epoch != 0 {
+                if op.state != KeywordState::Queued || op.epoch != 0 {
                     continue;
                 }
                 boundary()?;
@@ -255,7 +256,7 @@ impl Client {
                 continue;
             }
             let mut patch = json!({format!("mailboxIds/{}",pointer(dest)):true});
-            if op.kind == "move" && source != dest {
+            if op.kind == TransferKind::Move && source != dest {
                 patch[format!("mailboxIds/{}", pointer(source))] = Value::Null;
             }
             let args = json!({"ifInState":field(&data,"state")?,"update":{&email:patch}});
@@ -339,17 +340,23 @@ impl Client {
         Ok(())
     }
 }
-fn operation_result(result: &Result<()>) -> (&'static str, &'static str) {
+fn operation_result(result: &Result<()>) -> (OperationState, &'static str) {
     match result {
-        Ok(()) => ("done", "The JMAP server acknowledged the change"),
+        Ok(()) => (
+            OperationState::Done,
+            "The JMAP server acknowledged the change",
+        ),
         Err(
             JmapError::Rejected
             | JmapError::NotFound
             | JmapError::Unauthorized
             | JmapError::StateMismatch,
-        ) => ("failed", "The JMAP server rejected the change"),
+        ) => (
+            OperationState::Failed,
+            "The JMAP server rejected the change",
+        ),
         Err(_) => (
-            "unknown",
+            OperationState::Unknown,
             "JMAP response was interrupted; inspect the folder before retrying",
         ),
     }

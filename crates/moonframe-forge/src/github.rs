@@ -7,7 +7,7 @@ use {
     crate::{
         Target,
         http::{self, Failure},
-        shape::{self, Avatars, Checks, Standing},
+        shape::{self, Avatars, Checks, Outcome, Standing},
     },
     secrecy::SecretString,
     serde_json::{Map, Value, json},
@@ -281,7 +281,7 @@ fn author(author: &Value, avatars: &Avatars) -> Value {
 }
 
 /// What a check's outcome counts as.
-fn outcome(check: &Value) -> &'static str {
+fn outcome(check: &Value) -> Outcome {
     let conclusion = check
         .get("conclusion")
         .or_else(|| check.get("state"))
@@ -291,15 +291,15 @@ fn outcome(check: &Value) -> &'static str {
         .and_then(Value::as_str)
         .is_some_and(|status| status != "COMPLETED");
     match conclusion {
-        _ if running && check.get("conclusion").is_none_or(Value::is_null) => "pending",
-        Some("SUCCESS") => "passed",
-        Some("NEUTRAL" | "SKIPPED") => "skipped",
+        _ if running && check.get("conclusion").is_none_or(Value::is_null) => Outcome::Pending,
+        Some("SUCCESS") => Outcome::Passed,
+        Some("NEUTRAL" | "SKIPPED") => Outcome::Skipped,
         None
         | Some(
             "PENDING" | "EXPECTED" | "QUEUED" | "IN_PROGRESS" | "WAITING" | "REQUESTED"
             | "COMPLETED",
-        ) => "pending",
-        Some(_) => "failed",
+        ) => Outcome::Pending,
+        Some(_) => Outcome::Failed,
     }
 }
 
@@ -359,7 +359,7 @@ fn pull_request(pr: &Value, avatars: &Avatars, details: bool) -> Value {
             .map(|check| {
                 json!({
                     "name": shape::text(check.get("name").or_else(|| check.get("context"))),
-                    "outcome": outcome(check),
+                    "outcome": outcome(check).as_str(),
                     "url": shape::url(check.get("detailsUrl").or_else(|| check.get("targetUrl"))),
                 })
             })

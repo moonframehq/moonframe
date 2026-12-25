@@ -1,6 +1,6 @@
 use {
     crate::{
-        Archive, Draft, GraphDraftCleanup, RemoteDraftSource, Result, StoredMime,
+        Archive, DeletionState, Draft, GraphDraftCleanup, RemoteDraftSource, Result, StoredMime,
         archive::canonical_address, display_text,
     },
     moonmail_core::{MessageId, ReplyAddresses},
@@ -149,7 +149,7 @@ impl Archive {
         Ok(())
     }
 
-    pub fn finish_graph_draft_cleanup(&mut self, id: i64, state: &str) -> Result<()> {
+    pub fn finish_graph_draft_cleanup(&mut self, id: i64, state: DeletionState) -> Result<()> {
         let tx = self.connection.transaction()?;
         tx.execute(
             "UPDATE graph_draft_cleanups SET state=?2 WHERE id=?1",

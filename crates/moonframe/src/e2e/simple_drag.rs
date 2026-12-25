@@ -1,4 +1,4 @@
-//! Simple's panel tabs and status line (`examples/simple/components`), dragged
+//! Simple's panel tabs and status line (`apps/simple/components`), dragged
 //! with the pointer as a user does.
 
 use super::*;
@@ -27,7 +27,7 @@ fn open_simple(cx: &mut TestAppContext) -> Window<'_> {
     let components = dir.path().join("components");
     std::fs::remove_file(&components).unwrap();
     std::fs::create_dir(&components).unwrap();
-    for from in ["app/components", "examples/simple/components"] {
+    for from in ["app/components", "apps/simple/components"] {
         for entry in std::fs::read_dir(root.join(from)).unwrap().flatten() {
             if entry.path().is_file() {
                 std::fs::copy(entry.path(), components.join(entry.file_name())).unwrap();

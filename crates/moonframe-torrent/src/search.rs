@@ -16,7 +16,11 @@
 //! `seeding` when bare.
 
 use {
-    crate::{format, model::Torrent, sync::Maindata},
+    crate::{
+        format,
+        model::{Status, Torrent},
+        sync::Maindata,
+    },
     std::{cmp::Ordering, collections::HashMap},
 };
 
@@ -56,7 +60,9 @@ enum Test {
     Category(String),
     Tracker(String),
     Private(bool),
-    State(String),
+    Status(Status),
+    /// Lowercase, looked for in the label its row shows.
+    Label(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -129,24 +135,22 @@ impl Search {
                         .is_some_and(|hosts| hosts.iter().any(|h| h.contains(host.as_str())))
             },
             Test::Private(private) => (t.private == Some(true)) == *private,
-            Test::State(state) => state_matches(t, state),
+            Test::Status(status) => t.in_status(*status),
+            Test::Label(label) => contains(t.look().0, label),
         }
     }
 }
 
 /// A status filter's id, one of its aliases, or a word of the row's label.
-fn state_matches(t: &Torrent, state: &str) -> bool {
-    let id = match state {
+fn state(word: String) -> Test {
+    let id = match word.as_str() {
         "paused" => "stopped",
         "error" | "errors" => "errored",
         "complete" | "done" => "completed",
         "uploading" => "seeding",
         other => other,
     };
-    if crate::model::STATUSES.iter().any(|(own, ..)| *own == id) {
-        return t.in_status(id);
-    }
-    contains(t.look().0, state)
+    Status::parse(id).map_or(Test::Label(word), Test::Status)
 }
 
 /// `needle` (lowercase) somewhere in `hay`, case aside, without allocating
@@ -243,7 +247,7 @@ fn condition(body: &str, quoted: bool) -> Option<Test> {
             "no" | "false" | "0" | "n" => Some(Test::Private(false)),
             _ => None,
         },
-        "state" | "status" | "is" => Some(Test::State(value_lower)),
+        "state" | "status" | "is" => Some(state(value_lower)),
         _ => None,
     }
 }

@@ -319,7 +319,7 @@ fn failed_deletion_metadata_check_leaves_untouched_operations_queued() {
     let ops = archive.remote_operations(None).expect("ops");
     assert_eq!(ops.len(), 2);
     assert!(
-        ops.iter().all(|op| op.state == "queued"),
+        ops.iter().all(|op| op.state.as_str() == "queued"),
         "untouched deletions must stay queued when interrupted"
     );
 
@@ -329,7 +329,7 @@ fn failed_deletion_metadata_check_leaves_untouched_operations_queued() {
         .expect("second sync deletes both");
     let ops_after = archive.remote_operations(None).expect("ops after");
     assert!(
-        ops_after.iter().all(|op| op.state == "done"),
+        ops_after.iter().all(|op| op.state.as_str() == "done"),
         "both queued deletions should complete on retry"
     );
     server.with_state(|st| {

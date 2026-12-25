@@ -1,7 +1,7 @@
 use {
     super::*,
-    chrono::{Datelike, LocalResult, NaiveTime, TimeDelta, TimeZone},
-    chrono_tz::Tz,
+    moonkit_schedule::{Days, Missed, State, Timing, Trigger, UnixMillis},
+    serde::Deserialize,
 };
 
 pub(super) fn instant(s: &str) -> Result<i64> {
@@ -26,74 +26,130 @@ pub(super) fn ttl(delivery: &V) -> Result<Option<i64>> {
     Ok(Some(seconds))
 }
 
-/// Interval occurrences stay anchored to the scheduled instant, even after sleep.
-pub(super) fn next(trigger: &V, anchor: i64, after: i64) -> Result<Option<i64>> {
-    match text(trigger, "kind") {
-        "manual" => Ok(None),
-        "at" => Ok(Some(instant(text(trigger, "at"))?).filter(|&t| t > after)),
-        "every" => {
-            let step = number(trigger, "seconds");
-            ensure!((60..=2592000).contains(&step), "invalid");
-            Ok(Some(anchor + ((after - anchor).max(0) / step + 1) * step))
+/// A plan's trigger. The catalog checks its shape but not, say, that its zone
+/// exists, so callers get the error code `invalid`, with the reason under it.
+pub(super) fn trigger(plan: &V) -> Result<Trigger> {
+    read(&plan["trigger"]).context("invalid")
+}
+
+fn read(v: &V) -> Result<Trigger> {
+    Ok(match text(v, "kind") {
+        "manual" => Trigger::Manual,
+        "at" => Trigger::At {
+            at: UnixMillis::from_secs(instant(text(v, "at"))?),
         },
-        "calendar" => {
-            let zone = text(trigger, "zone")
-                .parse::<Tz>()
-                .map_err(|_| anyhow::anyhow!("invalid"))?;
-            let time = NaiveTime::parse_from_str(text(trigger, "time"), "%H:%M")?;
-            let today = DateTime::from_timestamp(after, 0)
-                .context("invalid")?
-                .with_timezone(&zone)
-                .date_naive();
-            for d in 0..=14 {
-                let date = today + TimeDelta::days(d);
-                let day = date.weekday().to_string().to_lowercase();
-                if trigger["days"]
-                    .as_array()
-                    .is_some_and(|a| !a.iter().any(|v| v == &day))
-                {
-                    continue;
-                }
-                let local = date.and_time(time);
-                for minute in 0..=1440 {
-                    let at = match zone.from_local_datetime(&(local + TimeDelta::minutes(minute))) {
-                        LocalResult::None => continue,
-                        LocalResult::Single(t) | LocalResult::Ambiguous(t, _) => t.timestamp(),
-                    };
-                    if at > after {
-                        return Ok(Some(at));
-                    }
-                    break;
-                }
-            }
-            bail!("invalid")
+        "every" => {
+            let seconds = number(v, "seconds");
+            ensure!((60..=2592000).contains(&seconds), "invalid");
+            Trigger::every_secs(seconds.unsigned_abs())?
+        },
+        "calendar" => Trigger::Calendar {
+            time: text(v, "time").parse()?,
+            days: days(&v["days"])?,
+            zone: text(v, "zone").parse()?,
         },
         _ => bail!("invalid"),
+    })
+}
+
+fn days(v: &V) -> Result<Days> {
+    if v == "daily" {
+        return Ok(Days::DAILY);
     }
+    Ok(Days::deserialize(v)?)
+}
+
+/// The first occurrence after `now`, in seconds as jobs keep it.
+pub(super) fn next(plan: &V, now: i64) -> Result<Option<i64>> {
+    let next = trigger(plan)?.next_after(UnixMillis::from_secs(now), None);
+    Ok(next.map(UnixMillis::as_secs))
+}
+
+/// Where an active job stands. A run starts and ends in one transaction, so
+/// a stored job is never running.
+pub(super) fn timing(job: &V) -> Timing {
+    let at = |key: &str| job[key].as_i64().map(UnixMillis::from_secs);
+    Timing {
+        state: State::Active,
+        next_at: at("next"),
+        running: None,
+        expires_at: at("expires"),
+    }
+}
+
+/// A plan skips an occurrence missed by a minute or more, if it asks to.
+pub(super) fn missed(plan: &V) -> Missed {
+    if plan["missed"] == "skip" {
+        return Missed::Skip { after_ms: 60_000 };
+    }
+    Missed::Latest
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn civil_time() -> Result<()> {
-        let mut calendar =
-            json!({"kind":"calendar","zone":"America/Los_Angeles","time":"02:30","days":"daily"});
-        let spring = instant("2026-03-08T09:00:00Z")?;
+    fn plans_read_as_triggers() -> Result<()> {
+        let read = |trigger: V| read(&trigger);
+        assert_eq!(read(json!({"kind":"manual"}))?, Trigger::Manual);
         assert_eq!(
-            next(&calendar, spring, spring)?,
-            Some(instant("2026-03-08T10:00:00Z")?)
+            read(json!({"kind":"every","seconds":60}))?,
+            Trigger::every_secs(60)?
         );
-        calendar["time"] = json!("01:30");
-        let fall = instant("2026-11-01T08:30:00Z")?;
+        // A plan may be precise to less than a second: it waits for the next.
         assert_eq!(
-            next(&calendar, fall, fall)?,
-            Some(instant("2026-11-02T09:30:00Z")?)
+            read(json!({"kind":"at","at":"2026-03-08T09:00:00.2Z"}))?,
+            Trigger::At {
+                at: UnixMillis::from_secs(instant("2026-03-08T09:00:01Z")?)
+            }
         );
-        assert_eq!(
-            next(&json!({"kind":"every","seconds":60}), 20, 199)?,
-            Some(200)
-        );
+        for (days, expected) in [
+            (json!("daily"), Days::DAILY),
+            (json!(["sun", "sat"]), Days::WEEKENDS),
+        ] {
+            let plan = json!({"kind":"calendar","zone":"Europe/Paris","time":"02:30","days":days});
+            let expected = Trigger::Calendar {
+                time: "02:30".parse()?,
+                days: expected,
+                zone: "Europe/Paris".parse()?,
+            };
+            assert_eq!(read(plan)?, expected);
+        }
         Ok(())
+    }
+
+    #[test]
+    fn a_calendar_runs_once_a_day_across_clock_changes() -> Result<()> {
+        for (time, now, expected) in [
+            // 02:30 does not exist that day: it runs when the clocks land, at 03:00.
+            ("02:30", "2026-03-08T09:00:00Z", "2026-03-08T10:00:00Z"),
+            ("02:30", "2026-03-08T10:00:00Z", "2026-03-09T09:30:00Z"),
+            // 01:30 comes twice that day: it runs the first time only.
+            ("01:30", "2026-11-01T08:00:00Z", "2026-11-01T08:30:00Z"),
+            ("01:30", "2026-11-01T08:30:00Z", "2026-11-02T09:30:00Z"),
+        ] {
+            let plan = json!({"trigger":{"kind":"calendar","zone":"America/Los_Angeles","time":time,"days":"daily"}});
+            assert_eq!(
+                next(&plan, instant(now)?)?,
+                Some(instant(expected)?),
+                "{now}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn plans_the_catalog_would_refuse_are_errors() {
+        for trigger in [
+            json!({"kind":"every","seconds":59}),
+            json!({"kind":"cron","expr":"0 9 * * *"}),
+            json!({"kind":"calendar","zone":"Mars/Olympus","time":"09:00","days":"daily"}),
+            json!({"kind":"calendar","zone":"UTC","time":"09:00","days":[]}),
+            json!({}),
+        ] {
+            let error = super::trigger(&json!({"trigger":trigger})).err();
+            assert_eq!(error.map(|e| e.to_string()).as_deref(), Some("invalid"));
+        }
     }
 }
