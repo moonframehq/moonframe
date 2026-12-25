@@ -321,9 +321,9 @@ class CompileCache(unittest.TestCase):
         path.chmod(0o755)
         return path
 
-    def compile(self, cache, code=0):
+    def compile(self, cache, code=0, program=None):
         env = {**os.environ, "RUNNER_TEMP": str(self.temp), "GITHUB_STEP_SUMMARY": str(self.summary),
-               "CI_COMPILE_CACHE": str(self.script("cache", f"echo call >> {self.calls}\n{cache}"))}
+               "CI_COMPILE_CACHE": str(program or self.script("cache", f"echo call >> {self.calls}\n{cache}"))}
         ran = subprocess.run([ROOT / "scripts/ci-rustc-wrapper.sh", self.compiler, "a b", str(code)],
                              env=env, capture_output=True, text=True)
         return ran.returncode, ran.stdout, ran.stderr
@@ -340,6 +340,17 @@ class CompileCache(unittest.TestCase):
             self.assertEqual(self.compile(fails, code), (code, "compiled a b\n", "warned\n"))
         self.assertEqual(self.calls.read_text().count("call"), 1, "asked once a job")
         self.assertEqual(self.summary.read_text().count("no route"), 1)
+
+    def test_a_job_builds_without_a_cache_that_cannot_run(self):
+        missing = self.temp / "missing"
+        unrunnable = self.script("unrunnable", "exit 0")
+        unrunnable.chmod(0o644)
+        # The runner's own wrapper runs, and finds no sccache.
+        for cache in (missing, unrunnable, self.script("wrapper", f'exec "{missing}" "$@"')):
+            (self.temp / "compile-cache-off").unlink(missing_ok=True)
+            self.summary.unlink(missing_ok=True)
+            self.assertEqual(self.compile("", 1, cache), (1, "compiled a b\n", "warned\n"))
+            self.assertIn("can't run", self.summary.read_text())
 
 
 class JobCompletedHook(unittest.TestCase):

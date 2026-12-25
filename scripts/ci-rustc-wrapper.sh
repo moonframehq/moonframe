@@ -18,7 +18,12 @@ said=$(mktemp "$RUNNER_TEMP/compile-XXXXXX") || exec "$@"
 "$CI_COMPILE_CACHE" "$@" 2>"$said"
 code=$?
 problem=
-(( code == 0 )) || problem=$(grep -m 1 '^sccache: error' "$said")
+case $code in
+  0) ;;
+  # It is missing or can't run, which no compiler answers with.
+  126 | 127) problem="$CI_COMPILE_CACHE can't run (exit $code)" ;;
+  *) problem=$(grep -m 1 '^sccache: error' "$said") ;;
+esac
 if [[ -z $problem ]]; then
   cat "$said" >&2
   rm -f "$said"
