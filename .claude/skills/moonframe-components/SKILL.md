@@ -493,7 +493,9 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`dot-chart`](#dot-chart) | Data | A daily or weekly count compared with the period before (signups, orders), where the squares' rhythm reads better than smooth bars. For stacked counts by kind use `bar-chart`; for a balance against a floor use `forecast-chart`; for a trend line use `ui.line`. |
 | [`embed-card`](#embed-card) | Data | Unfurled links, bot notifications, or structured attachment summaries inside a chat message. For a compact single-line linked record use `record-card`; for an attached file use `file-card`; for a gallery of photos or videos use `media-grid`. |
 | [`file-card`](#file-card) | Data | Attachments on a task, a comment or a message, in a grid of tiles or a list of rows, while they upload and after. For the area files are dropped on use `dropzone`; for a file in a tree use `tree` with `file-icon`; for a picture to look at closely use `image-viewer`. |
+| [`file-columns`](#file-columns) | Data | Walking a deep hierarchy of folders and files with every level in sight. For one tree that folds use `tree`; for a project's files beside an editor use `file-tree`. |
 | [`file-icon`](#file-icon) | Data | Beside a file name in a tree, a tab or a list of changes. For a generic icon use `ui.icon`. |
+| [`file-preview`](#file-preview) | Data | Beside a list of files, for the one selected: after `file-columns`, or as an inspector. For reading a whole file use `code-view` or `document`; for a picture alone `image-viewer`. |
 | [`flow-diagram`](#flow-diagram) | Data | Explain how the parts of a system talk to each other, and what moves between them now: a request path, a cache miss, a retry, a pipeline. The caller places each node in a grid cell, so the same diagram fits a side panel and a full pane. Pass a growing `time` to move the tokens; leave it out for a still diagram. For a line of commits use `commit-graph`; for a tree use `tree`; for places on a map use `route-map`. |
 | [`forecast-chart`](#forecast-chart) | Data | A balance or capacity projected over weeks or months against a minimum (cash against a floor, stock against a reorder point). For counts per bucket, stacked by kind, use `bar-chart`; for a small trend use `sparkline` or `ui.line`. |
 | [`gantt`](#gantt) | Data | A project's schedule or timeline: when tasks run, how far they are, what waits on what. For events placed in hours use `week-calendar`; for a dated list of events use `timeline`; for a board by status use `kanban-column`. |
@@ -3125,6 +3127,44 @@ file_card { name = "notes.md", detail = "Markdown · 3 KB", layout = "row", remo
 
 A whole mod using it, with state: `app/components/demos/file-card.luau`.
 
+#### `file-columns`
+
+**File Columns.** Folders side by side, as in the Finder's column view: each column lists the folder picked in the one before.
+
+**When:** Walking a deep hierarchy of folders and files with every level in sight. For one tree that folds use `tree`; for a project's files beside an editor use `file-tree`.
+
+| Prop | Meaning |
+| --- | --- |
+| `after` | what stands after the last column, such as `file-preview`: scrolled to, so give it only while there is something to see |
+| `class` | a class more for each column, such as one with a transition |
+| `columns` | the folders, outermost first: { path, entries = { { name, path, dir?, hidden? } }, child? (the path picked in it), active? (it has the selection), selection? ({ [path] = any }), loading?, error? } |
+| `empty` | text of an empty folder |
+| `event` | key of a row's msg, default "pick": { pick = path, parent, index, dir } and the keys held |
+| `icon` | function(entry, lit) drawing a row's icon, `lit` on the accent colour; default `file-icon` |
+| `id` | names its lists; two in one mod need two |
+| `range` | sent as the active column scrolls, as `ui.list`'s |
+| `reveal` | row to scroll to in the active column |
+| `row` | function(row, entry, index, column) that adds to a row's table (a drag, a menu) and returns its element |
+| `to` | the mod to send it to, if not the drawing one |
+| `width` | each column's width (default 224) |
+
+**Styles:** `.file-columns-chevron` `.file-columns-column` `.file-columns-note` `.file-columns-row` `.file-columns-row:hover` `.file-columns-row:open` `.file-columns-row:picked`
+
+```lua
+local file_columns = use "file-columns"
+local file_preview = use "file-preview"
+
+file_columns {
+	columns = {
+		{ path = "/trip", entries = trip, child = "/trip/photos" },
+		{ path = "/trip/photos", entries = photos, child = "/trip/photos/beach.jpg", active = true },
+	},
+	after = file_preview { file = beach, image = "/cache/beach.png" },
+}
+-- update: msg.pick is the clicked path; msg.dir says whether to open it as
+-- the next column. `child` and `active` say which rows are highlighted.
+```
+
 #### `file-icon`
 
 **File Icon.** A file's or folder's icon, coloured by its type, as an editor's file tree shows it.
@@ -3141,6 +3181,27 @@ A whole mod using it, with state: `app/components/demos/file-card.luau`.
 local file_icon = use "file-icon"
 
 file_icon { name = "app.go" }
+```
+
+#### `file-preview`
+
+**File Preview.** A file's picture or the start of its text, with its name, kind, size, dates and folder.
+
+**When:** Beside a list of files, for the one selected: after `file-columns`, or as an inspector. For reading a whole file use `code-view` or `document`; for a picture alone `image-viewer`.
+
+| Prop | Meaning |
+| --- | --- |
+| `actions` | buttons under it |
+| `file` | { name, path?, parent?, kind?, size_label?, created_label?, modified_label?, preview_kind? = "image" \| "text", text?, error? }, as the `fs` provider's `preview`; nil leaves the space empty |
+| `height` | the picture's or text's height (default 210) |
+| `image` | the picture's path, when `preview_kind` is "image" |
+
+**Styles:** `.file-preview-blank` `.file-preview-text`
+
+```lua
+local file_preview = use "file-preview"
+
+file_preview { file = { kind = "Markdown Document", modified_label = "Yesterday at 18:04", name = "packing.md", parent = "/trip", preview_kind = "text", size_label = "1.2 KB", text = "# Packing\n\n- Tent\n- Two lamps\n- The good knife" } }
 ```
 
 #### `flow-diagram`
