@@ -1,9 +1,13 @@
--- Plan usage in the status bar, and a sheet with the details when it is
+-- Plan usage in the status line, and a sheet with the details when it is
 -- clicked: each AI service signed in here (Claude, Codex, Copilot, ...),
 -- from the `usage` provider (`app.usage`). Configured services and host
 -- errors stay reachable even before there are numbers.
+--
+-- The line takes one of four looks (`usage-chip`), picked on the plugin's
+-- settings page (`usage-settings`), which hears it on `usage/look`.
 
 local usage_bar = use "usage-bar"
+local usage_chip = use "usage-chip"
 
 local SHEET_WIDTH = 340
 -- Leave room for the status bar and popover padding in a 400px window.
@@ -11,10 +15,16 @@ local SHEET_MAX_HEIGHT = 300
 -- The sheet's padding on each side, from the `popover` rule in style.luau.
 local SHEET_PADDING = 16
 local INNER = SHEET_WIDTH - 2 * SHEET_PADDING
--- Windows a status bar widget names at most; the sheet lists the rest.
-local BAR_WINDOWS = 2
+type Look = "detailed" | "tightest" | "pills" | "quiet"
 
-type State = { open: boolean, tab: string?, epoch: number }
+local LOOKS: { [string]: boolean } = { detailed = true, tightest = true, pills = true, quiet = true }
+
+type State = { open: boolean, tab: string?, epoch: number, look: Look }
+
+-- What the settings page shows; kept by the app.
+local function look_now(state: State): any
+	return { to = "topic:usage/look", msg = state.look }
+end
 
 -- Bind only visible navigation. Keep the service lookup in this instance,
 -- never in public targets or saved state. A reused slot gets a fresh handle
@@ -74,39 +84,43 @@ local function find(usage: any, id: string?): any
 	return nil
 end
 
-local function mark(provider: any)
-	if provider.icon then
-		return ui.icon { name = provider.icon, class = "status-text" }
-	end
-	return ui.text { provider.name, class = "status-label" }
-end
-
--- One service in the status bar: its logo, a bar for its tightest window,
--- and its first windows' use and reset.
-local function widget(state: State, index: number, provider: any)
-	local parts = {}
-	for index, window in provider.windows do
-		if index > BAR_WINDOWS then
-			break
-		end
-		parts[index] = window.label
-	end
-	local balance = provider.balances[1]
-	local label = if #parts > 0
-		then table.concat(parts, " · ")
-		elseif balance then `{balance.label}: {balance.text}`
-		elseif provider.access then "Allow access"
-		elseif provider.error then "Unavailable"
-		else "No usage yet"
-	return bind(state, index, "usage.toggle", provider.id).row(state, ui.row {
+-- One service in the status line, in the look picked; nil is `quiet`'s
+-- calm mark, which opens the sheet on the first service.
+local function widget(state: State, index: number, provider: any, first: string?, tooltip: string?)
+	return bind(state, index, "usage.toggle", if provider then provider.id else first).row(state, ui.row {
 		class = "usage-widget",
 		align = "center",
-		gap = "small",
-		tooltip = provider.error,
-		mark(provider),
-		provider.used and bar(provider.used, 28, provider.severity ~= "normal"),
-		ui.text { label, class = "status-text" },
+		tooltip = provider and provider.error,
+		usage_chip { provider = provider, look = state.look, tooltip = tooltip },
 	})
+end
+
+-- The services the line shows, tightest first, and for `quiet` with none
+-- near its limit, what its calm mark says under the pointer.
+local function shown_on_line(state: State, usage: any): ({ any }, string?)
+	local providers: { any } = {}
+	for _, id in usage.headline do
+		local provider = find(usage, id)
+		if provider then
+			table.insert(providers, provider)
+		end
+	end
+	if state.look == "tightest" then
+		return { providers[1] }, nil
+	elseif state.look ~= "quiet" then
+		return providers, nil
+	end
+	local close, all = {}, {}
+	for _, provider in providers do
+		table.insert(all, `{provider.name} {math.floor((provider.used or 0) * 100 + 0.5)}%`)
+		if provider.severity ~= "normal" then
+			table.insert(close, provider)
+		end
+	end
+	if #close > 0 or #providers == 0 then
+		return close, nil
+	end
+	return { false }, table.concat(all, " · ")
 end
 
 local function window(entry: any)
@@ -282,13 +296,17 @@ end
 
 return mod {
 	region = "status",
+	title = "Usage",
 
-	init = function(previous: State?): State
-		return {
+	init = function(previous: State?)
+		local look = previous and previous.look
+		local state: State = {
 			open = if previous then previous.open else false,
 			tab = previous and previous.tab,
 			epoch = ((previous and previous.epoch) or 0) + 1,
+			look = if look and LOOKS[look] then look else "detailed",
 		}
+		return state, { look_now(state) }
 	end,
 
 	update = function(state: State, msg: any)
@@ -305,6 +323,14 @@ return mod {
 				return
 			end
 			msg = choice
+		end
+		if type(msg) == "table" and type(msg.look) == "string" then
+			if not LOOKS[msg.look] or msg.look == state.look then
+				return
+			end
+			state.look = msg.look
+			table.clear(bindings)
+			return state, { look_now(state) }
 		end
 		local open, tab = state.open, state.tab
 		if type(msg) == "table" and msg.open then
@@ -337,15 +363,13 @@ return mod {
 			host = usage.host
 		end
 		local widgets: { Element } = {}
-		for _, id in usage.headline do
-			local provider = find(usage, id)
-			if provider then
-				table.insert(widgets, widget(state, #widgets + 1, provider))
-			end
+		local line, tooltip = shown_on_line(state, usage)
+		for _, provider in line do
+			table.insert(widgets, widget(state, #widgets + 1, provider or nil, usage.headline[1], tooltip))
 		end
 		local shown = find(usage, state.tab) or find(usage, usage.headline[1]) or usage.providers[1]
 		if #widgets == 0 then
-			table.insert(widgets, if shown then widget(state, 1, shown) else bind(state, 1, "usage.toggle", nil).row(state, ui.row {
+			table.insert(widgets, if shown then widget(state, 1, shown, nil) else bind(state, 1, "usage.toggle", nil).row(state, ui.row {
 				class = "usage-widget",
 				tooltip = usage.error,
 				ui.text { "Usage unavailable", class = "status-text" },
