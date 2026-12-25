@@ -167,11 +167,11 @@ fn restored_trash_message_is_marked_stale_and_not_deleted() {
 
     let ops = archive.remote_operations(None).expect("expunge ops");
     assert!(
-        ops.iter().any(|op| op.state == "stale"),
+        ops.iter().any(|op| op.state.as_str() == "stale"),
         "restored message op should be marked stale"
     );
     assert!(
-        ops.iter().any(|op| op.state == "done"),
+        ops.iter().any(|op| op.state.as_str() == "done"),
         "still-trashed message op should be marked done"
     );
 }

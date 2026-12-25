@@ -279,8 +279,8 @@ fn restored_message_in_outlook_is_marked_stale_and_not_deleted() -> TestResult {
     assert!(server.message("imm-delete").is_none());
 
     let ops = archive.remote_operations(None)?;
-    assert!(ops.iter().any(|op| op.state == "stale"));
-    assert!(ops.iter().any(|op| op.state == "done"));
+    assert!(ops.iter().any(|op| op.state.as_str() == "stale"));
+    assert!(ops.iter().any(|op| op.state.as_str() == "done"));
     Ok(())
 }
 

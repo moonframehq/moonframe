@@ -106,9 +106,13 @@ fn version_fifteen_upgrade_keeps_queued_operations_as_moves() -> Result {
     db.execute_batch("DROP TABLE occurrence_keywords; DROP TABLE keyword_labels; DROP TABLE keyword_operations; ALTER TABLE move_operations DROP COLUMN kind; PRAGMA user_version=15;")?;
     let mut archive = Archive::open(dir.path())?;
     let operation = archive.pending_moves("a")?.remove(0);
-    assert_eq!(operation.kind, "move");
+    assert_eq!(operation.kind.as_str(), "move");
     assert!(archive.claim_move(operation.id)?);
-    archive.finish_move(operation.id, "done", "acknowledged")?;
+    archive.finish_move(
+        operation.id,
+        moonmail_store::OperationState::Done,
+        "acknowledged",
+    )?;
     assert!(archive.page(&MailQuery::default(), 10)?.rows.is_empty());
     Ok(())
 }
@@ -312,7 +316,7 @@ fn a_queued_move_shows_filed_at_once_and_a_failed_one_comes_back() -> Result {
     }
     assert_eq!(archive.move_operations()?[0].finished, None, "running");
     // The server refused it: the message is back where it was.
-    archive.finish_move(operation, "failed", "Refused")?;
+    archive.finish_move(operation, moonmail_store::OperationState::Failed, "Refused")?;
     let settled = &archive.move_operations()?[0];
     assert!(settled.finished.is_some_and(|at| at >= settled.created));
     assert_eq!(listed(&archive, folder(inbox))?.len(), 2);
@@ -369,7 +373,7 @@ fn undo_cancels_a_queued_move_and_reverses_a_finished_one() -> Result {
         if let Some(uid) = reported {
             archive.record_move_copy(moved, 7, uid)?;
         }
-        archive.finish_move(moved, "done", "acknowledged")?;
+        archive.finish_move(moved, moonmail_store::OperationState::Done, "acknowledged")?;
         Ok(moved)
     };
     let find = |archive: &Archive, id| -> Result<_> {
@@ -385,7 +389,7 @@ fn undo_cancels_a_queued_move_and_reverses_a_finished_one() -> Result {
     let queued = archive.move_operations()?[0].id;
     assert!(listed(&archive, inbox)?.is_empty());
     assert_eq!(archive.undo_move(queued)?, "INBOX");
-    assert_eq!(archive.move_operations()?[0].state, "cancelled");
+    assert_eq!(archive.move_operations()?[0].state.as_str(), "cancelled");
     assert_eq!(listed(&archive, inbox)?, [id]);
     assert!(archive.pending_moves("a")?.is_empty());
 

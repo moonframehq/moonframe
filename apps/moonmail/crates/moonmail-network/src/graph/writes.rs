@@ -5,6 +5,7 @@ use {
     },
     crate::{Service, WriteAccess, store::SyncStore},
     moonmail_core::{FolderChange, MailboxRole},
+    moonmail_store::{DeletionState, KeywordState, OperationState, TransferKind},
     serde::Deserialize,
     serde_json::json,
 };
@@ -215,7 +216,7 @@ impl Client {
             }
             for op in ops {
                 after = op.id;
-                if op.state != "queued" || op.epoch != 0 {
+                if op.state != KeywordState::Queued || op.epoch != 0 {
                     continue;
                 }
                 boundary()?;
@@ -300,7 +301,7 @@ impl Client {
             };
             let remote = store.reader().graph_remote(account, op.uid)?;
             if store.write_low("claim_move", move |archive| archive.claim_move(op_id))? {
-                let outcome = if op.kind == "copy" {
+                let outcome = if op.kind == TransferKind::Copy {
                     self.copy_message(access, &remote, dest).map(|_| ())
                 } else if source == dest {
                     Ok(())
@@ -465,23 +466,23 @@ impl Client {
                 match status {
                     DeleteCheck::Stale => {
                         store.write_low("finish_expunge", move |archive| {
-                            archive.finish_expunge(op_id, "stale")
+                            archive.finish_expunge(op_id, DeletionState::Stale)
                         })?;
                     },
                     DeleteCheck::AlreadyGone => {
                         store.write_low("finish_expunge", move |archive| {
-                            archive.finish_expunge(op_id, "done")
+                            archive.finish_expunge(op_id, DeletionState::Done)
                         })?;
                     },
                     DeleteCheck::InTargetFolder => match self.delete_message(access, &op.email) {
                         Ok(()) | Err(GraphError::NotFound) => {
                             store.write_low("finish_expunge", move |archive| {
-                                archive.finish_expunge(op_id, "done")
+                                archive.finish_expunge(op_id, DeletionState::Done)
                             })?;
                         },
                         Err(GraphError::Rejected(_)) => {
                             store.write_low("finish_expunge", move |archive| {
-                                archive.finish_expunge(op_id, "unsupported")
+                                archive.finish_expunge(op_id, DeletionState::Unsupported)
                             })?;
                         },
                         Err(error) => return Err(error.into()),
@@ -498,17 +499,23 @@ enum DeleteCheck {
     Stale,
 }
 
-fn operation_result(result: &Result<()>) -> (&'static str, &'static str) {
+fn operation_result(result: &Result<()>) -> (OperationState, &'static str) {
     match result {
-        Ok(()) => ("done", "Microsoft Graph acknowledged the change"),
+        Ok(()) => (
+            OperationState::Done,
+            "Microsoft Graph acknowledged the change",
+        ),
         Err(
             GraphError::Rejected(_)
             | GraphError::NotFound
             | GraphError::Unauthorized
             | GraphError::Blocked(_),
-        ) => ("failed", "Microsoft Graph rejected the change"),
+        ) => (
+            OperationState::Failed,
+            "Microsoft Graph rejected the change",
+        ),
         Err(_) => (
-            "unknown",
+            OperationState::Unknown,
             "Microsoft Graph response was interrupted; inspect the folder before retrying",
         ),
     }
