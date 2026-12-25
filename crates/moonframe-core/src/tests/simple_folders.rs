@@ -147,6 +147,9 @@ fn a_folder_opens_beside_its_own_and_a_file_shows_what_it_is() {
     assert_eq!(picture.unwrap().get("selected"), Some(&2.into()));
     let asked = act(&mut ws, &browser, "open".into());
     assert_eq!(asked, [map([("open", path)])]);
+    // The folder is only ever shown: opening one that is an app starts it.
+    let asked = act(&mut ws, &browser, "reveal".into());
+    assert_eq!(asked, [map([("reveal", "/home/trip".into())])]);
 }
 
 #[test]

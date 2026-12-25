@@ -11,6 +11,10 @@
 //!   `open_dir`, `watch`, `preview`, `thumbs`, `show_hidden`, and `open`,
 //!   which opens a file in its default app. Everything that would change a
 //!   file is left out, whoever asks.
+//! - `{ reveal = "<path>" }` shows it in the system's file browser, and never
+//!   opens it. `open` does the same for what would run rather than be read: an
+//!   app, or a file marked executable. Who wrote the window chose the path, so
+//!   a click on it must not start a program.
 //! - `{ folder = false }` says this one was closed for others, opened since:
 //!   `look` opens it again.
 //!
@@ -23,6 +27,7 @@ use {
     moonframe_providers::{Event, Mods, Origin},
     std::{
         path::{Path, PathBuf},
+        process::Command,
         sync::Arc,
     },
 };
@@ -101,7 +106,12 @@ impl Native for Folders {
             let Some(session) = self.open.first_mut() else {
                 return;
             };
-            session.fs.receive(&session.host, from, looks_only(message));
+            let (looks, revealed) = looks_only(message);
+            session.fs.receive(&session.host, from, looks);
+            if let Some(path) = revealed {
+                // Its own thread, as it waits for the command to end.
+                std::thread::spawn(move || reveal(&path));
+            }
         } else {
             host.send(from, Data::map([("folder", false.into())]));
         }
@@ -156,7 +166,8 @@ impl Folders {
     }
 }
 
-/// The folder to open for `asked`, and the file in it when it is one.
+/// The folder to open for `asked`, and the file in it when it is one. An app
+/// is a file here, as in the Finder, though it is a folder on disk.
 fn place(asked: &str) -> Option<(PathBuf, Option<PathBuf>)> {
     let asked = asked.trim();
     let path = match asked.strip_prefix('~') {
@@ -171,19 +182,87 @@ fn place(asked: &str) -> Option<(PathBuf, Option<PathBuf>)> {
     if !path.is_absolute() {
         return None;
     }
-    if path.is_dir() {
+    if path.is_dir() && !package(&path) {
         return Some((path, None));
     }
     path.exists()
         .then(|| Some((path.parent()?.to_owned(), Some(path.clone()))))?
 }
 
-fn looks_only(message: Data) -> Data {
+#[cfg(all(feature = "fs", target_os = "macos"))]
+fn package(path: &Path) -> bool {
+    (super::file_services::SERVICES.package)(path)
+}
+
+#[cfg(not(all(feature = "fs", target_os = "macos")))]
+fn package(_: &Path) -> bool {
+    false
+}
+
+/// What of `message` only looks around, and what to show in the system's file
+/// browser: what was asked to be, or to be opened when that could run it.
+fn looks_only(message: Data) -> (Data, Option<PathBuf>) {
     let Data::Map(mut fields) = message else {
-        return Data::Nil;
+        return (Data::Nil, None);
     };
+    let path = |value: &Data| {
+        let path = PathBuf::from(value.as_str()?);
+        path.is_absolute().then_some(path)
+    };
+    let mut revealed = fields.get("reveal").and_then(path);
+    if let Some(asked) = fields.get("open") {
+        let asked = path(asked);
+        if asked.as_deref().is_none_or(runs) {
+            fields.remove("open");
+            revealed = revealed.or(asked);
+        }
+    }
     fields.retain(|key, _| LOOKS.contains(&key.as_str()));
-    Data::Map(fields)
+    (Data::Map(fields), revealed)
+}
+
+/// Whether opening `path` could start a program: an app and any other folder,
+/// or a file marked executable.
+fn runs(path: &Path) -> bool {
+    let Ok(meta) = path.metadata() else {
+        return false;
+    };
+    #[cfg(unix)]
+    let executable = std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o111 != 0;
+    #[cfg(not(unix))]
+    let executable = (path.extension().and_then(|end| end.to_str())).is_some_and(|end| {
+        [
+            "bat", "cmd", "com", "exe", "js", "lnk", "msi", "ps1", "scr", "vbs",
+        ]
+        .contains(&end.to_ascii_lowercase().as_str())
+    });
+    meta.is_dir() || executable
+}
+
+/// Shows `path` in the system's file browser, without opening it.
+fn reveal(path: &Path) {
+    let mut command = if cfg!(target_os = "macos") {
+        let mut command = Command::new("/usr/bin/open");
+        command.arg("-R").arg(path);
+        command
+    } else {
+        // These take a folder: this one, or the one the file is in.
+        let folder = if path.is_dir() {
+            path
+        } else {
+            path.parent().unwrap_or(path)
+        };
+        let mut command = Command::new(if cfg!(windows) {
+            "explorer"
+        } else {
+            "xdg-open"
+        });
+        command.arg(folder);
+        command
+    };
+    if let Err(error) = command.status() {
+        tracing::warn!("cannot show {}: {error}", path.display());
+    }
 }
 
 #[cfg(test)]
@@ -295,6 +374,48 @@ mod tests {
         until(&told, "missing", |_, msg| msg.get("missing").is_some());
         assert_eq!(place("Downloads"), None);
         assert!(place("~/").is_some_and(|(home, file)| home.is_dir() && file.is_none()));
+    }
+
+    #[test]
+    fn what_would_run_is_shown_and_not_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("budget.csv");
+        fs::write(&file, "").unwrap();
+        let app = dir.path().join("Trip.app");
+        fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+        let nothing = Data::Map(Default::default());
+
+        let opened = ask("open", &file);
+        assert_eq!(looks_only(opened.clone()), (opened, None));
+        for key in ["open", "reveal"] {
+            let asked = looks_only(ask(key, &app));
+            assert_eq!(asked, (nothing.clone(), Some(app.clone())));
+        }
+        assert_eq!(
+            looks_only(ask("open", Path::new("~/Trip.app"))),
+            (nothing.clone(), None)
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let script = dir.path().join("trip.command");
+            fs::write(&script, "").unwrap();
+            fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+            let link = dir.path().join("notes");
+            std::os::unix::fs::symlink(&script, &link).unwrap();
+            for path in [script, link] {
+                assert_eq!(
+                    looks_only(ask("open", &path)),
+                    (nothing.clone(), Some(path))
+                );
+            }
+        }
+        // An app is picked in its folder, not looked into.
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            place(app.to_str().unwrap()),
+            Some((dir.path().to_owned(), Some(app)))
+        );
     }
 
     #[test]

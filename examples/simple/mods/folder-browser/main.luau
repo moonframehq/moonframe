@@ -248,7 +248,7 @@ local function bar(state: State, folders: { string }): Element
 		icon_button { icon = "arrow-up", size = "small", tooltip = "Enclosing Folder", disabled = folders[1] == "/" and #folders == 1, msg = "up" },
 		ui.row { grow = true, gap = "none", align = "center", scroll = "x", scrollbar = false, table.unpack(crumbs) },
 		icon_button { icon = if state.hidden then "eye" else "eye-off", size = "small", tooltip = if state.hidden then "Hide Hidden Files" else "Show Hidden Files", active = state.hidden, msg = "hidden" },
-		icon_button { icon = "external-link", size = "small", tooltip = "Open in the System's File Browser", msg = "reveal" },
+		icon_button { icon = "external-link", size = "small", tooltip = "Show in the System's File Browser", msg = "reveal" },
 	}
 end
 
@@ -315,7 +315,7 @@ return mod<<State>> {
 			state.hidden = not state.hidden
 			return state, { { to = FOLDERS, msg = { show_hidden = state.hidden } } }
 		elseif msg == "reveal" then
-			return state, { { to = FOLDERS, msg = { open = state.at } } }
+			return state, { { to = FOLDERS, msg = { reveal = state.at } } }
 		elseif msg == "open" then
 			return state, if state.file then { { to = FOLDERS, msg = { open = state.file } } } else nil
 		elseif msg == "dismiss" then
