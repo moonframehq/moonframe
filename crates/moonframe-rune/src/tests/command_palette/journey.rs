@@ -265,9 +265,9 @@ fn first_frame(
     window
         .state
         .watching
-        .as_ref()
+        .as_mut()
         .unwrap()
-        .wait_for_full(&wakes);
+        .wait_and_stop(&wakes);
     let before = window.stats.commits;
     window.frame(FRAME);
     assert_eq!(window.stats.commits, before + 1);

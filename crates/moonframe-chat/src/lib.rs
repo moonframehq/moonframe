@@ -10,7 +10,9 @@
 //!
 //! Messages (only from mods in provider.toml's `[settings] starters`, or
 //! component instances they drew; a chat obeys only the mod that started
-//! it; those in `keepers` may send only `keep_chats` and `hide_examples`).
+//! it; those in `keepers` may send only `keep_chats`, `hide_examples`,
+//! `menu_bar` and `new_chat_keys`, see `quick`, and the `components` only
+//! `history`, `read_chat` and `search`).
 //! Each may carry an `id`, which its answer `{ reply = id, action, ok,
 //! error? }` carries back to the sender:
 //! - `{ start = "<agent>", cwd?, load?, context? }` starts a chat in `cwd`
@@ -118,8 +120,11 @@ mod place;
 mod program;
 mod project;
 mod publish;
+mod quick;
 mod recording;
 mod room;
+#[cfg(unix)]
+mod scheduler;
 mod shown;
 mod start;
 mod store;
@@ -134,7 +139,7 @@ use {
     herdr_chat_protocol::{Command, CommandId, Cursor, EndpointId, Transcript},
     link::attach,
     moonframe_core::Data,
-    moonframe_providers::{Handle, Mods, Native, owner, to_json},
+    moonframe_providers::{Components, Handle, Mods, Native, owner, to_json},
     serde_json::{Value, json},
     std::{
         collections::HashMap,
@@ -231,6 +236,8 @@ pub(crate) struct Pending {
 
 #[derive(Default)]
 pub(crate) struct State {
+    #[cfg(unix)]
+    scheduler: scheduler::Runtime,
     pub(crate) chats: Vec<Chat>,
     /// The chat started ahead of its first prompt, shared with no mod.
     pub(crate) warm: Option<warm::Warm>,
@@ -268,6 +275,8 @@ pub(crate) struct State {
     pub(crate) autos: auto::Autos,
     /// The apps kept in the activity bar, and those taken off it.
     pub(crate) bar: bar::Bar,
+    /// A new chat from any other app.
+    pub(crate) quick: quick::Quick,
 }
 
 impl State {
@@ -350,10 +359,14 @@ pub(crate) fn send_to(
 
 #[derive(Default)]
 pub struct Chats {
+    #[cfg(unix)]
+    scheduler: Option<scheduler::Bridge>,
     state: Shared,
     starters: Mods,
     /// Mods that may only change what [`KEEPS`] names (`keepers`).
     keepers: Mods,
+    /// Components that may only read the history (`components`).
+    components: Components,
     /// `[settings] keep`: chats kept, [`keep::DEFAULT`] when not set.
     keep: Option<usize>,
     program: Option<PathBuf>,
@@ -390,6 +403,7 @@ impl Native for Chats {
         let settings = to_json(host.settings());
         self.starters = Mods::from_settings(host.settings(), "starters");
         self.keepers = Mods::from_settings(host.settings(), "keepers");
+        self.components = Components::from_settings(host.settings(), "components");
         self.keep = keep::from_settings(&settings);
         self.list_only = (settings.get("list_only").and_then(Value::as_array))
             .cloned()
@@ -461,6 +475,14 @@ impl Native for Chats {
         } else {
             Some(Vec::new())
         };
+        #[cfg(unix)]
+        let scheduler_enabled = settings["scheduler"] == "schedules" && self.store.is_some();
+        #[cfg(unix)]
+        if scheduler_enabled {
+            // restore() starts link threads immediately. Never answer a
+            // permission before the worker has recovered durable guards.
+            lock(&self.state).scheduler.begin_recovery();
+        }
         self.restore(host);
         self.launched();
         let kept = self
@@ -487,6 +509,10 @@ impl Native for Chats {
             state.versions =
                 versions::Versions::restore(kept, moonframe_providers::editable(), cwds.as_deref());
         }
+        #[cfg(unix)]
+        if scheduler_enabled && let Some(store) = &self.store {
+            self.scheduler = scheduler::Bridge::start(host, self.state.clone(), store);
+        }
         self.look_for_agents();
         lock(&self.state).dirty = true;
         self.publish(host);
@@ -498,6 +524,8 @@ impl Native for Chats {
         versions::watch(&self.state, host);
         self.send_held();
         self.drive_autos();
+        #[cfg(unix)]
+        self.tick_scheduler(host);
         self.tick_history(host);
         {
             let mut state = lock(&self.state);
@@ -511,6 +539,15 @@ impl Native for Chats {
 
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
         let message = to_json(&message);
+        #[cfg(unix)]
+        if message.get("scheduler").is_some() {
+            if from == "schedules"
+                && let Some(bridge) = &self.scheduler
+            {
+                bridge.ui(message);
+            }
+            return;
+        }
         if self.heard_hold((host.origin(), from.to_owned()), &message) {
             if message.get("closed").is_some() {
                 self.publish(host);
@@ -565,7 +602,13 @@ impl Drop for Chats {
         // A prompt sent just before still reaches its chat.
         connection::finish(lines);
         if let Some(warm) = warm {
+            #[cfg(unix)]
+            let id = warm.chat.id.clone();
             warm.end();
+            #[cfg(unix)]
+            if let Some(b) = &self.scheduler {
+                b.forget(&id)
+            }
         }
         for starting in self.recording_starts.drain(..) {
             let _ = starting.join();
@@ -577,7 +620,7 @@ impl Drop for Chats {
 }
 
 /// What a page of settings may change, without driving chats.
-const KEEPS: &[&str] = &["hide_examples", "keep_chats"];
+const KEEPS: &[&str] = &["hide_examples", "keep_chats", "menu_bar", "new_chat_keys"];
 
 type Handled = Option<(&'static str, Result<Option<Value>, String>)>;
 
@@ -597,7 +640,9 @@ impl Chats {
         // Focus too: the chats shown are shared whole, so a mod that could
         // show one could read any chat.
         let keeps = KEEPS.contains(&action) && self.keepers.allows(from);
-        if !keeps && !self.starters.allows(from) {
+        // One message asks for one thing: another action would have come first.
+        let reads = history::READS.contains(&action) && self.components.allows(from);
+        if !keeps && !reads && !self.starters.allows(from) {
             let why = format!(
                 "`{from}` may not drive chats: only the mods in providers/chat's `starters` may"
             );
@@ -664,6 +709,9 @@ impl Chats {
             },
             "favorite" => keep::favorite(&self.state, owner, message),
             "keep_app" | "drop_app" => bar::handle(&self.state, action, message),
+            action if quick::ACTIONS.contains(&action) => {
+                quick::handle(&self.state, action, message)
+            },
             "close" => {
                 let id = text("close").unwrap_or_default();
                 self.close(host, (from, owner), id, message)

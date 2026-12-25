@@ -9,6 +9,7 @@ use {
         past::Stands,
         retention::Keep,
         save::Words,
+        span::Span,
     },
     crate::{Chat, Phase, Shared, keep, lock, now_ms, recording, versions, wake},
     moonframe_providers::Handle,
@@ -39,6 +40,8 @@ pub(super) struct Worker {
     pub(super) stop: Arc<AtomicBool>,
     /// Counts from when it started, so that no two launches share one.
     pub(super) revision: u64,
+    /// Changes only after a removal commits, including retention sweeps.
+    pub(super) deletions: u64,
     /// Something a list shows changed since `app.chat.history` last did.
     pub(super) changed: bool,
     pub(super) purge: bool,
@@ -325,6 +328,9 @@ impl Worker {
             db.set("purge", 1)?;
             Ok(gone)
         })?;
+        if !gone.is_empty() {
+            self.deletions += 1;
+        }
         versions::closed(&self.shared, &gone);
         self.deleted.extend(gone.into_iter().map(|(id, _)| id));
         self.unheard.retain(|(n, _)| !chats.contains(n));
@@ -393,25 +399,41 @@ impl Worker {
         let answer = match ask.action {
             "history" => {
                 let after = message.get("after").and_then(Value::as_str);
+                let place = (
+                    Place::read(named()?)?,
+                    Span::read(message, now, &chrono::Local)?,
+                );
                 let now = Now {
                     time: now,
                     working: &working(),
                 };
-                self.db
-                    .page(Place::read(named()?)?, after, pages::limit(message), &now)?
+                let mut page = self.db.page(place, after, pages::limit(message), &now)?;
+                page["deletions"] = json!(self.deletions);
+                page
+            },
+            "read_chat" => {
+                let words = message.get("words").and_then(Value::as_str);
+                let at = message.get("at").and_then(Value::as_f64);
+                let at = at.map(|at| at.max(0.0) as usize);
+                (self.db).read_chat(named()?, words.unwrap_or_default(), at)?
             },
             "search" => {
                 let place = message.get("folder").and_then(Value::as_str);
-                let place = place.map_or(Ok(Place::All), Place::read)?;
+                let within = (
+                    place.map_or(Ok(Place::All), Place::read)?,
+                    Span::read(message, now, &chrono::Local)?,
+                );
+                let after = message.get("after").and_then(Value::as_str);
                 let now = Now {
                     time: now,
                     working: &working(),
                 };
-                let mut hits = self
-                    .db
-                    .search(named()?, place, pages::limit(message), &now)?;
+                let mut hits =
+                    self.db
+                        .search(named()?, within, after, pages::limit(message), &now)?;
                 hits["seq"] = message.get("seq").cloned().unwrap_or_default();
-                return Ok(Some(hits));
+                hits["deletions"] = json!(self.deletions);
+                hits
             },
             "open_past" => {
                 self.open(named()?, &ask.owner, on("wake") == Some(true))?;

@@ -24,6 +24,10 @@ use {
     },
 };
 
+#[cfg(unix)]
+#[path = "peer/schedules.rs"]
+mod schedules;
+
 const FOLDER: &str = "MOONFRAME_PEER_TEST";
 /// The file that names where the agent listens, which is how it is known to run.
 const AGENT: &str = "agent-endpoint";
@@ -31,7 +35,11 @@ const AGENT: &str = "agent-endpoint";
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        Some("--help") => println!("Options:\n  --headless"),
+        #[cfg(unix)]
+        Some("mcp") if args[1] == "scheduler" => {
+            moonframe_scheduler::run(args[2..].to_vec()).unwrap()
+        },
+        Some("--help") => println!("Options:\n  --headless\n  --mcp-server JSON"),
         Some("agents") => println!("claude"),
         Some("--headless") => serve(&args),
         Some("peer-agent") => agent(),
@@ -59,6 +67,7 @@ fn again() {
     let status = Program::new(std::env::current_exe().unwrap())
         .env(FOLDER, &folder)
         .env("XDG_STATE_HOME", &folder)
+        .env_remove("MOONFRAME_SCHEDULER_BIN")
         .env_remove("HOME")
         .env_remove(ENDPOINT_ENV)
         .status()
@@ -80,6 +89,8 @@ fn serve(args: &[String]) {
     let listener = Listener::bind(&endpoint_address(&endpoint).unwrap()).unwrap();
     let mut transcript = Transcript::new("Claude");
     transcript.status = Status::Idle;
+    #[cfg(unix)]
+    schedules::session(&mut transcript, args);
     let mut cursor = Cursor::new_epoch();
     loop {
         let (mut reader, mut writer, _closer) = listener.accept().unwrap().split().unwrap();
@@ -129,6 +140,25 @@ fn serve(args: &[String]) {
                     answers.push(ServerMessage::Ack { id, rejected: None });
                     answers
                 },
+                #[cfg(unix)]
+                ClientMessage::Command {
+                    id,
+                    command:
+                        Command::BoundPrompt {
+                            endpoint: expected,
+                            key,
+                            idle_only,
+                            text,
+                        },
+                } => {
+                    assert_eq!(expected, endpoint);
+                    assert_eq!(
+                        Some(key),
+                        herdr_chat_protocol::automation::chat_key(&endpoint, &transcript)
+                    );
+                    assert!(idle_only);
+                    schedules::run(&mut transcript, &mut cursor, id, text)
+                },
                 _ => Vec::new(),
             };
             for answer in answers {
@@ -170,8 +200,8 @@ struct App {
 impl App {
     fn open(folder: &Path) -> Self {
         let settings = json!({
-            "starters": ["shell"], "program": std::env::current_exe().unwrap(),
-            "cwd": folder, "store": folder.join("chats.json"), "history": true,
+            "scheduler":"schedules","starters": ["shell"], "program": std::env::current_exe().unwrap(),
+            "cwd": if cfg!(unix){folder.join("mods/window-1")}else{folder.to_owned()}, "store": folder.join("chats.json"), "history": true,
         });
         let seen: Arc<Mutex<Vec<Event>>> = Arc::default();
         let events: moonframe_providers::Events = {
@@ -242,7 +272,11 @@ impl App {
 }
 
 fn a_chat_starts_answers_outlives_the_app_and_ends(folder: &Path) {
+    #[cfg(unix)]
+    let _service = schedules::service(folder);
     let mut app = App::open(folder);
+    #[cfg(unix)]
+    schedules::enable(&mut app, folder);
     app.send(&json!({ "start": "claude" }));
     let started = app.answer("start");
     assert_eq!(started["ok"], true, "{started}");
@@ -279,6 +313,8 @@ fn a_chat_starts_answers_outlives_the_app_and_ends(folder: &Path) {
         assert!(Instant::now() < deadline, "{found}");
     }
 
+    #[cfg(unix)]
+    schedules::wake(&mut app, folder, &chat);
     // Closing it ends the program and the agent under it.
     app.send(&json!({ "close": chat }));
     assert_eq!(app.answer("close")["ok"], true);

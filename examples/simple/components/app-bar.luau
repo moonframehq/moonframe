@@ -1,5 +1,6 @@
--- The top bar while an app shows: its name, and the ways to its chat and to
--- keep it. The chats' buttons are not for it.
+-- The top bar while an app shows: its name, and the way to its chat. The
+-- chats' buttons are not for it, and its icon's menu in the activity bar
+-- keeps it or takes it off (components/app-rail).
 
 local account_asks = use "account-asks"
 local icon_button = use "icon-button"
@@ -26,7 +27,7 @@ return component {
 		["lights"] = "room for the window's buttons",
 		["accounts"] = "`app.accounts`, whose questions show here too",
 	},
-	example = { app = { id = "example", title = "Calendar", kept = false } },
+	example = { app = { id = "example", title = "Calendar" } },
 
 	build = function(props: Props)
 		local found = props.app
@@ -42,7 +43,6 @@ return component {
 			ui.spacer(),
 			props.accounts and account_asks { accounts = props.accounts, chats = props.chats or {}, live = props.live or {} },
 			found.chat and icon_button { icon = "message-circle", size = "small", tooltip = "Open its chat", msg = { app_chat = found.chat } },
-			icon_button { icon = "pin", size = "small", tooltip = if found.kept then "Remove from the activity bar" else "Keep in the activity bar", active = found.kept, msg = if found.kept then { drop = found.id } else { keep = found.id } },
 		}
 	end,
 }

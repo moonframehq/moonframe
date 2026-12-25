@@ -996,7 +996,8 @@ return component {
   as `to = "<component>#<id>"` (`"tabbed#main"`).
 - `guarded = true` lets only its own controls, the module that draws it,
   what it draws, the app, providers and topics message it: for one a
-  provider trusts, since what drives it would borrow its rights.
+  provider trusts, since what drives it would borrow its rights. `"alone"`
+  refuses the module that draws it too, which then has only its props.
 - An instance not drawn (a hidden tab) is dropped from memory; its saved
   state brings it back where it was when it is drawn again. `leave =
   function(state, props) return { { to = ..., msg = ... } } end` sends what
@@ -1030,8 +1031,8 @@ return mod {
   providers', and `app/` the app's own (`app/inspect`, `app/notification`,
   `app/url`, `app/window`). Previews (the Components window) hear nothing.
 - `app/window` tells each change of the window's state, with what views
-  read as `app.window` (`active`, `maximized`, `fullscreen`, `display`,
-  `size`, ...): a mod acts as the window comes to the front (marks what it
+  read as `app.window` (`active`, `hidden`, `maximized`, `fullscreen`,
+  `display`, `size`, ...): a mod acts as the window comes to the front (marks what it
   shows as seen) rather than only drawing it. A mod in a window of its own,
   and what it mounts, hears that window, and the main window's state once
   that window closes. It is news, not kept: read `app.window` for now.
@@ -1935,7 +1936,8 @@ return mod {
 	--   mods = { names }, regions = { name = { mod names } },
 	--   kinds = what tab bars can open (see "Tabs"), looks = the stylesheet's looks,
 	--   window = { platform = "macos"|"linux"|"windows", titlebar = "system"|"hidden",
-	--              maximized, fullscreen, active },
+	--              maximized, fullscreen, active,
+	--              hidden (closed but kept: `stay_open`) },
 	--   <provider> = what each provider last published, e.g.
 	--   system = { cpu, cpu_history, memory, memory_used, memory_total,
 	--              received, transmitted }, git = { repository, branch, changed, ahead, behind } }
@@ -2639,6 +2641,25 @@ return mod {
   elsewhere.
 - The app's name in the menu bar is its title (`title` in moonframe.toml);
   menus and keys change when the shell reloads.
+
+## Background schedules
+
+For recurring checks outside the window, see `docs/scheduler.md`. The optional
+Unix service `moonframe-schedulerd` has separate agent and receiver MCP
+sessions. Discover `schedule_actions`, use `schedule_propose` or
+`schedule_watch`, and report a draft until `schedule_review` confirms
+approval. Only the person approves. Keep operator and receiver credentials
+out of agents, mods and shared MCP settings. The built-in `source.latest`
+checks a host-published snapshot. A conversation wake needs a paired host
+adapter that can resume that exact session. Simple opts in through
+`providers/chat/provider.toml` and its guarded `schedules` activity.
+Enable it in View → Schedules, then start a new chat. Use target
+`current` and `source.latest` with input `{"source":"simple-feeds"}`
+and `when="changed"` for ten recent followed-feed headlines. The app
+refreshes this snapshot while open. Check the receiver with
+`cargo test --locked -p moonframe-chat --test peer`. Keep the native
+identity checks and require an ACK, matching prompt and successful turn.
+No WIT change is needed.
 
 ## Agents that manage the app
 

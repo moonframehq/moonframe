@@ -204,6 +204,80 @@ fn only_starters_read_it() {
 }
 
 #[test]
+fn a_component_the_settings_name_may_read_the_history_and_no_more() {
+    use moonframe_providers::Native as _;
+    let dir = tempfile::tempdir().unwrap();
+    let settings = SETTINGS.replacen(
+        '{',
+        r#"{ "list_only": ["window-*"], "components": ["window-*/chats-window"], "#,
+        1,
+    );
+    let mut app = App::open(dir.path(), &settings);
+    let id = app.start();
+    app.turn(&id, "my question", "a secret answer");
+    let mut ask = |from: &str, sent: Value| {
+        app.chats
+            .receive(&app.host, from, message(&sent.to_string()));
+        app.until("an answer", |app| {
+            let answers = replies(&app.seen).into_iter();
+            answers.rev().find(|answer| answer["reply"] == sent["id"])
+        })
+    };
+    let view = "window-1#shown/chats-window#c";
+    let week = json!({ "history": "recent", "days": 7, "id": "w" });
+    let page = ask(view, week);
+    let row = &page["rows"][0];
+    assert_eq!(row["chat"], json!(id), "{page}");
+    assert_eq!(
+        (&row["agent"], &row["messages"]),
+        (&json!("claude"), &json!(2))
+    );
+    assert_eq!(page["today"].as_str().unwrap().len(), 10);
+    // Long ago there was none.
+    let none = json!({ "history": "recent", "from": "2001-01-01", "to": "2001-01-02", "id": "o" });
+    assert_eq!(ask(view, none)["rows"], json!([]));
+    let read = ask(
+        view,
+        json!({ "read_chat": id, "words": "secret", "id": "r" }),
+    );
+    assert_eq!(
+        (&read["count"], &read["messages"][1]["marks"]),
+        (&json!(2), &json!([[3, 8]])),
+        "{read}"
+    );
+    assert_eq!(
+        ask(view, json!({ "read_chat": "no", "id": "n" }))["ok"],
+        false
+    );
+    let hits = ask(view, json!({ "search": "secret", "id": "h" }));
+    assert_eq!(hits["hits"].as_array().unwrap().len(), 1);
+    // A search keeps to the days asked too.
+    for (days, found) in [
+        (json!({ "days": 1 }), 1),
+        (json!({ "to": "2001-01-02" }), 0),
+    ] {
+        let mut sent = json!({ "search": "secret", "id": days.to_string() });
+        sent.as_object_mut()
+            .unwrap()
+            .extend(days.as_object().unwrap().clone());
+        let hits = ask(view, sent);
+        assert_eq!(hits["hits"].as_array().unwrap().len(), found, "{days}");
+    }
+    // It is all it may ask, and the window that draws it may ask nothing.
+    for (from, sent) in [
+        ("window-1", json!({ "history": "recent", "id": "a" })),
+        ("window-1", json!({ "read_chat": id, "id": "b" })),
+        ("window-1/other#c", json!({ "search": "secret", "id": "c" })),
+        (view, json!({ "open_past": id, "id": "d" })),
+        (view, json!({ "history": "recent", "focus": id, "id": "e" })),
+        (view, json!({ "prompt": "Hi", "chat": id, "id": "f" })),
+        (view, json!({ "history": "recent", "close": id, "id": "g" })),
+    ] {
+        assert_eq!(ask(from, sent.clone())["ok"], false, "{sent}");
+    }
+}
+
+#[test]
 fn a_chat_that_leaves_memory_is_still_there_to_read_and_search() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, ids) = filled(dir.path(), 8);
@@ -503,12 +577,14 @@ fn any_chat_can_be_a_favorite_or_deleted_with_its_words() {
         assert_eq!(app.ask(json!({ "favorite": id, "on": true }))["ok"], true);
     }
     assert_eq!(app.rows("favorites").len(), 2);
+    assert_eq!(app.ask(json!({ "history": "recent" }))["deletions"], 0);
     for id in [&ids[0], &ids[7]] {
         assert_eq!(app.ask(json!({ "close": id }))["ok"], true);
     }
     assert_eq!(app.rows("favorites").len(), 0);
     assert_eq!(app.history()["total"], 6);
     let found = app.ask(json!({ "search": "number0" }));
+    assert_eq!(found["deletions"], 2);
     assert_eq!(found["hits"].as_array().unwrap().len(), 0);
     drop(app);
     let mut app = App::open(dir.path(), SETTINGS);

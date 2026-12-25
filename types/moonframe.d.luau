@@ -3745,6 +3745,8 @@ export type WindowState = {
 	fullscreen: boolean,
 	-- The frontmost window.
 	active: boolean,
+	-- Closed but kept, off the screen, as `stay_open` has the last one.
+	hidden: boolean?,
 	-- The screen it is on: an `id` from `app.displays`.
 	display: number?,
 	-- Its content's size in whole points, updated as it is resized: switch
@@ -5635,8 +5637,9 @@ export type Component<Props> = {
 	subscribe: { string }?,
 	-- With `update`: only its own controls, the module that draws it, what
 	-- it draws, the app, providers and topics may message it. For one a
-	-- provider trusts, as what drives it would borrow its rights.
-	guarded: boolean?,
+	-- provider trusts, as what drives it would borrow its rights. "alone"
+	-- refuses the module that draws it too, which then has only its props.
+	guarded: (boolean | "alone")?,
 	tab: TabEntry?,
 }
 
@@ -6904,11 +6907,28 @@ type UseFileCardProps = {
 	read to: string?,
 	read width: number?,
 }
+type UseFileColumnsColumn = any
+type UseFileColumnsProps = {
+	read columns: { UseFileColumnsColumn },
+	read id: string?,
+	read event: string?,
+	read to: string?,
+	read width: number?,
+	read reveal: any,
+	read range: any,
+	read icon: ((entry: any, lit: boolean) -> any)?,
+	read row: ((row: any, entry: any, index: number, column: UseFileColumnsColumn) -> any)?,
+	read after: any,
+	read empty: string?,
+	read class: string?,
+}
 type UseFileIconProps = {
 	read name: string,
 	read dir: boolean?,
 	read open: boolean?,
 }
+type UseFilePreviewFile = any
+type UseFilePreviewProps = { read file: UseFilePreviewFile?, read image: string?, read actions: { any }?, read height: number? }
 type UseFilterBuilderCondition = any
 type UseFilterBuilderField = any
 type UseFilterBuilderProps = {
@@ -9362,7 +9382,9 @@ type UseProps = {
 	["feed-reader"]: UseFeedReaderProps,
 	["feedback"]: UseFeedbackProps,
 	["file-card"]: UseFileCardProps,
+	["file-columns"]: UseFileColumnsProps,
 	["file-icon"]: UseFileIconProps,
+	["file-preview"]: UseFilePreviewProps,
 	["filter-builder"]: UseFilterBuilderProps,
 	["filter-dropdown"]: UseFilterDropdownProps,
 	["find-bar"]: UseFindBarProps,

@@ -63,7 +63,7 @@ local function app_tile(props: Props, state: State, found: any): Element
 	local items: { any } = {
 		if found.kept
 			then { id = "drop", label = "Remove from Activity Bar", icon = "x" }
-			else { id = "keep", label = "Keep in Activity Bar", icon = "pin" },
+			else { id = "keep", label = "Keep in Activity Bar", icon = "plus" },
 	}
 	if found.chat then
 		table.insert(items, { id = "chat", label = "Open Its Chat", icon = "message-circle" })
@@ -79,7 +79,7 @@ local function app_tile(props: Props, state: State, found: any): Element
 		width = 230,
 		side = "right",
 		items = items,
-		tile(props, found.id, found.icon, found.title, not found.kept and not props.seen[found.id]),
+		tile(props, found.id, found.icon, found.title, found.dot == true or (not found.kept and not props.seen[found.id])),
 	}
 end
 

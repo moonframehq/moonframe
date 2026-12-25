@@ -2,7 +2,7 @@
 //! before that, with the project's folder in `tmp/<project>/.project_root`.
 
 use {
-    super::{App, Chat, Found, files},
+    super::{App, Chat, Each, Found, Look, files},
     crate::text,
     serde::{
         Deserialize, Deserializer,
@@ -26,6 +26,26 @@ pub(super) fn find(dir: &Path) -> Vec<Found> {
         ));
     }
     found
+}
+
+pub(super) fn said(one: &Found, look: &Look, each: &mut Each<'_>) {
+    let mut tell = |message: &Value| {
+        let text = || text::content(&message["content"]);
+        match message["type"].as_str() {
+            Some("user") => each(true, &text()),
+            Some("gemini") => each(false, &text()),
+            _ => true,
+        }
+    };
+    if one.path.extension().is_some_and(|kind| kind == "json") {
+        let whole = text::whole(&one.path).ok();
+        let whole: Option<Value> = whole.and_then(|file| serde_json::from_reader(file).ok());
+        let whole = whole.unwrap_or_default();
+        let mut all = whole["messages"].as_array().into_iter().flatten();
+        all.all(&mut tell);
+    } else {
+        text::each(&one.path, look, |line| messages(line).all(&mut tell));
+    }
 }
 
 pub(super) fn read(one: &Found) -> Option<Chat> {

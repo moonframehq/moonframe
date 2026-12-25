@@ -140,6 +140,21 @@ def matches(path, *globs):
     return any(fnmatchcase(path, pattern) for pattern in globs)
 
 
+def luau_app(top, name):
+    """Whether `top`/`name` is a Luau app on Moonframe's own binary
+    (scripts/profiles.py), in apps/ or examples/."""
+    manifest = ROOT / top / name / "moonframe.toml"
+    return (top in {"apps", "examples"} and re.fullmatch("[a-z0-9_-]+", name) is not None
+            and manifest.is_file() and "[app]" in manifest.read_text())
+
+
+def released(top, name):
+    """Whether `top`/`name` is a Luau app Moonframe's releases ship as a
+    bundle of its own: its moonframe.toml has a [release] table."""
+    manifest = ROOT / top / name / "moonframe.toml"
+    return luau_app(top, name) and "\n[release]" in "\n" + manifest.read_text()
+
+
 @cache
 def consumers():
     graph = {}
@@ -163,8 +178,14 @@ def dependencies(root):
     return seen
 
 
-def plan(files=None, *, nightly=False):
+def plan(files=None, *, nightly=False, main=False):
+    """What to check for `files` (everything when None). With `main`, a push
+    to main, `package` also builds every released app's bundle whenever
+    something in one may have changed (`bundles`): pull requests package
+    only for packaging changes, as four release builds are a lot to wait
+    for, but main builds every app its changes reach."""
     flags, packages, examples, audits = set(), set(), set(), set()
+    bundles = set()
     apps, packaging, provider_dirs = {}, set(), set()
 
     def package(names, platforms=PACKAGE):
@@ -269,7 +290,8 @@ def plan(files=None, *, nightly=False):
         elif top == "conformance":
             flags.update(["swift", "build"])
         elif path.startswith(("scripts/ci/test_", "scripts/ci/replay.py", "scripts/test_ci_runners.py",
-                              "scripts/ci-clean-self-hosted.sh", "scripts/ci-runner-job-started.sh")):
+                              "scripts/ci-clean-self-hosted.sh", "scripts/ci-runner-job-started.sh",
+                              "scripts/ci-runner-job-completed.sh")):
             flags.add("planner")
         elif path.startswith("scripts/ci/"):
             full()
@@ -286,9 +308,13 @@ def plan(files=None, *, nightly=False):
             flags.add("repository")
         elif path in {"scripts/component-types.py", "scripts/provider-types.py", "scripts/test_provider_types.py"}:
             flags.update(["lint", "types"])
-        elif path == "scripts/check-examples.sh":
+        elif path in {"scripts/check-examples.sh", "scripts/profiles.py"}:
             flags.update(["build", "ui"])
             examples.add("*")
+            if base == "profiles.py":
+                # The releases and the site find their apps with it too.
+                flags.add("site")
+                packages.update(PACKAGE)
         elif matches(path, *TOOLING_GLOBS):
             if path.endswith((".rs", ".toml", ".luau", ".sh", ".swift", ".py")):
                 flags.add("repository")
@@ -322,9 +348,11 @@ def plan(files=None, *, nightly=False):
             packages.update(["linux"] if "linux" in path else PACKAGE)
             if "linux" in path:
                 flags.update(["build", "rune", "features"])
-        elif top == "examples" and "/providers/" not in path and (ROOT / top / name / "moonframe.toml").is_file() and "[app]" in (ROOT / top / name / "moonframe.toml").read_text() and re.fullmatch("[a-z0-9_-]+", name) and not path.endswith((".rs", "Cargo.toml", "Cargo.lock")):
+        elif luau_app(top, name) and "/providers/" not in path and not path.endswith((".rs", "Cargo.toml", "Cargo.lock")):
             flags.add("ui")
             examples.add(name)
+            if released(top, name):
+                bundles.update(PACKAGE)
             if base == "moonframe.toml":
                 flags.add("site")
                 packages.update(PACKAGE)
@@ -351,18 +379,22 @@ def plan(files=None, *, nightly=False):
                 select(TYPED, "ui")
             elif name in {"mods", "providers"}:
                 select(PRODUCTS, "ui")
-        elif path.startswith(("app/providers/", "examples/")) and "/providers/" in path and path.endswith((".rs", "Cargo.toml", "Cargo.lock", ".wit")):
+        elif path.startswith(("app/providers/", "apps/", "examples/")) and "/providers/" in path and path.endswith((".rs", "Cargo.toml", "Cargo.lock", ".wit")):
             directory = path.split("/providers/", 1)[0]
             if name in {"plugins", "portable"} or path.startswith("examples/helpdesk/"):
                 # These providers also have native tests.
                 flags.update(["lint", "providers", "build"])
-            elif re.fullmatch(r"app|examples/[a-z0-9_-]+", directory):
+            elif re.fullmatch(r"app|(apps|examples)/[a-z0-9_-]+", directory):
                 provider_dirs.add(directory)
+                if directory == "app" or released(top, name):
+                    bundles.update(PACKAGE)
             else:
                 full()
-        elif top == "examples" and "/providers/" in path and (ROOT / top / name / "moonframe.toml").is_file() and "[app]" in (ROOT / top / name / "moonframe.toml").read_text() and re.fullmatch("[a-z0-9_-]+", name):
+        elif luau_app(top, name) and "/providers/" in path:
             flags.add("ui")
             examples.add(name)
+            if released(top, name):
+                bundles.update(PACKAGE)
             if name == "t3-overview":
                 flags.update(["lint", "t3"])
             if path.startswith("examples/studio/providers/data/"):
@@ -398,6 +430,12 @@ def plan(files=None, *, nightly=False):
         provider_dirs.clear()
     if provider_dirs:
         flags.add("lint")
+    # The executable every bundle holds, or the built-in app every bundle
+    # stages (scripts/bundle-app.sh), whatever in it changed.
+    if flags & {"build", "providers"} or "*" in examples or any(path.startswith("app/") for path in files or []):
+        bundles.update(PACKAGE)
+    if main:
+        packages |= bundles
     if nightly:
         packages.clear()
         packaging.clear()
@@ -427,7 +465,7 @@ def required_jobs(result, event):
         required.add("products")
     if result["audits"]:
         required.add("audits")
-    if result["package"] and event == "pull_request":
+    if result["package"] and event in {"pull_request", "push"}:
         required.add("package")
     names = {"guide": "wasm-guide", "build": "checks", "workflows": "zizmor"}
     return sorted(names.get(job, job) for job in required)
@@ -496,7 +534,8 @@ if __name__ == "__main__":
     parser.add_argument("files", nargs="*")
     args = parser.parse_args()
     paths = event_files() if args.github else None if args.all else args.files or local(args.base)
-    result = plan(paths, nightly=os.getenv("EVENT") == "schedule")
+    result = plan(paths, nightly=os.getenv("EVENT") == "schedule",
+                  main=os.getenv("EVENT") == "push" and os.getenv("GITHUB_REF") == "refs/heads/main")
     if args.github:
         result["required"] = required_jobs(result, os.environ["EVENT"])
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:

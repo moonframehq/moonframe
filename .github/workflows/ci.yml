@@ -30,6 +30,9 @@ env:
   CARGO_TERM_COLOR: always
   # Smaller caches and faster builds; panics still report file and line.
   CARGO_PROFILE_DEV_DEBUG: '0'
+  # rust-cache sets this on hosted runners; our own skip it, and there
+  # incremental caches only grow target/: each commit rebuilds what changed.
+  CARGO_INCREMENTAL: '0'
 
 defaults:
   run:
@@ -395,13 +398,14 @@ jobs:
           EXAMPLES: ${{ needs.changes.outputs.examples }}
         run: |
           if jq -e 'index("*")' <<<"$EXAMPLES" >/dev/null; then
-            just types examples
+            just types-apps
             scripts/check-examples.sh target/debug/moonframe
           else
             user=$(mktemp -d)
             while read -r app; do
-              just types "examples/$app"
-              target/debug/moonframe --user "$user" app link "examples/$app" --yes
+              folder=$(python3 -B scripts/profiles.py find "$app")
+              just types "$folder"
+              target/debug/moonframe --user "$user" app link "$folder" --yes
               target/debug/moonframe --user "$user" --profile "$app" --check
             done < <(jq -r '.[]' <<<"$EXAMPLES")
           fi
@@ -454,10 +458,14 @@ jobs:
       macos: ${{ needs.changes.outputs.macos }}
       linux_arm: ${{ needs.changes.outputs.linux_arm }}
 
+  # A pull request packages when packaging changes; main also whenever a
+  # released app's bundle may have (scripts/ci/plan.py), so every app is
+  # built as main changes.
   package:
     needs: [changes, zizmor]
     if: >-
-      !cancelled() && github.event_name == 'pull_request' && needs.changes.result == 'success' &&
+      !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'push') &&
+      needs.changes.result == 'success' &&
       needs.changes.outputs.package != '[]' && (needs.zizmor.result == 'success' || needs.zizmor.result == 'skipped')
     permissions:
       contents: read

@@ -13,6 +13,16 @@ inside it; a linked one uses the one Sheprd installed. It needs an agent,
 such as Claude Code, signed in. New chats start with Claude, or while that is
 not installed, with the first agent that is.
 
+- Choose **View → Schedules → Enable schedules** on macOS or Linux. In a
+  new chat, try “Every day at 9 AM Pacific, check my followed feeds. Wake
+  this chat only when the headlines change and summarize new releases.”
+  Review the proposed time, source, agent and limits under Schedules.
+  You can also create a daily reminder there. Expand a schedule to see
+  recent runs, run it now, pause, resume or delete it. Every change
+  requires approval. A dot marks pending reviews and new inbox results.
+  Feed refresh and chat delivery need Simple open. The local daemon keeps
+  time and queues work while Simple is closed. See the
+  [scheduler guide](../../docs/scheduler.md) for limits and recovery.
 - The first time it opens as a launcher, on a new chat, and grows as you send,
   open a menu or write more than a line. Earlier chats are under Cmd-Y.
 - It reopens as you left it: the same chat with its window, or the prompt you
@@ -21,6 +31,9 @@ not installed, with the first agent that is.
   `providers/chat`); it is sent nothing. A new window opens as the launcher.
 - On macOS, closing its last window leaves it open, its agents working: click
   its Dock icon to have the window back as it was. Cmd-Q quits.
+- On macOS, Settings, under General, opens a new chat from any app: from Simple's
+  icon in the menu bar at the top of the screen, or by a shortcut you press there.
+  Both are off at first, and work with every window closed, until you quit.
 - Earlier Chats has every chat by date under Recent, whatever its folder, then
   Favorites, your folders and the examples. Drag a chat onto a folder, or use
   its `⋯` menu. A dot marks a chat whose agent finished while you were not
@@ -84,9 +97,10 @@ not installed, with the first agent that is.
   while you have something typed, and it answers no request: the mode still
   decides what asks. It is off again after a relaunch.
 - What you can do in the app, its agent can when you ask: show another chat,
-  hide the window, start a chat, make one a favorite, click and fill the window it built. The app
-  asks you before it ends a chat or changes the model. How much it may do without asking,
-  and the answers to its questions, stay yours (`agents` in `main.luau`).
+  hide the window, start a chat, make one a favorite, change a setting, click and fill the window it built. The app
+  asks you before it ends a chat, changes the model, or sets the shortcut or
+  what could delete chats. How much it may do without asking, and the answers
+  to its questions, stay yours (`agents` in `main.luau`).
 - The brain in the bar has your memories: what you, or an agent you asked,
   wanted kept for later chats. It shows once there is one, with a dot when an
   agent saved another since you last looked. Search them, correct them in place, and forget
@@ -111,8 +125,8 @@ not installed, with the first agent that is.
   note on what should have gone better. Give the zip to an agent working on
   Simple. Home paths and keys are hidden in it, other private things are not.
 - The windows are the agent's code, so they can't start agents or type in the
-  chat: the shell is `guarded`, and so is the project editor, which saves
-  files.
+  chat: the shell is `guarded`, and so are the project editor, which saves
+  files, and the folder browser, which shows yours.
 - The plug button lists the MCP servers every chat gets: Linear, Notion,
   Playwright, a URL or a command, or one found in Claude's or Codex's
   settings. It is Sheprd's list (its gateway gives them to every chat of
@@ -125,8 +139,13 @@ not installed, with the first agent that is.
   The photos and words come from Wikimedia Commons and Wikipedia, which are
   sent the place's name (or where it is, when they don't know the name), never
   where you are (`providers/places`). Each photo names who took it.
+- Say "open my downloads" and the window is that folder (`folder-window`), in
+  columns as in the Finder: walk through it with a click or the arrows, see the
+  file you pick, open it in its own app. It is live, and changes no file. What is
+  in your folders is for you alone: the agent and the windows it writes can't
+  see it (`providers/folders`), unless you let the agent look for itself.
 - Ready-made windows: `trip-map` (stops, cards, routes, times), `calendar-window`
-  (your own day, week or month) and `project-window`
+  (your own day, week or month), `folder-window` and `project-window`
   (files, a code editor that saves as you leave a file, a shell). For anything
   else the agent uses the catalogue.
 - Ask for a site's news ("show me the New York Times") and the window is a
@@ -179,6 +198,22 @@ not installed, with the first agent that is.
   agent marks the best match. What it reads goes to the company that runs its
   model; the list itself is not saved, and is searched again when you come
   back (`providers/msgvault`).
+- Ask for your chats ("show me a table with all this week's chats") and the
+  window lists every one you had with an agent, live (`chats-window`): yours in
+  Simple, and those Claude Code, Codex, Copilot, Gemini, OpenCode and Pi keep on
+  this computer. A bar a day, or a month; click one to see only its chats.
+  Search what was said, or by project, and the bars fill as it goes back
+  through the months. The button at the top left shows every filter: title,
+  words, project, dates, apps. Click a chat to read it beside the list, and
+  **Carry On Here** goes on with it in Simple, with the agent it was had with.
+  Ask to "make it comfortable" or "compact" for the other look. The example
+  "Find any chat you had" is this window, with your own chats.
+
+  Other apps' chats are read where they are, each time: nothing of them is
+  copied, changed or kept until you carry one on. The component asks for them
+  itself and the window's code gets nothing (`components` in
+  `providers/past` and `providers/chat`), but an agent that looks at its
+  window sees what you see there.
 - Mail in an account you signed in to (Fastmail) shows in the same list:
   "show my inbox", or "find the washing machine invoice in my Fastmail", which
   reads a year at a time too. It is the app's `account-mail`. Messages open
@@ -186,13 +221,18 @@ not installed, with the first agent that is.
   provider can't fetch them yet. The agent uses the same `listing` for
   whatever else it lists, such as invoices or issues.
 - **Settings…** (⌘, or the app menu;
-  Ctrl-, on Linux and Windows) has five pages: the
+  Ctrl-, on Linux and Windows) has six pages: how a
+  new chat opens from other apps (macOS), the
   [accounts](#accounts) Simple is signed in to, its tools (the MCP servers the
   plug button also lists), how long chats are kept, what it is connected to and who may read it, with a
   switch for the agents and for each window, and Disconnect, and the plugins.
-  The first three are Simple's own (`mods/settings-accounts`,
-  `mods/settings-tools`, `mods/settings-chats`, with `region = "settings"`), the others the app's. No
-  agent can change any of them, and no installed package can bring a mod whose
+  The first four are Simple's own (`mods/settings-general`,
+  `mods/settings-accounts`, `mods/settings-tools`, `mods/settings-chats`, with
+  `region = "settings"`), and an agent can change what is on them when you ask.
+  The app asks you first before what deletes chats, sets the shortcut, or
+  changes a server or who may use an account, and you sign in to accounts yourself. The last two are the
+  app's, and yours alone to change: who may read what you do here, and what code
+  is installed. No installed package can bring a mod whose
   name starts with `settings-`.
 
 ## Accounts
@@ -225,9 +265,9 @@ shows once there is one, and the top bar and status line join it as a frame.
 
 - A chat's agent makes one by saying so in its window (`app = true` in
   `tab.props`). It shows under the bar's line, the newest three, until you keep
-  it (the pin, or its menu).
-- The pin in the top bar keeps any chat's window. A kept app stays after its
-  chat is deleted, as its window was.
+  it: right-click its icon, then **Keep in Activity Bar**.
+- For a window that isn't in the bar, ask its chat to keep it there; the app
+  asks you first. A kept app stays after its chat is deleted, as its window was.
 - A plugin's mod of `region = "activity"` is above the line from the start.
 
 What is kept, and what you took off, is the same in every window of Simple.
@@ -324,8 +364,8 @@ moonframe --profile simple mod link examples/simple-threads
 
 To write another, declare a mod with `region = "sidebar"`. Read the chats from
 `app.chat.chats`, which needs no permission, and hear `simple/chats` for `{ current?, titles, heard }`. To
-show a chat, publish `{ n = heard + 1, chat = <id>, window = <number> }` on
-`simple/open`, or `{ n = heard + 1, new = true }` for a new one. That is all it
+show a chat, publish `{ n = heard + 1, chat = <id>, window = <number>, title? }`
+on `simple/open`, or `{ n = heard + 1, new = true }` for a new one. That is all it
 can ask: only the shell starts, prompts or deletes chats.
 
 ## Keys

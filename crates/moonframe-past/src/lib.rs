@@ -18,23 +18,44 @@
 //! newest chats only; `older` says it stopped before the oldest, and a `depth`
 //! of 2, 3 and so on goes further back.
 //!
-//! Only the mods in `[settings] readers` are answered: titles and folders say
-//! much about a user, and an app may run mods an agent wrote. Reading happens
+//! Every chat, wherever it was had, is looked through with:
+//! - `{ find = true, id?, apps?, title?, project?, words?, days? | from?, to? }`,
+//!   answered in parts, newest first: `{ reply, action = "find", ok, rows, looked,
+//!   total, reached, today, more, done }`, `rows` being those since the last
+//!   part and `reached` how far back it got. `words` are looked for in all that
+//!   was said, each somewhere in the chat, and a row then has `before`, `found`
+//!   and `after`. Another `find` of the same mod ends it, as `{ stop = true }` does;
+//! - `{ count = { "<app>:<session>", .. } }`, how many messages those have, told
+//!   in parts as `{ counts, done }`. Another `count` of the same mod joins it,
+//!   its chats first, and is what the parts from then on answer;
+//! - `{ read = { app, session }, words?, at? }`, a page of what was said in one
+//!   (moonframe-providers' `said`);
+//! - `{ carry_on = { app, session } }` asks the app's shell to go on with one:
+//!   it hears `{ carry_on = { app, session, cwd, title } }`.
+//!
+//! Nothing read is written anywhere, and the agents' files are never changed.
+//!
+//! Only the mods in `[settings] readers`, and the `components`, each drawn by
+//! the mod before its `/`, are answered: titles and folders say much about a
+//! user, and an app may run mods an agent wrote. Reading happens
 //! on a thread of its own, which sleeps until asked; of the questions one mod
-//! has waiting, it answers the last.
+//! has waiting, it answers the last, but for `count`.
 
 // keep-sorted start
 mod apps;
+mod find;
 mod list;
 mod text;
 // keep-sorted end
 
 use {
+    find::{Count, Find, Step},
     list::{Ask, List},
     moonframe_core::Data,
-    moonframe_providers::{Handle, Mods, Native, Origin, to_json},
+    moonframe_providers::{Components, Handle, Mods, Native, Origin, to_json},
     serde_json::{Value, json},
     std::{
+        collections::VecDeque,
         path::PathBuf,
         sync::{
             Arc,
@@ -53,15 +74,61 @@ pub fn native() -> Box<dyn Native> {
     Box::new(Past::default())
 }
 
+/// What may be asked, each with its answers' `action`.
+const ASKED: &[&str] = &[
+    // keep-sorted start
+    "carry_on", "count", "find", "list", "read", "stop",
+    // keep-sorted end
+];
+
+/// Who carries a chat on: the shell starts agents, and no window may.
+const SHELL: &str = "shell";
+
 struct Question {
     origin: Origin,
     from: String,
     message: Value,
 }
 
+impl Question {
+    fn action(&self) -> Option<&'static str> {
+        action(&self.message)
+    }
+
+    fn same_asker(&self, other: &Self) -> bool {
+        self.origin == other.origin && self.from == other.from
+    }
+}
+
+fn action(message: &Value) -> Option<&'static str> {
+    let asked = |key: &&&str| message.get(**key).is_some_and(|value| *value != false);
+    ASKED.iter().find(asked).copied()
+}
+
+/// A question that takes many steps.
+struct Work {
+    question: Question,
+    look: Long,
+}
+
+enum Long {
+    Count(Box<Count>),
+    Find(Box<Find>),
+}
+
+impl Long {
+    fn step(&mut self, list: &mut List) -> Step {
+        match self {
+            Self::Count(count) => count.step(list),
+            Self::Find(find) => find.step(list),
+        }
+    }
+}
+
 #[derive(Default)]
 struct Past {
     readers: Mods,
+    components: Components,
     inbox: Option<Sender<Question>>,
     /// Set as the provider goes, so a long look stops.
     stopped: Arc<AtomicBool>,
@@ -83,6 +150,7 @@ impl Past {
 impl Native for Past {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
         self.readers = Mods::from_settings(host.settings(), "readers");
+        self.components = Components::from_settings(host.settings(), "components");
         let home = self
             .home()
             .ok_or_else(|| "there is no home folder".to_owned())?;
@@ -104,18 +172,17 @@ impl Native for Past {
     fn tick(&mut self, _host: &Handle) {}
 
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
-        let asks = |key: &str| message.get(key) == Some(&Data::Bool(true));
-        let (list, look) = (asks("list"), asks("look"));
-        if !list && !look {
+        let message = to_json(&message);
+        let action = action(&message);
+        if action.is_none() && message["look"] != true {
             return;
         }
-        let message = to_json(&message);
-        if !self.readers.allows(from) {
-            if !list {
-                return;
+        if !self.readers.allows(from) && !self.components.allows(from) {
+            if action.is_some() {
+                let why =
+                    "providers/past lists neither this mod in `readers` nor it in `components`";
+                host.send(from, answer(&message, Err(why.to_owned())));
             }
-            let why = "providers/past's `readers` does not list this mod";
-            host.send(from, answer(&message, Err(why.to_owned())));
             return;
         }
         if let Some(inbox) = &self.inbox {
@@ -137,39 +204,122 @@ impl Drop for Past {
 fn serve(host: &Handle, questions: &Receiver<Question>, mut list: List) {
     let mut apps = list.apps();
     host.publish_json(&json!({ "apps": apps }));
-    while let Ok(first) = questions.recv() {
-        let waiting: Vec<_> = std::iter::once(first).chain(questions.try_iter()).collect();
-        // An agent may have kept its first chat since.
-        let now = list.apps();
-        if now != apps {
-            apps = now;
-            host.publish_json(&json!({ "apps": apps }));
-        }
-        for (at, question) in waiting.iter().enumerate() {
-            if question.message["list"] != true {
-                continue;
-            }
-            // Typing asks at each key: only the last one still matters.
-            let asker = (question.origin, &question.from);
-            if waiting[at + 1..]
-                .iter()
-                .any(|later| later.message["list"] == true && (later.origin, &later.from) == asker)
-            {
-                continue;
-            }
-            let Some(found) = list.answer(&Ask::read(&question.message)) else {
-                return; // Stopped.
+    let mut works: VecDeque<Work> = VecDeque::new();
+    loop {
+        // Sleeps unless something is left to look through.
+        let mut waiting: Vec<Question> = questions.try_iter().collect();
+        if works.is_empty() && waiting.is_empty() {
+            let Ok(first) = questions.recv() else {
+                return;
             };
-            let reply = answer(&question.message, Ok(found));
-            host.send_to_origin(question.origin, &question.from, reply);
+            waiting.push(first);
+            waiting.extend(questions.try_iter());
+        }
+        if list.stopped() {
+            return;
+        }
+        if !waiting.is_empty() {
+            // An agent may have kept its first chat since.
+            let now = list.apps();
+            if now != apps {
+                apps = now;
+                host.publish_json(&json!({ "apps": apps }));
+            }
+        }
+        while !waiting.is_empty() {
+            let question = waiting.remove(0);
+            // Typing asks at each key: only the last one still matters. The
+            // chats a `count` names are asked for once, so none is dropped.
+            let action = question.action();
+            let again = |later: &Question| {
+                !matches!(action, Some("carry_on" | "count"))
+                    && later.action() == action
+                    && later.same_asker(&question)
+            };
+            if !waiting.iter().any(again) {
+                take(host, question, &mut list, &mut works);
+            }
+        }
+        // Each in turn, a chat at a time.
+        if let Some(mut work) = works.pop_front() {
+            let step = work.look.step(&mut list);
+            if list.stopped() {
+                return;
+            }
+            if let Some(says) = step.says {
+                reply(host, &work.question, Ok(says));
+            }
+            if !step.done {
+                works.push_back(work);
+            }
         }
     }
 }
 
+/// Answers `question`, or adds it to `works`.
+fn take(host: &Handle, question: Question, list: &mut List, works: &mut VecDeque<Work>) {
+    let action = question.action();
+    let replaced = if action == Some("stop") {
+        Some("find")
+    } else {
+        action
+    };
+    if action == Some("count") {
+        for work in works.iter_mut() {
+            if let Long::Count(count) = &mut work.look
+                && work.question.same_asker(&question)
+            {
+                count.add(&question.message);
+                work.question = question;
+                return;
+            }
+        }
+    }
+    works.retain(|work| work.question.action() != replaced || !work.question.same_asker(&question));
+    let message = &question.message;
+    let look = match action {
+        Some("find") => match Find::new(message, list) {
+            Ok(find) => Long::Find(Box::new(find)),
+            Err(error) => return reply(host, &question, Err(error)),
+        },
+        Some("count") => Long::Count(Box::new(Count::new(message, list))),
+        Some("list") => {
+            if let Some(found) = list.answer(&Ask::read(message)) {
+                reply(host, &question, Ok(found));
+            }
+            return;
+        },
+        Some("read") => return reply(host, &question, list.read(message)),
+        Some("carry_on") => {
+            let text = |key: &str| message["carry_on"][key].as_str().unwrap_or_default();
+            let (app, session) = (text("app"), text("session"));
+            let found = list
+                .one(app, session)
+                .ok_or("This chat is no longer there.");
+            let told = found.map(|(_, chat)| {
+                let chat =
+                    json!({ "app": app, "session": session, "cwd": chat.cwd, "title": chat.title });
+                let ask = moonframe_providers::from_json(&json!({ "carry_on": chat }));
+                host.send_to_origin(question.origin, SHELL, ask.unwrap_or(Data::Nil));
+                json!({})
+            });
+            return reply(host, &question, told.map_err(str::to_owned));
+        },
+        _ => return,
+    };
+    works.push_back(Work { question, look });
+}
+
+fn reply(host: &Handle, question: &Question, found: Result<Value, String>) {
+    let reply = answer(&question.message, found);
+    host.send_to_origin(question.origin, &question.from, reply);
+}
+
 fn answer(message: &Value, found: Result<Value, String>) -> Data {
+    let action = action(message).unwrap_or("list");
     let mut reply = json!({
-        "reply": message.get("id").and_then(Value::as_str).unwrap_or("list"),
-        "action": "list",
+        "reply": message.get("id").and_then(Value::as_str).unwrap_or(action),
+        "action": action,
         "ok": found.is_ok(),
     });
     match found {

@@ -57,7 +57,7 @@ fn find(db: &Db, text: &str) -> Vec<(String, String)> {
         time: NOW,
         working: &HashSet::new(),
     };
-    let found = db.search(text, Place::All, 50, &now).unwrap();
+    let found = db.search(text, (Place::All, None), None, 50, &now).unwrap();
     let hits = found["hits"].as_array().unwrap().iter();
     hits.map(|hit| {
         let text = |key: &str| hit[key].as_str().unwrap_or_default().to_owned();
@@ -262,7 +262,7 @@ fn claudes_record_gives_what_was_said_alone() {
         time: NOW,
         working: &HashSet::new(),
     };
-    let page = db.page(Place::All, None, 10, &now).unwrap();
+    let page = db.page((Place::All, None), None, 10, &now).unwrap();
     let row = &page["rows"][0];
     assert_eq!(
         (&row["title"], &row["unread"]),
@@ -361,6 +361,7 @@ fn worker(dir: &Path) -> Worker {
         host,
         stop: Arc::default(),
         revision: 0,
+        deletions: 0,
         changed: false,
         purge: false,
         unkept: Vec::new(),
@@ -541,4 +542,32 @@ fn a_chat_with_words_still_to_be_kept_is_not_old() {
         })
         .unwrap();
     assert_eq!(left, ["record", "words"]);
+}
+
+#[test]
+fn a_search_is_read_a_page_at_a_time_to_its_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = db(dir.path());
+    for n in 0..5 {
+        say(&db, &format!("c{n}"), NOW - n, &["Plan a trip", "To Bern."]);
+    }
+    let now = Now {
+        time: NOW,
+        working: &HashSet::new(),
+    };
+    let (mut after, mut found): (Option<String>, Vec<String>) = (None, Vec::new());
+    loop {
+        let page = db
+            .search("bern", (Place::All, None), after.as_deref(), 2, &now)
+            .unwrap();
+        let hits = page["hits"].as_array().unwrap();
+        assert!(hits.len() <= 2);
+        found.extend(hits.iter().map(|hit| hit["chat"].as_str().unwrap().into()));
+        after = page["next"].as_str().map(str::to_owned);
+        assert_eq!(page["more"], after.is_some());
+        if after.is_none() {
+            break;
+        }
+    }
+    assert_eq!(found, ["c0", "c1", "c2", "c3", "c4"]);
 }

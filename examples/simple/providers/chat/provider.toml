@@ -4,6 +4,8 @@ interval = 0.25
 kind     = "native"
 
 [settings]
+# Only this guarded mod can review schedules or enable the local service.
+scheduler = "schedules"
 # The agent a new chat starts with, or while it is not installed here, the
 # first that is; the line under the box offers the others.
 agent = "claude"
@@ -22,14 +24,19 @@ builds = true
 # Only the shell may start agents. It is `guarded` (main.luau): a window an
 # agent wrote can neither start one nor have the shell's chat do it.
 starters = ["shell"]
-# Settings' page about chats may say how long they are kept and hide the
-# examples, and nothing else. It is `guarded` too.
-keepers = ["settings-chats"]
+# Settings' pages may say how long chats are kept, hide the examples, and set
+# how a new chat opens from other apps (the menu bar, a shortcut), and nothing
+# else. They are `guarded` too.
+keepers = ["settings-chats", "settings-general"]
 # The windows agents write see the list of chats (titles, how each stands), and
 # nothing said in them: agents write them unasked, and one can show a web page.
 # So do the UIs saved from them, and installed plugins, unless the user allowed
 # one to read chats.
 list_only = ["saved-*", "window-*"]
+# But the app's own `chats-window` may show the user all of them, and what was
+# said, in such a window: it asks for them itself, and tells the window nothing.
+# A `*` is a number.
+components = ["own-chats/chats-window", "saved-*/chats-window", "window-*/chats-window"]
 # Every chat is kept with what was said in it, in a database beside the chats'
 # records, until the user deletes it or picks how long chats stay. Lists ask
 # for them in pages, and can search them.
