@@ -13,6 +13,7 @@ mod agent_chat;
 mod agent_map;
 mod both_backends;
 mod carry_modifiers;
+mod carry_move_bench;
 mod chat_toolbar;
 mod click_held;
 mod click_held_bench;

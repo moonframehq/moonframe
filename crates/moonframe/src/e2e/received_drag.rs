@@ -41,22 +41,30 @@ fn write(folder: &Path, source: &str) {
     std::fs::write(folder.join("main.luau"), source).unwrap();
 }
 
-/// Presses `from`, moves to `to` in steps and lets go there.
-fn drag(window: &mut Window<'_>, from: &'static str, to: &'static str) {
-    let (start, end) = (window.bounds(from).center(), window.bounds(to).center());
+/// Presses the first of `stops`, moves through each of the others in steps
+/// and lets go on the last.
+fn drag(window: &mut Window<'_>, stops: &[&'static str]) {
+    let points: Vec<_> = stops
+        .iter()
+        .map(|stop| window.bounds(stop).center())
+        .collect();
     let none = Modifiers::none();
     window
         .cx
-        .simulate_mouse_down(start, MouseButton::Left, none);
+        .simulate_mouse_down(points[0], MouseButton::Left, none);
     window.settle();
-    for step in 1..=8 {
-        let at = start + (end - start) * (step as f32 / 8.);
-        window
-            .cx
-            .simulate_mouse_move(at, Some(MouseButton::Left), none);
-        window.settle();
+    for pair in points.windows(2) {
+        let (start, end) = (pair[0], pair[1]);
+        for step in 1..=8 {
+            let at = start + (end - start) * (step as f32 / 8.);
+            window
+                .cx
+                .simulate_mouse_move(at, Some(MouseButton::Left), none);
+            window.settle();
+        }
     }
-    window.cx.simulate_mouse_up(end, MouseButton::Left, none);
+    let last = points[points.len() - 1];
+    window.cx.simulate_mouse_up(last, MouseButton::Left, none);
     window.settle();
 }
 
@@ -89,19 +97,30 @@ fn a_received_window_drags_within_itself_only(cx: &mut TestAppContext) {
         .unwrap();
     window.settle();
     // Within itself: the bin hears it pass over and take the drop.
-    drag(&mut window, "sent-card", "sent-bin");
+    drag(&mut window, &["sent-card", "sent-bin"]);
     let own = heard(&mut window, "received:trip");
     assert!(own.ends_with("|drop sent-card"), "{own}");
     assert!(own.contains("|over sent-card"), "{own}");
 
     // Out of it, onto the app's bin, and back across from the app's card:
     // neither side hears a thing.
-    drag(&mut window, "sent-card", "plain-bin");
-    drag(&mut window, "plain-card", "sent-bin");
+    drag(&mut window, &["sent-card", "plain-bin"]);
+    drag(&mut window, &["plain-card", "sent-bin"]);
     assert_eq!(heard(&mut window, "plain"), "");
     assert_eq!(heard(&mut window, "received:trip"), own);
 
     // The app's own mods still drag to each other as before.
-    drag(&mut window, "plain-card", "plain-bin");
+    // Over its own bin, then out across to the app's: its bin hears the
+    // card leave, and the app's bin still hears nothing.
+    drag(&mut window, &["sent-card", "sent-bin", "plain-bin"]);
+    let left = heard(&mut window, "received:trip");
+    let after = &left[own.len()..];
+    assert!(after.starts_with("|over sent-card"), "{after}");
+    assert!(after.ends_with("|leave sent-card"), "{after}");
+    assert!(!after.contains("|drop"), "{after}");
+    assert_eq!(heard(&mut window, "plain"), "");
+
+    // The app's own mods still drag to each other as before.
+    drag(&mut window, &["plain-card", "plain-bin"]);
     assert!(heard(&mut window, "plain").ends_with("|drop plain-card"));
 }
