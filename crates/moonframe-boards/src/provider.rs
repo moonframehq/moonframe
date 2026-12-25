@@ -107,6 +107,7 @@ impl Boards {
 
     fn open(&mut self, host: &Handle) -> Result<(), String> {
         self.desk.done(&json!({ "ask": "list", "chat": "" }))?;
+        crate::copied::opened(&self.desk, &self.access);
         self.views = Some(Arc::new(Views::new(host.clone(), Arc::clone(&self.desk))));
         let tools = access::secret(&self.key).and_then(|secret| {
             let (desk, access) = (Arc::clone(&self.desk), Arc::clone(&self.access));

@@ -872,7 +872,7 @@ return component {
 		},
 	},
 
-	init = function(previous: State?, props: Props): (State, { any }?)
+	init = function(previous: State?, given_props: Props): (State, { any }?)
 		local state: any = if type(previous) == "table" then previous else {}
 		for _, field in { "selected", "records", "pages", "layers", "names", "hidden", "active", "undo", "redo", "fits", "keeping" } do
 			if type(state[field]) ~= "table" then
@@ -884,6 +884,8 @@ return component {
 				state.hidden[key] = nil
 			end
 		end
+		shared.take_sent(state)
+		local props: Props = shared.sent(given_props, state) or given_props
 		if type(state.seen) ~= "table" then
 			-- The first time, the first page shows, not the newest.
 			state.seen = {}
@@ -904,10 +906,11 @@ return component {
 	end,
 
 	leave = function(state: State, props: Props): { any }
-		return if props.board then shared.leave(state) else {}
+		return if props.board and not shared.sent(props, state) then shared.leave(state) else {}
 	end,
 
-	update = function(state: State, msg: any, props: Props)
+	update = function(state: State, msg: any, given_props: Props)
+		local props: Props = shared.sent(given_props, state) or given_props
 		if props.board then
 			return state, shared.update(state, msg, props, step)
 		end
@@ -917,7 +920,8 @@ return component {
 	end,
 
 	build = function(given_props: Props, state: State, app: any)
-		local props, held = shared.with(given_props, state)
+		local came = shared.sent(given_props, state)
+		local props, held = shared.with(came or given_props, state)
 		if props.board and not held then
 			return ui.column { class = "diagram-board", grow = true, follow(props), shared.waiting(state, app) }
 		end

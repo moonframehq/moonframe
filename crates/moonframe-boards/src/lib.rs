@@ -9,6 +9,7 @@
 //!   its own, and the user's other apps ask it.
 //! - [`native`]: the `boards` provider, which sends a window the board it
 //!   shows and each change to it.
+//! - [`fill`]: the boards a chat shows, for a copy of it to send.
 //! - [`mcp`]: `moonframe mcp boards`, the tools agents use.
 //!
 //! Nothing of a board is in `app`, which every mod reads.
@@ -17,6 +18,7 @@
 mod access;
 mod agents;
 pub mod board;
+mod copied;
 pub mod desk;
 mod diagram;
 mod host;
@@ -26,4 +28,4 @@ mod store;
 mod window;
 // keep-sorted end
 
-pub use {agents::servers, provider::native};
+pub use {agents::servers, copied::fill, provider::native};

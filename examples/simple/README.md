@@ -146,7 +146,7 @@ not installed, with the first agent that is.
   over what they have not seen: a change to the same thing is refused, and the
   agent looks again. Undo takes back your own changes only. Two of your
   Moonframe apps can show one board (`providers/boards`). A copy of a chat you
-  send does not hold its boards.
+  send holds its diagrams as they are then, which its reader can change.
 - With the [Excalidraw plugin](../plugins/excalidraw), ask for a sketch and the
   agent draws it in Excalidraw, where you draw too.
 - The map's "Go to My Location" button, under its zoom buttons, asks macOS

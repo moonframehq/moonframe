@@ -224,3 +224,48 @@ fn a_pass_speaks_for_its_own_window_only() {
     assert!(ask("window-2", &own).is_err());
     assert!(ask("", &access::pass("", "")).is_err());
 }
+
+#[test]
+fn a_copy_to_send_holds_the_boards_its_chat_may_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let rig = rig(dir.path(), "simple", true);
+    rig.tool("window-1", "board_open", &json!({ "title": "Flow" }))
+        .unwrap();
+    let ops = json!([
+        { "op": "put", "id": "p", "kind": "page", "fields": { "title": "100%\tdone" } },
+        { "op": "put", "id": "a", "kind": "shape", "fields":
+            { "page": "p", "kind": "box", "x": 1.5, "y": 2, "w": 90, "h": 40, "label": "One\nTwo" } },
+    ]);
+    rig.tool(
+        "window-1",
+        "board_change",
+        &json!({ "board": "flow", "seen": 0, "ops": ops }),
+    )
+    .unwrap();
+    let kept = json!({
+        "#shown": { "board": "flow" },
+        "#shown/diagram-board#d": { "board": "flow", "tool": "select" },
+        "#shown/diagram-board#pages": { "tool": "select" },
+    });
+    let open = Some((&*rig.boards.desk, &*rig.boards.access));
+
+    let mut state = kept.clone();
+    assert!(crate::copied::fill_from(open, "window-1", &mut state).is_empty());
+    let sent = &state["#shown/diagram-board#d"]["sent"];
+    assert_eq!(sent["board"], "flow");
+    let items = sent["items"].as_str().unwrap();
+    let lines: Vec<&str> = items.lines().collect();
+    assert_eq!(lines[0], "page\tp\ttitle=s100%25%09done");
+    assert!(lines[1].starts_with("shape\ta\t"), "{items}");
+    for field in ["label=sOne%0ATwo", "x=n1.5", "page=sp"] {
+        assert!(lines[1].split('\t').any(|f| f == field), "{field}: {items}");
+    }
+    assert!(!items.contains("window-1"), "who drew it is not sent");
+    assert_eq!(state["#shown"], kept["#shown"]);
+
+    // Another chat was never let in, whatever its window says it shows.
+    let mut state = kept.clone();
+    let left_out = crate::copied::fill_from(open, "window-2", &mut state);
+    assert_eq!(left_out, ["the diagram flow"]);
+    assert_eq!(state, kept);
+}

@@ -36,6 +36,9 @@ export type View = {
 	problem: string?,
 	-- Counts what was told, as only a new state is drawn.
 	heard: number?,
+	-- In a copy of a chat someone sent: its board as it was then, as text
+	-- (crates/moonframe-boards/src/copied.rs). `taken` once it was shown.
+	sent: { board: string, items: string, taken: boolean? }?,
 }
 
 -- The boards on show, by board and view.
@@ -278,6 +281,66 @@ local function held_of(state: View): Held?
 	return state.held and boards[state.held]
 end
 
+-- A field's text, as it was before `copied.rs` wrote it.
+local function unescaped(text: string): string
+	return (string.gsub(text, "%%(%x%x)", function(code: string)
+		return string.char(tonumber(code, 16) :: number)
+	end))
+end
+
+-- The items of a board that came with a copy, read once.
+local function read_sent(text: string): Held
+	local held = new(0)
+	local order = 0
+	for line in string.gmatch(text, "[^\n]+") do
+		local parts = string.split(line, "\t")
+		if #parts >= 2 then
+			order += 1
+			local item: Item = { id = unescaped(parts[2]), kind = unescaped(parts[1]), order = string.format("%06d", order), fields = {} }
+			for index = 3, #parts do
+				local name, kind, value = string.match(parts[index], "^([^=]+)=(%l)(.*)$")
+				if name and value then
+					item.fields[unescaped(name)] = if kind == "n" then tonumber(value) elseif kind == "b" then value == "true" else unescaped(value)
+				end
+			end
+			held.items[item.id] = item
+		end
+	end
+	return held
+end
+
+-- The last such boards drawn, by their text.
+local sent_boards: { { text: string, held: Held } } = {}
+
+-- `props` with the pages of the board a copy came with: nobody else's, so the
+-- user changes them as pages a parent gives.
+local function sent(props: any, state: View): any
+	local came = state.sent
+	if not came or came.board ~= props.board then
+		return nil
+	end
+	for _, known in sent_boards do
+		if known.text == came.items then
+			return { id = props.id, pages = pages(known.held) }
+		end
+	end
+	local held = read_sent(came.items)
+	table.insert(sent_boards, 1, { text = came.items, held = held })
+	sent_boards[5] = nil
+	return { id = props.id, pages = pages(held) }
+end
+
+-- The first time, what its sender had under way is not the reader's.
+local function take_sent(state: any)
+	if state.sent and not state.sent.taken then
+		for _, field in { "records", "pages", "layers", "names", "hidden", "undo", "redo", "selected", "keeping" } do
+			state[field] = {}
+		end
+		state.sent = { board = state.sent.board, items = state.sent.items, taken = true }
+		state.held, state.status, state.problem = nil, nil, nil
+	end
+end
+
 -- `props` with the board's pages, once it is here.
 local function with(props: any, state: View): (any, Held?)
 	local held = props.board and props.board == state.board and held_of(state)
@@ -414,6 +477,8 @@ end
 local all = {
 	held = held_of,
 	with = with,
+	sent = sent,
+	take_sent = take_sent,
 	watch = watch,
 	leave = leave,
 	update = update,

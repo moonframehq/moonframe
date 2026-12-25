@@ -330,3 +330,65 @@ fn what_others_draw_is_kept_in_view_and_what_the_user_draws_is_not() {
     tell(&mut ws, ONE, r#""fit""#);
     assert_eq!(kept(&ws), None);
 }
+
+#[test]
+fn a_window_someone_sent_shows_its_board_as_it_was_and_theirs_to_change() {
+    let sent_to = tempfile::tempdir().unwrap();
+    let window = sent_to.path().join("trip/window");
+    fs::create_dir_all(&window).unwrap();
+    let source = r#"local board = use "diagram-board"
+        return mod { view = function() return board { id = "b", board = "flow" } end }"#;
+    fs::write(window.join("main.luau"), source).unwrap();
+    // As `moonframe-boards` writes it (`copied.rs`).
+    let items = "page\tp\ttitle=sCheckout\n\
+        shape\ta\tpage=sp\tkind=sbox\tx=n5\ty=n0\tw=n90\th=n40\tlabel=s100%25 Cart\n\
+        shape\tb\tpage=sp\tkind=sbox\tx=n300\ty=n0\tw=n90\th=n40\tlabel=sTill\n\
+        link\ta-b\tpage=sp\tfrom=sa\tto=sb\tdashed=btrue\n";
+    let state = serde_json::json!({ "#shown/diagram-board#b": {
+        "board": "flow", "held": "flow:1", "status": "ready", "seen": { "p": true },
+        "undo": [], "sent": { "board": "flow", "items": items },
+    } });
+    fs::write(sent_to.path().join("trip/state.json"), state.to_string()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let host = dir.path().join("mods/host");
+    fs::create_dir_all(&host).unwrap();
+    let source =
+        r#"return mod { view = function() return ui.mount { "received:trip", id = "shown" } end }"#;
+    fs::write(host.join("main.luau"), source).unwrap();
+    let entries = crate::entries::Entries::default();
+    entries.add_received("trip", window).unwrap();
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
+    let mut ws = Workspace::open_with_capabilities(
+        entries.apply(crate::Roots::profile(
+            app,
+            [],
+            None,
+            None,
+            dir.path().to_owned(),
+        )),
+        false,
+        None,
+        BTreeMap::from([("diagram".to_owned(), true)]),
+    );
+    let key = "received:trip#shown/diagram-board#b";
+    let drawn = |ws: &Workspace| {
+        let slot = ws.slot(key).unwrap();
+        assert!(slot.error().is_none(), "{:?}", slot.error());
+        format!("{:?}", slot.view().unwrap())
+    };
+    for part in ["100% Cart", "Till", "Checkout", "a-b"] {
+        assert!(drawn(&ws).contains(part), "{part}: {}", drawn(&ws));
+    }
+    ws.send(
+        key,
+        key,
+        data(r#"{ edited = { id = "b", label = "Shop" } }"#),
+    );
+    assert!(drawn(&ws).contains("Shop"), "{}", drawn(&ws));
+    ws.send(key, key, "undo".into());
+    assert!(drawn(&ws).contains("Till"));
+    assert!(
+        sent(&mut ws).is_empty(),
+        "no board of the reader's is asked for"
+    );
+}

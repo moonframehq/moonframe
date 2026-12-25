@@ -101,6 +101,8 @@ fn msgvault() -> Box<dyn Native> {
 
 #[cfg(feature = "boards")]
 fn boards() -> Box<dyn Native> {
+    #[cfg(feature = "chat")]
+    moonframe_chat::set_copy_fill(moonframe_boards::fill);
     moonframe_boards::native()
 }
 
