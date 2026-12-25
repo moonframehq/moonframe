@@ -1,11 +1,12 @@
-"""Which runners CI's macOS and ARM Linux legs take, from ci.yml itself.
+"""Which runners CI's macOS, ARM Linux and x86 Linux legs take, from ci.yml itself.
 
 Members' code (main, a manual run, and a pull request from a branch here
 opened by the owner, a member, or a collaborator) runs on the self-hosted
-machines CI_MACOS_RUNNER and CI_LINUX_ARM_RUNNER name; a fork's or a bot's
-pull request never does, and with the variables unset nothing does. This
-runs the `changes` job's "Pick the runners" step and evaluates the jobs'
-`runs-on` with GitHub's semantics, where `a && b || c` yields a value.
+machines CI_MACOS_RUNNER, CI_LINUX_ARM_RUNNER and CI_LINUX_RUNNER name; a
+fork's or a bot's pull request never does, and with the variables unset
+nothing does. This runs the `changes` job's "Pick the runners" step and
+evaluates the jobs' `runs-on` with GitHub's semantics, where `a && b || c`
+yields a value.
 """
 
 import ast
@@ -25,6 +26,7 @@ JOBS = dict(zip(SECTIONS[1::2], SECTIONS[2::2]))
 PRODUCT = (ROOT / ".github/workflows/products.yml").read_text().split("\n  product:\n", 1)[1]
 MACOS = '["self-hosted", "macOS", "ARM64", "tart"]'
 LINUX_ARM = '["self-hosted", "Linux", "ARM64", "tart-linux"]'
+LINUX = '["self-hosted", "Linux", "X64", "mf-linux"]'
 REPO = "moonframehq/moonframe"
 
 
@@ -79,12 +81,12 @@ def members(context):
     return "true" if evaluate(body, context) else "false"
 
 
-def picked(context, macos=MACOS, linux_arm=LINUX_ARM):
+def picked(context, macos=MACOS, linux_arm=LINUX_ARM, linux=LINUX):
     """The `changes` job's outputs the step writes, from running it."""
     script = re.search(r"run: \|\n((?:          .*\n|\n)+)", step("changes", "Pick the runners"))[1]
     with tempfile.NamedTemporaryFile("r") as output:
         env = {**os.environ, "MEMBERS": members(context), "MACOS": macos,
-               "LINUX_ARM": linux_arm, "GITHUB_OUTPUT": output.name}
+               "LINUX_ARM": linux_arm, "LINUX": linux, "GITHUB_OUTPUT": output.name}
         subprocess.run(["bash", "-c", script], env=env, check=True, capture_output=True)
         lines = output.read().splitlines()
     return {f"needs.changes.outputs.{k}": v for k, v in (line.split("=", 1) for line in lines)}
@@ -101,6 +103,7 @@ def product_runs_on(app, task, runner, outputs):
     text = re.search(r"^    runs-on: \$\{\{(.*)\}\}$", PRODUCT, flags=re.M)[1]
     return evaluate(text, {"inputs.macos": outputs.get("needs.changes.outputs.macos", ""),
                            "inputs.linux_arm": outputs.get("needs.changes.outputs.linux_arm", ""),
+                           "inputs.linux": outputs.get("needs.changes.outputs.linux", ""),
                            "matrix.app": app, "matrix.task": task, "matrix.runner": runner})
 
 
@@ -120,6 +123,8 @@ class RunnerChoice(unittest.TestCase):
         return {(job, runner): runs_on(job, runner, outputs)
                 for job, runners in (("checks", ("macos-15", "ubuntu-24.04", "ubuntu-24.04-arm", "windows-2025")),
                                      ("rune", ("macos-15", "ubuntu-24.04")),
+                                     ("desktop", ("macos-15", "ubuntu-24.04")),
+                                     ("features", ("ubuntu-24.04",)),
                                      ("smoke", ("macos-15",)))
                 for runner in runners}
 
@@ -128,9 +133,12 @@ class RunnerChoice(unittest.TestCase):
         self.assertEqual(legs["checks", "macos-15"], json.loads(MACOS))
         self.assertEqual(legs["rune", "macos-15"], json.loads(MACOS))
         self.assertEqual(legs["smoke", "macos-15"], json.loads(MACOS))
+        self.assertEqual(legs["desktop", "macos-15"], json.loads(MACOS))
         self.assertEqual(legs["checks", "ubuntu-24.04-arm"], json.loads(LINUX_ARM))
-        for leg in (("checks", "ubuntu-24.04"), ("checks", "windows-2025"), ("rune", "ubuntu-24.04")):
-            self.assertEqual(legs[leg], leg[1], leg)
+        for leg in (("checks", "ubuntu-24.04"), ("rune", "ubuntu-24.04"), ("desktop", "ubuntu-24.04"),
+                    ("features", "ubuntu-24.04")):
+            self.assertEqual(legs[leg], json.loads(LINUX), leg)
+        self.assertEqual(legs["checks", "windows-2025"], "windows-2025")
 
     def assert_hosted(self, context, **variables):
         for (job, runner), label in self.legs(context, **variables).items():
@@ -154,7 +162,7 @@ class RunnerChoice(unittest.TestCase):
             self.assert_hosted({**pull_request(), "github.event_name": event})
 
     def test_unset_variables_leave_everything_hosted(self):
-        self.assert_hosted({"github.event_name": "push", "github.repository": REPO}, macos="", linux_arm="")
+        self.assert_hosted({"github.event_name": "push", "github.repository": REPO}, macos="", linux_arm="", linux="")
 
     def test_a_malformed_variable_fails_the_step(self):
         with self.assertRaises(subprocess.CalledProcessError):
@@ -173,24 +181,26 @@ class RunnerChoice(unittest.TestCase):
         # Its S/MIME step needs a disposable Mac.
         self.assertEqual(product_runs_on("moonmail", "test", "macos-15", outputs), "macos-15")
         self.assertEqual(product_runs_on("moonmail", "test", "ubuntu-24.04-arm", outputs), json.loads(LINUX_ARM))
+        self.assertEqual(product_runs_on("moonmap", "test", "ubuntu-24.04", outputs), json.loads(LINUX))
         for task in ("build", "package"):
             for runner in ("macos-15", "ubuntu-24.04-arm", "ubuntu-24.04", "windows-2025"):
                 self.assertEqual(product_runs_on("moonmap", task, runner, outputs), runner, (task, runner))
-        for runner in ("ubuntu-24.04", "windows-2025"):
-            self.assertEqual(product_runs_on("moonmap", "test", runner, outputs), runner)
+        self.assertEqual(product_runs_on("moonmap", "test", "windows-2025", outputs), "windows-2025")
 
     def test_app_legs_stay_hosted_for_others_and_without_runners(self):
         outsider = picked(pull_request(repo="someone/moonframe"))
         for outputs in (outsider, {}):
-            for runner in ("macos-15", "ubuntu-24.04-arm"):
+            for runner in ("macos-15", "ubuntu-24.04-arm", "ubuntu-24.04"):
                 self.assertEqual(product_runs_on("moonmap", "test", runner, outputs), runner)
         passed = re.search(r"uses: ./.github/workflows/products.yml.*\n    with:\n((?:      .*\n)+)",
                            JOBS["products"])[1]
         self.assertIn("macos: ${{ needs.changes.outputs.macos }}", passed)
         self.assertIn("linux_arm: ${{ needs.changes.outputs.linux_arm }}", passed)
+        self.assertIn("linux: ${{ needs.changes.outputs.linux }}", passed)
 
     def test_self_hosted_jobs_clean_their_checkout_and_skip_the_hosted_cache(self):
-        for job, text in (("checks", JOBS["checks"]), ("rune", JOBS["rune"]), ("smoke", JOBS["smoke"]), ("product", PRODUCT)):
+        for job, text in (("checks", JOBS["checks"]), ("rune", JOBS["rune"]), ("smoke", JOBS["smoke"]),
+                          ("desktop", JOBS["desktop"]), ("features", JOBS["features"]), ("product", PRODUCT)):
             self.assertIn("clean: ${{ runner.environment != 'self-hosted' }}", text, job)
             self.assertIn("run: scripts/ci-clean-self-hosted.sh", text, job)
             for cache in re.findall(r"- uses: Swatinem/rust-cache@.*\n(.*)\n", text):
