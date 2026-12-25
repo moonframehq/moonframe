@@ -103,8 +103,8 @@ fn a_new_chat_starts_here_unless_another_computer_is_picked() {
     let Some(Data::String(brief)) = start.get("context") else {
         panic!("no brief")
     };
-    assert!(brief.contains("another computer than the app: \"Studio\""));
-    assert!(!brief.contains("--check") && !brief.contains("{machine}"));
+    assert!(brief.contains("another computer than the app: \"{machine}\""));
+    assert!(!brief.contains("--check"));
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
 
@@ -162,4 +162,63 @@ fn a_chat_elsewhere_says_where_and_its_window_runs_confined() {
     let woken = sent(&mut ws, "wake");
     assert_eq!(woken[0].get("focus"), Some(&"a".into()));
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+/// The brief's own examples, and each ready-made component as it says to call
+/// it: an agent there can't check its window, so what it is told has to work.
+#[test]
+fn what_the_brief_teaches_works_in_a_confined_window() {
+    let brief = include_str!("../../../../examples/simple/components/simple-remote.luau");
+    let mut windows: Vec<String> = brief
+        .split("```lua\n")
+        .skip(1)
+        .map(|rest| rest.split("```").next().unwrap().to_owned())
+        .collect();
+    assert_eq!(windows.len(), 2);
+    let calls = [
+        r#"use "trip-map" { id = "t", travel = "bike", title = "T", stops = { { name = "A", lat = 1, lon = 2, note = "n", warning = "w", facts = { { label = "l", value = "v" } } } } }"#,
+        r##"use "diagram-board" { id = "d", pages = { { id = "p", title = "P", shapes = { { id = "a", kind = "box", x = 0, y = 0, w = 130, h = 56, label = "A", fill = "#c7d2fe" }, { id = "b", kind = "sticky", x = 200, y = 0, w = 130, h = 56, label = "B" } }, links = { { id = "l", from = "a", to = "b", label = "x", dashed = true } } } } }"##,
+        r#"use "line-chart" { labels = { "Mon", "Tue" }, series = { { name = "Errors", points = { 3, 6 } } }, max = 10, ticks = { "10", "5", "0" }, width = 600, height = 180 }"#,
+        r#"use "bar-chart" { series = { { name = "Passed", tone = "success" }, { name = "Failed", tone = "danger" } }, buckets = { { label = "Mon", values = { 42, 1 } } }, axis = true, grow = true, height = 160 }"#,
+        r#"use "metric" { label = "Lowest week", value = "$26.4M", note = "n" }"#,
+        r#"use "table" { grow = true, columns = { { key = "name", title = "Name" }, { key = "size", title = "Size", width = 90, align = "right", mono = true } }, rows = { { id = "a", name = "a.log", size = "2 MB" } } }"#,
+        r#"use "timeline" { entries = { { id = "a", day = "Mon", time = "9:00", title = "T", detail = "d", tone = "accent" } } }"#,
+        r#"use "key-values" { rows = { { "Branch", "main" } }, width = 80 }"#,
+        r#"use "kanban-column" { title = "Doing", use "board-card" { title = "Login bug", badge = "High" } }"#,
+        r##"use "markdown" { text = "# Notes" }"##,
+        r#"ui.row { gap = "small", align = "center", ui.button { "Label", msg = "x", icon = "check", variant = "outline" }, ui.icon "map", ui.input { id = "i", value = "", change = "typed" }, ui.spacer(), ui.divider() }"#,
+        r#"ui.column { max_width = 640, style = { padding = { 8, 12 }, background = "card", radius = 10 }, ui.text { "words", size = "small", weight = "semibold", tone = "muted", wrap = true } }"#,
+    ];
+    // Every component it names is among those tried.
+    for named in brief.split("- `use \"").skip(1) {
+        let call = format!("use \"{}\"", named.split('"').next().unwrap());
+        assert!(calls.iter().any(|tried| tried.contains(&call)), "{call}");
+    }
+    windows
+        .extend(calls.map(|call| format!("return mod {{ view = function() return {call} end }}")));
+    let folder = tempfile::tempdir().unwrap();
+    let entries = Entries::default();
+    let names: Vec<String> = windows
+        .iter()
+        .enumerate()
+        .map(|(n, window)| {
+            let at = folder.path().join(n.to_string());
+            write(&at, "main.luau", window);
+            entries.add_received(&format!("w{n}"), &at).unwrap()
+        })
+        .collect();
+    let (_user, mut ws) = simple(&entries);
+    for (name, window) in names.iter().zip(&windows) {
+        let chat = json!([{ "id": name, "owner": SHELL, "agent": "claude", "status": "live",
+            "cwd": "/home/me/.local/state/moonframe/chats/0f/window-4",
+            "host": { "id": "studio", "name": "Studio", "mod": name } }]);
+        publish(&mut ws, chat, json!([]));
+        let open = json!({ "open": { "chat": name, "window": 4 } });
+        ws.send(SHELL, SHELL, data(&open));
+        simple_plugins::sized(&mut ws, 1200, 760);
+        let slot = ws.slot(&format!("{name}#shown")).expect(window);
+        assert_eq!(slot.error(), None, "{window}");
+        assert!(slot.view().is_some(), "{window}");
+        assert!(ws.problems().is_empty(), "{window}: {:?}", ws.problems());
+    }
 }

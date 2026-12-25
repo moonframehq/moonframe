@@ -26,7 +26,7 @@ type Props = {
 	modes: { [string]: string }?,
 	compact: boolean?,
 	machines: boolean?,
-	remote_brief: any,
+	remote_brief: string?,
 	room: any?,
 	continued: boolean?,
 	warm: boolean?,
@@ -305,7 +305,7 @@ local function send_prompt(props: Props, state: State, text: string): { any }
 			start[key] = value
 		end
 		start.start = new_agent(props, state)
-		start.context = if start.host and props.remote_brief then props.remote_brief[start.host] else props.brief
+		start.context = if start.host then props.remote_brief or props.brief else props.brief
 		start.id = "agent-chat-start"
 		table.insert(sends, tell(props, start))
 	end
@@ -589,7 +589,7 @@ return component {
 		["asks"] = "false where there is no room for a `connect-card`, what the app asks before its agents read an account (default true)",
 		["warm"] = "starts the agent while the chat is still empty, so the first prompt does not wait for it; one not used within ten minutes is ended, and started again as the user types",
 		["machines"] = "a new chat may start on another of the user's computers (`app.chat.hosts`), picked beside the agent",
-		["remote_brief"] = "by such a computer's id, its `brief`: what is said of this computer is not true there",
+		["remote_brief"] = "the `brief` of an agent there, as what is said of this computer is not true of it; `{machine}` in it becomes that one's name",
 		["compact"] = "a small window's look: the field on one line with its buttons, and under it one quiet line with the model, the effort and what the chat used",
 		["placeholder"] = "the composer's grey text",
 		["suggestions"] = "chips on the empty chat: strings, or { label, prompt }; { label, icon?, msg, to = \"parent\" } sends the mod `msg` instead",

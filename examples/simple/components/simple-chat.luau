@@ -6,6 +6,7 @@
 local agent_chat = use "agent-chat"
 local listing_card = use "listing-card"
 local simple_remote: any = use "simple-remote"
+local REMOTE: string = simple_remote {}
 
 type Props = { app: any, seat: number, window: number?, locates: boolean?, chat: string?, started: any, link: any, launcher: boolean?, loading: boolean?, room: any?, ideas: { any }?, saved: { any }?, seed: any, suggested: any, blank: boolean? }
 
@@ -423,15 +424,6 @@ local function elsewhere(service: any, id: string?): boolean
 	return false
 end
 
--- By computer, what an agent there is told.
-local function remote_briefs(service: any): { [string]: string }
-	local briefs: { [string]: string } = {}
-	for _, host in (service and service.hosts) or {} do
-		briefs[host.id] = simple_remote { machine = host.name }
-	end
-	return briefs
-end
-
 return component {
 	title = "Simple Chat",
 	category = "Simple",
@@ -487,7 +479,7 @@ return component {
 			brief = brief(app, window, props.locates, props.seed),
 			-- A saved UI, or a tab here to fill, is changed where it is kept.
 			machines = props.seed == nil and not props.blank,
-			remote_brief = remote_briefs(service),
+			remote_brief = REMOTE,
 			context = if props.blank and not elsewhere(service, props.chat) then BLANK else nil,
 			start = props.seed and { seed = props.seed.id, linked = props.seed.linked },
 			chip = props.seed and not props.seed.linked and { icon = "bookmark", label = props.seed.name, msg = { seed = false } } or nil,

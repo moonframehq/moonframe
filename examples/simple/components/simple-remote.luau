@@ -1,7 +1,8 @@
 -- What an agent on another of the user's computers is told, once, before the
 -- first prompt. It is shorter than a local one's (components/simple-chat):
 -- none of the app's tools, accounts or files reach it, its window runs
--- confined, and it can't read the components, so what it may use is all here.
+-- confined, and it can't read the components, so what it may use is all here. The provider puts the computer's name for
+-- `{machine}`.
 
 local BRIEF = [==[
 You are the agent in Simple, a small desktop chat app. People open it with a quick idea. You talk with them in a chat that is always on screen, and you can turn the rest of the window into whatever helps, by writing one file.
@@ -101,17 +102,12 @@ return component {
 	icon = "monitor",
 	description = "The brief of an agent that runs on another computer; it draws nothing.",
 	when = "Inside `simple-chat` only.",
-	props = {
-		["machine"] = "the other computer's name",
-	},
 	example = { shows = true },
 
 	build = function(props: any): any
 		if props.shows then
 			return ui.text { "Holds a brief", tone = "muted" }
 		end
-		-- The user's own words for it, on one line and with no quotes.
-		local machine = string.gsub(props.machine or "another computer", '[%c"%%]', " ")
-		return (string.gsub(BRIEF, "{machine}", machine))
+		return BRIEF
 	end,
 }

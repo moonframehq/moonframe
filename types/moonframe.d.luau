@@ -5743,7 +5743,7 @@ type UseAgentChatProps = {
 	read modes: { [string]: string }?,
 	read compact: boolean?,
 	read machines: boolean?,
-	read remote_brief: any,
+	read remote_brief: string?,
 	read room: any?,
 	read continued: boolean?,
 	read warm: boolean?,
