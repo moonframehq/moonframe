@@ -1,0 +1,226 @@
+//! What windows and agents get of the provider, through its messages.
+
+use {
+    super::*,
+    crate::mcp,
+    moonframe_providers::{Editable, Event, from_json},
+    std::{sync::Mutex, thread, time::Instant},
+};
+
+type Sent = Arc<Mutex<Vec<(String, Value)>>>;
+
+struct Rig {
+    boards: Boards,
+    host: Handle,
+    sent: Sent,
+}
+
+/// The app's folders are set once a process, so all tests share a user's.
+fn windows() {
+    static DIR: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["window-1", "window-2"] {
+            let folder = dir.path().join("mods").join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("main.luau"), "").unwrap();
+        }
+        moonframe_providers::set_editable(Editable {
+            layers: vec![("user".to_owned(), dir.path().to_owned())],
+            ..Editable::default()
+        });
+        dir
+    });
+}
+
+fn rig(dir: &Path, name: &str, yes: bool) -> Rig {
+    windows();
+    let sent: Sent = Arc::default();
+    let events: moonframe_providers::Events = {
+        let sent = Arc::clone(&sent);
+        Arc::new(move |event| {
+            if let Event::Sent { to, msg, .. } = event {
+                sent.lock().unwrap().push((to, to_json(&msg)));
+            }
+        })
+    };
+    let settings = from_json(&json!({ "managers": ["shell"] })).unwrap();
+    let host = Handle::new("boards", &dir.join(name), settings, events);
+    let mut boards = Boards::new(
+        dir.join("boards.sqlite"),
+        dir.join(format!("{name}.key")),
+        Access::new(name, Box::new(move |_, _| Ok(yes))),
+    );
+    boards.start(&host).unwrap();
+    Rig { boards, host, sent }
+}
+
+impl Rig {
+    fn tell(&mut self, from: &str, message: &Value) {
+        let message = from_json(message).unwrap();
+        self.boards.receive(&self.host, from, message);
+    }
+
+    /// Waits for a message to `to` that `is`.
+    fn heard(&self, to: &str, is: impl Fn(&Value) -> bool) -> Value {
+        let until = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < until {
+            let sent = self.sent.lock().unwrap();
+            let found = sent.iter().find(|(name, msg)| name == to && is(msg));
+            if let Some((_, msg)) = found {
+                return msg.clone();
+            }
+            drop(sent);
+            thread::sleep(Duration::from_millis(2));
+        }
+        panic!("{to} heard {:?}", self.sent.lock().unwrap());
+    }
+
+    fn tool(&self, window: &str, tool: &str, args: &Value) -> Result<String, String> {
+        let access = &self.boards.access;
+        agents::run(&self.boards.desk, access, &access.chat(window), tool, args)
+    }
+}
+
+fn draw(x: i64) -> Value {
+    json!([
+        { "op": "put", "id": "p", "kind": "page", "fields": { "title": "One" } },
+        { "op": "put", "id": "cart", "kind": "shape", "fields":
+            { "page": "p", "kind": "box", "x": x, "y": 0, "w": 90, "h": 40, "label": "Cart" } },
+    ])
+}
+
+const ONE: &str = "window-1/diagram-board#d";
+const TWO: &str = "window-2/diagram-board#d";
+
+#[test]
+fn a_second_chat_shows_the_board_of_the_first_and_both_change_it() {
+    let dir = tempfile::tempdir().unwrap();
+    // Two apps, as two processes are.
+    let (mut one, mut two) = (rig(dir.path(), "a", true), rig(dir.path(), "b", true));
+    let made = one
+        .tool("window-1", "board_open", &json!({ "title": "Order flow" }))
+        .unwrap();
+    assert!(made.contains("`order-flow`"), "{made}");
+    let args = json!({ "board": "order-flow", "seen": 0, "ops": draw(5) });
+    let done = one.tool("window-1", "board_change", &args).unwrap();
+    assert_eq!(done, "Done: revision 1.");
+
+    one.tell(ONE, &json!({ "watch": "order-flow" }));
+    let board = one.heard(ONE, |msg| msg["board"]["state"] == "ready");
+    assert_eq!(board["board"]["items"][1]["fields"]["x"], 5);
+    assert!(
+        two.tool("window-2", "board_read", &json!({ "board": "order-flow" }))
+            .is_err()
+    );
+    two.tell(TWO, &json!({ "watch": "order-flow" }));
+    two.heard(TWO, |msg| msg["board"]["state"] == "asking");
+    let theirs = two.heard(TWO, |msg| msg["board"]["state"] == "ready");
+    assert_ne!(theirs["board"]["view"], board["board"]["view"]);
+
+    // The user moves it in the second, and the first window follows.
+    two.tell(
+        TWO,
+        &json!({ "change": { "id": "c1", "seen": 1, "ops": [
+        { "op": "set", "id": "cart", "fields": { "x": 70 } }] } }),
+    );
+    two.heard(TWO, |msg| {
+        msg["changed"] == json!({ "id": "c1", "revision": 2 })
+    });
+    let news = one.heard(ONE, |msg| msg["board"]["revision"] == 2);
+    assert_eq!(news["board"]["since"], 1);
+    assert_eq!(news["board"]["items"][0]["fields"]["x"], 70);
+    assert_eq!(news["board"]["items"][0]["by"], YOU);
+
+    // An agent that did not see that is told, and can't undo it.
+    let args = json!({ "board": "order-flow", "seen": 1, "ops": [
+        { "op": "set", "id": "cart", "fields": { "x": 9 } }] });
+    let refused = one.tool("window-1", "board_change", &args).unwrap_err();
+    assert!(refused.contains("\"x\":70"), "{refused}");
+    assert!(
+        two.tool("window-2", "board_undo", &json!({ "board": "order-flow" }))
+            .is_err()
+    );
+    two.tell(TWO, &json!({ "undo": "c2" }));
+    let back = one.heard(ONE, |msg| msg["board"]["revision"] == 3);
+    assert_eq!(back["board"]["items"][0]["fields"]["x"], 5);
+
+    // A view that left hears no more, and may change nothing.
+    two.tell(TWO, &json!({ "leave": true }));
+    two.tell(
+        TWO,
+        &json!({ "change": { "id": "c3", "seen": 3, "ops": draw(1) } }),
+    );
+    two.heard(TWO, |msg| msg["changed"]["error"].is_string());
+}
+
+#[test]
+fn the_user_says_who_may_and_a_chat_that_ended_may_no_more() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rig = rig(dir.path(), "c", false);
+    rig.tool("window-1", "board_open", &json!({ "title": "Plan" }))
+        .unwrap();
+    rig.tell(TWO, &json!({ "watch": "plan" }));
+    rig.heard(TWO, |msg| msg["board"]["state"] == "refused");
+    assert!(
+        rig.tool("window-2", "board_open", &json!({ "board": "plan" }))
+            .is_err()
+    );
+    // Neither a mod no setting names, nor a window that is no chat's.
+    for from in ["notes", "window-9", "received:window-1"] {
+        rig.tell(from, &json!({ "watch": "plan" }));
+        rig.heard(from, |msg| msg["board"]["state"] == "unavailable");
+    }
+    rig.tell("shell", &json!({ "watch": "plan" }));
+    rig.heard("shell", |msg| msg["board"]["state"] == "ready");
+
+    let read = json!({ "board": "plan" });
+    rig.tell(ONE, &json!({ "revoke": "window-1" }));
+    assert!(rig.tool("window-1", "board_read", &read).is_ok());
+    rig.tell("shell", &json!({ "revoke": "window-1" }));
+    assert!(rig.tool("window-1", "board_read", &read).is_err());
+}
+
+#[test]
+fn a_large_board_comes_in_parts() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rig = rig(dir.path(), "d", true);
+    rig.tool("window-1", "board_open", &json!({ "title": "Large" }))
+        .unwrap();
+    for round in 0..4 {
+        let mut ops = vec![draw(0)[0].clone()];
+        ops.extend((0..400).map(|n| {
+            json!({ "op": "put", "id": format!("s{round}-{n}"), "kind": "shape", "fields":
+                { "page": "p", "kind": "box", "x": n, "y": 0, "w": 90, "h": 40, "label": "A", "fill": "#ffffff" } })
+        }));
+        let args = json!({ "board": "large", "seen": 9, "ops": ops });
+        rig.tool("window-1", "board_change", &args).unwrap();
+    }
+    rig.tell(ONE, &json!({ "watch": "large" }));
+    rig.heard(ONE, |msg| {
+        msg["board"]["items"]
+            .as_array()
+            .is_some_and(|items| items.len() == 1)
+    });
+    let sent = rig.sent.lock().unwrap();
+    let count = |msg: &Value| msg["board"]["items"].as_array().map_or(0, Vec::len);
+    assert_eq!(sent.iter().map(|(_, msg)| count(msg)).sum::<usize>(), 1_601);
+}
+
+#[test]
+fn a_pass_speaks_for_its_own_window_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let rig = rig(dir.path(), "e", true);
+    let servers = agents::servers(Path::new("/app"), "window-1");
+    // Another test's provider may be the one that listens now.
+    let args = servers[0]["args"].as_array().unwrap();
+    let text = |at: usize| args[at].as_str().unwrap().to_owned();
+    let pass = std::fs::read_to_string(text(7)).unwrap();
+    assert!(!servers[0].to_string().contains(&pass));
+    let socket = address(rig.host.dir(), &rig.boards.key);
+    let own = access::pass(&access::secret(&rig.boards.key).unwrap(), "window-1");
+    let ask = |window: &str, pass: &str| mcp::ask(&socket, window, pass, "board_list", &json!({}));
+    assert!(ask("window-1", &own).is_ok());
+    assert!(ask("window-2", &own).is_err());
+    assert!(ask("", &access::pass("", "")).is_err());
+}

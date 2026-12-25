@@ -291,6 +291,10 @@ fn an_agent_manages_the_app_with_the_apps_own_tools_only() {
         let name = format!("mcp__moonframe-accounts__{name}");
         assert!(tool(&name, json!({})), "{name}");
     }
+    for name in ["change", "list", "open", "read", "undo"] {
+        let name = format!("mcp__moonframe-boards__board_{name}");
+        assert!(tool(&name, json!({})), "{name}");
+    }
     // It finds and proposes what to remember, but asks before it forgets any.
     for name in ["memory_add", "memory_search", "memory_update"] {
         let name = format!("mcp__moonframe-memories__{name}");

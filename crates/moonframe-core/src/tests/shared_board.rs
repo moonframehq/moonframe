@@ -1,0 +1,332 @@
+//! `diagram-board` on a shared board: two windows show one, played here by
+//! the `boards` provider's messages.
+
+use {super::*, std::collections::BTreeMap};
+
+const ONE: &str = "window-1/diagram-board#b";
+const TWO: &str = "window-2/diagram-board#b";
+
+/// A table as a view would write it.
+fn data(table: &str) -> Data {
+    let lua = mlua::Lua::new();
+    let value: mlua::Value = lua.load(format!("return {table}")).eval().unwrap();
+    Data::read(&value).unwrap()
+}
+
+fn open() -> (tempfile::TempDir, Workspace) {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["window-1", "window-2"] {
+        let folder = dir.path().join("mods").join(name);
+        fs::create_dir_all(&folder).unwrap();
+        let source = r#"local board = use "diagram-board"
+            return mod { region = "main", agents = true, view = function()
+                return board { id = "b", board = "flow" } end }"#;
+        fs::write(folder.join("main.luau"), source).unwrap();
+    }
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
+    let mut ws = Workspace::open_with_capabilities(
+        crate::Roots::profile(app, [], None, None, dir.path().to_owned()),
+        false,
+        None,
+        BTreeMap::from([("diagram".to_owned(), true)]),
+    );
+    assert!(look(&ws, "window-1").contains("which isn't here"));
+    ws.set_host("boards", Data::map([("available", true.into())]));
+    (dir, ws)
+}
+
+/// What the views told the provider since, as Luau.
+fn sent(ws: &mut Workspace) -> Vec<(String, String)> {
+    let mut out = ws.take_outbox();
+    out.retain(|(to, ..)| to == "boards");
+    out.into_iter()
+        .map(|(_, from, msg)| (from, msg.to_luau_line(10_000)))
+        .collect()
+}
+
+fn hear(ws: &mut Workspace, to: &str, table: &str) {
+    ws.send("provider:boards", to, data(table));
+}
+
+fn tell(ws: &mut Workspace, view: &str, table: &str) {
+    ws.send(view, view, data(table));
+}
+
+fn look(ws: &Workspace, window: &str) -> String {
+    let slot = ws.slot(&format!("{window}/diagram-board#b")).unwrap();
+    assert!(slot.error().is_none(), "{:?}", slot.error());
+    let tree = ws.view_tree(window, &|_| true, &|_, _| None).unwrap();
+    let texts: Vec<String> = tree
+        .nodes
+        .iter()
+        .map(|node| node.value.clone().unwrap_or_else(|| node.name.clone()))
+        .collect();
+    texts.join("\n")
+}
+
+fn shape(id: &str, x: i64, label: &str) -> String {
+    format!(
+        r#"{{ id = "{id}", kind = "shape", order = "{id}", by = "you", fields = {{ page = "p",
+            kind = "box", x = {x}, y = 0, w = 90, h = 40, label = "{label}" }} }}"#
+    )
+}
+
+/// All of the board, for the view with that number.
+fn whole(view: u32) -> String {
+    format!(
+        r#"{{ board = {{ id = "flow", state = "ready", title = "Flow", kind = "diagram",
+            revision = 3, view = {view}, removed = {{}}, items = {{
+            {{ id = "p", kind = "page", order = "1", fields = {{ title = "Checkout" }} }}, {}, {} }} }} }}"#,
+        shape("a", 5, "Cart"),
+        shape("b", 300, "Till")
+    )
+}
+
+/// What a later revision changed.
+fn news(revision: u32, items: &str, removed: &str) -> String {
+    format!(
+        r#"{{ board = {{ id = "flow", state = "ready", since = {}, revision = {revision},
+            items = {{ {items} }}, removed = {{ {removed} }} }} }}"#,
+        revision - 1
+    )
+}
+
+fn shown() -> (tempfile::TempDir, Workspace) {
+    let (dir, mut ws) = open();
+    let asked = sent(&mut ws);
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert!(
+        asked
+            .iter()
+            .all(|(_, msg)| msg.contains("watch = \"flow\""))
+    );
+    hear(&mut ws, ONE, &whole(1));
+    hear(&mut ws, TWO, &whole(2));
+    (dir, ws)
+}
+
+#[test]
+fn a_change_shows_at_once_and_stays_as_the_board_has_it() {
+    let (_dir, mut ws) = shown();
+    assert!(
+        look(&ws, "window-1").contains(r#"a box "Cart" at 5,0"#),
+        "{}",
+        look(&ws, "window-1")
+    );
+    tell(
+        &mut ws,
+        ONE,
+        r#"{ moved = { { id = "a", x = 70, y = 9 } } }"#,
+    );
+    let told = sent(&mut ws);
+    assert_eq!(told.len(), 1, "{told:?}");
+    let msg = &told[0].1;
+    for part in ["seen = 3", r#"op = "set""#, "x = 70", r#"id = "1-1""#] {
+        assert!(msg.contains(part), "{part}: {msg}");
+    }
+    // Before any answer, here and not in the other window.
+    assert!(look(&ws, "window-1").contains(r#""Cart" at 70,9"#));
+    assert!(look(&ws, "window-2").contains(r#""Cart" at 5,0"#));
+
+    // Another's change comes first: both stand.
+    hear(&mut ws, ONE, &news(4, &shape("a", 5, "Basket"), ""));
+    assert!(look(&ws, "window-1").contains(r#""Basket" at 70,9"#));
+    // Answered before the board tells: still there.
+    hear(
+        &mut ws,
+        ONE,
+        r#"{ changed = { id = "1-1", revision = 5 } }"#,
+    );
+    assert!(look(&ws, "window-1").contains(r#""Basket" at 70,9"#));
+    hear(&mut ws, ONE, &news(5, &shape("a", 71, "Basket"), ""));
+    assert!(
+        look(&ws, "window-1").contains(r#""Basket" at 71,0"#),
+        "the board's own now"
+    );
+}
+
+#[test]
+fn a_refused_change_goes_back_and_says_why() {
+    let (_dir, mut ws) = shown();
+    tell(&mut ws, ONE, r#"{ edited = { id = "a", label = "Mine" } }"#);
+    assert!(look(&ws, "window-1").contains(r#"a box "Mine""#));
+    hear(&mut ws, ONE, &news(4, &shape("a", 5, "Theirs"), ""));
+    hear(
+        &mut ws,
+        ONE,
+        r#"{ changed = { id = "1-1", error = "`label` of `a` was changed at revision 4, after the 3 you saw. Nothing was done" } }"#,
+    );
+    let look = look(&ws, "window-1");
+    assert!(look.contains(r#"a box "Theirs""#), "{look}");
+    assert!(
+        look.contains("Someone else had just changed that"),
+        "{look}"
+    );
+}
+
+#[test]
+fn what_two_views_draw_never_has_one_id() {
+    let (_dir, mut ws) = shown();
+    for view in [ONE, TWO] {
+        tell(
+            &mut ws,
+            view,
+            r#"{ created = { kind = "box", x = 5, y = 6, w = 70, h = 30 } }"#,
+        );
+    }
+    let told = sent(&mut ws);
+    assert!(told[0].1.contains(r#"id = "u1-1""#), "{told:?}");
+    assert!(told[1].1.contains(r#"id = "u2-1""#), "{told:?}");
+    // The page has no layer of its own to put it on.
+    assert!(!told[0].1.contains("layer"), "{told:?}");
+    assert!(look(&ws, "window-1").contains(r#"u1-1 box "Box" at 5,6"#));
+}
+
+#[test]
+fn a_removed_shape_takes_its_links_and_undo_is_asked_for() {
+    let (_dir, mut ws) = shown();
+    tell(&mut ws, ONE, r#"{ connected = { from = "a", to = "b" } }"#);
+    assert!(look(&ws, "window-1").contains("a -> b"));
+    tell(&mut ws, ONE, r#"{ deleted = { "b" } }"#);
+    let look_now = look(&ws, "window-1");
+    assert!(
+        !look_now.contains("Till") && !look_now.contains("->"),
+        "{look_now}"
+    );
+    sent(&mut ws);
+    tell(&mut ws, ONE, r#""undo""#);
+    let told = sent(&mut ws);
+    assert!(told[0].1.contains("undo = \"1-"), "{told:?}");
+}
+
+#[test]
+fn layers_and_pages_are_the_boards() {
+    let (_dir, mut ws) = shown();
+    tell(&mut ws, ONE, r#""add-layer""#);
+    let told = sent(&mut ws);
+    // The one it seemed to have, and the new one.
+    assert_eq!(
+        told[0].1.matches(r#"kind = "layer""#).count(),
+        2,
+        "{told:?}"
+    );
+    tell(
+        &mut ws,
+        ONE,
+        r#"{ created = { kind = "box", x = 5, y = 6, w = 70, h = 30 } }"#,
+    );
+    assert!(sent(&mut ws)[0].1.contains(r#"layer = "layer1-1""#));
+    tell(&mut ws, ONE, r#"{ name = "p" }"#);
+    tell(
+        &mut ws,
+        ONE,
+        r#"{ rename = "p", base = "Checkout", value = "Pay" }"#,
+    );
+    assert!(sent(&mut ws)[0].1.contains(r#"title = "Pay""#));
+    assert!(look(&ws, "window-1").contains("Pay"));
+    tell(&mut ws, ONE, r#""add-page""#);
+    assert!(sent(&mut ws)[0].1.contains(r#"kind = "page""#));
+    assert!(look(&ws, "window-1").contains("0 shapes"));
+    // A page another adds does not take this window away.
+    hear(
+        &mut ws,
+        TWO,
+        &news(
+            4,
+            r#"{ id = "q", kind = "page", order = "2", fields = { title = "New" } }"#,
+            "",
+        ),
+    );
+    assert!(look(&ws, "window-2").contains("Cart"));
+}
+
+#[test]
+fn an_empty_board_gets_a_page_as_something_is_drawn() {
+    let (_dir, mut ws) = open();
+    sent(&mut ws);
+    hear(
+        &mut ws,
+        ONE,
+        r#"{ board = { id = "flow", state = "ready", revision = 0, view = 1, items = {}, removed = {} } }"#,
+    );
+    tell(
+        &mut ws,
+        ONE,
+        r#"{ created = { kind = "box", x = 5, y = 6, w = 70, h = 30 } }"#,
+    );
+    let told = sent(&mut ws);
+    let (page, shape) = (
+        told[0].1.find(r#"kind = "page""#),
+        told[0].1.find(r#"kind = "shape""#),
+    );
+    assert!(page.is_some() && page < shape, "{told:?}");
+}
+
+#[test]
+fn it_says_what_it_waits_for_and_asks_again() {
+    let (_dir, mut ws) = open();
+    sent(&mut ws);
+    assert!(look(&ws, "window-1").contains("Opening the board"));
+    hear(
+        &mut ws,
+        ONE,
+        r#"{ board = { id = "flow", state = "asking" } }"#,
+    );
+    assert!(look(&ws, "window-1").contains("Another chat made this board"));
+    hear(
+        &mut ws,
+        ONE,
+        r#"{ board = { id = "flow", state = "refused", error = "no" } }"#,
+    );
+    assert!(look(&ws, "window-1").contains("Try again"));
+    tell(&mut ws, ONE, r#""watch""#);
+    assert!(sent(&mut ws)[0].1.contains("watch"));
+}
+
+#[test]
+fn another_board_is_asked_for_as_the_agent_names_it() {
+    let (dir, mut ws) = shown();
+    let file = dir.path().join("mods/window-1/main.luau");
+    let source = fs::read_to_string(&file).unwrap();
+    fs::write(
+        &file,
+        source.replace(r#"board = "flow""#, r#"board = "other""#),
+    )
+    .unwrap();
+    ws.reload();
+    let told = sent(&mut ws);
+    assert!(
+        told.iter()
+            .any(|(from, msg)| from == ONE && msg.contains(r#"watch = "other""#)),
+        "{told:?}"
+    );
+}
+
+#[test]
+fn what_others_draw_is_kept_in_view_and_what_the_user_draws_is_not() {
+    let (_dir, mut ws) = shown();
+    fn camera(node: &Node) -> Option<Data> {
+        match node {
+            Node::View(view) => view.props.get("camera").cloned(),
+            Node::Stack(stack) => stack.children.iter().find_map(camera),
+            _ => None,
+        }
+    }
+    let kept = |ws: &Workspace| {
+        let camera = camera(ws.slot(ONE).unwrap().view().unwrap())?;
+        camera.get("keep_fit")?;
+        camera.get("seq").cloned()
+    };
+    assert_eq!(kept(&ws), None);
+    hear(&mut ws, ONE, &news(4, &shape("c", 600, "Mine"), ""));
+    assert_eq!(kept(&ws), None);
+    let theirs = shape("d", 900, "Theirs").replace("\"you\"", "\"simple/window-2\"");
+    hear(&mut ws, ONE, &news(5, &theirs, ""));
+    let first = kept(&ws);
+    assert!(first.is_some());
+    // Asked for once a change, not again as the view is drawn anew.
+    tell(&mut ws, ONE, r#"{ selected = { "a" } }"#);
+    assert_eq!(kept(&ws), first);
+    tell(&mut ws, ONE, r#""fit""#);
+    assert_eq!(kept(&ws), None);
+}

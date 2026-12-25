@@ -121,6 +121,10 @@ diskmap = ["dep:moonframe-diskmap"]
 # app keeps and makes requests with, for windows and agents the user allows.
 # Off by default; the starter turns it on.
 accounts = ["dep:moonframe-accounts", "secrets"]
+# The `boards` native provider and `moonframe mcp boards`: diagrams that several
+# chats and apps change at once, for `use "diagram-board"` with a `board`. Off
+# by default; the starter turns it on.
+boards = ["connections", "dep:moonframe-boards"]
 # The `location` native provider and `moonframe mcp location`: where the Mac
 # is, for an agent that asks (macOS, from an app bundle).
 location = ["dep:moonframe-location"]
@@ -367,6 +371,7 @@ moonframe-accounts            = { optional = true, workspace = true }
 moonframe-acp                 = { optional = true, workspace = true }
 moonframe-activity.workspace  = true
 moonframe-audio               = { optional = true, workspace = true }
+moonframe-boards              = { optional = true, workspace = true }
 moonframe-calendars           = { optional = true, workspace = true }
 moonframe-chat                = { optional = true, workspace = true }
 moonframe-connections         = { optional = true, workspace = true }

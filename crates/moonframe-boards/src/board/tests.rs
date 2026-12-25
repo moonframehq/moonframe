@@ -1,0 +1,298 @@
+use {super::*, serde_json::json};
+
+fn change(by: &str, seen: u64, ops: Value) -> Change {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let id = COUNT.fetch_add(1, Ordering::Relaxed).to_string();
+    serde_json::from_value(json!({ "id": id, "by": by, "seen": seen, "ops": ops })).unwrap()
+}
+
+fn shape(id: &str, x: i64) -> Value {
+    json!({ "op": "put", "id": id, "kind": "shape",
+        "fields": { "page": "p", "kind": "box", "x": x, "y": 0, "w": 100, "h": 40, "label": id } })
+}
+
+fn link(id: &str, from: &str, to: &str) -> Value {
+    json!({ "op": "put", "id": id, "kind": "link", "fields": { "page": "p", "from": from, "to": to } })
+}
+
+/// A page with two linked shapes, by `ann`.
+fn plan() -> Board {
+    let mut board = Board::new("plan", "Plan", "diagram");
+    let ops = json!([
+        { "op": "put", "id": "p", "kind": "page", "fields": { "title": "Plan" } },
+        shape("a", 0), shape("b", 200), link("l", "a", "b"),
+    ]);
+    board.apply(&change("ann", 0, ops)).unwrap();
+    board
+}
+
+fn field(board: &Board, id: &str, name: &str) -> Value {
+    board
+        .there(id)
+        .map_or(Value::Null, |item| item.value(name).clone())
+}
+
+fn ids(board: &Board) -> Vec<String> {
+    let read = board.read(None);
+    let items = read["items"].as_array().unwrap().iter();
+    items
+        .map(|item| item["id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn two_who_set_different_fields_both_succeed_and_the_same_one_is_refused() {
+    let mut board = plan();
+    let seen = board.revision();
+    let set = |by, fields| {
+        change(
+            by,
+            seen,
+            json!([{ "op": "set", "id": "a", "fields": fields }]),
+        )
+    };
+    board.apply(&set("bob", json!({ "x": 50 }))).unwrap();
+    board
+        .apply(&set("cat", json!({ "label": "Cart" })))
+        .unwrap();
+    let refused = board
+        .apply(&set("cat", json!({ "x": 90, "y": 5 })))
+        .unwrap_err();
+    assert!(refused.why.contains("`x` of `a`"), "{}", refused.why);
+    assert_eq!(refused.now[0]["fields"]["x"], 50);
+    assert_eq!(field(&board, "a", "y"), 0, "none of it was done");
+    // One's own last change was seen.
+    board.apply(&set("bob", json!({ "x": 60 }))).unwrap();
+    // To say what is there already is no clash.
+    assert_eq!(field(&board, "a", "label"), "Cart");
+}
+
+#[test]
+fn a_change_is_whole_or_not_at_all() {
+    let mut board = plan();
+    let before = board.read(None);
+    let ops = json!([shape("c", 400), { "op": "remove", "id": "a" }, link("m", "c", "a")]);
+    let refused = board
+        .apply(&change("ann", board.revision(), ops))
+        .unwrap_err();
+    assert!(refused.why.contains("`to` of `m`"), "{}", refused.why);
+    assert_eq!(board.read(None), before);
+    assert_eq!((board.count, board.items.len()), (4, 4));
+    let sizes: usize = board.sizes.values().sum();
+    assert_eq!(board.bytes, sizes);
+}
+
+#[test]
+fn a_change_sent_twice_is_done_once() {
+    let mut board = plan();
+    let one = change(
+        "ann",
+        1,
+        json!([{ "op": "set", "id": "a", "fields": { "x": 9 } }]),
+    );
+    let made = board.apply(&one).unwrap();
+    board
+        .apply(&change(
+            "ann",
+            made.revision,
+            json!([{ "op": "set", "id": "a", "fields": { "x": 10 } }]),
+        ))
+        .unwrap();
+    assert_eq!(board.apply(&one).unwrap(), made);
+    assert_eq!(field(&board, "a", "x"), 10);
+}
+
+#[test]
+fn what_someone_changed_unseen_is_not_removed() {
+    let mut board = plan();
+    let seen = board.revision();
+    let set = json!([{ "op": "set", "id": "a", "fields": { "label": "Mine" } }]);
+    board.apply(&change("bob", seen, set)).unwrap();
+    let remove = json!([{ "op": "remove", "id": "a" }]);
+    assert!(board.apply(&change("cat", seen, remove.clone())).is_err());
+    board
+        .apply(&change("cat", board.revision(), remove.clone()))
+        .unwrap();
+    // Gone already is as good, and what would change it hears so.
+    board.apply(&change("bob", seen, remove)).unwrap();
+    let set = json!([{ "op": "set", "id": "a", "fields": { "x": 1 } }]);
+    let refused = board.apply(&change("ann", seen, set)).unwrap_err();
+    assert!(refused.why.contains("`a` was removed"), "{}", refused.why);
+}
+
+#[test]
+fn links_go_with_a_shape_and_all_of_a_page_with_it() {
+    let mut board = plan();
+    let remove = |id: &str| json!([{ "op": "remove", "id": id }]);
+    board
+        .apply(&change("bob", board.revision(), remove("b")))
+        .unwrap();
+    assert_eq!(ids(&board), ["p", "a"]);
+    board.draft_undo("bob", false);
+    assert_eq!(ids(&board), ["p", "a", "b", "l"]);
+    board
+        .apply(&change("bob", board.revision(), remove("p")))
+        .unwrap();
+    assert_eq!(board.count(), 0);
+}
+
+#[test]
+fn a_shape_outlives_its_layer() {
+    let mut board = plan();
+    let ops = json!([
+        { "op": "put", "id": "top", "kind": "layer", "fields": { "page": "p", "title": "Top" } },
+        { "op": "set", "id": "a", "fields": { "layer": "top" } },
+    ]);
+    board.apply(&change("ann", 1, ops)).unwrap();
+    board
+        .apply(&change("bob", 2, json!([{ "op": "remove", "id": "top" }])))
+        .unwrap();
+    assert!(field(&board, "a", "layer").is_null());
+    board
+        .apply(&change(
+            "ann",
+            3,
+            json!([{ "op": "set", "id": "a", "fields": { "x": 3 } }]),
+        ))
+        .unwrap();
+}
+
+impl Board {
+    fn draft_undo(&mut self, by: &str, again: bool) {
+        let id = format!("undo-{}", self.log.next());
+        let Drafted::New(draft) = self.undo(by, &id, again).unwrap() else {
+            panic!("undone before");
+        };
+        self.keep(draft);
+    }
+}
+
+#[test]
+fn undo_goes_back_and_forth_over_ones_own_changes_only() {
+    let mut board = plan();
+    let mut set = |by: &str, x: i64| {
+        let ops = json!([{ "op": "set", "id": "a", "fields": { "x": x, "y": x } }]);
+        board.apply(&change(by, board.revision(), ops)).unwrap();
+    };
+    set("bob", 1);
+    set("bob", 2);
+    board
+        .apply(&change(
+            "cat",
+            3,
+            json!([{ "op": "set", "id": "a", "fields": { "y": 7 } }]),
+        ))
+        .unwrap();
+    let at = |board: &Board| (field(board, "a", "x"), field(board, "a", "y"));
+    let mut seen = Vec::new();
+    for again in [false, false, true, true] {
+        board.draft_undo("bob", again);
+        seen.push(at(&board));
+    }
+    // The y that cat set stays.
+    let expected = [1, 0, 1, 2].map(|x| (Value::from(x), Value::from(7)));
+    assert_eq!(seen, expected);
+    assert!(board.undo("bob", "none", true).is_err());
+
+    // Going on ends what could be done again.
+    board.draft_undo("bob", false);
+    board
+        .apply(&change(
+            "bob",
+            board.revision(),
+            json!([{ "op": "set", "id": "b", "fields": { "x": 5 } }]),
+        ))
+        .unwrap();
+    assert!(board.undo("bob", "none", true).is_err());
+}
+
+#[test]
+fn undoing_a_new_item_leaves_it_to_who_worked_on_it() {
+    let mut board = plan();
+    board
+        .apply(&change("bob", 1, json!([shape("c", 400), shape("d", 600)])))
+        .unwrap();
+    board
+        .apply(&change(
+            "cat",
+            2,
+            json!([{ "op": "set", "id": "c", "fields": { "label": "Kept" } }]),
+        ))
+        .unwrap();
+    board.draft_undo("bob", false);
+    assert!(board.there("c").is_some() && board.there("d").is_none());
+    // Ann's shapes were linked by nobody else: all of it goes.
+    board.draft_undo("ann", false);
+    assert!(board.there("a").is_none());
+}
+
+#[test]
+fn items_stand_where_they_are_put() {
+    let mut board = plan();
+    let ops = json!([
+        { "op": "move", "id": "b", "after": "p" },
+        { "op": "move", "id": "l" },
+    ]);
+    board.apply(&change("ann", 1, ops)).unwrap();
+    assert_eq!(ids(&board), ["l", "p", "b", "a"]);
+    for number in 0..60 {
+        let mut put = shape(&format!("s{number}"), 1);
+        put["after"] = "p".into();
+        board
+            .apply(&change("ann", board.revision(), json!([put])))
+            .unwrap();
+    }
+    assert_eq!(ids(&board)[..4], ["l", "p", "s59", "s58"]);
+}
+
+#[test]
+fn what_no_window_could_draw_is_refused() {
+    let mut board = plan();
+    for (field, value) in [
+        ("kind", json!("star")),
+        ("x", json!("left")),
+        ("w", json!(0)),
+        ("w", json!(null)),
+        ("fill", json!("red")),
+        ("label", json!(["a"])),
+        ("layer", json!("none")),
+        ("page", json!("a")),
+        ("colour", json!("#ffffff")),
+    ] {
+        let ops = json!([{ "op": "set", "id": "a", "fields": { field: value } }]);
+        assert!(board.apply(&change("ann", 1, ops)).is_err(), "{field}");
+    }
+    let ops = json!([{ "op": "put", "id": "no id", "kind": "page", "fields": { "title": "" } }]);
+    assert!(board.apply(&change("ann", 1, ops)).is_err());
+    assert_eq!(board.revision(), 1);
+}
+
+#[test]
+fn a_reader_who_saw_too_little_reads_all_of_it() {
+    let mut board = plan();
+    for round in 0..3 {
+        let names: Vec<String> = (0..MOST_OPS).map(|n| format!("s{round}-{n}")).collect();
+        let put: Vec<Value> = names.iter().map(|id| shape(id, 0)).collect();
+        let remove: Vec<Value> = names
+            .iter()
+            .map(|id| json!({ "op": "remove", "id": id }))
+            .collect();
+        for ops in [put, remove] {
+            board
+                .apply(&change("ann", board.revision(), ops.into()))
+                .unwrap();
+        }
+    }
+    let gone = board.items.len() - board.count();
+    assert!(gone <= MOST_GONE, "{gone} removed items are kept");
+    assert!(board.read(Some(1)).get("since").is_none());
+    let last = board.revision() - 1;
+    assert_eq!(board.read(Some(last))["since"], last);
+    assert!(
+        board
+            .read(Some(board.revision() + 1))
+            .get("since")
+            .is_none()
+    );
+}

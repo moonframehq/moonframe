@@ -1,0 +1,290 @@
+//! The app that keeps the boards. It makes one change at a time, and answers
+//! this app and the user's others alike: a question is JSON either way, so
+//! that another computer could ask the same.
+
+use {
+    crate::{
+        board::{Board, Change, Drafted, Made, Op, Refused, is_id},
+        store::Store,
+    },
+    serde::Deserialize,
+    serde_json::{Value, json},
+    std::{
+        collections::BTreeMap,
+        sync::{Condvar, Mutex, MutexGuard, PoisonError},
+    },
+};
+
+/// Changes of others a writer is told of.
+const NEWS: usize = 40;
+/// Boards kept.
+const MOST: usize = 1_000;
+/// The longest title.
+const TITLE: usize = 80;
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "ask", rename_all = "lowercase", deny_unknown_fields)]
+enum Asked {
+    // keep-sorted start block=yes
+    /// `chat` may use the board from now on.
+    Allow {
+        chat: String,
+        board: String,
+    },
+    Change {
+        board: String,
+        id: String,
+        by: String,
+        #[serde(default)]
+        seen: u64,
+        ops: Vec<Op>,
+    },
+    /// The boards there are, and which `chat` may use.
+    List {
+        chat: String,
+    },
+    Make {
+        title: String,
+        kind: String,
+        chat: String,
+    },
+    /// What the board is called, and whether `chat` may use it.
+    Open {
+        chat: String,
+        board: String,
+    },
+    /// All of it, or what changed after `since`.
+    Read {
+        board: String,
+        since: Option<u64>,
+    },
+    Remove {
+        board: String,
+    },
+    Revoke {
+        chat: String,
+    },
+    /// Takes back `by`'s last change; with `again`, the other way.
+    Undo {
+        board: String,
+        id: String,
+        by: String,
+        #[serde(default)]
+        again: bool,
+    },
+    /// A window shows it: its number among those that did.
+    View {
+        board: String,
+    },
+    /// Answered as [`Self::Read`] is, once there is something newer.
+    Wait {
+        board: String,
+        since: u64,
+    },
+    // keep-sorted end
+}
+
+pub(crate) struct Host {
+    kept: Mutex<Kept>,
+    /// Told of each change, and of the end.
+    moved: Condvar,
+}
+
+#[derive(Default)]
+struct Kept {
+    /// None once it is over.
+    store: Option<Store>,
+    boards: BTreeMap<String, Board>,
+    /// Another number once anything changed.
+    told: u64,
+}
+
+impl Host {
+    pub(crate) fn new(store: Store) -> Self {
+        Self {
+            kept: Mutex::new(Kept {
+                store: Some(store),
+                ..Kept::default()
+            }),
+            moved: Condvar::new(),
+        }
+    }
+
+    /// Ends it: whoever waits is told, and another app may keep the boards.
+    pub(crate) fn close(&self) {
+        *self.lock() = Kept::default();
+        self.moved.notify_all();
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Kept> {
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Answers a question; none once it is over.
+    pub(crate) fn answer(&self, asked: &Value) -> Option<Value> {
+        let asked = match Asked::deserialize(asked) {
+            Ok(asked) => asked,
+            Err(error) => return Some(json!({ "error": error.to_string() })),
+        };
+        let mut kept = self.lock();
+        if let Asked::Wait { board, since } = &asked {
+            kept = self
+                .moved
+                .wait_while(kept, |kept| {
+                    kept.store.is_some()
+                        && kept
+                            .board(board)
+                            .is_ok_and(|board| board.revision() == *since)
+                })
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        kept.store.as_ref()?;
+        let before = kept.told;
+        let answer = kept.answer(asked).unwrap_or_else(|refused| refused.json());
+        if kept.told != before {
+            self.moved.notify_all();
+        }
+        Some(answer)
+    }
+}
+
+impl Kept {
+    fn store(&mut self) -> Result<&mut Store, Refused> {
+        self.store
+            .as_mut()
+            .ok_or_else(|| "the app is closing".to_owned().into())
+    }
+
+    fn board(&mut self, id: &str) -> Result<&mut Board, Refused> {
+        if !self.boards.contains_key(id)
+            && let Some(board) = self.store()?.read(id)?
+        {
+            self.boards.insert(id.to_owned(), board);
+        }
+        self.boards
+            .get_mut(id)
+            .ok_or_else(|| format!("there is no board `{id}`").into())
+    }
+
+    fn answer(&mut self, asked: Asked) -> Result<Value, Refused> {
+        Ok(match asked {
+            Asked::Allow { chat, board } => {
+                self.board(&board)?;
+                self.store()?.allow(&chat, &board)?;
+                json!({})
+            },
+            Asked::Change {
+                board,
+                id,
+                by,
+                seen,
+                ops,
+            } => {
+                let change = Change { id, by, seen, ops };
+                let made = self.make(&board, |board| board.draft(&change))?;
+                let news = self.board(&board)?.news(&change.by, seen, NEWS);
+                json!({ "revision": made.revision, "new": made.new, "news": news })
+            },
+            Asked::List { chat } => json!({ "boards": self.store()?.list(&chat)? }),
+            Asked::Make { title, kind, chat } => {
+                let title = title.trim();
+                if title.is_empty() || title.len() > TITLE || title.contains(char::is_control) {
+                    return Err(format!("a title is one line of up to {TITLE} bytes").into());
+                }
+                if kind != crate::diagram::KIND {
+                    return Err(format!("there are no boards of kind `{kind}`: use diagram").into());
+                }
+                let store = self.store()?;
+                if store.list("")?.len() >= MOST {
+                    return Err(format!("{MOST} boards are kept, the most there can be").into());
+                }
+                let mut id = slug(title);
+                for number in 2.. {
+                    if !store.has(&id)? {
+                        break;
+                    }
+                    id = format!("{}-{number}", slug(title));
+                }
+                store.make(&Board::new(&id, title, &kind), &chat)?;
+                json!({ "board": id })
+            },
+            Asked::Open { chat, board } => {
+                let title = self.board(&board)?.title.clone();
+                json!({ "title": title, "allowed": self.store()?.allowed(&chat, &board)? })
+            },
+            Asked::Read { board, since } => self.board(&board)?.read(since),
+            Asked::Remove { board } => {
+                self.board(&board)?;
+                self.store()?.remove(&board)?;
+                self.boards.remove(&board);
+                self.told += 1;
+                json!({})
+            },
+            Asked::Revoke { chat } => {
+                self.store()?.revoke(&chat)?;
+                json!({})
+            },
+            Asked::Undo {
+                board,
+                id,
+                by,
+                again,
+            } => {
+                let made = self.make(&board, |board| board.undo(&by, &id, again))?;
+                json!({ "revision": made.revision, "new": made.new })
+            },
+            Asked::View { board } => {
+                self.board(&board)?;
+                json!({ "view": self.store()?.view(&board)? })
+            },
+            Asked::Wait { board, since } => self.board(&board)?.read(Some(since)),
+        })
+    }
+
+    /// Makes a change in the file, then here: one the file did not take is
+    /// taken back.
+    fn make(
+        &mut self,
+        id: &str,
+        draft: impl FnOnce(&mut Board) -> Result<Drafted, Refused>,
+    ) -> Result<Made, Refused> {
+        self.board(id)?;
+        let (Some(board), Some(store)) = (self.boards.get_mut(id), self.store.as_mut()) else {
+            return Err("the app is closing".to_owned().into());
+        };
+        let draft = match draft(board)? {
+            Drafted::Again(made) => return Ok(made),
+            Drafted::New(draft) => draft,
+        };
+        if let Err(error) = store.write(id, &draft) {
+            board.back(draft);
+            return Err(error.into());
+        }
+        let made = draft.made();
+        self.told += u64::from(made.new);
+        let (log, items) = board.keep(draft);
+        // Kept a while longer, it does no harm.
+        if let Err(error) = store.drop_old(board, log, &items) {
+            tracing::warn!("boards: {error}");
+        }
+        Ok(made)
+    }
+}
+
+/// An id made of a title.
+fn slug(title: &str) -> String {
+    let mut slug = String::new();
+    for letter in title.chars().take(48) {
+        if letter.is_ascii_alphanumeric() {
+            slug.push(letter.to_ascii_lowercase());
+        } else if !slug.is_empty() && !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    let slug = slug.trim_end_matches('-');
+    if is_id(slug) {
+        slug.to_owned()
+    } else {
+        "board".to_owned()
+    }
+}

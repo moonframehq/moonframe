@@ -17,6 +17,7 @@ fn compiled() -> std::collections::BTreeMap<String, bool> {
         "alacritty",
         "audio",
         "awake",
+        "boards",
         "browser",
         "calendars",
         "capture",

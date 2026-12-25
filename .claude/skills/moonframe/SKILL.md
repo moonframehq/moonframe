@@ -3551,6 +3551,21 @@ text?, every?, pinned? }` (which keeps it too), `{ keep = memory }`, `{ forget =
 `{ search = "<words>" }` (with `found`, ids) and `{ look = true }`, which reads
 what other apps changed.
 
+`app.boards` (boards, native, the `boards` feature, crates/moonframe-boards):
+diagrams that several chats, and the user's other apps, show and change at
+once. `{ available, error? }`, and nothing of a board. Ship
+`providers/boards/provider.toml` as examples/simple does, and draw
+`use "diagram-board"` with `board = "<id>"` in place of `pages`. Agents get
+`board_list`, `board_open`, `board_read`, `board_change` and `board_undo`. The
+window of a chat may use the boards that chat made, and the user is asked for
+another's; `[settings] managers` may use all. A view of your own sends `{ watch
+= "<id>" }` and hears `{ board = { id, state = "ready", revision, view, items,
+removed } }`, then each change with `since`; it sends `{ change = { id, seen,
+ops } }`, `{ undo = "<new id>" }`, `{ redo = "<new id>" }` and `{ leave = true }`,
+and hears `{ changed = { id, revision | error } }`. `use "board-data"` holds all
+that. A change is refused where it would write over what its writer had not
+seen.
+
 **Listings.** List what has dates, names and titles with `use "listing"`, not
 rows of your own: from its `items`, or from a provider that searches
 (`source = "provider:<name>"`, as `examples/simple/providers/msgvault`).

@@ -1,0 +1,29 @@
+//! Boards: data with a name of its own that several windows show, and the
+//! user and several agents change at once. A diagram, so far.
+//!
+//! - [`board`]: what a board is and the rules of changing it, which know no
+//!   file, window or socket. A read never waits; a change is small, whole or
+//!   not at all, and refused where it would write over what its writer has
+//!   not seen.
+//! - [`desk`]: where boards are asked for. One app keeps them, in a file of
+//!   its own, and the user's other apps ask it.
+//! - [`native`]: the `boards` provider, which sends a window the board it
+//!   shows and each change to it.
+//! - [`mcp`]: `moonframe mcp boards`, the tools agents use.
+//!
+//! Nothing of a board is in `app`, which every mod reads.
+
+// keep-sorted start
+mod access;
+mod agents;
+pub mod board;
+pub mod desk;
+mod diagram;
+mod host;
+pub mod mcp;
+mod provider;
+mod store;
+mod window;
+// keep-sorted end
+
+pub use {agents::servers, provider::native};

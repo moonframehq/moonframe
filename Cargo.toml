@@ -19,6 +19,7 @@ members = [
   "crates/moonframe-activity",
   "crates/moonframe-app",
   "crates/moonframe-audio",
+  "crates/moonframe-boards",
   "crates/moonframe-calendars",
   "crates/moonframe-chat",
   "crates/moonframe-chat-view",
@@ -174,6 +175,7 @@ moonframe-accounts    = { path = "crates/moonframe-accounts" }
 moonframe-acp         = { path = "crates/moonframe-acp" }
 moonframe-activity    = { path = "crates/moonframe-activity" }
 moonframe-audio       = { path = "crates/moonframe-audio" }
+moonframe-boards      = { path = "crates/moonframe-boards" }
 moonframe-calendars   = { path = "crates/moonframe-calendars" }
 moonframe-chat        = { path = "crates/moonframe-chat" }
 moonframe-chat-view   = { path = "crates/moonframe-chat-view" }

@@ -3090,7 +3090,7 @@ export type DiagramProps = {
 	-- Nodes and edges drawn in the accent.
 	highlight: { string }?,
 	-- Asked again with each new `seq`.
-	camera: { fit: boolean?, zoom: number?, zoom_by: number?, seq: any }?,
+	camera: { fit: boolean?, keep_fit: boolean?, zoom: number?, zoom_by: number?, seq: any }?,
 	-- "focus": scrolling pans only after a click inside (in a page that
 	-- scrolls, as a chat does).
 	scroll: "focus"?,
@@ -5874,6 +5874,7 @@ type UseBoardCardProps = {
 	read carry: any,
 	read accept: any,
 }
+type UseBoardFollowProps = { read id: string, read board: string }
 type UseBreadcrumbsCrumb = any
 type UseBreadcrumbsProps = {
 	read crumbs: { UseBreadcrumbsCrumb },
@@ -6603,7 +6604,7 @@ type UseDayStripProps = {
 type UseDiagramBoardItem = any
 type UseDiagramBoardLayer = any
 type UseDiagramBoardPage = any
-type UseDiagramBoardProps = { read id: string, read pages: { UseDiagramBoardPage }? }
+type UseDiagramBoardProps = { read id: string, read pages: { UseDiagramBoardPage }?, read board: string? }
 type UseDiagramBoardChange = any
 type UseDiagramBoardRecord = any
 type UseDiagramBoardRecords = any
@@ -9276,6 +9277,7 @@ type UseProps = {
 	["banner"]: UseBannerProps,
 	["bar-chart"]: UseBarChartProps,
 	["board-card"]: UseBoardCardProps,
+	["board-follow"]: UseBoardFollowProps,
 	["breadcrumbs"]: UseBreadcrumbsProps,
 	["browser"]: UseBrowserProps,
 	["button-group"]: UseButtonGroupProps,

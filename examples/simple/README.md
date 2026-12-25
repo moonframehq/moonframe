@@ -139,7 +139,14 @@ not installed, with the first agent that is.
 - Diagrams are the app's `diagram-board`: ask for another and it opens as a tab
   beside the first, each with layers to show and hide. What you move, rename,
   draw or delete stays as the agent goes on; it sees the diagram as you left
-  it, and what you selected, so "make this one red" works.
+  it, and what you selected, so "make this one red" works. A diagram is on a
+  board, which other chats can open: say "open the order flow" in a new one, and
+  the app asks you, on a card in the chat, before it joins. Both windows then
+  show each change as it is made, by you or by either agent, and nobody writes
+  over what they have not seen: a change to the same thing is refused, and the
+  agent looks again. Undo takes back your own changes only. Two of your
+  Moonframe apps can show one board (`providers/boards`). A copy of a chat you
+  send does not hold its boards.
 - With the [Excalidraw plugin](../plugins/excalidraw), ask for a sketch and the
   agent draws it in Excalidraw, where you draw too.
 - The map's "Go to My Location" button, under its zoom buttons, asks macOS

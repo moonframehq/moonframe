@@ -1,0 +1,31 @@
+[package]
+description            = "Boards several chats and apps change at once, such as a diagram: the `boards` native provider, and `moonframe mcp boards`, the tools agents change them with"
+edition.workspace      = true
+license.workspace      = true
+name                   = "moonframe-boards"
+publish.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[dependencies]
+getrandom.workspace             = true
+moonframe-connections.workspace = true
+moonframe-core.workspace        = true
+moonframe-packages.workspace    = true
+moonframe-providers.workspace   = true
+rusqlite.workspace              = true
+serde.workspace                 = true
+serde_json.workspace            = true
+sha2.workspace                  = true
+tracing.workspace               = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[[bench]]
+harness = false
+name    = "change_bench"

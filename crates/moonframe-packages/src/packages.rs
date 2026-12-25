@@ -404,6 +404,11 @@ const GATED: &[(&str, &str, &[&str])] = &[
         &["readers"],
     ),
     (
+        "boards",
+        include_str!("../../../examples/simple/providers/boards/provider.toml"),
+        &["managers"],
+    ),
+    (
         "git",
         include_str!("../../../app/providers/git/provider.toml"),
         &["writers"],

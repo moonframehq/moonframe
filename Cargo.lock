@@ -8486,6 +8486,7 @@ dependencies = [
  "moonframe-acp",
  "moonframe-activity",
  "moonframe-audio",
+ "moonframe-boards",
  "moonframe-calendars",
  "moonframe-chat",
  "moonframe-connections",
@@ -8628,6 +8629,23 @@ dependencies = [
  "moonframe-providers",
  "rustix 1.1.6",
  "serde_json",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
+name = "moonframe-boards"
+version = "1.11.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "moonframe-connections",
+ "moonframe-core",
+ "moonframe-packages",
+ "moonframe-providers",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
  "tempfile",
  "tracing",
 ]

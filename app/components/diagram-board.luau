@@ -9,8 +9,14 @@
 -- without putting back the ones the user moved, and can still move one of
 -- those when asked to.
 --
+-- Or the pages are a shared board's, which other chats and apps draw on too
+-- (`board`, kept by the `boards` provider): then what the user does is a change
+-- to it, sent as they make it, and undo is the provider's.
+--
 -- Drawn with `ui.diagram` where the build has it, else the Luau `diagram`.
 
+local board_data = use "board-data"
+local board_follow = use "board-follow"
 local button_group = use "button-group"
 local canvas = use "diagram"
 local icon_button = use "icon-button"
@@ -28,7 +34,7 @@ type Page = {
 	mermaid: string?,
 	dot: string?,
 }
-type Props = { id: string, pages: { Page }? }
+type Props = { id: string, pages: { Page }?, board: string? }
 type Change = { value: any, base: any }
 -- What the user did to one shape or link: drew it (`made`, the `n`th),
 -- deleted it, or changed fields of the parent's.
@@ -62,17 +68,26 @@ type State = {
 	last: number,
 	-- "Show all" asked, by page, each `seq` once.
 	fits: { [string]: number },
+	-- Pages of a board that others changed since, and how often they did.
+	keeping: { [string]: boolean },
+	others: number?,
 	panel: boolean,
 	-- What is being renamed: a key of `names`.
 	naming: string?,
 	-- The canvas is the Luau one, which is told to fit; `ui.diagram` is asked.
 	luau: boolean?,
+	-- With a `board`: `board-data` says what of it is here.
+	board: string?,
+	held: string?,
+	problem: string?,
 }
 
 -- State is saved only while it holds under 10,000 values, so undo and redo
 -- give way before all of it comes to SAVED. Each keeps STEPS steps at most,
 -- and stops at the one that takes it past HISTORY values.
 local SAVED, STEPS, HISTORY = 9500, 50, 3000
+
+local shared: any = board_data {}
 
 local TOOLS = {
 	{ id = "select", icon = "mouse-pointer-2", tooltip = "Select" },
@@ -444,6 +459,11 @@ local function write(state: State, page: Page, changed: { [string]: any })
 	if next(changed) == nil then
 		return
 	end
+	local held = shared.held(state)
+	if held then
+		shared.write(held, page, changed)
+		return
+	end
 	local records: Records = state.records[page.id] or {}
 	state.records[page.id] = records
 	local was: { [string]: any } = {}
@@ -484,10 +504,13 @@ end
 
 -- An id the user's next thing can have: none of `taken`, nor one given before.
 local function fresh(state: State, prefix: string, taken: { [string]: any }): string
+	-- On a board, two views may add at once: each has a number of its own.
+	local held = shared.held(state)
+	local own = if held then `{prefix}{held.view}-` else prefix
 	repeat
 		state.last += 1
-	until taken[`{prefix}{state.last}`] == nil
-	return `{prefix}{state.last}`
+	until taken[`{own}{state.last}`] == nil
+	return `{own}{state.last}`
 end
 
 local function drew(state: State, item: Item, taken: { [string]: any }, link: boolean?): Record
@@ -604,7 +627,7 @@ local function layer_panel(props: Props, page: Page, state: State): any
 	local layers = layers_of(page, state)
 	local active = active_layer(page, state).id
 	local own: { [string]: boolean } = {}
-	for _, layer in state.layers[page.id] or {} do
+	for _, layer in (if props.board then page.layers else state.layers[page.id]) or {} do
 		own[layer.id] = true
 	end
 	-- The top one first, as they cover each other.
@@ -647,7 +670,9 @@ end
 local function tab_strip(props: Props, page: Page, state: State): any
 	local strip: { any } = {}
 	for _, each in props.pages or {} do
-		table.insert(strip, { id = each.id, label = page_title(state, each), closable = false })
+		-- One of a board goes for everyone, so only an empty one closes here.
+		local closable = props.board ~= nil and #(each.shapes or {}) == 0 and #(props.pages or {}) > 1
+		table.insert(strip, { id = each.id, label = page_title(state, each), closable = closable })
 	end
 	for _, each in own_pages(props, state) do
 		table.insert(strip, { id = each.id, label = page_title(state, each) })
@@ -669,8 +694,8 @@ local function toolbar(props: Props, page: Page, state: State, editable: boolean
 		class = "diagram-board-tools",
 		align = "center",
 		editable and button_group { small = true, selected = state.tool, event = "tool", buttons = TOOLS },
-		editable and icon_button { icon = "undo-2", tooltip = "Undo", msg = "undo", size = "small", disabled = #state.undo == 0 },
-		editable and icon_button { icon = "redo-2", tooltip = "Redo", msg = "redo", size = "small", disabled = #state.redo == 0 },
+		editable and icon_button { icon = "undo-2", tooltip = "Undo", msg = "undo", size = "small", disabled = not props.board and #state.undo == 0 },
+		editable and icon_button { icon = "redo-2", tooltip = "Redo", msg = "redo", size = "small", disabled = not props.board and #state.redo == 0 },
 		ui.spacer(),
 		editable and ui.popover {
 			open = state.panel,
@@ -685,6 +710,129 @@ local function toolbar(props: Props, page: Page, state: State, editable: boolean
 	}
 end
 
+-- What the user did, on pages of the parent's or, as `held` has them, of a
+-- board; returns what to send.
+local function step(state: State, msg: any, props: Props, held: any?): { any }
+	settle(props, state)
+	local page = current(props, state)
+	if state.page ~= page.id then
+		state.page = page.id
+		state.selected = {}
+		state.naming = nil
+	end
+	for _, each in props.pages or {} do
+		state.seen[each.id] = true
+	end
+
+	if msg == "undo" or msg == "redo" then
+		local from, to = if msg == "undo" then state.undo else state.redo, if msg == "undo" then state.redo else state.undo
+		local step = table.remove(from)
+		if step then
+			table.insert(to, swap(state, step))
+		end
+	elseif msg == "fit" then
+		if state.luau then
+			return { { to = `diagram#{canvas_id(props, page)}`, msg = { fit = true } } }
+		end
+		state.fits[page.id] = (state.fits[page.id] or 0) + 1
+		state.keeping[page.id] = nil
+	elseif msg == "layers" then
+		state.panel = not state.panel
+	elseif msg == "close-layers" then
+		state.panel = false
+		state.naming = nil
+	elseif msg == "keep-name" then
+		state.naming = nil
+	elseif msg == "add-layer" then
+		local title = `Layer {#layers_of(page, state) + 1}`
+		local added = state.layers[page.id] or {}
+		local id = fresh(state, "layer", ids_of(layers_of(page, state)))
+		if held then
+			shared.add_layer(held, page, layers_of(page, state), id, title)
+			added = {}
+		else
+			table.insert(added, { id = id, title = title })
+		end
+		state.layers[page.id] = added
+		state.active[page.id] = id
+	elseif msg == "add-page" then
+		local title = `Page {#pages_of(props, state) + 1}`
+		local id = fresh(state, "page", ids_of(pages_of(props, state)))
+		if held then
+			shared.queue(held, { op = "put", id = id, kind = "page", fields = { title = title } })
+		else
+			table.insert(state.pages, { id = id, title = title })
+		end
+		state.page = id
+		state.selected = {}
+	elseif type(msg) ~= "table" then
+		return {}
+	elseif msg.page then
+		state.page = msg.page
+		state.selected = {}
+		state.panel = false
+		state.naming = nil
+	elseif msg.close_page and held then
+		shared.queue(held, { op = "remove", id = msg.close_page })
+	elseif msg.close_page then
+		for at, each in state.pages do
+			if each.id == msg.close_page then
+				-- Its shapes stay in `records`, so undo brings back all of it.
+				remember(state, { page = each.id, was = {}, tab = { page = each, at = at, open = true } })
+				table.remove(state.pages, at)
+				break
+			end
+		end
+	elseif msg.name then
+		state.naming = msg.name
+	elseif msg.rename then
+		-- Enter, then the field leaving, both say it: the first counts.
+		if state.naming == msg.rename then
+			state.naming = nil
+			local text = string.match(msg.value or "", "^%s*(.-)%s*$") or ""
+			if text ~= "" and text ~= msg.base and held then
+				local id = string.match(msg.rename, "/(.+)$")
+				shared.title(held, page, id and { id = id }, text)
+			elseif text ~= "" and text ~= msg.base then
+				local before = state.names[msg.rename]
+				-- Over the parent's own title, not over the last name given.
+				local base = if before and before.value == msg.base then before.base else msg.base
+				state.names[msg.rename] = { value = text, base = base }
+			end
+		end
+	elseif msg.layer then
+		state.active[page.id] = msg.layer
+	elseif msg.hide then
+		set_hidden(page, state, msg.hide, msg.hidden)
+		-- Delete must not reach what no longer shows.
+		state.selected = {}
+	elseif msg.drop_layer and held then
+		shared.queue(held, { op = "remove", id = msg.drop_layer })
+	elseif msg.drop_layer then
+		local layers: { Layer } = {}
+		for _, layer in state.layers[page.id] or {} do
+			if layer.id ~= msg.drop_layer then
+				table.insert(layers, layer)
+			end
+		end
+		state.layers[page.id] = layers
+	elseif msg.selected then
+		state.selected = msg.selected
+	elseif msg.tool then
+		state.tool = msg.tool
+	elseif msg.zoom then
+		state.luau = msg.canvas == "luau" or nil
+	else
+		edit(state, page, msg)
+	end
+	return {}
+end
+
+-- Speaks up when the parent names another board.
+local function follow(props: Props): any
+	return props.board and board_follow { id = `{props.id}-{props.board}`, board = props.board }
+end
+
 return component {
 	title = "Diagram board",
 	category = "Data",
@@ -694,11 +842,13 @@ return component {
 	props = {
 		["id"] = "the instance's id; what the user does is kept under it",
 		["pages"] = "the tabs, a list of { id, title?, shapes?, links?, layers?, remove?, mermaid?, dot? }. `shapes` { id, kind (box pill diamond ellipse text sticky), x, y, w, h, label?, fill? (#rrggbb), layer? } and `links` { id, from, to, label?, dashed? } can be edited; `mermaid` or `dot` text is laid out and only shown. `layers` are { id, title?, hidden? }, bottom first; `remove` names shapes or links the user drew to take away. Ids are letters, digits, - and _: keep them, as the user's changes go by them. Some 800 shapes over all pages",
+		["board"] = "instead of `pages`, the id of a shared board: its pages show live, and what the user does here changes it for every window that shows it. Needs the `boards` provider (`app.boards`), and a mod it lets use boards: a chat's own window, or one of its `managers`",
 	},
 	styles = {
 		[".diagram-board"] = { background = "background" },
 		[".diagram-board-tabs"] = { padding = { 6, 8 }, gap = 6, border = "bottom", border_color = "border" },
 		[".diagram-board-tools"] = { padding = { 6, 8 }, gap = 4 },
+		[".diagram-board-note"] = { padding = { 6, 12 }, border = "bottom", border_color = "border" },
 		[".diagram-board-layers"] = { padding = 6, gap = 2 },
 		[".diagram-board-layer"] = { padding = { 4, 8 }, radius = 6 },
 		[".diagram-board-layer:hover"] = { background = "list-hover" },
@@ -722,9 +872,9 @@ return component {
 		},
 	},
 
-	init = function(previous: State?, props: Props): State
+	init = function(previous: State?, props: Props): (State, { any }?)
 		local state: any = if type(previous) == "table" then previous else {}
-		for _, field in { "selected", "records", "pages", "layers", "names", "hidden", "active", "undo", "redo", "fits" } do
+		for _, field in { "selected", "records", "pages", "layers", "names", "hidden", "active", "undo", "redo", "fits", "keeping" } do
 			if type(state[field]) ~= "table" then
 				state[field] = {}
 			end
@@ -745,120 +895,39 @@ return component {
 		state.tool = "select"
 		state.panel = false
 		state.naming = nil
+		if props.board then
+			return state, shared.watch(state, props)
+		end
 		settle(props, state)
 		fit_saved(state)
 		return state
+	end,
+
+	leave = function(state: State, props: Props): { any }
+		return if props.board then shared.leave(state) else {}
 	end,
 
 	update = function(state: State, msg: any, props: Props)
-		settle(props, state)
-		local page = current(props, state)
-		if state.page ~= page.id then
-			state.page = page.id
-			state.selected = {}
-			state.naming = nil
+		if props.board then
+			return state, shared.update(state, msg, props, step)
 		end
-		for _, each in props.pages or {} do
-			state.seen[each.id] = true
-		end
-
-		if msg == "undo" or msg == "redo" then
-			local from, to = if msg == "undo" then state.undo else state.redo, if msg == "undo" then state.redo else state.undo
-			local step = table.remove(from)
-			if step then
-				table.insert(to, swap(state, step))
-			end
-		elseif msg == "fit" then
-			if state.luau then
-				return state, { { to = `diagram#{canvas_id(props, page)}`, msg = { fit = true } } }
-			end
-			state.fits[page.id] = (state.fits[page.id] or 0) + 1
-		elseif msg == "layers" then
-			state.panel = not state.panel
-		elseif msg == "close-layers" then
-			state.panel = false
-			state.naming = nil
-		elseif msg == "keep-name" then
-			state.naming = nil
-		elseif msg == "add-layer" then
-			local title = `Layer {#layers_of(page, state) + 1}`
-			local added = state.layers[page.id] or {}
-			local id = fresh(state, "layer", ids_of(layers_of(page, state)))
-			table.insert(added, { id = id, title = title })
-			state.layers[page.id] = added
-			state.active[page.id] = id
-		elseif msg == "add-page" then
-			local title = `Page {#pages_of(props, state) + 1}`
-			local id = fresh(state, "page", ids_of(pages_of(props, state)))
-			table.insert(state.pages, { id = id, title = title })
-			state.page = id
-			state.selected = {}
-		elseif type(msg) ~= "table" then
-			return state
-		elseif msg.page then
-			state.page = msg.page
-			state.selected = {}
-			state.panel = false
-			state.naming = nil
-		elseif msg.close_page then
-			for at, each in state.pages do
-				if each.id == msg.close_page then
-					-- Its shapes stay in `records`, so undo brings back all of it.
-					remember(state, { page = each.id, was = {}, tab = { page = each, at = at, open = true } })
-					table.remove(state.pages, at)
-					break
-				end
-			end
-		elseif msg.name then
-			state.naming = msg.name
-		elseif msg.rename then
-			-- Enter, then the field leaving, both say it: the first counts.
-			if state.naming == msg.rename then
-				state.naming = nil
-				local text = string.match(msg.value or "", "^%s*(.-)%s*$") or ""
-				if text ~= "" and text ~= msg.base then
-					local before = state.names[msg.rename]
-					-- Over the parent's own title, not over the last name given.
-					local base = if before and before.value == msg.base then before.base else msg.base
-					state.names[msg.rename] = { value = text, base = base }
-				end
-			end
-		elseif msg.layer then
-			state.active[page.id] = msg.layer
-		elseif msg.hide then
-			set_hidden(page, state, msg.hide, msg.hidden)
-			-- Delete must not reach what no longer shows.
-			state.selected = {}
-		elseif msg.drop_layer then
-			local layers: { Layer } = {}
-			for _, layer in state.layers[page.id] or {} do
-				if layer.id ~= msg.drop_layer then
-					table.insert(layers, layer)
-				end
-			end
-			state.layers[page.id] = layers
-		elseif msg.selected then
-			state.selected = msg.selected
-		elseif msg.tool then
-			state.tool = msg.tool
-		elseif msg.zoom then
-			state.luau = msg.canvas == "luau" or nil
-			return state
-		else
-			edit(state, page, msg)
-		end
+		local sends = step(state, msg, props)
 		fit_saved(state)
-		return state
+		return state, sends
 	end,
 
-	build = function(props: Props, state: State, app: any)
+	build = function(given_props: Props, state: State, app: any)
+		local props, held = shared.with(given_props, state)
+		if props.board and not held then
+			return ui.column { class = "diagram-board", grow = true, follow(props), shared.waiting(state, app) }
+		end
 		settle(props, state)
 		local page = current(props, state)
 		local editable = page.mermaid == nil and page.dot == nil
 		local native = app and app.capabilities and app.capabilities.diagram
 		local id = canvas_id(props, page)
 		local fit = state.fits[page.id]
-		local camera: any = if fit then { fit = true, seq = fit } else nil
+		local camera: any = if state.keeping[page.id] then { keep_fit = true, seq = `others-{state.others or 0}` } elseif fit then { fit = true, seq = fit } else nil
 
 		local body: any
 		if editable then
@@ -881,8 +950,10 @@ return component {
 			grow = true,
 			gap = "none",
 			keys = { ["secondary-z"] = "undo", ["secondary-shift-z"] = "redo" },
+			follow(props),
 			tab_strip(props, page, state),
 			toolbar(props, page, state, editable),
+			props.board and state.problem and ui.row { class = "diagram-board-note", ui.text { state.problem, size = "small", tone = "muted", wrap = true } },
 			ui.column { grow = true, gap = "none", body },
 		}
 	end,
