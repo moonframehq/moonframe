@@ -38,7 +38,7 @@ type Job = Box<dyn FnOnce(Result<&Document, &Error>) + Send>;
 /// Which documents to remove, and what to tell of how many went.
 type Removal = (
     Box<dyn Fn(&DocId) -> bool + Send>,
-    Box<dyn FnOnce(usize) + Send>,
+    Box<dyn FnOnce(Result<usize, Error>) + Send>,
 );
 
 enum Command {
@@ -127,11 +127,13 @@ impl Syncer {
 
     /// Removes the documents `which` picks, open or saved, from memory and
     /// from disk, after the commands sent before, and announces them with the
-    /// burst's [`Events::changed`]. `done` hears how many, on the sync thread.
+    /// burst's [`Events::changed`]. `done` hears how many, on the sync thread,
+    /// or the first that could not be removed; one whose file stays is kept,
+    /// so it shows as long as it would come back at launch.
     pub fn remove(
         &self,
         which: impl Fn(&DocId) -> bool + Send + 'static,
-        done: impl FnOnce(usize) + Send + 'static,
+        done: impl FnOnce(Result<usize, Error>) + Send + 'static,
     ) -> Result<(), Error> {
         self.send(Command::Remove((Box::new(which), Box::new(done))))
     }
@@ -268,22 +270,34 @@ impl<E: Events> Worker<E> {
             },
             Command::Remove((which, done)) => {
                 // Those open, which may not be saved yet, and those saved.
+                let saved = match Syncer::saved(&self.dir) {
+                    Ok(saved) => saved,
+                    Err(error) => {
+                        done(Err(error));
+                        return false;
+                    },
+                };
                 let mut ids: BTreeSet<DocId> = self.docs.keys().cloned().collect();
-                ids.extend(Syncer::saved(&self.dir).unwrap_or_default());
+                ids.extend(saved);
                 ids.retain(|id| which(id));
-                for id in &ids {
-                    self.docs.remove(id);
-                    changed.remove(id);
-                    burst.opened.remove(id);
-                    let path = self.path(id);
+                let (mut removed, mut first) = (0, None);
+                for id in ids {
+                    let path = self.path(&id);
                     match fs::remove_file(&path) {
                         Ok(()) => {},
                         Err(error) if error.kind() == io::ErrorKind::NotFound => {},
-                        Err(source) => self.events.failed(id, &Error::Io { path, source }),
+                        Err(source) => {
+                            first.get_or_insert(Error::Io { path, source });
+                            continue;
+                        },
                     }
+                    self.docs.remove(&id);
+                    changed.remove(&id);
+                    burst.opened.remove(&id);
+                    burst.removed.insert(id);
+                    removed += 1;
                 }
-                done(ids.len());
-                burst.removed.extend(ids);
+                done(first.map_or(Ok(removed), Err));
             },
             Command::Stop => return true,
         }

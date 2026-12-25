@@ -293,10 +293,11 @@ fn an_unreadable_document_is_answered() -> TestResult {
 fn a_manager_forgets_a_mods_documents() -> TestResult {
     let dir = tempfile::tempdir()?;
     let mut rig = rig(dir.path())?;
+    // As Simple shows a chat: its window mounted as `window-N#shown`.
     for (from, doc) in [
-        ("window-1", "plan"),
-        ("window-1", "notes"),
-        ("window-2", "plan"),
+        ("window-1#shown", "plan"),
+        ("window-1/chat-stage#stage", "notes"),
+        ("window-2#shown", "plan"),
     ] {
         rig.tell(
             from,
@@ -334,6 +335,40 @@ fn a_manager_forgets_a_mods_documents() -> TestResult {
     assert!(
         all.get("window-1").is_none() && all.get("window-2").is_some(),
         "{all}"
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_document_that_stays_on_disk_stays_shown() -> TestResult {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir()?;
+    let mut rig = rig(dir.path())?;
+    rig.tell(
+        "window-1",
+        json!({ "doc": "plan", "set": ["n"], "value": 1, "id": "made" }),
+    )?;
+    rig.reply("made")?;
+    rig.settled()?;
+    // Files can't be removed from a folder that can't be written (unless
+    // the tests run as root, which may remove anything).
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555))?;
+    rig.tell("shell", json!({ "forget": "window-1", "id": "gone" }))?;
+    let gone = rig.reply("gone");
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755))?;
+    let gone = gone?;
+    if gone["ok"] == json!(true) {
+        return Ok(());
+    }
+    assert!(gone.get("removed").is_none(), "{gone}");
+    rig.tell(
+        "window-1",
+        json!({ "doc": "plan", "set": ["m"], "value": 2 }),
+    )?;
+    assert_eq!(
+        rig.settled()?["window-1"]["plan"],
+        json!({ "n": 1, "m": 2 })
     );
     Ok(())
 }

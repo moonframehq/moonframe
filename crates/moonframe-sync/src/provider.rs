@@ -103,7 +103,7 @@ impl Native for Shared {
             return self.forget(host, from, owner, reply);
         }
         let edit =
-            Edit::read(&message).and_then(|edit| Ok((doc_id(owner(from), &edit.doc)?, edit)));
+            Edit::read(&message).and_then(|edit| Ok((doc_id(writer(from), &edit.doc)?, edit)));
         let ((id, edit), Some(syncer)) = (
             match edit {
                 Ok(edit) => edit,
@@ -142,13 +142,17 @@ impl Shared {
             return answer(host, from, reply, Err("not started".to_owned()));
         };
         let (later, origin, to) = (host.clone(), host.origin(), from.to_owned());
-        let (owner, asked) = (owner.to_owned(), reply.clone());
+        let (owner, asked) = (writer(owner).to_owned(), reply.clone());
         let sent = syncer.remove(
             move |id| names(id).is_some_and(|(of, _)| of == owner),
-            move |count| {
-                if let Some(Data::Map(mut fields)) = answer_data(&to, asked, Ok(())) {
-                    let count = i64::try_from(count).unwrap_or(i64::MAX);
-                    fields.insert("removed".to_owned(), Data::Integer(count));
+            move |outcome: Result<usize, Error>| {
+                let outcome = outcome.map_err(|error| format!("not all could be removed: {error}"));
+                let count = outcome.as_ref().ok().copied();
+                if let Some(Data::Map(mut fields)) = answer_data(&to, asked, outcome.map(drop)) {
+                    if let Some(count) = count {
+                        let count = i64::try_from(count).unwrap_or(i64::MAX);
+                        fields.insert("removed".to_owned(), Data::Integer(count));
+                    }
                     later.send_to_origin(origin, &to, Data::Map(fields));
                 }
             },
@@ -285,6 +289,14 @@ fn field<'a>(message: &'a Data, key: &str) -> Option<&'a Data> {
 
 /// The file a mod's document is kept in: the mod's name in hex, so any name
 /// is safe on disk, then the document's.
+/// The mod whose documents a sender writes: a component's are its mod's, and
+/// a mounted instance's (`window-3#shown`, as Simple shows a chat) are its
+/// mod's too, so the mod reads them at `app.shared[<mod>]` wherever it shows.
+fn writer(from: &str) -> &str {
+    let mod_name = owner(from);
+    mod_name.split('#').next().unwrap_or(mod_name)
+}
+
 fn doc_id(owner: &str, name: &str) -> Result<DocId, String> {
     let valid = (1..=64).contains(&name.len())
         && name
