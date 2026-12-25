@@ -10,6 +10,8 @@ use {
 };
 
 const APP: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../app");
+/// The usage plugin, laid over the app as a bundle ships it.
+const USAGE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/plugins/usage");
 const OPERATE: ActionScope<'static> = ActionScope {
     namespace: None,
     permission: ActionPermission::Operate,
@@ -26,7 +28,7 @@ fn open(root: &Path, owner: &str) -> (tempfile::TempDir, Workspace) {
         format!(r#"return mod {{ view = function() return ui.mount "{owner}" end }}"#),
     )
     .unwrap();
-    let roots = Roots::bundled(root.into(), vec![], AppLayer {
+    let roots = Roots::bundled(root.into(), vec![USAGE.into()], AppLayer {
         path: dir.path().into(),
         keep: vec![owner.into()],
     });
@@ -361,8 +363,13 @@ fn luau_rechecks_queued_targets_before_redraw() {
     let dir = tempfile::tempdir().unwrap();
     let mut source = String::new();
     for name in ["looks", "status", "usage"] {
+        let root = if name == "usage" {
+            USAGE
+        } else {
+            APP
+        };
         let code =
-            fs::read_to_string(Path::new(APP).join(format!("mods/{name}/main.luau"))).unwrap();
+            fs::read_to_string(Path::new(root).join(format!("mods/{name}/main.luau"))).unwrap();
         source.push_str(&format!("local {name} = (function()\n{code}\nend)()\n"));
     }
     source.push_str(r#"
@@ -417,7 +424,7 @@ return mod {
 }
 "#);
     fs::write(dir.path().join("main.luau"), source).unwrap();
-    let roots = Roots::bundled(APP.into(), vec![], AppLayer {
+    let roots = Roots::bundled(APP.into(), vec![USAGE.into()], AppLayer {
         path: dir.path().into(),
         keep: vec![],
     });

@@ -750,3 +750,31 @@ fn a_plugins_settings_change_the_plugin() {
         json!({ "remove": 2_267_057 })
     )]);
 }
+
+#[test]
+fn usage_takes_the_look_its_settings_pick_in_both_apps() {
+    let service = |id: &str, name: &str, used: f64, severity: &str| {
+        json!({
+            "id": id, "name": name, "used": used, "severity": severity, "stale": false,
+            "windows": [{ "title": "5-hour", "label": format!("5h {}%", (used * 100.) as u32),
+                "left": 1. - used, "resets_in": "1h 20m" }],
+            "balances": [], "sections": [],
+        })
+    };
+    let usage = json!({
+        "host": "local", "busy": false, "age": 0, "headline": ["codex", "claude"],
+        "providers": [service("claude", "Claude", 0.42, "normal"), service("codex", "Codex", 0.88, "warning")],
+    });
+    for (_user, mut ws) in [simple("usage"), starter("usage")] {
+        let page = "usage-settings";
+        host(&mut ws, "usage", usage.clone());
+        assert!(words(&ws, "usage").contains("5h 42%"));
+        tell(&mut ws, page, page, json!({ "select": "quiet" }));
+        assert_eq!(state(&ws, "usage", "look"), Some("quiet".into()));
+        // The page hears it back from the mod, which keeps it.
+        assert_eq!(state(&ws, page, "look"), Some("quiet".into()));
+        let drawn = words(&ws, "usage");
+        assert!(drawn.contains("Codex 88% · resets 1h 20m"), "{drawn}");
+        assert!(!drawn.contains("Claude"), "{drawn}");
+    }
+}

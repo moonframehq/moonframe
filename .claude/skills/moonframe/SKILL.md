@@ -3289,7 +3289,7 @@ machine with its own sign-ins, one listed in `[settings] hosts`. Only the mods i
 The rest of `[settings]` is herdr's `[usage]` table
 (`show_providers`, `hide_providers`, `browser_cookies`,
 `providers.<id>.<name>`); keys are better left in their environment
-variables. `mods/usage` is the whole example.
+variables. The Usage plugin (`examples/plugins/usage`) is the whole example.
 
 | field | shape |
 |---|---|
@@ -3621,7 +3621,7 @@ against the sender, and answer every request, refused ones too.
 **Progress bars and sparklines** are plain stacks: a fixed-`width` track
 row holding a fill row of `width * fraction`, with `.track` and `.fill`
 classes in the stylesheet. Sparkline bars are thin rows of varying `height`
-in a row with `align = "end"`. See `mods/system` and `mods/usage`.
+in a row with `align = "end"`. See `mods/system` and the Usage plugin.
 
 **Sheets and menus from a widget.** Wrap the widget in `ui.popover` and keep
 `open` in the mod's state:

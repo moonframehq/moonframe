@@ -15,11 +15,23 @@ fn app(data: &Value) -> (tempfile::TempDir, Workspace) {
         ),
         (
             "mods/usage/main.luau",
-            include_str!("../../../../app/mods/usage/main.luau"),
+            include_str!("../../../../examples/plugins/usage/mods/usage/main.luau"),
+        ),
+        (
+            "components/usage-chip.luau",
+            include_str!("../../../../examples/plugins/usage/components/usage-chip.luau"),
         ),
         (
             "components/usage-bar.luau",
             include_str!("../../../../app/components/usage-bar.luau"),
+        ),
+        (
+            "components/pill.luau",
+            include_str!("../../../../app/components/pill.luau"),
+        ),
+        (
+            "components/status-dot.luau",
+            include_str!("../../../../app/components/status-dot.luau"),
         ),
     ] {
         let path = dir.path().join(path);
@@ -253,4 +265,84 @@ fn long_reports_keep_all_details_inside_a_bounded_scroll_area() {
         assert!(has_text(&popover.content, &format!("Detail {i}")));
     }
     refresh_is_reachable(popover);
+}
+
+/// Two services, one near its limit, as `publish` shapes them.
+fn two(codex: &str) -> Value {
+    let service = |id: &str, name: &str, used: f64, severity: &str, labels: [&str; 2]| {
+        json!({
+            "id": id, "name": name, "used": used, "severity": severity, "stale": false,
+            "windows": [
+                { "title": "5-hour", "label": labels[0], "left": 1. - used, "resets_in": "1h 20m" },
+                { "title": "Weekly", "label": labels[1], "left": 0.5, "resets_in": "2d 3h" },
+            ],
+            "balances": [], "sections": [],
+        })
+    };
+    let (used, labels) = if codex == "normal" {
+        (0.51, ["5h 51%", "Week 30%"])
+    } else {
+        (0.88, ["5h 88%", "Week 61%"])
+    };
+    json!({
+        "host": "local", "busy": false, "age": 0,
+        "providers": [
+            service("claude", "Claude", 0.42, "normal", ["5h 42%", "Week 18%"]),
+            service("codex", "Codex", used, codex, labels),
+        ],
+        "headline": ["codex", "claude"],
+    })
+}
+
+/// Whether the status line says `expected`, the first widget (under the
+/// sheet's popover) included.
+fn line_says(workspace: &Workspace, expected: &str) -> bool {
+    let view = workspace.slot("usage").unwrap().view().unwrap();
+    has_text(view, expected)
+        || sheet(workspace)
+            .anchor
+            .iter()
+            .any(|node| has_text(node, expected))
+}
+
+fn pick(workspace: &mut Workspace, look: &str) {
+    workspace.send("usage", "usage", Data::map([("look", look.into())]));
+    assert!(
+        workspace.problems().is_empty(),
+        "{:?}",
+        workspace.problems()
+    );
+}
+
+#[test]
+fn each_look_shows_the_services_it_promises() {
+    let (_dir, mut workspace) = app(&two("warning"));
+    assert!(line_says(&workspace, "5h 42% · Week 18%"));
+    assert!(line_says(&workspace, "5h 88% · Week 61%"));
+
+    pick(&mut workspace, "tightest");
+    assert!(line_says(&workspace, "88%"));
+    assert!(!line_says(&workspace, "Claude"));
+
+    pick(&mut workspace, "pills");
+    assert!(line_says(&workspace, "42%"));
+    assert!(line_says(&workspace, "88%"));
+
+    pick(&mut workspace, "quiet");
+    assert!(line_says(&workspace, "Codex 88% · resets 1h 20m"));
+    assert!(!line_says(&workspace, "Claude"));
+
+    // A look it does not know changes nothing.
+    pick(&mut workspace, "loud");
+    assert!(line_says(&workspace, "Codex 88% · resets 1h 20m"));
+}
+
+#[test]
+fn quiet_shows_only_its_mark_while_every_service_is_fine_and_still_opens() {
+    let (_dir, mut workspace) = app(&two("normal"));
+    pick(&mut workspace, "quiet");
+    assert!(!line_says(&workspace, "Codex"));
+    assert!(!line_says(&workspace, "Claude"));
+    open(&mut workspace);
+    refresh_is_reachable(sheet(&workspace));
 }

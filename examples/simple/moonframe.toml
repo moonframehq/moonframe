@@ -11,6 +11,7 @@ plugins = [
   "../plugins/countdown",
   "../plugins/focus-timer",
   "../plugins/notes",
+  "../plugins/usage",
   "../plugins/weather",
   "../simple-threads",
   # keep-sorted end
