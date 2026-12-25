@@ -73,12 +73,12 @@ return style {
 		badge = { background = "accent/12", color = "accent" },
 		divider = { background = "border" },
 
-		-- The status bar's widgets (mods/usage, mods/system).
+		-- The status bar's widgets (mods/system, the Usage plugin).
 		[".status-text"] = { size = "small", color = "muted-foreground" },
 		[".status-label"] = { size = "small", color = "muted-foreground", weight = "medium" },
 		[".usage-widget"] = { padding = { 2, 6 }, radius = 6 },
 		[".usage-widget:hover"] = { background = "accent/10" },
-		-- The usage mod still draws its status and sheet bars with these classes.
+		-- The Usage plugin still draws its status and sheet bars with these classes.
 		[".track"] = { background = "muted-foreground/20", radius = 3 },
 		[".fill"] = { background = "accent", radius = 3 },
 		[".fill-hot"] = { background = "warning" },
