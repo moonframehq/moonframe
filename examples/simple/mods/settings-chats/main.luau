@@ -1,5 +1,5 @@
--- Settings, Chats: how long chats are kept, and whether the examples show.
--- The `chat` provider takes only those two from it, so it is `guarded`.
+-- Settings, Chats: how long chats are kept, whether the examples show,
+-- and Simple's item in the menu bar. The `chat` provider takes only those from it, so it is `guarded`.
 
 local chat_settings = use "chat-settings"
 
@@ -26,7 +26,7 @@ return mod {
 			class = "settings-body",
 			grow = true,
 			scroll = true,
-			chat_settings { id = "page", keep = history and history.keep, examples = app.chat and app.chat.examples },
+			chat_settings { id = "page", keep = history and history.keep, examples = app.chat and app.chat.examples, menu_bar = if app.chat and app.window.platform == "macos" then app.chat.menu_bar == true else nil },
 		}
 	end,
 }

@@ -53,6 +53,7 @@ pub(crate) const ACTIONS: &[&str] = &[
     "rename_folder",
     "delete_folder",
     "keep_chats",
+    "menu_bar",
 ];
 
 /// The chat a command message is for: `cancel` and `answer` name it in

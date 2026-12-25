@@ -4,6 +4,7 @@
 
 local history_watch = use "history-watch"
 local make_room = use "make-room"
+local menu_bar_item = use "menu-bar-item"
 local open_copy = use "open-copy"
 local room_check = use "room-check"
 local state_keeper = use "state-keeper"
@@ -24,8 +25,8 @@ return component {
 	title = "Simple Helpers",
 	category = "Simple",
 	icon = "wrench",
-	description = "The parts of Simple that show only when asked for: opening a copy, asking for room, and going back a version.",
-	when = "Simple's shell only: it hears what those send, `begun` and `{ stale_favorites = true }`.",
+	description = "The parts of Simple that show only when asked for: opening a copy, asking for room, going back a version, and the menu bar item.",
+	when = "Simple's shell only: it hears what those send, `new`, `begun` and `{ stale_favorites = true }`.",
 	props = {
 		["service"] = "`app.chat`",
 		["fresh"] = "a new chat shows, which offers favorites",
@@ -52,6 +53,7 @@ return component {
 			props.begin and history_watch { id = "begin", msg = "begun" },
 			room_check { id = "room", tight = props.tight },
 			props.asked and make_room(props.asked),
+			service and service.menu_bar and menu_bar_item { id = "menu-bar" },
 			props.tabs and make_room(props.tabs),
 		}
 	end,

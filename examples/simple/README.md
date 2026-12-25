@@ -21,6 +21,9 @@ not installed, with the first agent that is.
   `providers/chat`); it is sent nothing. A new window opens as the launcher.
 - On macOS, closing its last window leaves it open, its agents working: click
   its Dock icon to have the window back as it was. Cmd-Q quits.
+- On macOS, Settings, under Chats, can show Simple in the menu bar at the top
+  of the screen (off at first). From any app, its menu opens a new chat window
+  or brings Simple forward, also with every window closed, until you quit.
 - Earlier Chats has every chat by date under Recent, whatever its folder, then
   Favorites, your folders and the examples. Drag a chat onto a folder, or use
   its `⋯` menu. A dot marks a chat whose agent finished while you were not

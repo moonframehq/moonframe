@@ -10,7 +10,8 @@
 //!
 //! Messages (only from mods in provider.toml's `[settings] starters`, or
 //! component instances they drew; a chat obeys only the mod that started
-//! it; those in `keepers` may send only `keep_chats` and `hide_examples`).
+//! it; those in `keepers` may send only `keep_chats`, `hide_examples` and
+//! `menu_bar`).
 //! Each may carry an `id`, which its answer `{ reply = id, action, ok,
 //! error? }` carries back to the sender:
 //! - `{ start = "<agent>", cwd?, load?, context? }` starts a chat in `cwd`
@@ -110,6 +111,7 @@ mod hold;
 mod keep;
 mod launch;
 mod link;
+mod menu_bar;
 mod missing;
 mod offers;
 mod output;
@@ -266,6 +268,8 @@ pub(crate) struct State {
     pub(crate) autos: auto::Autos,
     /// The apps kept in the activity bar, and those taken off it.
     pub(crate) bar: bar::Bar,
+    /// The app's item shows in the menu bar.
+    pub(crate) menu_bar: bool,
 }
 
 impl State {
@@ -575,7 +579,7 @@ impl Drop for Chats {
 }
 
 /// What a page of settings may change, without driving chats.
-const KEEPS: &[&str] = &["hide_examples", "keep_chats"];
+const KEEPS: &[&str] = &["hide_examples", "keep_chats", "menu_bar"];
 
 type Handled = Option<(&'static str, Result<Option<Value>, String>)>;
 
@@ -662,6 +666,7 @@ impl Chats {
             },
             "favorite" => keep::favorite(&self.state, owner, message),
             "keep_app" | "drop_app" => bar::handle(&self.state, action, message),
+            "menu_bar" => menu_bar::handle(&self.state, message),
             "close" => {
                 let id = text("close").unwrap_or_default();
                 self.close(host, (from, owner), id, message)

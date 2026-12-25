@@ -29,6 +29,24 @@ fn a_keeper_only_says_what_is_kept_and_shown() {
 }
 
 #[test]
+fn the_menu_bar_item_is_the_pages_to_ask_for_and_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = r#"{ "starters": ["shell"], "keepers": ["settings-chats"], "store": "STORE", "program": "/nowhere/herdr-acp" }"#;
+    let (mut first, host, seen) = chats(dir.path(), settings);
+    let on = r#"{ "menu_bar": true, "id": "m" }"#;
+    first.receive(&host, "window-1", message(on));
+    assert_eq!(replies(&seen)[0]["ok"], false);
+    assert!(!lock(&first.state).menu_bar);
+    first.receive(&host, "settings-chats/chat-settings#page", message(on));
+    assert_eq!(replies(&seen)[1]["ok"], true);
+    assert_eq!(published(&seen)["menu_bar"], true);
+    drop(first);
+    // And at the next launch.
+    let (again, ..) = chats(dir.path(), settings);
+    assert!(lock(&again.state).menu_bar);
+}
+
+#[test]
 fn only_starters_drive_chats() {
     let dir = tempfile::tempdir().unwrap();
     let (mut chats, host, seen) = chats(

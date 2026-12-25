@@ -1,5 +1,5 @@
--- What Settings says of chats: how long they are kept, and whether the
--- examples show.
+-- What Settings says of chats: how long they are kept, whether the examples
+-- show, and on macOS whether Simple is in the menu bar.
 --
 -- A limit deletes chats, so what could delete any is only tried first: the
 -- chat provider says how many would go, and nothing changes until the user
@@ -20,7 +20,7 @@ type State = {
 	tried: number,
 	problem: string?,
 }
-type Props = { id: string?, keep: any, examples: any }
+type Props = { id: string?, keep: any, examples: any, menu_bar: boolean? }
 
 local LIMITS = {
 	{ id = "0", label = "Never" },
@@ -74,11 +74,12 @@ return component<<Props>> {
 	title = "Chat Settings",
 	category = "Simple",
 	icon = "settings",
-	description = "How long Simple keeps chats, which it keeps whatever their age, and whether examples show. A limit says how many chats it would delete before it is set.",
+	description = "How long Simple keeps chats, which it keeps whatever their age, whether examples show, and whether Simple is in the menu bar. A limit says how many chats it would delete before it is set.",
 	when = "Simple's page of Settings only (mods/settings-chats): the chat provider takes these changes from that mod alone. It hears `look` as the page shows.",
 	props = {
 		["keep"] = "`app.chat.history.keep`: { days, favorites, filed }",
 		["examples"] = "`app.chat.examples`",
+		["menu_bar"] = "`app.chat.menu_bar`; nil where there is no menu bar, for no such row",
 	},
 	styles = {
 		[".settings-warning"] = { padding = 12, gap = 8, radius = 10, background = "warning/12", margin = { 12, 0, 0, 0 } },
@@ -120,6 +121,9 @@ return component<<Props>> {
 			return state, set(state, props, msg.keep, msg.on == true)
 		elseif msg.examples ~= nil then
 			return state, ask { hide_examples = not msg.examples, id = "settings:examples" }
+		elseif msg.menu_bar ~= nil then
+			state.problem = nil
+			return state, ask { menu_bar = msg.menu_bar == true, id = "settings:menu-bar" }
 		elseif type(msg.reply) == "string" then
 			local tried = string.match(msg.reply, "^settings:try:(%d+)$")
 			if tried and tonumber(tried) ~= state.tried then
@@ -179,8 +183,14 @@ return component<<Props>> {
 			settings_row {
 				title = "Show examples",
 				description = "Chats to try, in Earlier Chats.",
-				border = false,
+				border = props.menu_bar ~= nil,
 				switch { on = examples ~= nil and not examples.hidden, disabled = examples == nil, msg = { examples = examples ~= nil and examples.hidden == true } },
+			},
+			props.menu_bar ~= nil and settings_row {
+				title = "Show in menu bar",
+				description = "Open a new chat window from any app.",
+				border = false,
+				switch { on = props.menu_bar, msg = { menu_bar = not props.menu_bar } },
 			},
 			state.problem and ui.text { state.problem, size = "small", tone = "warning", wrap = true },
 			warning,

@@ -39,7 +39,7 @@ impl Chats {
         let partial = store.with_extension("json.partial");
         if std::fs::write(
             &partial,
-            json!({ "chats": records, "warm": warm, "bar": state.bar.shared() }).to_string(),
+            json!({ "chats": records, "warm": warm, "bar": state.bar.shared(), "menu_bar": state.menu_bar }).to_string(),
         )
         .is_ok()
         {
@@ -69,6 +69,7 @@ impl Chats {
         let mut attach_to = Vec::new();
         let mut state = lock(&self.state);
         state.bar = saved.get("bar").map(Bar::restore).unwrap_or_default();
+        state.menu_bar = saved.get("menu_bar") == Some(&Value::Bool(true));
         for record in records {
             let text = |key: &str| record.get(key).and_then(Value::as_str).map(str::to_owned);
             let (Some(id), Some(owner), Some(agent), Some(cwd)) =
