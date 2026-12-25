@@ -172,7 +172,9 @@ jobs:
   # above. `rune-package-*` stays out of the release's `package-*` download, so
   # what ships signed is unchanged until a release chooses to carry these.
   rune:
-    if: inputs.platforms == '' || github.event_name != 'pull_request' || contains(fromJSON(inputs.platforms), 'windows') && contains(fromJSON(inputs.platforms), 'linux') && contains(fromJSON(inputs.platforms), 'macos')
+    # The release's, and a pull request's packaging every platform; not
+    # main's CI run, which packages to build its apps.
+    if: inputs.platforms == '' || github.workflow != 'CI' || github.event_name == 'pull_request' && contains(fromJSON(inputs.platforms), 'windows') && contains(fromJSON(inputs.platforms), 'linux') && contains(fromJSON(inputs.platforms), 'macos')
     name: Rune (${{ matrix.target }})
     strategy:
       fail-fast: false
@@ -236,11 +238,12 @@ jobs:
 
   # The apps with a [release] table, each a bundle of the executable above:
   # no Rust is built for them here but their Wasm providers. A pull request
-  # must get them right, but a broken app never holds up Moonframe's release.
+  # and main's CI must get them right, but a broken app never holds up
+  # Moonframe's release.
   apps-macos:
     name: Apps (macOS)
     needs: macos
-    continue-on-error: ${{ github.event_name != 'pull_request' }}
+    continue-on-error: ${{ github.workflow == 'Release' }}
     runs-on: macos-15
     timeout-minutes: 45
     permissions:
@@ -273,7 +276,7 @@ jobs:
   apps-linux:
     name: Apps (${{ matrix.target }})
     needs: linux
-    continue-on-error: ${{ github.event_name != 'pull_request' }}
+    continue-on-error: ${{ github.workflow == 'Release' }}
     strategy:
       fail-fast: false
       matrix:
@@ -319,7 +322,7 @@ jobs:
   apps-windows:
     name: Apps (${{ matrix.target }})
     needs: windows
-    continue-on-error: ${{ github.event_name != 'pull_request' }}
+    continue-on-error: ${{ github.workflow == 'Release' }}
     strategy:
       fail-fast: false
       matrix:

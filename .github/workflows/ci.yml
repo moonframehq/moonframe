@@ -455,10 +455,14 @@ jobs:
       macos: ${{ needs.changes.outputs.macos }}
       linux_arm: ${{ needs.changes.outputs.linux_arm }}
 
+  # A pull request packages when packaging changes; main also whenever a
+  # released app's bundle may have (scripts/ci/plan.py), so every app is
+  # built as main changes.
   package:
     needs: [changes, zizmor]
     if: >-
-      !cancelled() && github.event_name == 'pull_request' && needs.changes.result == 'success' &&
+      !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'push') &&
+      needs.changes.result == 'success' &&
       needs.changes.outputs.package != '[]' && (needs.zizmor.result == 'success' || needs.zizmor.result == 'skipped')
     permissions:
       contents: read
