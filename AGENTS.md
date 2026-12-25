@@ -41,6 +41,11 @@ Mac, so every frame's work fits in 8.33 ms, and input shows on the next one.
 
 ## Code Layout
 
+- Prefer early returns throughout the codebase. Handle missing values,
+  errors, and no-op cases up front so the main path stays flat. In Rust,
+  use `?` to propagate errors, `let … else` for pattern guards, and
+  `if … { return … }` for other conditions. Use `continue` to skip items
+  early in loops.
 - **File size limit: 1,000 lines.** No Rust, Python, shell, Swift, or Luau
   file may exceed it, tests included; `just check-file-size` enforces it in
   `just ci` and CI's checks job. There is no allowlist: when a change would

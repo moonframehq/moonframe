@@ -103,8 +103,21 @@ fn a_page_opened_again_has_what_the_last_one_kept() {
         )
         .unwrap()
     };
+    // Hold the first writer across a flush and reopen. A flush must not
+    // take the completion signal away from the next page.
+    let (release, wait) = mpsc::channel();
+    let first = again();
+    first.run(move |_| wait.recv().unwrap());
+    first.report(r#"{"keep":{"0":1}}"#.to_owned());
+    drop(first);
+    drop(flush());
+    let second = again();
+    second.report(r#"{"keep":{"1":1}}"#.to_owned());
+    drop(second);
+    release.send(()).unwrap();
+
     // Each is closed at once, most before their thread has even started.
-    for name in 0..30 {
+    for name in 2..30 {
         again().report(format!(r#"{{"keep":{{"{name}":1}}}}"#));
     }
     let (tell, told) = mpsc::channel();

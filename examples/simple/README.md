@@ -13,6 +13,16 @@ inside it; a linked one uses the one Sheprd installed. It needs an agent,
 such as Claude Code, signed in. New chats start with Claude, or while that is
 not installed, with the first agent that is.
 
+- Choose **View → Schedules → Enable schedules** on macOS or Linux. In a
+  new chat, try “Every day at 9 AM Pacific, check my followed feeds. Wake
+  this chat only when the headlines change and summarize new releases.”
+  Review the proposed time, source, agent and limits under Schedules.
+  You can also create a daily reminder there. Expand a schedule to see
+  recent runs, run it now, pause, resume or delete it. Every change
+  requires approval. A dot marks pending reviews and new inbox results.
+  Feed refresh and chat delivery need Simple open. The local daemon keeps
+  time and queues work while Simple is closed. See the
+  [scheduler guide](../../docs/scheduler.md) for limits and recovery.
 - The first time it opens as a launcher, on a new chat, and grows as you send,
   open a menu or write more than a line. Earlier chats are under Cmd-Y.
 - It reopens as you left it: the same chat with its window, or the prompt you

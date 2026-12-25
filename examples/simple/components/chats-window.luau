@@ -45,9 +45,12 @@ type State = {
 
 type View = {
 	held: any,
-	-- Simple's own, as their pages come; and there are more than are shown.
-	coming: { any },
-	own_more: boolean,
+	-- Of Simple's own: the first page came, the `next` of the last page that
+	-- did and how old its last chat is, and the `after` of the one asked for.
+	own_known: boolean,
+	own_next: string?,
+	own_last: number,
+	own_after: string?,
 	title: string,
 	words: string,
 	project: string,
@@ -61,6 +64,7 @@ type View = {
 	problem: string?,
 	wrong: string?,
 	revision: any,
+	deletions: number?,
 	-- The rows in sight, and those whose messages were asked to be counted.
 	first: number,
 	last: number,
@@ -77,10 +81,8 @@ type View = {
 local views: { [string]: View } = {}
 
 local TALL = 34
--- The most of Simple's own one answer brings, and the most held, as many as
--- `past` finds.
-local PAGE = 400
-local MOST = 5000
+-- The most of Simple's own one answer brings.
+local PAGE = 200
 -- Shorter words are in nearly every chat.
 local SHORT = 2
 
@@ -98,7 +100,7 @@ end
 local function view_of(state: State, props: Props): View
 	local view = views[state.id]
 	if not view then
-		view = { held = chats.new(), coming = {}, own_more = false, title = "", words = props.words or "", project = props.project or "", stale = false, loaded = false, first = 1, last = 0, counting = {}, going = false } :: View
+		view = { held = chats.new(), own_known = false, own_last = 0, title = "", words = props.words or "", project = props.project or "", stale = false, loaded = false, first = 1, last = 0, counting = {}, going = false } :: View
 		views[state.id] = view
 	end
 	return view
@@ -130,10 +132,8 @@ end
 -- Simple's own, or those in which the words were said: the page after the
 -- one whose `next` is `after`, or the first.
 local function ask_own(state: State, view: View, after: string?): any
-	if not after then
-		state.turn += 1
-		view.coming = {}
-	end
+	state.turn += 1
+	view.own_after = after
 	local msg: any = { limit = PAGE, after = after, id = `own:{state.turn}` }
 	if searching(view) then
 		msg.search = view.words
@@ -146,6 +146,7 @@ end
 local function ask(state: State, view: View): { any }
 	state.seq += 1
 	view.stale, view.progress, view.problem, view.counting = true, nil, nil, {}
+	view.own_known, view.own_next, view.own_last = false, nil, 0
 	return {
 		ask_own(state, view),
 		{ to = "provider:past", msg = dated(state, { find = true, words = if searching(view) then view.words else nil, id = `others:{state.seq}` }) },
@@ -184,8 +185,51 @@ local function begin(view: View)
 	if view.stale then
 		view.stale = false
 		view.held.own, view.held.others = {}, {}
+		view.held.floor = nil
 	end
 	view.loaded = true
+end
+
+-- Takes in a page of Simple's own chats, and says whether to ask for another.
+local function take_own(view: View, rows: { any }, after: string?): boolean
+	local own: { any } = {}
+	for _, row in rows do
+		table.insert(own, own_row(row))
+	end
+	local last = own[#own]
+	if view.own_after then
+		-- As one was deleted, the first page asked again reaches into this.
+		local there: { [string]: boolean } = {}
+		for _, chat in view.held.own do
+			there[chat.id] = true
+		end
+		for _, chat in own do
+			if not there[chat.id] then
+				table.insert(view.held.own, chat)
+			end
+		end
+		view.own_next = after
+	elseif view.own_known and after and last then
+		-- Asked again as one went on, which made it the newest: those older
+		-- than this page are as they were.
+		local there: { [string]: boolean } = {}
+		for _, chat in own do
+			there[chat.id] = true
+		end
+		for _, chat in view.held.own do
+			if chat.updated <= last.updated and not there[chat.id] then
+				table.insert(own, chat)
+			end
+		end
+		view.held.own = own
+	else
+		view.held.own, view.own_next = own, after
+	end
+	if last and (view.own_after or not view.own_known) then
+		view.own_last = last.updated
+	end
+	view.own_known = true
+	return view.own_next ~= nil
 end
 
 -- Asks how many messages the rows in sight have, where nobody counted yet.
@@ -230,20 +274,22 @@ local function answered(state: State, view: View, msg: any): { any }?
 		end
 		begin(view)
 		view.held.today = msg.today or view.held.today
-		for _, row in msg.rows or msg.hits or {} do
-			table.insert(view.coming, own_row(row))
+		-- A removal invalidates all pages, including one still on its way.
+		local removed = msg.deletions ~= view.deletions
+		if removed and view.own_after then
+			return { ask_own(state, view) }
 		end
-		local on = msg.next ~= nil and #view.coming < MOST
-		local asks: { any } = if on then { ask_own(state, view, msg.next) } else {}
-		-- Asked again as one went on, what is there stays until all came.
-		if on and #view.coming <= #view.held.own then
-			return asks
+		-- Older providers can't distinguish removals from ordinary updates.
+		if removed or (not view.own_after and msg.deletions == nil) then
+			view.own_known, view.own_next, view.own_last = false, nil, 0
 		end
-		view.held.own = if on then table.clone(view.coming) else view.coming
-		view.own_more = msg.next ~= nil and not on
+		view.deletions = msg.deletions
+		local more = take_own(view, msg.rows or msg.hits or {}, msg.next)
 		settle(state, view)
-		for _, send in count(view) do
-			table.insert(asks, send)
+		local asks = count(view)
+		local floor = view.held.floor
+		if more and (not floor or view.own_last >= floor) then
+			table.insert(asks, ask_own(state, view, view.own_next))
 		end
 		return asks
 	elseif msg.reply == `others:{state.seq}` then
@@ -257,6 +303,16 @@ local function answered(state: State, view: View, msg: any): { any }?
 			row.id = `{row.app}:{row.session}`
 			table.insert(view.held.others, row)
 		end
+		local last = view.held.others[#view.held.others]
+		settle(state, view)
+		local asks = count(view)
+		local floor = view.held.floor
+		if floor and last and last.updated < floor and not msg.done then
+			-- Those still to come are older than any there is room for.
+			view.progress.done = true
+			table.insert(asks, { to = "provider:past", msg = { stop = true } })
+		end
+		return asks
 	elseif msg.action == "count" and msg.ok then
 		for _, chat in view.held.others do
 			chat.messages = msg.counts[chat.id] or chat.messages
@@ -272,11 +328,8 @@ local function answered(state: State, view: View, msg: any): { any }?
 		view.going = msg.ok == true
 		view.page_problem = if msg.ok then nil else msg.error
 		return nil
-	else
-		return nil
 	end
-	settle(state, view)
-	return count(view)
+	return nil
 end
 
 -- A field was typed in, here or in the sidebar.
@@ -413,7 +466,7 @@ local function status(view: View): (string, string?)
 		local far = if progress.total > 0 then `{math.floor(100 * progress.looked / progress.total)}%` else nil
 		return if searching(view) then "Searching what was said" else "Looking for your chats", `{far or ""} · {chats.plural(shown, "chat")} so far`
 	end
-	return chats.plural(shown, "chat"), if view.own_more or (progress and progress.more) then "The newest 5000 are here; pick fewer days for older ones" else nil
+	return chats.plural(shown, "chat"), if view.held.floor or (progress and progress.more) then "Only the newest are here; pick fewer days for older ones" else nil
 end
 
 return component {
