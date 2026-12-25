@@ -5,7 +5,7 @@
 use {
     crate::{
         format,
-        model::{STATUSES, Torrent},
+        model::{STATUSES, Status, Torrent},
         search::Search,
         sync::Maindata,
     },
@@ -53,8 +53,8 @@ impl Default for Choice {
 pub(crate) fn filters(data: &Maindata, all: &[Torrent]) -> Value {
     let status: Vec<Value> = STATUSES
         .iter()
-        .map(|&(id, label, icon)| {
-            let count = all.iter().filter(|t| t.in_status(id)).count();
+        .map(|&(status, id, label, icon)| {
+            let count = all.iter().filter(|t| t.in_status(status)).count();
             json!({ "id": id, "label": label, "icon": icon, "count": count })
         })
         .collect();
@@ -137,10 +137,55 @@ fn trackers(data: &Maindata, all: &[Torrent]) -> Vec<Value> {
     out
 }
 
+/// One filter of the sidebar, read once for a pass over the list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Group<'a> {
+    /// Torrents of this category; `""` those of none.
+    Category(&'a str),
+    /// Torrents under a status; `None` is one Riptide does not know, which
+    /// leaves nothing out.
+    Status(Option<Status>),
+    /// Torrents with this tag; `""` those with none.
+    Tag(&'a str),
+    /// Torrents of this tracker's host; `""` those of none.
+    Tracker(&'a str),
+}
+
+impl<'a> Group<'a> {
+    pub(crate) fn new(kind: &str, id: &'a str) -> Self {
+        match kind {
+            "category" => Self::Category(id),
+            "tag" => Self::Tag(id),
+            "tracker" => Self::Tracker(id),
+            _ => Self::Status(Status::parse(id)),
+        }
+    }
+
+    pub(crate) fn holds(self, data: &Maindata, torrent: &Torrent) -> bool {
+        match self {
+            Self::Category(name) => torrent.category == name,
+            Self::Status(status) => status.is_none_or(|status| torrent.in_status(status)),
+            Self::Tag("") => torrent.tags.is_empty(),
+            Self::Tag(name) => torrent.tags.iter().any(|tag| tag == name),
+            Self::Tracker(host) => {
+                let mut urls = data
+                    .trackers
+                    .iter()
+                    .filter(|(_, hashes)| hashes.contains(&torrent.hash))
+                    .map(|(url, _)| url);
+                if host.is_empty() {
+                    return urls.next().is_none();
+                }
+                urls.any(|url| format::tracker_name(url) == host)
+            },
+        }
+    }
+}
+
 /// The filter and the search, read once for a pass over the list.
 pub(crate) struct Filter<'a> {
     data: &'a Maindata,
-    choice: &'a Choice,
+    group: Group<'a>,
     search: Search,
 }
 
@@ -148,41 +193,15 @@ impl<'a> Filter<'a> {
     pub(crate) fn new(data: &'a Maindata, choice: &'a Choice) -> Self {
         Self {
             data,
-            choice,
+            group: Group::new(&choice.filter_kind, &choice.filter_id),
             search: Search::new(&choice.query, data, crate::now()),
         }
     }
 
     /// Whether `torrent` passes the filter and the search.
     pub(crate) fn shows(&self, torrent: &Torrent) -> bool {
-        in_filter(
-            self.data,
-            &self.choice.filter_kind,
-            &self.choice.filter_id,
-            torrent,
-        ) && (self.search.is_empty() || self.search.matches(torrent))
-    }
-}
-
-/// Whether `torrent` is in the sidebar's filter `kind` `id`.
-pub(crate) fn in_filter(data: &Maindata, kind: &str, id: &str, torrent: &Torrent) -> bool {
-    match kind {
-        "category" => torrent.category == id,
-        "tag" if id.is_empty() => torrent.tags.is_empty(),
-        "tag" => torrent.tags.iter().any(|tag| tag == id),
-        "tracker" => {
-            let mut urls = data
-                .trackers
-                .iter()
-                .filter(|(_, hashes)| hashes.contains(&torrent.hash))
-                .map(|(url, _)| url);
-            if id.is_empty() {
-                urls.next().is_none()
-            } else {
-                urls.any(|url| format::tracker_name(url) == id)
-            }
-        },
-        _ => torrent.in_status(id),
+        self.group.holds(self.data, torrent)
+            && (self.search.is_empty() || self.search.matches(torrent))
     }
 }
 

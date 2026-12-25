@@ -311,14 +311,16 @@ impl Provider {
             let Some(filter) = message.get(key).and_then(|v| v.get("filter")) else {
                 continue;
             };
-            let kind = filter["kind"].as_str().unwrap_or("status").to_owned();
-            let id = filter["id"].as_str().unwrap_or("").to_owned();
+            let group = view::Group::new(
+                filter["kind"].as_str().unwrap_or("status"),
+                filter["id"].as_str().unwrap_or(""),
+            );
             let mut built = self.built.borrow_mut();
             built.update(&self.data);
             let hashes: Vec<&str> = built
                 .torrents()
                 .iter()
-                .filter(|t| view::in_filter(&self.data, &kind, &id, t))
+                .filter(|t| group.holds(&self.data, t))
                 .map(|t| t.hash.as_str())
                 .collect();
             message[key] = json!(hashes);

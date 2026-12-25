@@ -108,7 +108,7 @@ fn settings_merge_save_and_load() {
     let folder = env::temp_dir().join(format!("riptide-vpn-{}", std::process::id()));
     let file = folder.join("riptide-vpn.json");
     let mut config = Config::default();
-    assert!(!config.enabled && config.kill_switch && config.port_method == "static");
+    assert!(!config.enabled && config.kill_switch && config.port_method == PortMethod::Static);
     config.merge(
         &json!({ "enabled": true, "interface": "utun4", "port": "41722", "port_method": "bogus" }),
     );
@@ -116,7 +116,11 @@ fn settings_merge_save_and_load() {
         (config.enabled, config.interface.as_str(), config.port),
         (true, "utun4", 41722)
     );
-    assert_eq!(config.port_method, "static", "an unknown method is ignored");
+    assert_eq!(
+        config.port_method,
+        PortMethod::Static,
+        "an unknown method is ignored"
+    );
     config.stopped = vec!["abc".to_owned()];
     config.save(&file).unwrap();
     assert_eq!(Config::load(&file).unwrap(), config);
@@ -225,7 +229,7 @@ fn live_guard() {
         .receive(&json!({ "vpn": { "enabled": true, "interface": interface, "port": 41722 } }))
         .unwrap();
     settle(&mut provider, &mut guard);
-    assert_eq!(guard.state, "protected", "{}", guard.json());
+    assert_eq!(guard.state, State::Protected, "{}", guard.json());
     let preferences = provider
         .client
         .as_mut()
@@ -259,7 +263,7 @@ fn live_guard() {
         .receive(&json!({ "vpn": { "interface": "utun99" } }))
         .unwrap();
     let notice = settle(&mut provider, &mut guard);
-    assert_eq!(guard.state, "blocked");
+    assert_eq!(guard.state, State::Blocked);
     assert!(notice.is_some_and(|(_, title, _)| title.contains("down")));
     assert!(
         running(&provider).is_empty(),
@@ -283,7 +287,7 @@ fn live_guard() {
         .unwrap();
     settle(&mut provider, &mut guard);
     settle(&mut provider, &mut guard);
-    assert_eq!(guard.state, "protected");
+    assert_eq!(guard.state, State::Protected);
     assert_eq!(
         running(&provider),
         was_running,
@@ -352,7 +356,7 @@ fn live_socks_route() {
         provider.refresh();
     };
     settle(&mut provider, &mut guard);
-    assert_eq!(guard.state, "protected", "{}", guard.json());
+    assert_eq!(guard.state, State::Protected, "{}", guard.json());
     let preferences = provider
         .client
         .as_mut()
@@ -366,7 +370,7 @@ fn live_socks_route() {
 
     drop(listener);
     settle(&mut provider, &mut guard);
-    assert_eq!(guard.state, "blocked", "the proxy stopped answering");
+    assert_eq!(guard.state, State::Blocked, "the proxy stopped answering");
     let _ = std::fs::remove_dir_all(folder);
 }
 
@@ -378,11 +382,11 @@ fn the_guard_holds_until_it_sees_the_vpn_carry_torrents() {
     guard.config.enabled = true;
     guard.config.kill_switch = true;
     assert!(guard.holds(), "not looked yet");
-    guard.state = "protected";
+    guard.state = State::Protected;
     assert!(!guard.holds());
-    for state in ["binding", "blocked", "leak"] {
+    for state in [State::Binding, State::Blocked, State::Leak] {
         guard.state = state;
-        assert!(guard.holds(), "{state}");
+        assert!(guard.holds(), "{state:?}");
     }
     guard.config.kill_switch = false;
     assert!(!guard.holds(), "without the kill switch nothing is held");
@@ -396,7 +400,7 @@ fn a_leak_check_that_cannot_finish_does_not_clear_a_leak() {
     guard.leaked = true;
     // No address from the trackers yet: the check finds nothing either way.
     guard.check_leak(&Maindata::default());
-    assert_eq!(guard.leak.verdict.as_deref(), Some("unknown"));
+    assert_eq!(guard.leak.verdict, Some(Verdict::Unknown));
     assert!(guard.leaked, "an unknown verdict keeps torrents held");
     let _ = std::fs::remove_file(file);
 }

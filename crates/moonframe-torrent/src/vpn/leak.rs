@@ -69,7 +69,7 @@ pub(crate) fn parse_ip_route(text: &str) -> Option<String> {
 }
 
 /// What the check found.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Verdict {
     // keep-sorted start
     /// The VPN carries all traffic, so both are the VPN's.
@@ -82,6 +82,18 @@ pub(crate) enum Verdict {
     /// another machine whose route this one cannot see.
     Unknown,
     // keep-sorted end
+}
+
+impl Verdict {
+    /// The word mods read.
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::FullTunnel => "full-tunnel",
+            Self::Leak => "leak",
+            Self::Safe => "safe",
+            Self::Unknown => "unknown",
+        }
+    }
 }
 
 pub(crate) fn verdict(

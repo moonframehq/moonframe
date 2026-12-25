@@ -8,7 +8,7 @@ use {
     crate::{
         Target,
         http::{self, Failure},
-        shape::{self, Avatars, Checks, Standing},
+        shape::{self, Avatars, Checks, Outcome, Standing},
     },
     secrecy::SecretString,
     serde_json::{Map, Value, json},
@@ -227,12 +227,12 @@ fn person(person: &Value, avatars: &Avatars) -> Value {
 }
 
 /// A pipeline's or job's status as a check outcome.
-fn outcome(status: &str) -> &'static str {
+fn outcome(status: &str) -> Outcome {
     match status {
-        "success" => "passed",
-        "failed" => "failed",
-        "skipped" | "canceled" | "manual" => "skipped",
-        _ => "pending",
+        "success" => Outcome::Passed,
+        "failed" => Outcome::Failed,
+        "skipped" | "canceled" | "manual" => Outcome::Skipped,
+        _ => Outcome::Pending,
     }
 }
 
@@ -259,9 +259,12 @@ fn merge_request(mr: &Value, details: &Details, avatars: &Avatars) -> Value {
         // In that case publish the pipeline summary, not a false green.
         if let Some(status) = full["head_pipeline"]["status"].as_str() {
             let overall = outcome(status);
-            if (overall == "failed" && checks.failed == 0)
-                || (overall == "pending" && checks.pending == 0 && checks.failed == 0)
-            {
+            let worse = match overall {
+                Outcome::Failed => checks.failed == 0,
+                Outcome::Pending => checks.pending == 0 && checks.failed == 0,
+                Outcome::Passed | Outcome::Skipped => false,
+            };
+            if worse {
                 checks = Checks::default();
                 checks.add(overall);
             }
@@ -309,7 +312,7 @@ fn merge_request(mr: &Value, details: &Details, avatars: &Avatars) -> Value {
             .map(|job| {
                 json!({
                     "name": shape::text(job.get("name")),
-                    "outcome": outcome(job["status"].as_str().unwrap_or_default()),
+                    "outcome": outcome(job["status"].as_str().unwrap_or_default()).as_str(),
                     "url": shape::url(job.get("web_url")),
                 })
             })

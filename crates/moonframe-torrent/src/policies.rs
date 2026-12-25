@@ -6,7 +6,7 @@ pub(crate) mod share;
 use {
     crate::{
         Provider, format,
-        model::{Activity, Torrent},
+        model::{Activity, Status, Torrent},
         sync::Maindata,
         vpn,
     },
@@ -374,7 +374,7 @@ impl Index<'_> {
                 let row = json!({
                     "id": name, "private": torrents.iter().all(|t| t.private == Some(true)),
                     "torrents": torrents.len(),
-                    "seeding": torrents.iter().filter(|t| t.in_status("seeding")).count(),
+                    "seeding": torrents.iter().filter(|t| t.in_status(Status::Seeding)).count(),
                     "errors": torrents.iter().filter(|t| t.tracker_error || t.tracker_warning).count(),
                     "uploaded": format::size(uploaded), "ratio": format::ratio(ratio),
                     "rule": rule.json(), "target": rule.target(false),
@@ -394,7 +394,7 @@ impl Index<'_> {
             "trackers": trackers, "review": review, "counts": counts, "group": choice.review,
             "offset": offset, "limit": LIMIT, "problem": self.policies.problem,
             "uploaded": format::size(all.iter().map(|t| t.uploaded).sum()),
-            "seeding": all.iter().filter(|t| t.in_status("seeding")).count(), "total": all.len(),
+            "seeding": all.iter().filter(|t| t.in_status(Status::Seeding)).count(), "total": all.len(),
         })
     }
 }

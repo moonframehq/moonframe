@@ -39,8 +39,11 @@ use {
     },
 };
 
-use crate::vpn::config::Config;
 pub(crate) use crate::vpn::config::file;
+use crate::vpn::{
+    config::{Config, PortMethod, Route},
+    leak::Verdict,
+};
 
 /// How often the interfaces and qBittorrent's settings are read again.
 const LOOK: Duration = Duration::from_secs(3);
@@ -87,15 +90,54 @@ impl Interface {
     }
 }
 
+/// Whether the VPN carries the torrents, as far as the guard has seen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum State {
+    // keep-sorted start
+    /// The VPN is up, but qBittorrent is not known to be bound to it yet.
+    Binding,
+    /// The VPN is down, and the kill switch stopped the torrents.
+    Blocked,
+    /// The VPN is down, and with no kill switch the torrents go on.
+    Exposed,
+    /// Trackers see this computer's own address.
+    Leak,
+    /// The guard is off.
+    Off,
+    /// qBittorrent is bound to the VPN.
+    Protected,
+    /// qBittorrent does not answer, so there is nothing to go by.
+    Unverified,
+    // keep-sorted end
+}
+
+impl State {
+    /// The word mods read.
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Binding => "binding",
+            Self::Blocked => "blocked",
+            Self::Exposed => "exposed",
+            Self::Leak => "leak",
+            Self::Off => "off",
+            Self::Protected => "protected",
+            Self::Unverified => "unverified",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Leak {
     trackers_see: String,
     own: String,
     default: Option<String>,
-    verdict: Option<String>,
+    verdict: Option<Verdict>,
     error: Option<String>,
     at: Option<Instant>,
 }
+
+/// What the user should hear of: a level, a title and a body.
+type Notice = (&'static str, String, String);
 
 pub(crate) struct Guard {
     file: PathBuf,
@@ -118,7 +160,7 @@ pub(crate) struct Guard {
     leaked: bool,
     /// The SOCKS5 proxy answered the last time it was tried.
     proxy_up: bool,
-    state: &'static str,
+    state: State,
     since: Instant,
 }
 
@@ -140,7 +182,7 @@ impl Guard {
             leak_due: true,
             leaked: false,
             proxy_up: false,
-            state: "off",
+            state: State::Off,
             since: Instant::now(),
         })
     }
@@ -149,7 +191,11 @@ impl Guard {
     /// guard has not seen the VPN carry them (down, leaking, not bound
     /// yet, or not looked yet).
     pub(crate) fn holds(&self) -> bool {
-        self.config.enabled && self.config.kill_switch && self.state != "protected"
+        self.config.enabled && self.config.kill_switch && self.state != State::Protected
+    }
+
+    pub(crate) fn state(&self) -> State {
+        self.state
     }
 
     /// How Riptide's own requests (searches) may leave: `None` with the
@@ -160,7 +206,7 @@ impl Guard {
             return None;
         }
         Some(match &self.chosen {
-            Some(chosen) if self.config.route != "socks" => {
+            Some(chosen) if self.config.route == Route::Interface => {
                 vec![chosen.id.clone(), chosen.name.clone()]
             },
             _ => Vec::new(),
@@ -179,7 +225,7 @@ impl Guard {
                 return Err(error);
             }
             self.bound = false;
-            self.set_state("binding");
+            self.set_state(State::Binding);
             if self.config.port_method != before.port_method
                 || self.config.gateway != before.gateway
             {
@@ -203,9 +249,9 @@ impl Guard {
         self.bound = false;
         self.looked = None;
         self.set_state(if self.config.enabled {
-            "unverified"
+            State::Unverified
         } else {
-            "off"
+            State::Off
         });
         Self::hold_session(client, self.holds());
     }
@@ -224,9 +270,9 @@ impl Guard {
         client: &mut Client,
         data: &Maindata,
         api: Api,
-    ) -> Option<(&'static str, String, String)> {
+    ) -> Option<Notice> {
         if !self.config.enabled {
-            self.set_state("off");
+            self.set_state(State::Off);
             Self::hold_session(client, false);
             return None;
         }
@@ -238,7 +284,7 @@ impl Guard {
                 tracing::debug!("vpn guard: {failure}");
             }
         }
-        let socks = self.config.route == "socks";
+        let socks = self.config.route == Route::Socks;
         if socks && looked {
             self.proxy_up = proxy_answers(&self.config.proxy);
         }
@@ -249,56 +295,77 @@ impl Guard {
         } else {
             self.chosen.as_ref().and_then(Interface::routable)
         };
-        let mut notice = None;
-        if let Some(address) = up {
-            if !socks {
-                self.forward(address);
-            }
-            if looked {
-                // Only a binding made now counts: settings change, and
-                // qBittorrent can lose its own.
-                self.bound = false;
-                if let Err(failure) = self.bind(client) {
-                    tracing::debug!("vpn guard: binding: {failure}");
-                }
-            }
-            if !self.bound && self.config.kill_switch {
-                self.set_state("binding");
-                Self::hold_session(client, true);
-                return self.stop_all(client, data, api, "Could not verify the VPN binding");
-            }
-            let again = if self.leak.error.is_some() {
-                LEAK_RETRY
-            } else {
-                LEAK
-            };
-            if self.leak_due || self.leak.at.is_some_and(|at| at.elapsed() >= again) {
-                self.check_leak(data);
-            }
-            if self.leaked && self.config.kill_switch {
-                notice = self.stop_all(client, data, api, "Leak: trackers see your own address");
-                self.set_state("leak");
-            } else {
-                notice = self.resume(client, api).or(notice);
-                self.set_state(if self.bound {
-                    "protected"
-                } else {
-                    "binding"
-                });
-            }
-        } else if self.config.kill_switch {
-            self.bound = false;
-            notice = self.stop_all(client, data, api, "The VPN is down");
-            self.set_state("blocked");
-        } else {
-            self.bound = false;
-            self.set_state("exposed");
-        }
+        let notice = match up {
+            Some(address) => self.vpn_up(client, data, api, address, looked),
+            None => self.vpn_down(client, data, api),
+        };
         Self::hold_session(client, self.holds());
         notice
     }
 
-    fn set_state(&mut self, state: &'static str) {
+    /// The VPN is there: bind to it, look for a leak, and start again what
+    /// the kill switch stopped once both are well.
+    fn vpn_up(
+        &mut self,
+        client: &mut Client,
+        data: &Maindata,
+        api: Api,
+        address: Ipv4Addr,
+        looked: bool,
+    ) -> Option<Notice> {
+        if self.config.route == Route::Interface {
+            self.forward(address);
+        }
+        if looked {
+            // Only a binding made now counts: settings change, and
+            // qBittorrent can lose its own.
+            self.bound = false;
+            if let Err(failure) = self.bind(client) {
+                tracing::debug!("vpn guard: binding: {failure}");
+            }
+        }
+        if !self.bound && self.config.kill_switch {
+            // Held before the torrents are stopped, not after: nothing may
+            // leave meanwhile.
+            self.set_state(State::Binding);
+            Self::hold_session(client, true);
+            return self.stop_all(client, data, api, "Could not verify the VPN binding");
+        }
+        let again = if self.leak.error.is_some() {
+            LEAK_RETRY
+        } else {
+            LEAK
+        };
+        if self.leak_due || self.leak.at.is_some_and(|at| at.elapsed() >= again) {
+            self.check_leak(data);
+        }
+        if self.leaked && self.config.kill_switch {
+            let notice = self.stop_all(client, data, api, "Leak: trackers see your own address");
+            self.set_state(State::Leak);
+            return notice;
+        }
+        let notice = self.resume(client, api);
+        self.set_state(if self.bound {
+            State::Protected
+        } else {
+            State::Binding
+        });
+        notice
+    }
+
+    /// The VPN is gone: stop the torrents, unless the kill switch is off.
+    fn vpn_down(&mut self, client: &mut Client, data: &Maindata, api: Api) -> Option<Notice> {
+        self.bound = false;
+        if !self.config.kill_switch {
+            self.set_state(State::Exposed);
+            return None;
+        }
+        let notice = self.stop_all(client, data, api, "The VPN is down");
+        self.set_state(State::Blocked);
+        notice
+    }
+
+    fn set_state(&mut self, state: State) {
         if self.state != state {
             self.state = state;
             self.since = Instant::now();
@@ -367,17 +434,17 @@ impl Guard {
 
     /// The listening port the guard wants, if any.
     fn port(&self) -> Option<u16> {
-        match self.config.port_method.as_str() {
-            "static" if self.config.port > 0 => Some(self.config.port),
-            "natpmp" => self.mapped,
-            _ => None,
+        match self.config.port_method {
+            PortMethod::Static => Some(self.config.port).filter(|port| *port > 0),
+            PortMethod::NatPmp => self.mapped,
+            PortMethod::None => None,
         }
     }
 
     /// Bind qBittorrent to the chosen interface, UPnP and LSD off, and the
     /// forwarded port set, when its settings say otherwise.
     fn bind(&mut self, client: &mut Client) -> Result<(), Failure> {
-        let mut want = if self.config.route == "socks" {
+        let mut want = if self.config.route == Route::Socks {
             let (host, port) = self
                 .config
                 .proxy
@@ -408,7 +475,7 @@ impl Guard {
             })
         };
         let preferences = client.get_json("app/preferences")?;
-        if self.config.route != "socks" {
+        if self.config.route == Route::Interface {
             // The SOCKS5 route's proxy goes: the interface carries it.
             // qBittorrent 4.6 and later name the type; earlier ones number
             // it (2 and 4 are SOCKS5).
@@ -456,7 +523,7 @@ impl Guard {
 
     /// Ask the gateway for the port again when the lease is due.
     fn forward(&mut self, address: Ipv4Addr) {
-        if self.config.port_method != "natpmp"
+        if self.config.port_method != PortMethod::NatPmp
             || self.mapped_at.is_some_and(|at| at.elapsed() < RENEW)
         {
             return;
@@ -511,24 +578,18 @@ impl Guard {
             .as_ref()
             .map(|c| c.name.clone())
             .unwrap_or_default();
-        let verdict = match leak::verdict(&trackers_see, &own, &vpn, default.as_deref(), self.local)
-        {
-            leak::Verdict::Safe => "safe",
-            leak::Verdict::FullTunnel => "full-tunnel",
-            leak::Verdict::Leak => "leak",
-            leak::Verdict::Unknown => "unknown",
-        };
+        let verdict = leak::verdict(&trackers_see, &own, &vpn, default.as_deref(), self.local);
         // Fail closed: only a check that finishes clears a leak.
         match verdict {
-            "leak" => self.leaked = true,
-            "safe" | "full-tunnel" => self.leaked = false,
-            _ => {},
+            Verdict::Leak => self.leaked = true,
+            Verdict::FullTunnel | Verdict::Safe => self.leaked = false,
+            Verdict::Unknown => {},
         }
         self.leak = Leak {
             trackers_see,
             own,
             default,
-            verdict: Some(verdict.to_owned()),
+            verdict: Some(verdict),
             error,
             at: Some(Instant::now()),
         };
@@ -542,23 +603,25 @@ impl Guard {
         data: &Maindata,
         api: Api,
         why: &str,
-    ) -> Option<(&'static str, String, String)> {
+    ) -> Option<Notice> {
         let running = crate::pause::running(data);
         if running.is_empty() {
             return None;
         }
         match actions::run(client, api, &Action::Stop(running.clone())) {
             Ok(_) => {
-                for hash in running.iter() {
-                    if !self.config.stopped.contains(hash) {
-                        self.config.stopped.push(hash.clone());
-                    }
-                }
+                let count = running.len();
+                let stopped = &mut self.config.stopped;
+                let added: Vec<_> = running
+                    .into_iter()
+                    .filter(|hash| !stopped.contains(hash))
+                    .collect();
+                stopped.extend(added);
                 let _ = self.config.save(&self.file);
                 Some((
                     "error",
                     format!("{why}: torrents stopped"),
-                    format!("{} stopped until it is back", running.len()),
+                    format!("{count} stopped until it is back"),
                 ))
             },
             Err(failure) => Some((
@@ -581,7 +644,7 @@ impl Guard {
     }
 
     /// Start what the kill switch stopped.
-    fn resume(&mut self, client: &mut Client, api: Api) -> Option<(&'static str, String, String)> {
+    fn resume(&mut self, client: &mut Client, api: Api) -> Option<Notice> {
         if self.config.stopped.is_empty() || !self.bound {
             return None;
         }
@@ -608,6 +671,22 @@ impl Guard {
         }
     }
 
+    /// What the settings say below the port.
+    fn port_note(&self) -> String {
+        if let Some(problem) = &self.port_error {
+            return problem.clone();
+        }
+        match (self.config.port_method, self.port()) {
+            (PortMethod::Static, Some(port)) => format!("Port {port}, reserved at the VPN"),
+            (PortMethod::Static, None) => "Enter the port your VPN reserved for you".to_owned(),
+            (PortMethod::NatPmp, Some(port)) => {
+                format!("Port {port} from the gateway, renewed every 45 s")
+            },
+            (PortMethod::NatPmp, None) => "Asking the gateway…".to_owned(),
+            (PortMethod::None, _) => "No port forwarded: fewer peers can reach you".to_owned(),
+        }
+    }
+
     pub(crate) fn json(&self) -> Value {
         let chosen = self.chosen.as_ref();
         let address = chosen
@@ -626,40 +705,30 @@ impl Guard {
                 })
             })
             .collect();
-        let port_note = match (
-            self.config.port_method.as_str(),
-            self.port(),
-            &self.port_error,
-        ) {
-            (_, _, Some(problem)) => problem.clone(),
-            ("static", Some(port), _) => format!("Port {port}, reserved at the VPN"),
-            ("static", None, _) => "Enter the port your VPN reserved for you".to_owned(),
-            ("natpmp", Some(port), _) => {
-                format!("Port {port} from the gateway, renewed every 45 s")
-            },
-            ("natpmp", None, _) => "Asking the gateway…".to_owned(),
-            _ => "No port forwarded: fewer peers can reach you".to_owned(),
+        let interface = match self.config.route {
+            Route::Interface => chosen.map(|c| c.name.clone()).unwrap_or_default(),
+            Route::Socks => format!("SOCKS5 {}", self.config.proxy),
         };
         json!({
             "enabled": self.config.enabled,
-            "state": self.state,
+            "state": self.state.as_str(),
             "since": format::duration(i64::try_from(self.since.elapsed().as_secs()).unwrap_or(0)),
-            "interface": if self.config.route == "socks" { format!("SOCKS5 {}", self.config.proxy) } else { chosen.map(|c| c.name.clone()).unwrap_or_default() },
-            "route": self.config.route,
+            "interface": interface,
+            "route": self.config.route.as_str(),
             "proxy": self.config.proxy,
             "automatic": self.config.interface.is_empty(),
             "address": address,
             "kill_switch": self.config.kill_switch,
-            "port_method": self.config.port_method,
+            "port_method": self.config.port_method.as_str(),
             "port": self.port(),
             "static_port": self.config.port,
-            "port_note": port_note,
+            "port_note": self.port_note(),
             "gateway": self.config.gateway,
             "stopped": self.config.stopped.len(),
             "same_machine": self.local,
             "interfaces": interfaces,
             "leak": {
-                "verdict": self.leak.verdict,
+                "verdict": self.leak.verdict.map(Verdict::as_str),
                 "trackers_see": self.leak.trackers_see,
                 "own": self.leak.own,
                 "default": self.leak.default,

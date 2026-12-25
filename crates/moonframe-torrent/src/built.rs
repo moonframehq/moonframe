@@ -185,7 +185,7 @@ impl Built {
                     || old.private != t.private
                     || crate::model::STATUSES
                         .iter()
-                        .any(|(id, ..)| old.in_status(id) != t.in_status(id)))
+                        .any(|&(status, ..)| old.in_status(status) != t.in_status(status)))
             {
                 self.filters = None;
             }
