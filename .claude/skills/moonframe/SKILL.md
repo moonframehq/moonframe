@@ -1001,6 +1001,9 @@ end
   answers `ok = false`.
 - A mod writes only its own documents (its components' messages count as
   the mod's); every mod reads all of them.
+- A mod named in the provider's `[settings] managers` may send
+  `{ forget = "<mod>" }` to remove that mod's documents, from disk too;
+  Simple's shell does as a chat is deleted, for its `window-N`.
 
 ## Instances: mods and components with state of their own
 

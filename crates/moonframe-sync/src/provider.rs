@@ -15,6 +15,10 @@
 //! names the row a person clicked after someone else moved it. With `id`, the
 //! mod hears `{ reply = id, ok, error? }`.
 //!
+//! A mod in `[settings] managers` (Simple's shell) may send `{ forget =
+//! "<mod>" }` to remove all of that mod's documents, as a chat whose window
+//! it was is deleted; it hears `{ reply = id, ok, removed }` with `id`.
+//!
 //! A mod writes only its own documents (a component's count as its mod's).
 //! Every mod reads all of them, as it reads every provider's data, and a
 //! received window, which reads no `app` data, reads none. Nothing is sent to
@@ -23,7 +27,7 @@
 use {
     crate::{DocId, Document, Error, Events, Limits, Syncer},
     moonframe_core::Data,
-    moonframe_providers::{Handle, Native, owner},
+    moonframe_providers::{Handle, Mods, Native, owner},
     std::{collections::BTreeMap, fmt::Write as _, path::PathBuf},
 };
 
@@ -53,16 +57,23 @@ pub fn native_in(dir: PathBuf) -> Box<dyn Native> {
 struct Shared {
     dir: PathBuf,
     syncer: Option<Syncer>,
+    /// Who may remove another mod's documents.
+    managers: Mods,
 }
 
 impl Shared {
     fn new(dir: PathBuf) -> Self {
-        Self { dir, syncer: None }
+        Self {
+            dir,
+            syncer: None,
+            managers: Mods::default(),
+        }
     }
 }
 
 impl Native for Shared {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
+        self.managers = Mods::from_settings(host.settings(), "managers");
         host.publish(Data::Map(BTreeMap::new()));
         let publisher = Publisher {
             host: host.clone(),
@@ -85,6 +96,12 @@ impl Native for Shared {
 
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
         let reply = field(&message, "id").cloned();
+        if let Some(forget) = field(&message, "forget") {
+            let Data::String(owner) = forget else {
+                return answer(host, from, reply, Err("`forget` names a mod".to_owned()));
+            };
+            return self.forget(host, from, owner, reply);
+        }
         let edit =
             Edit::read(&message).and_then(|edit| Ok((doc_id(owner(from), &edit.doc)?, edit)));
         let ((id, edit), Some(syncer)) = (
@@ -107,6 +124,35 @@ impl Native for Shared {
                 later.send_to_origin(origin, &to, answer);
             }
         });
+        if let Err(error) = sent {
+            answer(host, from, reply, Err(error.to_string()));
+        }
+    }
+}
+
+impl Shared {
+    /// Removes every document of the mod `owner`, for a manager, answering
+    /// `{ reply, ok, removed }` once they are gone.
+    fn forget(&self, host: &Handle, from: &str, owner: &str, reply: Option<Data>) {
+        if !self.managers.allows(from) {
+            let refused = "only the app's own managers may remove another mod's documents";
+            return answer(host, from, reply, Err(refused.to_owned()));
+        }
+        let Some(syncer) = &self.syncer else {
+            return answer(host, from, reply, Err("not started".to_owned()));
+        };
+        let (later, origin, to) = (host.clone(), host.origin(), from.to_owned());
+        let (owner, asked) = (owner.to_owned(), reply.clone());
+        let sent = syncer.remove(
+            move |id| names(id).is_some_and(|(of, _)| of == owner),
+            move |count| {
+                if let Some(Data::Map(mut fields)) = answer_data(&to, asked, Ok(())) {
+                    let count = i64::try_from(count).unwrap_or(i64::MAX);
+                    fields.insert("removed".to_owned(), Data::Integer(count));
+                    later.send_to_origin(origin, &to, Data::Map(fields));
+                }
+            },
+        );
         if let Err(error) = sent {
             answer(host, from, reply, Err(error.to_string()));
         }
@@ -281,7 +327,17 @@ struct Publisher {
 }
 
 impl Events for Publisher {
-    fn changed(&mut self, docs: &[(&DocId, &Document)]) {
+    fn changed(&mut self, docs: &[(&DocId, &Document)], removed: &[DocId]) {
+        for id in removed {
+            if let Some((owner, name)) = names(id)
+                && let Some(kept) = self.docs.get_mut(&owner)
+            {
+                kept.remove(&name);
+                if kept.is_empty() {
+                    self.docs.remove(&owner);
+                }
+            }
+        }
         for (id, document) in docs {
             if let Some((owner, name)) = names(id) {
                 self.docs

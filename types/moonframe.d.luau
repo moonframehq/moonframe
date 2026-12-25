@@ -5284,10 +5284,15 @@ type ProviderSharedMessage =
 	| { doc: string, move: ProviderSharedPath, from: number, to: number, id: any? }
 	-- A key or a list's item.
 	| { doc: string, remove: ProviderSharedPath, id: any? }
+	-- Every document of a mod, as its chat is deleted. Only for a mod in
+	-- `[settings] managers`; the reply says how many it `removed`.
+	| { forget: string, id: any? }
 type ProviderSharedReply = {
 	reply: any,
 	ok: boolean,
 	error: string?,
+	-- For `forget`: how many documents went.
+	removed: number?,
 }
 type ProviderSystemPublished = {
 	-- Fractions from 0 to 1.

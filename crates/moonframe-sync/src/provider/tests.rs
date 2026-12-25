@@ -1,6 +1,5 @@
 use {
     super::{Shared, doc_id, names},
-    moonframe_core::Data,
     moonframe_providers::{Event, Handle, Native, from_json, to_json},
     serde_json::{Value, json},
     std::{
@@ -21,10 +20,11 @@ struct Rig {
 fn rig(dir: &Path) -> Result<Rig, Box<dyn std::error::Error>> {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let events = Arc::clone(&seen);
+    let settings = from_json(&json!({ "managers": ["shell"] }))?;
     let host = Handle::new(
         "shared",
         dir,
-        Data::Nil,
+        settings,
         Arc::new(move |event| {
             if let Ok(mut seen) = events.lock() {
                 seen.push(event);
@@ -286,6 +286,55 @@ fn an_unreadable_document_is_answered() -> TestResult {
     );
     // Its file is left for the user to recover, never replaced by an empty one.
     assert_eq!(std::fs::read(&file)?, b"not a document");
+    Ok(())
+}
+
+#[test]
+fn a_manager_forgets_a_mods_documents() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut rig = rig(dir.path())?;
+    for (from, doc) in [
+        ("window-1", "plan"),
+        ("window-1", "notes"),
+        ("window-2", "plan"),
+    ] {
+        rig.tell(
+            from,
+            json!({ "doc": doc, "set": ["n"], "value": 1, "id": "made" }),
+        )?;
+        rig.reply("made")?;
+    }
+    rig.settled()?;
+    // Only a manager may.
+    rig.tell(
+        "window-2",
+        json!({ "forget": "window-1", "id": "not-yours" }),
+    )?;
+    assert_eq!(rig.reply("not-yours")?["ok"], false);
+
+    // One not saved yet goes too.
+    rig.tell(
+        "window-1",
+        json!({ "doc": "late", "set": ["n"], "value": 1 }),
+    )?;
+    rig.tell("shell", json!({ "forget": "window-1", "id": "gone" }))?;
+    let gone = rig.reply("gone")?;
+    assert_eq!(
+        (gone["ok"].clone(), gone["removed"].clone()),
+        (json!(true), json!(3))
+    );
+    let all = rig.settled()?;
+    assert!(all.get("window-1").is_none(), "{all}");
+    assert_eq!(all["window-2"]["plan"], json!({ "n": 1 }));
+    drop(rig);
+
+    // Gone from disk too: a later launch doesn't bring them back.
+    let again = self::rig(dir.path())?;
+    let all = again.settled()?;
+    assert!(
+        all.get("window-1").is_none() && all.get("window-2").is_some(),
+        "{all}"
+    );
     Ok(())
 }
 
