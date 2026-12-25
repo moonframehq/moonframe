@@ -161,6 +161,11 @@ pub(crate) fn drawn(key: &str, setup: Setup, cx: &App) -> FocusHandle {
     STATE.with_borrow_mut(|state| {
         if let Some(element) = state.elements.get_mut(key) {
             let was = element.setup.control.then(|| element.setup.target.clone());
+            // Another machine: its mod hears its state afresh, even one the
+            // same as the last machine's.
+            if element.setup.target != setup.target {
+                element.told = None;
+            }
             element.setup = setup;
             let focus = element.focus.clone();
             let still = element.setup.control.then_some(&element.setup.target);
@@ -409,9 +414,11 @@ pub(crate) fn hover(key: &str, position: Point<Pixels>) {
 
 /// The wheel turned `delta` pixels (positive: content down and right, as
 /// GPUI gives it) over `key` at `position`.
-pub(crate) fn wheel(key: &str, position: Point<Pixels>, delta: Point<Pixels>) {
+/// Whether `position` was on the guest's picture, which takes the wheel;
+/// the bars around it leave it to what holds the screen.
+pub(crate) fn wheel(key: &str, position: Point<Pixels>, delta: Point<Pixels>) -> bool {
     let Some((target, Some((x, y)))) = at(key, position) else {
-        return;
+        return false;
     };
     let turned = STATE.with_borrow_mut(|state| {
         let element = state.elements.get_mut(key)?;
@@ -426,11 +433,13 @@ pub(crate) fn wheel(key: &str, position: Point<Pixels>, delta: Point<Pixels>) {
     {
         control::send(&target, Act::Scroll { x, y, dx, dy });
     }
+    true
 }
 
 /// A key typed while a controlled machine in `window` has focus goes to
 /// its guest, and nowhere else, if the screen is drawn in layer `above` or
-/// higher: screens behind an open dialog hear nothing. Whether one took it.
+/// higher and on screen: screens behind an open dialog or scrolled out of
+/// sight hear nothing. Whether one took it.
 pub(crate) fn keystroke(keystroke: &Keystroke, above: usize, window: &Window) -> bool {
     let id = window.window_handle().window_id();
     let target = STATE.with_borrow(|state| {
@@ -439,6 +448,7 @@ pub(crate) fn keystroke(keystroke: &Keystroke, above: usize, window: &Window) ->
             .values()
             .find(|e| {
                 e.setup.control
+                    && e.visible
                     && e.setup.window == id
                     && e.setup.layer >= above
                     && e.focus.is_focused(window)
