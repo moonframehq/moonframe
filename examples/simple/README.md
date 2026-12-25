@@ -77,8 +77,17 @@ not installed, with the first agent that is.
   **Use in a New Chat**, or its button over a new chat's box, starts from a copy.
   Deleting a chat leaves the UIs saved from it. Each is a mod, `saved-<number>`,
   in the profile's `mods`.
-- **When Simple opens**, there too, picks what it starts with: where you left
-  off, a new chat, or a saved UI.
+- Click the house in the top bar or choose **View → Home** for chats that
+  need a reply, work in progress and recent conversations. **When Simple
+  opens** lets you start here, resume where you left off (the default), open
+  a new chat or show a saved UI across the whole window.
+- Under **Build your home**, describe what you want, such as “My weekly
+  training plan with a checklist for race day.” Send it to start a chat.
+  When the window looks right, click the bookmark, name it and check
+  **Make this my home when Simple opens**. Use **Edit in chat** to change
+  it later, then **Update Saved UI** to keep those changes. To switch homes,
+  use **When Simple opens** in **Saved UIs**. If the saved UI is gone,
+  Simple shows the built-in Home.
 - Each chat has a number, and its window is the mod `window-<number>` its
   agent writes in `~/.config/moonframe/profiles/simple/mods`. It reloads as it
   is saved. The chat is the shell's own, so a window that breaks never takes
@@ -184,6 +193,12 @@ not installed, with the first agent that is.
   beside the first, each with layers to show and hide. What you move, rename,
   draw or delete stays as the agent goes on; it sees the diagram as you left
   it, and what you selected, so "make this one red" works.
+- Ask for an office for what you run and the window has pages: what waits on
+  your decision, with your answers and what came of them (`decision-card`,
+  `answer-row`), the goals (`goal-row`), who works on what, with a timeline to
+  go back through (`cluster-map`, `activity-timeline`), and where it all runs
+  (`system-map`). The example "Run an app with agents" is one. The agent
+  hears an answer when it looks at the window: a window can't write in a chat.
 - With the [Excalidraw plugin](../plugins/excalidraw), ask for a sketch and the
   agent draws it in Excalidraw, where you draw too.
 - The map's "Go to My Location" button, under its zoom buttons, asks macOS

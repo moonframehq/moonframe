@@ -91,28 +91,26 @@ fn accounts(grants: usize) -> Data {
 /// without one draws nothing for.
 const APPS: usize = 12;
 
-/// What shows over the chats while the answer streams.
-#[derive(Clone, Copy, PartialEq)]
-enum Shown {
-    Chats,
-    /// The first app of the bar.
-    App,
-    /// That app with its chat panel beside it (examples/simple's `app-chat`),
-    /// which a checkout without one draws as `App`.
-    Panel,
+/// What shows while the answer streams. `AppShown` is the first app of the
+/// bar over the chats; `AppPanel` the same with its chat panel beside it
+/// (examples/simple's `app-chat`), which a checkout without one draws as
+/// `AppShown`.
+enum Scene {
+    // keep-sorted start
+    AppPanel,
+    Apps,
+    AppShown,
+    Chat,
+    Home,
+    // keep-sorted end
 }
 
-fn bench(
-    label: &str,
-    chats: usize,
-    signed_in: Option<usize>,
-    apps: bool,
-    shown: Shown,
-) -> BenchResult {
+fn bench(label: &str, chats: usize, signed_in: Option<usize>, scene: Scene) -> BenchResult {
     let repo = std::env::var_os("MOONFRAME_SIMPLE_REPO").map_or(
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."),
         PathBuf::from,
     );
+    let apps = matches!(scene, Scene::Apps | Scene::AppShown | Scene::AppPanel);
     let user = tempfile::tempdir()?;
     for number in 1..=if apps {
         APPS
@@ -140,7 +138,20 @@ fn bench(
     if let Some(grants) = signed_in {
         workspace.set_host("accounts", accounts(grants));
     }
-    if shown != Shown::Chats {
+    if matches!(scene, Scene::Home) {
+        // A checkout from before Home has no such view to time.
+        if !repo
+            .join("examples/simple/components/simple-home.luau")
+            .is_file()
+        {
+            return Ok(());
+        }
+        workspace.send("shell", "shell", "home".into());
+        if workspace.slot("shell/simple-home#home").is_none() {
+            return Err("Home did not open".into());
+        }
+    }
+    if matches!(scene, Scene::AppShown | Scene::AppPanel) {
         // The bar holds the apps once the chat service says so.
         let mut value = service(chats, 1);
         if let Data::Map(fields) = &mut value {
@@ -154,7 +165,7 @@ fn bench(
         workspace.send(SHELL, SHELL, Data::map([("activity", "window-1".into())]));
     }
     // A checkout without the panel has no one hearing its topic.
-    if shown == Shown::Panel && workspace.hears("simple/app-chat") {
+    if matches!(scene, Scene::AppPanel) && workspace.hears("simple/app-chat") {
         workspace.send(SHELL, "app-chat#app-chat", "side".into());
     }
     let mut samples: Vec<Duration> = Vec::with_capacity(ITERATIONS);
@@ -195,31 +206,33 @@ fn bench(
 fn main() -> BenchResult {
     println!("=== Simple's window, a word more each time (n={ITERATIONS}) ===");
     for chats in [3, 50] {
-        let label = |what: &str| format!("{chats} chats, {what}");
         bench(
-            &label("no accounts provider"),
+            &format!("{chats} chats, no accounts provider"),
             chats,
             None,
-            false,
-            Shown::Chats,
+            Scene::Chat,
         )?;
-        bench(&label("signed in"), chats, Some(0), false, Shown::Chats)?;
         bench(
-            &label("all allowed"),
+            &format!("{chats} chats, signed in"),
+            chats,
+            Some(0),
+            Scene::Chat,
+        )?;
+        bench(
+            &format!("{chats} chats, all allowed"),
             chats,
             Some(chats),
-            false,
-            Shown::Chats,
+            Scene::Chat,
         )?;
     }
-    bench("50 chats, 12 apps in the bar", 50, None, true, Shown::Chats)?;
-    bench("50 chats, an app shown", 50, None, true, Shown::App)?;
+    bench("50 chats, 12 apps in the bar", 50, None, Scene::Apps)?;
+    bench("50 chats, an app shown", 50, None, Scene::AppShown)?;
     bench(
         "50 chats, an app with its chat panel",
         50,
         None,
-        true,
-        Shown::Panel,
+        Scene::AppPanel,
     )?;
+    bench("Home, 50 chats", 50, None, Scene::Home)?;
     Ok(())
 }

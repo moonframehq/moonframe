@@ -35,7 +35,10 @@ use {
 };
 
 #[cfg(feature = "history")]
-use crate::stem;
+use {
+    super::wiki::run_lock::{Claim, Going, RunLock},
+    crate::stem,
+};
 
 /// Bounded wait for worker and writer shutdown when closing a vault.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(250);
@@ -60,9 +63,10 @@ pub(super) struct VaultSession {
     /// for an edit made elsewhere and credited to a person.
     #[cfg(feature = "history")]
     unrecorded: std::sync::Mutex<Vec<Unrecorded>>,
-    /// A wiki run is writing: what it may write is left for it to commit.
+    /// While a wiki run writes, here or in another app, what it may write is
+    /// left for it to commit.
     #[cfg(feature = "history")]
-    held: std::cell::Cell<bool>,
+    run_lock: RunLock,
 }
 
 impl VaultSession {
@@ -83,6 +87,8 @@ impl VaultSession {
         let search = SearchWorker::start(index_file)?;
         #[cfg(feature = "history")]
         let history = Some(crate::History::open_or_init(&root, Some(index_file))?);
+        #[cfg(feature = "history")]
+        let run_lock = RunLock::new(&root);
         Ok(Self {
             root,
             journal,
@@ -98,7 +104,7 @@ impl VaultSession {
             #[cfg(feature = "history")]
             unrecorded: std::sync::Mutex::default(),
             #[cfg(feature = "history")]
-            held: std::cell::Cell::new(false),
+            run_lock,
         })
     }
 
@@ -175,7 +181,7 @@ impl VaultSession {
     fn not_held(&self, path: &str) -> Result<(), Error> {
         // Not `Locked`: an editor's save waits and is tried again once the
         // run ends, rather than dropped as refused.
-        if self.held.get() && crate::wiki::agent_writes(path) {
+        if crate::wiki::agent_writes(path) && self.wiki_held() {
             return Err(Error::Invalid(format!(
                 "a wiki run is writing {path}; save it once the run ends"
             )));
@@ -187,7 +193,7 @@ impl VaultSession {
     /// note, the run's pages among them.
     #[cfg(feature = "history")]
     fn not_renaming(&self) -> Result<(), Error> {
-        if self.held.get() {
+        if self.wiki_held() {
             return Err(Error::Invalid(
                 "a wiki run is going; rename once it ends".to_string(),
             ));
@@ -591,7 +597,7 @@ impl VaultSession {
         // Changes this app wrote and could not yet record go in first, as
         // theirs; until they do, nothing is absorbed as made elsewhere.
         self.record_waiting(history)?;
-        let holding = self.held.get();
+        let (holding, _claim) = self.no_run_begins();
         let held = |path: &str| holding && crate::wiki::agent_writes(path);
         let Some((oid, changes)) = history.absorb_external_except(&held)? else {
             return Ok(None);
@@ -618,7 +624,13 @@ impl VaultSession {
         };
         self.record_waiting(history)?;
         // A wiki run's own writes under way are its to commit, as in the sweep.
-        let held = self.held.get() && crate::wiki::agent_writes(path);
+        if !crate::wiki::agent_writes(path) {
+            if self.root.join(path).is_file() {
+                history.commit_paths(&[path], crate::Actor::External, "Edited outside Moonbase")?;
+            }
+            return Ok(());
+        }
+        let (held, _claim) = self.no_run_begins();
         if !held && self.root.join(path).is_file() {
             history.commit_paths(&[path], crate::Actor::External, "Edited outside Moonbase")?;
         }
@@ -682,16 +694,35 @@ impl VaultSession {
     }
 
     /// Holds what a wiki run may write out of the external sweep while it
-    /// runs (`true`), or lets it go.
+    /// runs (`true`), or lets it go. Called with the run lock claimed.
     #[cfg(feature = "history")]
     pub(super) fn hold_wiki(&self, held: bool) {
-        self.held.set(held);
+        self.run_lock.run(held);
     }
 
-    /// Whether a wiki run is writing.
+    /// Whether a wiki run is writing, or was cut short and is still to be
+    /// salvaged, in this app or another.
     #[cfg(feature = "history")]
     pub(super) fn wiki_held(&self) -> bool {
-        self.held.get()
+        self.run_lock.going() != Going::No
+    }
+
+    /// Whether a wiki run is writing and, when none is, a claim that keeps
+    /// any app from beginning one: held through a scan and its commit, so a
+    /// run's first pages are never taken for the person's.
+    #[cfg(feature = "history")]
+    fn no_run_begins(&self) -> (bool, Option<Claim>) {
+        if self.wiki_held() {
+            return (true, None);
+        }
+        let claim = self.run_lock.claim().ok();
+        // Refused: one began meanwhile, or the vault takes no lock at all.
+        (claim.is_none() && self.wiki_held(), claim)
+    }
+
+    #[cfg(feature = "history")]
+    pub(super) fn run_lock(&self) -> &RunLock {
+        &self.run_lock
     }
 
     /// Commits `paths` as one change of `actor`'s (a wiki run), after any

@@ -4,7 +4,7 @@
 -- deletes it.
 
 local context_menu = use "context-menu"
-local dropdown = use "dropdown"
+local start_picker = use "start-picker"
 local ui_sketch = use "ui-sketch"
 
 type Props = { start: string, kinds: { any }?, width: number? }
@@ -39,7 +39,7 @@ local function card(props: Props, state: State, saved: any): Element
 		width = 220,
 		items = {
 			{ id = "seed", label = "Use in a New Chat", icon = "square-pen" },
-			{ id = "start", label = if props.start == saved.id then "Don't Start Simple with This" else "Start Simple with This", icon = "house" },
+			{ id = "start", label = if props.start == saved.id then "Use Default Home" else "Make This My Home", icon = "house" },
 			"separator",
 			{ id = "rename", label = "Rename…", icon = "pencil" },
 			-- components/simple-links opens it.
@@ -70,36 +70,6 @@ local function card(props: Props, state: State, saved: any): Element
 	return context_menu(menu)
 end
 
--- What Simple opens with: any of the saved ones, or none.
-local function starts(props: Props, state: State): Element
-	local options: { any } = {
-		{ id = "last", label = "Where I left off" },
-		{ id = "new", label = "A new chat" },
-	}
-	local value = "Where I left off"
-	if props.start == "new" then
-		value = "A new chat"
-	end
-	if state.list and #state.list > 0 then
-		table.insert(options, "separator")
-		table.insert(options, { heading = "A saved UI" })
-		for _, saved in state.list do
-			table.insert(options, { id = saved.id, label = saved.name, icon = "bookmark" })
-			if saved.id == props.start then
-				value = saved.name
-			end
-		end
-	end
-	return ui.row {
-		class = "saved-uis-start",
-		shrink = false,
-		align = "center",
-		gap = "small",
-		ui.text { "When Simple opens", size = "small", tone = "muted" },
-		dropdown { open = state.choosing, value = value, selected = props.start, options = options, toggle = "choose", dismiss = "close", event = "starts", width = 230, max_height = 280 },
-	}
-end
-
 return component {
 	title = "Saved UIs",
 	category = "Simple",
@@ -107,7 +77,7 @@ return component {
 	description = "The UIs saved from chats, as cards with their pictures, and which one Simple opens with.",
 	when = "Simple's shell only: it hears `{ open_ui = id }`, `{ seed = id }` and `{ start_with = id }`.",
 	props = {
-		["start"] = "what Simple opens with: `last`, `new` or a saved UI's id",
+		["start"] = "what Simple opens with: `last`, `new`, `home` or a saved UI's id",
 		["width"] = "what they have to fill, for how many are on a line",
 		["kinds"] = "the shell's `app.kinds`, for the icon of one with no picture",
 	},
@@ -161,9 +131,9 @@ return component {
 			elseif msg.act == "seed" then
 				return state, { { to = "parent", msg = { seed = id } } }
 			elseif msg.act == "start" then
-				return state, { { to = "parent", msg = { start_with = if props.start == id then "last" else id } } }
+				return state, { { to = "parent", msg = { start_with = if props.start == id then "home" else id } } }
 			elseif msg.act == "delete" then
-				return state, { { to = "provider:chat", msg = { delete_ui = id } } }
+				return state, { { to = "parent", msg = { ask = { delete_ui = id } } } }
 			elseif msg.act == "rename" then
 				state.naming = id
 				for _, saved in state.list or {} do
@@ -204,7 +174,14 @@ return component {
 		return ui.column {
 			grow = true,
 			gap = "none",
-			starts(props, state),
+			ui.row {
+				class = "saved-uis-start",
+				shrink = false,
+				align = "center",
+				gap = "small",
+				ui.text { "When Simple opens", size = "small", tone = "muted" },
+				start_picker { start = props.start, saved = state.list, open = state.choosing, width = 200 },
+			},
 			state.problem and ui.text { state.problem, class = "saved-uis-start", size = "small", tone = "danger", wrap = true },
 			if none
 				then ui.column {

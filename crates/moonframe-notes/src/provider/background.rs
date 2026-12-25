@@ -196,6 +196,13 @@ enum Job {
 }
 
 fn run_scanner(root: PathBuf, reader: Index, writer: IndexWriterHandle, shared: &Shared) {
+    let mut version = writer.data_version().ok();
+    // Another app with this vault open writes the same index: when it was
+    // first, nothing is left to index here, yet the views are still old.
+    let mut others_wrote = |writer: &IndexWriterHandle| {
+        let now = writer.data_version().ok();
+        std::mem::replace(&mut version, now) != now
+    };
     loop {
         let job = {
             let mut pending = shared
@@ -241,7 +248,7 @@ fn run_scanner(root: PathBuf, reader: Index, writer: IndexWriterHandle, shared: 
                 ) {
                     Ok(changed) => BackgroundEvent::ScanFinished {
                         initial,
-                        changed,
+                        changed: others_wrote(&writer) || changed,
                         error: None,
                     },
                     Err(error) => BackgroundEvent::ScanFinished {
@@ -264,6 +271,7 @@ fn run_scanner(root: PathBuf, reader: Index, writer: IndexWriterHandle, shared: 
                     &shared.links_ready,
                 )
                 .unwrap_or(false);
+                let changed = others_wrote(&writer) || changed;
                 if !shared.cancel.load(Ordering::Acquire) {
                     push_event(shared, BackgroundEvent::RefreshFinished { changed });
                 }

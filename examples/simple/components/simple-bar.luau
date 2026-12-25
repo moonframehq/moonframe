@@ -20,6 +20,8 @@ type Props = {
 	left: any,
 	-- A saved UI opened from an app (components/app-go): the way back to it.
 	back: any?,
+	home: boolean?,
+	custom: string?,
 	favorites: { any }?,
 	title: string?,
 	joined: boolean?,
@@ -42,6 +44,8 @@ return component {
 	when = "Simple's shell only: it hears `alone`, `history`, `new`, `{ past = <tab> }`, `{ favorite = id, on }`, `{ panel = true, width }`, `{ panel = false }` and what the buttons' own panels send.",
 	props = {
 		["app"] = "the shell's `app`",
+		["home"] = "Home is showing",
+		["custom"] = "the saved UI filling Home, to edit beside a chat",
 		["left"] = "what comes before the title: room for the window's buttons, the sidebar's",
 		["back"] = "what showed before a saved UI opened from an app, with its `title`: a button leads back",
 		["favorites"] = "the favorites offered over a new chat, one click away",
@@ -89,11 +93,16 @@ return component {
 			align = "center",
 			props.left,
 			props.back and props.back.title and ui.button { props.back.title, icon = "arrow-left", small = true, variant = "ghost", tooltip = `Back to {props.back.title}`, msg = { go = { back = true } } },
+			if props.favorites and #pills == 0
+				then ui.button { "Home", icon = "house", small = true, variant = "ghost", msg = "home" }
+				else icon_button { icon = "house", size = "small", tooltip = "Home", active = props.home, msg = "home" },
 			#pills > 0 and favorite_pills { pills = pills },
 			ui.spacer(),
 			props.listed and segmented { small = true, event = "past", selected = if props.shelf then "saved" else "chats", options = { { id = "chats", label = "Chats" }, { id = "saved", label = "Saved UIs", icon = "bookmark" } } },
 			props.title and not props.listed and ui.text { props.title, size = "small", tone = "muted", truncate = true },
 			ui.spacer(),
+			props.custom and ui.button { "Edit in chat", small = true, icon = "pencil", variant = "ghost", msg = { open_ui = props.custom } },
+			props.custom and icon_button { icon = "settings-2", size = "small", tooltip = "Change home", msg = "show-saved" },
 			props.hidden and icon_button { icon = "eye", size = "small", tooltip = "Show the window again (⌘\\)", msg = "alone" },
 			props.places and window_places(props.places),
 			chat and versions and ui_bookmark { id = `versions-{chat.n}`, hidden = props.listed, chat = chat.id, title = chat.title, mod = chat.mod, version = versions.version, busy = versions.busy, icon = versions.icon },
