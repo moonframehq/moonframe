@@ -502,6 +502,14 @@ mod tests {
         // Nothing records spans: nothing is kept.
         answer();
         assert_eq!(answers::take("answering"), None);
+        // With one subscriber, `tracing` asks the thread first to reach a
+        // callsite whether anyone listens, and keeps its answer for all: that
+        // may be another test's, with none. With two it asks both of them.
+        let _second = tracing::Dispatch::new(
+            tracing_subscriber::fmt()
+                .with_max_level(tracing::level_filters::LevelFilter::OFF)
+                .finish(),
+        );
         let tracing = tracing_subscriber::fmt()
             .with_max_level(tracing::Level::TRACE)
             .with_writer(std::io::sink)
