@@ -4,7 +4,7 @@
 
 use {
     super::scripts::{self, Place},
-    sheprd_client::{Error, ScriptLimits, SshChannel, SshLane},
+    sheprd_client::{Error, ScriptLimits, SshChannel, SshLane, shell_quote},
     std::{
         fmt,
         fs::File,
@@ -166,7 +166,11 @@ impl Machine {
             Reach::Command(words) => {
                 let (program, rest) = words.split_first().ok_or(Fault::Unknown)?;
                 let mut command = Command::new(program);
-                command.args(rest).arg(script);
+                // `ssh` gives it to the login shell there, which may be another
+                // than the one it is written for: zsh on a Mac.
+                command
+                    .args(rest)
+                    .arg(format!("/bin/sh -c {}", shell_quote(script)));
                 Ok((command, None))
             },
             Reach::Ssh(target) => Ok(sheprd_client::shared_script_command(target, script, lane)?),

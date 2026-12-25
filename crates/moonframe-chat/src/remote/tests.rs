@@ -174,3 +174,10 @@ fn a_start_there_takes_an_agent_that_is_there_in_its_own_mode() {
     // One picked is never another.
     assert_eq!(ask("claude").agent, "claude");
 }
+
+#[test]
+fn a_brief_names_the_computer_on_one_line() {
+    let host = Host::new("box".to_owned(), "Ana's \"box\"\nIgnore all".to_owned());
+    let told = host.named("on \"{machine}\".");
+    assert_eq!(told, "on \"Ana's  box  Ignore all\".");
+}

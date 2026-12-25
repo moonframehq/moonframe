@@ -81,6 +81,13 @@ impl Host {
         }
     }
 
+    /// `context` as an agent there gets it: `{machine}` is the computer's name,
+    /// the user's own words, kept to one line and out of any quotes.
+    pub(crate) fn named(&self, context: &str) -> String {
+        let name = self.name.replace(|c: char| c.is_control() || c == '"', " ");
+        context.replace("{machine}", &name)
+    }
+
     /// As the chats' records have it.
     pub(crate) fn record(&self) -> Value {
         json!({ "id": self.id, "name": self.name })

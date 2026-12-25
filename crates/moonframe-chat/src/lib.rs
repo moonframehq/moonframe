@@ -32,6 +32,7 @@
 //!   `app.chat.hosts` (see `remote`), in a folder of its own there. With it
 //!   `start = ""` starts the agent `prefers` names, or, where that computer
 //!   lacks it, one it has; `modes[agent]` is then the mode it starts in.
+//!   `{machine}` in `context` becomes that computer's name.
 //! - `{ look_host = "<id>" }` asks such a computer which agents it has;
 //!   `{ look_host = true }` reads which computers there are.
 //! - `{ warm = "<agent>", .. }`, with what `start` takes but `load` and

@@ -122,10 +122,15 @@ impl There {
     /// The setting that names it.
     fn machine(&self) -> Value {
         let home = self.home.display();
-        // A login shell there says hello first.
+        // A login shell there says hello first, and is a Mac's where there is one.
+        let shell = if Path::new("/bin/zsh").exists() {
+            "/bin/zsh"
+        } else {
+            "/bin/sh"
+        };
         let reach = format!(
             "if [ -e '{home}/off' ]; then exit 255; fi; echo Welcome; export HOME='{home}'; \
-             export XDG_STATE_HOME='{home}/.local/state'; exec /bin/sh -c \"$1\""
+             export XDG_STATE_HOME='{home}/.local/state'; exec {shell} -c \"$1\""
         );
         json!({ "id": "box", "name": "The box", "command": ["/bin/sh", "-c", reach, "ssh"] })
     }

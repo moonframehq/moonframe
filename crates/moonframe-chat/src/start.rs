@@ -186,7 +186,11 @@ impl Chats {
         // One that goes on was told in its time.
         chat.fresh = ask.load.is_none();
         let context = ask.context.clone();
-        chat.context = context.map(|context| place::named(context, asked, Path::new(&cwd)));
+        let context = context.map(|context| place::named(context, asked, Path::new(&cwd)));
+        chat.context = match &chat.host {
+            Some(host) => context.map(|context| host.named(&context)),
+            None => context,
+        };
         state.chats.insert(0, chat);
         keep::trim(state, ask.agent == recording::AGENT, self.keep);
         if self
