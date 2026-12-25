@@ -480,6 +480,8 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`chat-rows`](#chat-rows) | Data | Inside `agent-chat` only, or a transcript of your own look. |
 | [`chat-status`](#chat-status) | Data | Under a conversation of your own drawn from `app.chat`; `agent-chat` draws it already. |
 | [`chat-suggested`](#chat-suggested) | Data | A chat of your own whose shell hears `app/suggested`; `agent-chat` draws it already. For what the chat's agent suggests use `chat-next`. |
+| [`chat-tool-ask`](#chat-tool-ask) | Data | `agent-chat` draws it over the composer; elsewhere, for a chat of `app.chat` whose `host.tools.asks` has some. |
+| [`chat-tools`](#chat-tools) | Data | `chat-machine` draws it for a chat of the `chat` provider with a `host` that has `tools`. |
 | [`chat-waiting`](#chat-waiting) | Data | Between an agent conversation from `app.chat`'s view and its composer; `agent-chat` draws it already. For one run's question use `agent-run`; for a plain confirmation use `confirm`. |
 | [`chat-warm`](#chat-warm) | Data | `agent-chat` draws it with `warm = true`; use it beside a composer of your own that starts chats on the `chat` provider. |
 | [`chat-working`](#chat-working) | Data | Under an agent conversation drawn from `app.chat`'s view; `agent-chat` draws it already. For one run's status use `agent-run`; for a plain spinner use `loading`. |
@@ -2492,6 +2494,7 @@ chat_files { files = { "/tmp/route.gpx", "/tmp/photo.png" } }
 
 | Prop | Meaning |
 | --- | --- |
+| `chat` | that chat: its name then opens what of this computer its agent may use (`chat-tools`) |
 | `event` | key of the message a pick sends, default "machine": { machine = id }, with "" for this computer |
 | `host` | of a chat already started, its `host` in `app.chat.chats`: its name shows, and no menu |
 | `hosts` | `app.chat.hosts` |
@@ -2707,6 +2710,47 @@ chat_status { chat = { error = "The chat program ended", session = "s1", status 
 local chat_suggested = use "chat-suggested"
 
 chat_suggested { id = "example", offer = { by = "review-queue", n = 1, text = "Review pull request 12, and say what you would change." } }
+```
+
+#### `chat-tool-ask`
+
+**Chat Tool Ask.** A call an agent on another computer made of this one's tools (look at the chat's window, list or read a shared folder), with the real path and Allow, Always in this chat, or Don't allow; nothing while none waits.
+
+**When:** `agent-chat` draws it over the composer; elsewhere, for a chat of `app.chat` whose `host.tools.asks` has some.
+
+| Prop | Meaning |
+| --- | --- |
+| `chat` | the `app.chat` chat |
+| `to` | mod to send the answer to, if not the chat provider |
+
+**Styles:** `.chat-tool-ask` `.chat-tool-ask-icon` `.chat-tool-ask-path`
+
+```lua
+local chat_tool_ask = use "chat-tool-ask"
+
+chat_tool_ask { chat = { host = { name = "Studio", tools = { asks = { { id = 1, path = "/Users/me/Taxes/2025/notes.txt", tool = "read_file" } }, on = true } }, id = "a" } }
+```
+
+#### `chat-tools`
+
+**Chat Tools.** The other computer a chat's agent runs on, by name; a click opens what of this computer that agent may use: a switch (off at first), the folders shared with the chat, and the tools allowed without asking.
+
+**When:** `chat-machine` draws it for a chat of the `chat` provider with a `host` that has `tools`.
+
+| Prop | Meaning |
+| --- | --- |
+| `chat` | the chat's id |
+| `host` | its `host` in `app.chat.chats` |
+| `id` | the instance's id, one per chat |
+| `to` | mod to send messages to, if not the chat provider |
+| `working` | its agent works: an agent that must start again to get the tools can't get them now |
+
+**Styles:** `.chat-tools` `.chat-tools-error` `.chat-tools-muted` `.chat-tools-name` `.chat-tools-name:hover` `.chat-tools-name:selected` `.chat-tools-on`
+
+```lua
+local chat_tools = use "chat-tools"
+
+chat_tools { chat = "a", host = { name = "Studio", tools = { allowed = { "look" }, asks = {  }, folders = { { name = "Taxes", path = "/Users/me/Taxes" } }, on = true } }, id = "example" }
 ```
 
 #### `chat-waiting`

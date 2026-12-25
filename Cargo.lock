@@ -8769,6 +8769,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "iana-time-zone",
+ "libc",
  "moonframe-chat-view",
  "moonframe-core",
  "moonframe-packages",

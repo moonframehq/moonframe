@@ -94,6 +94,7 @@ local chat_mark = use "chat-mark"
 local chat_next = use "chat-next"
 local chat_notice = use "chat-notice"
 local chat_prompt = use "chat-prompt"
+local chat_tool_ask = use "chat-tool-ask"
 local chat_pulls = use "chat-pulls"
 local chat_rows: any = use "chat-rows" {}
 local chat_status = use "chat-status"
@@ -516,6 +517,7 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 		hosts = service and service.hosts,
 		picked = state.host,
 		host = chat and chat.host,
+		chat = chat,
 		open = state.open == "machine",
 		toggle = { open = if state.open == "machine" then "" else "machine" },
 		plain = compact,
@@ -981,6 +983,7 @@ end
 		if state.error then
 			table.insert(bottom, ui.text { state.error, size = "small", class = "agent-chat-error", wrap = true })
 		end
+		table.insert(bottom, chat_tool_ask { chat = chat, to = props.to })
 		table.insert(bottom, connect_card { asks = props.asks ~= false and app and app.connections and app.connections.asks })
 		table.insert(bottom, composer(props, state, view, chat, service))
 		-- Once the agents are known, as what they offer is part of a start.

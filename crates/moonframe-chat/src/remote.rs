@@ -16,7 +16,8 @@
 //!
 //! A host is trusted less than an agent here. Its window is read by this
 //! computer, never written by that one (see [`window`]), and runs confined. The
-//! agent gets none of the app's tools, accounts or memories. What a transcript
+//! agent gets none of the app's accounts or memories, and none of its tools but
+//! the few of [`tools`], where the user turned those on for that chat. What a transcript
 //! from there names is never read here: a path in it is one of that computer.
 
 // keep-sorted start
@@ -28,6 +29,7 @@ mod hosts;
 mod mux;
 mod scripts;
 mod shell;
+mod tools;
 mod window;
 // keep-sorted end
 
@@ -72,6 +74,8 @@ pub(crate) struct Host {
     uploads: files::Uploads,
     /// The edits its agent asked for that were looked at there.
     looked: Vec<PermissionId>,
+    /// This computer's, for its agent.
+    tools: tools::Tools,
 }
 
 impl Host {
@@ -92,22 +96,38 @@ impl Host {
 
     /// As the chats' records have it.
     pub(crate) fn record(&self) -> Value {
-        json!({ "id": self.id, "name": self.name })
+        let mut record = json!({ "id": self.id, "name": self.name });
+        if let Some(tools) = self.tools.record() {
+            record["tools"] = tools;
+        }
+        record
     }
 
     /// From [`Self::record`].
     pub(crate) fn restore(record: &Value) -> Option<Self> {
         let text = |key: &str| Some(record.get(key)?.as_str()?.to_owned());
-        Some(Self::new(text("id")?, text("name")?))
+        Some(Self {
+            tools: tools::Tools::restore(&record["tools"]),
+            ..Self::new(text("id")?, text("name")?)
+        })
     }
 
-    /// As `app.chat.chats` shares it.
-    pub(crate) fn shared(&self) -> Value {
-        json!({ "id": self.id, "name": self.name, "away": self.away, "mod": self.shown })
+    /// As `app.chat.chats` shares it; `working` while its agent is in a turn.
+    fn shared(&self, working: bool) -> Value {
+        json!({
+            "id": self.id, "name": self.name, "away": self.away, "mod": self.shown,
+            "tools": self.tools.shared(working),
+        })
     }
 }
 
 impl Chat {
+    /// The computer it runs on, as `app.chat.chats` shares it.
+    pub(crate) fn shared_host(&self) -> Option<Value> {
+        let host = self.host.as_ref()?;
+        Some(host.shared(tools::working(self)))
+    }
+
     /// The chat's program was heard from.
     pub(crate) fn reached(&mut self) {
         self.phase = Phase::Live;
@@ -190,14 +210,19 @@ impl Bell {
     }
 }
 
-impl Remote {
-    /// Lets every thread that waits look again: the app is closing.
-    pub(crate) fn wake_all(&self) {
-        self.bell.ring();
-    }
-}
-
 impl State {
+    /// The app is closing: every thread that waits looks again, and no call of
+    /// a tool is taken any more.
+    pub(crate) fn hang_up(&mut self) {
+        self.remote.bell.ring();
+        self.drop_tool_lines();
+    }
+
+    fn drop_tool_lines(&mut self) {
+        let hosts = self.chats.iter_mut().filter_map(|chat| chat.host.as_mut());
+        hosts.for_each(|host| host.tools.hang_up());
+    }
+
     /// The user opened chat `id`: a computer that was away is tried at once.
     pub(crate) fn reach(&mut self, id: &str) {
         let Some(host) = self.chat_mut(id).and_then(|chat| chat.host.as_mut()) else {
@@ -270,6 +295,7 @@ impl Chats {
         });
         if slept {
             state.remote.lines.drop_all();
+            state.drop_tool_lines();
             state.remote.bell.ring();
         }
         let due: Vec<String> = state
@@ -287,6 +313,7 @@ impl Chats {
         for (id, edit) in asked {
             edits::look(&self.state, host, id, edit);
         }
+        self.tick_tools(host);
     }
 
     /// Answers `{ look_host = .. }`.

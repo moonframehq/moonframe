@@ -6290,6 +6290,7 @@ type UseChatMachineProps = {
 	read hosts: { any }?,
 	read picked: string?,
 	read host: any,
+	read chat: any,
 	read open: boolean?,
 	read toggle: any,
 	read event: string?,
@@ -6353,6 +6354,18 @@ type UseChatSuggestedProps = {
 	read draft: string?,
 	read offer: any,
 }
+type UseChatToolAskProps = {
+	read chat: any,
+	read to: string?,
+}
+type UseChatToolsProps = {
+	read id: string?,
+	read chat: string,
+	read host: any,
+	read working: boolean?,
+	read to: string?,
+}
+type UseChatToolsState = any
 type UseChatWaitingProps = {
 	read view: any,
 	read chat: string?,
@@ -9415,6 +9428,8 @@ type UseProps = {
 	["chat-question"]: UseChatQuestionProps,
 	["chat-status"]: UseChatStatusProps,
 	["chat-suggested"]: UseChatSuggestedProps,
+	["chat-tool-ask"]: UseChatToolAskProps,
+	["chat-tools"]: UseChatToolsProps,
 	["chat-waiting"]: UseChatWaitingProps,
 	["chat-warm"]: UseChatWarmProps,
 	["chat-working"]: UseChatWorkingProps,
