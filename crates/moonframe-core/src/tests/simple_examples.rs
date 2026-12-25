@@ -413,3 +413,39 @@ fn a_new_chat_offers_the_examples_until_one_is_opened() {
     ws.set_host("chat", service(&[]));
     assert!(offered(&ws));
 }
+
+/// What drawing an example's conversation costs, each one's own:
+/// `cargo test --release -p moonframe-core conversation_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "a timing, run by hand"]
+fn conversation_cost() {
+    const ROUNDS: usize = 2000;
+    for (index, id) in ids().iter().enumerate() {
+        let at = index + 1;
+        let view = format!(
+            r#"example_chat {{ example = examples.list[{at}], link = "link", round = app.chat.round }}"#
+        );
+        let (_user, mut ws) = simple(&view, &[]);
+        // Something new each time, so that it is drawn again.
+        let rounds = ["a", "b"].map(|round| {
+            let Data::Map(mut chat) = service(&[]) else {
+                unreachable!()
+            };
+            chat.insert("round".to_owned(), round.into());
+            Data::Map(chat)
+        });
+        let mut took = Vec::new();
+        for round in 0..ROUNDS + 50 {
+            let chat = rounds[round % 2].clone();
+            let started = std::time::Instant::now();
+            ws.set_host("chat", chat);
+            if round >= 50 {
+                took.push(started.elapsed());
+            }
+        }
+        assert!(ws.problems().is_empty(), "{id}: {:?}", ws.problems());
+        took.sort();
+        let (p50, p95) = (took[ROUNDS / 2], took[ROUNDS * 95 / 100]);
+        println!("{id}: p50 {p50:?}, p95 {p95:?}");
+    }
+}
