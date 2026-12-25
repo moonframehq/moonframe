@@ -129,6 +129,34 @@ impl Watching {
             .try_lock()
             .is_ok_and(|pending| matches!(*pending, Some(Reload::Full | Reload::Catalogue(_))))
     }
+
+    /// Whether the next reload shows `source`. An event from before the edit
+    /// may have queued the code it replaced.
+    pub(crate) fn source_pending(&self, source: &str) -> bool {
+        self.full_pending()
+            || self.modules.pending.try_lock().is_ok_and(|pending| {
+                matches!(&*pending, Some(Reload::Prepared(edit)) if edit.source() == source)
+            })
+    }
+
+    /// Stops listening, and returns once no callback or worker is left. What
+    /// is queued stays. A duplicate event holding the queue as a frame draws
+    /// puts the reload off to the next wake, so a test of one frame stops
+    /// the watcher first.
+    pub(crate) fn stop(&mut self) {
+        let Ok(idle) = recommended_watcher(|_: notify::Result<notify::Event>| {}) else {
+            panic!("no idle watcher to put in its place");
+        };
+        self._watcher = idle;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while Arc::strong_count(&self.modules) > 1 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the watcher did not stop"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
 }
 
 /// Watches every layer of `ui`'s app; `None`, with a warning, if it can't.

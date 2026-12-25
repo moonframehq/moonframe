@@ -209,7 +209,7 @@ fn persistent_redb_cache_serves_warm_hit_on_second_scan() {
 fn cabinet() -> Workspace {
     let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let roots = Roots::bundled(repo_root.join("app"), vec![], AppLayer {
-        path: repo_root.join("examples/cabinet"),
+        path: repo_root.join("apps/cabinet"),
         keep: vec![],
     });
     Workspace::open_with(roots, false, None)

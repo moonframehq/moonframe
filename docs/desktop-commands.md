@@ -175,7 +175,7 @@ global service or ambient filesystem access:
   afresh on `resolve` outside the shelf lock. Dropping an owner marks its items
   `offline`; TTL expiry or file replacement marks them `expired` (removable or
   relinkable); revocation marks them `revoked`. Cabinet's local path shelf
-  (`examples/cabinet/components/cabinet-shelf.luau`) stays separate and intact.
+  (`apps/cabinet/components/cabinet-shelf.luau`) stays separate and intact.
 - **`ExportRegistry`** (`moonframe-desktop`) exports a deliberately chosen
   object into a standard `ExportedPayload` (`audio/wav`, `text/plain` or a
   registered standard `ExportAdapter`) with a sanitized basename and bounded
@@ -379,7 +379,7 @@ private draft at the provider's `interval` while someone types, and it ticks at
 no other time.
 
 A restored player shows its position, paused. No request in this table starts
-playback. [Cabinet](../examples/cabinet/mods/tabs/main.luau) keeps its tabs the
+playback. [Cabinet](../apps/cabinet/mods/tabs/main.luau) keeps its tabs the
 same way: the session has a random key for each tab, and the folder behind a
 key stays in Cabinet's own saved state.
 

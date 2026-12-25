@@ -71,7 +71,7 @@ beside it in `app/`, where the executable looks for it.
 
 ## Apps
 
-An app in `examples/` ships on its own, so nobody needs Moonframe or a checkout
+A Luau app in `apps/` or `examples/` ships on its own, so nobody needs Moonframe or a checkout
 to run it, when its `moonframe.toml` has a `[release]` table:
 
 ```toml

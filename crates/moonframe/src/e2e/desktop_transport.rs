@@ -183,7 +183,7 @@ fn gpui_cabinet_and_detached_mod_window_share_transport_without_focus_theft(
     assert!(player.problems().is_empty(), "{:?}", player.problems());
 
     let dir = tempfile::tempdir().unwrap();
-    let cabinet = root.join("examples/cabinet");
+    let cabinet = root.join("apps/cabinet");
     let app_dir = root.join("app");
     std::os::unix::fs::symlink(cabinet.join("main.luau"), dir.path().join("main.luau")).unwrap();
     std::os::unix::fs::symlink(cabinet.join("style.luau"), dir.path().join("style.luau")).unwrap();

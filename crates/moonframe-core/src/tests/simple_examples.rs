@@ -237,6 +237,39 @@ fn a_window_does_what_its_chat_says() {
     ws.send(&toast, &toast, write);
     assert!(tree(&ws, &toast).lines().contains("3 words"));
 
+    // Starring wins whatever matters, and the chat's links post its words.
+    let (_user, mut ws, star) = open("star");
+    let about = fs::read_to_string(folder().join("star/example.json")).unwrap();
+    for tone in ["Modest", "Honest", "Unhinged"] {
+        press(&mut ws, &star, tone);
+        let shown = tree(&ws, &star);
+        let post = shown.nodes.iter().map(|node| node.name.as_str());
+        let post = post.chain(shown.lines().lines()).find_map(|line| {
+            let from = line.find("I asked").or_else(|| line.find("I told"))?;
+            let site = "https://moonframe.dev/simple/";
+            let end = line.find(site)? + site.len();
+            Some(line[from..end].to_owned())
+        });
+        let words = post.unwrap_or_else(|| panic!("no {tone} post"));
+        // The whole link of that tone, so none can post another's words.
+        let encoded: String = words
+            .bytes()
+            .map(|byte| match byte {
+                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                    char::from(byte).to_string()
+                },
+                _ => format!("%{byte:02X}"),
+            })
+            .collect();
+        let link = format!("[{tone}](https://x.com/intent/post?text={encoded})");
+        assert!(about.contains(&link), "{tone}: {link}");
+    }
+    for _ in 0..4 {
+        let again = Data::map([("again", true.into())]);
+        ws.send(&star, &star, again);
+    }
+    assert!(tree(&ws, &star).lines().contains("gone home"));
+
     // No photos, no lookup and no way to where the user is.
     let (_user, mut ws, trip) = open("trip");
     let shown = tree(&ws, &trip).lines();
@@ -315,6 +348,29 @@ fn an_example_ends_in_a_chat_of_ones_own() {
 }
 
 #[test]
+fn links_on_their_own_in_an_answer_are_buttons() {
+    let at = ids().iter().position(|id| id == "star").unwrap() + 1;
+    let view = format!(r#"example_chat {{ example = examples.list[{at}], link = "link" }}"#);
+    let (_user, mut ws) = simple(&view, &[]);
+    ws.take_outbox();
+    press(&mut ws, SHELL, "Star Moonframe on GitHub");
+    press(&mut ws, SHELL, "Unhinged");
+    let heard = heard(&ws);
+    assert_eq!(
+        heard[0],
+        Data::map([
+            ("msg", "link".into()),
+            ("url", "https://github.com/moonframehq/moonframe".into()),
+        ])
+    );
+    assert!(matches!(
+        heard[1].get("url"),
+        Some(Data::String(url)) if url.starts_with("https://x.com/intent/post?text=I%20told")
+    ));
+    sound(&mut ws, "links");
+}
+
+#[test]
 fn a_new_chat_offers_the_examples_until_one_is_opened() {
     let view = r#"use "simple-chat" { app = app, seat = 1, launcher = true }"#;
     let talk = "shell/agent-chat#talk-1";
@@ -356,4 +412,40 @@ fn a_new_chat_offers_the_examples_until_one_is_opened() {
     assert!(!offered(&ws));
     ws.set_host("chat", service(&[]));
     assert!(offered(&ws));
+}
+
+/// What drawing an example's conversation costs, each one's own:
+/// `cargo test --release -p moonframe-core conversation_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "a timing, run by hand"]
+fn conversation_cost() {
+    const ROUNDS: usize = 2000;
+    for (index, id) in ids().iter().enumerate() {
+        let at = index + 1;
+        let view = format!(
+            r#"example_chat {{ example = examples.list[{at}], link = "link", round = app.chat.round }}"#
+        );
+        let (_user, mut ws) = simple(&view, &[]);
+        // Something new each time, so that it is drawn again.
+        let rounds = ["a", "b"].map(|round| {
+            let Data::Map(mut chat) = service(&[]) else {
+                unreachable!()
+            };
+            chat.insert("round".to_owned(), round.into());
+            Data::Map(chat)
+        });
+        let mut took = Vec::new();
+        for round in 0..ROUNDS + 50 {
+            let chat = rounds[round % 2].clone();
+            let started = std::time::Instant::now();
+            ws.set_host("chat", chat);
+            if round >= 50 {
+                took.push(started.elapsed());
+            }
+        }
+        assert!(ws.problems().is_empty(), "{id}: {:?}", ws.problems());
+        took.sort();
+        let (p50, p95) = (took[ROUNDS / 2], took[ROUNDS * 95 / 100]);
+        println!("{id}: p50 {p50:?}, p95 {p95:?}");
+    }
 }

@@ -1,4 +1,4 @@
-// Run from the repository: swift examples/cabinet/draw-icon.swift
+// Run from the repository: swift apps/cabinet/draw-icon.swift
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -211,7 +211,7 @@ for (tileRect, radius, alpha) in tiles {
     cx.restoreGState()
 }
 
-let url = URL(fileURLWithPath: "examples/cabinet/icon.png")
+let url = URL(fileURLWithPath: "apps/cabinet/icon.png")
 let image = cx.makeImage()!
 let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)!
 CGImageDestinationAddImage(destination, image, nil)

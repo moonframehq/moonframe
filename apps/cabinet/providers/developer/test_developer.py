@@ -1,4 +1,4 @@
-"""Run: python3 -B -m unittest discover -s examples/cabinet/providers/developer"""
+"""Run: python3 -B -m unittest discover -s apps/cabinet/providers/developer"""
 
 import os
 import queue
