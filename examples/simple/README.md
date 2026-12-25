@@ -157,6 +157,23 @@ not installed, with the first agent that is.
   macOS asks once for the app. What the agent reads goes to the company that
   runs its model. Nobody can add or change an event. Like where you are, it
   needs the app's bundle (`providers/calendars`).
+- With [msgvault](https://github.com/kenn-io/msgvault) installed, ask for a
+  message ("find the washing machine invoice") and the agent searches your
+  archive with the tool `mail_search`. The app asks you first, on a card in
+  the chat. The search goes a year at a time, newest first, so the bars show
+  how far it is, and what it found fills an inbox in the chat's window: click
+  a year or a search to filter, open a message beside the list, open or save
+  its files. `c` switches to a console with more rows, moved through by keys
+  (`j` `k`, enter, `[` `]` for the years, `/` to find, `f` for filters). The
+  agent marks the best match. What it reads goes to the company that runs its
+  model; the list itself is not saved, and is searched again when you come
+  back (`providers/msgvault`).
+- Mail in an account you signed in to (Fastmail) shows in the same list:
+  "show my inbox", or "find the washing machine invoice in my Fastmail", which
+  reads a year at a time too. It is the app's `account-mail`. Messages open
+  there without being marked as read; their files are only named, as the
+  provider can't fetch them yet. The agent uses the same `listing` for
+  whatever else it lists, such as invoices or issues.
 - **Settings…** (⌘, or the app menu;
   Ctrl-, on Linux and Windows) has five pages: the
   [accounts](#accounts) Simple is signed in to, its tools (the MCP servers the

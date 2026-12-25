@@ -33,7 +33,7 @@ return component {
 	category = "Lists",
 	icon = "mail",
 	description = "A message in a mailbox: avatar with an unread dot, sender, thread count, star and time, a status pill before the subject, a preview line and the account; the chosen one has an accent bar.",
-	when = "Each row of an inbox or a mailbox's message list; stack them in a `ui.list` (rows of one height) or a scrolling column, under `segmented` category tabs. For tasks use `task-row`; for pull requests use `pr-row`; for a plain selectable row use `list`; for the open message's header use `message-header`.",
+	when = "Each row of an inbox of your own design (a whole one, with filters, an open message and keys, is `listing`); stack them in a `ui.list` (rows of one height) or a scrolling column, under `segmented` category tabs. For tasks use `task-row`; for pull requests use `pr-row`; for a plain selectable row use `list`; for the open message's header use `message-header`.",
 	props = {
 		["from"] = "the sender's name; the avatar's initials and colour come from it",
 		["subject"] = "the subject, cut to one line",

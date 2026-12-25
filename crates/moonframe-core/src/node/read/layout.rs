@@ -112,7 +112,7 @@ impl Build for Stack {
             stack.selected = stack.extras.selected(fields)?;
             stack.drag = fields.get("drag")?.unwrap_or(false);
             stack.key = fields.get::<PlainId>("key")?.map(|key| key.0);
-            stack.keys = crate::keys::Keys::from_fields(fields, false)?;
+            stack.keys = crate::keys::Keys::from_fields(fields, true)?;
             if !stack.keys.is_empty() {
                 stack.keys_to = fields.get("to")?;
             }
