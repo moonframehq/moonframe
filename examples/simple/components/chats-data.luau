@@ -31,7 +31,16 @@ export type Held = {
 	total: number,
 	apps: { { id: string, name: string, count: number } },
 	bars: { Bar },
+	-- There is no room for more: when the oldest held is from, and its `at`.
+	floor: number?,
+	floor_at: string?,
 }
+
+-- The most the chats held may weigh, in bytes. A component has 8 MB, of which
+-- what is no longer held, and not cleared yet, may take over half.
+local ROOM = 2200000
+-- What a chat weighs besides its longer texts.
+local WEIGHT = 750
 
 local WEEK = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" }
 local MONTHS = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }
@@ -129,6 +138,13 @@ local function new(): Held
 	return { own = {}, others = {}, today = nil, shown = {}, total = 0, apps = {}, bars = {} }
 end
 
+-- Leaves out `list` from `first` on.
+local function cut(list: { Chat }, first: number)
+	for index = #list, first, -1 do
+		list[index] = nil
+	end
+end
+
 -- Works out `shown`, `apps` and `bars` again after rows came or a filter
 -- changed. Each count is of what the other filters leave.
 local function settle(held: Held, filters: Filters)
@@ -142,14 +158,26 @@ local function settle(held: Held, filters: Filters)
 	local width = if bar_list[1] and bar_list[1].days then 10 else 7
 	local shown: { Chat }, counts: { [string]: number }, names: { [string]: string } = {}, {}, {}
 	-- Both are newest first already.
-	local i, j, total = 1, 1, 0
+	local i, j, total, weight = 1, 1, 0, 0
+	local newest: Chat? = nil
 	while own[i] or others[j] do
-		local chat: Chat
-		if not others[j] or (own[i] and own[i].updated >= others[j].updated) then
-			chat = own[i]
+		local mine = not others[j] or (own[i] and own[i].updated >= others[j].updated)
+		local chat: Chat = if mine then own[i] else others[j]
+		weight += WEIGHT + #chat.title + (if chat.found then #(chat.before or "") + #chat.found + #(chat.after or "") else 0)
+		-- What is older than the first left out is left out too, so that no
+		-- chat is missing between two that are there.
+		if weight > ROOM or (held.floor and chat.updated < held.floor) then
+			if newest and weight > ROOM then
+				held.floor, held.floor_at = newest.updated, newest.at
+			end
+			cut(own, i)
+			cut(others, j)
+			break
+		end
+		newest = chat
+		if mine then
 			i += 1
 		else
-			chat = others[j]
 			j += 1
 		end
 		if

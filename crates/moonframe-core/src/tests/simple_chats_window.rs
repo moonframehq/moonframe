@@ -267,12 +267,15 @@ fn every_page_of_simples_own_chats_is_listed() {
     own_page(&mut ws, "rows", 2, 2, None);
     assert!(ws.take_outbox().is_empty());
     assert!(has(&ws, "4 chats"), "{}", shown(&ws));
-    // One went on: the list stays whole while its pages come again.
+    // One went on: only the newest are asked for again, the rest stay.
     share(&mut ws, 2);
     assert_eq!(asked(&mut ws, "chat", "history").len(), 1);
     own_page(&mut ws, "rows", 0, 2, Some("p2"));
+    assert!(ws.take_outbox().is_empty());
     assert!(has(&ws, "4 chats"), "{}", shown(&ws));
-    own_page(&mut ws, "rows", 2, 1, None);
+    // All of them in one page: what is not in it is gone.
+    share(&mut ws, 3);
+    own_page(&mut ws, "rows", 0, 3, None);
     assert!(has(&ws, "3 chats"), "{}", shown(&ws));
     // A search is of the same days, and goes on to its end too.
     ws.take_outbox();
@@ -282,9 +285,84 @@ fn every_page_of_simples_own_chats_is_listed() {
     own_page(&mut ws, "hits", 0, 2, Some("p2"));
     let more = asked(&mut ws, "chat", "after");
     assert_eq!(more[0].get("search"), Some(&"redirect".into()));
-    // There is an end to it, and it is told.
-    own_page(&mut ws, "hits", 2, 4998, Some("p3"));
-    assert!(ws.take_outbox().is_empty());
+    // One goes on before its last page came: that is asked for after.
+    share(&mut ws, 4);
+    ws.take_outbox();
+    own_page(&mut ws, "hits", 0, 2, Some("p2"));
+    let more = asked(&mut ws, "chat", "after");
+    assert_eq!(more[0].get("after"), Some(&"p2".into()));
+    own_page(&mut ws, "hits", 2, 1, None);
+    assert!(has(&ws, "3 chats"), "{}", shown(&ws));
+}
+
+/// A component has little memory, and a user may have any number of chats.
+#[test]
+fn as_many_chats_are_held_as_there_is_room_for() {
+    let said = "\u{767b}\u{9332}".repeat(40);
+    for (title, said) in [("Plan a trip", None), (&*said, Some(&said))] {
+        let (_user, mut ws) = open(", days = 0");
+        let row = |n: usize| {
+            let mut row = json!({ "title": format!("{title} {n}"), "at": format!("2026-12-23T{:08}", 90_000_000 - n),
+                "updated": 90_000_000 - n });
+            if let Some(said) = said {
+                row["before"] = json!(format!("{said}{n}"));
+                row["found"] = json!("redirect");
+                row["after"] = json!(format!("{n}{said}{said}"));
+            }
+            row
+        };
+        ws.take_outbox();
+        let (mut own, mut others, mut stopped) = (0, 0, false);
+        let mut asks = true;
+        while asks || !stopped {
+            assert!(own + others < 20_000, "it never says it has enough");
+            if asks {
+                let rows: Vec<_> = (own..own + 200)
+                    .map(|n| {
+                        let mut row = row(2 * n);
+                        row["chat"] = json!(format!("1766543{n:06}"));
+                        row["cwd"] =
+                            json!("/Users/someone/Library/Application Support/mods/window-12");
+                        row["reply"] = json!("What the last answer said.");
+                        row
+                    })
+                    .collect();
+                own += 200;
+                let answer = json!({ "ok": true, "reply": format!("own:{}", turn(&ws)),
+                    "rows": rows, "today": "2026-12-24", "next": "more" });
+                say(&mut ws, "chat", &answer);
+                asks = !asked(&mut ws, "chat", "after").is_empty();
+            }
+            if !stopped {
+                let rows: Vec<_> = (others..others + 200)
+                    .map(|n| {
+                        let mut row = row(2 * n + 1);
+                        row["app"] = json!("claude");
+                        row["name"] = json!("Claude Code");
+                        row["project"] = json!("shop");
+                        row["session"] = json!(format!("0b9d2f7e-6d0c-4a51-9f6e-{n:012}"));
+                        row
+                    })
+                    .collect();
+                others += 200;
+                let reached = rows.last().unwrap()["at"].clone();
+                let answer = json!({ "ok": true, "action": "find", "reply": format!("others:{}", seq(&ws)),
+                    "rows": rows, "today": "2026-12-24", "looked": 1, "total": 2, "reached": reached, "done": false });
+                say(&mut ws, "past", &answer);
+                stopped = !asked(&mut ws, "past", "stop").is_empty();
+            }
+        }
+        let text = shown(&ws);
+        assert!(text.contains("Only the newest are here"), "{text}");
+        // It goes on working: filters, and chats that go on.
+        for again in 2..12 {
+            told(&mut ws, json!({ "field": "project", "value": "sh" }));
+            told(&mut ws, json!({ "field": "project", "value": "" }));
+            share(&mut ws, again);
+            own_page(&mut ws, "rows", 0, 200, Some("more"));
+            assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+        }
+    }
 }
 
 #[test]
@@ -393,7 +471,7 @@ fn only_the_messages_of_rows_in_sight_are_counted_once() {
     assert!(drawn(&ws).contains("\"86\""));
 }
 
-/// What a part of an answer, a filter and a letter typed cost with 1,000
+/// What a part of an answer, a filter and a letter typed cost with 2,600
 /// chats listed, each drawn too:
 /// `cargo test --release -p moonframe-core chats_window_cost -- --ignored --nocapture`
 #[test]
@@ -410,17 +488,17 @@ fn chats_window_cost() {
         seq(&ws)
     };
     let seq = timed("first", None, &json!("escape"));
-    for part in 0..5 {
+    for part in 0..13 {
         let rows: Vec<_> = (0..200)
             .map(|row| {
                 let at = part * 200 + row;
                 json!({ "app": "claude", "name": "Claude Code", "session": format!("s-{at}"),
                     "project": "shop", "title": format!("The login redirect {at}"),
-                    "at": format!("2026-{:02}-23T18:00:00", 12 - at / 100), "updated": 5000 - at })
+                    "at": format!("2026-{:02}-23T18:00:00", 12 - at / 220), "updated": 5000 - at })
             })
             .collect();
         let answer = json!({ "ok": true, "action": "find", "reply": format!("others:{seq}"),
-            "today": "2026-12-24", "looked": 1, "total": 2, "done": part == 4, "rows": rows });
+            "today": "2026-12-24", "looked": 1, "total": 2, "done": part == 12, "rows": rows });
         timed("200 more", Some("past"), &answer);
     }
     timed("a month", None, &json!({ "bar": "2026-12" }));
