@@ -127,6 +127,12 @@ not installed, with the first agent that is.
   beside the first, each with layers to show and hide. What you move, rename,
   draw or delete stays as the agent goes on; it sees the diagram as you left
   it, and what you selected, so "make this one red" works.
+- Ask for an office for what you run and the window has pages: what waits on
+  your decision, with your answers and what came of them (`decision-card`,
+  `answer-row`), the goals (`goal-row`), who works on what, with a timeline to
+  go back through (`cluster-map`, `activity-timeline`), and where it all runs
+  (`system-map`). The example "Run an app with agents" is one. The agent
+  hears an answer when it looks at the window: a window can't write in a chat.
 - With the [Excalidraw plugin](../plugins/excalidraw), ask for a sketch and the
   agent draws it in Excalidraw, where you draw too.
 - The map's "Go to My Location" button, under its zoom buttons, asks macOS

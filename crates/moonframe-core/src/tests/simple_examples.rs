@@ -237,6 +237,24 @@ fn a_window_does_what_its_chat_says() {
     ws.send(&toast, &toast, write);
     assert!(tree(&ws, &toast).lines().contains("3 words"));
 
+    // An answer moves what was asked to the answers, until it is taken back.
+    let (_user, mut ws, office) = open("office");
+    press(&mut ws, &office, "Decide");
+    assert!(tree(&ws, &office).lines().contains("2 things to decide"));
+    press(&mut ws, &office, "Yes");
+    let decided = tree(&ws, &office).lines();
+    assert!(decided.contains("1 thing to decide") && decided.contains("no result yet"));
+    press(&mut ws, &office, "Take back");
+    assert!(tree(&ws, &office).lines().contains("2 things to decide"));
+    for (page, shows) in [
+        ("Goals", "Slipping"),
+        ("Map", "3 things need a look"),
+        ("Activity", "Working now"),
+    ] {
+        press(&mut ws, &office, page);
+        assert!(tree(&ws, &office).lines().contains(shows), "{page}");
+    }
+
     // No photos, no lookup and no way to where the user is.
     let (_user, mut ws, trip) = open("trip");
     let shown = tree(&ws, &trip).lines();
