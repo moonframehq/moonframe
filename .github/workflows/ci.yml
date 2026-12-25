@@ -516,7 +516,9 @@ jobs:
   swift:
     needs: changes
     if: needs.changes.outputs.swift == 'true'
-    runs-on: xcode-27
+    # Our own Macs when the `changes` job picked them: no runner carries the
+    # `xcode-27` label this job asked for, so it waited until cancelled.
+    runs-on: ${{ fromJSON(needs.changes.outputs.macos) }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -524,6 +526,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # MoonSwift needs Xcode 27: say which one the runner has.
+      - run: xcodebuild -version
       - run: brew install just xcodegen swiftlint
       # Exercise the consumer package before components-sync stages any files.
       - run: swift test --quiet
