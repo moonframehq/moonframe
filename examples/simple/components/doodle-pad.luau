@@ -32,6 +32,8 @@ type State = {
 	labelling: number?,
 	-- The pad grew a launcher, which gets its room back if nothing is built.
 	grew: boolean?,
+	-- The chat and window it was drawn for: one pad serves every chat.
+	drawn_for: string?,
 }
 type Props = { id: string?, seat: number?, mod: string?, launcher: boolean? }
 
@@ -232,6 +234,13 @@ return component {
 				return nil, nil
 			end
 			state.open = true
+			-- Another chat's drawing, or its window, is not this one's.
+			local here = `{props.seat or ""}:{props.mod or ""}`
+			if state.drawn_for ~= here then
+				state.shapes, state.undo, state.selected, state.labelling = {}, {}, nil, nil
+				state.drawn_for = here
+			end
+			state.sketch = nil
 			local sends: { any } = {}
 			if props.launcher then
 				state.grew = true
