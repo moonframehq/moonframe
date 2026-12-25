@@ -25,7 +25,7 @@ return component {
 	},
 	styles = {
 		[".chat-tool-ask"] = { border = true, border_color = "accent/50", background = "accent/6", radius = 12, padding = { 10, 12 }, gap = 8 },
-		[".chat-tool-ask-icon"] = { color = "accent" },
+		[".chat-tool-ask-icon"] = { color = "accent", padding = { 4, 0, 0, 0 } },
 		[".chat-tool-ask-path"] = { font = "mono" },
 	},
 	example = {
@@ -54,7 +54,7 @@ return component {
 			ui.row {
 				gap = "small",
 				align = "start",
-				ui.icon { name = "shield", size = "small", class = "chat-tool-ask-icon" },
+				ui.row { class = "chat-tool-ask-icon", ui.icon { name = "shield", size = "small" } },
 				ui.column { grow = true, ui.text { `The agent on {chat.host.name} {title}`, weight = "medium", wrap = true } },
 			},
 			ask.path and ui.text { ask.path, size = "small", class = "chat-tool-ask-path", wrap = true },

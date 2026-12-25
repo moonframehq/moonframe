@@ -267,7 +267,8 @@ base=\"${{dir%/*}}\"
     )
 }
 
-/// Ends the chat's program and the agent under it. Its folder stays: what the
+/// Ends the chat's program and the agent under it, and has a call of this
+/// computer's tools that still waits end too. Its folder stays: what the
 /// agent made there may be the user's.
 pub(super) fn end(place: &Place) -> String {
     format!(
@@ -281,6 +282,7 @@ base=\"${{dir%/*}}\"
   if running; then kill -KILL -- \"-$pid\" 2>/dev/null || kill -KILL \"$pid\"; fi
 fi
 rm -f \"$base/pid\"
+[ ! -d \"$base/tools\" ] || : >\"$base/tools/off\"
 echo ended
 ",
         place.lines(),

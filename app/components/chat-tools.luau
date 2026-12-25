@@ -62,7 +62,7 @@ return component {
 		[".chat-tools-on"] = { color = "accent" },
 		[".chat-tools-muted"] = { color = "muted-foreground" },
 		[".chat-tools-error"] = { color = "danger" },
-		[".chat-tools"] = { padding = 14, gap = 12 },
+		[".chat-tools"] = { padding = 2, gap = 12 },
 	},
 	example = {
 		id = "example",
@@ -73,8 +73,8 @@ return component {
 		},
 	},
 
-	init = function(previous: State?)
-		return previous or { open = false }
+	init = function(previous: State?, _props: any, restored: boolean)
+		return if previous and not restored then previous else { open = false }
 	end,
 
 	update = function(state: State, msg: any, props: Props)
@@ -125,7 +125,8 @@ return component {
 			else nil
 		local wrong = state.error or tools.error
 		return ui.popover {
-			open = state.open,
+			-- Never over what the agent asks now.
+			open = state.open and tools.asks[1] == nil,
 			dismiss = "close",
 			side = "top",
 			align = "start",

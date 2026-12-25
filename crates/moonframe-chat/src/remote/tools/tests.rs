@@ -336,3 +336,14 @@ fn a_chat_keeps_what_the_user_chose_and_starts_with_nothing() {
     tools.started(true, false);
     assert!(!tools.on && tools.error.is_some());
 }
+
+#[test]
+fn a_call_that_waits_ends_with_its_chat() {
+    let pair = Pair::new();
+    let mut server = pair.server();
+    server.say(&request(&json!(1), "look", &json!({})));
+    let mut ended = Command::new("/bin/sh");
+    ended.args(["-c", &there::end(&pair.place)]);
+    assert!(ended.stdout(Stdio::null()).status().unwrap().success());
+    assert!(server.hears().contains("turned these tools off"));
+}
