@@ -4,6 +4,19 @@ use {
 };
 
 impl Store<'_> {
+    // Version 1 shared pages and replay keys across roles. Leave old entries
+    // in place until their original expiry. Callers still verify the grant
+    // through the page tag or the grant-specific request key.
+    fn cached(&self, kind: &str, key: &str) -> Result<Option<V>> {
+        let entry = self.find(kind, key)?;
+        if entry.is_none()
+            && let Some(legacy) = kind.strip_prefix("receiver_")
+        {
+            return self.find(legacy, key);
+        }
+        Ok(entry)
+    }
+
     fn page_kind(name: &str) -> &'static str {
         if name == "receiver_pending" {
             "receiver_page"
@@ -112,7 +125,9 @@ impl Store<'_> {
             let start = offset
                 .parse::<usize>()
                 .map_err(|_| anyhow::anyhow!("invalid"))?;
-            let snapshot = self.get(Self::page_kind(name), key)?;
+            let snapshot = self
+                .cached(Self::page_kind(name), key)?
+                .context("not_found")?;
             ensure!(snapshot["tag"] == Self::page_tag(grant, name, a), "denied");
             let items = snapshot["items"].as_array().context("invalid")?;
             ensure!(start < items.len(), "invalid");
@@ -148,12 +163,7 @@ impl Store<'_> {
         };
         let cache_key = digest(format!("{grant}/{name}/{}", text(a, "request_id")));
         let fingerprint = digest(a.to_string());
-        let mut cached = self.find(kind, &cache_key)?;
-        if receiver && cached.is_none() {
-            // Version 1 shared one request table across roles.
-            cached = self.find("request", &cache_key)?;
-        }
-        if let Some(cached) = cached {
+        if let Some(cached) = self.cached(kind, &cache_key)? {
             ensure!(cached["hash"] == fingerprint, "request_reused");
             if name == "receiver_authorize" {
                 let d = self.get("delivery", text(a, "delivery_id"))?;

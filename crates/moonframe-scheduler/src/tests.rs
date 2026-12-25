@@ -304,16 +304,32 @@ fn migration_preserves_legacy_receiver_keys_and_accounts_for_expiry() -> Result<
     let args =
         json!({"request_id":"old","installation_id":"test","modes":["chat"],"background":false});
     let response = at(&db, NOW).call("host", "", "receiver_register", &args)?;
+    let mut pending = json!({"receiver_id":response["receiver_id"],"limit":1});
+    let first = at(&db, NOW).page("host", "receiver_pending", &pending, vec![
+        json!(1),
+        json!(2),
+    ])?;
+    pending["cursor"] = first["next_cursor"].clone();
     db.execute_batch(
         "DROP TRIGGER cache_insert; DROP TRIGGER cache_delete;
         DROP TABLE cache_usage; PRAGMA user_version=1;
-        UPDATE records SET kind='request' WHERE kind='receiver_request';",
+        UPDATE records SET kind='request' WHERE kind='receiver_request';
+        UPDATE records SET kind='page' WHERE kind='receiver_page';",
     )?;
     drop(db);
     let mut db = store::open(&path)?;
     let s = at(&db, NOW);
     assert_eq!(s.call("host", "", "receiver_register", &args)?, response);
     assert!(s.rows("receiver_request")?.is_empty());
+    assert!(s.call("other", "", "receiver_pending", &pending).is_err());
+    let next = s.call("host", "", "receiver_pending", &pending)?;
+    assert_eq!(next["items"], json!([2]));
+    store::advance(&mut db, NOW + 300)?;
+    assert!(
+        at(&db, NOW + 300)
+            .call("host", "", "receiver_pending", &pending)
+            .is_err()
+    );
     let entries = |db: &Connection| {
         db.query_row(
             "SELECT entries FROM cache_usage WHERE kind='request'",
