@@ -76,6 +76,7 @@ mod project_editor;
 mod quit_key;
 mod reach_end;
 mod reach_end_bench;
+mod received_drag;
 mod received_window;
 mod regressions;
 #[cfg(all(
