@@ -33,6 +33,7 @@ mod chat_voice;
 mod check_data;
 mod checks;
 mod click_held;
+mod commonplace_plugin;
 mod components;
 mod composer;
 mod composer_field;

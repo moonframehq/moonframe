@@ -288,6 +288,14 @@ provider-types-check:
     python3 -I scripts/test_provider_types.py
     python3 -I scripts/provider-types.py --check
 
+# Make Simple's Commonplace plugin from the view Moonbase embeds.
+commonplace-plugin:
+    python3 -I scripts/commonplace-plugin.py
+
+# Fail when the Commonplace plugin is out of date with Moonbase's embed.
+commonplace-plugin-check:
+    python3 -I scripts/commonplace-plugin.py --check
+
 # Check the T3 process provider against a local HTTP fixture.
 test-t3:
     python3 -I scripts/test_t3_provider.py
@@ -474,7 +482,7 @@ release:
     echo "Releasing v$version from $sha"
     gh workflow run release.yml --ref main -f expected_sha="$sha"
 
-ci: test-ci-plan format-check check-file-size check-sorted check-invariants test-ci-runners lint test test-t3 rune-check test-sealed-bundles component-types-check provider-types-check types providers providers-examples check-builtin components-check check-examples patterns-check wasm-guide-check
+ci: test-ci-plan format-check check-file-size check-sorted check-invariants test-ci-runners lint test test-t3 rune-check test-sealed-bundles component-types-check provider-types-check commonplace-plugin-check types providers providers-examples check-builtin components-check check-examples patterns-check wasm-guide-check
 
 # Run a product, or a recipe of its own justfile.
 [positional-arguments]

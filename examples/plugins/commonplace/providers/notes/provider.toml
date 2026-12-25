@@ -1,0 +1,14 @@
+# The vault, shared as `app.notes`: the app's built-in notes provider
+# (crates/moonframe-notes), working on your own markdown files with your
+# access. It opens the vault last chosen in any app with these notes, else
+# ~/Commonplace, so Commonplace itself shows the same ones. Started the first
+# time the plugin is opened.
+interval = 0.25
+kind     = "native"
+start    = "on-demand"
+
+[settings]
+# The mods that may change the vault, and those that are your own editors:
+# without the second, what you type would count as an agent's.
+editors = ["commonplace"]
+writers = ["commonplace"]
