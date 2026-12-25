@@ -15,7 +15,7 @@ local CALM = {
 	icon = "agent-claude",
 	used = 0.42,
 	severity = "normal",
-	windows = { { label = "5h 42%", resets_in = "2h 10m" }, { label = "Week 18%", resets_in = "4d 6h" } },
+	windows = { { label = "5h 42%", used = 0.42, resets_in = "2h 10m" }, { label = "Week 18%", used = 0.18, resets_in = "4d 6h" } },
 	balances = {},
 }
 local CLOSE = {
@@ -24,7 +24,7 @@ local CLOSE = {
 	icon = "agent-codex",
 	used = 0.88,
 	severity = "warning",
-	windows = { { label = "5h 88%", resets_in = "1h 20m" }, { label = "Week 61%", resets_in = "2d 3h" } },
+	windows = { { label = "5h 88%", used = 0.88, resets_in = "1h 20m" }, { label = "Week 61%", used = 0.61, resets_in = "2d 3h" } },
 	balances = {},
 }
 
