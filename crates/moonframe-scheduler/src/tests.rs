@@ -354,6 +354,33 @@ fn replay_capacity_preserves_retries_and_receiver_progress() -> Result<()> {
 }
 
 #[test]
+fn reordering_fields_preserves_retries_and_filtered_cursors() -> Result<()> {
+    let db = store::open(Path::new(":memory:"))?;
+    let s = at(&db, NOW);
+    let args = reminder();
+    let review = s.call("grant", "", "schedule_propose", &args)?;
+    let mut reordered = args.clone();
+    let plan = reordered["plan"].as_object_mut().context("missing plan")?;
+    let title = plan.remove("title").context("missing title")?;
+    plan.insert("title".into(), title);
+    assert_eq!(s.call("grant", "", "schedule_propose", &reordered)?, review);
+    let first = s.page(
+        "grant",
+        "schedule_list",
+        &json!({"limit":1,"state":"active"}),
+        vec![json!(1), json!(2)],
+    )?;
+    let mut next = json!({"cursor":first["next_cursor"],"state":"active"});
+    assert_eq!(
+        s.call("grant", "", "schedule_list", &next)?["items"],
+        json!([2])
+    );
+    next["state"] = json!("paused");
+    assert!(s.call("grant", "", "schedule_list", &next).is_err());
+    Ok(())
+}
+
+#[test]
 fn snapshot_capacity_expires_without_evicting_live_cursors() -> Result<()> {
     let mut db = store::open(Path::new(":memory:"))?;
     let s = at(&db, NOW);

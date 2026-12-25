@@ -25,11 +25,32 @@ impl Store<'_> {
         }
     }
 
-    fn page_tag(grant: &str, name: &str, a: &V) -> String {
+    // serde_json's preserve_order feature can be enabled by another crate.
+    // Pagination and retries must not depend on the order of object keys.
+    fn page_filter(a: &V) -> V {
         let mut filter = a.clone();
         filter["cursor"] = V::Null;
         filter["limit"] = V::Null;
+        filter
+    }
+
+    fn page_tag(grant: &str, name: &str, a: &V) -> String {
+        let mut filter = Self::page_filter(a);
+        filter.sort_all_objects();
         digest(format!("{grant}:{name}:{filter}"))
+    }
+
+    fn verify_page(stored: &V, grant: &str, name: &str, args: &V) -> Result<()> {
+        if stored["tag"] == Self::page_tag(grant, name, args) {
+            return Ok(());
+        }
+        // Live cursors written before normalization retain the original tag.
+        let filter = Self::page_filter(args);
+        ensure!(
+            stored["tag"] == digest(format!("{grant}:{name}:{filter}")),
+            "denied"
+        );
+        Ok(())
     }
 
     // A client can fetch the same page twice. Keep one immutable snapshot,
@@ -59,11 +80,10 @@ impl Store<'_> {
     fn runs(&self, grant: &str, a: &V) -> Result<V> {
         let job = text(a, "job_id");
         self.get("job", job)?;
-        let tag = Self::page_tag(grant, "schedule_runs", a);
         let mut bound = i64::MAX;
         if let Some(cursor) = a["cursor"].as_str() {
             let c = self.get("cursor", cursor)?;
-            ensure!(c["tag"] == tag, "denied");
+            Self::verify_page(&c, grant, "schedule_runs", a)?;
             bound = number(&c, "bound");
         }
         let mut q = self.db.prepare_cached(
@@ -76,6 +96,7 @@ impl Store<'_> {
         while let Some(row) = rows.next()? {
             if items.len() as i64 == limit(a) {
                 let key = id();
+                let tag = Self::page_tag(grant, "schedule_runs", a);
                 self.check_capacity("cursor")?;
                 self.put(
                     "cursor",
@@ -129,7 +150,7 @@ impl Store<'_> {
             let snapshot = self
                 .cached(Self::page_kind(name), key)?
                 .context("not_found")?;
-            ensure!(snapshot["tag"] == Self::page_tag(grant, name, a), "denied");
+            Self::verify_page(&snapshot, grant, name, a)?;
             let items = snapshot["items"].as_array().context("invalid")?;
             ensure!(start < items.len(), "invalid");
             let end = (start + limit(a) as usize).min(items.len());
@@ -163,9 +184,15 @@ impl Store<'_> {
             "request"
         };
         let cache_key = digest(format!("{grant}/{name}/{}", text(a, "request_id")));
-        let fingerprint = digest(a.to_string());
+        let mut normalized = a.clone();
+        normalized.sort_all_objects();
+        let fingerprint = digest(normalized.to_string());
         if let Some(cached) = self.cached(kind, &cache_key)? {
-            ensure!(cached["hash"] == fingerprint, "request_reused");
+            // Honor replay keys issued by builds that preserved insertion order.
+            ensure!(
+                cached["hash"] == fingerprint || cached["hash"] == digest(a.to_string()),
+                "request_reused"
+            );
             if name == "receiver_authorize" {
                 let d = self.get("delivery", text(a, "delivery_id"))?;
                 ensure!(
