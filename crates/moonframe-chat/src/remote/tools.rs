@@ -374,22 +374,7 @@ fn restart(shared: &Shared, host: &Handle, id: &str) {
                     .map_err(|fault| fault.told(&goal.name)),
                 None => Err("where it works on its computer is not known".to_owned()),
             };
-            let mut state = lock(&worker);
-            if let Some(tools) = tools(&mut state, &chat)
-                && tools.restarts == Restarts::Ending
-            {
-                match ended {
-                    Ok(_) => tools.restarts = Restarts::Starting,
-                    Err(why) => {
-                        tools.restarts = Restarts::No;
-                        tools.on = false;
-                        tools.error = Some(why);
-                    },
-                }
-                state.unsaved = true;
-                state.touch(&chat);
-            }
-            drop(state);
+            after_end(&mut lock(&worker), &chat, ended.map(|_| ()));
             wakes.wake();
         });
     if spawned.is_err()
@@ -397,6 +382,26 @@ fn restart(shared: &Shared, host: &Handle, id: &str) {
     {
         (tools.restarts, tools.on) = (Restarts::No, false);
     }
+}
+
+/// After the program of chat `id` was told to end, for it to start again.
+fn after_end(state: &mut State, id: &str, ended: Result<(), String>) {
+    let over = |chat: &Chat| matches!(chat.phase, Phase::Ended(_) | Phase::Failed(_));
+    // It may have ended though the answer that says so was lost.
+    let over = state.chat(id).is_some_and(over);
+    let Some(tools) = tools(state, id).filter(|tools| tools.restarts == Restarts::Ending) else {
+        return;
+    };
+    match ended {
+        Err(why) if !over => {
+            tools.restarts = Restarts::No;
+            tools.on = false;
+            tools.error = Some(why);
+        },
+        _ => tools.restarts = Restarts::Starting,
+    }
+    state.unsaved = true;
+    state.touch(id);
 }
 
 impl Chats {

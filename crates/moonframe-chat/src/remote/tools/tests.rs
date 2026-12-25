@@ -453,3 +453,43 @@ fn what_is_sent_while_it_starts_again_waits_for_the_next_program() {
     assert_eq!(state.chats[0].waiting(), 0);
     assert!(!state.chats[0].restarts() && state.pending.is_empty());
 }
+
+#[test]
+fn a_program_that_ended_though_its_answer_was_lost_is_started_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (chats, host, seen) = live(dir.path());
+    let ending = || tools(&mut lock(&chats.state), "c").unwrap().restarts = Restarts::Ending;
+    let sent = || {
+        let prompt = crate::commands::typed("one".to_owned(), Vec::new());
+        chats
+            .command("chat", "c", prompt, json!("p"), "prompt")
+            .unwrap();
+    };
+    let lost = || after_end(&mut lock(&chats.state), "c", Err("lost".to_owned()));
+    lock(&chats.state).chats[0].phase = Phase::Reconnecting;
+    ending();
+    sent();
+    assert!(!crate::link::dropped(
+        &chats.state,
+        &host,
+        "c",
+        Some("over")
+    ));
+    lost();
+    let starting = |state: &mut State| tools(state, "c").unwrap().restarts == Restarts::Starting;
+    assert!(starting(&mut lock(&chats.state)));
+    assert_eq!(lock(&chats.state).chats[0].waiting(), 1);
+    // Told only after, its end answers what waits.
+    lock(&chats.state).chats[0].phase = Phase::Reconnecting;
+    ending();
+    lost();
+    assert!(!lock(&chats.state).chats[0].restarts());
+    assert!(crate::tests::replies(&seen).is_empty());
+    assert!(!crate::link::dropped(
+        &chats.state,
+        &host,
+        "c",
+        Some("over")
+    ));
+    assert_eq!(crate::tests::replies(&seen).len(), 1);
+}

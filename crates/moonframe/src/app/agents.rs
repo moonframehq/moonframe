@@ -18,7 +18,7 @@ impl MoonframeApp {
     /// What the mod `asked` shows, an element a line, and what is wrong with
     /// it: nothing of a mod it was put in.
     pub(crate) fn look_at(&self, asked: &str, cx: &App) -> Result<String, String> {
-        let name = self.workspace.shown_as(asked)?;
+        let name = self.workspace.looked_as(asked)?;
         let own = |owner: &str| moonframe_core::agent_mod(owner) == name;
         let (mut text, owners) = match self.read_view(&name, &own, cx) {
             Ok(tree) => (tree.lines(), tree.owners),
