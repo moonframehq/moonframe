@@ -28,7 +28,15 @@ fn open(root: &Path, owner: &str) -> (tempfile::TempDir, Workspace) {
         format!(r#"return mod {{ view = function() return ui.mount "{owner}" end }}"#),
     )
     .unwrap();
-    let roots = Roots::bundled(root.into(), vec![USAGE.into()], AppLayer {
+    // An app from before the plugin (`secondary_cost`'s baseline) has the
+    // usage mod built in.
+    let usage = !root.join("mods/usage").exists();
+    let packages = if usage {
+        vec![USAGE.into()]
+    } else {
+        vec![]
+    };
+    let roots = Roots::bundled(root.into(), packages, AppLayer {
         path: dir.path().into(),
         keep: vec![owner.into()],
     });

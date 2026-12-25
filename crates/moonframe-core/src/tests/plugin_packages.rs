@@ -757,7 +757,7 @@ fn usage_takes_the_look_its_settings_pick_in_both_apps() {
         json!({
             "id": id, "name": name, "used": used, "severity": severity, "stale": false,
             "windows": [{ "title": "5-hour", "label": format!("5h {}%", (used * 100.) as u32),
-                "left": 1. - used, "resets_in": "1h 20m" }],
+                "used": used, "left": 1. - used, "resets_in": "1h 20m" }],
             "balances": [], "sections": [],
         })
     };

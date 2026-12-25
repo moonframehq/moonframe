@@ -46,8 +46,12 @@ local function mark(provider: any)
 	return ui.text { provider.name, class = "status-label" }
 end
 
--- What a service with no number to show says instead.
+-- What a service with no usage percentage says instead; nil when it has one,
+-- even beside a balance.
 local function plain(provider: any): string?
+	if provider.used ~= nil then
+		return nil
+	end
 	local balance = provider.balances and provider.balances[1]
 	if balance then
 		return `{balance.label}: {balance.text}`
@@ -55,16 +59,25 @@ local function plain(provider: any): string?
 		return "Allow access"
 	elseif provider.error then
 		return "Unavailable"
-	elseif provider.used == nil then
-		return "No usage yet"
 	end
-	return nil
+	return "No usage yet"
 end
 
--- Its tightest window, with when it resets.
+-- The window nearest its limit: the one `provider.used` comes from.
+local function nearest(provider: any): any
+	local found = nil
+	for _, window in provider.windows or {} do
+		if window.used and (found == nil or window.used > found.used) then
+			found = window
+		end
+	end
+	return found
+end
+
+-- Its tightest window, with when that window resets.
 local function tightest(provider: any): string
-	local first = provider.windows and provider.windows[1]
-	local reset = first and first.resets_in and ` · resets {first.resets_in}` or ""
+	local window = nearest(provider)
+	local reset = window and window.resets_in and ` · resets {window.resets_in}` or ""
 	return `{provider.name} {percent(provider.used or 0)}{reset}`
 end
 

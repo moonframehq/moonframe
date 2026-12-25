@@ -273,8 +273,8 @@ fn two(codex: &str) -> Value {
         json!({
             "id": id, "name": name, "used": used, "severity": severity, "stale": false,
             "windows": [
-                { "title": "5-hour", "label": labels[0], "left": 1. - used, "resets_in": "1h 20m" },
-                { "title": "Weekly", "label": labels[1], "left": 0.5, "resets_in": "2d 3h" },
+                { "title": "5-hour", "label": labels[0], "used": used, "left": 1. - used, "resets_in": "1h 20m" },
+                { "title": "Weekly", "label": labels[1], "used": 0.5, "left": 0.5, "resets_in": "2d 3h" },
             ],
             "balances": [], "sections": [],
         })
@@ -345,4 +345,31 @@ fn quiet_shows_only_its_mark_while_every_service_is_fine_and_still_opens() {
     assert!(!line_says(&workspace, "Claude"));
     open(&mut workspace);
     refresh_is_reachable(sheet(&workspace));
+}
+
+#[test]
+fn the_compact_looks_name_the_nearest_window_and_keep_it_beside_a_balance() {
+    // The weekly window is the nearer, though the session comes first, and
+    // the service has a balance too.
+    let codex = json!({
+        "id": "codex", "name": "Codex", "used": 0.88, "severity": "warning", "stale": false,
+        "windows": [
+            { "title": "5-hour", "label": "5h 30%", "used": 0.3, "left": 0.7, "resets_in": "1h 20m" },
+            { "title": "Weekly", "label": "Week 88%", "used": 0.88, "left": 0.12, "resets_in": "2d 3h" },
+        ],
+        "balances": [{ "label": "Credits", "text": "$12.00" }],
+        "sections": [],
+    });
+    let data = json!({
+        "host": "local", "busy": false, "age": 0,
+        "providers": [codex], "headline": ["codex"],
+    });
+    let (_dir, mut workspace) = app(&data);
+    pick(&mut workspace, "quiet");
+    assert!(line_says(&workspace, "Codex 88% · resets 2d 3h"));
+    pick(&mut workspace, "pills");
+    assert!(line_says(&workspace, "88%"));
+    assert!(!line_says(&workspace, "Credits: $12.00"));
+    pick(&mut workspace, "tightest");
+    assert!(line_says(&workspace, "88%"));
 }
