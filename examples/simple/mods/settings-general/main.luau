@@ -22,9 +22,10 @@ return mod<<State>> {
 	styles = { [".settings-body"] = { padding = { 20, 24 } } },
 
 	agents = {
+		-- The shortcut asks: its keys no longer reach any other app.
 		commands = {
 			{ name = "set_menu_bar", about = "Show Simple in the macOS menu bar, to open a new chat window from any app, or take it away.", msg = "menu-bar", value = "on or off" },
-			{ name = "set_new_chat_shortcut", about = "Set the shortcut that opens a new chat window from any app (macOS). Look again after: `shortcut_state` says if another app has it, `problem` why it was refused.", msg = "shortcut", value = "two modifiers of ctrl, alt, shift and cmd with a key, such as ctrl-alt-n, or a function key such as f6; or off" },
+			{ name = "set_new_chat_shortcut", about = "Set the shortcut that opens a new chat window from any app (macOS). Look again after: `shortcut_state` says if another app has it, `problem` why it was refused.", msg = "shortcut", value = "two modifiers of ctrl, alt, shift and cmd with a key, such as ctrl-alt-n, or a function key such as f6; or off", asks = true },
 		},
 		tells = function(state: State, app)
 			local keys = app.chat and app.chat.new_chat_keys
@@ -35,6 +36,9 @@ return mod<<State>> {
 				shortcut_state = keys and app.hotkeys and app.hotkeys[keys],
 				problem = state.problem,
 			}
+		end,
+		question = function(_, _, _, value: string?): string?
+			return if value == "off" then "Take away the shortcut that opens a new chat?" elseif value then `Open a new chat with “{value}” in every app? Other apps no longer get those keys.` else nil
 		end,
 	},
 

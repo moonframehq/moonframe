@@ -186,6 +186,11 @@ fn settings_sets_both_and_so_does_an_agent() {
     let sent = agent(&mut ws, PAGE, "set_menu_bar", "off");
     assert_eq!(heard(&sent, "chat", "menu_bar"), Some(false.into()));
     assert!(agent(&mut ws, PAGE, "set_menu_bar", "maybe").is_empty());
+    // Its keys are taken from every other app: only after a yes.
+    let command = "set_new_chat_shortcut";
+    assert!(ws.agent_command(PAGE, command, Some("f6"), false).is_err());
+    let (question, _) = ws.agent_question(PAGE, command, Some("f6")).unwrap();
+    assert!(question.contains("“f6” in every app"), "{question}");
     let sent = agent(&mut ws, PAGE, "set_new_chat_shortcut", "f6");
     assert_eq!(heard(&sent, "chat", "new_chat_keys"), Some("f6".into()));
     let sent = agent(&mut ws, PAGE, "set_new_chat_shortcut", "off");

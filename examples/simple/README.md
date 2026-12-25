@@ -98,8 +98,9 @@ not installed, with the first agent that is.
   decides what asks. It is off again after a relaunch.
 - What you can do in the app, its agent can when you ask: show another chat,
   hide the window, start a chat, make one a favorite, change a setting, click and fill the window it built. The app
-  asks you before it ends a chat, changes the model, or sets what could delete chats. How much it may do without asking,
-  and the answers to its questions, stay yours (`agents` in `main.luau`).
+  asks you before it ends a chat, changes the model, or sets the shortcut or
+  what could delete chats. How much it may do without asking, and the answers
+  to its questions, stay yours (`agents` in `main.luau`).
 - The brain in the bar has your memories: what you, or an agent you asked,
   wanted kept for later chats. It shows once there is one, with a dot when an
   agent saved another since you last looked. Search them, correct them in place, and forget
@@ -217,8 +218,8 @@ not installed, with the first agent that is.
   The first four are Simple's own (`mods/settings-general`,
   `mods/settings-accounts`, `mods/settings-tools`, `mods/settings-chats`, with
   `region = "settings"`), and an agent can change what is on them when you ask.
-  The app asks you first before what deletes chats, or changes a server or who
-  may use an account, and you sign in to accounts yourself. The last two are the
+  The app asks you first before what deletes chats, sets the shortcut, or
+  changes a server or who may use an account, and you sign in to accounts yourself. The last two are the
   app's, and yours alone to change: who may read what you do here, and what code
   is installed. No installed package can bring a mod whose
   name starts with `settings-`.
