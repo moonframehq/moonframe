@@ -15,6 +15,8 @@ pub(crate) const MAX_CONTEXT: usize = 64 * 1024;
 /// The actions a message may ask for, by the key that names each; the
 /// first key a message carries is its action.
 pub(crate) const ACTIONS: &[&str] = &[
+    // Before `answer`, which one of its messages carries too.
+    "tools",
     "tool_output",
     "start",
     "warm",

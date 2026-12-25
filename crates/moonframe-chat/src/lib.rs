@@ -87,8 +87,9 @@
 //! moonframe-chat-view's `ChatView`): whole for the chats shown, its last
 //! rows for the others. With `[settings] raw = true` a chat also carries
 //! herdr's own `transcript` (see `project`). `host` is the computer a chat runs
-//! on, nil for this one: `{ id, name, away?, mod? }`, with why it can't be
-//! reached now and the mod its window runs as. `hosts` are the user's others:
+//! on, nil for this one: `{ id, name, away?, mod?, tools }`, with why it can't be
+//! reached now, the mod its window runs as, and what of this computer its agent
+//! may use, which `{ tools = chat, .. }` changes (see `remote::tools`). `hosts` are the user's others:
 //! `{ id, name, state, error?, agents?, controls? }`, with `state` `"unknown"
 //! "looking" "failed" "ready"`. `default` is the agent a new
 //! chat starts with: `[settings] agent`, or while that is not installed here
@@ -611,7 +612,7 @@ impl Drop for Chats {
     fn drop(&mut self) {
         let mut state = lock(&self.state);
         state.detached = true;
-        state.remote.wake_all();
+        state.hang_up();
         let recordings: Vec<Chat> = state
             .chats
             .extract_if(.., |chat| chat.agent == recording::AGENT)
@@ -711,6 +712,7 @@ impl Chats {
                 .map(Some)
             },
             "look_host" => self.look_host(message),
+            "tools" => self.set_tools(host, (from, owner), message),
             "start" => self.start_chat(host, owner, message).map(Some),
             "warm" => {
                 // Nothing waits on it: a chat it can't start ahead says why
@@ -832,6 +834,7 @@ fn send_command(
     let (command, answered) = auto::mark(state, id, command);
     let suggests = state.suggests;
     let waits = hold::waits(state, id, &command);
+    let restarts = state.chat(id).is_some_and(Chat::restarts);
     let chat = state
         .chat_mut(id)
         .filter(|chat| chat.owner == owner(from))
@@ -845,7 +848,7 @@ fn send_command(
                 return Err("the chat's program did not take it".to_owned());
             }
         },
-        None if !matches!(chat.phase, Phase::Starting | Phase::Reconnecting) => {
+        None if !restarts && !matches!(chat.phase, Phase::Starting | Phase::Reconnecting) => {
             return Err("the chat is not running".to_owned());
         },
         _ => {
