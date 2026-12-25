@@ -48,6 +48,7 @@ pub(crate) const ACTIONS: &[&str] = &[
     "open_past",
     "viewing",
     "read",
+    "read_chat",
     "move",
     "new_folder",
     "rename_folder",

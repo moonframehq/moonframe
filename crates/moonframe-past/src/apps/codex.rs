@@ -1,7 +1,7 @@
 //! Codex: `sessions/<year>/<month>/<day>/rollout-<time>-<id>.jsonl`.
 
 use {
-    super::{App, Chat, Found, files},
+    super::{App, Chat, Each, Found, Look, files},
     crate::text,
     serde_json::Value,
     std::path::Path,
@@ -13,6 +13,23 @@ pub(super) fn find(dir: &Path) -> Vec<Found> {
     })
 }
 
+/// What `role` said in `line`.
+fn message(line: &Value, role: &str) -> Option<String> {
+    let message = &line["payload"];
+    (message["type"] == "message" && message["role"] == role)
+        .then(|| text::content(&message["content"]))
+}
+
+pub(super) fn said(one: &Found, look: &Look, each: &mut Each<'_>) {
+    text::each(&one.path, look, |line| {
+        if let Some(text) = message(line, "user") {
+            each(true, &text)
+        } else {
+            message(line, "assistant").is_none_or(|text| each(false, &text))
+        }
+    });
+}
+
 pub(super) fn read(one: &Found) -> Option<Chat> {
     let mut lines = text::begins(&one.path).ok()?;
     // Its first releases wrote no folder, without which none can go on.
@@ -22,16 +39,11 @@ pub(super) fn read(one: &Found) -> Option<Chat> {
     if about["source"].is_object() || about["source"] == "exec" {
         return None;
     }
-    let said = |line: &Value, role: &str| {
-        let message = &line["payload"];
-        (message["type"] == "message" && message["role"] == role)
-            .then(|| text::content(&message["content"]))
-    };
-    let title = lines.find_map(|line| text::typed(&said(&line, "user")?))?;
+    let title = lines.find_map(|line| text::typed(&message(&line, "user")?))?;
     let tail = text::tail(&one.path).ok()?;
     let reply = text::lines(&tail)
         .rev()
-        .find_map(|line| text::shown(&said(&line, "assistant")?));
+        .find_map(|line| text::shown(&message(&line, "assistant")?));
     Some(Chat {
         session: about["id"].as_str()?.to_owned(),
         cwd: about["cwd"].as_str()?.to_owned(),

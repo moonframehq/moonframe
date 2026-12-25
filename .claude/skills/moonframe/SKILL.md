@@ -996,7 +996,8 @@ return component {
   as `to = "<component>#<id>"` (`"tabbed#main"`).
 - `guarded = true` lets only its own controls, the module that draws it,
   what it draws, the app, providers and topics message it: for one a
-  provider trusts, since what drives it would borrow its rights.
+  provider trusts, since what drives it would borrow its rights. `"alone"`
+  refuses the module that draws it too, which then has only its props.
 - An instance not drawn (a hidden tab) is dropped from memory; its saved
   state brings it back where it was when it is drawn again. `leave =
   function(state, props) return { { to = ..., msg = ... } } end` sends what

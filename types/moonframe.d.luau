@@ -5632,8 +5632,9 @@ export type Component<Props> = {
 	subscribe: { string }?,
 	-- With `update`: only its own controls, the module that draws it, what
 	-- it draws, the app, providers and topics may message it. For one a
-	-- provider trusts, as what drives it would borrow its rights.
-	guarded: boolean?,
+	-- provider trusts, as what drives it would borrow its rights. "alone"
+	-- refuses the module that draws it too, which then has only its props.
+	guarded: (boolean | "alone")?,
 	tab: TabEntry?,
 }
 
