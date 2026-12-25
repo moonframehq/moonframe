@@ -278,6 +278,18 @@ fn a_chat_is_read_beside_the_list_and_gone_on_with() {
     assert_eq!(state.get("shell").and_then(Data::as_f64), Some(1.0));
     told(&mut ws, json!("escape"));
     assert!(!shown(&ws).contains("Open Chat"));
+    // The window around it, which an agent wrote, can't press the button.
+    told(&mut ws, json!({ "open": "claude:s-1" }));
+    ws.take_outbox();
+    ws.send("window-1", CHATS, "go-on".into());
+    assert!(asked(&mut ws, "past", "carry_on").is_empty());
+    let problems = ws.problems();
+    assert!(
+        problems
+            .iter()
+            .any(|(who, error)| *who == "window-1" && error.to_string().contains("guarded")),
+        "{problems:?}"
+    );
 }
 
 #[test]

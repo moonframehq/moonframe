@@ -419,8 +419,9 @@ return component {
 	},
 	example = { id = "example", days = 7 },
 
-	-- The agent whose window draws it gets nothing said in a chat from it.
-	guarded = true,
+	-- An agent wrote the window that draws it. That gets nothing said in a
+	-- chat, and can't press its buttons, such as the one that starts an agent.
+	guarded = "alone",
 
 	subscribe = { "simple/chats" },
 
