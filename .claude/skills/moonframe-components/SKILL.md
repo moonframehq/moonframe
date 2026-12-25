@@ -1331,7 +1331,7 @@ A whole mod using it, with state: `app/components/demos/call-stage.luau`.
 | Prop | Meaning |
 | --- | --- |
 | `cursor` | the text is still being written: new words fade in, open marks style what follows them, and a dot follows the last word |
-| `id` | keeps the machines it shows apart from another answer's in the same mod (a message's id) |
+| `id` | the answer's own id, unique in the mod (a message's): with it, a line that is only `[label](machine:NAME)` shows that machine's screen; without, it stays a link |
 | `link` | message a link click sends, with `url` added, as `markdown` sends it |
 | `text` | the markdown; a `[label](cite:source)` link draws a source chip, and a line that is only `[label](machine:NAME)` that Sheprd virtual machine's screen, live |
 | `to` | mod to send `link` to, if not the drawing one |
