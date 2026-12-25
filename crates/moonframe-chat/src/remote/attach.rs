@@ -25,14 +25,14 @@ const LONGEST: Duration = Duration::from_secs(60);
 const SAID: u64 = 8 << 10;
 
 /// What a chat's thread needs, read from the state together.
-struct Goal {
+pub(super) struct Goal {
     bell: Arc<Bell>,
     endpoint: EndpointId,
-    host: String,
-    hosts: Hosts,
+    pub(super) host: String,
+    pub(super) hosts: Hosts,
     lines: Arc<Lines>,
     name: String,
-    place: Place,
+    pub(super) place: Place,
     /// How often [`Goal::bell`] rang by then.
     rung: u64,
 }
@@ -47,7 +47,7 @@ enum Went {
     // keep-sorted end
 }
 
-fn goal(state: &State, id: &str) -> Option<Goal> {
+pub(super) fn goal(state: &State, id: &str) -> Option<Goal> {
     if state.detached {
         return None;
     }

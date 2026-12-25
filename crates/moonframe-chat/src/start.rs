@@ -8,7 +8,7 @@ use {
     },
     moonframe_providers::Handle,
     serde_json::{Value, json},
-    std::{path::Path, sync::Arc},
+    std::{borrow::Cow, path::Path, sync::Arc},
 };
 
 /// What `{ start = .. }` and `{ warm = .. }` ask for.
@@ -28,9 +28,19 @@ impl Chats {
     /// Reads `message`, whose `action` names the agent.
     pub(crate) fn ask(&self, message: &Value, action: &str) -> Result<Ask, String> {
         let text = |key: &str| message.get(key).and_then(Value::as_str);
-        let agent = match text(action).filter(|agent| !agent.is_empty()) {
-            Some(agent) => agent.to_owned(),
-            None => missing::default(&self.default_agent, &lock(&self.state).agents).to_owned(),
+        let host = text("host").filter(|host| !host.is_empty());
+        let agent = match (text(action).filter(|agent| !agent.is_empty()), host) {
+            (Some(agent), _) => agent.to_owned(),
+            (None, None) => {
+                missing::default(&self.default_agent, &lock(&self.state).agents).to_owned()
+            },
+            (None, Some(host)) => {
+                let prefers = text("prefers").unwrap_or(&self.default_agent);
+                let state = lock(&self.state);
+                let there = state.remote.hosts.offers(host).iter();
+                let there: Vec<String> = there.map(|offer| offer.agent.clone()).collect();
+                missing::default(prefers, &there).to_owned()
+            },
         };
         if agent == recording::AGENT && self.fixture.is_none() {
             return Err(self
@@ -44,20 +54,27 @@ impl Chats {
         {
             return Err(format!("`{agent}` is not an agent's name"));
         }
-        let host = text("host").filter(|host| !host.is_empty());
+        // Its own mode, now that the agent is known.
+        let mut message = Cow::Borrowed(message);
+        if message.get("mode").is_none()
+            && let Some(mode) = message.get("modes").and_then(|modes| modes.get(&agent))
+        {
+            let mode = mode.clone();
+            message.to_mut()["mode"] = mode;
+        }
         let settings = {
             let state = lock(&self.state);
             let offers = match host {
                 Some(host) => state.remote.hosts.offers(host),
                 None => &state.offers,
             };
-            offers::settings(message, &agent, offers)?
+            offers::settings(&message, &agent, offers)?
         };
         Ok(Ask {
             cwd: text("cwd").map(str::to_owned),
             host: host.map(str::to_owned),
             settings,
-            context: commands::context_of(message)?,
+            context: commands::context_of(&message)?,
             load: text("load").map(str::to_owned),
             agent,
         })

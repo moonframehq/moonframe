@@ -116,7 +116,7 @@ fn a_bell_rung_before_the_wait_is_heard() {
 }
 
 #[test]
-fn an_agent_there_changes_its_own_window_alone_unasked() {
+fn only_edits_of_its_own_window_may_go_unasked() {
     let cwd = format!("/home/me/.local/state/moonframe/chats/{KEY}/window-3");
     let asked = |path: &str, kind: &str| -> Transcript {
         let mut transcript = serde_json::to_value(Transcript::new("Claude")).unwrap();
@@ -128,7 +128,7 @@ fn an_agent_there_changes_its_own_window_alone_unasked() {
             "options": [{ "id": "yes", "name": "Yes", "kind": "allow_once" }] }]);
         serde_json::from_value(transcript).unwrap()
     };
-    let answers = |path: &str, kind: &str| own::answers_there(&asked(path, kind), &cwd).len();
+    let answers = |path: &str, kind: &str| own::edits_there(&asked(path, kind), &cwd).len();
     assert_eq!(answers(&format!("{cwd}/main.luau"), "edit"), 1);
     assert_eq!(answers(&format!("{cwd}/components/row.luau"), "edit"), 1);
     assert_eq!(answers(&format!("{cwd}/main.luau"), "execute"), 0);
@@ -142,5 +142,35 @@ fn an_agent_there_changes_its_own_window_alone_unasked() {
     ] {
         assert_eq!(answers(&other, "edit"), 0, "{other}");
     }
-    assert!(own::answers_there(&asked("~/x/main.luau", "edit"), "~/x").is_empty());
+    assert!(own::edits_there(&asked("~/x/main.luau", "edit"), "~/x").is_empty());
+}
+
+#[test]
+fn chats_that_name_no_window_keep_theirs_apart() {
+    let place = || Place::new(&EndpointId::random(), "work-1");
+    let (one, other) = (place(), place());
+    assert_eq!(one.window(), other.window());
+    assert_ne!(one.key(), other.key());
+}
+
+#[test]
+fn a_start_there_takes_an_agent_that_is_there_in_its_own_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let (chats, ..) = away(dir.path());
+    let ask = |start: &str| {
+        let start = json!({ "start": start, "host": "box", "prefers": "claude",
+            "modes": { "claude": "default", "codex": "read-only" } });
+        chats.ask(&start, "start").unwrap()
+    };
+    let mode = |ask: &Ask| ask.settings.clone().unwrap_or_default();
+    // Not looked at yet: the one preferred.
+    let first = ask("");
+    assert_eq!(first.agent, "claude");
+    assert!(mode(&first).contains("default"), "{}", mode(&first));
+    lock(&chats.state).remote.hosts.found("box", &["codex"]);
+    let next = ask("");
+    assert_eq!(next.agent, "codex");
+    assert!(mode(&next).contains("read-only"), "{}", mode(&next));
+    // One picked is never another.
+    assert_eq!(ask("claude").agent, "claude");
 }

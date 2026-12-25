@@ -79,6 +79,13 @@ impl Hosts {
         Some(known.1.clone())
     }
 
+    /// As the computer `id` had said it has `agents`.
+    #[cfg(test)]
+    pub(super) fn found(&mut self, id: &str, agents: &[&str]) {
+        let offers = offers::parse(&agents.join("\n"));
+        self.looks.insert(id.to_owned(), Look::Ready(offers));
+    }
+
     /// What `agent` offers on the computer `id`.
     pub(crate) fn offers(&self, id: &str) -> &[Offer] {
         match self.looks.get(id) {

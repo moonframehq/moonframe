@@ -28,6 +28,12 @@
 //!   another agent started. With `builds = true` an agent changes the
 //!   window whose folder it works in, and reads the app's components, without
 //!   asking (see `own`).
+//!   `host = "<id>"` starts it on another of the user's computers, one of
+//!   `app.chat.hosts` (see `remote`), in a folder of its own there. With it
+//!   `start = ""` starts the agent `prefers` names, or, where that computer
+//!   lacks it, one it has; `modes[agent]` is then the mode it starts in.
+//! - `{ look_host = "<id>" }` asks such a computer which agents it has;
+//!   `{ look_host = true }` reads which computers there are.
 //! - `{ warm = "<agent>", .. }`, with what `start` takes but `load` and
 //!   `context`, starts the agent ahead: the next `start` that asks for the
 //!   same takes it, with no wait (see `warm`). Not answered.
@@ -70,15 +76,19 @@
 //! - Anything else looks for agents again and publishes.
 //!
 //! `app.chat` is `{ available, reason?, warning?, program, agents, default,
-//! cwd, chats, controls, list_only_mods? }`, where `controls[agent]` is `{ name,
+//! cwd, chats, controls, hosts, list_only_mods? }`, where `controls[agent]` is `{ name,
 //! mode?, model?, effort?, settings }`, the pickers of a chat not started yet, in the shape
 //! of a chat's `view` (none before the agent first ran); a chat is `{ id,
 //! owner, agent, cwd, created, status, error?, session?, favorite, waiting,
-//! view? }`, with `status` `"starting" "live" "reconnecting" "ended"
+//! view?, host? }`, with `status` `"starting" "live" "reconnecting" "ended"
 //! "failed"`, `waiting` while its agent asks something, and `view` what a view draws (see
 //! moonframe-chat-view's `ChatView`): whole for the chats shown, its last
 //! rows for the others. With `[settings] raw = true` a chat also carries
-//! herdr's own `transcript` (see `project`). `default` is the agent a new
+//! herdr's own `transcript` (see `project`). `host` is the computer a chat runs
+//! on, nil for this one: `{ id, name, away?, mod? }`, with why it can't be
+//! reached now and the mod its window runs as. `hosts` are the user's others:
+//! `{ id, name, state, error?, agents?, controls? }`, with `state` `"unknown"
+//! "looking" "failed" "ready"`. `default` is the agent a new
 //! chat starts with: `[settings] agent`, or while that is not installed here
 //! the first that is (see `missing`). `[settings] keep` is how many
 //! chats are remembered (24, at most 200) before the oldest ended ones go.

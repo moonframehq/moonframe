@@ -16,6 +16,8 @@ use {
 
 /// Where a connection's process id is, to cut it.
 const LINE: &str = "line";
+/// Where the chat there works, how its last request was answered.
+const ALLOWED: &str = "allowed";
 
 /// `sheprd-acp multiplex`: each stream is a connection to one chat.
 pub(crate) fn multiplex() {
@@ -59,6 +61,48 @@ fn copy(from: &mut impl Read, to: &mut impl Write) -> io::Result<()> {
         }
         to.write_all(&bytes[..read])?;
     }
+}
+
+/// What a prompt `edit <file>` has the agent ask for: a change of that file in
+/// the folder it works in.
+pub(crate) fn edit(prompt: &str, id: u64) -> Vec<Change> {
+    let Some(name) = prompt.strip_prefix("edit ") else {
+        return Vec::new();
+    };
+    let path = std::env::current_dir().unwrap().join(name);
+    let entry = json!({ "id": id, "kind": { "type": "tool", "call_id": name, "title": "Edit",
+        "kind": "edit", "status": "pending", "locations": [path],
+        "content": [{ "type": "diff", "path": path, "new": "x" }] } });
+    let asked = json!({ "id": 7, "title": "Edit", "call_id": name,
+        "options": [{ "id": "yes", "name": "Yes", "kind": "allow_once" }] });
+    vec![
+        Change::Push {
+            entry: serde_json::from_value(entry).unwrap(),
+        },
+        Change::PermissionAsked {
+            permission: serde_json::from_value(asked).unwrap(),
+        },
+    ]
+}
+
+/// The app answered: it is no longer asked, and a file says how.
+pub(crate) fn allowed(
+    transcript: &mut Transcript,
+    cursor: &mut Cursor,
+    id: herdr_chat_protocol::CommandId,
+    option: &str,
+) -> Vec<ServerMessage> {
+    fs::write(Path::new(ALLOWED), option).unwrap();
+    let change = Change::PermissionResolved {
+        id: transcript.permissions[0].id,
+    };
+    cursor.seq += 1;
+    transcript.apply(&change).unwrap();
+    let cursor = *cursor;
+    vec![
+        ServerMessage::Change { change, cursor },
+        ServerMessage::Ack { id, rejected: None },
+    ]
 }
 
 /// The other computer, whose home is `home`; `off` in it means it is.
@@ -191,8 +235,33 @@ pub(crate) fn a_chat_on_another_computer_outlives_what_happens_to_it(folder: &Pa
     // Its agent writes a window, which is read as the turn ends.
     fs::write(cwd.join("main.luau"), "return {}\n").unwrap();
     app.send(&json!({ "prompt": "three", "chat": chat }));
-    let kept = user.join("mods/window-1/remote/main.luau");
+    // Kept under the chat's own key, as its folder there is.
+    let key = there.chat().file_name().unwrap().to_owned();
+    let kept = user
+        .join("mods/window-1/remote")
+        .join(key)
+        .join("main.luau");
     app.wait("the window", |_| fs::read_to_string(&kept).ok());
+
+    // It edits that window unasked, but not a link in it, which could be any
+    // file there.
+    app.send(&json!({ "prompt": "edit main.luau", "chat": chat }));
+    let answered = cwd.join(ALLOWED);
+    app.wait("the edit is allowed", |_| {
+        fs::read_to_string(&answered).ok()
+    });
+    app.chat("it is no longer asked", |chat| chat["waiting"] != true);
+    fs::remove_file(&answered).unwrap();
+    symlink(there.home.join("other"), cwd.join("odd.luau")).unwrap();
+    app.anew();
+    app.send(&json!({ "prompt": "edit odd.luau", "chat": chat }));
+    app.chat("it asks", |chat| chat["waiting"] == true);
+    let until = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < until {
+        app.chats.tick(&app.host);
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!answered.exists());
 
     // It is off, which is said, and what was said stays.
     app.anew();

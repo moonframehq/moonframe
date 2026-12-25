@@ -61,7 +61,7 @@ records and done when it is next reached.
 
 The agent writes `main.luau` in its own folder there. This computer *reads* it:
 after a turn, and after a tool that wrote, one script answers with the files,
-or "same". They go to `mods/window-<n>/remote/` in the profile, and nowhere
+or "same". They go to `mods/window-<n>/remote/<key>/` in the profile, and nowhere
 else: only `<name>.luau` and `components/<name>.luau`, plain names, UTF-8, at
 most 64 files and 4 MiB, no link followed on either side. The host never opens
 a connection to this computer and never names a path here.
@@ -81,8 +81,8 @@ versions, saved UIs, and the app's own tools and check command.
 - A host is less trusted than an agent here. All it sends is chat protocol,
   drawn as any chat, and the window's files, checked as above.
 - Its agent gets none of the app's MCP servers, accounts, memories or schedules.
-- Edits of its own window are allowed there without asking, by the path the
-  chat names. All else asks. What an answer allows happens on that host only.
+- Edits of its own window are allowed there without asking, once a script there
+  said that no file the edit names is a link. All else asks. What an answer allows happens on that host only.
 - Files attached to a prompt are copied to the host, as the user attached them
   to that chat.
 - Host keys are checked by Sheprd's rules; one never seen is not accepted here.

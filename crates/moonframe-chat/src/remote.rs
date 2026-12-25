@@ -21,6 +21,7 @@
 
 // keep-sorted start
 mod attach;
+mod edits;
 mod ending;
 mod hosts;
 mod mux;
@@ -37,7 +38,7 @@ pub(crate) use {
 
 use {
     crate::{Chat, Chats, Phase, Shared, State, lock, place, send, start::Ask},
-    herdr_chat_protocol::{Attachment, Command, EndpointId},
+    herdr_chat_protocol::{Attachment, Command, EndpointId, PermissionId},
     hosts::Hosts,
     moonframe_providers::Handle,
     serde_json::{Value, json},
@@ -67,6 +68,8 @@ pub(crate) struct Host {
     /// The mod of the chat's window.
     pub(crate) shown: Option<String>,
     pulled: window::Pulled,
+    /// The edits its agent asked for that were looked at there.
+    looked: Vec<PermissionId>,
 }
 
 impl Host {
@@ -104,6 +107,7 @@ impl Chat {
             host.refused = false;
             if !std::mem::replace(&mut host.heard, true) {
                 host.pulled.again();
+                host.looked.clear();
             }
         }
     }
@@ -263,9 +267,13 @@ impl Chats {
             .filter(|chat| chat.host.is_some() && chat.phase == Phase::Live)
             .filter_map(|chat| window::due(chat).then(|| chat.id.clone()))
             .collect();
+        let asked = edits::due(&mut state);
         drop(state);
         for id in due {
             attach::pull(&self.state, host, id);
+        }
+        for (id, edit) in asked {
+            edits::look(&self.state, host, id, edit);
         }
     }
 

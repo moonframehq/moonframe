@@ -86,11 +86,13 @@ pub(super) fn due(chat: &mut Chat) -> bool {
 }
 
 /// The folder here that holds the window of a chat whose folder there is
-/// `cwd`.
+/// `cwd`. It is that chat's alone: others may work in a window of the same
+/// name, on this or that computer.
 pub(crate) fn folder(cwd: &str) -> Option<PathBuf> {
     let window = Place::of(cwd)?;
     let user = place::user(moonframe_providers::editable()?)?;
-    Some(user.join("mods").join(window.window()).join(FOLDER))
+    let here = user.join("mods").join(window.window());
+    Some(here.join(FOLDER).join(window.key()))
 }
 
 /// Reads the window of a chat at `there` into `into`, unless it is as `had`

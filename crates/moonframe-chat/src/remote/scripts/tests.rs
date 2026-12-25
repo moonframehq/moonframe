@@ -159,3 +159,25 @@ fn what_a_chat_starts_with_is_never_run_by_the_shell() {
     assert!(named >= 3);
     assert_eq!(script.matches(&quoted).count(), named);
 }
+
+#[test]
+fn a_file_that_is_a_link_is_not_the_windows() {
+    let home = tempfile::tempdir().unwrap();
+    // As the script that starts a chat says it: with links followed.
+    let root = home.path().canonicalize().unwrap();
+    let folder = root.join(place().cwd().trim_start_matches("~/"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let there = Place::of(folder.to_str().unwrap()).unwrap();
+    let ask = |name: &str| {
+        let path = folder.join(name).to_str().unwrap().to_owned();
+        run(home.path(), &plain(&there, &[path])).1
+    };
+    assert_eq!(ask("main.luau"), "plain\n", "one being made");
+    std::fs::write(folder.join("main.luau"), "x").unwrap();
+    assert_eq!(ask("main.luau"), "plain\n");
+    assert_eq!(ask("components/row.luau"), "plain\n");
+    std::os::unix::fs::symlink(root.join(".bashrc"), folder.join("a.luau")).unwrap();
+    assert_eq!(ask("a.luau"), "");
+    std::os::unix::fs::symlink(&root, folder.join("components")).unwrap();
+    assert_eq!(ask("components/row.luau"), "");
+}

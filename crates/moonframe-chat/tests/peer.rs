@@ -135,6 +135,11 @@ fn serve(args: &[String]) {
                     id,
                     command: Command::Prompt { text, .. },
                 } => {
+                    let next = transcript.entries.last().map_or(1, |last| last.id.0 + 1);
+                    #[cfg(unix)]
+                    let edit = remote::edit(&text, next + 2);
+                    #[cfg(not(unix))]
+                    let edit = Vec::new();
                     let heard = format!("heard {text}");
                     let said = [
                         EntryKind::User {
@@ -147,7 +152,6 @@ fn serve(args: &[String]) {
                     ];
                     let status = |status| Change::Status { status };
                     let mut changes = vec![status(Status::Working)];
-                    let next = transcript.entries.len() as u64 + 1;
                     for (kind, id) in said.into_iter().zip(next..) {
                         let id = EntryId(id);
                         changes.push(Change::Push {
@@ -155,6 +159,7 @@ fn serve(args: &[String]) {
                         });
                     }
                     changes.push(status(Status::Idle));
+                    changes.extend(edit);
                     let mut answers = Vec::new();
                     for change in changes {
                         cursor.seq += 1;
@@ -164,6 +169,11 @@ fn serve(args: &[String]) {
                     answers.push(ServerMessage::Ack { id, rejected: None });
                     answers
                 },
+                #[cfg(unix)]
+                ClientMessage::Command {
+                    id,
+                    command: Command::Answer { option, .. },
+                } => remote::allowed(&mut transcript, &mut cursor, id, &option),
                 #[cfg(unix)]
                 ClientMessage::Command {
                     id,

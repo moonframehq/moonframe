@@ -80,6 +80,11 @@ impl Place {
         &self.window
     }
 
+    /// What no other chat's place has.
+    pub(crate) fn key(&self) -> &str {
+        &self.key
+    }
+
     /// `said` by a script as its folder, where it is this same place.
     pub(crate) fn found(&self, said: &str) -> Option<String> {
         let there = Self::of(said)?;
@@ -287,6 +292,22 @@ printf 'at %s\\n' \"$file\"
 ",
         place.lines(),
         shell_quote(name),
+    )
+}
+
+/// Says `plain` where the window's folder, its `components` and `paths`, files
+/// in them by name, are no links: an edit of them changes nothing else.
+pub(super) fn plain(place: &Place, paths: &[String]) -> String {
+    let paths: Vec<String> = paths.iter().map(|path| shell_quote(path)).collect();
+    format!(
+        "{}[ \"$(cd \"$dir\" && pwd -P)\" = \"$dir\" ] || exit 0
+for path in \"$dir/components\" {}; do
+  [ ! -L \"$path\" ] || exit 0
+done
+echo plain
+",
+        place.lines(),
+        paths.join(" "),
     )
 }
 
