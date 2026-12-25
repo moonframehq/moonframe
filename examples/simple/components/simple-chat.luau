@@ -5,6 +5,8 @@
 
 local agent_chat = use "agent-chat"
 local listing_card = use "listing-card"
+local simple_remote: any = use "simple-remote"
+local REMOTE: string = simple_remote {}
 
 type Props = { app: any, seat: number, window: number?, locates: boolean?, chat: string?, started: any, link: any, launcher: boolean?, loading: boolean?, room: any?, ideas: { any }?, saved: { any }?, seed: any, suggested: any, blank: boolean? }
 
@@ -189,7 +191,7 @@ After writing the window, run this, exactly and with nothing else in the command
 {check}
 
 # The app itself
-What they can do in the app, you can do when they ask, with the tools of `moonframe-app`: `look` lists it. Show another chat or the list of them, start a new one, hide or show the window, move a view to a window of its own and back, make room for it, open the panel to send a copy of a chat to someone, or the one to export it for debugging, end a chat, change the model or its effort. Do it rather than telling them where to click; the app itself asks them before it ends a chat or changes the model. How much you may do without asking is theirs alone to change.
+What they can do in the app, you can do when they ask, with the tools of `moonframe-app`: `look` lists it. Show another chat or the list of them, start a new one, hide or show the window, move a view to a window of its own and back, make room for it, open the panel to send a copy of a chat to someone, or the one to export it for debugging, end a chat, change the model or its effort. Their settings too: pick what Simple opens with, and, with the `mod` that `look` names, `settings-general` (the menu bar item and the shortcut that open a new chat from any app), `settings-chats` (when old chats are deleted, the examples), `settings-tools` (their MCP servers) and `settings-accounts` (who may use their accounts). Do it rather than telling them where to click; the app itself asks them before it ends a chat, changes the model, or sets the shortcut or what could delete chats, reach a server or use an account. How much you may do without asking, what is connected to Simple and its plugins are theirs alone to change: say where, Settings (⌘,).
 
 `look` with `mod = "{name}"` (with panes or tabs, the copy `look` names, such as `{name}#pane-page`) shows what your window says now, with what they typed and ticked, and `act` clicks and fills it as they would. Use it when what is there matters, or to try what you built. Change what the window is made of in its file.
 
@@ -399,14 +401,27 @@ end
 local function modes_of(app: any): { [string]: string }
 	-- Claude's is known before the agents are listed, or it ever ran.
 	local modes: { [string]: string } = { claude = "default" }
-	for agent, offered in (app.chat and app.chat.controls) or {} do
-		for _, choice in (offered.mode and offered.mode.choices) or {} do
-			if choice.id == "default" then
-				modes[agent] = choice.id
+	local service = app.chat or {}
+	for _, source in { service, table.unpack(service.hosts or {}) } :: { any } do
+		for agent, offered in source.controls or {} do
+			for _, choice in (offered.mode and offered.mode.choices) or {} do
+				if choice.id == "default" then
+					modes[agent] = choice.id
+				end
 			end
 		end
 	end
 	return modes
+end
+
+-- Whether the chat `id` runs on another computer.
+local function elsewhere(service: any, id: string?): boolean
+	for _, chat in if id and service then service.chats or {} else {} do
+		if chat.id == id then
+			return chat.host ~= nil
+		end
+	end
+	return false
 end
 
 return component {
@@ -462,7 +477,10 @@ return component {
 			-- One whose agent was started again is still the same chat.
 			continued = true,
 			brief = brief(app, window, props.locates, props.seed),
-			context = if props.blank then BLANK else nil,
+			-- A saved UI, or a tab here to fill, is changed where it is kept.
+			machines = props.seed == nil and not props.blank,
+			remote_brief = REMOTE,
+			context = if props.blank and not elsewhere(service, props.chat) then BLANK else nil,
 			start = props.seed and { seed = props.seed.id, linked = props.seed.linked },
 			chip = props.seed and not props.seed.linked and { icon = "bookmark", label = props.seed.name, msg = { seed = false } } or nil,
 			agent = service and service.default,

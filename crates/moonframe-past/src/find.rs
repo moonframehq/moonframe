@@ -102,6 +102,7 @@ impl Find {
             "looked": self.total - self.left.len(),
             "total": self.total,
             "reached": self.reached.map(stamp),
+            "reached_at": self.reached,
             "today": stamp(chrono::Utc::now().timestamp_millis()).get(..10),
             "more": more,
             "done": done,

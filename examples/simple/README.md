@@ -23,6 +23,14 @@ not installed, with the first agent that is.
   Feed refresh and chat delivery need Simple open. The local daemon keeps
   time and queues work while Simple is closed. See the
   [scheduler guide](../../docs/scheduler.md) for limits and recovery.
+- **View → Agents** is a map of every session Claude Code, Codex and Pi had on
+  this computer over the last week, in Simple or elsewhere: a bubble each, as
+  large as the time it worked, in a circle for each project, joined to the one
+  that started it. Drag the timeline or press Play to see the days go by, and
+  pick a session for who started it, what it started, and **Carry On Here**.
+  Their logs are read where they are, only once the map is on screen, and
+  nothing of them is copied (`mods/agents`, `providers/runs`). Right-click it
+  in the activity bar to keep it there.
 - The first time it opens as a launcher, on a new chat, and grows as you send,
   open a menu or write more than a line. Earlier chats are under Cmd-Y.
 - It reopens as you left it: the same chat with its window, or the prompt you
@@ -31,6 +39,9 @@ not installed, with the first agent that is.
   `providers/chat`); it is sent nothing. A new window opens as the launcher.
 - On macOS, closing its last window leaves it open, its agents working: click
   its Dock icon to have the window back as it was. Cmd-Q quits.
+- On macOS, Settings, under General, opens a new chat from any app: from Simple's
+  icon in the menu bar at the top of the screen, or by a shortcut you press there.
+  Both are off at first, and work with every window closed, until you quit.
 - Earlier Chats has every chat by date under Recent, whatever its folder, then
   Favorites, your folders and the examples. Drag a chat onto a folder, or use
   its `⋯` menu. A dot marks a chat whose agent finished while you were not
@@ -87,6 +98,15 @@ not installed, with the first agent that is.
   files in that window's folder, and the command that checks them. The
   components that came with the app it reads without asking too. A window
   can show a web page, so this also lets it reach the web.
+- A chat may run on another of your computers: pick it in the line under a new
+  chat's box, where Sheprd has one saved. Nothing is installed there; it needs
+  Sheprd's chat program and an agent. The chat goes on there while this
+  computer sleeps, is offline or has Simple closed, and is there again when you
+  are back; a computer that can't be reached says so, and what was said stays
+  readable. The window its agent makes is copied here and runs confined, as one
+  someone sent you: it reaches nothing of yours. That agent gets none of the
+  app's tools, accounts or memories, and works in a folder of its own,
+  `~/.local/state/moonframe/chats` there, which stays after you delete the chat.
 - When a turn ends, the agent may suggest up to three next messages over the
   box: click one to send it, Option-click to edit it first. **Auto** beside
   them sends the first one by itself, turn after turn, until the agent has
@@ -94,9 +114,10 @@ not installed, with the first agent that is.
   while you have something typed, and it answers no request: the mode still
   decides what asks. It is off again after a relaunch.
 - What you can do in the app, its agent can when you ask: show another chat,
-  hide the window, start a chat, make one a favorite, click and fill the window it built. The app
-  asks you before it ends a chat or changes the model. How much it may do without asking,
-  and the answers to its questions, stay yours (`agents` in `main.luau`).
+  hide the window, start a chat, make one a favorite, change a setting, click and fill the window it built. The app
+  asks you before it ends a chat, changes the model, or sets the shortcut or
+  what could delete chats. How much it may do without asking, and the answers
+  to its questions, stay yours (`agents` in `main.luau`).
 - The brain in the bar has your memories: what you, or an agent you asked,
   wanted kept for later chats. It shows once there is one, with a dot when an
   agent saved another since you last looked. Search them, correct them in place, and forget
@@ -206,13 +227,18 @@ not installed, with the first agent that is.
   provider can't fetch them yet. The agent uses the same `listing` for
   whatever else it lists, such as invoices or issues.
 - **Settings…** (⌘, or the app menu;
-  Ctrl-, on Linux and Windows) has five pages: the
+  Ctrl-, on Linux and Windows) has six pages: how a
+  new chat opens from other apps (macOS), the
   [accounts](#accounts) Simple is signed in to, its tools (the MCP servers the
   plug button also lists), how long chats are kept, what it is connected to and who may read it, with a
   switch for the agents and for each window, and Disconnect, and the plugins.
-  The first three are Simple's own (`mods/settings-accounts`,
-  `mods/settings-tools`, `mods/settings-chats`, with `region = "settings"`), the others the app's. No
-  agent can change any of them, and no installed package can bring a mod whose
+  The first four are Simple's own (`mods/settings-general`,
+  `mods/settings-accounts`, `mods/settings-tools`, `mods/settings-chats`, with
+  `region = "settings"`), and an agent can change what is on them when you ask.
+  The app asks you first before what deletes chats, sets the shortcut, or
+  changes a server or who may use an account, and you sign in to accounts yourself. The last two are the
+  app's, and yours alone to change: who may read what you do here, and what code
+  is installed. No installed package can bring a mod whose
   name starts with `settings-`.
 
 ## Accounts

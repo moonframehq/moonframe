@@ -11,6 +11,6 @@ kind     = "native"
 # Only the shell may ask, and `chats-window` where a chat's window, a UI saved
 # from one or the example draws it itself: a window an agent wrote is told
 # nothing, and can only have that component show the user their chats. A `*`
-# is a number.
+# is a number. The app Agents (mods/agents) asks only to carry one on.
 components = ["own-chats/chats-window", "saved-*/chats-window", "window-*/chats-window"]
-readers    = ["shell"]
+readers    = ["agents#shown", "shell"]

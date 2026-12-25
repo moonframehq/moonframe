@@ -14,6 +14,7 @@ fn compiled() -> std::collections::BTreeMap<String, bool> {
         // keep-sorted start
         "accounts",
         "acp",
+        "agent-map",
         "alacritty",
         "audio",
         "awake",
@@ -73,6 +74,7 @@ fn compiled() -> std::collections::BTreeMap<String, bool> {
         "projects",
         "prose",
         "restart",
+        "runs",
         "sealed",
         "secrets",
         "share",

@@ -23,6 +23,7 @@ impl Chats {
         state.published_ms = now;
         let program = self.program.as_ref().map(|path| path.display().to_string());
         let (copies, copies_entries) = state.copies.shared_data();
+        let (hosts, hosts_entries) = state.remote.hosts.shared();
         let mut published = json!({
             "available": program.is_some(),
             "program": program,
@@ -34,6 +35,8 @@ impl Chats {
             "history": state.history.shared,
             "saved": state.versions.shared(),
             "bar": state.bar.shared(),
+            "menu_bar": state.quick.menu_bar,
+            "new_chat_keys": state.quick.keys,
             "versions": versions::shared(&state),
             "auto": auto::shared(&state),
         });
@@ -64,7 +67,7 @@ impl Chats {
             self.raw,
             now,
             &published,
-            copies_entries,
+            copies_entries + hosts_entries,
         );
         published["chats"] = json!(chats);
         let controls = state.controls.clone();
@@ -73,6 +76,7 @@ impl Chats {
             Ok(Data::Map(mut fields)) => {
                 fields.insert("controls".to_owned(), controls);
                 fields.insert("copies".to_owned(), copies);
+                fields.insert("hosts".to_owned(), hosts);
                 host.publish(Data::Map(fields));
             },
             Ok(data) => host.publish(data),
