@@ -141,6 +141,35 @@ impl Chord {
         typed && !(self.ctrl || self.alt || self.cmd || self.secondary)
     }
 
+    /// Whether macOS can take its key from every app (`app:hotkey`): one that
+    /// sits on an ANSI keyboard. It has none for `?`, which shift types, nor
+    /// for `f21`.
+    pub fn on_mac_keyboard(&self) -> bool {
+        let mut chars = self.key.chars();
+        if let (Some(only), None) = (chars.next(), chars.next()) {
+            return only.is_ascii_lowercase()
+                || only.is_ascii_digit()
+                || "=-][';\\,/.`".contains(only);
+        }
+        let function = self.key.strip_prefix('f').and_then(|n| n.parse().ok());
+        function.map_or(NAMED.contains(&self.key.as_str()), |number: u32| {
+            (1..=20).contains(&number)
+        })
+    }
+
+    /// Whether it may be taken from every app (`app:hotkey`): a function key,
+    /// or two modifiers, at least one of them not shift.
+    pub fn for_every_app(&self) -> bool {
+        let function = self
+            .key
+            .strip_prefix('f')
+            .is_some_and(|number| number.parse::<u32>().is_ok());
+        let cmd = self.cmd || self.secondary;
+        let held = [self.ctrl, self.alt, self.shift, cmd];
+        let count = held.into_iter().filter(|on| *on).count();
+        function || (count >= 2 && (self.ctrl || self.alt || cmd))
+    }
+
     /// Whether `pressed` is this chord, on macOS (`mac`) or elsewhere,
     /// where `secondary` means Ctrl rather than ⌘.
     pub fn matches(&self, pressed: &Pressed, mac: bool) -> bool {
@@ -291,10 +320,11 @@ impl Keys {
     }
 
     /// An element's `keys` and its `once`, the keys among them that act
-    /// once per press: each named as in `keys` and one of them. `layer`
-    /// keys (an overlay's, a popover's) may be one key that types text.
-    pub(crate) fn from_fields(fields: &crate::read::Fields, layer: bool) -> Result<Self, Error> {
-        let mut keys = if layer {
+    /// once per press: each named as in `keys` and one of them. `near`
+    /// keys (an overlay's, a popover's, those of a row or column focus is
+    /// inside) may be one key that types text; a mod's own may not.
+    pub(crate) fn from_fields(fields: &crate::read::Fields, near: bool) -> Result<Self, Error> {
+        let mut keys = if near {
             fields.get::<LayerKeys>("keys")?.map(|keys| keys.0)
         } else {
             fields.get::<Keys>("keys")?
@@ -304,7 +334,7 @@ impl Keys {
             return Ok(keys);
         };
         let cx = fields.cx().key("once");
-        let parse = if layer {
+        let parse = if near {
             Chord::parse_typed
         } else {
             Chord::parse

@@ -10,8 +10,8 @@ on:
         required: false
         type: string
         default: ''
-      # The runners ci.yml's `changes` job picked for the macOS and ARM
-      # Linux legs, as JSON labels (docs/self-hosted-runners.md). Only test
+      # The runners ci.yml's `changes` job picked for the macOS, ARM Linux
+      # and x86 Linux legs, as JSON labels (docs/self-hosted-runners.md). Only test
       # legs take them; builds and packages, the bytes a release ships,
       # stay hosted. Empty, every leg is hosted.
       macos:
@@ -19,6 +19,17 @@ on:
         type: string
         default: ''
       linux_arm:
+        required: false
+        type: string
+        default: ''
+      linux:
+        required: false
+        type: string
+        default: ''
+      # Prefix of the uploaded artifacts' names. A release runs inside CI's
+      # run of the push, beside CI's own package jobs: its artifacts need
+      # names of their own, or the two would clash and mix.
+      artifact_prefix:
         required: false
         type: string
         default: ''
@@ -70,7 +81,7 @@ jobs:
     name: ${{ matrix.app }} / ${{ matrix.task }} / ${{ matrix.runner }}
     # Moonmail's macOS test stays hosted: its S/MIME step needs a disposable
     # Mac (apps/moonmail/scripts/test-smime-vm.sh), and ours are kept.
-    runs-on: ${{ fromJSON(matrix.task == 'test' && matrix.runner == 'macos-15' && matrix.app != 'moonmail' && inputs.macos || matrix.task == 'test' && matrix.runner == 'ubuntu-24.04-arm' && inputs.linux_arm || toJSON(matrix.runner)) }}
+    runs-on: ${{ fromJSON(matrix.task == 'test' && matrix.runner == 'macos-15' && matrix.app != 'moonmail' && inputs.macos || matrix.task == 'test' && matrix.runner == 'ubuntu-24.04-arm' && inputs.linux_arm || matrix.task == 'test' && matrix.runner == 'ubuntu-24.04' && inputs.linux || toJSON(matrix.runner)) }}
     timeout-minutes: 90
     permissions:
       contents: read
@@ -81,6 +92,7 @@ jobs:
       APP: ${{ matrix.app }}
       TASK: ${{ matrix.task }}
       CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
       AWS_LC_SYS_PREBUILT_NASM: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -128,6 +140,6 @@ jobs:
       - if: matrix.task == 'build' || matrix.task == 'package'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.app }}-${{ matrix.runner }}
+          name: ${{ inputs.artifact_prefix }}${{ matrix.app }}-${{ matrix.runner }}
           path: ${{ matrix.task == 'package' && format('apps/{0}/dist/*', matrix.app) || format('target/release/{0}{1}', matrix.app == 'msgvault' && 'msgvault-moonframe' || matrix.app, runner.os == 'Windows' && '.exe' || '') }}
           if-no-files-found: error

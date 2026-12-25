@@ -24,12 +24,20 @@ check dir="app":
 check-builtin dir="app":
     cargo run --quiet --release -p moonframe-app -- --check --no-user {{dir}}
 
-# Load the example apps in examples/ headlessly, each as a profile in a
+# Load the Luau apps in apps/ and examples/ headlessly, each as a profile in a
 # throwaway user folder, and type-check their Luau.
 check-examples:
     cargo build --quiet --release -p moonframe-app -p moonframe-host-example -p moonframe-portable-example --features moonframe-app/moondata
     scripts/check-examples.sh target/release/moonframe target/release/host-example target/release/portable-example
+    just types-apps
+
+# Type-check the Luau of examples/ and of the Luau apps in apps/.
+types-apps:
+    #!/usr/bin/env bash
+    set -euo pipefail
     just types examples
+    folders=$(python3 -B scripts/profiles.py apps)
+    for folder in $folders; do just types "$folder"; done
 
 # Open the demo gallery (examples/demo): every example app as a picture; a
 # click opens one as a window of its own, any number at once, each with the
@@ -48,27 +56,21 @@ demo user="~/.local/share/moonframe/demo":
     fi
     exec "$bin" --user "$user" --profile demo
 
-# List the example apps, or open one by name as a window of its own (`just app
+# List the Luau apps in apps/ and examples/, or open one by name as a window of its own (`just app
 # pilot`), in the user folder the gallery uses. Anything after the name goes to
 # the app (`just app pilot --check`). MOONFRAME_USER names another folder.
 app name="" *args:
     #!/usr/bin/env bash
     set -euo pipefail
-    list() {
-        for manifest in examples/*/moonframe.toml; do
-            grep -q '^\[app\]' "$manifest" || continue
-            title=$(sed -n 's/^title *= *"\(.*\)".*/\1/p' "$manifest" | head -1)
-            printf '  %-14s %s\n' "$(basename "$(dirname "$manifest")")" "$title"
-        done
-    }
+    list() { python3 -B scripts/profiles.py titles; }
     name="{{name}}"
     if [ -z "$name" ]; then
         echo "Open one with: just app NAME"
         list
         exit
     fi
-    if [ ! -f "examples/$name/moonframe.toml" ]; then
-        echo "No example app is called $name. These are:" >&2
+    if ! folder=$(python3 -B scripts/profiles.py find "$name"); then
+        echo "These are:" >&2
         list >&2
         exit 1
     fi
@@ -80,10 +82,10 @@ app name="" *args:
     echo "Building Moonframe for $name..." >&2
     cargo build "${build[@]}"
     bin=target/release/moonframe
-    if ! grep -qs "url = \"$PWD/examples/$name\"" "$user/profiles/$name/packages.toml"; then
-        echo "Linking examples/$name..." >&2
+    if ! grep -qs "url = \"$PWD/$folder\"" "$user/profiles/$name/packages.toml"; then
+        echo "Linking $folder..." >&2
         "$bin" --user "$user" app remove "$name" --force >/dev/null 2>&1 || true
-        "$bin" --user "$user" app link "examples/$name" --yes >/dev/null
+        "$bin" --user "$user" app link "$folder" --yes >/dev/null
     fi
     echo "Running Moonframe with profile $name..." >&2
     exec "$bin" --user "$user" --profile "$name" {{args}}
@@ -108,6 +110,10 @@ test-media:
     cargo clippy --locked --all-targets --manifest-path crates/moonframe-media/engine/Cargo.toml -- -D warnings
     cargo test --locked --release --manifest-path crates/moonframe-media/engine/Cargo.toml
     cargo test --locked -p moonframe-media --features native -- --include-ignored
+
+# Time what looking for another app's wiki run costs on a vault of 1,000 notes.
+notes-lockbench:
+    cargo test --locked --release -p moonframe-notes --all-features --lib two_apps_bench -- --ignored --nocapture
 
 # Measure native listings, previews and real Cabinet Luau selections (100 to 100k files).
 finderbench:
@@ -237,6 +243,7 @@ providers dir="app":
 # Build and lint the example apps' wasm providers.
 providers-examples:
     just providers "examples/*"
+    just providers "apps/*"
     cargo clippy --quiet --release --target wasm32-wasip2 --manifest-path examples/capability-provider/Cargo.toml --target-dir target/providers -- -D warnings
     cargo build --quiet --release --target wasm32-wasip2 --manifest-path examples/capability-provider/Cargo.toml --target-dir target/providers
     cargo clippy --quiet --release --target wasm32-wasip2 --manifest-path examples/desktop-provider/Cargo.toml --target-dir target/providers -- -D warnings
@@ -285,6 +292,14 @@ provider-types-check:
     python3 -I scripts/test_provider_types.py
     python3 -I scripts/provider-types.py --check
 
+# Make Simple's Commonplace plugin from the view Moonbase embeds.
+commonplace-plugin:
+    python3 -I scripts/commonplace-plugin.py
+
+# Fail when the Commonplace plugin is out of date with Moonbase's embed.
+commonplace-plugin-check:
+    python3 -I scripts/commonplace-plugin.py --check
+
 # Check the T3 process provider against a local HTTP fixture.
 test-t3:
     python3 -I scripts/test_t3_provider.py
@@ -310,37 +325,31 @@ rune *args:
 rune-gallery:
     MOONFRAME_RUNE_GALLERY=1 cargo run --release -p moonframe-app --no-default-features --features rune
 
-# List the example apps, or open one on Rune as a window of its own (`just
+# List the same apps, or open one on Rune as a window of its own (`just
 # rune-app cadence`), each a profile in the user folder the gallery uses.
 # Anything after the name goes to the app (`just rune-app cadence --check`).
 # MOONFRAME_USER names another folder.
 rune-app name="" *args:
     #!/usr/bin/env bash
     set -euo pipefail
-    list() {
-        for manifest in examples/*/moonframe.toml; do
-            grep -q '^\[app\]' "$manifest" || continue
-            title=$(sed -n 's/^title *= *"\(.*\)".*/\1/p' "$manifest" | head -1)
-            printf '  %-14s %s\n' "$(basename "$(dirname "$manifest")")" "$title"
-        done
-    }
+    list() { python3 -B scripts/profiles.py titles; }
     name="{{name}}"
     if [ -z "$name" ]; then
         echo "Open one with: just rune-app NAME"
         list
         exit
     fi
-    if [ ! -f "examples/$name/moonframe.toml" ]; then
-        echo "No example app is called $name. These are:" >&2
+    if ! folder=$(python3 -B scripts/profiles.py find "$name"); then
+        echo "These are:" >&2
         list >&2
         exit 1
     fi
     user="${MOONFRAME_USER:-$HOME/.local/share/moonframe/demo}"
     cargo build --quiet --release -p moonframe-app --no-default-features --features rune
     bin="${CARGO_TARGET_DIR:-target}/release/moonframe"
-    if ! grep -qs "url = \"$PWD/examples/$name\"" "$user/profiles/$name/packages.toml"; then
+    if ! grep -qs "url = \"$PWD/$folder\"" "$user/profiles/$name/packages.toml"; then
         "$bin" --user "$user" app remove "$name" --force >/dev/null 2>&1 || true
-        "$bin" --user "$user" app link "examples/$name" --yes >/dev/null
+        "$bin" --user "$user" app link "$folder" --yes >/dev/null
     fi
     exec "$bin" --user "$user" --profile "$name" {{args}}
 
@@ -477,7 +486,7 @@ release:
     echo "Releasing v$version from $sha"
     gh workflow run release.yml --ref main -f expected_sha="$sha"
 
-ci: test-ci-plan format-check check-file-size check-sorted check-invariants test-ci-runners lint test test-t3 rune-check test-sealed-bundles component-types-check provider-types-check types providers providers-examples check-builtin components-check check-examples patterns-check wasm-guide-check
+ci: test-ci-plan format-check check-file-size check-sorted check-invariants test-ci-runners lint test test-t3 rune-check test-sealed-bundles component-types-check provider-types-check commonplace-plugin-check types providers providers-examples check-builtin components-check check-examples patterns-check wasm-guide-check
 
 # Run a product, or a recipe of its own justfile.
 [positional-arguments]

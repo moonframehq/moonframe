@@ -199,7 +199,7 @@ impl Provider {
         if self
             .vault
             .as_ref()
-            .is_some_and(super::VaultSession::wiki_held)
+            .is_some_and(|vault| vault.run_lock().going() == super::wiki::run_lock::Going::Here)
         {
             return Err("A wiki run is going. Choose again once it ends.".to_string());
         }

@@ -1,5 +1,6 @@
 //! The `demos` native provider: the app packages beside the app it is in
-//! (for the demo gallery in `examples/demo`, every other example app), each
+//! (for the demo gallery in `examples/demo`, every other example app) and
+//! those in the repository's `apps/`, each
 //! with a picture, and each opened as a window of its own on request. An
 //! app opens as a profile linked from its folder, in the user's folder this
 //! run uses, and runs on this same binary, so any number can be open at
@@ -43,8 +44,9 @@ struct Demos {
     app: PathBuf,
     /// The repository the gallery is in.
     repo: PathBuf,
-    /// Where the apps are: the folder holding `app`.
-    folder: PathBuf,
+    /// Where the apps are: the folder holding `app`, and the repository's
+    /// `apps/`.
+    places: Vec<PathBuf>,
     /// Screenshots, `<name>.png`.
     pictures: Option<PathBuf>,
     /// The mods that may open and close apps.
@@ -93,11 +95,10 @@ impl Native for Demos {
                 Err(format!("`{key}` must be inside {}", repo.display()))
             }
         };
-        self.folder = inside("apps", self.app.join(".."))?;
-        self.folder = self
-            .folder
-            .canonicalize()
-            .unwrap_or_else(|_| self.folder.clone());
+        let beside = inside("apps", self.app.join(".."))?;
+        let beside = beside.canonicalize().unwrap_or(beside);
+        self.places = vec![beside, repo.join("apps")];
+        self.places.dedup();
         self.pictures = Some(inside("pictures", repo.join("docs/screenshots/apps"))?);
         self.repo = repo;
         self.openers = settings
@@ -164,17 +165,16 @@ impl Native for Demos {
 }
 
 impl Demos {
-    /// The app packages beside the gallery, by folder name.
+    /// The app packages, by folder name.
     fn apps(&self) -> Vec<App> {
-        let Ok(entries) = fs::read_dir(&self.folder) else {
-            return Vec::new();
-        };
-        let mut folders: Vec<PathBuf> = entries
+        let mut folders: Vec<PathBuf> = (self.places.iter())
+            .filter_map(|place| fs::read_dir(place).ok())
+            .flatten()
             .flatten()
             .map(|entry| entry.path())
             .filter(|path| path.is_dir())
             .collect();
-        folders.sort();
+        folders.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
         let builtin = self.repo.join("app");
         let starter = builtin.join("main.luau").is_file().then(|| App {
             starter: true,
@@ -396,8 +396,28 @@ fn bring_forward(pid: u32) {
 fn bring_forward(_pid: u32) {}
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_apps_in_apps_are_listed_with_the_examples() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let repo = repo.canonicalize().unwrap_or(repo);
+        let demos = Demos {
+            app: repo.join("examples/demo"),
+            places: vec![repo.join("examples"), repo.join("apps")],
+            repo,
+            ..Demos::default()
+        };
+        let names: Vec<String> = demos.apps().into_iter().map(|app| app.name).collect();
+        for name in ["moonframe", "folio", "pilot"] {
+            assert!(names.iter().any(|found| found == name), "{name}: {names:?}");
+        }
+        // By name wherever they are, and never the gallery itself.
+        assert!(names.iter().skip(1).is_sorted(), "{names:?}");
+        assert!(!names.iter().any(|name| name == "demo"));
+    }
 
     #[test]
     fn the_comment_under_app_is_what_it_is() {

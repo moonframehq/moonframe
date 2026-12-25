@@ -28,13 +28,24 @@ fn hides(asked: bool, main: bool, main_windows: usize) -> bool {
 impl MoonframeApp {
     /// Hides `window` in place of closing it, if the app stays open without
     /// it. Returns whether it did; if not, the window is to close.
-    pub(super) fn stays(&self, window: &mut Window, cx: &App) -> bool {
-        hides(
+    pub(super) fn stays(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let stays = hides(
             self.chrome.stay_open && !crate::variants::running(),
             self.is_main(window),
             hub::every(cx).len(),
-        ) && hide(window)
+        ) && hide(window);
+        if stays {
+            // One closed while another app is in front changes nothing else
+            // that would share `app.window.hidden`.
+            cx.defer_in(window, |app, window, cx| app.sync_window(window, cx));
+        }
+        stays
     }
+}
+
+/// Whether `window` is the one hidden in place of closing.
+pub(super) fn hidden(window: &Window) -> bool {
+    HIDDEN.get() == Some(window.window_handle().window_id())
 }
 
 /// Brings back the window hidden in place of closing; false when none is.
@@ -66,7 +77,7 @@ pub(super) fn active(window: &Window) {
 /// `window` is asked for (a notification, a link): it is no longer hidden,
 /// nor to be.
 pub(super) fn keep(window: &Window) {
-    if HIDDEN.get() == Some(window.window_handle().window_id()) {
+    if hidden(window) {
         HIDDEN.set(None);
     }
 }

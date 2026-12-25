@@ -523,12 +523,15 @@ impl Moonframe {
     }
 }
 
-/// The views every app has: `ui.diagram`'s, with the `diagram` feature,
+/// The views every app has: `ui.agent_map`'s, with the `agent-map` feature,
+/// `ui.diagram`'s, with `diagram`,
 /// `ui.web_view`'s, with `web-view`,
 /// `ui.html`'s, with `html`, and `ui.tracks`'s, with `tracks`.
 pub(crate) fn built_in_views() -> Registry {
     #[allow(unused_mut)]
     let mut views = Registry::default();
+    #[cfg(feature = "agent-map")]
+    crate::agent_map::register(&mut views);
     #[cfg(feature = "diagram")]
     crate::diagram::register(&mut views);
     #[cfg(all(feature = "web-view", target_os = "macos"))]

@@ -63,6 +63,11 @@ pub(crate) struct Autos {
 pub(crate) type View = (Origin, String);
 
 impl Autos {
+    #[cfg(unix)]
+    pub(crate) fn occupied(&self, id: &str) -> bool {
+        self.on.contains_key(id) || self.holds(id)
+    }
+
     fn hold(&mut self, chat: &str, view: View, held: bool) {
         let hold = (chat.to_owned(), view);
         if held {
@@ -393,7 +398,7 @@ impl Chats {
         for chat in chats.iter_mut().filter(|chat| chat.phase == Phase::Live) {
             // The next turn changes the files this one is kept by, and what
             // the user sent goes first.
-            if versions.waits(chat) || !chat.held.is_empty() {
+            if versions.waits(chat) || chat.restarts() || chat.waiting() > 0 {
                 continue;
             }
             let held = autos.holds(&chat.id);

@@ -10,23 +10,29 @@ use {
 pub(crate) fn cabinet() -> Workspace {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let roots = Roots::bundled(root.join("app"), vec![], AppLayer {
-        path: root.join("examples/cabinet"),
+        path: root.join("apps/cabinet"),
         keep: vec![],
     });
     Workspace::open_with(roots, false, None)
 }
 
 /// Real Luau update + view work, excluding GPU presentation and input delivery.
-pub(super) fn selection_times(snapshot: Data) -> (std::time::Duration, std::time::Duration) {
+/// `mode` is the view the rows are in: "list" or "columns".
+pub(super) fn selection_times(
+    snapshot: Data,
+    mode: &str,
+) -> (std::time::Duration, std::time::Duration) {
     let mut app = cabinet();
     app.set_host("fs", snapshot);
+    app.send("shell", "shell", Data::map([("mode", mode.into())]));
     messages(&mut app);
     let mut samples = Vec::new();
     for i in 0..42 {
         let start = std::time::Instant::now();
         app.send("browser", "browser", "move-down".into());
         let elapsed = start.elapsed();
-        assert!(messages(&mut app).is_empty());
+        // Columns look at the file picked; a list only when asked to.
+        assert_eq!(messages(&mut app).is_empty(), mode == "list");
         if i >= 2 {
             samples.push(elapsed);
         }
@@ -650,7 +656,7 @@ fn cabinet_row_bench() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let profile = std::env::var_os("CABINET_BENCH_APP")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| root.join("examples/cabinet"));
+        .unwrap_or_else(|| root.join("apps/cabinet"));
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path();
     for i in 0..1000 {

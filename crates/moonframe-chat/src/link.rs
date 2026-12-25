@@ -9,13 +9,18 @@ use {
         history, lock, own, program, send,
     },
     herdr_chat_protocol::{
-        ClientKind, ClientMessage, Command, CommandId, EndpointId, PermissionId, ServerMessage,
-        VERSION, read_frame, write_frame,
+        ClientKind, ClientMessage, Command, CommandId, EndpointId, ServerMessage, VERSION,
+        read_frame, write_frame,
     },
     moonframe_providers::Handle,
     serde_json::json,
     sheprd_client::private_endpoint::Reader,
-    std::{io, path::Path, thread, time::Duration},
+    std::{
+        io::{self, Read},
+        path::Path,
+        thread,
+        time::Duration,
+    },
 };
 
 /// How long a chat that dropped is tried again before it counts as ended.
@@ -73,42 +78,51 @@ fn run_with(
             },
         };
         let gone = ended || !listens(address) || failures > RETRIES;
-        let mut state = lock(shared);
-        if state.detached {
+        if !dropped(shared, host, id, gone.then_some("the chat program ended")) {
             return;
-        }
-        state.settle_with_held(host, id, "the chat disconnected before answering", gone);
-        let Some(chat) = state.chat_mut(id) else {
-            return;
-        };
-        let writer = chat.writer.take();
-        if chat.closing {
-            drop(state);
-            if let Some(writer) = writer {
-                writer.close();
-            }
-            return;
-        }
-        if gone {
-            chat.phase = Phase::Ended("the chat program ended".to_owned());
-            chat.held.clear();
-            state.unsaved |= chat.agent != crate::recording::AGENT;
-            history::gone(&mut state, id);
-            state.touch(id);
-            drop(state);
-            if let Some(writer) = writer {
-                writer.close();
-            }
-            return;
-        }
-        chat.phase = Phase::Reconnecting;
-        state.touch(id);
-        drop(state);
-        if let Some(writer) = writer {
-            writer.close();
         }
         thread::sleep(RETRY);
     }
+}
+
+/// After the connection of chat `id` dropped, or could not be made: answers
+/// what was sent over it, and whether to connect again. It is not when the
+/// chat's program `ended`, or the chat is wanted no more.
+pub(crate) fn dropped(shared: &Shared, host: &Handle, id: &str, ended: Option<&str>) -> bool {
+    let mut state = lock(shared);
+    #[cfg(unix)]
+    state.scheduler.disconnect(id);
+    if state.detached {
+        return false;
+    }
+    let why = "the chat disconnected before answering";
+    // One ended to start again with tools has what waits sent to the next.
+    let again = state.chat(id).is_some_and(Chat::restarts);
+    state.settle_with_held(host, id, why, ended.is_some() && !again);
+    let Some(chat) = state.chat_mut(id) else {
+        return false;
+    };
+    let writer = chat.writer.take();
+    let closing = chat.closing;
+    if !closing {
+        if let Some(why) = ended {
+            chat.phase = Phase::Ended(why.to_owned());
+            if !again {
+                chat.drop_waiting();
+            }
+            state.unsaved |= chat.agent != crate::recording::AGENT;
+            history::gone(&mut state, id);
+            state.touch(id);
+        } else if chat.phase != Phase::Reconnecting {
+            chat.phase = Phase::Reconnecting;
+            state.touch(id);
+        }
+    }
+    drop(state);
+    if let Some(writer) = writer {
+        writer.close();
+    }
+    !closing && ended.is_none()
 }
 
 /// The protocol revision this client reads: what came after it (delta
@@ -122,11 +136,11 @@ fn closing(shared: &Shared, id: &str) -> bool {
 }
 
 /// One connection, until it drops; true when the program said it exits.
-fn session(
+pub(crate) fn session(
     shared: &Shared,
     host: &Handle,
     id: &str,
-    (mut reader, mut writer): (Reader, Line),
+    (mut reader, mut writer): (impl Read, Line),
 ) -> bool {
     let (since, suggests) = {
         let state = lock(shared);
@@ -155,7 +169,7 @@ fn session(
         }
         let waits = state
             .chat(id)
-            .is_some_and(|chat| state.versions.waits(chat));
+            .is_some_and(|chat| chat.restarts() || state.versions.waits(chat));
         if let Some(chat) = state.chat_mut(id) {
             // What was sent while it started goes first, unless it waits for
             // its window too.
@@ -172,8 +186,6 @@ fn session(
             chat.writer = Some(writer);
         }
     }
-    // Requests answered here, while the program still shows them as open.
-    let mut answered = Vec::new();
     loop {
         let message = match read_frame::<_, ServerMessage>(&mut reader) {
             Ok(Some(message)) => message,
@@ -188,24 +200,28 @@ fn session(
             ServerMessage::Welcome { .. } => {
                 // A valid cursor is resumed with changes, not a snapshot.
                 if chat.cursor.is_some() && chat.transcript.is_some() {
-                    chat.phase = Phase::Live;
+                    chat.reached();
                 }
             },
             ServerMessage::Snapshot { cursor, transcript } => {
                 chat.cursor = Some(cursor);
                 chat.transcript = Some(*transcript);
                 chat.output_revisions.on_snapshot();
-                chat.phase = Phase::Live;
+                chat.reached();
+                #[cfg(unix)]
+                state.scheduler.disconnect(id);
             },
-            ServerMessage::Change { change, cursor } => {
+            ServerMessage::Change { ref change, cursor } => {
                 let applied = chat
                     .transcript
                     .as_mut()
-                    .map(|transcript| transcript.apply(&change));
+                    .map(|transcript| transcript.apply(change));
                 match applied {
                     Some(Ok(())) => {
                         chat.cursor = Some(cursor);
-                        chat.output_revisions.on_change(&change);
+                        chat.output_revisions.on_change(change);
+                        #[cfg(unix)]
+                        state.scheduler.observe(id, &message);
                     },
                     // Out of step: start over from a snapshot.
                     Some(Err(_)) | None => {
@@ -216,8 +232,10 @@ fn session(
             },
             ServerMessage::Ack {
                 id: command,
-                rejected,
+                ref rejected,
             } => {
+                #[cfg(unix)]
+                state.scheduler.observe(id, &message);
                 if let Some(pending) = state.pending.remove(&command) {
                     let answer = match rejected {
                         Some(why) => json!({
@@ -240,8 +258,13 @@ fn session(
             | ServerMessage::Outline { .. } => {},
         }
         let builds = state.builds;
-        if let Some(chat) = state.chat_mut(id)
-            && !answer_own(chat, builds, &mut answered)
+        #[cfg(unix)]
+        let automatic = !state.scheduler.suppresses_approvals(id);
+        #[cfg(not(unix))]
+        let automatic = true;
+        if automatic
+            && let Some(chat) = state.chat_mut(id)
+            && !answer_own(chat, builds)
         {
             return false;
         }
@@ -274,20 +297,59 @@ fn session(
     }
 }
 
+// Recheck requests skipped during recovery without waiting for another
+// server message. The agent may be waiting for this answer to continue.
+#[cfg(unix)]
+pub(crate) fn recover_permissions(
+    state: &mut crate::State,
+    guards: std::collections::HashSet<String>,
+) {
+    let warm = state.warm.iter_mut().map(|warm| &mut warm.chat);
+    let pending: Vec<_> = state
+        .chats
+        .iter_mut()
+        .chain(warm)
+        .filter(|chat| {
+            !state.detached
+                && !chat.closing
+                && chat.phase == Phase::Live
+                && chat
+                    .transcript
+                    .as_ref()
+                    .is_some_and(|t| !t.permissions.is_empty())
+                && state.scheduler.suppresses_approvals(&chat.id)
+        })
+        .collect();
+    state.scheduler.recover(guards);
+    for chat in pending {
+        if state.scheduler.suppresses_approvals(&chat.id) {
+            continue;
+        }
+        if !answer_own(chat, state.builds)
+            && let Some(line) = chat.writer.take()
+        {
+            line.close();
+        }
+    }
+}
+
 /// Answers what the chat's agent needs no user for (see `own`), once each:
 /// all it asks in a mode that never asks, else, where it `builds`, what
-/// changes its window; false when the connection dropped. `answered` holds those still open.
-fn answer_own(chat: &mut Chat, builds: bool, answered: &mut Vec<PermissionId>) -> bool {
+/// changes its window; false when the connection dropped.
+fn answer_own(chat: &mut Chat, builds: bool) -> bool {
     let (Some(transcript), Some(writer)) = (&chat.transcript, &mut chat.writer) else {
         return true;
     };
-    answered.retain(|id| transcript.permissions.iter().any(|asked| asked.id == *id));
-    if transcript.permissions.len() == answered.len() {
+    writer
+        .answered
+        .retain(|id| transcript.permissions.iter().any(|asked| asked.id == *id));
+    if transcript.permissions.len() == writer.answered.len() {
         return true;
     }
     let cwd = Path::new(&chat.cwd);
     let mut answers = own::freely(transcript);
-    if builds {
+    // One elsewhere has its edits looked at there first (`remote::edits`).
+    if builds && chat.host.is_none() {
         answers.extend(own::answers(
             transcript,
             cwd,
@@ -298,10 +360,10 @@ fn answer_own(chat: &mut Chat, builds: bool, answered: &mut Vec<PermissionId>) -
         let Command::Answer { permission, .. } = &answer else {
             continue;
         };
-        if answered.contains(permission) {
+        if writer.answered.contains(permission) {
             continue;
         }
-        answered.push(*permission);
+        writer.answered.push(*permission);
         if !command(writer, CommandId::random(), answer, false) {
             return false;
         }

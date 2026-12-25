@@ -1,0 +1,23 @@
+[package]
+description            = "A map of agent sessions over time: who started whom, when each worked, laid out and drawn natively with a timeline to go back through"
+edition.workspace      = true
+license.workspace      = true
+name                   = "moonframe-agent-map"
+publish.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["view"]
+# The GPUI view. Without it the crate is the board, its times and its layout.
+view = ["dep:gpui-kit"]
+
+[dependencies]
+chrono.workspace     = true
+gpui-kit             = { optional = true, workspace = true }
+serde.workspace      = true
+serde_json.workspace = true

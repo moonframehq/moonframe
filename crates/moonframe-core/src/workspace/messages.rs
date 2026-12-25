@@ -3,7 +3,7 @@
 
 use {
     super::*,
-    crate::{APP, Action, Command, WindowRequest},
+    crate::{APP, Action, Command, WindowRequest, module::guard::Guard},
 };
 
 /// The one app request a preview may make: edits of its own fields.
@@ -94,6 +94,7 @@ impl Workspace {
             self.luau_message(from, to, msg);
             return;
         }
+        let _span = crate::span!("message", from, to).entered();
         crate::perf::mark("send", to);
         let (started, before) = (Instant::now(), self.views_run);
         self.process_from(
@@ -398,7 +399,10 @@ impl Workspace {
             // `update` may change the state in place, so the view runs again.
             dirty.get_or_insert(ViewCause::Update);
             let started = history.as_ref().map(|_| Instant::now());
-            match module.update(&msg) {
+            let span = crate::span!("update", module = to.as_str()).entered();
+            let updated = module.update(&msg);
+            drop(span);
+            match updated {
                 Ok(sends) if sends.len() > MAX_SENDS_PER_UPDATE => {
                     *update_error = Some(Error::new(format!(
                         "update sent {} messages; it may send up to {MAX_SENDS_PER_UPDATE}",
@@ -435,7 +439,8 @@ impl Workspace {
     /// name, and providers grant rights by name, so another mod that could
     /// drive them would borrow the rights. A component may be `guarded`
     /// itself, whatever draws it: only that, and what it draws, reach it
-    /// or what it draws, which tells it things as its `parent`.
+    /// or what it draws, which tells it things as its `parent`. One that is
+    /// `"alone"` doesn't hear what draws it either.
     fn hears_from(&self, to: &str, from: &str) -> bool {
         let top = |key: &str| key.split('/').next().unwrap_or(key).to_owned();
         let host = [PROVIDER, TOPIC, APP];
@@ -444,7 +449,7 @@ impl Workspace {
         }
         let guarded = |key: &str| {
             let module = self.slot(key).and_then(|slot| slot.module.as_ref());
-            module.is_some_and(Module::guarded)
+            module.map_or(Guard::Open, Module::guarded)
         };
         let within = |inner: &str, outer: &str| {
             let rest = inner.strip_prefix(outer);
@@ -453,12 +458,17 @@ impl Workspace {
         // `to`, then each component it is drawn inside.
         let mut key = to;
         while let Some((owner, _)) = key.rsplit_once('/') {
-            if guarded(key) && from != owner && from != key && !within(from, key) {
+            let refused = match guarded(key) {
+                Guard::Open => false,
+                Guard::Guarded => from != owner,
+                Guard::Alone => true,
+            };
+            if refused && from != key && !within(from, key) {
                 return false;
             }
             key = owner;
         }
-        top(from) == top(to) || !guarded(key)
+        top(from) == top(to) || guarded(key) == Guard::Open
     }
 
     /// Delivers `value` to each module that hears the topic `name`, and

@@ -49,6 +49,7 @@ fn every_key_native_providers_trust_mods_by_is_a_gate() {
 #[test]
 fn every_setting_that_names_a_mod_is_a_gate() {
     let mut apps = folders(&repository().join("examples"));
+    apps.extend(folders(&repository().join("apps")));
     apps.push(repository().join("app"));
     let mut missing = BTreeSet::new();
     for app in apps {
@@ -141,7 +142,7 @@ fn a_reader_that_replaces_simple_s_is_named() {
     fs::create_dir_all(reader.parent().unwrap()).unwrap();
     fs::write(reader, "return component {}").unwrap();
     let news = Contents::read(&dir.path().join("news"), "news").unwrap();
-    let simple = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/simple");
+    let simple = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/simple");
     let trusted = writers_over(&dir.path().join("user"), &[simple]);
     let asked = plugins::asks(&news, &trusted);
     assert!(

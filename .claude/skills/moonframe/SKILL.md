@@ -65,6 +65,7 @@ Pick the lowest layer that can do the job:
 | a text field, search box, prompt or text area | `ui.input` or `use "search-field"` | in a mod | no |
 | data from the machine, files, network or a CLI | a **provider** feeding `app.<name>` | `providers/<name>/` | no (the host builds Wasm providers itself) |
 | state that survives quitting the app (open panels, tabs, a choice) | nothing to add: every mod's state is saved; shape what comes back in `init` | the mod's `init` | no |
+| data several people will change at once (a trip's stops, a checklist), merged rather than overwritten | read `app.shared[<mod>][<doc>]`; send `provider:shared` `{ doc, set \| insert \| move \| remove = path }` (see "Shared documents") | in a mod | no (`shared` is built in) |
 | git status, a file's diff, commit or push | read `app.git`; send `provider:git` a message | in a mod | no (git is built in) |
 | markdown shown, or a project file read and saved | `ui.markdown` or `use "markdown"`; `use "markdown-editor"`, which reads and saves through `provider:docs` | in a mod | no (docs is built in) |
 | a coding agent doing a task (Claude, Codex, Gemini...) | send `provider:acp` `{ start = ... }`; show the run with `use "agent-run"` | in a mod | no (acp is built in) |
@@ -959,6 +960,48 @@ must stay plain data (see the rules above): a function in it is not saved.
   by an edit is nil in it until `init` fills it in. Never
   `return previous or { ... }` once the state has grown.
 
+## Shared documents
+
+`state` belongs to one person. What several people will change at once (a
+trip's stops, a checklist, votes) goes in a shared document instead: a CRDT
+(`crates/moonframe-sync`, on Loro), whose changes merge whatever order they
+arrive in. Nobody else receives them yet: that waits for Simple's sharing
+link (`plans/simple-sharing.md`). Documents are saved in the app's state
+folder and come back at launch.
+
+A mod reads its documents from `app.shared[<mod name>][<doc>]` and changes
+them only by sending `provider:shared`, never by changing the table:
+
+```lua
+-- in view: a row per stop, each naming the stop by its _id
+local plan = (app.shared and app.shared.trip or {}).plan or {}
+local rows = {}
+for _, stop in plan.stops or {} do
+	local mark = if stop.done then "✓ " else ""
+	table.insert(rows, ui.button { mark .. stop.title, msg = { tick = stop._id, done = not stop.done } })
+end
+return ui.column(rows)
+
+-- in update
+if type(msg) == "table" and msg.tick then
+	return state, { send "provider:shared" { doc = "plan", set = { msg.tick, "done" }, value = msg.done } }
+end
+-- elsewhere: { doc = "plan", set = { "stops" }, value = { { title = "Lisbon" } } }
+--            { doc = "plan", insert = { "stops" }, value = { title = "Seville" }, at = 1 }
+--            { doc = "plan", move = { "stops" }, from = 3, to = 1 }
+--            { doc = "plan", remove = { "stops", 2 } }
+```
+
+- A path is keys and 1-based positions from the document's root, or from a
+  table's `_id`. Name a row by its `_id`: a position may point at another
+  row by the time the message arrives, after someone moved or removed one.
+- `set` with a table makes shared tables and lists inside; nil removes a key.
+  `_id` and keys starting `cid:` are the provider's.
+- Add `id` to hear `{ reply = id, ok, error? }`; a row someone removed
+  answers `ok = false`.
+- A mod writes only its own documents (its components' messages count as
+  the mod's); every mod reads all of them.
+
 ## Instances: mods and components with state of their own
 
 **A mod mounted with an id** is an instance with its own state:
@@ -996,7 +1039,8 @@ return component {
   as `to = "<component>#<id>"` (`"tabbed#main"`).
 - `guarded = true` lets only its own controls, the module that draws it,
   what it draws, the app, providers and topics message it: for one a
-  provider trusts, since what drives it would borrow its rights.
+  provider trusts, since what drives it would borrow its rights. `"alone"`
+  refuses the module that draws it too, which then has only its props.
 - An instance not drawn (a hidden tab) is dropped from memory; its saved
   state brings it back where it was when it is drawn again. `leave =
   function(state, props) return { { to = ..., msg = ... } } end` sends what
@@ -1030,8 +1074,8 @@ return mod {
   providers', and `app/` the app's own (`app/inspect`, `app/notification`,
   `app/url`, `app/window`). Previews (the Components window) hear nothing.
 - `app/window` tells each change of the window's state, with what views
-  read as `app.window` (`active`, `maximized`, `fullscreen`, `display`,
-  `size`, ...): a mod acts as the window comes to the front (marks what it
+  read as `app.window` (`active`, `hidden`, `maximized`, `fullscreen`,
+  `display`, `size`, ...): a mod acts as the window comes to the front (marks what it
   shows as seen) rather than only drawing it. A mod in a window of its own,
   and what it mounts, hears that window, and the main window's state once
   that window closes. It is news, not kept: read `app.window` for now.
@@ -1604,7 +1648,7 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
   declares `chats.suggest` and was allowed it (docs/plugins.md, "Your chats").
   The app's shell hears `app/suggested` with `{ text, by }`, `by` the
   package's name as the app knows it, and passes `{ n, text, by }` to its
-  `agent-chat` as `suggested` (examples/simple/main.luau): it fills an empty
+  `agent-chat` as `suggested` (apps/simple/main.luau): it fills an empty
   box, or waits above one the user writes in. It never sends.
 - `app:window-state`, `msg` `{ mod, id?, sketch?, reply }`, from the shell alone:
   answers with `reply` plus `state`, what that mod and what it draws keep, to
@@ -1718,7 +1762,9 @@ return mod {
 A row or column takes `keys` of its own, named the same way, only while
 focus is inside it: a click anywhere in it gives it focus (a control in it
 keeps it there), and while no text field has focus its keys come before the
-mod's. A deck whose ← dismisses and → keeps once the reader is in it, while
+mod's. They may be a plain letter or symbol too (`j`, `/`), which a mod's
+own may not: a field or terminal inside keeps what is typed in it. A deck
+whose ← dismisses and → keeps once the reader is in it, while
 the page's arrows stay the page's elsewhere:
 
 ```lua
@@ -1933,7 +1979,8 @@ return mod {
 	--   mods = { names }, regions = { name = { mod names } },
 	--   kinds = what tab bars can open (see "Tabs"), looks = the stylesheet's looks,
 	--   window = { platform = "macos"|"linux"|"windows", titlebar = "system"|"hidden",
-	--              maximized, fullscreen, active },
+	--              maximized, fullscreen, active,
+	--              hidden (closed but kept: `stay_open`) },
 	--   <provider> = what each provider last published, e.g.
 	--   system = { cpu, cpu_history, memory, memory_used, memory_total,
 	--              received, transmitted }, git = { repository, branch, changed, ahead, behind } }
@@ -2435,7 +2482,10 @@ a-z, 0-9, `-` and `_`, unique among its siblings) stays itself as its
 siblings come and go. Give it a `transition` rule and it plays in when its key
 appears, and when the key goes its last drawing stays where it was, playing
 out without taking clicks. `slide` grows or shrinks it along its parent's
-axis (from its measured size), `fade` fades it, `slide-fade` does both. Its
+axis (from its measured size), `fade` fades it, `slide-fade` does both. `pop`
+is for an icon or an icon button: it fades in where it is as its icons grow
+from their middle, a little past their size with a curve that goes past 1
+(`"pop 340ms cubic-bezier(0.3, 1.5, 0.6, 1)"`). Its
 container must already be on screen: what a container holds as it first
 appears simply is there. Tabs do this (`.tabs-tab` has
 `transition = "slide-fade fast ease-out"`); key the items of any list that
@@ -2634,6 +2684,25 @@ return mod {
   elsewhere.
 - The app's name in the menu bar is its title (`title` in moonframe.toml);
   menus and keys change when the shell reloads.
+
+## Background schedules
+
+For recurring checks outside the window, see `docs/scheduler.md`. The optional
+Unix service `moonframe-schedulerd` has separate agent and receiver MCP
+sessions. Discover `schedule_actions`, use `schedule_propose` or
+`schedule_watch`, and report a draft until `schedule_review` confirms
+approval. Only the person approves. Keep operator and receiver credentials
+out of agents, mods and shared MCP settings. The built-in `source.latest`
+checks a host-published snapshot. A conversation wake needs a paired host
+adapter that can resume that exact session. Simple opts in through
+`providers/chat/provider.toml` and its guarded `schedules` activity.
+Enable it in View → Schedules, then start a new chat. Use target
+`current` and `source.latest` with input `{"source":"simple-feeds"}`
+and `when="changed"` for ten recent followed-feed headlines. The app
+refreshes this snapshot while open. Check the receiver with
+`cargo test --locked -p moonframe-chat --test peer`. Keep the native
+identity checks and require an ACK, matching prompt and successful turn.
+No WIT change is needed.
 
 ## Agents that manage the app
 
@@ -3349,7 +3418,7 @@ memory until it is sent. An agent reading a mod's view sees `(hidden)` for a
 `secret` field.
 
 `app.accounts` (accounts; the `accounts` feature, on in the starter's binary,
-with a provider.toml as in `examples/simple/providers/accounts`): services a
+with a provider.toml as in `apps/simple/providers/accounts`): services a
 window and its agent use without ever holding a token. The provider signs in,
 and makes each request itself, only to the paths its table lists
 (`crates/moonframe-accounts/src/service.rs`; a new service is an entry there).
@@ -3362,7 +3431,7 @@ sends them) and answer (`{ answer = <ask id>, allow }`, `{ allow = <mod>,
 account }`, `{ revoke = <mod>, account? }`). They also hear `{ ask, what,
 text }`, all a change would send: show it whole, and keep it out of state.
 Agents that write a mod get the tools `accounts` and `account_request` in its
-name. `examples/simple/components/simple-accounts.luau` is the whole UI.
+name. `apps/simple/components/simple-accounts.luau` is the whole UI.
 
 | field | shape |
 |---|---|
@@ -3523,6 +3592,43 @@ read; with `article = { id, feed, title, author?, time, link?, html, text }`,
 `html` for `ui.html`), `{ unread = entry }`, `{ star = entry, on }`, `{ read_all
 = true | feed }`, `{ remove = feed }`, `{ refresh = true }`. `[settings]
 minutes` is how often each is asked. Only the public internet is reached.
+
+`app.memories` (memories, native, the `memories` feature,
+crates/moonframe-memories): what the user and their agents want remembered, in
+one file all the user's apps share; each memory is for every app or this one.
+To add memories to an app with chats: ship `providers/memories/provider.toml`
+(`kind = "native"`, `start = "always"`, `[settings] managers = ["shell"]`, as
+apps/simple does) and draw `memories { id = "memories", memories =
+app.memories, name = "<App>" }` in the shell's bar. Its button pops up with
+the first memory and has a dot when an agent saved one since. The rest comes by itself:
+the `chat` provider's new chats are told what is pinned with their first
+prompt, agents get `memory_search`, `memory_add`, `memory_update` and
+`memory_forget`, and `agent-chat` shows their use as `memory-lines`. What an
+agent adds or corrects is `waiting` until the user keeps it, in the chat or the
+panel: no other chat finds it before. It
+publishes `{ available, error?, tools, count, list = { { id, text, every,
+pinned, waiting, agent?, window?, time } } }`, pinned first, then those that
+wait, then newest. Only
+`managers` send, each answered `{ reply = id or the action, action, ok, error?
+}`: `{ add = { text, every?, pinned? } }` (with `memory`), `{ change = memory,
+text?, every?, pinned? }` (which keeps it too), `{ keep = memory }`, `{ forget = memory }`, `{ restore = memory }`,
+`{ search = "<words>" }` (with `found`, ids) and `{ look = true }`, which reads
+what other apps changed.
+
+**Listings.** List what has dates, names and titles with `use "listing"`, not
+rows of your own: from its `items`, or from a provider that searches
+(`source = "provider:<name>"`, as `apps/simple/providers/msgvault`).
+A source hears `{ watch = true }`, `{ leave = true }`, `{ open = id }`,
+`{ save | show = { id, file } }`, `{ look = "comfortable" | "console" }`,
+`{ stop = true }` and, from a `listing-card`, `{ window = true }` with its
+`board`. It answers `{ listing = { state, afresh?, rows, hits, searches,
+first, last, pick?, full?, look, beside?, error? } }`, with each row once
+(`{ id, from, subject, text, sent, year, day, date, size, files }`) and
+`afresh` when the list starts over; `state` is "ready", "empty", "asking",
+"refused", "off" or "unavailable". Then `{ message = { id, ... } }` for one
+opened, `{ file = { id, place, name, opened?, error? } }` and `{ made = {
+window, error? } }`. `use "account-mail"` fills a listing with the mail of an
+account in the `accounts` provider.
 
 `app.shell` (shell, native, crates/moonframe-shell): shell commands a mod
 runs for the user, in their login shell, with output in colour as it

@@ -511,6 +511,15 @@ impl Index {
             .optional()?)
     }
 
+    /// SQLite's count of the commits other connections made to the file: it
+    /// moves when another app writes the index, never for this one's writes.
+    #[cfg(feature = "provider")]
+    pub(crate) fn data_version(&self) -> Result<i64, Error> {
+        Ok(self
+            .db
+            .pragma_query_value(None, "data_version", |row| row.get(0))?)
+    }
+
     pub(crate) fn db(&self) -> &Connection {
         &self.db
     }

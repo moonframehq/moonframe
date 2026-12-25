@@ -483,10 +483,10 @@ fn foreign_export_adapters_deliberate_standard_representations_only() {
 #[test]
 fn cabinet_path_shelf_remains_intact_alongside_typed_shelf() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let shelf_component = root.join("examples/cabinet/components/cabinet-shelf.luau");
+    let shelf_component = root.join("apps/cabinet/components/cabinet-shelf.luau");
     assert!(shelf_component.is_file());
     let roots = Roots::bundled(root.join("app"), vec![], AppLayer {
-        path: root.join("examples/cabinet"),
+        path: root.join("apps/cabinet"),
         keep: vec![],
     });
     let ws = Workspace::open_with(roots, false, None);
@@ -620,7 +620,7 @@ fn real_cabinet_wav_crosses_app_boundary_via_chosen_player_and_relinks_on_replac
         };
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let roots = Roots::bundled(root.join("app"), vec![], AppLayer {
-            path: root.join("examples/cabinet"),
+            path: root.join("apps/cabinet"),
             keep: vec![],
         });
         let mut ws = Workspace::open_with(roots, false, None);
@@ -646,7 +646,7 @@ fn real_cabinet_wav_crosses_app_boundary_via_chosen_player_and_relinks_on_replac
             };
             let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
             let roots = Roots::bundled(root.join("app"), vec![], AppLayer {
-                path: root.join("examples/cabinet"),
+                path: root.join("apps/cabinet"),
                 keep: vec![],
             });
             let mut ws = Workspace::open_with(roots, false, None);

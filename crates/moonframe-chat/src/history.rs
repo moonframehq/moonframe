@@ -3,8 +3,11 @@
 //! user deletes it. `app.chat.chats` is then only what is loaded, at most
 //! `keep` beside those that run, and the rest is asked for:
 //! - `{ history = "recent" | "favorites" | <folder>, after?, limit? }` for a
-//!   page of chats, newest first, and `{ search = text, folder?, .. }` for
-//!   those in which it was said;
+//!   page of chats, newest first, with `days = 7` or `from` and `to` those of
+//!   some days ([`span`]), and `{ search = text, folder?, .. }` for those in
+//!   which it was said, with the same days, `after` and `limit`;
+//! - `{ read_chat = chat, words?, at? }` for a page of what was said in one
+//!   (moonframe-providers' `said`);
 //! - `{ open_past = chat, wake? }` loads one, as `focus` shows one that is;
 //! - `{ viewing = chat | false, open? }` says what the user sees in the window,
 //!   which is read, and with `open` the chat it has open behind another window
@@ -12,8 +15,14 @@
 //! - `read`, `move`, `new_folder`, `rename_folder`, `delete_folder` and
 //!   `keep_chats`, as `folders` and `retention` have them.
 //!
+//! The components `[settings] components` names, each `<mod>/<component>` and
+//! drawn by that mod itself, may send [`READS`] too: a window an agent wrote
+//! can show the user their chats, and is told nothing of them.
+//!
 //! `app.chat.history` counts them, and its `revision` changes when a page may
-//! be out of date. What was said is kept as a turn ends, never as it streams.
+//! be out of date. History and search pages carry a `deletions` counter so
+//! readers know when to refresh older pages as well as the newest.
+//! What was said is kept as a turn ends, never as it streams.
 //! A chat the app runs for itself, among the user's files over it but outside
 //! `[settings] cwd`, is no part of it.
 //!
@@ -29,6 +38,7 @@ mod past;
 mod retention;
 mod said;
 mod save;
+mod span;
 mod words;
 mod worker;
 // keep-sorted end
@@ -70,10 +80,14 @@ const ASKED: &[&str] = &[
     "new_folder",
     "open_past",
     "read",
+    "read_chat",
     "rename_folder",
     "search",
     // keep-sorted end
 ];
+
+/// Those that only read.
+pub(crate) const READS: &[&str] = &["history", "read_chat", "search"];
 
 /// What the database's thread is asked to do.
 enum Job {
@@ -388,6 +402,7 @@ impl Chats {
             host: host.clone(),
             stop: Arc::clone(&state.history.stop),
             revision: now_ms(),
+            deletions: 0,
             changed: false,
             purge: false,
             unkept: Vec::new(),

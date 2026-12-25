@@ -1,4 +1,4 @@
-//! The example chats Simple ships (`examples/simple/examples`): each window
+//! The example chats Simple ships (`apps/simple/examples`): each window
 //! runs confined, as the app hosts it, and works when it is used; the cards
 //! and the conversation ask the shell for what the user picks.
 
@@ -27,7 +27,7 @@ return mod {
 "#;
 
 fn folder() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/simple/examples")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/simple/examples")
 }
 
 fn ids() -> Vec<String> {
@@ -42,13 +42,19 @@ fn ids() -> Vec<String> {
     ids
 }
 
+/// The example's window is a mod of the app, which only shows what the
+/// providers tell it (`simple_chats_window`), and not one that runs confined.
+fn is_apps(id: &str) -> bool {
+    !folder().join(id).join("window").is_dir()
+}
+
 /// Simple with `view` as its shell, and the windows of `hosted` confined.
 fn simple(view: &str, hosted: &[String]) -> (tempfile::TempDir, Workspace) {
     let user = tempfile::tempdir().unwrap();
     write(user.path(), "main.luau", &LISTENS.replace("VIEW", view));
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let app = AppLayer {
-        path: root.join("examples/simple"),
+        path: root.join("apps/simple"),
         keep: Vec::new(),
     };
     let roots = Roots::profile(
@@ -172,7 +178,7 @@ fn sound(ws: &mut Workspace, what: &str) {
 
 #[test]
 fn every_control_of_every_window_works_confined() {
-    for id in ids() {
+    for id in ids().into_iter().filter(|id| !is_apps(id)) {
         let name = format!("received:example-{id}");
         let shown = format!("{name}#shown");
         let view = format!(r#"ui.mount {{ "{name}", id = "shown", props = {{ shown = true }} }}"#);
@@ -237,6 +243,57 @@ fn a_window_does_what_its_chat_says() {
     ws.send(&toast, &toast, write);
     assert!(tree(&ws, &toast).lines().contains("3 words"));
 
+    // An answer moves what was asked to the answers, until it is taken back.
+    let (_user, mut ws, office) = open("office");
+    press(&mut ws, &office, "Decide");
+    assert!(tree(&ws, &office).lines().contains("2 things to decide"));
+    press(&mut ws, &office, "Yes");
+    let decided = tree(&ws, &office).lines();
+    assert!(decided.contains("1 thing to decide") && decided.contains("no result yet"));
+    press(&mut ws, &office, "Take back");
+    assert!(tree(&ws, &office).lines().contains("2 things to decide"));
+    for (page, shows) in [
+        ("Goals", "Slipping"),
+        ("Map", "3 things need a look"),
+        ("Activity", "Working now"),
+    ] {
+        press(&mut ws, &office, page);
+        assert!(tree(&ws, &office).lines().contains(shows), "{page}");
+    }
+
+    // Starring wins whatever matters, and the chat's links post its words.
+    let (_user, mut ws, star) = open("star");
+    let about = fs::read_to_string(folder().join("star/example.json")).unwrap();
+    for tone in ["Modest", "Honest", "Unhinged"] {
+        press(&mut ws, &star, tone);
+        let shown = tree(&ws, &star);
+        let post = shown.nodes.iter().map(|node| node.name.as_str());
+        let post = post.chain(shown.lines().lines()).find_map(|line| {
+            let from = line.find("I asked").or_else(|| line.find("I told"))?;
+            let site = "https://moonframe.dev/simple/";
+            let end = line.find(site)? + site.len();
+            Some(line[from..end].to_owned())
+        });
+        let words = post.unwrap_or_else(|| panic!("no {tone} post"));
+        // The whole link of that tone, so none can post another's words.
+        let encoded: String = words
+            .bytes()
+            .map(|byte| match byte {
+                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                    char::from(byte).to_string()
+                },
+                _ => format!("%{byte:02X}"),
+            })
+            .collect();
+        let link = format!("[{tone}](https://x.com/intent/post?text={encoded})");
+        assert!(about.contains(&link), "{tone}: {link}");
+    }
+    for _ in 0..4 {
+        let again = Data::map([("again", true.into())]);
+        ws.send(&star, &star, again);
+    }
+    assert!(tree(&ws, &star).lines().contains("gone home"));
+
     // No photos, no lookup and no way to where the user is.
     let (_user, mut ws, trip) = open("trip");
     let shown = tree(&ws, &trip).lines();
@@ -283,7 +340,7 @@ fn the_cards_open_an_example_and_mark_or_hide_them_all() {
 
 #[test]
 fn an_example_ends_in_a_chat_of_ones_own() {
-    let view = r#"example_chat { example = examples.list[2], link = "link" }"#;
+    let view = r#"example_chat { id = "e", example = examples.list[2], link = "link" }"#;
     let (_user, mut ws) = simple(view, &[]);
     ws.take_outbox();
     // The second by name: the job offers.
@@ -292,7 +349,7 @@ fn an_example_ends_in_a_chat_of_ones_own() {
     assert!(shown.contains("Example · made with 2 messages"), "{shown}");
     press(&mut ws, SHELL, "Compare my offers");
     press(&mut ws, SHELL, "Next example");
-    let field = "shell/example-field#field-offers";
+    let field = "shell/example-chat#e/example-field#field-offers";
     // Nothing typed, nothing sent.
     ws.send(field, field, "send".into());
     let typed = |msg: &str| Data::map([("msg", msg.into()), ("value", " Two flats ".into())]);
@@ -312,6 +369,54 @@ fn an_example_ends_in_a_chat_of_ones_own() {
     ]);
     // Never an agent: the shell alone starts one.
     sound(&mut ws, "example chat");
+}
+
+/// The look has no button in the window: the conversation shows how to ask.
+#[test]
+fn what_may_be_said_next_changes_the_apps_own_window() {
+    let at = ids().iter().position(|id| id == "own-chats").unwrap() + 1;
+    let view = format!(
+        r#"ui.row {{ example_chat {{ id = "e", example = examples.list[{at}], link = "link" }},
+            ui.mount {{ "own-chats", id = "shown", props = {{ shown = true }} }} }}"#
+    );
+    let (_user, mut ws) = simple(&view, &[]);
+    let talk = "shell/example-chat#e";
+    let look = |ws: &Workspace| state(ws, "own-chats#shown");
+    assert!(look(&ws).contains("console"));
+    assert!(!tree(&ws, talk).lines().contains("Make it compact"));
+    press(&mut ws, talk, "Make it comfortable");
+    assert!(look(&ws).contains("comfortable"), "{}", look(&ws));
+    let said = tree(&ws, talk).lines();
+    assert!(said.contains("Each chat has two lines now"), "{said}");
+    press(&mut ws, talk, "Make it compact");
+    assert!(look(&ws).contains("console"));
+    // Its other buttons are the shell's to hear.
+    press(&mut ws, talk, "Show this week's chats");
+    assert!(heard(&ws)[0].get("start_from").is_some());
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
+fn links_on_their_own_in_an_answer_are_buttons() {
+    let at = ids().iter().position(|id| id == "star").unwrap() + 1;
+    let view = format!(r#"example_chat {{ example = examples.list[{at}], link = "link" }}"#);
+    let (_user, mut ws) = simple(&view, &[]);
+    ws.take_outbox();
+    press(&mut ws, SHELL, "Star Moonframe on GitHub");
+    press(&mut ws, SHELL, "Unhinged");
+    let heard = heard(&ws);
+    assert_eq!(
+        heard[0],
+        Data::map([
+            ("msg", "link".into()),
+            ("url", "https://github.com/moonframehq/moonframe".into()),
+        ])
+    );
+    assert!(matches!(
+        heard[1].get("url"),
+        Some(Data::String(url)) if url.starts_with("https://x.com/intent/post?text=I%20told")
+    ));
+    sound(&mut ws, "links");
 }
 
 #[test]
@@ -356,4 +461,40 @@ fn a_new_chat_offers_the_examples_until_one_is_opened() {
     assert!(!offered(&ws));
     ws.set_host("chat", service(&[]));
     assert!(offered(&ws));
+}
+
+/// What drawing an example's conversation costs, each one's own:
+/// `cargo test --release -p moonframe-core conversation_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "a timing, run by hand"]
+fn conversation_cost() {
+    const ROUNDS: usize = 2000;
+    for (index, id) in ids().iter().enumerate() {
+        let at = index + 1;
+        let view = format!(
+            r#"example_chat {{ example = examples.list[{at}], link = "link", round = app.chat.round }}"#
+        );
+        let (_user, mut ws) = simple(&view, &[]);
+        // Something new each time, so that it is drawn again.
+        let rounds = ["a", "b"].map(|round| {
+            let Data::Map(mut chat) = service(&[]) else {
+                unreachable!()
+            };
+            chat.insert("round".to_owned(), round.into());
+            Data::Map(chat)
+        });
+        let mut took = Vec::new();
+        for round in 0..ROUNDS + 50 {
+            let chat = rounds[round % 2].clone();
+            let started = std::time::Instant::now();
+            ws.set_host("chat", chat);
+            if round >= 50 {
+                took.push(started.elapsed());
+            }
+        }
+        assert!(ws.problems().is_empty(), "{id}: {:?}", ws.problems());
+        took.sort();
+        let (p50, p95) = (took[ROUNDS / 2], took[ROUNDS * 95 / 100]);
+        println!("{id}: p50 {p50:?}, p95 {p95:?}");
+    }
 }

@@ -1,0 +1,133 @@
+-- What fills Simple under its bar: Earlier Chats, or a chat with its window
+-- beside it, be it the user's own, a new one, one someone sent or an example.
+
+local chat_history = use "chat-history"
+local chat_stage = use "chat-stage"
+local example_chat = use "example-chat"
+local received_chat = use "received-chat"
+local saved_uis = use "saved-uis"
+local simple_chat = use "simple-chat"
+local simple_home = use "simple-home"
+
+type Size = { width: number, height: number }
+type Props = {
+	app: any,
+	state: any,
+	custom: any,
+	n: number,
+	chat: any,
+	copy: any,
+	example: any,
+	seed: any,
+	linked: boolean?,
+	mod: string?,
+	there: boolean,
+	main: boolean?,
+	panes: { any }?,
+	shown: boolean,
+	place: any,
+	launcher: boolean?,
+	blank: boolean?,
+	taken: { width: number, height: number, wanted: number },
+	roomy: Size,
+	size: Size,
+}
+
+-- Earlier Chats folds its folders away in less than this.
+local NARROW = 600
+
+return component {
+	title = "Simple Body",
+	category = "Simple",
+	icon = "app-window",
+	description = "Earlier Chats, or the chat shown with its window beside it.",
+	when = "Simple's shell only: it hears what those send.",
+	props = {
+		["app"] = "the shell's `app`",
+		["custom"] = "the saved UI to show full width on Home",
+		["state"] = "the shell's state",
+		["n"] = "the place of the chat shown in the shell's list, or a new one's",
+		["chat"] = "the chat shown, once started",
+		["copy"] = "the chat someone sent that shows instead",
+		["example"] = "the example that shows instead",
+		["seed"] = "the saved UI a new chat starts from",
+		["linked"] = "and it shows beside the chat",
+		["mod"] = "the window's mod",
+		["there"] = "the window is written",
+		["main"] = "false while its own view shows elsewhere (components/window-places)",
+		["panes"] = "its panes that show here",
+		["shown"] = "and shows",
+		["place"] = "the window's `tab.props`",
+		["launcher"] = "the app's window is only as high as the field",
+		["blank"] = "the panel shows an empty tab, which its agent may fill",
+		["taken"] = "what packages show around it takes, as `chat-stage` has it",
+		["roomy"] = "what the app's window grows to for a chat's window",
+		["size"] = "how large a chat alone is",
+	},
+	example = {
+		app = { window = {}, kinds = {} },
+		state = {},
+		n = 1,
+		there = false,
+		shown = false,
+		place = {},
+		taken = { width = 0, height = 0, wanted = 0 },
+		roomy = { width = 1180, height = 760 },
+		size = { width = 680, height = 480 },
+	},
+
+	build = function(props: Props)
+		local app, state, n = props.app, props.state, props.n
+		local chat, copy, example, seed = props.chat, props.copy, props.example, props.seed
+		local service = app.chat
+		local width = (app.window.width or props.roomy.width) - props.taken.width
+		if state.history and state.shelf then
+			return saved_uis { id = "saved", start = state.start, kinds = app.kinds, width = width }
+		elseif state.history then
+			return chat_history {
+				id = "list",
+				history = service and service.history,
+				examples = service and service.examples,
+				copies = service and service.copies,
+				shown = if chat then chat.chat elseif copy then copy.id else nil,
+				start = state.place,
+				narrow = width < NARROW,
+				mac = app.window.platform == "macos",
+			}
+		elseif state.home and state.app then
+			-- An activity covers Home. Stop watching the archive until it returns.
+			return ui.row {}
+		elseif props.custom then
+			return ui.mount { props.custom.id, id = "shown", props = { shown = true } }
+		elseif state.home then
+			return simple_home { id = "home", start = state.start, service = service, width = width }
+		end
+		local seat: number | string, room: number?, talk: any = n, nil, nil
+		if copy then
+			seat, talk = `copy-{copy.id}`, received_chat { copy = copy, link = "link" }
+		elseif example then
+			seat, talk = `example-{example.id}`, example_chat { id = `said-{example.id}`, example = example, link = "link" }
+		else
+			local suggested = state.suggested
+			room = chat and chat.room
+			talk = simple_chat {
+				app = app,
+				launcher = props.launcher,
+				blank = props.blank,
+				loading = chat ~= nil and state.loading == chat.chat,
+				room = "room",
+				seat = n,
+				window = chat and chat.window,
+				locates = app.location ~= nil and app.location.available == true,
+				chat = chat and chat.chat,
+				started = { started = n },
+				link = "link",
+				ideas = state.ideas,
+				suggested = if suggested and suggested.seat == n then suggested else nil,
+				saved = service and service.saved,
+				seed = seed and { id = seed.id, name = seed.name, linked = props.linked == true } or nil,
+			}
+		end
+		return chat_stage { app = app, n = seat, room = room, mod = props.mod, talk = talk, there = props.there, main = props.main, panes = props.panes, shown = props.shown, place = props.place, taken = props.taken, roomy = props.roomy, chat = props.size }
+	end,
+}

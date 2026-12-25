@@ -3,8 +3,8 @@
 //! clients use, which reaches only a program of this same user on Windows.
 
 use {
-    herdr_chat_protocol::MAX_FRAME_SIZE,
-    sheprd_client::private_endpoint::{Closer, Connection, Reader, Writer},
+    herdr_chat_protocol::{MAX_FRAME_SIZE, PermissionId, mux::Stream},
+    sheprd_client::private_endpoint::{Closer, Connection, Reader},
     std::{
         io::{self, Write},
         path::Path,
@@ -31,7 +31,9 @@ const MOST: usize = 2 * MAX_FRAME_SIZE;
 /// so writing never waits: a pipe holds little, and a program that stopped
 /// reading would keep whoever writes, and the chats they hold, for good.
 pub(crate) struct Line {
-    closer: Closer,
+    /// Permissions answered on this connection and still open on the server.
+    pub(crate) answered: Vec<PermissionId>,
+    closer: End,
     /// Says nothing: it ends when the thread does.
     done: Receiver<()>,
     queue: Sender<Vec<u8>>,
@@ -39,8 +41,36 @@ pub(crate) struct Line {
     waiting: Arc<AtomicUsize>,
 }
 
+/// What ends a connection, both ways.
+enum End {
+    Here(Closer),
+    /// To a chat on another computer (see `remote`).
+    There(Stream),
+}
+
+impl End {
+    fn try_clone(&self) -> io::Result<Self> {
+        Ok(match self {
+            Self::Here(closer) => Self::Here(closer.try_clone()?),
+            Self::There(stream) => Self::There(stream.clone()),
+        })
+    }
+
+    fn close(&self) {
+        match self {
+            Self::Here(closer) => closer.close(),
+            Self::There(stream) => stream.close(),
+        }
+    }
+}
+
 impl Line {
-    fn new(mut writer: Writer, closer: Closer) -> io::Result<Self> {
+    /// The side to write to of `stream`, whose other side its clones read.
+    pub(crate) fn there(stream: Stream) -> io::Result<Self> {
+        Self::new(stream.clone(), End::There(stream))
+    }
+
+    fn new(mut writer: impl Write + Send + 'static, closer: End) -> io::Result<Self> {
         let (queue, queued) = mpsc::channel::<Vec<u8>>();
         let (running, done) = mpsc::channel::<()>();
         let broken = closer.try_clone()?;
@@ -60,6 +90,7 @@ impl Line {
                 }
             })?;
         Ok(Self {
+            answered: Vec::new(),
             closer,
             done,
             queue,
@@ -129,7 +160,7 @@ pub(crate) fn connect(address: &Path) -> io::Result<(Reader, Line)> {
 
 fn split(connection: Connection) -> io::Result<(Reader, Line)> {
     let (reader, writer, closer) = connection.split()?;
-    Ok((reader, Line::new(writer, closer)?))
+    Ok((reader, Line::new(writer, End::Here(closer))?))
 }
 
 /// Whether a program may listen at `address`: its socket is there.

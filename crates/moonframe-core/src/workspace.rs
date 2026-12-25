@@ -633,6 +633,10 @@ impl Workspace {
         value: Data,
         input: Option<crate::perf::ProviderInput>,
     ) -> usize {
+        let dispatch = input
+            .and_then(|source| source.dispatch)
+            .map(std::num::NonZeroU64::get);
+        let _span = crate::span!("provider.apply", provider = key, flow_end = dispatch).entered();
         let (started, before) = (Instant::now(), self.views_run);
         crate::perf::mark("apply", key);
         if let Some(source) = input {

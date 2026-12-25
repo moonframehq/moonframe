@@ -11,7 +11,7 @@ use {
 };
 
 /// Without it a folder is no window.
-pub(super) const MAIN: &str = "main.luau";
+pub(crate) const MAIN: &str = "main.luau";
 /// What a saved UI is called and keeps, in its folder: no file of the window.
 pub(super) const RECORD: &str = "saved.json";
 /// The most files a window has, and bytes of all of them.
@@ -21,7 +21,7 @@ const MAX_ALL: u64 = 60 << 20;
 const DEPTH: usize = 2;
 
 /// By their path in the window's folder, with `/`.
-pub(super) type Files = BTreeMap<String, Vec<u8>>;
+pub(crate) type Files = BTreeMap<String, Vec<u8>>;
 
 /// The files in `folder`, none hidden and no link followed; `None` while there
 /// is no window. One too large is not kept in part.
@@ -70,7 +70,7 @@ fn gather(
 /// Makes `folder` hold `files` and no other of a window's: `main.luau` last,
 /// so what it uses is there when the app reads it. A window's agent writes there
 /// too, so one with a link for a folder is refused: it may lead anywhere.
-pub(super) fn write(folder: &Path, files: &Files) -> Result<(), String> {
+pub(crate) fn write(folder: &Path, files: &Files) -> Result<(), String> {
     let failed = |error: io::Error| format!("{}: {error}", folder.display());
     let before = read(folder)?.unwrap_or_default();
     // The files to delete were found without following any link.

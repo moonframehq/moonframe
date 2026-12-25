@@ -16,6 +16,15 @@ use {
 
 #[cfg(all(not(feature = "sealed"), any(target_os = "macos", target_os = "linux")))]
 impl crate::watch::Watching {
+    /// Waits for the wake a full reload comes with, then stops the watcher,
+    /// so that the next frame shows it: a duplicate event holding the queue as
+    /// the frame draws would put it off.
+    pub(super) fn wait_and_stop<T>(&mut self, wakes: &mpsc::Receiver<T>) -> T {
+        let wake = self.wait_for_full(wakes);
+        self.stop();
+        wake
+    }
+
     /// The first notification may be for a different file, or a second
     /// event may hold the slot. Wait on actual wakes without advancing a
     /// frame. Keep the first timestamp for the latency measurements.

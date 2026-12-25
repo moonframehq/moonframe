@@ -34,7 +34,7 @@ It needs the `feature-screencast` skill, `ffmpeg`, `magick`, Swift (Xcode's tool
 
    ```sh
    cargo build --release --locked -p moonframe-app --features chat-recording --target-dir target/rec
-   target/rec/release/moonframe --user target/film-user app link examples/simple --yes
+   target/rec/release/moonframe --user target/film-user app link apps/simple --yes
    MOONFRAME_USER=target/film-user MOONFRAME_BINARY=target/rec/release/moonframe \
        scripts/bundle-app.sh target/film simple
    scripts/screencast/simple/prepare.sh SKILL_DIR NAME target/film/Simple.app

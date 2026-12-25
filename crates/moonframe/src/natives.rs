@@ -33,6 +33,7 @@ pub(crate) fn natives() -> Natives {
         ("edit", edit),
         ("feeds", feeds),
         ("files", files),
+        ("folders", folders),
         ("fs", fs),
         ("git", git),
         ("github", github),
@@ -42,6 +43,8 @@ pub(crate) fn natives() -> Natives {
         ("location", location),
         ("mcp", mcp),
         ("media", media),
+        ("memories", memories),
+        ("msgvault", msgvault),
         ("notes", notes),
         ("past", past),
         ("pi", pi),
@@ -49,6 +52,8 @@ pub(crate) fn natives() -> Natives {
         ("procs", procs),
         ("projects", projects),
         ("repo", repo),
+        ("runs", runs),
+        ("shared", shared),
         ("shell", shell),
         ("speech", speech),
         ("terminals", terminals),
@@ -84,6 +89,16 @@ fn acp() -> Box<dyn Native> {
 #[cfg(feature = "audio")]
 fn audio() -> Box<dyn Native> {
     moonframe_audio::native()
+}
+
+#[cfg(feature = "msgvault")]
+fn msgvault() -> Box<dyn Native> {
+    moonframe_msgvault::native()
+}
+
+#[cfg(not(feature = "msgvault"))]
+fn msgvault() -> Box<dyn Native> {
+    Box::new(LeftOut)
 }
 
 #[cfg(feature = "calendars")]
@@ -135,6 +150,26 @@ fn location() -> Box<dyn Native> {
     Box::new(LeftOut)
 }
 
+#[cfg(feature = "memories")]
+fn memories() -> Box<dyn Native> {
+    moonframe_memories::native()
+}
+
+#[cfg(not(feature = "memories"))]
+fn memories() -> Box<dyn Native> {
+    Box::new(LeftOut)
+}
+
+#[cfg(feature = "shared")]
+fn shared() -> Box<dyn Native> {
+    moonframe_sync::provider::native()
+}
+
+#[cfg(not(feature = "shared"))]
+fn shared() -> Box<dyn Native> {
+    Box::new(LeftOut)
+}
+
 #[cfg(feature = "mcp-servers")]
 fn mcp() -> Box<dyn Native> {
     moonframe_mcp_servers::native()
@@ -169,10 +204,18 @@ pub(crate) mod quicklook;
 
 #[cfg(feature = "fs")]
 mod file_windows;
+#[cfg(feature = "fs")]
+#[path = "natives/folders.rs"]
+mod folder_views;
 
 #[cfg(feature = "fs")]
 fn fs() -> Box<dyn Native> {
     Box::new(file_windows::Windows::new())
+}
+
+#[cfg(feature = "fs")]
+fn folders() -> Box<dyn Native> {
+    Box::new(folder_views::Folders::default())
 }
 
 #[cfg(feature = "fs")]
@@ -230,6 +273,16 @@ fn past() -> Box<dyn Native> {
 
 #[cfg(not(feature = "past"))]
 fn past() -> Box<dyn Native> {
+    Box::new(LeftOut)
+}
+
+#[cfg(feature = "runs")]
+fn runs() -> Box<dyn Native> {
+    moonframe_runs::native()
+}
+
+#[cfg(not(feature = "runs"))]
+fn runs() -> Box<dyn Native> {
     Box::new(LeftOut)
 }
 
@@ -344,6 +397,11 @@ fn files() -> Box<dyn Native> {
 }
 
 #[cfg(not(feature = "fs"))]
+fn folders() -> Box<dyn Native> {
+    Box::new(LeftOut)
+}
+
+#[cfg(not(feature = "fs"))]
 fn fs() -> Box<dyn Native> {
     Box::new(LeftOut)
 }
@@ -452,12 +510,15 @@ fn words() -> Box<dyn Native> {
         feature = "git",
         feature = "location",
         feature = "media",
+        feature = "memories",
+        feature = "msgvault",
         feature = "notes",
         feature = "past",
         feature = "pi",
         feature = "planner",
         feature = "procs",
         feature = "projects",
+        feature = "runs",
         feature = "transcripts",
         feature = "shell",
         feature = "speech",
@@ -535,12 +596,15 @@ mod tests {
             "library",
             "location",
             "media",
+            "memories",
+            "msgvault",
             "notes",
             "past",
             "pi",
             "procs",
             "projects",
             "repo",
+            "runs",
             "shell",
             "terminals",
             "torrent",

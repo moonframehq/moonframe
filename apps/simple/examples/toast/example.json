@@ -1,0 +1,28 @@
+{
+ "order": 7,
+ "title": "Write a wedding toast",
+ "kind": "Text",
+ "icon": "pen-line",
+ "reply": "The soup is the whole toast, so I built it around that. Type straight into it.",
+ "next": {
+  "label": "Write my toast",
+  "prompt": "Help me write a toast. Ask me who it is for and for a story about them.",
+  "placeholder": "Or say who it's for"
+ },
+ "shown": 1,
+ "steps": [
+  {
+   "ask": "Help me write a toast for my sister Maya's wedding to Tom. She once drove six hours to bring me soup.",
+   "answer": "The soup is the whole toast, so I built it around that.\n\nType straight into it. I made up Tom keeping dinner warm, so what did he really do?"
+  },
+  {
+   "ask": "Shorter, and a bit funnier.",
+   "answer": "Cut to four lines. It ends on the soup, so pause before the last one."
+  }
+ ],
+ "picture": {
+  "width": 206,
+  "height": 104,
+  "marks": "0,0,206,104,secondary/60;38,10,130,84,border;39,11,128,82,card;50,23,60,6,foreground/70;50,36,104,4,muted-foreground/40;50,47,96,4,muted-foreground/40;50,58,104,4,muted-foreground/40;50,69,52,4,accent"
+ }
+}

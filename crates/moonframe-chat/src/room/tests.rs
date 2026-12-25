@@ -50,6 +50,7 @@ pub(crate) fn busy(id: usize, turns: u64, phase: Phase) -> Chat {
         session: None,
         phase,
         context: None,
+        fresh: false,
         settings: None,
         transcript: Some(transcript),
         output_revisions: output::Revisions::default(),
@@ -58,6 +59,7 @@ pub(crate) fn busy(id: usize, turns: u64, phase: Phase) -> Chat {
         held: Vec::new(),
         closing: false,
         favorite: false,
+        host: None,
         past: crate::history::Past::default(),
     }
 }

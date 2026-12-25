@@ -37,8 +37,8 @@ of you.
 
 Moonframe starts you off with an app of its own, ready to change, and builds
 whole new ones beside it: each runs as a profile of its own and ships as a
-standalone release. `examples/` holds 25 of them, from a mail client to an
-infra console, all in one gallery with `just demo`. A Rust app can also use
+standalone release. `apps/` and `examples/` hold dozens of them, from a file
+browser to an infra console, all in one gallery with `just demo`. A Rust app can also use
 Moonframe as a library.
 
 ## Products
@@ -53,6 +53,10 @@ Sheprd's Luau components on Android using the same native VM sources.
 Run `just product moonmap`, build with `just build-app moonmap`, or preview
 the jobs for a change with `just ci-plan`. See the [monorepo guide](docs/monorepo.md)
 for testing, packaging, and independent releases.
+
+[Cabinet](apps/cabinet), [Commonplace](apps/commonplace), [Folio](apps/folio) and
+[Simple](apps/simple) are products in Luau alone, on Moonframe's own binary:
+open one with `just app folio`. They ship with each Moonframe release.
 
 ## Gallery
 
@@ -256,7 +260,8 @@ recipes.
 
 ```text
 app/                    the built-in app: shell, mods, components, providers, style
-apps/                   desktop products, each with its own version and releases
+apps/                   the products: some with a binary and releases of their
+                        own, some in Luau alone (Cabinet, Commonplace, Folio, Simple)
 runtimes/               MoonSwift and MoonKotlin
 crates/moonframe-core/  reads Luau into checked element trees, styles, components
 crates/moonframe/       the library: the window, drawn with GPUI, inspector, menus
@@ -269,7 +274,7 @@ crates/moonframe-store/ the state kept across launches, in SQLite
 crates/moonframe-git/   the native git provider
 crates/moonframe-acp/   coding agents over the Agent Client Protocol
 crates/moonframe-docs/  reads and saves the project's documents for the editor
-examples/               apps built on it, and a package they share
+examples/               sample apps built on it, and a package they share
 types/moonframe.d.luau  types for the Luau API, used by `just types` and editors
 wit/provider.wit        the interface a Wasm provider implements
 ```
@@ -448,9 +453,9 @@ description, website, copyright }`); the menu bar carries the app's title.
 About panel and Send feedback button. The dashboards and chats run on sample
 data or a scripted agent, labelled as such.
 
-The real ones also ship on their own, with nothing else to install: Cairn
-and Cinder (which run the coding agent you have), Commonplace, Daybook,
-Folio, Hangar, Lantern, Pilot (which runs the pi you have), Sessions,
+The real ones, with Cabinet, Commonplace, Folio and Simple in `apps/`, also ship on
+their own, with nothing else to install: Cairn and Cinder (which run the
+coding agent you have), Daybook, Hangar, Lantern, Pilot (which runs the pi you have), Sessions,
 Switchyard, T3 Overview (which needs Python 3 and T3 Code; see
 [its setup](examples/t3-overview#readme)), Trellis and Workbench. Each release's `apps-v<version>` has them for macOS and
 Linux, and on a Mac:
@@ -750,7 +755,7 @@ window on screen to show. CI packages it beside the GPUI build, as
 | `just providers` | builds and lints the Wasm providers |
 | `just bundle` | builds `target/bundle/Moonframe.app` |
 | `just bundle-app NAME` | builds the profile NAME's app as a standalone release |
-| `just check-examples` | loads and type-checks the apps in `examples/` |
+| `just check-examples` | loads and type-checks the Luau apps in `apps/` and `examples/` |
 | `just demo` | opens the gallery of every example app, to open and compare them |
 | `just app` | lists the example apps; `just app NAME` opens one, and `just pilot` opens Pilot |
 | `just patterns` | opens the independent pattern browser: categories, search, live previews and Luau source |
@@ -771,6 +776,14 @@ which views it ran (`trace` adds each view's Luau and tree time). A message
 runs only the views of the mods it reached, and a publish only those that
 read that provider's data. Work slower than 8 ms is logged at `info` even
 without it, and slower than 16 ms (a whole frame) at `warn`.
+
+To see it on a timeline, run with `MOONFRAME_TRACE=/absolute/trace.json`
+and open the file in [Perfetto](https://ui.perfetto.dev): one track per
+thread, each frame's build, message, `update`, view run and provider call
+as a span nested in what started it, the perf log's lines as markers, and
+an arrow from a mod's send to the provider thread that handled it and back
+to where its answer was applied. Spans come from `moonframe_core::span!`;
+without the variable none is recorded.
 
 ## License
 

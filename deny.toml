@@ -63,7 +63,7 @@ version = 2
 # This is build-only. Forbid any other caller and the affected log feature.
 # Remove the exception when kuchikiki upgrades selectors.
 deny = [
-  { crate = "heapless:<0.9.4", reason = "rstar 0.12 uses only BinaryHeap, outside RUSTSEC-2026-0574 through 0582", wrappers = ["rstar"] },
+  { crate = "heapless:<0.9.4", reason = "rstar 0.12 uses only BinaryHeap, and postcard 1.1 (Loro's serde_columnar, for moonframe-sync) only Vec and String, outside RUSTSEC-2026-0574 through 0582", wrappers = ["postcard", "rstar"] },
   { crate = "rand:<0.8.6", reason = "only the build-time generator may use rand 0.7", wrappers = ["phf_generator"] },
 ]
 features = [{ crate = "rand:0.7", deny = ["log"] }]

@@ -125,7 +125,7 @@ impl Chats {
         message: &Value,
     ) -> Result<(), String> {
         let ask = self.ask(message, "warm")?;
-        if self.program.is_none() || ask.agent == recording::AGENT {
+        if self.program.is_none() || ask.host.is_some() || ask.agent == recording::AGENT {
             return Ok(());
         }
         let stale = {
@@ -137,7 +137,13 @@ impl Chats {
             state.warm.take()
         };
         if let Some(stale) = stale {
+            #[cfg(unix)]
+            let id = stale.chat.id.clone();
             stale.end();
+            #[cfg(unix)]
+            if let Some(b) = &self.scheduler {
+                b.forget(&id)
+            }
         }
         let chat = self.new_chat(owner, &ask)?;
         let (id, cwd) = (chat.id.clone(), PathBuf::from(&chat.cwd));
@@ -169,7 +175,13 @@ impl Chats {
             cold
         };
         if let Some(cold) = cold {
+            #[cfg(unix)]
+            let id = cold.chat.id.clone();
             cold.end();
+            #[cfg(unix)]
+            if let Some(b) = &self.scheduler {
+                b.forget(&id)
+            }
         }
     }
 }

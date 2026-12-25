@@ -38,7 +38,7 @@ calendars = ["connections", "dep:moonframe-calendars"]
 capture = ["dep:gpui-apple-capture", "dep:gpui-capture", "dep:gpui-platform-capture", "dep:image"]
 # The `chat` native provider (`app.chat`): agent chats run by Sheprd's
 # sheprd-acp, attached over its chat protocol.
-chat = ["dep:moonframe-chat"]
+chat = ["dep:moonframe-chat", "dep:moonframe-scheduler"]
 # Test builds only: scripted ACP sessions for native recordings.
 chat-recording = ["chat", "moonframe-chat/chat-recording"]
 # Umbrella opt-in for chat UI components and icons (Slack/Discord/Teams style).
@@ -107,6 +107,12 @@ connections = ["dep:moonframe-connections"]
 # `app.crash`: a panic leaves a report in the state folder, and the next
 # launch offers it. Off by default; the starter turns it on.
 crash = []
+# `ui.agent_map`: agent sessions over time, drawn by moonframe-agent-map.
+# Off by default; the starter turns it on.
+agent-map = ["dep:moonframe-agent-map", "moonframe-agent-map/view"]
+# The `runs` native provider: when the agent sessions on this computer
+# worked and who started them, for `ui.agent_map` (apps/simple).
+runs = ["dep:moonframe-runs"]
 # `ui.diagram`: diagrams drawn, laid out and edited by moonframe-diagram.
 # Off by default; the starter turns it on.
 diagram = ["dep:image", "dep:moonframe-diagram", "dep:moonframe-diagrams", "moonframe-diagram/view"]
@@ -124,11 +130,15 @@ accounts = ["dep:moonframe-accounts", "secrets"]
 # The `location` native provider and `moonframe mcp location`: where the Mac
 # is, for an agent that asks (macOS, from an app bundle).
 location = ["dep:moonframe-location"]
+# The `memories` native provider (`app.memories`) and `moonframe mcp memories`:
+# what the user and their agents asked to remember, for `use "memories"`.
+# Off by default; the starter turns it on.
+memories = ["dep:moonframe-memories"]
 # The `past` native provider: the chats the user had with coding agents in
-# other apps, for an app that offers to carry one on (examples/simple).
+# other apps, for an app that offers to carry one on (apps/simple).
 past = ["dep:moonframe-past"]
 # The `mcp` native provider: the user's own MCP servers, which Sheprd's gateway
-# gives every chat, listed and changed by an app (examples/simple).
+# gives every chat, listed and changed by an app (apps/simple).
 mcp-servers = ["dep:moonframe-mcp-servers"]
 # `app.displays`, and a mod's window placed with `display` and `fullscreen`.
 # Off by default; the starter turns it on.
@@ -249,6 +259,10 @@ secrets = ["moonframe-providers/secrets"]
 # it they are left out of `use` and the gallery. Off by default; the
 # starter turns it on.
 messaging = ["chat-ui-embeds", "chat-ui-messages"]
+# The `msgvault` native provider and `moonframe mcp msgvault`: searches of the
+# user's msgvault archive, for the agents they let read it. Off by default;
+# the starter turns it on.
+msgvault = ["connections", "dep:moonframe-msgvault"]
 # A sealed executable uses staged resources instead of the full toolbox.
 sealed = ["moonframe-packages/sealed"]
 # The `history` native provider (`app.history`): the coding-agent CLI's
@@ -305,6 +319,10 @@ syntax = [
   "gpui-kit/tree-sitter-yaml",
   # keep-sorted end
 ]
+# The `shared` native provider (`app.shared`): documents a mod keeps that
+# several people can change at once and that merge (CRDTs, moonframe-sync).
+# Off by default; the starter turns it on.
+shared = ["dep:moonframe-sync", "moonframe-sync/provider"]
 # `app:share`: the system's share menu for an address, text or files
 # (macOS). Off by default; the starter turns it on.
 share = []
@@ -358,6 +376,7 @@ markdown                      = { optional = true, workspace = true }
 moonframe-accounts            = { optional = true, workspace = true }
 moonframe-acp                 = { optional = true, workspace = true }
 moonframe-activity.workspace  = true
+moonframe-agent-map           = { optional = true, workspace = true }
 moonframe-audio               = { optional = true, workspace = true }
 moonframe-calendars           = { optional = true, workspace = true }
 moonframe-chat                = { optional = true, workspace = true }
@@ -380,6 +399,8 @@ moonframe-html-view           = { optional = true, workspace = true }
 moonframe-location            = { optional = true, workspace = true }
 moonframe-mcp-servers         = { optional = true, workspace = true }
 moonframe-media               = { optional = true, workspace = true }
+moonframe-memories            = { optional = true, workspace = true }
+moonframe-msgvault            = { optional = true, workspace = true }
 moonframe-mux                 = { optional = true, workspace = true }
 moonframe-notes               = { optional = true, workspace = true }
 moonframe-packages            = { default-features = false, path = "../moonframe-packages" }
@@ -389,9 +410,11 @@ moonframe-planner             = { optional = true, workspace = true }
 moonframe-procs               = { optional = true, workspace = true }
 moonframe-projects            = { optional = true, workspace = true }
 moonframe-providers.workspace = true
+moonframe-runs                = { optional = true, workspace = true }
 moonframe-shell               = { optional = true, workspace = true }
 moonframe-speech              = { optional = true, workspace = true }
 moonframe-store.workspace     = true
+moonframe-sync                = { optional = true, workspace = true }
 moonframe-terminal            = { optional = true, workspace = true }
 moonframe-terminals           = { optional = true, workspace = true }
 moonframe-torrent             = { optional = true, workspace = true }
@@ -421,6 +444,10 @@ regex.workspace = true
 gpui-capture          = { features = ["test-support"], workspace = true }
 gpui-platform-capture = { features = ["test-support"], workspace = true }
 tempfile.workspace    = true
+
+# A benchmark's own time on a core (src/agent_map/bench.rs).
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { features = ["time"], workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-graphics-types = { optional = true, workspace = true }
@@ -461,10 +488,12 @@ secrecy           = { optional = true, workspace = true }
 # `protocol` answers a folder app's pages from its folder.
 wry = { features = ["protocol"], optional = true, workspace = true }
 
-# The signals that ask a window to leave (signals.rs).
 [target.'cfg(unix)'.dependencies]
+# The signals that ask a window to leave (signals.rs).
 libc.workspace        = true
 signal-hook.workspace = true
+# The chat provider's local scheduler and MCP bridge.
+moonframe-scheduler = { optional = true, path = "../moonframe-scheduler" }
 
 # The Developer tools read and save relative to a folder opened and checked
 # once, so no link swapped in after the check leads them out of the app.

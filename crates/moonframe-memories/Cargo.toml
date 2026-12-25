@@ -1,0 +1,23 @@
+[package]
+description            = "What the user and their agents asked to remember: the `memories` native provider, and `moonframe mcp memories`, the tools agents search and save with"
+edition.workspace      = true
+license.workspace      = true
+name                   = "moonframe-memories"
+publish.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[dependencies]
+moonframe-core.workspace      = true
+moonframe-packages.workspace  = true
+moonframe-providers.workspace = true
+rusqlite.workspace            = true
+serde_json.workspace          = true
+tracing.workspace             = true
+
+[dev-dependencies]
+tempfile.workspace = true

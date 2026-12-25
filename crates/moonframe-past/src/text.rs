@@ -2,17 +2,21 @@
 //! in part: a session's log can be hundreds of megabytes.
 
 use {
+    crate::apps::Look,
     serde_json::Value,
     std::{
         fs::File,
         io::{self, BufRead as _, BufReader, Read as _, Seek as _, SeekFrom},
         path::Path,
+        sync::atomic::Ordering,
     },
 };
 
 /// How much of a log's start and end is read.
 const HEAD: u64 = 1 << 20;
 const TAIL: u64 = 256 << 10;
+/// How much of a whole log is read at a time.
+const READ: usize = 256 << 10;
 /// The most characters of a title or a reply.
 const SHOWN: usize = 120;
 
@@ -57,7 +61,7 @@ pub(crate) fn lines(bytes: &[u8]) -> impl DoubleEndedIterator<Item = Value> + '_
 }
 
 /// The text of a message's `content`: a string, or parts with a `text`.
-pub(crate) fn content(content: &Value) -> String {
+pub fn content(content: &Value) -> String {
     match content {
         Value::String(text) => text.clone(),
         Value::Array(parts) => parts
@@ -69,10 +73,42 @@ pub(crate) fn content(content: &Value) -> String {
     }
 }
 
-/// The first line the user typed in a prompt. Apps and agents put notes of
+/// Calls `tell` with each line of the file at `path` that is JSON, and has one
+/// of `look.lines` if there are some, until it answers false. The others are
+/// not parsed: most of a log is what tools answered.
+pub(crate) fn each(path: &Path, look: &Look, mut tell: impl FnMut(&Value) -> bool) {
+    let Ok(file) = open(path) else {
+        return;
+    };
+    let mut file = BufReader::with_capacity(READ, file);
+    let mut line = Vec::new();
+    while !look.stopped.load(Ordering::Relaxed) {
+        line.clear();
+        if !file.read_until(b'\n', &mut line).is_ok_and(|read| read > 0) {
+            return;
+        }
+        let skipped = look
+            .lines
+            .as_ref()
+            .is_some_and(|words| !words.is_match(&line));
+        if !skipped
+            && let Ok(value) = serde_json::from_slice(&line)
+            && !tell(&value)
+        {
+            return;
+        }
+    }
+}
+
+/// The first line the user typed in a prompt.
+pub fn typed(prompt: &str) -> Option<String> {
+    shown(own(prompt)?)
+}
+
+/// What the user typed in a prompt. Apps and agents put notes of
 /// their own before it, in tags (`<environment_context>…`), and Codex the
 /// project's AGENTS.md; a prompt of nothing else is not the user's.
-pub(crate) fn typed(prompt: &str) -> Option<String> {
+pub(crate) fn own(prompt: &str) -> Option<&str> {
     let mut rest = prompt.trim_start();
     while let Some(after) = rest.strip_prefix('<') {
         let name: &str = after
@@ -90,7 +126,7 @@ pub(crate) fn typed(prompt: &str) -> Option<String> {
     if rest.starts_with("# AGENTS.md instructions") {
         return None;
     }
-    shown(rest)
+    Some(rest.trim_end())
 }
 
 /// The first line of `text` with words in it, cut to what a row shows.

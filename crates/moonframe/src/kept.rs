@@ -58,7 +58,12 @@ mod tests {
             root.join("app"),
             [root.join("examples/projects")],
             Some(AppLayer {
-                path: root.join("examples").join(app),
+                // A product in apps/, else a sample in examples/.
+                path: ["apps", "examples"]
+                    .map(|top| root.join(top).join(app))
+                    .into_iter()
+                    .find(|path| path.is_dir())
+                    .unwrap_or_else(|| root.join("examples").join(app)),
                 keep: Vec::new(),
             }),
             None,

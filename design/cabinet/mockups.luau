@@ -389,7 +389,7 @@ local function column_view()
 			padding = "normal", gap = "small", surface = "muted", border = "all",
 			style = { radius = 8 },
 			ui.text { "# Cabinet: a local file browser", weight = "semibold", size = "normal" },
-			ui.text { "A local file browser inspired by macOS Finder, built as an example app in examples/cabinet on top of a reusable native filesystem provider (crates/moonframe-fs).", size = "small", tone = "muted" },
+			ui.text { "A local file browser inspired by macOS Finder, built as an example app in apps/cabinet on top of a reusable native filesystem provider (crates/moonframe-fs).", size = "small", tone = "muted" },
 			ui.text { "- Native macOS feel (hidden titlebar, translucent sidebar, Quick Look)", size = "small", tone = "muted" },
 			ui.text { "- 120 Hz performance (FSEvents push updates, virtualized ui.list)", size = "small", tone = "muted" },
 			ui.text { "- Safe by default (system Trash, explicit writers)", size = "small", tone = "muted" },

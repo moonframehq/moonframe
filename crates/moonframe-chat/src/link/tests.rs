@@ -21,6 +21,7 @@ fn cursor_reconnect_becomes_live_without_a_snapshot() {
         session: None,
         phase: Phase::Reconnecting,
         context: None,
+        fresh: false,
         settings: None,
         transcript: Some(Transcript::new("test")),
         output_revisions: crate::output::Revisions::default(),
@@ -29,6 +30,7 @@ fn cursor_reconnect_becomes_live_without_a_snapshot() {
         held: Vec::new(),
         closing: false,
         favorite: false,
+        host: None,
         past: history::Past::default(),
     });
     let host = Handle::new("chat", Path::new("."), Data::Nil, Arc::new(|_| {}));
@@ -80,6 +82,7 @@ fn chat(id: &str, writer: Option<Line>) -> Chat {
         session: None,
         phase: Phase::Live,
         context: None,
+        fresh: false,
         settings: None,
         transcript: Some(Transcript::new("test")),
         output_revisions: crate::output::Revisions::default(),
@@ -88,6 +91,7 @@ fn chat(id: &str, writer: Option<Line>) -> Chat {
         held: Vec::new(),
         closing: false,
         favorite: false,
+        host: None,
         past: history::Past::default(),
     }
 }
@@ -148,7 +152,7 @@ fn dropping_the_provider_ends_its_connections_not_its_chats() {
     assert!(closing(&shared, "kept"));
     // The connection is shut: the program's side reads its end.
     let mut byte = [0; 1];
-    assert_eq!(io::Read::read(&mut program, &mut byte).unwrap(), 0);
+    assert_eq!(Read::read(&mut program, &mut byte).unwrap(), 0);
 }
 
 #[test]
@@ -206,4 +210,46 @@ fn permission_denied_on_connect_ends_chat_without_retrying() {
         state.chat("rebound").unwrap().phase,
         Phase::Ended(_)
     ));
+}
+
+#[cfg(unix)]
+#[test]
+fn recovery_answers_waiting_chats_once_and_keeps_held_chats_manual() {
+    let mut state = State::default();
+    state.scheduler.begin_recovery();
+    let mut peers = Vec::new();
+    for id in ["normal", "held"] {
+        let ((reader, writer), peer) = connection::pair();
+        peers.push((reader, peer));
+        let mut chat = chat(id, Some(writer));
+        let mut snapshot = serde_json::to_value(Transcript::default()).unwrap();
+        snapshot["modes"] = json!({"current":"full-access", "available":[]});
+        snapshot["permissions"] = json!([{"id":7, "title":"Edit",
+            "options":[{"id":"once", "kind":"allow_once", "name":"Yes"}]}]);
+        chat.transcript = Some(serde_json::from_value(snapshot).unwrap());
+        state.chats.push(chat);
+    }
+    recover_permissions(
+        &mut state,
+        std::collections::HashSet::from(["held".to_owned()]),
+    );
+    let normal = state.chat_mut("normal").unwrap();
+    assert_eq!(normal.writer.as_ref().unwrap().answered.len(), 1);
+    // Another server event can arrive before it removes the request.
+    assert!(answer_own(normal, false));
+    assert_eq!(normal.writer.as_ref().unwrap().answered.len(), 1);
+    assert!(
+        state
+            .chat("held")
+            .unwrap()
+            .writer
+            .as_ref()
+            .unwrap()
+            .answered
+            .is_empty()
+    );
+    assert!(
+        matches!(read_frame::<_, ClientMessage>(&mut peers[0].1.0).unwrap(),
+        Some(ClientMessage::Command { command: Command::Answer { permission, .. }, .. }) if permission.0 == 7)
+    );
 }

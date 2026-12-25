@@ -17,6 +17,7 @@ members = [
   "crates/moonframe-accounts",
   "crates/moonframe-acp",
   "crates/moonframe-activity",
+  "crates/moonframe-agent-map",
   "crates/moonframe-app",
   "crates/moonframe-audio",
   "crates/moonframe-calendars",
@@ -44,6 +45,8 @@ members = [
   "crates/moonframe-location",
   "crates/moonframe-mcp-servers",
   "crates/moonframe-media",
+  "crates/moonframe-memories",
+  "crates/moonframe-msgvault",
   "crates/moonframe-mux",
   "crates/moonframe-notes",
   "crates/moonframe-packages",
@@ -54,9 +57,12 @@ members = [
   "crates/moonframe-projects",
   "crates/moonframe-providers",
   "crates/moonframe-rune",
+  "crates/moonframe-runs",
+  "crates/moonframe-scheduler",
   "crates/moonframe-shell",
   "crates/moonframe-speech",
   "crates/moonframe-store",
+  "crates/moonframe-sync",
   "crates/moonframe-terminal",
   "crates/moonframe-terminals",
   "crates/moonframe-torrent",
@@ -162,6 +168,8 @@ libc      = "0.2"
 # Unreleased: the Ghostty it pins builds with Zig 0.17, which links on macOS 27.
 keepawake     = { default-features = false, version = "0.6.1" }
 libghostty-vt = { git = "https://github.com/uzaaft/libghostty-rs", rev = "575ed6b8ceb79ffaf247ecf7e34333876b0d5be4" }
+# Shared documents that merge, for sharing (moonframe-sync).
+loro = { default-features = false, version = "1.21" }
 # Riptide's Web API finds multipart boundaries in linear time.
 memchr                = "2"
 meridian-layout       = { path = "crates/meridian-layout" }
@@ -171,6 +179,7 @@ moonframe             = { path = "crates/moonframe" }
 moonframe-accounts    = { path = "crates/moonframe-accounts" }
 moonframe-acp         = { path = "crates/moonframe-acp" }
 moonframe-activity    = { path = "crates/moonframe-activity" }
+moonframe-agent-map   = { default-features = false, path = "crates/moonframe-agent-map" }
 moonframe-audio       = { path = "crates/moonframe-audio" }
 moonframe-calendars   = { path = "crates/moonframe-calendars" }
 moonframe-chat        = { path = "crates/moonframe-chat" }
@@ -196,6 +205,8 @@ moonframe-html-view   = { path = "crates/moonframe-html-view" }
 moonframe-location    = { path = "crates/moonframe-location" }
 moonframe-mcp-servers = { path = "crates/moonframe-mcp-servers" }
 moonframe-media       = { path = "crates/moonframe-media" }
+moonframe-memories    = { path = "crates/moonframe-memories" }
+moonframe-msgvault    = { path = "crates/moonframe-msgvault" }
 moonframe-mux         = { default-features = false, path = "crates/moonframe-mux" }
 moonframe-notes       = { path = "crates/moonframe-notes" }
 moonframe-packages    = { path = "crates/moonframe-packages" }
@@ -209,9 +220,11 @@ moonframe-projects    = { path = "crates/moonframe-projects" }
 moonframe-provider    = { path = "crates/moonframe-provider" }
 moonframe-providers   = { path = "crates/moonframe-providers" }
 moonframe-rune        = { path = "crates/moonframe-rune" }
+moonframe-runs        = { path = "crates/moonframe-runs" }
 moonframe-shell       = { path = "crates/moonframe-shell" }
 moonframe-speech      = { path = "crates/moonframe-speech" }
 moonframe-store       = { path = "crates/moonframe-store" }
+moonframe-sync        = { path = "crates/moonframe-sync" }
 moonframe-terminal    = { default-features = false, path = "crates/moonframe-terminal" }
 moonframe-terminals   = { path = "crates/moonframe-terminals" }
 moonframe-torrent     = { path = "crates/moonframe-torrent" }
@@ -295,6 +308,8 @@ windows-sys = { default-features = false, features = ["Win32_Foundation", "Win32
 # wry that renders under GPUI.
 wry        = { default-features = false, package = "lb-wry", version = "=0.53.3" }
 yaml-rust2 = "0.13"
+# Only for moonframe-sync's benchmark, compared with Loro.
+yrs = "0.28"
 # A chat exported whole (moonframe-chat).
 zip = { default-features = false, features = ["deflate-flate2-zlib-rs"], version = "9.10" }
 

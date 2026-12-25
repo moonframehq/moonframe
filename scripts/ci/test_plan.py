@@ -7,7 +7,7 @@ import tomllib
 import unittest
 
 from framework import command
-from plan import MAC, PACKAGE, PRODUCTS, ROOT, TYPED, consumers, plan, required_jobs
+from plan import MAC, PACKAGE, PRODUCTS, ROOT, TYPED, consumers, luau_app, plan, required_jobs
 
 
 def selected(*paths):
@@ -34,7 +34,8 @@ class Selection(unittest.TestCase):
 
     def test_tooling_does_not_trigger_unrelated_app_builds(self):
         for file in ["scripts/sealed_plan.py", "scripts/tabbench.py", "scripts/ci-runner-job-started.sh",
-                     "app/providers/audio/published.json", ".github/workflows/ci.yml"]:
+                     "scripts/ci-runner-job-completed.sh", "app/providers/audio/published.json",
+                     ".github/workflows/ci.yml"]:
             self.assertFalse(plan([file])["products"], file)
         self.assertEqual(plan(["scripts/embed-dylibs.sh"])["package"], ["macos"])
 
@@ -140,8 +141,9 @@ class Selection(unittest.TestCase):
     def test_registry_and_locks(self):
         self.assertEqual({p.parent.name for p in ROOT.glob("apps/*/justfile")}, set(PRODUCTS))
         self.assertEqual(consumers()["moonframe"], set(PRODUCTS))
-        # One workspace, one lock: an app has neither of its own.
-        self.assertFalse([*ROOT.glob("apps/**/Cargo.lock")])
+        # One workspace, one lock: a product has neither of its own. A Luau
+        # app's Wasm providers build on their own, each with its lock.
+        self.assertFalse([path for app in PRODUCTS for path in (ROOT / "apps" / app).glob("**/Cargo.lock")])
         for app in PRODUCTS:
             for path in (ROOT / "apps" / app).glob("**/Cargo.toml"):
                 if "target" not in path.parts:
@@ -168,7 +170,7 @@ class Selection(unittest.TestCase):
         jobs = set(re.findall(r"^  ([\w-]+):$", workflow.split("\njobs:\n")[1], re.M))
         gate = workflow.split("\n  ci-passed:\n")[1]
         required = set(re.search(r"needs: \[(.+)\]", gate)[1].split(", "))
-        self.assertEqual(required, jobs - {"ci-passed", "prune-caches"})
+        self.assertEqual(required, jobs - {"ci-passed", "prune-caches", "release"})
 
     def test_a_replaced_run_lets_go_of_the_queue(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
@@ -183,10 +185,17 @@ class Selection(unittest.TestCase):
             body = workflow.split(f"\n  {job}:\n")[1].split("runs-on:")[0]
             self.assertIn("github.event.action != 'closed'", body)
 
+    def test_release_follows_the_gate_whatever_it_skipped(self):
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        body = workflow.split("\n  release:\n")[1].split("permissions:")[0]
+        self.assertIn("needs: ci-passed", body)
+        # Jobs the gate lets skip must not skip the release.
+        self.assertIn("!cancelled() && needs.ci-passed.result == 'success'", body)
+
     def test_gate_selects_only_required_jobs(self):
         jobs = plan(["scripts/release/sign-macos.sh"])
         self.assertEqual(required_jobs(jobs, "pull_request"), ["package", "repository"])
-        self.assertEqual(required_jobs(jobs, "push"), ["repository"])
+        self.assertEqual(required_jobs(jobs, "push"), ["package", "repository"])
         self.assertEqual(required_jobs(plan(["plans/tailor.md"]), "pull_request"), [])
         jobs = plan(["app/providers/system/src/lib.rs"])
         self.assertEqual(jobs["provider_dirs"], ["app"])
@@ -262,6 +271,34 @@ class Selection(unittest.TestCase):
         self.assertEqual(ex_provider["examples"], ["audience"])
         self.assertTrue(ex_provider["ui"])
         self.assertFalse(ex_provider["build"] or ex_provider["products"])
+
+    def test_a_luau_app_in_apps_is_checked_as_a_profile(self):
+        for path in ("apps/folio/main.luau", "apps/folio/providers/library/provider.toml"):
+            jobs = plan([path])
+            self.assertEqual(jobs["examples"], ["folio"], path)
+            self.assertTrue(jobs["ui"], path)
+            self.assertFalse(jobs["build"] or jobs["products"] or jobs["smoke"], path)
+        self.assertEqual(plan(["apps/folio/moonframe.toml"])["package"], ["linux", "macos", "windows"])
+
+    def test_main_builds_every_released_app_its_changes_reach(self):
+        every = ["linux", "macos", "windows"]
+        for path in ("apps/simple/main.luau", "apps/folio/mods/editor/main.luau",
+                     "crates/moonframe/src/lib.rs", "app/components/button.luau",
+                     "app/providers/t3/t3.py"):
+            self.assertEqual(plan([path], main=True)["package"], every, path)
+        # A pull request waits for four release builds only for packaging.
+        self.assertEqual(plan(["apps/simple/main.luau"])["package"], [])
+        # An app no release ships, or the website, builds no bundle.
+        for path in ("examples/demo/main.luau", "website/site/index.html", "plans/tailor.md"):
+            self.assertEqual(plan([path], main=True)["package"], [], path)
+        jobs = plan(["apps/simple/main.luau"], main=True)
+        self.assertIn("package", required_jobs(jobs, "push"))
+
+    def test_every_folder_in_apps_is_a_product_or_a_luau_app(self):
+        folders = {p.name for p in (ROOT / "apps").iterdir() if p.is_dir()}
+        luau = {name for name in folders if luau_app("apps", name)}
+        self.assertEqual(folders - luau, set(PRODUCTS))
+        self.assertFalse(luau & set(PRODUCTS))
 
     def test_no_tracked_file_unexpectedly_triggers_full_fallback(self):
         # Only the core CI planner/runner scripts should force a full run.

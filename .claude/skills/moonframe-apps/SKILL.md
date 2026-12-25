@@ -123,7 +123,7 @@ temporary one to try things without touching the user's).
 
 Turning a screenshot or a mockup into an app, read it in this order, and
 reach for these before writing anything new. The **moonframe-components**
-skill has each one's props; the apps in `examples/` use all of them.
+skill has each one's props; the apps in `apps/` and `examples/` use all of them.
 
 **The frame**
 | The design has | Use |
@@ -302,6 +302,9 @@ Anything over 8 ms
 (a frame, message, publish or provider read) is logged at `info` always,
 and over 16 ms at `warn`; fast ones stay at `debug`. Measure in a release build
 (`target/release/moonframe`): debug is several times slower.
+`MOONFRAME_TRACE=/absolute/trace.json` writes the same work as nested spans
+per thread, with arrows across threads for provider calls, for
+ui.perfetto.dev to show as a timeline.
 
 To compare two builds (before and after a change, or an app against the
 host app it embeds):
@@ -330,7 +333,10 @@ counts, and memory a call took and gave back within itself does not.
 
 ## Examples
 
-`examples/` has its apps and a package two of them share; read them first:
+`examples/` has its apps and a package two of them share, and `apps/` the Luau
+ones that are products (**cabinet**, a file browser; **commonplace**, notes and
+a wiki; **folio**, a writing app; **simple**, chats with your agents); read
+them first:
 
 - **sessions**: repositories as sessions with a shell each and their changes.
 - **workbench**: terminal tabs, an editor with highlighting, files and

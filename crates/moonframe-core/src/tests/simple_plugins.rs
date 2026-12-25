@@ -1,4 +1,4 @@
-//! Where a plugin shows in Simple (`examples/simple`): the panel on the right
+//! Where a plugin shows in Simple (`apps/simple`): the panel on the right
 //! and the status line under the chat, by the starter app's region names. The
 //! panel's tabs are in `simple_tabs`.
 use {
@@ -8,6 +8,11 @@ use {
 
 /// Simple with a plugin of one mod for each of `regions`.
 pub(super) fn simple(regions: &[&str]) -> (tempfile::TempDir, Workspace) {
+    simple_with(regions, &[])
+}
+
+/// Simple in a build with the features `built`.
+pub(super) fn simple_with(regions: &[&str], built: &[&str]) -> (tempfile::TempDir, Workspace) {
     let dir = tempfile::tempdir().unwrap();
     let plugin = dir.path().join("plugin");
     for region in regions {
@@ -21,7 +26,7 @@ pub(super) fn simple(regions: &[&str]) -> (tempfile::TempDir, Workspace) {
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let app = AppLayer {
-        path: root.join("examples/simple"),
+        path: root.join("apps/simple"),
         keep: Vec::new(),
     };
     let roots = Roots::profile(
@@ -31,7 +36,11 @@ pub(super) fn simple(regions: &[&str]) -> (tempfile::TempDir, Workspace) {
         None,
         dir.path().join("user"),
     );
-    let mut ws = Workspace::open(roots, false);
+    let built = built
+        .iter()
+        .map(|name| ((*name).to_owned(), true))
+        .collect();
+    let mut ws = Workspace::open_with_capabilities(roots, false, None, built);
     ws.take_outbox();
     sized(&mut ws, 680, 480);
     (dir, ws)

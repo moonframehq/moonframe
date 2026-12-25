@@ -5,7 +5,7 @@ to the trusted Player directory in each terminal you use to launch an app.
 
 ```sh
 cargo run --locked -p moonframe-app -- app link examples/player
-cargo run --locked -p moonframe-app -- app link examples/cabinet
+cargo run --locked -p moonframe-app -- app link apps/cabinet
 export MOONFRAME_DESKTOP_PLAYER="$PWD/examples/player"
 ```
 

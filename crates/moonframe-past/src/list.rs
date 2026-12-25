@@ -3,9 +3,12 @@
 use {
     crate::{
         LIMIT, MOST,
-        apps::{self, App, Chat, Found, Root},
+        apps::{self, App, Chat, Found, Look, Root},
+        find,
     },
     chrono::{DateTime, Local, Utc},
+    moonframe_providers::said::{self, Words},
+    regex::bytes::Regex,
     serde_json::{Value, json},
     std::{
         collections::HashMap,
@@ -62,7 +65,21 @@ pub(crate) struct List {
     roots: Vec<Root>,
     /// What each chat's file said when it was last changed at the time given.
     read: HashMap<(App, String), (i64, Option<Chat>)>,
+    /// How many messages each has, counted when it was last changed then.
+    counts: HashMap<(App, String), (i64, usize)>,
     stopped: Arc<AtomicBool>,
+}
+
+/// A chat as a row shows it.
+pub(crate) struct Row {
+    pub(crate) app: App,
+    pub(crate) chat: Chat,
+    pub(crate) project: String,
+    pub(crate) updated: i64,
+    /// Its folder went away.
+    pub(crate) gone: bool,
+    /// How many messages it has, where that was counted.
+    pub(crate) count: Option<usize>,
 }
 
 impl List {
@@ -70,8 +87,87 @@ impl List {
         Self {
             roots,
             read: HashMap::new(),
+            counts: HashMap::new(),
             stopped,
         }
+    }
+
+    pub(crate) fn stopped(&self) -> bool {
+        self.stopped.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn look(&self, lines: Option<Regex>) -> Look {
+        Look {
+            lines,
+            stopped: Arc::clone(&self.stopped),
+        }
+    }
+
+    /// The chats of the agents `wanted` takes, newest first, unopened.
+    pub(crate) fn found(&self, wanted: impl Fn(&str) -> bool) -> Vec<Found> {
+        let roots = self.roots.iter().filter(|root| wanted(root.app.id()));
+        let mut found: Vec<Found> = roots.flat_map(apps::find).collect();
+        found.sort_by_key(|one| std::cmp::Reverse(one.updated));
+        found
+    }
+
+    pub(crate) fn row(&mut self, one: &Found) -> Option<Row> {
+        let chat = self.chat(one)?;
+        let counted = self.counts.get(&(one.app, one.key.clone()));
+        Some(Row {
+            app: one.app,
+            project: project(&chat.cwd),
+            updated: one.updated,
+            gone: !Path::new(&chat.cwd).is_dir(),
+            count: counted
+                .filter(|(at, _)| *at == one.updated)
+                .map(|(_, count)| *count),
+            chat,
+        })
+    }
+
+    /// The chat `session` of the agent `app`, if it is one a list shows.
+    pub(crate) fn one(&mut self, app: &str, session: &str) -> Option<(Found, Chat)> {
+        let mut found = self.found(|id| id == app);
+        // Most say in their file's name whose they are: those are opened first.
+        found.sort_by_key(|one| !one.key.contains(session));
+        found.into_iter().find_map(|one| {
+            let chat = self.chat(&one).filter(|chat| chat.session == session)?;
+            Some((one, chat))
+        })
+    }
+
+    pub(crate) fn count(&mut self, app: &str, session: &str, look: &Look) -> Option<usize> {
+        let (one, _) = self.one(app, session)?;
+        let key = (one.app, one.key.clone());
+        if let Some((updated, count)) = self.counts.get(&key)
+            && *updated == one.updated
+        {
+            return Some(*count);
+        }
+        let mut count = 0;
+        apps::said(&one, look, &mut |_, _| {
+            count += 1;
+            true
+        });
+        // One left in the middle, as the app closes, has no count.
+        (!self.stopped()).then(|| {
+            self.counts.insert(key, (one.updated, count));
+            count
+        })
+    }
+
+    /// A page of what was said in a chat, for `{ read = { app, session },
+    /// words?, at? }`.
+    pub(crate) fn read(&mut self, message: &Value) -> Result<Value, String> {
+        let text = |key: &str| message["read"][key].as_str().unwrap_or_default();
+        let (one, _) = self
+            .one(text("app"), text("session"))
+            .ok_or("This chat is no longer there.")?;
+        let said = find::said(&one, &self.look(None));
+        let at = message.get("at").and_then(Value::as_f64);
+        let words = Words::new(message["words"].as_str().unwrap_or_default());
+        Ok(said::page(&said, &words, at.map(|at| at.max(0.0) as usize)))
     }
 
     /// The agents that have chats here, without opening one.

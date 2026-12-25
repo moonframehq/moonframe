@@ -32,7 +32,8 @@ Mac, so every frame's work fits in 8.33 ms, and input shows on the next one.
 - Measure, never guess. `just tabbench` times switching ten busy terminal
   tabs against 8.33 ms; the `profiler` feature's `MOONFRAME_FRAME_LOG` logs
   any app's frames; `RUST_LOG=moonframe::perf=debug` names slow frames,
-  messages and views. A frame draws only while the window is on screen, so
+  messages and views; `MOONFRAME_TRACE=/abs/trace.json` lays them out as
+  nested spans per thread for ui.perfetto.dev. A frame draws only while the window is on screen, so
   run with `--foreground` or in a Sheprd VM.
 - A change to a hot path (rendering, layout, terminals, providers, Luau
   views) states its before and after numbers in its PR, both builds run back
@@ -40,6 +41,11 @@ Mac, so every frame's work fits in 8.33 ms, and input shows on the next one.
 
 ## Code Layout
 
+- Prefer early returns throughout the codebase. Handle missing values,
+  errors, and no-op cases up front so the main path stays flat. In Rust,
+  use `?` to propagate errors, `let … else` for pattern guards, and
+  `if … { return … }` for other conditions. Use `continue` to skip items
+  early in loops.
 - **File size limit: 1,000 lines.** No Rust, Python, shell, Swift, or Luau
   file may exceed it, tests included; `just check-file-size` enforces it in
   `just ci` and CI's checks job. There is no allowlist: when a change would

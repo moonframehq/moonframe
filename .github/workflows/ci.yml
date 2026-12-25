@@ -19,9 +19,9 @@ permissions: {}
 # finishes, but a newer push replaces the one still waiting, so a burst of
 # merges queues one run, for the newest commit, rather than one each: the
 # hosted runners take 20 jobs at a time (5 on macOS) and a full run is about
-# 66. Releases ship main's HEAD, whose run is never the one replaced, and
-# Changes diffs from the last commit that passed, so a skipped commit's files
-# are still checked.
+# 66. A started run always finishes and releases its commit (`release`
+# below), and Changes and the release plan diff from the last commit that
+# passed, so a replaced commit's files are still checked and released.
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref != 'refs/heads/main' }}
@@ -30,6 +30,9 @@ env:
   CARGO_TERM_COLOR: always
   # Smaller caches and faster builds; panics still report file and line.
   CARGO_PROFILE_DEV_DEBUG: '0'
+  # rust-cache sets this on hosted runners; our own skip it, and there
+  # incremental caches only grow target/: each commit rebuilds what changed.
+  CARGO_INCREMENTAL: '0'
 
 defaults:
   run:
@@ -87,10 +90,11 @@ jobs:
       workflows: ${{ steps.classify.outputs.workflows }}
       macos: ${{ steps.runners.outputs.macos }}
       linux_arm: ${{ steps.runners.outputs.linux_arm }}
+      linux: ${{ steps.runners.outputs.linux }}
     steps:
-      # The runners the macOS and ARM Linux legs take, as JSON for
-      # `runs-on`. The repository variables CI_MACOS_RUNNER and
-      # CI_LINUX_ARM_RUNNER, JSON label lists such as
+      # The runners the macOS, ARM Linux and x86 Linux legs take, as JSON
+      # for `runs-on`. The repository variables CI_MACOS_RUNNER,
+      # CI_LINUX_ARM_RUNNER and CI_LINUX_RUNNER, JSON label lists such as
       # '["self-hosted", "macOS", "ARM64", "tart"]', move them to our own
       # machines, for members' code only: main, a manual run, and a pull
       # request from a branch here that the owner, a member, or a
@@ -111,6 +115,7 @@ jobs:
             contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association)) }}
           MACOS: ${{ vars.CI_MACOS_RUNNER }}
           LINUX_ARM: ${{ vars.CI_LINUX_ARM_RUNNER }}
+          LINUX: ${{ vars.CI_LINUX_RUNNER }}
         run: |
           set -euo pipefail
           # pick OUTPUT LABELS HOSTED: LABELS when set and the code is
@@ -124,7 +129,11 @@ jobs:
               if name or (type == "array" and length > 0 and all(.[]; name)) then . else error("not labels") end' <<<"$labels")
             echo "$1=$labels"
           }
-          { pick macos "$MACOS" macos-15; pick linux_arm "$LINUX_ARM" ubuntu-24.04-arm; } | tee -a "$GITHUB_OUTPUT"
+          {
+            pick macos "$MACOS" macos-15
+            pick linux_arm "$LINUX_ARM" ubuntu-24.04-arm
+            pick linux "$LINUX" ubuntu-24.04
+          } | tee -a "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -239,7 +248,7 @@ jobs:
       matrix:
         runner: [macos-15, ubuntu-24.04, ubuntu-24.04-arm, windows-2025]
     # Our own Macs and ARM Linux VMs when the `changes` job picked them.
-    runs-on: ${{ fromJSON(matrix.runner == 'macos-15' && needs.changes.outputs.macos || matrix.runner == 'ubuntu-24.04-arm' && needs.changes.outputs.linux_arm || toJSON(matrix.runner)) }}
+    runs-on: ${{ fromJSON(matrix.runner == 'macos-15' && needs.changes.outputs.macos || matrix.runner == 'ubuntu-24.04-arm' && needs.changes.outputs.linux_arm || matrix.runner == 'ubuntu-24.04' && needs.changes.outputs.linux || toJSON(matrix.runner)) }}
     # Windows takes about two hours without a cache, which only a run that
     # passes on main saves.
     timeout-minutes: ${{ matrix.runner == 'windows-2025' && 150 || 90 }}
@@ -349,7 +358,7 @@ jobs:
         with:
           tool: just@1.58.0,taplo@0.10.0
           fallback: none
-      - run: just check-file-size check-sorted check-invariants test-sealed-bundles
+      - run: just check-file-size check-sorted check-invariants commonplace-plugin-check test-sealed-bundles
       - if: needs.changes.outputs.lint != 'true'
         run: taplo fmt --check
       - if: needs.changes.outputs.site == 'true'
@@ -395,13 +404,14 @@ jobs:
           EXAMPLES: ${{ needs.changes.outputs.examples }}
         run: |
           if jq -e 'index("*")' <<<"$EXAMPLES" >/dev/null; then
-            just types examples
+            just types-apps
             scripts/check-examples.sh target/debug/moonframe
           else
             user=$(mktemp -d)
             while read -r app; do
-              just types "examples/$app"
-              target/debug/moonframe --user "$user" app link "examples/$app" --yes
+              folder=$(python3 -B scripts/profiles.py find "$app")
+              just types "$folder"
+              target/debug/moonframe --user "$user" app link "$folder" --yes
               target/debug/moonframe --user "$user" --profile "$app" --check
             done < <(jq -r '.[]' <<<"$EXAMPLES")
           fi
@@ -453,11 +463,16 @@ jobs:
       matrix: ${{ needs.changes.outputs.products }}
       macos: ${{ needs.changes.outputs.macos }}
       linux_arm: ${{ needs.changes.outputs.linux_arm }}
+      linux: ${{ needs.changes.outputs.linux }}
 
+  # A pull request packages when packaging changes; main also whenever a
+  # released app's bundle may have (scripts/ci/plan.py), so every app is
+  # built as main changes.
   package:
     needs: [changes, zizmor]
     if: >-
-      !cancelled() && github.event_name == 'pull_request' && needs.changes.result == 'success' &&
+      !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'push') &&
+      needs.changes.result == 'success' &&
       needs.changes.outputs.package != '[]' && (needs.zizmor.result == 'success' || needs.zizmor.result == 'skipped')
     permissions:
       contents: read
@@ -600,7 +615,7 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3]
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(needs.changes.outputs.linux) }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -608,6 +623,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          clean: ${{ runner.environment != 'self-hosted' }}
+      - name: Clean the self-hosted checkout but its build
+        if: runner.environment == 'self-hosted'
+        run: scripts/ci-clean-self-hosted.sh
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: scripts/install-linux-deps.sh
@@ -626,6 +645,7 @@ jobs:
       # The `checks` job's cache, read only: most dependencies are built the
       # same, and saving another cache per job would overflow the 10 GB.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: runner.environment != 'self-hosted'
         with:
           shared-key: checks
           save-if: false
@@ -655,7 +675,7 @@ jobs:
       fail-fast: false
       matrix:
         runner: [macos-15, ubuntu-24.04]
-    runs-on: ${{ fromJSON(matrix.runner == 'macos-15' && needs.changes.outputs.macos || matrix.runner == 'ubuntu-24.04-arm' && needs.changes.outputs.linux_arm || toJSON(matrix.runner)) }}
+    runs-on: ${{ fromJSON(matrix.runner == 'macos-15' && needs.changes.outputs.macos || matrix.runner == 'ubuntu-24.04-arm' && needs.changes.outputs.linux_arm || matrix.runner == 'ubuntu-24.04' && needs.changes.outputs.linux || toJSON(matrix.runner)) }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -703,7 +723,7 @@ jobs:
       fail-fast: false
       matrix:
         runner: [macos-15, ubuntu-24.04]
-    runs-on: ${{ fromJSON(matrix.runner == 'macos-15' && needs.changes.outputs.macos || matrix.runner == 'ubuntu-24.04-arm' && needs.changes.outputs.linux_arm || toJSON(matrix.runner)) }}
+    runs-on: ${{ fromJSON(matrix.runner == 'macos-15' && needs.changes.outputs.macos || matrix.runner == 'ubuntu-24.04-arm' && needs.changes.outputs.linux_arm || matrix.runner == 'ubuntu-24.04' && needs.changes.outputs.linux || toJSON(matrix.runner)) }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -773,6 +793,27 @@ jobs:
                 seen="${seen:-} $kind"
               fi
             done
+
+  # Releases the apps this push changed, once every check above passed, from
+  # this run so the attestations name the commit it checked: a newer merge
+  # meanwhile does not stop it. Not part of `ci-passed`: a failed release
+  # fails the run, and the next passing run releases what this one did not.
+  release:
+    name: Release
+    needs: ci-passed
+    # The gate's result by name: without a status function, `if` also needs
+    # every job upstream of the gate to have succeeded, and those it lets
+    # skip would skip the release.
+    if: >-
+      !cancelled() && needs.ci-passed.result == 'success' &&
+      github.repository == 'moonframehq/moonframe' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write # publish the release
+      actions: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/release-products.yml # zizmor: ignore[self-repository]
 
   # One stable context for branch protection: every job above passed, or
   # was skipped because Changes found nothing for it to check. Not `always()`:

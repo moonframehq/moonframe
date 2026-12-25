@@ -68,10 +68,13 @@ impl App {
         kept: Kept,
         providers: Vec<(&str, Box<dyn Native>, Value)>,
     ) -> Self {
-        let roots = Roots::bundled(root().join("app"), vec![], AppLayer {
-            path: root().join("examples").join(app),
-            keep,
-        });
+        let shipped = root().join("apps").join(app);
+        let path = if shipped.is_dir() {
+            shipped
+        } else {
+            root().join("examples").join(app)
+        };
+        let roots = Roots::bundled(root().join("app"), vec![], AppLayer { path, keep });
         let ws = Workspace::open_with(roots, false, Some(Box::new(kept)));
         assert!(ws.problems().is_empty(), "{:?}", ws.problems());
         let (sender, events) = mpsc::channel();

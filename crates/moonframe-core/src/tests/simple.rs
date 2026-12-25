@@ -1,4 +1,4 @@
-//! Simple's shell (`examples/simple`): who may start its agents, which
+//! Simple's shell (`apps/simple`): who may start its agents, which
 //! window each chat gets, and the trip its map shows.
 use {
     super::*,
@@ -15,7 +15,7 @@ fn simple(files: &[(&str, &str)]) -> (tempfile::TempDir, Workspace) {
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let app = AppLayer {
-        path: std::env::var_os("SIMPLE").map_or(root.join("examples/simple"), Into::into),
+        path: std::env::var_os("SIMPLE").map_or(root.join("apps/simple"), Into::into),
         keep: Vec::new(),
     };
     // As it runs: without the starter's own mods.
@@ -118,6 +118,7 @@ fn a_new_chat_asks_first_and_writes_the_window_the_provider_numbers() {
         "{location}",
         "{calendars}",
         "{schedule}",
+        "{mail}",
     ] {
         assert!(!brief.contains(left), "{left}");
     }
@@ -399,7 +400,7 @@ fn earlier_chats_give_the_launcher_its_room_back_as_they_close() {
 
 /// What Earlier Chats costs to draw as the chats' views change, `count` of
 /// them, each with a title and the opening of its last answer, every other one
-/// a favorite; `SIMPLE=<folder>` times another version's `examples/simple`:
+/// a favorite; `SIMPLE=<folder>` times another version's `apps/simple`:
 /// `cargo test --release -p moonframe-core earlier_chats_cost -- --ignored --nocapture`
 #[test]
 #[ignore = "a timing, run by hand"]

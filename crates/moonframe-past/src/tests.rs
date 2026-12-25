@@ -1,3 +1,8 @@
+// keep-sorted start
+mod find;
+mod window;
+// keep-sorted end
+
 use {
     super::*,
     moonframe_providers::Event,
@@ -294,7 +299,7 @@ fn a_chat_is_read_again_only_once_it_changed() {
 
 #[test]
 fn the_users_words_are_told_from_the_notes_around_them() {
-    let typed = |prompt: &str| text::typed(prompt);
+    let typed = |prompt: &str| typed(prompt);
     assert_eq!(
         typed("<a x=\"1\">n</a>\n<b>m</b>\n\n## Hi **you**\nmore").unwrap(),
         "Hi you"
@@ -306,14 +311,38 @@ fn the_users_words_are_told_from_the_notes_around_them() {
     assert_eq!(long.chars().count(), 121);
 }
 
+type Seen = Arc<Mutex<Vec<Event>>>;
+
+/// What a provider tells its host.
+fn watch() -> (Seen, moonframe_providers::Events) {
+    let seen = Seen::default();
+    let told = Arc::clone(&seen);
+    (
+        seen,
+        Arc::new(move |event| told.lock().unwrap().push(event)),
+    )
+}
+
+/// The answer to `id`, once it is there.
+fn answered(seen: &Seen, id: &str) -> Value {
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(10) {
+        for event in seen.lock().unwrap().iter() {
+            if let Event::Sent { msg, .. } = event
+                && msg.get("reply").and_then(Data::as_str) == Some(id)
+            {
+                return to_json(msg);
+            }
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    panic!("no answer to {id}");
+}
+
 #[test]
 fn only_the_readers_are_answered_and_the_agents_are_told_to_all() {
     let home = home();
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let events: moonframe_providers::Events = {
-        let seen = Arc::clone(&seen);
-        Arc::new(move |event| seen.lock().unwrap().push(event))
-    };
+    let (seen, events) = watch();
     let settings = moonframe_providers::from_json(&json!({ "readers": ["shell"] })).unwrap();
     let host = Handle::new("past", Path::new("."), settings, events);
     let mut past = Past::default();
@@ -321,20 +350,7 @@ fn only_the_readers_are_answered_and_the_agents_are_told_to_all() {
     past.start(&host).unwrap();
     let ask =
         |id: &str| moonframe_providers::from_json(&json!({ "list": true, "id": id })).unwrap();
-    let sent = |id: &str| {
-        let started = Instant::now();
-        while started.elapsed() < Duration::from_secs(10) {
-            for event in seen.lock().unwrap().iter() {
-                if let Event::Sent { msg, .. } = event
-                    && msg.get("reply").and_then(Data::as_str) == Some(id)
-                {
-                    return to_json(msg);
-                }
-            }
-            thread::sleep(Duration::from_millis(5));
-        }
-        panic!("no answer to {id}");
-    };
+    let sent = |id: &str| answered(&seen, id);
     for (id, from) in [
         ("w", "window-1"),
         ("e", "acme:shell"),

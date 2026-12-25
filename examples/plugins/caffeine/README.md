@@ -1,7 +1,7 @@
 # Caffeine
 
 A cup in the line under the chat that keeps your computer awake while it is on.
-For [Simple](../../simple).
+For [Simple](../../../apps/simple).
 
 From a checkout of this repository:
 
