@@ -86,6 +86,30 @@ pub(crate) fn answers(
         .collect()
 }
 
+/// [`answers`] for an agent on another computer, that works in its window's
+/// folder `cwd` there: to edits of the window alone, going by the paths it
+/// names. What they do happens on that computer only.
+pub(crate) fn answers_there(transcript: &Transcript, cwd: &str) -> Vec<Command> {
+    let within = |path: &str| {
+        let inner = path
+            .strip_prefix(cwd)
+            .and_then(|rest| rest.strip_prefix('/'));
+        inner.is_some_and(|inner| {
+            let name = inner.strip_prefix("components/").unwrap_or(inner);
+            name.ends_with(".luau") && !name.contains(['/', '\\']) && !name.starts_with('.')
+        })
+    };
+    // Until its computer said where the chat works, no path is its window's.
+    if !cwd.starts_with('/') {
+        return Vec::new();
+    }
+    let asked = transcript.permissions.iter();
+    asked
+        .filter(|asked| call(transcript, asked).is_some_and(|tool| edits_only(tool, within)))
+        .filter_map(once)
+        .collect()
+}
+
 /// The tool call `asked` is about; none for a guest's prompt or a question
 /// with choices, which only the user answers.
 fn call<'a>(transcript: &'a Transcript, asked: &Permission) -> Option<&'a Tool> {
@@ -106,6 +130,11 @@ fn call<'a>(transcript: &'a Transcript, asked: &Permission) -> Option<&'a Tool> 
 /// Whether `tool` only edits Luau files in `window`, going by its changes
 /// and the files it names, both.
 fn edits(tool: &Tool, window: &Path) -> bool {
+    edits_only(tool, |path| holds(window, Path::new(path)))
+}
+
+/// Whether `tool` only edits files that are `own`.
+fn edits_only(tool: &Tool, own: impl Fn(&str) -> bool) -> bool {
     let mut changed = Vec::new();
     for part in &tool.content {
         match part {
@@ -119,7 +148,7 @@ fn edits(tool: &Tool, window: &Path) -> bool {
         && changed
             .into_iter()
             .chain(&tool.locations)
-            .all(|path| holds(window, Path::new(path)))
+            .all(|path| own(path))
 }
 
 /// Whether `tool` only reads components that came with the app, going by the

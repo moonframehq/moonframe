@@ -54,6 +54,8 @@ pub(crate) const NOT_PICKED: &str = "pick a place to save first";
 struct Source {
     agent: String,
     cwd: PathBuf,
+    /// Its agent runs on another computer, whose paths mean nothing here.
+    there: bool,
     created: u64,
     session: Option<String>,
     transcript: Option<Transcript>,
@@ -296,7 +298,8 @@ impl Source {
     fn of(chat: &Chat, title: &str, note: &str) -> Self {
         Self {
             agent: chat.agent.clone(),
-            cwd: PathBuf::from(&chat.cwd),
+            cwd: chat.window_here(),
+            there: chat.host.is_some(),
             created: chat.created,
             session: chat.session.clone(),
             transcript: chat.told().cloned(),
@@ -313,7 +316,7 @@ impl Source {
         let own = self
             .session
             .as_deref()
-            .filter(|_| self.agent == "claude")
+            .filter(|_| self.agent == "claude" && !self.there)
             .and_then(|id| session::claude(id, home));
         if self.transcript.is_none() && own.is_none() {
             return Err("this chat ended: resume it, then export it".to_owned());
@@ -324,7 +327,10 @@ impl Source {
             private(&mut transcript);
             // These need its paths and pictures as they are.
             pictures(&mut transcript, &mut files);
-            attachments(&transcript, &mut files);
+            // Paths there, which would be read here.
+            if !self.there {
+                attachments(&transcript, &mut files);
+            }
             let failed = |error: serde_json::Error| error.to_string();
             let mut whole = serde_json::to_value(&transcript).map_err(failed)?;
             clean::value(&mut whole, home);
@@ -342,7 +348,9 @@ impl Source {
             files.add("brief.md", brief);
         }
         // Only a window's folder: another chat's may be a whole repository.
-        if crate::place::is_window(&self.cwd, moonframe_providers::editable()) {
+        if (self.there && self.cwd.is_absolute())
+            || crate::place::is_window(&self.cwd, moonframe_providers::editable())
+        {
             files.folder("window", &self.cwd);
         }
         let readme = self.readme(&files);

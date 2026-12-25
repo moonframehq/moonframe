@@ -28,7 +28,8 @@ const AFTER: usize = 120;
 
 const FIELDS: &str = "n, id, cwd, title, reply, folder, favorite, unread, updated, agent,
     (SELECT count(*) FROM messages WHERE chat = n),
-    (SELECT name FROM folders WHERE folders.id = folder)";
+    (SELECT name FROM folders WHERE folders.id = folder),
+    (SELECT name FROM hosts WHERE hosts.chat = n)";
 
 /// Which chats.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -128,6 +129,7 @@ impl Now<'_> {
                 "agent": row.get::<_, String>(9)?,
                 "messages": row.get::<_, i64>(10)?,
                 "folder_name": row.get::<_, Option<String>>(11)?,
+                "host": row.get::<_, Option<String>>(12)?,
             }),
         })
     }

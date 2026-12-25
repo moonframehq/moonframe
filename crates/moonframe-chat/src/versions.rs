@@ -31,7 +31,7 @@
 //! saved?, changed, list? }`: `changed` once its files are not those it is saved
 //! with, `list` (`{ id, title }`, the newest first) for the one shown last.
 
-mod files;
+pub(crate) mod files;
 mod saved;
 
 use {

@@ -28,7 +28,7 @@ pub(crate) struct Bounds<'a> {
 
 /// What `command` wrote to its output, once it succeeded. One that is late or
 /// no longer wanted is killed, with all it started.
-pub(super) fn output(command: &mut Command, bounds: &Bounds<'_>) -> io::Result<Vec<u8>> {
+pub(crate) fn output(command: &mut Command, bounds: &Bounds<'_>) -> io::Result<Vec<u8>> {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

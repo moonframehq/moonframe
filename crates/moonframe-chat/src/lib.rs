@@ -120,6 +120,7 @@ mod program;
 mod project;
 mod publish;
 mod recording;
+mod remote;
 mod room;
 #[cfg(unix)]
 mod scheduler;
@@ -165,7 +166,10 @@ pub(crate) struct Chat {
     pub(crate) id: String,
     pub(crate) owner: String,
     pub(crate) agent: String,
+    /// A path on `host`, when that is set: never to be read here.
     pub(crate) cwd: String,
+    /// The computer its agent runs on, when that is another (see `remote`).
+    pub(crate) host: Option<remote::Host>,
     pub(crate) created: u64,
     pub(crate) pid: Option<u32>,
     pub(crate) endpoint: Option<EndpointId>,
@@ -200,6 +204,7 @@ impl Chat {
             owner,
             agent,
             cwd,
+            host: None,
             created: now_ms(),
             pid: None,
             endpoint: None,
@@ -267,6 +272,8 @@ pub(crate) struct State {
     pub(crate) history: history::History,
     /// Versions of the chats' windows, and the UIs saved from them.
     pub(crate) versions: versions::Versions,
+    /// Chats on the user's other computers.
+    pub(crate) remote: remote::Remote,
     /// Auto, by chat.
     pub(crate) autos: auto::Autos,
     /// The apps kept in the activity bar, and those taken off it.
@@ -477,6 +484,7 @@ impl Native for Chats {
             // permission before the worker has recovered durable guards.
             lock(&self.state).scheduler.begin_recovery();
         }
+        self.find_hosts(&settings);
         self.restore(host);
         self.launched();
         let kept = self
@@ -517,6 +525,7 @@ impl Native for Chats {
         // Before anything starts the next turn.
         versions::watch(&self.state, host);
         self.send_held();
+        self.tick_remote(host);
         self.drive_autos();
         #[cfg(unix)]
         self.tick_scheduler(host);
@@ -578,6 +587,7 @@ impl Drop for Chats {
     fn drop(&mut self) {
         let mut state = lock(&self.state);
         state.detached = true;
+        state.remote.wake_all();
         let recordings: Vec<Chat> = state
             .chats
             .extract_if(.., |chat| chat.agent == recording::AGENT)
@@ -650,6 +660,7 @@ impl Chats {
                 state.copies.unpin(host.origin().window());
             }
             if message.get("wake") == Some(&Value::Bool(true)) {
+                lock(&self.state).reach(chat);
                 self.wake(host, owner(from), chat);
             }
             return None;
@@ -675,6 +686,7 @@ impl Chats {
                 )
                 .map(Some)
             },
+            "look_host" => self.look_host(message),
             "start" => self.start_chat(host, owner, message).map(Some),
             "warm" => {
                 // Nothing waits on it: a chat it can't start ahead says why
@@ -737,7 +749,8 @@ impl Chats {
                 match command {
                     Ok(command) => {
                         let reply = message.get("id").cloned().unwrap_or_else(|| json!(action));
-                        let sent = self.command(from, id, command, reply, action);
+                        let sent =
+                            self.command_with_files(host, from, id, command, (reply, action));
                         // The start's context belongs to the first prompt sent,
                         // even one that brought its own instead.
                         if action == "prompt"
@@ -766,44 +779,41 @@ impl Chats {
         reply: Value,
         action: &'static str,
     ) -> Result<Option<Value>, String> {
-        let mut state = lock(&self.state);
-        let (command, answered) = auto::mark(&state, id, command);
-        let suggests = state.suggests;
-        let waits = hold::waits(&state, id, &command);
-        let chat = state
-            .chat_mut(id)
-            .filter(|chat| chat.owner == owner(from))
-            .ok_or_else(|| "no such chat".to_owned())?;
-        let command_id = CommandId::random();
-        match chat.writer.as_mut() {
-            Some(writer) if !waits && chat.held.is_empty() => {
-                if !link::command(writer, command_id, command, suggests) {
-                    return Err("the chat's program did not take it".to_owned());
-                }
-            },
-            None if !matches!(chat.phase, Phase::Starting | Phase::Reconnecting) => {
-                return Err("the chat is not running".to_owned());
-            },
-            _ => {
-                if !chat.hold(command_id, command) {
-                    return Err("the chat is not ready yet".to_owned());
-                }
-            },
+        send_command(&mut lock(&self.state), from, id, command, (reply, action))
+    }
+
+    /// [`Self::command`], after the files a prompt brings were copied to the
+    /// chat's computer, where that is another.
+    fn command_with_files(
+        &self,
+        host: &Handle,
+        from: &str,
+        id: &str,
+        command: Command,
+        (reply, action): (Value, &'static str),
+    ) -> Result<Option<Value>, String> {
+        let files = remote::files_of(&command);
+        let there = lock(&self.state)
+            .chat(id)
+            .is_some_and(|chat| chat.host.is_some() && chat.owner == owner(from));
+        if files.is_empty() || !there {
+            return self.command(from, id, command, reply, action);
         }
-        state.autos.answered(id, answered);
-        state.pending.insert(command_id, Pending {
-            chat: id.to_owned(),
-            to: from.to_owned(),
-            reply,
-            action,
-        });
-        // Answered when the program acknowledges it.
-        Ok(None)
+        let (to, chat, answer) = (from.to_owned(), id.to_owned(), reply.clone());
+        let sent = move |state: &mut State, paths| {
+            let command = remote::with_paths(command, paths);
+            send_command(state, &to, &chat, command, (answer, action)).map(|_| ())
+        };
+        let whom = (from.to_owned(), reply);
+        remote::with_files(&self.state, host, id, files, whom, sent).map(|()| None)
     }
 
     /// `context`, after the words the app has for new chats while `id` is one.
     fn with_words(&self, id: &str, context: Option<String>) -> Option<String> {
-        let fresh = lock(&self.state).chat(id).is_some_and(|chat| chat.fresh);
+        // They are of the app's own tools, which an agent elsewhere has not.
+        let fresh = lock(&self.state)
+            .chat(id)
+            .is_some_and(|chat| chat.fresh && chat.host.is_none());
         let words = fresh.then(moonframe_providers::mcp::words).flatten();
         match (words, context) {
             (Some(words), Some(context)) => Some(format!("{context}\n\n{words}")),
@@ -821,13 +831,56 @@ impl Chats {
     }
 }
 
+/// Sends `command` as [`Chats::command`] does.
+fn send_command(
+    state: &mut State,
+    from: &str,
+    id: &str,
+    command: Command,
+    (reply, action): (Value, &'static str),
+) -> Result<Option<Value>, String> {
+    let (command, answered) = auto::mark(state, id, command);
+    let suggests = state.suggests;
+    let waits = hold::waits(state, id, &command);
+    let chat = state
+        .chat_mut(id)
+        .filter(|chat| chat.owner == owner(from))
+        .ok_or_else(|| "no such chat".to_owned())?;
+    let command_id = CommandId::random();
+    match chat.writer.as_mut() {
+        Some(writer) if !waits && chat.held.is_empty() => {
+            if !link::command(writer, command_id, command, suggests) {
+                return Err("the chat's program did not take it".to_owned());
+            }
+        },
+        None if !matches!(chat.phase, Phase::Starting | Phase::Reconnecting) => {
+            return Err("the chat is not running".to_owned());
+        },
+        _ => {
+            if !chat.hold(command_id, command) {
+                return Err("the chat is not ready yet".to_owned());
+            }
+        },
+    }
+    state.autos.answered(id, answered);
+    state.pending.insert(command_id, Pending {
+        chat: id.to_owned(),
+        to: from.to_owned(),
+        reply,
+        action,
+    });
+    // Answered when the program acknowledges it.
+    Ok(None)
+}
+
 /// Ends a chat's program, when it is still the one the chat started. It waits
 /// on other programs: `chat` is out of the state, and that unlocked.
 fn end_chat(chat: &mut Chat) {
     if let Some(writer) = chat.writer.take() {
         writer.close();
     }
-    let alive = chat.endpoint.as_ref().is_some_and(program::alive);
+    let here = chat.endpoint.as_ref().filter(|_| chat.host.is_none());
+    let alive = here.is_some_and(program::alive);
     if alive && let Some(pid) = chat.pid {
         program::end(pid);
     }

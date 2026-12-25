@@ -1,0 +1,146 @@
+use {
+    super::*,
+    crate::{
+        own,
+        tests::{Seen, chats, message, published, replies},
+    },
+    herdr_chat_protocol::Transcript,
+    std::path::Path,
+};
+
+const KEY: &str = "0123456789abcdef0123456789abcdef";
+
+fn wait(chats: &mut Chats, host: &Handle, what: &str, done: impl Fn() -> bool) {
+    use moonframe_providers::Native as _;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !done() {
+        assert!(Instant::now() < deadline, "{what}");
+        chats.tick(host);
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// An app with a computer that is off, and a chat on it from an earlier run.
+fn away(dir: &Path) -> (Chats, Handle, Seen) {
+    let cwd = format!("/home/me/.local/state/moonframe/chats/{KEY}/window-3");
+    let record = json!({ "chats": [{
+        "id": "5-1", "owner": "chat", "agent": "claude", "cwd": cwd, "created": 5,
+        "endpoint": KEY, "session": "s1", "host": { "id": "box", "name": "The box" },
+        "ended": false,
+    }]});
+    if !dir.join("chats.json").exists() {
+        std::fs::write(dir.join("chats.json"), record.to_string()).unwrap();
+    }
+    chats(
+        dir,
+        r#"{ "starters": ["chat"], "store": "STORE", "program": "/nowhere/sheprd-acp",
+             "machines": [{ "id": "box", "name": "The box", "command": ["/nowhere/ssh"] }] }"#,
+    )
+}
+
+fn saved(dir: &Path) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(dir.join("chats.json")).unwrap()).unwrap()
+}
+
+#[test]
+fn a_chat_on_a_computer_that_is_off_says_so_and_waits() {
+    use moonframe_providers::Native as _;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut chats, host, seen) = away(dir.path());
+    wait(&mut chats, &host, "it says why", || {
+        published(&seen)["chats"][0]["host"]["away"].is_string()
+    });
+    let chat = &published(&seen)["chats"][0];
+    assert_eq!(chat["status"], "reconnecting");
+    assert_eq!(chat["host"]["id"], "box");
+    let why = chat["host"]["away"].as_str().unwrap();
+    assert!(why.starts_with("The box can't be reached"), "{why}");
+    // What is sent meanwhile is kept for when it is back.
+    chats.receive(
+        &host,
+        "chat",
+        message(r#"{ "prompt": "hi", "chat": "5-1" }"#),
+    );
+    assert!(replies(&seen).is_empty(), "{:?}", replies(&seen));
+    assert_eq!(lock(&chats.state).chats[0].held.len(), 1);
+
+    // Closed, its program is still to be ended: at a later launch too.
+    chats.receive(&host, "chat", message(r#"{ "close": "5-1" }"#));
+    assert_eq!(published(&seen)["chats"], json!([]));
+    assert_eq!(saved(dir.path())["leaving"][0]["host"], "box");
+    drop(chats);
+    let (chats, ..) = away(dir.path());
+    assert_eq!(lock(&chats.state).remote.leaving.len(), 1);
+}
+
+#[test]
+fn a_chat_keeps_its_computer_in_the_records() {
+    let dir = tempfile::tempdir().unwrap();
+    let (chats, ..) = away(dir.path());
+    chats.save(&lock(&chats.state));
+    let chat = saved(dir.path())["chats"][0].clone();
+    assert_eq!(chat["host"], json!({ "id": "box", "name": "The box" }));
+    assert_eq!(chat["ended"], false);
+}
+
+#[test]
+fn a_chat_that_can_not_start_there_says_why() {
+    use moonframe_providers::Native as _;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut chats, host, seen) = away(dir.path());
+    let start = |host: &str| message(&format!(r#"{{ "start": "claude", "host": "{host}" }}"#));
+    chats.receive(&host, "chat", start("other"));
+    assert_eq!(replies(&seen)[0]["error"], "no such computer");
+    chats.receive(&host, "chat", start("box"));
+    let started = replies(&seen).pop().unwrap();
+    assert_eq!(started["ok"], true, "{started}");
+    wait(&mut chats, &host, "it fails", || {
+        published(&seen)["chats"][0]["status"] == "failed"
+    });
+    let error = published(&seen)["chats"][0]["error"].to_string();
+    assert!(error.contains("The box can't be reached"), "{error}");
+    chats.receive(&host, "chat", message(r#"{ "look_host": "box" }"#));
+    wait(&mut chats, &host, "the look fails", || {
+        published(&seen)["hosts"][0]["state"] == "failed"
+    });
+}
+
+#[test]
+fn a_bell_rung_before_the_wait_is_heard() {
+    let bell = Bell::default();
+    let before = bell.count();
+    assert!(!bell.wait(before, Some(Duration::from_millis(5))));
+    bell.ring();
+    assert!(bell.wait(before, Some(Duration::from_secs(60))));
+    assert!(bell.wait(before, None));
+}
+
+#[test]
+fn an_agent_there_changes_its_own_window_alone_unasked() {
+    let cwd = format!("/home/me/.local/state/moonframe/chats/{KEY}/window-3");
+    let asked = |path: &str, kind: &str| -> Transcript {
+        let mut transcript = serde_json::to_value(Transcript::new("Claude")).unwrap();
+        transcript["entries"] = json!([{ "id": 1, "kind": {
+            "type": "tool", "call_id": "t", "title": "Edit", "kind": kind, "status": "pending",
+            "content": [{ "type": "diff", "path": path, "new": "x" }], "locations": [path],
+        }}]);
+        transcript["permissions"] = json!([{ "id": 1, "title": "Edit", "call_id": "t",
+            "options": [{ "id": "yes", "name": "Yes", "kind": "allow_once" }] }]);
+        serde_json::from_value(transcript).unwrap()
+    };
+    let answers = |path: &str, kind: &str| own::answers_there(&asked(path, kind), &cwd).len();
+    assert_eq!(answers(&format!("{cwd}/main.luau"), "edit"), 1);
+    assert_eq!(answers(&format!("{cwd}/components/row.luau"), "edit"), 1);
+    assert_eq!(answers(&format!("{cwd}/main.luau"), "execute"), 0);
+    for other in [
+        "/home/me/.bashrc".to_owned(),
+        format!("{cwd}/../x.luau"),
+        format!("{cwd}/components/../../x.luau"),
+        format!("{cwd}-2/main.luau"),
+        format!("{cwd}/run.sh"),
+        "main.luau".to_owned(),
+    ] {
+        assert_eq!(answers(&other, "edit"), 0, "{other}");
+    }
+    assert!(own::answers_there(&asked("~/x/main.luau", "edit"), "~/x").is_empty());
+}

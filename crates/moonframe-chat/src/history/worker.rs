@@ -11,7 +11,7 @@ use {
         save::Words,
         span::Span,
     },
-    crate::{Chat, Phase, Shared, keep, lock, now_ms, recording, versions, wake},
+    crate::{Chat, Phase, Shared, keep, lock, now_ms, recording, remote::Host, versions, wake},
     moonframe_providers::Handle,
     serde_json::{Value, json},
     std::{
@@ -518,8 +518,9 @@ impl Worker {
     /// Loads the chat `id` among the others, with what was said in it.
     fn open(&self, id: &str, owner: &str, wake: bool) -> Result<()> {
         let found = self.db.one(
-            "SELECT n, owner, agent, cwd, created, session, favorite, asleep, title FROM chats
-             WHERE id = ?",
+            "SELECT n, owner, agent, cwd, created, session, favorite, asleep, title,
+                hosts.id, hosts.name
+             FROM chats LEFT JOIN hosts ON hosts.chat = n WHERE chats.id = ?",
             [id],
             |row| {
                 let why = if row.get(7)? {
@@ -533,11 +534,16 @@ impl Worker {
                 chat.favorite = row.get(6)?;
                 chat.phase = Phase::Ended(why.to_owned());
                 chat.past.title = row.get(8)?;
+                let host: (Option<String>, Option<String>) = (row.get(9)?, row.get(10)?);
+                chat.host = host.0.zip(host.1).map(|(id, name)| Host::new(id, name));
                 Ok((row.get(0)?, chat))
             },
         )?;
         let (n, mut chat): (i64, Chat) = found.ok_or("no such chat")?;
         chat.recall(self.db.messages(n)?);
+        if chat.host.is_some() {
+            chat.show_kept_window();
+        }
         let mut state = lock(&self.shared);
         // Asked for twice, it is there already.
         if !state.chats.iter().any(|loaded| loaded.id == id) {

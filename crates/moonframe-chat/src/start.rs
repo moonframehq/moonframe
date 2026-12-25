@@ -16,6 +16,8 @@ pub(crate) struct Ask {
     pub(crate) agent: String,
     /// The folder, as the message names it.
     pub(crate) cwd: Option<String>,
+    /// The other computer to start it on.
+    pub(crate) host: Option<String>,
     /// The settings picked, encoded.
     pub(crate) settings: Option<String>,
     context: Option<String>,
@@ -42,9 +44,19 @@ impl Chats {
         {
             return Err(format!("`{agent}` is not an agent's name"));
         }
+        let host = text("host").filter(|host| !host.is_empty());
+        let settings = {
+            let state = lock(&self.state);
+            let offers = match host {
+                Some(host) => state.remote.hosts.offers(host),
+                None => &state.offers,
+            };
+            offers::settings(message, &agent, offers)?
+        };
         Ok(Ask {
             cwd: text("cwd").map(str::to_owned),
-            settings: offers::settings(message, &agent, &lock(&self.state).offers)?,
+            host: host.map(str::to_owned),
+            settings,
             context: commands::context_of(message)?,
             load: text("load").map(str::to_owned),
             agent,
@@ -53,6 +65,16 @@ impl Chats {
 
     /// A chat as `ask` wants it, in its folder, which is made if need be.
     pub(crate) fn new_chat(&mut self, owner: &str, ask: &Ask) -> Result<Chat, String> {
+        if let Some(host) = &ask.host {
+            let id = self.new_id(now_ms());
+            let chat = Chat::starting(id, owner.to_owned(), ask.agent.clone(), String::new());
+            let chat = Chat {
+                session: ask.load.clone(),
+                settings: ask.settings.clone(),
+                ..chat
+            };
+            return self.chat_there(chat, ask, host);
+        }
         let cwd = match ask.cwd.as_deref() {
             Some(cwd) if cwd.starts_with(place::USER) => {
                 place::own(cwd, moonframe_providers::editable())?
@@ -103,6 +125,9 @@ impl Chats {
         message: &Value,
     ) -> Result<Value, String> {
         let seed = Seed::of(&self.state, message)?;
+        if seed.is_some() && message.get("host").is_some_and(Value::is_string) {
+            return Err("a saved UI is changed on this computer".to_owned());
+        }
         let (chat, cwd) = self.start(host, owner, message)?;
         let state = seed
             .map(|seed| seed.plant(&self.state, &chat))
@@ -118,7 +143,7 @@ impl Chats {
     ) -> Result<(String, String), String> {
         let ask = self.ask(message, "start")?;
         let shared = Arc::clone(&self.state);
-        if ask.load.is_none() {
+        if ask.load.is_none() && ask.host.is_none() {
             // Taken and listed under one lock: its threads end a chat that
             // is in neither place.
             let mut state = lock(&shared);
@@ -128,7 +153,11 @@ impl Chats {
         }
         let chat = self.new_chat(owner, &ask)?;
         let (id, cwd) = self.list(&mut lock(&shared), chat, &ask);
-        self.launch(host, &id, &ask.agent, Path::new(&cwd), ask.load);
+        if ask.host.is_some() {
+            self.launch_there(host, &id, ask.load);
+        } else {
+            self.launch(host, &id, &ask.agent, Path::new(&cwd), ask.load);
+        }
         Ok((id, cwd))
     }
 
