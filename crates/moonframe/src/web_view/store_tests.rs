@@ -106,6 +106,8 @@ fn a_page_opened_again_has_what_the_last_one_kept() {
     // Each is closed at once, most before their thread has even started.
     for name in 0..30 {
         again().report(format!(r#"{{"keep":{{"{name}":1}}}}"#));
+        // Saving everything meanwhile, as quitting does, forgets none of them.
+        drop(flush());
     }
     let (tell, told) = mpsc::channel();
     let store = again();
