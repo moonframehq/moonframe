@@ -298,6 +298,31 @@ impl IndexWriterHandle {
                 }
             }),
         };
+        self.enqueue(Priority::Low, task)?;
+        reply_rx.recv().map_err(|_| {
+            Error::Invalid("index writer stopped before completing write".to_string())
+        })?
+    }
+
+    /// [`Index::data_version`] of the writer's connection. Asked in turn with
+    /// the writes, and no write itself: the generation stays.
+    #[cfg(feature = "provider")]
+    pub(crate) fn data_version(&self) -> Result<i64, Error> {
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        self.enqueue(Priority::Low, Task {
+            label: "data_version",
+            enqueued: Instant::now(),
+            run: Box::new(move |index: &mut Index, _: &State| {
+                let _ = reply_tx.send(index.data_version());
+                false
+            }),
+        })?;
+        reply_rx
+            .recv()
+            .map_err(|_| Error::Invalid("index writer stopped before answering".to_string()))?
+    }
+
+    fn enqueue(&self, priority: Priority, task: Task) -> Result<(), Error> {
         {
             let mut queues = self
                 .state
@@ -307,12 +332,13 @@ impl IndexWriterHandle {
             if queues.stopped {
                 return Err(Error::Invalid("index writer has stopped".to_string()));
             }
-            queues.low.push_back(task);
+            match priority {
+                Priority::High => queues.high.push_back(task),
+                Priority::Low => queues.low.push_back(task),
+            }
         }
         self.state.wake.notify_one();
-        reply_rx.recv().map_err(|_| {
-            Error::Invalid("index writer stopped before completing write".to_string())
-        })?
+        Ok(())
     }
 
     /// Requests a non-blocking passive WAL checkpoint on the low-priority lane.
@@ -370,21 +396,7 @@ impl IndexWriterHandle {
                 ok
             }),
         };
-        {
-            let mut queues = self
-                .state
-                .queues
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            if queues.stopped {
-                return Err(Error::Invalid("index writer has stopped".to_string()));
-            }
-            match priority {
-                Priority::High => queues.high.push_back(task),
-                Priority::Low => queues.low.push_back(task),
-            }
-        }
-        self.state.wake.notify_one();
+        self.enqueue(priority, task)?;
         reply_rx.recv().map_err(|_| {
             Error::Invalid("index writer stopped before completing write".to_string())
         })?
