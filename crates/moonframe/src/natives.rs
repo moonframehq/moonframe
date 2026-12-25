@@ -31,6 +31,7 @@ pub(crate) fn natives() -> Natives {
         ("diskmap", diskmap),
         ("docs", docs),
         ("edit", edit),
+        ("env", env),
         ("feeds", feeds),
         ("files", files),
         ("folders", folders),
@@ -357,6 +358,16 @@ fn edit() -> Box<dyn Native> {
 
 #[cfg(not(feature = "tracks"))]
 fn edit() -> Box<dyn Native> {
+    Box::new(LeftOut)
+}
+
+#[cfg(feature = "env")]
+fn env() -> Box<dyn Native> {
+    moonframe_env::native()
+}
+
+#[cfg(not(feature = "env"))]
+fn env() -> Box<dyn Native> {
     Box::new(LeftOut)
 }
 

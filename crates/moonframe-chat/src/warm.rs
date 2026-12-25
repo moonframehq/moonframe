@@ -32,6 +32,9 @@ pub(crate) struct Warm {
     pub(crate) process: Option<program::Process>,
     /// The thread that starts its program.
     pub(crate) starting: Option<JoinHandle<()>>,
+    /// The user's variables it was started with ([`moonframe_env::generation`]):
+    /// a chat taken after they changed starts afresh, with the new ones.
+    env: u64,
 }
 
 impl Warm {
@@ -47,6 +50,7 @@ impl Warm {
             && self.chat.agent == ask.agent
             && self.chat.settings == ask.settings
             && self.cwd == ask.cwd
+            && self.env == moonframe_env::generation()
     }
 
     /// What the next launch needs to end it, should this one not.
@@ -155,6 +159,7 @@ impl Chats {
                 asked: now_ms(),
                 process: None,
                 starting: None,
+                env: moonframe_env::generation(),
             });
             state.unsaved = true;
         }

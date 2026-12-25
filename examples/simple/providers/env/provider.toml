@@ -1,0 +1,12 @@
+# The variables and secrets Simple's terminals and agents start with. The
+# provider keeps them (in the Keychain) and adds them to a program's
+# environment as it starts; no mod reads a secret's value. A native provider:
+# Rust built into the app (crates/moonframe-env, the `env` feature).
+capabilities = ["secrets"]
+interval     = 1.0
+kind         = "native"
+
+[settings]
+# Who changes them: the Settings page alone, `guarded`, which no agent can
+# click.
+env = ["settings-environment"]

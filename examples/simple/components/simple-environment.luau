@@ -1,0 +1,382 @@
+-- Settings, Environment: the variables and secrets the terminals and agents
+-- Simple starts are given, as a table to filter, with an editor that opens
+-- under a row. The `env` provider keeps them (crates/moonframe-env); this
+-- never sees a secret's value, only its last characters, and sends one only
+-- as the user types it.
+
+local checkbox = use "checkbox"
+local chips = use "chips"
+local pill = use "pill"
+local segmented = use "segmented"
+
+type Props = { env: any?, agents: { string }? }
+
+type Draft = {
+	-- The variable edited; nil for a new one.
+	id: number?,
+	name: string,
+	-- What the user typed; for a secret kept already, empty keeps it.
+	value: string,
+	secret: boolean,
+	-- It was kept as a secret: its value is not here to send again.
+	kept_secret: boolean,
+	kind: string,
+	folder: string,
+	agents: { [string]: boolean },
+}
+
+type State = {
+	filter: string,
+	query: string,
+	-- "new", or the id of the variable whose editor is open.
+	open: (number | string)?,
+	draft: Draft?,
+	problem: string?,
+	busy: boolean,
+	-- The id whose Delete was pressed once.
+	removing: number?,
+	importing: boolean,
+	import_text: string,
+	told: string?,
+}
+
+local PROVIDER = "provider:env"
+local AGENTS = { "claude", "codex" }
+
+local function find(env: any, id: number): any
+	for _, var in (env and env.vars) or {} do
+		if var.id == id then
+			return var
+		end
+	end
+	return nil
+end
+
+local function draft_of(var: any?): Draft
+	local scope = (var and var.scope) or { kind = "everywhere" }
+	local agents: { [string]: boolean } = {}
+	for _, agent in scope.agents or {} do
+		agents[agent] = true
+	end
+	return {
+		id = var and var.id,
+		name = (var and var.name) or "",
+		-- A plain value shows whole, so it is edited in place.
+		value = if var and not var.secret then var.shown else "",
+		secret = if var then var.secret else true,
+		kept_secret = var ~= nil and var.secret,
+		kind = scope.kind or "everywhere",
+		folder = scope.folder or "",
+		agents = agents,
+	}
+end
+
+local function scope_of(draft: Draft): any
+	if draft.kind == "folder" then
+		return { kind = "folder", folder = draft.folder }
+	elseif draft.kind == "agents" then
+		local agents: { string } = {}
+		for agent, on in draft.agents do
+			if on then
+				table.insert(agents, agent)
+			end
+		end
+		table.sort(agents)
+		return { kind = "agents", agents = agents }
+	end
+	return { kind = "everywhere" }
+end
+
+local function scope_pill(scope: any): any
+	if scope.kind == "folder" then
+		return pill { label = scope.folder, icon = "folder" }
+	elseif scope.kind == "agents" then
+		return pill { label = `Only {table.concat(scope.agents or {}, ", ")}`, icon = "bot" }
+	end
+	return pill { label = "Everywhere", icon = "globe", tone = "warning", tooltip = "Every terminal and agent can read it" }
+end
+
+local function shows(state: State, var: any): boolean
+	if state.filter == "secret" and not var.secret then
+		return false
+	elseif state.filter == "plain" and var.secret then
+		return false
+	end
+	local query = string.lower(state.query)
+	return query == "" or string.find(string.lower(var.name), query, 1, true) ~= nil
+end
+
+local function editor(state: State, props: Props): any
+	local draft = state.draft :: Draft
+	local kept = draft.kept_secret
+	local agents: { any } = {}
+	local selected: { string } = {}
+	local offered = if props.agents and #props.agents > 0 then props.agents else AGENTS
+	for _, agent in offered do
+		table.insert(agents, { id = agent, label = agent, icon = `agent-{agent}` })
+	end
+	for agent, on in draft.agents do
+		if on then
+			table.insert(selected, agent)
+		end
+	end
+	local removing = draft.id ~= nil and state.removing == draft.id
+	return ui.column {
+		key = "editor",
+		class = "env-editor",
+		gap = "small",
+		ui.row {
+			gap = "small",
+			align = "center",
+			ui.input { id = "env-name", value = draft.name, placeholder = "NAME", mono = true, width = 220, change = { field = "name" } },
+			ui.input {
+				id = if draft.secret then "env-secret" else "env-value",
+				value = draft.value,
+				placeholder = if kept then "Leave empty to keep the current value" else "Value",
+				secret = draft.secret,
+				mono = true,
+				grow = true,
+				change = { field = "value" },
+				submit = "save",
+			},
+		},
+		ui.row {
+			gap = "normal",
+			align = "center",
+			ui.text { "Given to", size = "small", tone = "muted" },
+			segmented {
+				small = true,
+				event = "kind",
+				selected = draft.kind,
+				options = { { id = "everywhere", label = "Everywhere" }, { id = "folder", label = "A folder" }, { id = "agents", label = "Some agents" } },
+			},
+			ui.row { grow = true },
+			checkbox { label = "Secret", checked = draft.secret, msg = "secret" },
+		},
+		draft.kind == "folder" and ui.input { id = "env-folder", value = draft.folder, placeholder = "~/code/project", mono = true, change = { field = "folder" } },
+		draft.kind == "agents" and chips { chips = agents, selected = selected, event = "agent" },
+		ui.text {
+			if draft.kind == "agents" then "Only those agents' chats get it. Terminals never do."
+			elseif draft.kind == "folder" then "Terminals and agents started in that folder or under it get it."
+			else "Every terminal and agent Simple starts gets it, and anything they run can read it.",
+			size = "small",
+			tone = if draft.kind == "everywhere" and draft.secret then "warning" else "muted",
+			wrap = true,
+		},
+		state.problem and ui.text { state.problem, tone = "danger", size = "small", wrap = true },
+		ui.row {
+			gap = "small",
+			align = "center",
+			draft.id and ui.button { if removing then "Delete for good" else "Delete", small = true, variant = if removing then "danger" else "ghost", msg = "delete" },
+			ui.row { grow = true },
+			ui.button { "Cancel", small = true, variant = "ghost", msg = "cancel" },
+			ui.button { "Save", small = true, variant = "primary", disabled = state.busy or draft.name == "", msg = "save" },
+		},
+	}
+end
+
+local function row(state: State, var: any): any
+	return ui.row {
+		key = `var-{var.id}`,
+		class = if state.open == var.id then "env-row env-row-open" else "env-row",
+		align = "center",
+		gap = "normal",
+		msg = { edit = var.id },
+		ui.row {
+			width = 200,
+			gap = "small",
+			align = "center",
+			ui.icon { if var.secret then "lock" else "variable", tone = "muted" },
+			ui.text { var.name, truncate = true, class = "env-mono" },
+		},
+		ui.row { grow = true, ui.text { var.shown, truncate = true, tone = "muted", class = "env-mono" } },
+		ui.row { width = 170, scope_pill(var.scope) },
+		ui.button { icon = "ellipsis", small = true, variant = "ghost", tooltip = "Edit", msg = { edit = var.id } },
+	}
+end
+
+local function importer(state: State): any
+	return ui.column {
+		key = "import",
+		class = "env-editor",
+		gap = "small",
+		ui.text { "Paste a .env file. Each NAME=value line is kept as a secret, given everywhere; one of a name already there is replaced.", size = "small", tone = "muted", wrap = true },
+		ui.input { id = "env-import", value = state.import_text, multiline = true, rows = 6, mono = true, placeholder = "GITHUB_TOKEN=ghp_…", change = { field = "import" } },
+		ui.row {
+			gap = "small",
+			ui.row { grow = true },
+			ui.button { "Cancel", small = true, variant = "ghost", msg = "cancel" },
+			ui.button { "Import", small = true, variant = "primary", disabled = state.import_text == "", msg = "import" },
+		},
+	}
+end
+
+return component {
+	title = "Simple Environment",
+	category = "Simple",
+	icon = "variable",
+	description = "Settings' Environment page: the variables and secrets Simple's terminals and agents start with, to filter, add, import, edit and delete.",
+	when = "Simple's Settings only: the `env` provider takes changes from its `env` mods.",
+	props = {
+		["env"] = "`app.env`",
+		["agents"] = "the agents a variable can be given to, `app.chat.agents`",
+	},
+	styles = {
+		[".env-mono"] = { font = "mono" },
+		[".env-head"] = { padding = { 0, 8 } },
+		[".env-row"] = { padding = { 6, 8 }, border = "top", border_color = "border" },
+		[".env-row:hover"] = { background = "list-hover" },
+		[".env-row-open"] = { background = "list-hover" },
+		[".env-editor"] = { padding = { 12, 12 }, background = "muted-foreground/5", radius = 10, margin = { 4, 0, 8, 0 } },
+	},
+	example = {
+		agents = { "claude", "codex" },
+		env = {
+			vars = {
+				{ id = 1, name = "GITHUB_TOKEN", secret = true, shown = "••••••••Q7aF", scope = { kind = "everywhere" } },
+				{ id = 2, name = "OPENAI_API_KEY", secret = true, shown = "••••••••x2Lm", scope = { kind = "agents", agents = { "codex" } } },
+				{ id = 3, name = "RUST_LOG", secret = false, shown = "moonframe=debug", scope = { kind = "folder", folder = "~/code/moonframe" } },
+			},
+		},
+	},
+
+	init = function(previous: any): State
+		local state = previous or {}
+		return { filter = state.filter or "all", query = state.query or "", busy = false, importing = false, import_text = "" }
+	end,
+
+	update = function(state: State, msg: any, props: Props): (State?, { any }?)
+		if msg == "add" then
+			state.open, state.draft, state.problem, state.importing = "new", draft_of(nil), nil, false
+		elseif msg == "show-import" then
+			state.importing, state.open, state.draft, state.told = true, nil, nil, nil
+		elseif msg == "cancel" then
+			state.open, state.draft, state.problem, state.removing, state.importing = nil, nil, nil, nil, false
+		elseif msg == "secret" and state.draft then
+			state.draft.secret = not state.draft.secret
+		elseif msg == "save" or (type(msg) == "table" and msg.msg == "save") then
+			local draft = state.draft
+			if not draft then
+				return nil, nil
+			end
+			if type(msg) == "table" and msg.value ~= nil then
+				draft.value = msg.value
+			end
+			local save: any = { id = draft.id, name = draft.name, secret = draft.secret, scope = scope_of(draft) }
+			-- Empty keeps a secret's value; a plain one is sent as it reads.
+			if draft.value ~= "" or draft.id == nil or not draft.kept_secret then
+				save.value = draft.value
+			end
+			state.busy, state.problem = true, nil
+			return state, { { to = PROVIDER, msg = { save = save } } }
+		elseif msg == "delete" then
+			local id = state.draft and state.draft.id
+			if not id then
+				return nil, nil
+			end
+			if state.removing ~= id then
+				state.removing = id
+				return state, nil
+			end
+			state.open, state.draft, state.removing = nil, nil, nil
+			return state, { { to = PROVIDER, msg = { delete = id } } }
+		elseif msg == "import" then
+			local text = state.import_text
+			state.import_text, state.importing = "", false
+			return state, { { to = PROVIDER, msg = { import = text } } }
+		elseif type(msg) ~= "table" then
+			return nil, nil
+		elseif msg.edit then
+			if state.open == msg.edit then
+				state.open, state.draft = nil, nil
+			else
+				local var = find(props.env, msg.edit)
+				state.open, state.draft, state.problem, state.removing, state.importing = msg.edit, draft_of(var), nil, nil, false
+			end
+		elseif msg.filter then
+			state.filter = msg.filter
+		elseif msg.kind and state.draft then
+			state.draft.kind = msg.kind
+		elseif msg.agent and state.draft then
+			state.draft.agents[msg.agent] = not state.draft.agents[msg.agent]
+		elseif msg.field == "query" then
+			state.query = msg.value or ""
+		elseif msg.field == "import" then
+			state.import_text = msg.value or ""
+		elseif msg.field and state.draft then
+			(state.draft :: any)[msg.field] = msg.value or ""
+		elseif msg.saved then
+			state.busy, state.open, state.draft = false, nil, nil
+		elseif msg.error then
+			state.busy, state.problem = false, msg.error
+		elseif msg.imported then
+			local errors = msg.errors or {}
+			state.told = `Imported {msg.imported}.` .. (if #errors > 0 then ` Left out: {table.concat(errors, "; ")}` else "")
+		else
+			return nil, nil
+		end
+		return state, nil
+	end,
+
+	build = function(props: Props, state: State): any
+		local env = props.env or {}
+		local vars = env.vars or {}
+		local secrets = 0
+		for _, var in vars do
+			if var.secret then
+				secrets += 1
+			end
+		end
+		local rows: { any } = {
+			ui.row {
+				class = "env-head",
+				gap = "normal",
+				ui.row { width = 200, ui.text { "Name", size = "small", tone = "muted" } },
+				ui.row { grow = true, ui.text { "Value", size = "small", tone = "muted" } },
+				ui.row { width = 170, ui.text { "Given to", size = "small", tone = "muted" } },
+				ui.row { width = 28 },
+			},
+		}
+		if state.open == "new" then
+			table.insert(rows, editor(state, props))
+		end
+		for _, var in vars do
+			if shows(state, var) then
+				table.insert(rows, row(state, var))
+				if state.open == var.id and state.draft then
+					table.insert(rows, editor(state, props))
+				end
+			end
+		end
+		if #vars == 0 and state.open ~= "new" then
+			table.insert(rows, ui.text { "None yet. Add a token or a setting your tools read from the environment, such as GITHUB_TOKEN.", tone = "muted", size = "small", wrap = true })
+		end
+		local trouble = env.unread or env.unsaved
+		return ui.column {
+			gap = "normal",
+			ui.text { "Terminals and agents start with these. Anything they run can read a secret, so give each only where it's needed. Secrets stay in the Keychain; a change reaches what starts next.", size = "small", tone = "muted", wrap = true },
+			trouble and ui.row {
+				gap = "small",
+				align = "center",
+				ui.text { if env.unread then `The saved variables can't be read: {env.unread}` else `Your last change is not saved: {env.unsaved}`, tone = "warning", size = "small", wrap = true },
+				env.unsaved and ui.button { "Try again", small = true, variant = "outline", to = PROVIDER, msg = { retry = true } },
+			},
+			ui.row {
+				align = "center",
+				gap = "small",
+				segmented {
+					small = true,
+					event = "filter",
+					selected = state.filter,
+					options = { { id = "all", label = "All", count = #vars }, { id = "secret", label = "Secrets", count = secrets }, { id = "plain", label = "Plain", count = #vars - secrets } },
+				},
+				ui.input { id = "env-filter", value = state.query, placeholder = "Filter", grow = true, change = { field = "query" } },
+				ui.button { "Add variable", icon = "plus", small = true, variant = "outline", msg = "add" },
+				ui.button { "Import .env", icon = "file-down", small = true, variant = "ghost", msg = "show-import" },
+			},
+			state.importing and importer(state),
+			state.told and ui.text { state.told, size = "small", tone = "muted", wrap = true },
+			ui.column { gap = "none", table.unpack(rows) },
+		}
+	end,
+}

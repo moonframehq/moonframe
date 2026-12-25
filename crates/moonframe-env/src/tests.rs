@@ -1,0 +1,214 @@
+use {
+    super::{Scope, Var, pick, var},
+    secrecy::SecretString,
+    std::path::Path,
+};
+
+fn var(id: u64, name: &str, value: &str, scope: Scope) -> Var {
+    Var {
+        id,
+        name: name.to_owned(),
+        value: SecretString::from(value.to_owned()),
+        secret: true,
+        scope,
+    }
+}
+
+fn get<'a>(picked: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    picked
+        .iter()
+        .find(|(one, _)| one == name)
+        .map(|(_, value)| value.as_str())
+}
+
+#[test]
+fn a_closer_scope_wins_over_a_wider_one() {
+    let home = Path::new("/home/me");
+    let vars = [
+        var(1, "TOKEN", "everywhere", Scope::Everywhere),
+        var(2, "TOKEN", "code", Scope::Folder("~/code".to_owned())),
+        var(
+            3,
+            "TOKEN",
+            "app",
+            Scope::Folder("/home/me/code/app".to_owned()),
+        ),
+        var(4, "TOKEN", "codex", Scope::Agents(vec!["codex".to_owned()])),
+        var(5, "PLAIN", "yes", Scope::Everywhere),
+    ];
+    let at = |cwd: &str, agent: Option<&str>| pick(&vars, Some(Path::new(cwd)), agent, Some(home));
+    assert_eq!(get(&at("/tmp", None), "TOKEN"), Some("everywhere"));
+    assert_eq!(get(&at("/home/me/code/other", None), "TOKEN"), Some("code"));
+    assert_eq!(
+        get(&at("/home/me/code/app/src", None), "TOKEN"),
+        Some("app")
+    );
+    assert_eq!(
+        get(&at("/home/me/code/app/src", Some("Codex")), "TOKEN"),
+        Some("codex")
+    );
+    assert_eq!(
+        get(&at("/tmp", Some("claude")), "TOKEN"),
+        Some("everywhere")
+    );
+    assert_eq!(get(&at("/tmp", None), "PLAIN"), Some("yes"));
+}
+
+#[test]
+fn a_folder_matches_whole_components_and_agents_never_reach_terminals() {
+    let home = Path::new("/home/me");
+    let vars = [
+        var(1, "DB", "x", Scope::Folder("~/code/app".to_owned())),
+        var(2, "KEY", "y", Scope::Agents(vec!["codex".to_owned()])),
+    ];
+    let picked = pick(
+        &vars,
+        Some(Path::new("/home/me/code/application")),
+        None,
+        Some(home),
+    );
+    assert!(picked.is_empty());
+    let picked = pick(&vars, None, None, Some(home));
+    assert!(picked.is_empty());
+}
+
+#[test]
+fn names_the_system_or_the_app_sets_are_refused() {
+    for name in [
+        "PATH",
+        "path",
+        "HOME",
+        "LD_PRELOAD",
+        "DYLD_INSERT_LIBRARIES",
+        "HC_TERMINAL_ID",
+        "MOONFRAME_X",
+        "1ABC",
+        "A-B",
+        "",
+    ] {
+        assert!(var::check_name(name).is_err(), "{name} was taken");
+    }
+    for name in ["GITHUB_TOKEN", "_private", "openai_api_key"] {
+        assert!(var::check_name(name).is_ok(), "{name} was refused");
+    }
+}
+
+#[test]
+fn a_secret_shows_its_last_characters_only_when_long() {
+    assert_eq!(var::masked("short"), "••••••••");
+    assert_eq!(var::masked("ghp_0123456789abcdefQ7aF"), "••••••••Q7aF");
+}
+
+#[test]
+fn a_dotenv_file_is_read_line_by_line() {
+    let text = "# comment\n\nexport A=1\nB=\"two words\"\nC='x#y'\nD=plain # note\nnot a line\nPATH=/bin\n";
+    let (found, errors) = var::dotenv(text);
+    let found: Vec<(&str, &str)> = found
+        .iter()
+        .map(|(n, v)| (n.as_str(), v.as_str()))
+        .collect();
+    assert_eq!(found, [
+        ("A", "1"),
+        ("B", "two words"),
+        ("C", "x#y"),
+        ("D", "plain")
+    ]);
+    assert_eq!(errors.len(), 2);
+    assert!(errors[0].starts_with("line 7"));
+    assert!(errors[1].starts_with("line 8"));
+}
+
+#[cfg(feature = "provider")]
+mod provider {
+    use {
+        crate::provider::{Env, Keep},
+        secrecy::{ExposeSecret as _, SecretString},
+        serde_json::{Value, json},
+        std::sync::{Arc, Mutex},
+    };
+
+    #[derive(Clone, Default)]
+    struct Memory(Arc<Mutex<Option<String>>>);
+
+    impl Keep for Memory {
+        fn load(&self) -> Result<Option<SecretString>, String> {
+            Ok(self.0.lock().unwrap().clone().map(SecretString::from))
+        }
+
+        fn save(&self, record: &SecretString) -> Result<(), String> {
+            *self.0.lock().unwrap() = Some(record.expose_secret().to_owned());
+            Ok(())
+        }
+    }
+
+    fn env(memory: &Memory) -> Env {
+        let mut env = Env::new(Some(Box::new(memory.clone())));
+        env.load();
+        env
+    }
+
+    #[test]
+    fn what_is_saved_is_kept_and_never_shown() {
+        let memory = Memory::default();
+        let mut first = env(&memory);
+        let answer = first
+            .manage(&json!({ "save": { "name": "GITHUB_TOKEN", "value": "ghp_0123456789abcdefQ7aF", "secret": true, "scope": { "kind": "everywhere" } } }))
+            .unwrap();
+        let id = answer["saved"].as_u64().unwrap();
+        first.manage(&json!({ "save": { "name": "RUST_LOG", "value": "debug", "secret": false, "scope": { "kind": "folder", "folder": "~/code" } } }));
+        let shown = first.snapshot().to_string();
+        assert!(!shown.contains("0123456789"));
+        assert!(shown.contains("Q7aF"));
+        assert!(shown.contains("debug"));
+
+        let mut again = env(&memory);
+        assert_eq!(again.vars.len(), 2);
+        // Without a value, its value stays.
+        again.manage(&json!({ "save": { "id": id, "name": "GH_TOKEN", "secret": true, "scope": { "kind": "agents", "agents": ["codex"] } } }));
+        let var = again.vars.iter().find(|var| var.id == id).unwrap();
+        assert_eq!(var.name, "GH_TOKEN");
+        assert_eq!(var.value.expose_secret(), "ghp_0123456789abcdefQ7aF");
+        again.manage(&json!({ "delete": id }));
+        assert_eq!(env(&memory).vars.len(), 1);
+    }
+
+    #[test]
+    fn a_bad_variable_is_refused_with_why() {
+        let memory = Memory::default();
+        let mut env = env(&memory);
+        let answer = env
+            .manage(&json!({ "save": { "name": "PATH", "value": "/evil", "scope": {} } }))
+            .unwrap();
+        assert!(answer["error"].as_str().unwrap().contains("PATH"));
+        let answer = env.manage(&json!({ "save": { "name": "A", "value": "1", "scope": { "kind": "folder", "folder": "relative" } } })).unwrap();
+        assert!(answer["error"].is_string());
+        env.manage(&json!({ "save": { "name": "A", "value": "1", "scope": {} } }));
+        let answer = env
+            .manage(&json!({ "save": { "name": "A", "value": "2", "scope": {} } }))
+            .unwrap();
+        assert_eq!(answer["error"], "A is already given there");
+        assert!(memory.0.lock().unwrap().is_some());
+    }
+
+    #[test]
+    fn an_import_adds_secrets_and_replaces_those_of_the_same_name() {
+        let memory = Memory::default();
+        let mut env = env(&memory);
+        env.manage(
+            &json!({ "save": { "name": "A", "value": "old", "secret": false, "scope": {} } }),
+        );
+        let answer = env
+            .manage(&json!({ "import": "A=new\nB=2\nPATH=x\n" }))
+            .unwrap();
+        assert_eq!(answer["imported"], 2);
+        assert_eq!(answer["errors"].as_array().map(Vec::len), Some(1));
+        let names: Vec<(&str, bool)> = env
+            .vars
+            .iter()
+            .map(|var| (var.name.as_str(), var.secret))
+            .collect();
+        assert_eq!(names, [("A", false), ("B", true)]);
+        let a: Value = env.snapshot()["vars"][0].clone();
+        assert_eq!(a["shown"], "new");
+    }
+}
