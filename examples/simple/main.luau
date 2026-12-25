@@ -972,7 +972,7 @@ return mod<<State>> {
 			state.refused and ui.row { class = "simple-refused", shrink = false, justify = "center", ui.text { state.refused, size = "small", tone = "warning", wrap = true } },
 			body,
 			simple_helpers {
-				service = service,
+				service = service, hidden = app.window.hidden,
 				fresh = not chat and not state.history,
 				begin = state.begin ~= nil,
 				tight = (app.window.width or ROOM.width) - taken.width <= CHAT.width,

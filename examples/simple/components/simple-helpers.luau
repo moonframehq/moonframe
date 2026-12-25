@@ -12,6 +12,7 @@ local went_back = use "went-back"
 
 type Props = {
 	service: any,
+	hidden: boolean?,
 	fresh: boolean?,
 	begin: boolean?,
 	tight: boolean,
@@ -29,6 +30,7 @@ return component {
 	when = "Simple's shell only: it hears what those send, `new`, `begun` and `{ stale_favorites = true }`.",
 	props = {
 		["service"] = "`app.chat`",
+		["hidden"] = "`app.window.hidden`",
 		["fresh"] = "a new chat shows, which offers favorites",
 		["begin"] = "a new chat waits to be asked something as it is drawn",
 		["tight"] = "the chat has no room for a window beside it",
@@ -53,10 +55,10 @@ return component {
 			props.begin and history_watch { id = "begin", msg = "begun" },
 			room_check { id = "room", tight = props.tight },
 			props.asked and make_room(props.asked),
-			service and service.menu_bar and quick_chat { id = "menu-bar" },
+			service and service.menu_bar and quick_chat { id = "menu-bar", hidden = props.hidden },
 			-- An id for each shortcut, as it is asked for once; not with the
 			-- signs an id can't have.
-			service and service.new_chat_keys and quick_chat { id = "keys-" .. string.gsub(service.new_chat_keys, "[^%w%-]", string.byte :: any), keys = service.new_chat_keys },
+			service and service.new_chat_keys and quick_chat { id = "keys-" .. string.gsub(service.new_chat_keys, "[^%w%-]", string.byte :: any), keys = service.new_chat_keys, hidden = props.hidden },
 			props.tabs and make_room(props.tabs),
 		}
 	end,

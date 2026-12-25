@@ -97,6 +97,27 @@ fn a_closed_window_comes_back_on_a_new_chat() {
     assert!(!listed(&ws));
 }
 
+/// Settings outlives the last main window, and an agent may set either then.
+#[test]
+fn turned_on_with_the_window_closed_it_still_opens_a_new_chat() {
+    for (keys, item) in [(None, ITEM), (Some("ctrl-alt-space"), KEYS)] {
+        let (_dir, mut ws) = simple(&[]);
+        asks(&mut ws, false);
+        ws.send(SHELL, SHELL, "history".into());
+        hidden(&mut ws, true);
+        asks_with(&mut ws, keys.is_none(), keys);
+        ws.take_requests();
+        ws.send("app:hotkey", item, "new-window".into());
+        fine(&ws);
+        assert!(!listed(&ws), "{item}");
+        assert!(
+            ws.take_requests()
+                .into_iter()
+                .any(|(_, request)| { matches!(request, Request::Command(Command::Activate)) })
+        );
+    }
+}
+
 /// What the provider hears once an agent ran `command` of `name`.
 fn agent(ws: &mut Workspace, name: &str, command: &str, value: &str) -> Vec<(String, Data)> {
     ws.take_outbox();

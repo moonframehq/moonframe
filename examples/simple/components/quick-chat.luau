@@ -4,8 +4,7 @@
 -- the system ends once no window of the app draws it. It has nothing of its own
 -- in the window.
 
-type Props = { id: string?, keys: string? }
-type State = { hidden: boolean }
+type Props = { id: string?, keys: string?, hidden: boolean? }
 
 local ITEM = {
 	symbol = "plus.bubble",
@@ -25,24 +24,21 @@ return component {
 	props = {
 		["id"] = "another for another shortcut: it is asked for once",
 		["keys"] = "the shortcut, such as \"ctrl-alt-n\"; the menu bar item without",
+		["hidden"] = "the app's last window is closed but kept: a new chat shows in that one",
 	},
 	example = {},
 
-	subscribe = { "app/window" },
-
-	init = function(previous: any, props: Props)
+	init = function(_, props: Props)
 		-- Asked again at each start: the system forgets it with the app.
 		local ask: any = if props.keys then { to = "app:hotkey", msg = { keys = props.keys, msg = "new-window" } } else { to = "app:status-item", msg = ITEM }
-		return { hidden = previous ~= nil and previous.hidden == true } :: State, { ask }
+		return {}, { ask }
 	end,
 
-	update = function(state: State, msg: any)
-		if type(msg) == "table" and msg.topic == "app/window" then
-			state.hidden = msg.value.hidden == true
-		elseif msg == "show" then
+	update = function(state: any, msg: any, props: Props)
+		if msg == "show" then
 			return state, { { to = "app:command", msg = "activate" } }
 		elseif msg == "new-window" then
-			if state.hidden then
+			if props.hidden then
 				-- The last window, closed: New Window brings that one back, on
 				-- the chat it had.
 				return state, { { to = "parent", msg = "new" }, { to = "app:command", msg = "activate" } }
