@@ -6,18 +6,19 @@ keep = []
 name = "simple"
 plugins = [
   # keep-sorted start
-  "../plugins/caffeine",
-  "../plugins/checklist",
-  "../plugins/commonplace",
-  "../plugins/countdown",
-  "../plugins/focus-timer",
-  "../plugins/machines",
-  "../plugins/notes",
-  "../plugins/weather",
-  "../simple-threads",
+  "../../examples/plugins/caffeine",
+  "../../examples/plugins/checklist",
+  "../../examples/plugins/commonplace",
+  "../../examples/plugins/countdown",
+  "../../examples/plugins/focus-timer",
+  "../../examples/plugins/machines",
+  "../../examples/plugins/notes",
+  "../../examples/plugins/usage",
+  "../../examples/plugins/weather",
+  "../../examples/simple-threads",
   # keep-sorted end
 ]
-requires = ["../projects"]
+requires = ["../../examples/projects"]
 title = "Simple"
 
 [release]
@@ -44,4 +45,5 @@ providers = [
   "msgvault",
   "places",
   "projects",
+  "shared",
 ]

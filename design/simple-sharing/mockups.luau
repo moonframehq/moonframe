@@ -1,5 +1,5 @@
 -- Mockups for plans/simple-sharing.md: sharing a Simple chat, live.
--- Draw them with Simple's look: copy examples/simple/style.luau into an empty
+-- Draw them with Simple's look: copy apps/simple/style.luau into an empty
 -- folder DIR, then `moonframe --user DIR mockup render FILE --light`.
 -- The map is a plain fill here: a headless render draws no web map.
 local avatar = use "avatar"

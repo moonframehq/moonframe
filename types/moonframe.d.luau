@@ -4651,6 +4651,7 @@ export type App = {
 	diagrams: ProviderDiagramsPublished?,
 	feeds: ProviderFeedsPublished?,
 	machines: ProviderMachinesPublished?,
+	shared: ProviderSharedPublished?,
 	system: ProviderSystemPublished?,
 	t3: ProviderT3Published?,
 	words: ProviderWordsPublished?,
@@ -5330,6 +5331,22 @@ type ProviderMachinesPublished = {
 	error: string?,
 }
 type ProviderMachinesMessage = { start: string } | { claim: string } | { release: string } | { suspend: string } | "refresh"
+type ProviderSharedPublished = { [string]: { [string]: { [string]: any } } }
+type ProviderSharedPath = { string | number }
+type ProviderSharedMessage =
+	-- A key or a list's item; nil removes a key. Tables become shared tables.
+	{ doc: string, set: ProviderSharedPath, value: any, id: any? }
+	-- Into a list, at `at` (1-based), or last.
+	| { doc: string, insert: ProviderSharedPath, value: any, at: number?, id: any? }
+	-- Within a list.
+	| { doc: string, move: ProviderSharedPath, from: number, to: number, id: any? }
+	-- A key or a list's item.
+	| { doc: string, remove: ProviderSharedPath, id: any? }
+type ProviderSharedReply = {
+	reply: any,
+	ok: boolean,
+	error: string?,
+}
 type ProviderSystemPublished = {
 	-- Fractions from 0 to 1.
 	cpu: number,
@@ -5473,6 +5490,7 @@ type SendMessages = {
 	["provider:diagrams"]: ProviderDiagramsMessage,
 	["provider:feeds"]: ProviderFeedsMessage,
 	["provider:machines"]: ProviderMachinesMessage,
+	["provider:shared"]: ProviderSharedMessage,
 	["provider:system"]: ProviderSystemMessage,
 	["provider:t3"]: ProviderT3Message,
 	["provider:words"]: ProviderWordsMessage,

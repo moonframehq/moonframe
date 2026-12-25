@@ -175,10 +175,14 @@ fn queued_rename_freezes_members_and_failed_local_commit_recovers_unknown_withou
     db.execute_batch("CREATE TRIGGER fail_rename BEFORE UPDATE OF name ON mailboxes WHEN OLD.name='Projects/Review' BEGIN SELECT RAISE(ABORT,'synthetic name write failure'); END;")?;
     assert!(
         archive
-            .finish_folder_edit(&frozen, "done", "acknowledged")
+            .finish_folder_edit(
+                &frozen,
+                moonmail_store::OperationState::Done,
+                "acknowledged"
+            )
             .is_err()
     );
-    assert_eq!(archive.folder_operations()?[0].state, "running");
+    assert_eq!(archive.folder_operations()?[0].state.as_str(), "running");
     assert!(
         archive
             .mailboxes()?
@@ -192,7 +196,7 @@ fn queued_rename_freezes_members_and_failed_local_commit_recovers_unknown_withou
             .any(|folder| folder.id == child && folder.name == "Projects/Review")
     );
     archive.recover_interrupted_folders()?;
-    assert_eq!(archive.folder_operations()?[0].state, "unknown");
+    assert_eq!(archive.folder_operations()?[0].state.as_str(), "unknown");
     assert!(archive.pending_folder_edit("a")?.is_none());
     assert!(archive.cancel_folder_edit(operation).is_err());
     archive.dismiss_folder_edit(operation)?;
@@ -206,7 +210,11 @@ fn queued_rename_freezes_members_and_failed_local_commit_recovers_unknown_withou
     )?;
     let frozen = archive.pending_folder_edit("a")?.ok_or("missing rename")?;
     assert!(archive.claim_folder_edit(second)?);
-    archive.finish_folder_edit(&frozen, "done", "acknowledged")?;
+    archive.finish_folder_edit(
+        &frozen,
+        moonmail_store::OperationState::Done,
+        "acknowledged",
+    )?;
     assert!(
         archive
             .mailboxes()?
@@ -216,7 +224,7 @@ fn queued_rename_freezes_members_and_failed_local_commit_recovers_unknown_withou
     assert_eq!(archive.page(&MailQuery::default(), 10)?.rows[0].id, id);
     assert!(
         archive
-            .finish_folder_edit(&frozen, "done", "duplicate")
+            .finish_folder_edit(&frozen, moonmail_store::OperationState::Done, "duplicate")
             .is_err()
     );
     let create = archive.queue_folder_edit("a", FolderEdit::Create("Later".into()))?;

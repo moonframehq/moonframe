@@ -1,6 +1,6 @@
 # Simple Threads
 
-A sidebar for [Simple](../simple) that groups its chats by what they need from
+A sidebar for [Simple](../../apps/simple) that groups its chats by what they need from
 you. It is a package: add it to Simple, and remove it again, without losing a
 chat. From a checkout of this repository:
 
@@ -34,7 +34,7 @@ moonframe --profile simple mod install you/my-sidebar     # what others run once
 ```
 
 Give the mod `region = "sidebar"` to put it here. What it may read and ask of
-Simple is in [Simple's README](../simple#a-sidebar).
+Simple is in [Simple's README](../../apps/simple#a-sidebar).
 
 The idea is from [Threads for Pi Roam](https://github.com/dbachelder/pi-roam-threads)
 by Dan Bachelder, itself modeled after T3 Code's sidebar. No code is shared.

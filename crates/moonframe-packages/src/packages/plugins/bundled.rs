@@ -661,7 +661,7 @@ access = "Web requests to Open-Meteo"
         let simple = crate::paths::Folders {
             builtin: repo.join("app"),
             host: Some(moonframe_core::AppLayer {
-                path: repo.join("examples/simple"),
+                path: repo.join("apps/simple"),
                 keep: Vec::new(),
             }),
             user: None,
@@ -678,6 +678,7 @@ access = "Web requests to Open-Meteo"
             "Focus Timer",
             "Notes",
             "Simple Threads",
+            "Usage",
             "VMs",
             "Weather",
         ]);
@@ -699,7 +700,13 @@ access = "Web requests to Open-Meteo"
         };
         let starter_plugins = bundled(&starter.bundled_plugins());
         let names: Vec<&str> = starter_plugins.iter().map(|p| p.title.as_str()).collect();
-        assert_eq!(names, ["Focus Timer", "Notes", "Review Queue", "Tasks"]);
+        assert_eq!(names, [
+            "Focus Timer",
+            "Notes",
+            "Review Queue",
+            "Tasks",
+            "Usage"
+        ]);
         for plugin in &starter_plugins {
             assert!(!plugin.description.is_empty(), "{}", plugin.title);
             assert!(

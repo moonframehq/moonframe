@@ -111,7 +111,7 @@ crash = []
 # Off by default; the starter turns it on.
 agent-map = ["dep:moonframe-agent-map", "moonframe-agent-map/view"]
 # The `runs` native provider: when the agent sessions on this computer
-# worked and who started them, for `ui.agent_map` (examples/simple).
+# worked and who started them, for `ui.agent_map` (apps/simple).
 runs = ["dep:moonframe-runs"]
 # `ui.diagram`: diagrams drawn, laid out and edited by moonframe-diagram.
 # Off by default; the starter turns it on.
@@ -135,10 +135,10 @@ location = ["dep:moonframe-location"]
 # Off by default; the starter turns it on.
 memories = ["dep:moonframe-memories"]
 # The `past` native provider: the chats the user had with coding agents in
-# other apps, for an app that offers to carry one on (examples/simple).
+# other apps, for an app that offers to carry one on (apps/simple).
 past = ["dep:moonframe-past"]
 # The `mcp` native provider: the user's own MCP servers, which Sheprd's gateway
-# gives every chat, listed and changed by an app (examples/simple).
+# gives every chat, listed and changed by an app (apps/simple).
 mcp-servers = ["dep:moonframe-mcp-servers"]
 # `app.displays`, and a mod's window placed with `display` and `fullscreen`.
 # Off by default; the starter turns it on.
@@ -322,6 +322,10 @@ syntax = [
   "gpui-kit/tree-sitter-yaml",
   # keep-sorted end
 ]
+# The `shared` native provider (`app.shared`): documents a mod keeps that
+# several people can change at once and that merge (CRDTs, moonframe-sync).
+# Off by default; the starter turns it on.
+shared = ["dep:moonframe-sync", "moonframe-sync/provider"]
 # `app:share`: the system's share menu for an address, text or files
 # (macOS). Off by default; the starter turns it on.
 share = []
@@ -413,6 +417,7 @@ moonframe-runs                = { optional = true, workspace = true }
 moonframe-shell               = { optional = true, workspace = true }
 moonframe-speech              = { optional = true, workspace = true }
 moonframe-store.workspace     = true
+moonframe-sync                = { optional = true, workspace = true }
 moonframe-terminal            = { optional = true, workspace = true }
 moonframe-terminals           = { optional = true, workspace = true }
 moonframe-torrent             = { optional = true, workspace = true }

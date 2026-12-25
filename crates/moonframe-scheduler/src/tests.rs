@@ -470,3 +470,84 @@ fn migration_preserves_legacy_receiver_keys_and_accounts_for_expiry() -> Result<
     assert_eq!(entries(&db)?, 0);
     Ok(())
 }
+
+/// The job after the plan is approved at `NOW` and the store advances to `after`.
+fn job_after(plan: &V, after: i64) -> Result<(V, usize)> {
+    let mut db = store::open(Path::new(":memory:"))?;
+    let mut args = reminder();
+    for (key, value) in plan.as_object().context("no plan")? {
+        args["plan"][key] = value.clone();
+    }
+    approve(&at(&db, NOW), "schedule_propose", &args)?;
+    store::advance(&mut db, NOW + after)?;
+    let s = at(&db, NOW + after);
+    let job = s.rows("job")?.pop().context("no job")?;
+    Ok((job, s.rows("run")?.len()))
+}
+
+#[test]
+fn a_late_run_is_skipped_from_a_minute_on() -> Result<()> {
+    let plan = json!({"missed":"skip","trigger":{"kind":"every","seconds":90}});
+    for (after, runs, next) in [(149, 1, 180), (150, 0, 180), (270, 0, 360)] {
+        let (job, ran) = job_after(&plan, after)?;
+        assert_eq!((ran, &job["state"]), (runs, &json!("active")), "{after}");
+        assert_eq!(job["next"], NOW + next, "{after}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_one_shot_runs_once_and_is_disarmed() -> Result<()> {
+    let once = json!({"trigger":{"kind":"at","at":timestamp(NOW + 90)}});
+    let (job, runs) = job_after(&once, 500)?;
+    assert_eq!((runs, &job["state"]), (1, &json!("disarmed")));
+    assert!(job["next"].is_null());
+
+    let skipped = json!({"missed":"skip","trigger":once["trigger"]});
+    let (job, runs) = job_after(&skipped, 500)?;
+    assert_eq!((runs, &job["state"]), (0, &json!("disarmed")));
+    Ok(())
+}
+
+#[test]
+fn a_calendar_job_waits_for_its_next_day() -> Result<()> {
+    // NOW is Friday 2027-01-15 08:00 UTC, 09:00 in Paris.
+    let days = |days: V| json!({"trigger":{"kind":"calendar","zone":"Europe/Paris","time":"09:30","days":days}});
+    for (plan, next) in [
+        (days(json!("daily")), 1800 + 86400),
+        (days(json!(["fri", "mon"])), 1800 + 3 * 86400),
+    ] {
+        let (job, runs) = job_after(&plan, 1800)?;
+        assert_eq!((runs, &job["next"]), (1, &json!(NOW + next)));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_job_runs_at_its_last_instant_and_then_expires() -> Result<()> {
+    let db = store::open(Path::new(":memory:"))?;
+    approve(&at(&db, NOW), "schedule_propose", &reminder())?;
+    let mut job = at(&db, NOW).rows("job")?.pop().context("no job")?;
+    let key = text(&job, "job_id").to_owned();
+    for (expires, now, runs, state) in [
+        (60, 60, 1, "active"),
+        (90, 90, 0, "expired"),
+        (59, 60, 0, "expired"),
+    ] {
+        job["next"] = json!(
+            NOW + if expires == 90 {
+                120
+            } else {
+                60
+            }
+        );
+        job["expires"] = json!(NOW + expires);
+        let s = at(&db, NOW + now);
+        s.put("job", &key, &job, None)?;
+        let before = s.rows("run")?.len();
+        s.fire(&key)?;
+        assert_eq!(s.rows("run")?.len() - before, runs, "{expires}");
+        assert_eq!(s.get("job", &key)?["state"], state, "{expires}");
+    }
+    Ok(())
+}

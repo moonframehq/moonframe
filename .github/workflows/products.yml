@@ -103,8 +103,10 @@ jobs:
       - name: Clean the self-hosted checkout but its build
         if: runner.environment == 'self-hosted'
         run: scripts/ci-clean-self-hosted.sh
+      # Only for speed: a runner whose Defender service is down still builds.
       - name: Stop Windows Defender scanning the build
         if: runner.os == 'Windows'
+        continue-on-error: true
         shell: pwsh
         run: Set-MpPreference -DisableRealtimeMonitoring $true
       - if: runner.os == 'Linux'

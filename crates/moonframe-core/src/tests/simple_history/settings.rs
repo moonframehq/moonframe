@@ -1,4 +1,4 @@
-//! Settings' page about chats (`examples/simple/mods/settings-chats`): how
+//! Settings' page about chats (`apps/simple/mods/settings-chats`): how
 //! long they are kept, and whether the examples show.
 use super::*;
 

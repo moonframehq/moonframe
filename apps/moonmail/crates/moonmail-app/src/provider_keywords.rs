@@ -215,7 +215,9 @@ mod tests {
             json!({"action":"keyword_retry","account":account,"id":op}),
         ))?;
         assert_eq!(
-            mail.archive()?.keyword_operations(&account, 0)?[0].state,
+            mail.archive()?.keyword_operations(&account, 0)?[0]
+                .state
+                .as_str(),
             "queued"
         );
         mail.write_high("test_block_keyword", move |archive| {

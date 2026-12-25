@@ -1,6 +1,6 @@
 -- Mockups for Sheprd VMs in Simple: a chat's agent runs something in a VM
 -- (`sheprd vm`) and the user watches its screen live. Draw with Simple's look
--- (copy examples/simple/style.luau into an empty folder DIR):
+-- (copy apps/simple/style.luau into an empty folder DIR):
 --   moonframe --user DIR mockup page design/simple-vm/mockups.luau
 local icon_button = use "icon-button"
 

@@ -1,4 +1,4 @@
--- Run with examples/simple/style.luau in a temporary --user directory.
+-- Run with apps/simple/style.luau in a temporary --user directory.
 -- Static fixtures only. No scheduler, network requests or agent turns.
 local blue, green, orange, muted = "#4685eb", "#26a178", "#e68a37", "muted-foreground"
 

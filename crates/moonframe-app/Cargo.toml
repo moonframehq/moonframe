@@ -93,6 +93,7 @@ default = [
   "runs",
   "secrets",
   "share",
+  "shared",
   "shell",
   "socket",
   "speech",
@@ -203,6 +204,7 @@ runs           = ["moonframe/runs"]
 sealed         = ["moonframe/sealed"]
 secrets        = ["moonframe/secrets"]
 share          = ["moonframe/share"]
+shared         = ["moonframe/shared"]
 shell          = ["moonframe/shell"]
 socket         = ["moonframe/socket"]
 speech         = ["moonframe/speech"]
