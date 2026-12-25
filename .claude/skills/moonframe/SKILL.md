@@ -1031,8 +1031,8 @@ return mod {
   providers', and `app/` the app's own (`app/inspect`, `app/notification`,
   `app/url`, `app/window`). Previews (the Components window) hear nothing.
 - `app/window` tells each change of the window's state, with what views
-  read as `app.window` (`active`, `maximized`, `fullscreen`, `display`,
-  `size`, ...): a mod acts as the window comes to the front (marks what it
+  read as `app.window` (`active`, `hidden`, `maximized`, `fullscreen`,
+  `display`, `size`, ...): a mod acts as the window comes to the front (marks what it
   shows as seen) rather than only drawing it. A mod in a window of its own,
   and what it mounts, hears that window, and the main window's state once
   that window closes. It is news, not kept: read `app.window` for now.
@@ -1936,7 +1936,8 @@ return mod {
 	--   mods = { names }, regions = { name = { mod names } },
 	--   kinds = what tab bars can open (see "Tabs"), looks = the stylesheet's looks,
 	--   window = { platform = "macos"|"linux"|"windows", titlebar = "system"|"hidden",
-	--              maximized, fullscreen, active },
+	--              maximized, fullscreen, active,
+	--              hidden (closed but kept: `stay_open`) },
 	--   <provider> = what each provider last published, e.g.
 	--   system = { cpu, cpu_history, memory, memory_used, memory_total,
 	--              received, transmitted }, git = { repository, branch, changed, ahead, behind } }

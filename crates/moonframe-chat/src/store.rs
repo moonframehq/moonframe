@@ -1,7 +1,10 @@
 //! The chats' records, saved so the next launch finds them again.
 
 use {
-    crate::{Chat, Chats, Phase, State, attach, bar::Bar, lock, program, recording, wake, warm},
+    crate::{
+        Chat, Chats, Phase, State, attach, bar::Bar, lock, program, quick::Quick, recording, wake,
+        warm,
+    },
     herdr_chat_protocol::EndpointId,
     moonframe_providers::Handle,
     serde_json::{Value, json},
@@ -39,7 +42,7 @@ impl Chats {
         let partial = store.with_extension("json.partial");
         if std::fs::write(
             &partial,
-            json!({ "chats": records, "warm": warm, "bar": state.bar.shared() }).to_string(),
+            json!({ "chats": records, "warm": warm, "bar": state.bar.shared(), "quick": state.quick.record() }).to_string(),
         )
         .is_ok()
         {
@@ -69,6 +72,7 @@ impl Chats {
         let mut attach_to = Vec::new();
         let mut state = lock(&self.state);
         state.bar = saved.get("bar").map(Bar::restore).unwrap_or_default();
+        state.quick = Quick::restore(&saved["quick"]);
         for record in records {
             let text = |key: &str| record.get(key).and_then(Value::as_str).map(str::to_owned);
             let (Some(id), Some(owner), Some(agent), Some(cwd)) =

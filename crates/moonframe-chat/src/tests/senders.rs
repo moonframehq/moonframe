@@ -29,6 +29,32 @@ fn a_keeper_only_says_what_is_kept_and_shown() {
 }
 
 #[test]
+fn a_new_chat_from_any_app_is_the_pages_to_set_and_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = r#"{ "starters": ["shell"], "keepers": ["settings-general"], "store": "STORE", "program": "/nowhere/herdr-acp" }"#;
+    let (mut first, host, seen) = chats(dir.path(), settings);
+    let on = r#"{ "menu_bar": true, "id": "m" }"#;
+    first.receive(&host, "window-1", message(on));
+    assert_eq!(replies(&seen)[0]["ok"], false);
+    assert!(!lock(&first.state).quick.menu_bar);
+    first.receive(&host, "settings-general", message(on));
+    assert_eq!(replies(&seen)[1]["ok"], true);
+    let keys = r#"{ "new_chat_keys": "ctrl-alt-space", "id": "k" }"#;
+    first.receive(&host, "settings-general", message(keys));
+    let refused = r#"{ "new_chat_keys": "cmd-c", "id": "r" }"#;
+    first.receive(&host, "settings-general", message(refused));
+    assert_eq!(replies(&seen)[3]["ok"], false);
+    assert_eq!(published(&seen)["menu_bar"], true);
+    assert_eq!(published(&seen)["new_chat_keys"], "ctrl-alt-space");
+    drop(first);
+    // And at the next launch.
+    let (again, ..) = chats(dir.path(), settings);
+    let state = lock(&again.state);
+    assert!(state.quick.menu_bar);
+    assert_eq!(state.quick.keys.as_deref(), Some("ctrl-alt-space"));
+}
+
+#[test]
 fn only_starters_drive_chats() {
     let dir = tempfile::tempdir().unwrap();
     let (mut chats, host, seen) = chats(

@@ -3770,6 +3770,8 @@ export type WindowState = {
 	fullscreen: boolean,
 	-- The frontmost window.
 	active: boolean,
+	-- Closed but kept, off the screen, as `stay_open` has the last one.
+	hidden: boolean?,
 	-- The screen it is on: an `id` from `app.displays`.
 	display: number?,
 	-- Its content's size in whole points, updated as it is resized: switch
