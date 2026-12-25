@@ -325,9 +325,9 @@ class CompileCache(unittest.TestCase):
         self.calls = self.temp / "calls"
         self.compiler = self.script("rustc", 'echo "compiled $1"; echo warned >&2; exit "$2"')
 
-    def script(self, name, body):
+    def script(self, name, body, shell="/bin/sh"):
         path = self.temp / name
-        path.write_text(f"#!/bin/sh\n{body}\n")
+        path.write_text(f"#!{shell}\n{body}\n")
         path.chmod(0o755)
         return path
 
@@ -352,7 +352,8 @@ class CompileCache(unittest.TestCase):
         self.assertEqual(self.summary.read_text().count("no route"), 1)
 
     def test_a_variable_no_shell_can_name_reaches_the_compiler(self):
-        self.script("rustc", "env | grep ^CARGO_BIN_EXE_")
+        # Not sh, which would drop it on Ubuntu.
+        self.script("rustc", "env | grep ^CARGO_BIN_EXE_", shell="/bin/bash")
         # As sh does on Ubuntu, whichever shell runs this test.
         drops = 'exec env -u CARGO_BIN_EXE_moonframe-schedulerd "$@"'
         for name in ("CARGO_BIN_EXE_moonframe-schedulerd", "CARGO_BIN_EXE_moonframe"):
