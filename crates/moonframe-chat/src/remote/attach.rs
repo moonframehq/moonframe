@@ -79,8 +79,20 @@ pub(crate) fn attach(shared: Shared, host: Handle, id: String) {
 /// Starts the program of chat `id` there, or finds it running, and attaches.
 pub(super) fn launch(shared: &Shared, host: &Handle, id: &str, load: Option<&str>, asks: bool) {
     let (goal, agent, settings, tools) = {
-        let state = lock(shared);
+        let mut state = lock(shared);
         let Some(goal) = goal(&state, id) else {
+            // Nothing says where it is there, so it would start for ever.
+            let why = "where it works on its computer is not known";
+            if !state.detached
+                && let Some(chat) = state.chat_mut(id)
+            {
+                chat.phase = Phase::Failed(why.to_owned());
+                chat.drop_waiting();
+                state.settle(host, id, why);
+                state.touch(id);
+                drop(state);
+                host.wake();
+            }
             return;
         };
         let Some(chat) = state.chat(id) else {
@@ -135,7 +147,7 @@ pub(super) fn launch(shared: &Shared, host: &Handle, id: &str, load: Option<&str
         Err(fault) => {
             let why = fault.told(&goal.name);
             chat.phase = Phase::Failed(why.clone());
-            chat.held.clear();
+            chat.drop_waiting();
             state.settle(host, id, &why);
             state.unsaved = true;
             state.touch(id);
@@ -285,15 +297,16 @@ pub(super) fn pull(shared: &Shared, host: &Handle, id: String) {
             };
             let result = found.map(|(goal, had)| pulled(&goal, &chat, had));
             let result = match result {
-                Some(Ok(Some(found))) => Ok(found),
-                Some(Ok(None)) | None => Err(None),
-                Some(Err(fault)) => Err(Some(fault)),
+                Some(Ok(found)) => Ok(found),
+                None => Ok(None),
+                Some(Err(fault)) => Err(fault),
             };
             window::pulled(&mut lock(&worker), &chat, result);
             wakes.wake();
         });
-    if spawned.is_err() {
-        window::pulled(&mut lock(shared), &id, Err(None));
+    if let Err(error) = spawned {
+        let fault = Fault::Failed(error.to_string());
+        window::pulled(&mut lock(shared), &id, Err(fault));
     }
 }
 

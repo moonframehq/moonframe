@@ -391,6 +391,23 @@ pub(crate) fn a_chat_on_another_computer_outlives_what_happens_to_it(folder: &Pa
     let copied = fs::read_to_string(cwd.join("files/1/notes.txt"));
     assert_eq!(copied.unwrap(), "some notes");
 
+    // One sent while the computer is away goes with its file once it is back,
+    // and what is sent after it stays behind it.
+    app.anew();
+    there.turn_off();
+    app.chat("it is off once more", |chat| {
+        chat["host"]["away"].is_string()
+    });
+    app.send(&json!({ "prompt": "five", "chat": chat, "files": [file] }));
+    app.send(&json!({ "prompt": "six", "chat": chat }));
+    there.turn_on();
+    app.send(&json!({ "focus": chat, "wake": true }));
+    app.shows("heard six");
+    let shown = app.chat("both are there", |chat| chat["status"] == "live");
+    let view = shown["view"]["rows"].to_string();
+    assert!(view.find("heard five").unwrap() < view.find("heard six").unwrap());
+    assert!(cwd.join("files/2/notes.txt").exists());
+
     a_file_here_is_read_there(&mut app, &there, folder, (&chat, &cwd));
 
     // The computer starts again: its program is gone, and goes on when asked.

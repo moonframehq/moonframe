@@ -8,9 +8,9 @@ use {
     std::path::Path,
 };
 
-const KEY: &str = "0123456789abcdef0123456789abcdef";
+pub(super) const KEY: &str = "0123456789abcdef0123456789abcdef";
 
-fn wait(chats: &mut Chats, host: &Handle, what: &str, done: impl Fn() -> bool) {
+pub(super) fn wait(chats: &mut Chats, host: &Handle, what: &str, done: impl Fn() -> bool) {
     use moonframe_providers::Native as _;
     let deadline = Instant::now() + Duration::from_secs(20);
     while !done() {
@@ -103,6 +103,56 @@ fn a_chat_that_can_not_start_there_says_why() {
     wait(&mut chats, &host, "the look fails", || {
         published(&seen)["hosts"][0]["state"] == "failed"
     });
+}
+
+#[test]
+fn a_chat_opened_from_the_history_knows_where_to_go_on() {
+    use moonframe_providers::Native as _;
+    let dir = tempfile::tempdir().unwrap();
+    let settings = r#"{ "history": true, "keep": 1, "starters": ["chat"], "store": "STORE",
+        "program": "/nowhere/sheprd-acp",
+        "machines": [{ "id": "box", "name": "The box", "command": ["/nowhere/ssh"] }] }"#;
+    let cwd = format!("/home/me/.local/state/moonframe/chats/{KEY}/window-3");
+    let record = json!({ "chats": [{
+        "id": "5-1", "owner": "chat", "agent": "claude", "cwd": cwd, "created": 5,
+        "endpoint": KEY, "session": "s1", "host": { "id": "box", "name": "The box" },
+        "ended": true,
+    }]});
+    std::fs::write(dir.path().join("chats.json"), record.to_string()).unwrap();
+    let (mut chats, host, seen) = chats(dir.path(), settings);
+    // Only the history has it now.
+    wait(&mut chats, &host, "it is written down", || {
+        published(&seen)["history"]["total"] == 1
+    });
+    lock(&chats.state).chats.clear();
+    chats.receive(&host, "chat", message(r#"{ "open_past": "5-1" }"#));
+    let shared = Arc::clone(&chats.state);
+    wait(&mut chats, &host, "it is loaded", || {
+        lock(&shared).chat("5-1").is_some()
+    });
+    let endpoint = lock(&shared).chats[0].endpoint.clone();
+    assert_eq!(endpoint.unwrap().as_str(), KEY);
+    // It is tried, and says why it can't go on yet.
+    chats.receive(&host, "chat", message(r#"{ "resume": "5-1" }"#));
+    wait(&mut chats, &host, "it is tried", || {
+        published(&seen)["chats"][0]["status"] == "failed"
+    });
+    let error = published(&seen)["chats"][0]["error"].to_string();
+    assert!(error.contains("can't be reached"), "{error}");
+}
+
+#[test]
+fn a_chat_whose_folder_there_is_unknown_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let (chats, host, _seen) = away(dir.path());
+    {
+        let mut state = lock(&chats.state);
+        state.chats[0].cwd = "/elsewhere".to_owned();
+        state.chats[0].phase = Phase::Starting;
+    }
+    attach::launch(&chats.state, &host, "5-1", None, false);
+    let phase = lock(&chats.state).chats[0].phase.clone();
+    assert!(matches!(phase, Phase::Failed(_)), "{phase:?}");
 }
 
 #[test]
