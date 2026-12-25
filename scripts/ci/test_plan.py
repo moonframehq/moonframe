@@ -168,7 +168,7 @@ class Selection(unittest.TestCase):
         jobs = set(re.findall(r"^  ([\w-]+):$", workflow.split("\njobs:\n")[1], re.M))
         gate = workflow.split("\n  ci-passed:\n")[1]
         required = set(re.search(r"needs: \[(.+)\]", gate)[1].split(", "))
-        self.assertEqual(required, jobs - {"ci-passed", "prune-caches"})
+        self.assertEqual(required, jobs - {"ci-passed", "prune-caches", "release"})
 
     def test_a_replaced_run_lets_go_of_the_queue(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()

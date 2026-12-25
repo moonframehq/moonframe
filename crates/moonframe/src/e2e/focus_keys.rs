@@ -19,7 +19,7 @@ return mod {
 		end
 	end,
 	view = function(state)
-		return shell(state, ui.column { class = "deck", keys = { left = "dismiss", right = "keep" },
+		return shell(state, ui.column { class = "deck", keys = { left = "dismiss", right = "keep", j = "next" },
 			ui.row { class = "card", height = 40, ui.text { "Follow up with Ana" } },
 			ui.row { class = "note", msg = "note", ui.text { "Note" } },
 			ui.input { id = "note", change = "typed", focus = state.focus },
@@ -42,6 +42,19 @@ fn a_column_takes_its_keys_while_focus_is_inside_it(cx: &mut TestAppContext) {
     window.click("note");
     window.keys("left");
     assert_eq!(window.log(), "|page|keep|dismiss|note");
+}
+
+#[gpui_kit::test]
+fn a_column_takes_a_letter_only_while_nothing_types(cx: &mut TestAppContext) {
+    let mut window = open(cx, DECK);
+    window.keys("j");
+    assert_eq!(window.log(), "", "focus is elsewhere");
+    window.click("card");
+    window.keys("j");
+    assert_eq!(window.log(), "|next");
+    window.click("note");
+    window.keys("j");
+    assert_eq!(window.log(), "|next|note|typed j");
 }
 
 /// The deck in a dialog with a backdrop.
