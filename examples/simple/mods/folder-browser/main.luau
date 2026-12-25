@@ -96,18 +96,26 @@ local function open(state: State, path: string, file: string?): { any }
 	return { { to = FOLDERS, msg = { open_dir = path, watch = over, preview = file or false } } }
 end
 
--- The row of `path` in a folder; near `guess` when it is known. Lists can be
--- very long, so only the first few thousand are looked through.
+-- Lists can be very long, so only this many rows are looked through here.
+local MOST_ROWS = 4000
+
+-- The row of `path` in a folder; `guess` when that is right. Past `MOST_ROWS`
+-- it is `find` that says.
 local function row_of(entries: any, path: string, guess: number?): number?
 	if guess and entries[guess] and entries[guess].path == path then
 		return guess
 	end
-	for index = 1, math.min(#entries, 4000) do
+	for index = 1, math.min(#entries, MOST_ROWS) do
 		if entries[index].path == path then
 			return index
 		end
 	end
 	return nil
+end
+
+-- Has the provider look through all of a list: it answers `found`, with `by`.
+local function find(path: string, by: number?): { any }
+	return { { to = FOLDERS, msg = { find = path, by = by } } }
 end
 
 -- Picks the file at `index` of the last folder.
@@ -144,6 +152,9 @@ local function step(state: State, by: number): { any }
 		return {}
 	end
 	local current = if folder == at and not inside then 0 else row_of(entries, (state.file or at), rows[state.id])
+	if not current and #entries > MOST_ROWS then
+		return find(state.file or at, by)
+	end
 	local index = math.clamp((current or 0) + by, 1, #entries)
 	local entry = entries[index]
 	local sends
@@ -156,6 +167,37 @@ local function step(state: State, by: number): { any }
 	end
 	rows[state.id] = index
 	return sends
+end
+
+-- The file is gone, or hidden: the folder is what is left to show.
+local function lost(state: State): { any }
+	state.seeking = nil
+	state.file = nil
+	return { { to = FOLDERS, msg = { preview = false } } }
+end
+
+-- Where the provider found what `find` asked for, unless another was picked.
+local function found(state: State, msg: any): { any }
+	if msg.found ~= (state.file or state.at) then
+		return {}
+	end
+	local dir = directory(state, parent(msg.found))
+	local entry = msg.index and dir and dir.entries and dir.entries[msg.index]
+	if msg.by then
+		if not entry or entry.path ~= msg.found then
+			return {}
+		end
+		rows[state.id] = msg.index
+		return step(state, msg.by)
+	elseif not state.seeking then
+		return {}
+	elseif not msg.index then
+		return lost(state)
+	elseif entry and entry.path == msg.found then
+		return pick(state, msg.index)
+	end
+	-- The list changed meanwhile.
+	return find(msg.found)
 end
 
 local function heard(state: State, msg: any): { any }
@@ -194,14 +236,11 @@ local function heard(state: State, msg: any): { any }
 	end
 	local dir = directory(state, state.at)
 	if state.seeking and state.file and fs.path == state.at and dir and dir.entries and not dir.partial then
-		state.seeking = nil
 		local index = row_of(dir.entries, state.file)
 		if index then
 			return pick(state, index)
 		end
-		-- Gone, or hidden: the folder is what is left to show.
-		state.file = nil
-		return { { to = FOLDERS, msg = { preview = false } } }
+		return if #dir.entries > MOST_ROWS then find(state.file) else lost(state)
 	end
 	return {}
 end
@@ -287,6 +326,8 @@ return mod<<State>> {
 			return state, look(state)
 		elseif type(msg) == "table" and (msg.folder ~= nil or msg.missing) then
 			return state, heard(state, msg)
+		elseif type(msg) == "table" and msg.found then
+			return state, if shown[state.id] then found(state, msg) else nil
 		elseif not state.at or not shown[state.id] then
 			return
 		elseif msg == "up" then

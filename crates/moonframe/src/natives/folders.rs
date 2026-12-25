@@ -15,6 +15,9 @@
 //!   opens it. `open` does the same for all but the kinds of file known to be
 //!   read (`READ`), wherever a link or an alias leads. Who wrote the window
 //!   chose the path, so a click on it must not start a program.
+//! - `{ find = "<path>", by? }` says which row of its folder a file is, as
+//!   `{ found = "<path>", index = <row, or false>, by? }`: lists can be too
+//!   long for a mod to look through in the time of a frame.
 //! - `{ folder = false }` says this one was closed for others, opened since:
 //!   `look` opens it again.
 //!
@@ -28,7 +31,7 @@ use {
     std::{
         path::{Path, PathBuf},
         process::Command,
-        sync::Arc,
+        sync::{Arc, Mutex, PoisonError},
     },
 };
 
@@ -71,6 +74,8 @@ struct Session {
     from: String,
     fs: Box<dyn Native>,
     host: Handle,
+    /// The folders last told of, by path, as in `app.fs.directories`.
+    listed: Arc<Mutex<Data>>,
 }
 
 #[derive(Default)]
@@ -119,6 +124,17 @@ impl Native for Folders {
             let Some(session) = self.open.first_mut() else {
                 return;
             };
+            if let Some(path) = message.get("find").and_then(Data::as_str) {
+                let index = {
+                    let listed = session.listed.lock();
+                    row_of(&listed.unwrap_or_else(PoisonError::into_inner), path)
+                };
+                let index = index.map_or(Data::from(false), Data::from);
+                let by = message.get("by").cloned().unwrap_or(Data::Nil);
+                let told = [("found", path.into()), ("index", index), ("by", by)];
+                host.send(from, Data::map(told));
+                return;
+            }
             let (looks, revealed) = looks_only(message);
             session.fs.receive(&session.host, from, looks);
             if let Some(path) = revealed {
@@ -145,12 +161,16 @@ impl Folders {
             ("writers", Data::List(vec![from.into()])),
         ]);
         let (to, sender) = (from.to_owned(), host.clone());
+        let listed = Arc::new(Mutex::new(Data::Nil));
+        let last = Arc::clone(&listed);
         let local = Handle::new(
             host.name(),
             host.dir(),
             settings,
             Arc::new(move |event| {
                 if let Event::Published { data, .. } = event {
+                    *last.lock().unwrap_or_else(PoisonError::into_inner) =
+                        data.get("directories").cloned().unwrap_or(Data::Nil);
                     let told = [
                         ("folder", data),
                         ("root", root.clone()),
@@ -171,12 +191,24 @@ impl Folders {
             from: from.to_owned(),
             fs,
             host: local,
+            listed,
         });
         for closed in self.open.drain(MOST.min(self.open.len())..) {
             let told = Data::map([("folder", false.into())]);
             host.send_to_origin(closed.origin, &closed.from, told);
         }
     }
+}
+
+/// The row of `path`, from 1, in its folder's list.
+fn row_of(directories: &Data, path: &str) -> Option<i64> {
+    let over = Path::new(path).parent()?.to_str()?;
+    let Some(Data::VirtualList(rows)) = directories.get(over)?.get("entries") else {
+        return None;
+    };
+    let at = (0..rows.len())
+        .find(|row| (rows.field(*row, "path")).is_some_and(|at| at.as_str() == Some(path)))?;
+    i64::try_from(at + 1).ok()
 }
 
 /// The folder to open for `asked`, and the file in it when it is one. An app
@@ -311,9 +343,7 @@ mod tests {
     use {
         super::*,
         std::{
-            fs,
-            sync::Mutex,
-            thread,
+            fs, thread,
             time::{Duration, Instant},
         },
     };
@@ -414,6 +444,30 @@ mod tests {
         until(&told, "missing", |_, msg| msg.get("missing").is_some());
         assert_eq!(place("Downloads"), None);
         assert!(place("~/").is_some_and(|(home, file)| home.is_dir() && file.is_none()));
+    }
+
+    #[test]
+    fn a_file_is_found_however_long_the_list() {
+        let dir = tempfile::tempdir().unwrap();
+        for at in 0..4_500 {
+            fs::write(dir.path().join(format!("{at:04}.txt")), "").unwrap();
+        }
+        let (mut folders, host, told) = provider();
+        folders.receive(&host, MOD, ask("look", dir.path()));
+        let msg = until(&told, "listed", |_, msg| {
+            listed(msg, dir.path()).len() == 4_500
+        });
+        let last = dir.path().join("4499.txt");
+        let row = (listed(&msg, dir.path()).iter()).position(|name| name == "4499.txt");
+        folders.receive(&host, MOD, ask("find", &last));
+        let found = until(&told, "found", |_, msg| msg.get("found").is_some());
+        let row = i64::try_from(row.unwrap() + 1).unwrap();
+        assert_eq!(found.get("index"), Some(&row.into()));
+
+        told.lock().unwrap().clear();
+        folders.receive(&host, MOD, ask("find", &dir.path().join("gone.txt")));
+        let found = until(&told, "answered", |_, msg| msg.get("found").is_some());
+        assert_eq!(found.get("index"), Some(&false.into()));
     }
 
     #[test]

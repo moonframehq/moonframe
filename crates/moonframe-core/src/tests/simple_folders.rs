@@ -186,6 +186,51 @@ fn the_arrows_walk_as_in_the_finder() {
     assert_eq!(opened(&asked), (folder("/home"), None));
 }
 
+/// A list too long for a frame is looked through by the provider.
+#[test]
+fn a_file_far_down_a_long_list_stays_picked() {
+    let (_user, mut ws, browser) = open();
+    let names: Vec<String> = (1..=5000).map(|at| format!("{at}.txt")).collect();
+    let rows: Vec<(&str, bool)> = names.iter().map(|name| (name.as_str(), false)).collect();
+    let told = |file: Data| {
+        let directories = Data::map([listing("/home/trip", &rows)]);
+        let folder = map([("path", "/home/trip".into()), ("directories", directories)]);
+        map([
+            ("folder", folder),
+            ("root", "/home/trip".into()),
+            ("file", file),
+        ])
+    };
+    let asked = |ws: &mut Workspace| -> Vec<Data> {
+        let out = ws.take_outbox().into_iter();
+        out.map(|(_, _, msg)| msg).collect()
+    };
+    let path = Data::from("/home/trip/4900.txt");
+    hear(&mut ws, &browser, told(path.clone()));
+    asked(&mut ws);
+    hear(&mut ws, &browser, told(path.clone()));
+    assert_eq!(asked(&mut ws), [map([("find", path.clone())])]);
+
+    let found = map([("found", path.clone()), ("index", 4900.into())]);
+    hear(&mut ws, &browser, found);
+    let out = asked(&mut ws);
+    assert_eq!(out[0].get("preview"), Some(&path));
+    let picture = out[1].get("thumbs").unwrap();
+    assert_eq!(picture.get("selected"), Some(&4900.into()));
+    let next = act(&mut ws, &browser, "next".into());
+    let path = Data::from("/home/trip/4901.txt");
+    assert_eq!(next[0].get("preview"), Some(&path));
+
+    // Shown again, and the file is gone: the folder is what is left.
+    hear(&mut ws, &browser, map([("folder", false.into())]));
+    act(&mut ws, &browser, "look".into());
+    hear(&mut ws, &browser, told(Data::Nil));
+    asked(&mut ws);
+    let left = map([("found", path), ("index", false.into())]);
+    hear(&mut ws, &browser, left);
+    assert_eq!(asked(&mut ws), [map([("preview", false.into())])]);
+}
+
 #[test]
 fn neither_the_window_nor_an_agent_sees_what_is_there() {
     let (_user, mut ws, browser) = open();
