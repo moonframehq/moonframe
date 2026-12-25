@@ -64,6 +64,7 @@ type View = {
 	problem: string?,
 	wrong: string?,
 	revision: any,
+	deletions: number?,
 	-- The rows in sight, and those whose messages were asked to be counted.
 	first: number,
 	last: number,
@@ -273,6 +274,16 @@ local function answered(state: State, view: View, msg: any): { any }?
 		end
 		begin(view)
 		view.held.today = msg.today or view.held.today
+		-- A removal invalidates all pages, including one still on its way.
+		local removed = msg.deletions ~= view.deletions
+		if removed and view.own_after then
+			return { ask_own(state, view) }
+		end
+		-- Older providers can't distinguish removals from ordinary updates.
+		if removed or (not view.own_after and msg.deletions == nil) then
+			view.own_known, view.own_next, view.own_last = false, nil, 0
+		end
+		view.deletions = msg.deletions
 		local more = take_own(view, msg.rows or msg.hits or {}, msg.next)
 		settle(state, view)
 		local asks = count(view)
