@@ -185,9 +185,8 @@ shows once there is one, and the top bar and status line join it as a frame.
 - A chat's agent makes one by saying so in its window (`app = true` in
   `tab.props`). It shows under the bar's line, the newest three, until you keep
   it: right-click its icon, then **Keep in Activity Bar**.
-- Any chat's window can be kept: the window button in the top bar, which says
-  where it shows, has **Keep in Activity Bar** too. A kept app stays after its
-  chat is deleted, as its window was.
+- For a window that isn't in the bar, ask its chat to keep it there; the app
+  asks you first. A kept app stays after its chat is deleted, as its window was.
 - A plugin's mod of `region = "activity"` is above the line from the start.
 
 What is kept, and what you took off, is the same in every window of Simple.

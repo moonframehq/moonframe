@@ -36,7 +36,7 @@ return component {
 	category = "Simple",
 	icon = "panel-top",
 	description = "The title of what shows, and the buttons for its window, its versions, sharing, tools, Earlier Chats, a new chat and the panel.",
-	when = "Simple's shell only: it hears `alone`, `history`, `new`, `{ past = <tab> }`, `{ favorite = id, on }`, `{ keep = window }`, `{ drop = window }`, `{ panel = true, width }`, `{ panel = false }` and what the buttons' own panels send.",
+	when = "Simple's shell only: it hears `alone`, `history`, `new`, `{ past = <tab> }`, `{ favorite = id, on }`, `{ panel = true, width }`, `{ panel = false }` and what the buttons' own panels send.",
 	props = {
 		["app"] = "the shell's `app`",
 		["left"] = "what comes before the title: room for the window's buttons, the sidebar's",

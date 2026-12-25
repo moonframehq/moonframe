@@ -119,54 +119,35 @@ fn a_plugin_s_app_taken_off_leaves_the_bar_to_add_it_back_from() {
     );
 }
 
-/// Opens the chat's menu of where its window shows, and clicks its switch
-/// both ways.
-fn keeps_and_drops(mut ws: Workspace) {
-    let (to, msg) = ws
-        .agent_command(SHELL, "show_chat", Some("7:a"), false)
-        .unwrap();
-    ws.send(&to, &to, msg);
-    let places = "shell/window-places#places";
-    ws.send(places, places, Data::from("toggle"));
-    for (kept, asks) in [(&[][..], "keep_app"), (&["window-7"][..], "drop_app")] {
+#[test]
+fn an_app_s_own_menu_keeps_it_and_takes_it_off() {
+    let (dir, mut ws) = simple(&[]);
+    chats(&mut ws, &[], &[]);
+    window(&dir, &mut ws, "app = true");
+    for (kept, label, asks) in [
+        (&[][..], "Keep in Activity Bar", "keep_app"),
+        (&["window-7"][..], "Remove from Activity Bar", "drop_app"),
+    ] {
         chats(&mut ws, kept, &[]);
         sized(&mut ws, 1100, 700);
+        ws.send(RAIL, RAIL, Data::map([("menu", "window-7".into())]));
         ws.take_outbox();
-        let tree = ws.view_tree(places, &|_| true, &|_, _| None).unwrap();
+        let tree = ws.view_tree(RAIL, &|_| true, &|_, _| None).unwrap();
         let row = tree
             .nodes
             .iter()
-            .find(|node| node.name.contains("Keep in Activity Bar"))
-            .unwrap_or_else(|| panic!("no switch in {}", tree.lines()));
+            .find(|node| node.name.contains(label))
+            .unwrap_or_else(|| panic!("no {label} in {}", tree.lines()));
         let Ok(Acting::Send { owner, action }) =
-            ws.view_act(places, &|_| true, &row.reference, &ViewAct::Click)
+            ws.view_act(RAIL, &|_| true, &row.reference, &ViewAct::Click)
         else {
-            panic!("the switch takes no click");
+            panic!("{label} takes no click");
         };
         ws.dispatch(&owner, &action);
         let asked = format!("{:?}", ws.take_outbox());
         assert!(asked.contains(asks), "{asks}: {asked}");
     }
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
-}
-
-#[test]
-fn a_chat_s_window_is_kept_from_the_menu_of_where_it_shows() {
-    let (dir, mut ws) = simple(&[]);
-    chats(&mut ws, &[], &[]);
-    window(&dir, &mut ws, "");
-    keeps_and_drops(ws);
-}
-
-#[test]
-fn a_window_that_names_no_tab_can_be_kept_too() {
-    let (dir, mut ws) = simple(&[]);
-    chats(&mut ws, &[], &[]);
-    let source = "return mod { view = function() return ui.text 'habits' end }";
-    write(&dir.path().join("user"), "mods/window-7/main.luau", source);
-    ws.reload();
-    sized(&mut ws, 1100, 700);
-    keeps_and_drops(ws);
 }
 
 #[test]
