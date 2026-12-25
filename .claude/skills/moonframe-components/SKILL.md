@@ -83,6 +83,7 @@ for the API, limits, caller identity and build policies.
 | `ui.map { pins = { { lat = 37.79, lon = -122.40, label = "1" } } }` | a street map from a tile provider with numbered pins and routes over it; drag pans, the wheel, a pinch, a two-finger double tap, a double click and its buttons zoom, and two fingers turn it (it settles on north within a few degrees); without `center`/`zoom` it frames the pins and routes. With `glide`, a new `center`, `zoom` or `bearing` eases the map there. Tiles come only from the listed providers, cached under the cache folder; the provider's credit shows in the corner. Built with the `map` feature (the starter and sealed apps using it have it; elsewhere it marks its spot) | `provider` (`openstreetmap`, the default, and `carto-light` `carto-dark` `carto-voyager` `esri-streets` need no key, nor do `vector-liberty` `vector-positron` `vector-streets` `vector-dark` `vector-graphite`, vector tiles drawn on the GPU by gpui-maps in builds with the `map-vector` feature; `stadia-smooth` `stadia-smooth-dark` `maptiler-streets` `mapbox-streets` `thunderforest-transport` need `key`), `center = { lat, lon }`, `zoom`, `bearing` (the compass direction up the box, degrees clockwise from north; a new one turns the map where it stands, so feed `move`'s back in and a compass shown while it is not 0 sets it to 0 on a click), `pins` (each `lat`, `lon`, `label` up to 3 characters or `icon`, `color`, `shape` `dot` `disc` `balloon`, `selected`, `pulse` (a halo breathes out of it: where the user is), `msg`), `routes` (each `points` flat lat, lon pairs drawn as they are, or `via` stops and `mode` `walk` `bike` `car` routed along streets by routing.openstreetmap.de; `color`, `stroke`, `dashed`; the style's `color` otherwise), `routed` (sent with `route`, `seconds`, `meters` when a `via` route is found or `routed`/`to` changes), `move` (sent with `lat`, `lon`, `zoom`, `bearing` after the user moves it, as they go), `select` (sent with `pin`, its index, on a click), `locate` (draws a "Go to My Location" button under the zoom buttons, sent with `zoom` on a click; find the place and give it as `center`), `to`, `width`, `height`, `grow` |
 | `ui.video { source = "camera", white = 4095 }` | live frames from another process, from a ring in shared memory, in a 16-bit colour-managed native view that fills its space (macOS, the `video` feature); nothing draws over it, so `guides` draws crop frames and lines in the picture. `source`, `id`, `zoom`, `center`, `filter` (`auto` `nearest` `linear`), `color` (`srgb` `display-p3` `rec709` `rec2020` `rec2100-pq` `rec2100-hlg` `linear-srgb` `linear-p3` `none`), `extended`, `black`, `white`, `gain`, `gamma`, `guides`, `probe`, `stats`, `probed`, `width`, `height`. Most apps want `video-viewer`; see `docs/video.md` |
 | `ui.machine { name = "default" }` | a Sheprd virtual machine's screen, live (Linux and macOS), captured only while it shows and redrawn only when the picture changes; with `control = true` clicks, drags, the wheel and (once clicked) keys go to the guest. Most apps want `machine-screen` | `name`, `host` (another computer's), `control`, `fit` (`contain` `cover`), `fps` (0.2 to 10, default 10), `status` (sent with `state` = `connecting`, `live` or `unavailable` added, `reason` when unavailable, `width` and `height` when live), `id`, `to`, `width`, `height`, `grow` |
+| `ui.agent_map { id = "map", data = json, group = "project", days = 2 }` | agent sessions over time, laid out and drawn in Rust for thousands of them: a bubble each, sized by the time it worked, in a circle for each group, joined to the one that started it, curves between those that wrote to each other in the last two hours, and a timeline to drag or play. Scroll pans, a pinch or ⌘-scroll zooms, a click picks. Panning, scrubbing and playing run no Luau: the mod hears `{ now }`, what to show beside it, at most five times a second, `{ selected = id or false }` and `{ playing }`. Built with the `agent-map` feature (`app.capabilities["agent-map"]` says so; elsewhere, and on Rune, it marks its spot) | `data` (JSON text or its parts, `AgentMapProps` in the types has its shape), `group` (`project`, `app`, `host`), `days`, `only` (a group), `selected` (a session), `playing`, `stale` (each new one sends `{ look = stale }`, once the map is on screen: ask the provider for `data` then), `camera` (`live`, `fit` or `zoom_by`, acted on with each new `seq`), `id`, `class`, `style` |
 | `ui.diagram { id = "flow", document = { nodes = {...}, edges = {...} } }` | a diagram drawn in Rust in the theme's colors and font: boxes, rounded boxes, pills, diamonds, circles, cylinders, notes and text, joined by orthogonal edges with heads, in groups; or a sequence diagram. Nodes without a place are laid out in layers (`direction` down, up, right or left), and a new document keeps what stayed where it was; placed ones (`x`, `y`, `w`, `h`, as an editor's) stay put. Scroll pans, a pinch or ⌘-scroll zooms. With `mode = "edit"` (the default with `shapes`) a click selects (shift adds, a drag on empty space draws a marquee), a drag moves with snapping guides, corners resize, the blue ports connect, a double click edits the label, and a `tool` draws new nodes; it never changes the document itself but tells the mod each edit (`selected`, `moved`, `resized`, `created`, `connected`, `deleted`, `edited`; `opened` on a double click in `view` mode; `zoom`, `tool`). Built with the `diagram` feature (the starter has it; `app.capabilities.diagram` says so; elsewhere, and on Rune, it marks its spot). The `diagram` component is the same canvas in Luau | `mermaid` or `dot` (Mermaid flowchart, sequence, state, class and ER diagrams, or Graphviz DOT, parsed in Rust; text that does not parse shows why), `shapes` and `links` (the `diagram` component's document) or `document` (`kind` `flow` or `sequence`, `direction`, `nodes` each `id`, `label`, `sublabel`, `kind`, `tone`, `fill`, `group`, `x`/`y`/`w`/`h`; `edges` each `from`, `to`, `label`, `kind` `solid` `dashed` `dotted` `thick` `invisible`, `start`/`end` `none` `arrow` `open` `circle` `cross` `triangle` `diamond` `hollow-diamond`, `tone`; `groups` each `id`, `label`, `parent`; a sequence's `messages` each `from`, `to`, `label`, `kind` `sync` `async` `reply`, and `notes` each `over`, `text`, `before`), `mode`, `tool`, `selected`, `highlight` (ids drawn in the accent), `camera` (`fit`, `zoom` or `zoom_by`, acted on with each new `seq`), `scroll = "focus"` (pans only after a click inside, in a page that scrolls), `export = { format = "png" | "svg", seq }` (writes the diagram in the app's colors to the share folder, once a big document is laid out, and sends `{ exported = { path, format, seq } }`, for `app:share`, or `{ exported = { error, format, seq } }`; each export writes a file of its own, and one waiting when the document changes, or asked of text that does not parse, is answered with its `error`) (⌘C in the diagram copies it as Mermaid: the user's action, not a mod's), `id`, `class`, `style` |
 | `ui.web_view { id = "plan", folder = "../web", data = {...} }` | a page this package brings (its folder's `index.html`), for what Luau can't draw and a web app can, such as an editor or a chart library; it talks with the mod showing it. Built with the `web-view` feature on macOS (the starter has it; `app.capabilities["web-view"]` says so: draw something else without it). The page is sandboxed: scripts, styles and pictures from its folder only, no network, no fonts from files. See "A page of your own" in the moonframe skill for its side | `id`, `folder` (relative to this Luau file, inside its package), `data` (what the page hears, again when it changes), `outline` (what it shows, in words, for an agent's `look`), `reload` (a new value loads the page again), `class`, `style`; what the page sends arrives as `{ page = id, data = ... }` |
 | `ui.html { id = "brief", html = state.html, link = { type = "open" } }` | an HTML document laid out by litehtml off the UI thread and drawn by the host in GPUI on every platform: tables, flex and grid, borders, gradients, `@media` and `prefers-color-scheme` (following the theme, or `dark`), in the theme's font unless the document sets one; it scrolls, a drag selects, ⌘C copies and ⌘A selects all. No JavaScript, no network (only `data:` pictures show; a remote one draws its alt text), no outside stylesheets; a document over 2 MiB, 16,384 elements or 256 levels deep shows as plain text. An `http` or `https` link opens in the system browser; any other link (`note:Inbox`, `mailto:`, an app's own scheme; never `javascript:`, `file:`, `data:`, `blob:` or `about:`) is the `link` message, with `url` added, so the app opens it; a relative link does nothing. For a designed report or a briefing a mod writes; `ui.document` is the sealed native web view, `ui.markdown` the themed text. Built with the `html` feature (the starter has it; `app.capabilities.html` says so; elsewhere it marks its spot) | `html` (the document or a fragment), `font` (a family), `size` (pixels, else 14), `dark`, `link`, `id`, `class`, `style` |
@@ -465,10 +466,12 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`avatar`](#avatar) | Data | Stand for a person, space, project or agent by its name: comment authors, chat members, workspace switchers, people lists. Use `comment-card` for an authored message (it draws one), `status-dot` for a state alone. |
 | [`avatar-stack`](#avatar-stack) | Data | Who is in a group, in a card or a row (38 investors, 3 reviewers), when their names matter less than how many. For one person use `avatar`; for a list of people use `list` or `table`. |
 | [`bar-chart`](#bar-chart) | Data | Counts over time or per category: tokens per day, runs per hour, alerts per device, stacked by kind. For a tiny live trend in a status bar use `sparkline`; for one fraction use `meter`; for one headline number use `stat-tile`. |
+| [`chat-actions`](#chat-actions) | Data | `agent-chat` draws it; use it under the field of a chat of your own. In a small window `chat-box` has its own. |
 | [`chat-box`](#chat-box) | Data | `agent-chat { compact = true }` draws it; use it for a chat of your own in a small window. For a box with the agent's name and larger controls use `composer`. |
 | [`chat-controls`](#chat-controls) | Data | Under the composer of an agent conversation from `app.chat`, or where a mod starts one with a model the user picks; `agent-chat` draws it already. For one choice of your own use `dropdown`; for a page of settings use `settings-row`. |
 | [`chat-empty`](#chat-empty) | Data | `agent-chat` draws it; use it over a composer of your own. |
 | [`chat-files`](#chat-files) | Data | Over a chat's box; `agent-chat` draws it already. Its messages go to the module that draws it. |
+| [`chat-machine`](#chat-machine) | Data | In a composer of your own that starts chats on the `chat` provider; `agent-chat` draws it with `machines = true`. |
 | [`chat-mark`](#chat-mark) | Data | A chat of your own on the `chat` provider; `agent-chat` draws it already. For a notice with words that fold use `chat-notice`. |
 | [`chat-message`](#chat-message) | Data | Each turn of a conversation with an agent or a person, stacked in a scrolling column over a `composer`. For a comment on a pull request use `comment-card`; for a notification use `toast`. |
 | [`chat-next`](#chat-next) | Data | A chat of your own on the `chat` provider; `agent-chat` draws it already. For the ideas an empty chat starts with use `chat-empty`. |
@@ -2204,8 +2207,10 @@ A whole mod using it, with state: `app/components/demos/transport-bar.luau`.
 | `cwd` | the folder a new chat starts in (default the provider's) |
 | `id` | the instance's id (one per chat drawn) |
 | `link` | sent to the mod with `url` when a link in an answer is clicked |
+| `machines` | a new chat may start on another of the user's computers (`app.chat.hosts`), picked beside the agent |
 | `modes` | by agent, the mode a new chat starts in unless the user picks another (ids from `app.chat.controls`) |
 | `placeholder` | the composer's grey text |
+| `remote_brief` | the `brief` of an agent there, as what is said of this computer is not true of it; `{machine}` in it becomes that one's name |
 | `room` | sent when more shows than the empty field on its line (a menu, files, a longer prompt, the chat starting), for a window that opens only as high as that |
 | `start` | more for the `start` a first prompt sends (such as `seed`), but not for `warm` |
 | `started` | sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, `prompt` to its first words and `state` to what a `seed` keeps |
@@ -2408,6 +2413,24 @@ bar_chart {
 
 A whole mod using it, with state: `app/components/demos/bar-chart.luau`.
 
+#### `chat-actions`
+
+**Chat Actions.** The end of a chat composer's line of settings: the tokens and cost used, Stop while the agent works, and Send.
+
+**When:** `agent-chat` draws it; use it under the field of a chat of your own. In a small window `chat-box` has its own.
+
+| Prop | Meaning |
+| --- | --- |
+| `accepts` | false while nothing can be sent |
+| `usage` | a chat view's `usage`: { text = "14.1k / 200k", percent, cost? } |
+| `working` | the agent works: Stop shows, and Send queues |
+
+```lua
+local chat_actions = use "chat-actions"
+
+chat_actions { usage = { cost = "$0.10", percent = 7, text = "14.1k / 200k" }, working = true }
+```
+
 #### `chat-box`
 
 **Chat Box.** An agent chat's composer in two slim lines: the field with Add files and Send or Stop, and under it the settings it runs with, the context used and the cost.
@@ -2490,6 +2513,31 @@ chat_empty { icon = "message-square", suggestions = { "What does this app do?", 
 local chat_files = use "chat-files"
 
 chat_files { files = { "/tmp/route.gpx", "/tmp/photo.png" } }
+```
+
+#### `chat-machine`
+
+**Chat Machine.** Which computer a chat's agent runs on: a menu of this one and the user's others before the first prompt, then the other's name; nothing where there is only this one.
+
+**When:** In a composer of your own that starts chats on the `chat` provider; `agent-chat` draws it with `machines = true`.
+
+| Prop | Meaning |
+| --- | --- |
+| `event` | key of the message a pick sends, default "machine": { machine = id }, with "" for this computer |
+| `host` | of a chat already started, its `host` in `app.chat.chats`: its name shows, and no menu |
+| `hosts` | `app.chat.hosts` |
+| `open` | the menu shows |
+| `picked` | the id of the one a new chat starts on; nil for this computer |
+| `plain` | only small text, for a line of settings under a field |
+| `to` | mod to send messages to, if not the drawing one |
+| `toggle` | message that opens and closes it |
+
+**Styles:** `.chat-machine`
+
+```lua
+local chat_machine = use "chat-machine"
+
+chat_machine { hosts = { { agents = { "claude" }, id = "studio", name = "Studio", state = "ready" }, { agents = {  }, error = "Build VM can't be reached.", id = "vm", name = "Build VM", state = "failed" } }, picked = "studio" }
 ```
 
 #### `chat-mark`
@@ -2659,7 +2707,7 @@ chat_rows { shows = true }
 | --- | --- |
 | `chat` | the `app.chat` chat |
 | `open` | sub-agents and shells are listed rather than counted |
-| `toggle` | message sent when their count is clicked; Resume sends `"resume"` |
+| `toggle` | message sent when their count is clicked; Resume sends `"resume"`, and Try now, under a chat whose computer is away, `"try-now"` |
 
 **Styles:** `.agent-chat-ended` `.agent-chat-working`
 

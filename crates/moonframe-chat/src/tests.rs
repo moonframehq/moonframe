@@ -595,6 +595,7 @@ fn commands_wait_for_a_starting_chat_and_answer_their_sender() {
         held: Vec::new(),
         closing: false,
         favorite: false,
+        host: None,
         past: history::Past::default(),
     };
     {
@@ -663,6 +664,7 @@ fn the_start_context_goes_only_with_the_first_prompt_even_one_with_its_own() {
             held: Vec::new(),
             closing: false,
             favorite: false,
+            host: None,
             past: history::Past::default(),
         });
     }
@@ -945,6 +947,7 @@ fn only_a_live_chat_working_keeps_its_clock_ticking() {
             held: Vec::new(),
             closing: false,
             favorite: false,
+            host: None,
             past: history::Past::default(),
         }
     };

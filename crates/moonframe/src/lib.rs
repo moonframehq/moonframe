@@ -32,6 +32,8 @@ mod actions;
 mod agent_access;
 mod agent_entries;
 mod agent_files;
+#[cfg(feature = "agent-map")]
+mod agent_map;
 mod alerts;
 mod app;
 mod app_icons;

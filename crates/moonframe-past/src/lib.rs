@@ -48,6 +48,8 @@ mod list;
 mod text;
 // keep-sorted end
 
+pub use text::{content, typed};
+
 use {
     find::{Count, Find, Step},
     list::{Ask, List},

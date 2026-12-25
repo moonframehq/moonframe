@@ -24,7 +24,7 @@ pub(crate) fn record(chat: &Chat) -> Value {
         Phase::Ended(why) => ("ended", Some(why.clone())),
         Phase::Failed(why) => ("failed", Some(why.clone())),
     };
-    json!({
+    let mut record = json!({
         "id": chat.id,
         "owner": chat.owner,
         "agent": chat.agent,
@@ -36,7 +36,11 @@ pub(crate) fn record(chat: &Chat) -> Value {
         "favorite": chat.favorite,
         "waiting": waiting(chat),
         "view": null,
-    })
+    });
+    if let Some(host) = &chat.host {
+        record["host"] = host.shared();
+    }
+    record
 }
 
 /// Whether its agent asked something and waits for the user's answer, for a

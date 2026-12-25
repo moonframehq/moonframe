@@ -21,11 +21,22 @@ pub(super) fn waits(state: &State, id: &str, command: &Command) -> bool {
 impl Chat {
     /// Holds what [`Self::held`] has room for, in the order it came.
     pub(super) fn hold(&mut self, id: herdr_chat_protocol::CommandId, command: Command) -> bool {
-        let room = self.held.len() < MAX_HELD;
+        let room = self.waiting() < MAX_HELD;
         if room {
             self.held.push((id, command));
         }
         room
+    }
+
+    /// How many commands wait, for whatever reason.
+    pub(super) fn waiting(&self) -> usize {
+        self.held.len() + self.uploading().count()
+    }
+
+    /// Forgets all that waits: its program is gone.
+    pub(super) fn drop_waiting(&mut self) {
+        self.held.clear();
+        self.drop_uploads();
     }
 }
 
