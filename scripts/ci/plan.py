@@ -148,6 +148,13 @@ def luau_app(top, name):
             and manifest.is_file() and "[app]" in manifest.read_text())
 
 
+def released(top, name):
+    """Whether `top`/`name` is a Luau app Moonframe's releases ship as a
+    bundle of its own: its moonframe.toml has a [release] table."""
+    manifest = ROOT / top / name / "moonframe.toml"
+    return luau_app(top, name) and "\n[release]" in "\n" + manifest.read_text()
+
+
 @cache
 def consumers():
     graph = {}
@@ -171,8 +178,14 @@ def dependencies(root):
     return seen
 
 
-def plan(files=None, *, nightly=False):
+def plan(files=None, *, nightly=False, main=False):
+    """What to check for `files` (everything when None). With `main`, a push
+    to main, `package` also builds every released app's bundle whenever
+    something in one may have changed (`bundles`): pull requests package
+    only for packaging changes, as four release builds are a lot to wait
+    for, but main builds every app its changes reach."""
     flags, packages, examples, audits = set(), set(), set(), set()
+    bundles = set()
     apps, packaging, provider_dirs = {}, set(), set()
 
     def package(names, platforms=PACKAGE):
@@ -337,6 +350,8 @@ def plan(files=None, *, nightly=False):
         elif luau_app(top, name) and "/providers/" not in path and not path.endswith((".rs", "Cargo.toml", "Cargo.lock")):
             flags.add("ui")
             examples.add(name)
+            if released(top, name):
+                bundles.update(PACKAGE)
             if base == "moonframe.toml":
                 flags.add("site")
                 packages.update(PACKAGE)
@@ -370,11 +385,15 @@ def plan(files=None, *, nightly=False):
                 flags.update(["lint", "providers", "build"])
             elif re.fullmatch(r"app|(apps|examples)/[a-z0-9_-]+", directory):
                 provider_dirs.add(directory)
+                if directory == "app" or released(top, name):
+                    bundles.update(PACKAGE)
             else:
                 full()
         elif luau_app(top, name) and "/providers/" in path:
             flags.add("ui")
             examples.add(name)
+            if released(top, name):
+                bundles.update(PACKAGE)
             if name == "t3-overview":
                 flags.update(["lint", "t3"])
             if path.startswith("examples/studio/providers/data/"):
@@ -410,6 +429,12 @@ def plan(files=None, *, nightly=False):
         provider_dirs.clear()
     if provider_dirs:
         flags.add("lint")
+    # The executable every bundle holds, or the built-in app every bundle
+    # stages (scripts/bundle-app.sh), whatever in it changed.
+    if flags & {"build", "providers"} or "*" in examples or any(path.startswith("app/") for path in files or []):
+        bundles.update(PACKAGE)
+    if main:
+        packages |= bundles
     if nightly:
         packages.clear()
         packaging.clear()
@@ -439,7 +464,7 @@ def required_jobs(result, event):
         required.add("products")
     if result["audits"]:
         required.add("audits")
-    if result["package"] and event == "pull_request":
+    if result["package"] and event in {"pull_request", "push"}:
         required.add("package")
     names = {"guide": "wasm-guide", "build": "checks", "workflows": "zizmor"}
     return sorted(names.get(job, job) for job in required)
@@ -508,7 +533,8 @@ if __name__ == "__main__":
     parser.add_argument("files", nargs="*")
     args = parser.parse_args()
     paths = event_files() if args.github else None if args.all else args.files or local(args.base)
-    result = plan(paths, nightly=os.getenv("EVENT") == "schedule")
+    result = plan(paths, nightly=os.getenv("EVENT") == "schedule",
+                  main=os.getenv("EVENT") == "push" and os.getenv("GITHUB_REF") == "refs/heads/main")
     if args.github:
         result["required"] = required_jobs(result, os.environ["EVENT"])
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
