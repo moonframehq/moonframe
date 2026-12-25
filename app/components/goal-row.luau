@@ -47,7 +47,7 @@ return component {
 		["msg"] = "message a click on the row sends",
 		["ask_msg"] = "message a click on `ask` sends (default `msg`)",
 		["to"] = "mod to send them to, if not the drawing one",
-		["narrow"] = "stack its parts, for less than about 760 pixels",
+		["narrow"] = "stack its parts, for less than about 720 pixels",
 	},
 	styles = {
 		[".goal-row"] = { padding = { 18, 0 }, gap = 28, border = "bottom", border_color = "border" },
@@ -110,6 +110,8 @@ return component {
 			ui.column {
 				grow = not props.narrow,
 				width = if props.narrow then nil else 0,
+				-- Stacked, each bar is as long as the next.
+				self_align = if props.narrow then "stretch" else nil,
 				gap = "small",
 				ui.row {
 					align = "end",
@@ -119,9 +121,10 @@ return component {
 				},
 				props.progress and ui.row {
 					class = "goal-row-track",
-					width = METER,
+					max_width = METER,
 					height = 4,
-					ui.row { class = "goal-row-fill", width = math.clamp(props.progress, 0, 1) * METER, height = 4 },
+					-- A share of the track, which narrows with its column.
+					ui.row { class = "goal-row-fill", area = { left = 0, top = 0, width = math.clamp(props.progress, 0, 1), height = 1 } },
 				},
 				props.measure and ui.text { props.measure },
 				props.note and ui.text { props.note, class = "goal-row-quiet" },

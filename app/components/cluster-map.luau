@@ -48,8 +48,8 @@ local GAP, RING, APART = 3, 22, 26
 local NAME = 26
 -- Groups spread this much wider than tall, as windows are.
 local WIDE = 1.35
--- What `ui.paths` takes at once.
-local MOST_LINES = 400
+-- What one `ui.paths` takes.
+local MOST_LINES = 500
 local CURVE = 18
 local COLORS = { "#5fb4ee", "#a78bfa", "#62c896", "#e8b445", "#e8747c", "#e8964a", "#5cc8c8", "#d48ad6" }
 
@@ -285,6 +285,16 @@ local function curve(ax: number, ay: number, bx: number, by: number): { number }
 	return points
 end
 
+-- A layer of any number of lines, in as many `ui.paths` as they take.
+local function lines_layer(lines: { any }): any
+	local parts: { any } = {}
+	for first = 1, #lines, MOST_LINES do
+		local some = table.move(lines, first, math.min(#lines, first + MOST_LINES - 1), 1, {})
+		table.insert(parts, ui.column { float = "fill", gap = "none", ui.paths { paths = some } })
+	end
+	return ui.column { float = "fill", gap = "none", table.unpack(parts) }
+end
+
 local function draw(props: Props, state: State): { any }
 	local layout = layout_of(props.groups)
 	local v = view_of(state, layout)
@@ -353,7 +363,7 @@ local function draw(props: Props, state: State): { any }
 					-- A hub always stands out; a bubble by how lately it was at work.
 					local heat = if bubble then math.clamp(bubble.heat or 0.2, 0, 1) else 0.6
 					local alpha = if on or picked then 100 else math.floor((18 + heat * 62) * fade)
-					if bubble and #lines < MOST_LINES then
+					if bubble then
 						table.insert(lines, {
 							points = { hx, hy, x, y },
 							stroke = if on then 1.5 else 1,
@@ -389,7 +399,7 @@ local function draw(props: Props, state: State): { any }
 				end
 			end
 			if #lines > 0 then
-				table.insert(spokes, ui.column { float = "fill", gap = "none", ui.paths { paths = lines } })
+				table.insert(spokes, lines_layer(lines))
 			end
 		end
 	end
@@ -397,7 +407,7 @@ local function draw(props: Props, state: State): { any }
 	local links: { any } = {}
 	for _, link in props.links or {} do
 		local a, b = layout.points[link.from], layout.points[link.to]
-		if a and b and a ~= b and #links < MOST_LINES then
+		if a and b and a ~= b then
 			local on = selected ~= nil and (link.from == selected or link.to == selected)
 			local weight = math.clamp(link.weight or 0.5, 0, 1)
 			local alpha = if on then 90 elseif selected then 12 else math.floor(28 + weight * 34)
@@ -417,7 +427,7 @@ local function draw(props: Props, state: State): { any }
 		layer(rings),
 		layer(spokes),
 		layer(dots),
-		ui.column { float = "fill", gap = "none", #links > 0 and ui.paths { paths = links } },
+		lines_layer(links),
 		layer(names),
 	}
 end
@@ -443,7 +453,7 @@ return component {
 	when = "Many things (tens to hundreds) in a few groups, where how much, how lately and what touches what matter more than exact figures: the work of agents by project, files by module, people by team. The same data always draws the same map. For parts of a system and what flows between them use `system-map`; for exact figures use `table` or `bar-chart`; for a diagram someone edits use `diagram-board`.",
 	props = {
 		["id"] = "the instance's id (its pan and zoom are kept under it)",
-		["groups"] = "{ id, label, color?, note? (after the label, such as how many are live), tooltip?, bubbles = { { id, label?, size? (any unit: its area), live? (it glows and shows its label), heat? (0 to 1: how strong its colour is, such as how lately it was at work), tooltip? } } }: each also has a hub, its middle, with the group's id. Ids are unique over all groups; up to 400 bubbles in each and some 800 in all",
+		["groups"] = "{ id, label, color?, note? (after the label, such as how many are live), tooltip?, bubbles = { { id, label?, size? (any unit: its area), live? (it glows and shows its label), heat? (0 to 1: how strong its colour is, such as how lately it was at work), tooltip? } } }: each also has a hub, its middle, with the group's id. Ids are unique over all groups; some 800 bubbles in all",
 		["links"] = "{ from, to, weight? (0 to 1) }: curves between two bubbles or groups, by id",
 		["selected"] = "the id of the group or bubble picked: what it links to stays, the rest fades",
 		["event"] = 'key of the message a click sends to what draws it, default "select": { select = id }',

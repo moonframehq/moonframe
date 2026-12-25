@@ -47,7 +47,7 @@ return component {
 		["at"] = "the bar the playhead is on (default the last: now); those after it are faded",
 		["event"] = 'key of the message a drag, a click or playing sends to what draws it, default "at": { at = index }',
 		["height"] = "the bars' height in pixels (default 84)",
-		["play"] = "false hides the play button, which also needs the app's clock",
+		["play"] = "false hides the play button, which also needs bars and the app's clock",
 	},
 	styles = {
 		[".activity-timeline"] = { padding = { 12, 16, 8, 8 }, gap = 8 },
@@ -97,6 +97,9 @@ activity_timeline {
 				state.playing = false
 				return state, { clock(props, false) }
 			end
+			if count == 0 then
+				return state
+			end
 			state.playing = true
 			local at = props.at or count
 			-- From the start when it is at the end.
@@ -115,6 +118,9 @@ activity_timeline {
 			if msg.error then
 				state.playing = false
 				return state
+			elseif count == 0 then
+				state.playing = false
+				return state, { clock(props, false) }
 			end
 			local at = math.min(count, (state.at or 1) + math.max(1, math.ceil(count / PLAYS)))
 			state.at = at
@@ -202,7 +208,7 @@ activity_timeline {
 		return ui.row {
 			class = "activity-timeline",
 			align = "center",
-			app and app.clock and props.play ~= false and ui.row {
+			app and app.clock and count > 0 and props.play ~= false and ui.row {
 				class = "activity-timeline-play",
 				width = 30,
 				height = 30,

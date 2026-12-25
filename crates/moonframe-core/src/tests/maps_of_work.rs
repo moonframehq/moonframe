@@ -305,6 +305,32 @@ fn a_narrow_map_has_fewer_columns_and_shows_them_whole() {
 }
 
 #[test]
+fn no_line_is_left_out_however_many_there_are() {
+    let props = r#"places = (function()
+      local out = {}
+      for p = 1, 6 do
+        local items = {}
+        for n = 1, 5 do items[n] = { id = `{p}-{n}`, title = `Card {n}` } end
+        out[p] = { id = `p{p}`, title = `Place {p}`, sections = { { items = items } } }
+      end
+      return out
+    end)(),
+    links = (function()
+      local out = {}
+      for a = 0, 29 do
+        for b = 0, 29 do
+          if a ~= b then
+            table.insert(out, { from = `{a // 5 + 1}-{a % 5 + 1}`, to = `{b // 5 + 1}-{b % 5 + 1}` })
+          end
+        end
+      end
+      return out
+    end)(),"#;
+    let (_dir, ws, key) = open("system-map", props);
+    assert_eq!(arrows(&ws, &key).len(), 30 * 29);
+}
+
+#[test]
 fn a_picked_card_or_loop_lights_its_lines() {
     let (_dir, mut ws, key) = open("system-map", PLACES);
     let bright = |ws: &Workspace| {
@@ -343,6 +369,15 @@ const HOURS: &str = r#"series = { { name = "A" }, { name = "B" } },
     end)(),
     labels = { { index = 30, text = "Noon" } },
     at = told.at,"#;
+
+#[test]
+fn nothing_plays_without_bars() {
+    let (_dir, mut ws, key) = open("activity-timeline", "series = {}, buckets = {}");
+    ws.take_outbox();
+    ws.send(&key, &key, "play".into());
+    tell(&mut ws, &key, &[("clock", "timeline-it".into())]);
+    assert!(heard(&ws).is_empty() && ws.take_outbox().is_empty());
+}
 
 #[test]
 fn the_playhead_is_dragged_and_plays_to_the_end() {

@@ -80,6 +80,8 @@ return mod {
 			activity_timeline {
 				id = "hours",
 				at = state.at,
+				-- A demo can't ask the app's clock to play it.
+				play = false,
 				series = series,
 				buckets = buckets,
 				labels = { { index = 12, text = "Noon" }, { index = 25, text = "Thu", strong = true }, { index = 36, text = "Noon" } },

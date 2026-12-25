@@ -2135,7 +2135,7 @@ A whole mod using it, with state: `app/components/demos/transport-bar.luau`.
 | `height` | the bars' height in pixels (default 84) |
 | `id` | the instance's id |
 | `labels` | { index (the bar, from 1), text, strong? }: "6 PM", or a strong "Wed" |
-| `play` | false hides the play button, which also needs the app's clock |
+| `play` | false hides the play button, which also needs bars and the app's clock |
 | `series` | { name, color? }: what each bar is split into, bottom first |
 
 **Styles:** `.activity-timeline` `.activity-timeline-knob` `.activity-timeline-label` `.activity-timeline-line` `.activity-timeline-play` `.activity-timeline-play:hover` `.activity-timeline-strong`
@@ -2723,7 +2723,7 @@ chat_working { activities = { { call_id = "a", detail = "Reading lib.rs", kind =
 | --- | --- |
 | `controls` | false hides the zoom buttons |
 | `event` | key of the message a click sends to what draws it, default "select": { select = id } |
-| `groups` | { id, label, color?, note? (after the label, such as how many are live), tooltip?, bubbles = { { id, label?, size? (any unit: its area), live? (it glows and shows its label), heat? (0 to 1: how strong its colour is, such as how lately it was at work), tooltip? } } }: each also has a hub, its middle, with the group's id. Ids are unique over all groups; up to 400 bubbles in each and some 800 in all |
+| `groups` | { id, label, color?, note? (after the label, such as how many are live), tooltip?, bubbles = { { id, label?, size? (any unit: its area), live? (it glows and shows its label), heat? (0 to 1: how strong its colour is, such as how lately it was at work), tooltip? } } }: each also has a hub, its middle, with the group's id. Ids are unique over all groups; some 800 bubbles in all |
 | `height` | pixels (default: fill the parent) |
 | `id` | the instance's id (its pan and zoom are kept under it) |
 | `links` | { from, to, weight? (0 to 1) }: curves between two bubbles or groups, by id |
@@ -6888,7 +6888,7 @@ document_row { date = "Today, 09:41", excerpt = "A short sentence is a door. It 
 | `effort_note` | a line under the bars ("52 hours, 9% of all") |
 | `measure` | what the figure counts |
 | `msg` | message a click on the row sends |
-| `narrow` | stack its parts, for less than about 760 pixels |
+| `narrow` | stack its parts, for less than about 720 pixels |
 | `note` | a muted line under that ("Further away than last time") |
 | `of` | its target, as text ("of 100%", "aim 0") |
 | `progress` | 0 to 1: a bar under the figure; none when a bar would mean nothing |

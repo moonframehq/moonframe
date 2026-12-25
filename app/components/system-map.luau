@@ -66,6 +66,8 @@ local PORT = 6
 local READ = 0.62
 local GRID = 28
 local DASHES: { [string]: { number } } = { dashed = { 8, 5 }, dotted = { 2, 4 } }
+-- What one `ui.paths` takes.
+local MOST_LINES = 500
 local KINDS = { "main", "line", "dashed", "dotted" }
 
 local function lay_out(props: Props, width: number): Layout
@@ -300,6 +302,16 @@ local function focus(props: Props): ({ [string]: boolean }?, { [string]: string 
 	end
 end
 
+-- A layer of any number of lines, in as many `ui.paths` as they take.
+local function lines_layer(lines: { any }): any
+	local parts: { any } = {}
+	for first = 1, #lines, MOST_LINES do
+		local some = table.move(lines, first, math.min(#lines, first + MOST_LINES - 1), 1, {})
+		table.insert(parts, ui.column { float = "fill", gap = "none", ui.paths { paths = some } })
+	end
+	return ui.column { float = "fill", gap = "none", table.unpack(parts) }
+end
+
 local function draw(props: Props, state: State): { any }
 	local layout = lay_out(props, state.width)
 	local v = view_of(state, layout)
@@ -417,16 +429,14 @@ local function draw(props: Props, state: State): { any }
 		end
 		local kind = route.link.kind or "line"
 		local into = if on then bright else faint
-		if #into < 400 then
-			table.insert(into, {
-				points = points,
-				radius = 8 * z,
-				arrow = "end",
-				stroke = if kind == "main" then 2.5 else 1,
-				dash = DASHES[kind],
-				color = if on then "foreground" elseif near then "muted-foreground/25" else "muted-foreground/70",
-			})
-		end
+		table.insert(into, {
+			points = points,
+			radius = 8 * z,
+			arrow = "end",
+			stroke = if kind == "main" then 2.5 else 1,
+			dash = DASHES[kind],
+			color = if on then "foreground" elseif near then "muted-foreground/25" else "muted-foreground/70",
+		})
 	end
 	local function layer(children: { any }): any
 		return ui.column { float = "fill", gap = "none", table.unpack(children) }
@@ -436,8 +446,8 @@ local function draw(props: Props, state: State): { any }
 		ui.column { float = "fill", gap = "none", #grid > 0 and ui.paths { paths = grid } },
 		layer(frames),
 		layer(titles),
-		ui.column { float = "fill", gap = "none", #faint > 0 and ui.paths { paths = faint } },
-		ui.column { float = "fill", gap = "none", #bright > 0 and ui.paths { paths = bright } },
+		lines_layer(faint),
+		lines_layer(bright),
 		layer(cards),
 	}
 end

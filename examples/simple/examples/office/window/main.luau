@@ -142,7 +142,7 @@ local LOOPS = {
 }
 
 local function page(title, about, ...)
-	return ui.column { grow = true, scroll = true, align = "center", style = { padding = { 32, 28 } },
+	return ui.column { grow = true, scroll = true, measure = { measured = true }, align = "center", style = { padding = { 32, 28 } },
 		ui.column { max_width = 820, self_align = "stretch", style = { gap = 22 },
 			ui.column { gap = "small", ui.text { title, size = "headline", weight = "semibold" }, ui.text { about, tone = "muted" } },
 			...,
@@ -189,12 +189,14 @@ local function decide(state)
 	)
 end
 
-local function goals()
+local function goals(state)
 	local sections = {}
 	for _, section in GOALS do
 		local rows = {}
 		for _, goal in section.goals do
 			table.insert(rows, goal_row {
+				-- The page has 28 of padding at each side.
+				narrow = (state.width or 1000) - 56 < 720,
 				title = goal.title, detail = goal.detail, status = goal.status, tone = goal.tone, value = goal.value, of = goal.of,
 				progress = goal.progress, measure = goal.measure, note = goal.note, effort = goal.effort, effort_note = goal.effort_note,
 				who = goal.who, ask = goal.ask, ask_msg = { page = "decide" },
@@ -275,7 +277,9 @@ return mod {
 		if type(msg) ~= "table" then
 			return
 		end
-		if msg.page then
+		if msg.measured then
+			state.width = msg.width
+		elseif msg.page then
 			state.page = msg.page
 		elseif msg.answer then
 			state.answers[msg.decision] = msg.answer
@@ -294,7 +298,7 @@ return mod {
 	end,
 	view = function(state)
 		local open = #waiting(state)
-		local shown = if state.page == "decide" then decide(state) elseif state.page == "goals" then goals() elseif state.page == "map" then map(state) else activity(state)
+		local shown = if state.page == "decide" then decide(state) elseif state.page == "goals" then goals(state) elseif state.page == "map" then map(state) else activity(state)
 		return ui.row { grow = true, gap = "none",
 			side_nav {
 				selected = state.page, event = "page",
