@@ -13,6 +13,14 @@ if [[ -z ${CI_COMPILE_CACHE:-} || -z ${RUNNER_TEMP:-} || -e $off ]]; then
   exec "$@"
 fi
 
+# Cargo names a package's programs to its tests in variables such as
+# CARGO_BIN_EXE_moonframe-schedulerd. No shell variable has a `-`, and the
+# runner's own is a script for sh, which on Ubuntu drops those it can't name.
+line=$'\n'
+if [[ $line$(env) =~ ${line}CARGO_BIN_EXE_[^=]*- ]]; then
+  exec "$@"
+fi
+
 # sccache holds a compiler's messages back until it is done, so this may too.
 said=$(mktemp "$RUNNER_TEMP/compile-XXXXXX") || exec "$@"
 "$CI_COMPILE_CACHE" "$@" 2>"$said"

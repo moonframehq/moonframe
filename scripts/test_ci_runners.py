@@ -321,9 +321,9 @@ class CompileCache(unittest.TestCase):
         path.chmod(0o755)
         return path
 
-    def compile(self, cache, code=0, program=None):
+    def compile(self, cache, code=0, program=None, **more):
         env = {**os.environ, "RUNNER_TEMP": str(self.temp), "GITHUB_STEP_SUMMARY": str(self.summary),
-               "CI_COMPILE_CACHE": str(program or self.script("cache", f"echo call >> {self.calls}\n{cache}"))}
+               "CI_COMPILE_CACHE": str(program or self.script("cache", f"echo call >> {self.calls}\n{cache}")), **more}
         ran = subprocess.run([ROOT / "scripts/ci-rustc-wrapper.sh", self.compiler, "a b", str(code)],
                              env=env, capture_output=True, text=True)
         return ran.returncode, ran.stdout, ran.stderr
@@ -340,6 +340,14 @@ class CompileCache(unittest.TestCase):
             self.assertEqual(self.compile(fails, code), (code, "compiled a b\n", "warned\n"))
         self.assertEqual(self.calls.read_text().count("call"), 1, "asked once a job")
         self.assertEqual(self.summary.read_text().count("no route"), 1)
+
+    def test_a_variable_no_shell_can_name_reaches_the_compiler(self):
+        self.script("rustc", "env | grep ^CARGO_BIN_EXE_")
+        # As sh does on Ubuntu, whichever shell runs this test.
+        drops = 'exec env -u CARGO_BIN_EXE_moonframe-schedulerd "$@"'
+        for name in ("CARGO_BIN_EXE_moonframe-schedulerd", "CARGO_BIN_EXE_moonframe"):
+            self.assertEqual(self.compile(drops, **{name: "/it"}), (0, f"{name}=/it\n", ""))
+        self.assertEqual(self.calls.read_text().count("call"), 1, "the cache serves the rest")
 
     def test_a_job_builds_without_a_cache_that_cannot_run(self):
         missing = self.temp / "missing"
