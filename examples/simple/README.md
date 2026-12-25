@@ -140,6 +140,13 @@ not installed, with the first agent that is.
   beside the first, each with layers to show and hide. What you move, rename,
   draw or delete stays as the agent goes on; it sees the diagram as you left
   it, and what you selected, so "make this one red" works.
+- The pen in the bar opens a pad to draw the window you want: a rough box
+  becomes a box, a round loop a circle, a straight stroke a line. Type to label
+  the shape just drawn (Tab makes it a box), click one to label it again.
+  **Build it** sends the agent each shape, labelled and placed in the window's
+  points, as the chat's prompt. Over a chat that has a window the pad shows it
+  faintly: loop a part and say what to change, then **Change it**
+  (`components/doodle-pad.luau`).
 - With the [Excalidraw plugin](../plugins/excalidraw), ask for a sketch and the
   agent draws it in Excalidraw, where you draw too.
 - The map's "Go to My Location" button, under its zoom buttons, asks macOS

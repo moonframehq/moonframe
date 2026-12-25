@@ -963,6 +963,7 @@ return mod<<State>> {
 				shelf = state.shelf,
 				versions = if chat and versions then { version = versions, busy = working == true, icon = shown and shown.icon } else nil,
 				topics = state.chats,
+				seat = if copy or example then nil else n,
 				panel = if has_panel then { open = panel, width = with_panel, lit = agent_tabs } else nil,
 			}
 		local main = ui.column {

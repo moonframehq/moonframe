@@ -110,6 +110,7 @@ mod simple_accounts;
 mod simple_apps;
 mod simple_calendars;
 mod simple_copies;
+mod simple_doodle;
 mod simple_examples;
 mod simple_history;
 mod simple_panes;
