@@ -270,6 +270,17 @@ fn an_agent_elsewhere_gets_this_computers_tools_only_from_the_user() {
         shown.contains("Taxes") && shown.contains("without asking"),
         "{shown}"
     );
+    // The question came after the popover: that is out of its way, and a click
+    // has it back, with what may be revoked, while the question waits.
+    let open = |ws: &Workspace| match ws.slot(&tools).unwrap().view().unwrap() {
+        Node::Popover(popover) => popover.open,
+        other => panic!("{other:?}"),
+    };
+    assert!(!open(&ws));
+    ws.send(&tools, &tools, "toggle".into());
+    assert!(open(&ws));
+    ws.send(&tools, &tools, "toggle".into());
+    assert!(!open(&ws));
     ws.send(
         &tools,
         &tools,

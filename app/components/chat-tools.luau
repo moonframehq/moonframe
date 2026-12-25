@@ -13,6 +13,8 @@ type Props = {
 
 type State = {
 	open: boolean,
+	-- The last call that waited as it opened: one asked later closes it.
+	seen: number?,
 	error: string?,
 }
 
@@ -24,6 +26,20 @@ local ALLOWED: { [string]: string } = {
 	look = "Looks at this chat's window without asking",
 	read_file = "Reads files in the shared folders without asking",
 }
+
+-- The number of the last call that waits.
+local function last_ask(props: Props): number
+	local last = 0
+	for _, ask in props.host.tools.asks do
+		last = math.max(last, ask.id)
+	end
+	return last
+end
+
+-- Whether it shows: never over a question that came since the user opened it.
+local function shows(props: Props, state: State): boolean
+	return state.open and last_ask(props) <= (state.seen or 0)
+end
 
 local function tell(props: Props, fields: any): any
 	fields.tools = props.chat
@@ -79,7 +95,7 @@ return component {
 
 	update = function(state: State, msg: any, props: Props)
 		if msg == "toggle" then
-			state.open, state.error = not state.open, nil
+			state.open, state.seen, state.error = not shows(props, state), last_ask(props), nil
 			return state
 		elseif msg == "close" then
 			state.open = false
@@ -90,7 +106,7 @@ return component {
 			return nil
 		elseif msg.shared then
 			-- Closed as the system's panel took the focus.
-			state.open = true
+			state.open, state.seen = true, last_ask(props)
 			local path = msg.paths and msg.paths[1]
 			return state, if path then { tell(props, { add_folder = path }) } else {}
 		elseif msg.ask then
@@ -125,8 +141,7 @@ return component {
 			else nil
 		local wrong = state.error or tools.error
 		return ui.popover {
-			-- Never over what the agent asks now.
-			open = state.open and tools.asks[1] == nil,
+			open = shows(props, state),
 			dismiss = "close",
 			side = "top",
 			align = "start",
@@ -151,7 +166,7 @@ return component {
 				align = "center",
 				gap = "small",
 				msg = "toggle",
-				selected = state.open,
+				selected = shows(props, state),
 				tooltip = `The agent runs on {host.name}`,
 				ui.icon { name = "monitor", size = "small", class = if tools.on then "chat-tools-on" else nil },
 				ui.text { host.name, size = "small", truncate = true },

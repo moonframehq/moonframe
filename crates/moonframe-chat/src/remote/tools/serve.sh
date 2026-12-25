@@ -54,13 +54,21 @@ refuse() {
   result "$1" "{\"content\":[{\"type\":\"text\",\"text\":\"$2\"}],\"isError\":true}"
 }
 
+# Whether the person turned the tools off: over the last connection, or as the
+# chat ended.
+is_off() {
+  [ ! -f off ] || return 0
+  { IFS= read -r last <line; } 2>/dev/null || return 1
+  [ -f "off-$last" ]
+}
+
 # Waits for the answer to call $1, whose request has the id $2.
 await() {
   waited=0
   while [ ! -f "answer/$1" ]; do
     # The server ended meanwhile.
     [ -f "ask/$1" ] || return
-    if [ -f off ]; then
+    if is_off; then
       refuse "$2" 'The person turned these tools off.'
       break
     fi

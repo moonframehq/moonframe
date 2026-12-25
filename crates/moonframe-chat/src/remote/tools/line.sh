@@ -7,7 +7,7 @@ mkdir -p ask answer
 # The other end may make it at the same moment.
 mkfifo bell 2>/dev/null
 [ -p bell ] || exit 1
-rm -f off
+rm -f off off-*
 echo $$ >line
 exec 3<>bell
 give() {
@@ -36,7 +36,8 @@ trap 'kill "$reader" 2>/dev/null' EXIT
 trap 'exit 1' HUP INT PIPE TERM
 while IFS=' ' read -r word name rest; do
   if [ "$word" = off ]; then
-    : >off
+    # Its own alone: turned on again meanwhile, a newer connection is not off.
+    : >"off-$$"
     exit 0
   fi
   case "$name" in '' | *[!0-9-]*) continue ;; esac

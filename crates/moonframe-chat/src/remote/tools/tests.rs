@@ -338,6 +338,28 @@ fn a_chat_keeps_what_the_user_chose_and_starts_with_nothing() {
 }
 
 #[test]
+fn an_older_connection_turned_off_late_does_not_turn_off_the_next() {
+    let pair = Pair::new();
+    let mut server = pair.server();
+    let mut old = pair.line();
+    let mut line = pair.line();
+    old.say("off");
+    drop(old.input.take());
+    assert!(old.child.wait().unwrap().success());
+    server.say(&request(&json!(1), "look", &json!({})));
+    let said = line.hears();
+    let (name, _) = said.strip_prefix("call ").unwrap().split_once(' ').unwrap();
+    // Longer than a call that is off takes to be told.
+    thread::sleep(Duration::from_millis(700));
+    line.say(&format!("answer {name} {{\"id\":1,\"result\":\"yes\"}}"));
+    assert_eq!(server.answer()["result"], "yes");
+    // Its own is heard.
+    line.say("off");
+    server.say(&request(&json!(2), "look", &json!({})));
+    assert!(server.hears().contains("turned these tools off"));
+}
+
+#[test]
 fn a_call_that_waits_ends_with_its_chat() {
     let pair = Pair::new();
     let mut server = pair.server();
