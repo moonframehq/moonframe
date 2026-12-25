@@ -253,8 +253,8 @@ fn paint_polyline(line: &Polyline, origin: Point<Pixels>, color: Hsla, window: &
         trimmed[end] = toward(b, a, length * 0.8);
     }
     let mut path = PathBuilder::stroke(px(line.stroke));
-    if line.dashed {
-        path = path.dash_array(&[px(4.0), px(3.0)]);
+    if let Some([on, off]) = line.dash {
+        path = path.dash_array(&[px(on), px(off)]);
     }
     path.move_to(trimmed[0]);
     for index in 1..trimmed.len() {
@@ -286,7 +286,7 @@ fn level(line: &Polyline, corners: &[Point<Pixels>]) -> Option<Bounds<Pixels>> {
     let &[from, to] = corners else {
         return None;
     };
-    let plain = from.y == to.y && from.x < to.x && !line.dashed && line.arrow.is_none();
+    let plain = from.y == to.y && from.x < to.x && line.dash.is_none() && line.arrow.is_none();
     let half = px(line.stroke / 2.0);
     plain.then(|| Bounds::from_corners(point(from.x, from.y - half), point(to.x, to.y + half)))
 }

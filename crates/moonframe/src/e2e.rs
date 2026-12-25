@@ -9,6 +9,8 @@
 // keep-sorted start
 mod activity_dispatch_bench;
 mod agent_chat;
+#[cfg(feature = "agent-map")]
+mod agent_map;
 #[cfg(any(feature = "acp", feature = "chat"))]
 mod agent_presence;
 #[cfg(any(feature = "acp", feature = "chat"))]

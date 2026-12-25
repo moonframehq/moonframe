@@ -18,7 +18,7 @@ The rationale behind it is in `plans/commonplace.md`.
   the edits agents proposed (`proposals/`, see section 3), and the wiki's
   runs (`wiki/runs.json`, see section 9) with a running run's drafts
   (`runs/<run>/drafts/`, transient: turned into proposals when the run
-  ends, and deleted).
+  ends, and deleted) and the lock its app holds (`wiki/run.lock`).
 - `.git/` in the vault is the notes' history: every save is a commit, so
   each past version of each note stays in it, including text later edited
   out or a note sent to the trash. It is never pruned, and it syncs
@@ -200,7 +200,9 @@ Obsidian.
   `.commonplace/runs/<run>/drafts/`; they become proposals as the run
   ends, and a run cut short drops them. A page there the agent deletes
   and may not is put back, and the run says so. While a run goes, a
-  save of its pages waits until it ends, and notes are not renamed. A proposal that cannot be
+  save of its pages waits until it ends, and notes are not renamed, in
+  every app with the vault open: they see the run by its lock, and one
+  whose app quit is salvaged by another still open. A proposal that cannot be
   applied (a page of its name made since) leaves the run waiting, to
   accept again.
 - **Briefings**: a designed report the agent writes, on demand ("brief

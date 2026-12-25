@@ -79,9 +79,10 @@ for the API, limits, caller identity and build policies.
 | `ui.browser { id = "docs", url = "https://..." }` | a web page in a native view that fills its space (macOS, Windows; Linux offers the system browser); drive it with `command = "browser-back"` (`-forward`, `-reload`, `-stop`) and `browser = "<id>"` on a control | `id`, `url` (http, https, file), `zoom`, `navigate` (sent with `url`, `title`, `loading`, `back`, `forward` added) and `loading` (with `loading`, `url`); a `ui.input { browser = "<id>" }` is its address bar; `folder = "/abs/path"` (with `storage = "<key>"` to keep its localStorage) shows a local folder's `index.html` as a folder app, in an opaque origin with no network; `popups = { "login.example" }` lets its pages open sized sign-in popups onto those hosts (macOS); a web page's content blocking (macOS): `block` (hosts refused with their subdomains where they are a third party to the page, an empty success to it), `hide` (CSS selectors by site, `"*"` for all, each its own rule) and `blocking` (false turns both off; a change reloads) |
 | `ui.document { html = state.html }` | HTML shown sealed in a native view that fills its space (macOS, Windows): no script runs and nothing loads but the document (pictures and fonts inline as `data:`), in the app's light or dark look, for a briefing, a shared file's preview or a note; `editable = true` edits it in place | `id`, `html` or `src` (a file, named as `ui.image` names pictures: in the app's folders or the image cache, where a provider writes a page too large to publish), `held = true` (with `link`: its click also says the keys held, `alt` for an Option-click, and `clicks`, 0 for a key press), `link` (sent with `url`, `text`: links are never followed, `#part` scrolls), `scroll` (with `y`, `height`, `content_height`), `scroll_to` (a `y`, an element `id`, or `{ y \| id, seq }`), `select` (with `text`, `x`, `y`, `width`, `height`), `editable`, `change` and `done` (with `html`, the whole document; `done` also with `edited`, typed into since the last `done` or the load), `app_keys` (keys handed back to the app while the document has the keyboard, named as a menu's `shortcut`: `{ "/", "?", "escape", "alt-down" }`; each reaches the window as if typed with nothing focused, never while typing in the document, and Escape not while a popover or modal dialog in it is open; no `ctrl`, `cmd` or `secondary`), `find`, `find_index` and `found` (with `count`) as `ui.markdown`'s |
 | `ui.markdown "# Notes"` | a markdown document drawn by the host (headings, emphasis, lists, task lists, tables, quotes, `> [!NOTE]` alerts, footnotes, frontmatter, ` ```mermaid `, ` ```dot ` and ` ```graphviz ` fences drawn as diagrams in the theme with the `diagram` feature (Copy as Mermaid and Copy source in their corner; while a fence streams in, the last version that parsed stays; what does not parse shows as code with why), highlighted code with a copy button; LaTeX in a build with `math`), up to 1 MiB; links send `link` instead of opening, a `#heading` link scrolls there, a `[label](cite:source)` link draws a source chip, and pictures show only with `images`, never from the web (a picture titled `emoji`, `![:party:](~/.cache/moonframe/images/emoji/party.png "emoji")`, draws inline at the line's height from the image cache alone, with or without `images`, its alt text standing in until it loads or when it is missing); styled by `markdown` (its `color` reaches the body text, as an ancestor's does), `markdown-code`, `markdown-quote`, `markdown-alert`, `markdown-link` (`color`, the underline's `border_color` or `border = "none"`, and `:hover` `color`, `background`, `border_color`; GPUI takes only `color`), `markdown-find` and `markdown-find-current` rules (a `line_height` style spaces the body's lines) | `text`, `size` (the body's, a step or pixels, else the inherited size; headings and code scale from it), `tone` (its body text's color, as `ui.text`'s), `link` (sent with `url` added), `held = true` (a link's click also says the keys held, `alt` for an Option-click, and `clicks`, 0 for a key press), `tooltips` (`{ [url] = text }`: a link's tooltip, over its own title; a link with a title, `[text](url "title")`, shows it while every link to that address has the same title; links in a `> [!NOTE]` alert too), `to`, `grow`, `scroll`, `width`, `height`, `max_width`, `lines` (at most N lines, for a preview), `images`, `image` (a click on a picture on its own line, with `src` and `alt`), `outline` (sent with `headings`: `level`, `text`, `at`, `slug`), `section` (sent with `heading`, the index being read), `reveal = { at, seq }` (scrolls there when it changes), `find`, `find_index`, `found` (sent with `count`), `stream` (fade in what is added), `scrolled` (with `scroll`: sent as the reader scrolls, with `fraction`, 0 at the top to 1 at the end), `scroll_at = { fraction, seq }` (with `scroll`: scrolls there when it changes, without sending `scrolled`) |
-| `ui.paths { paths = { { points = { 0, 8, 40, 8, 40, 30 }, arrow = "end", radius = 6 } } }` | lines the view places in pixels from its top-left corner: arrows between dependent bars, connectors in a diagram; without `width` and `height` it fills its parent, so it floats over what it links (`float = "fill"` on a wrapper) | `paths` (each `points` flat x, y pairs, `color`, `stroke`, `dashed`, `radius` rounds its corners, `arrow` `end` `start` `both`), `width`, `height` |
+| `ui.paths { paths = { { points = { 0, 8, 40, 8, 40, 30 }, arrow = "end", radius = 6 } } }` | lines the view places in pixels from its top-left corner: arrows between dependent bars, connectors in a diagram; without `width` and `height` it fills its parent, so it floats over what it links (`float = "fill"` on a wrapper) | `paths` (each `points` flat x, y pairs, `color`, `stroke`, `dashed`, or `dash = { on, off }` in pixels (`{ 2, 4 }` for dots), `radius` rounds its corners, `arrow` `end` `start` `both`), `width`, `height` |
 | `ui.map { pins = { { lat = 37.79, lon = -122.40, label = "1" } } }` | a street map from a tile provider with numbered pins and routes over it; drag pans, the wheel, a pinch, a two-finger double tap, a double click and its buttons zoom, and two fingers turn it (it settles on north within a few degrees); without `center`/`zoom` it frames the pins and routes. With `glide`, a new `center`, `zoom` or `bearing` eases the map there. Tiles come only from the listed providers, cached under the cache folder; the provider's credit shows in the corner. Built with the `map` feature (the starter and sealed apps using it have it; elsewhere it marks its spot) | `provider` (`openstreetmap`, the default, and `carto-light` `carto-dark` `carto-voyager` `esri-streets` need no key, nor do `vector-liberty` `vector-positron` `vector-streets` `vector-dark` `vector-graphite`, vector tiles drawn on the GPU by gpui-maps in builds with the `map-vector` feature; `stadia-smooth` `stadia-smooth-dark` `maptiler-streets` `mapbox-streets` `thunderforest-transport` need `key`), `center = { lat, lon }`, `zoom`, `bearing` (the compass direction up the box, degrees clockwise from north; a new one turns the map where it stands, so feed `move`'s back in and a compass shown while it is not 0 sets it to 0 on a click), `pins` (each `lat`, `lon`, `label` up to 3 characters or `icon`, `color`, `shape` `dot` `disc` `balloon`, `selected`, `pulse` (a halo breathes out of it: where the user is), `msg`), `routes` (each `points` flat lat, lon pairs drawn as they are, or `via` stops and `mode` `walk` `bike` `car` routed along streets by routing.openstreetmap.de; `color`, `stroke`, `dashed`; the style's `color` otherwise), `routed` (sent with `route`, `seconds`, `meters` when a `via` route is found or `routed`/`to` changes), `move` (sent with `lat`, `lon`, `zoom`, `bearing` after the user moves it, as they go), `select` (sent with `pin`, its index, on a click), `locate` (draws a "Go to My Location" button under the zoom buttons, sent with `zoom` on a click; find the place and give it as `center`), `to`, `width`, `height`, `grow` |
 | `ui.video { source = "camera", white = 4095 }` | live frames from another process, from a ring in shared memory, in a 16-bit colour-managed native view that fills its space (macOS, the `video` feature); nothing draws over it, so `guides` draws crop frames and lines in the picture. `source`, `id`, `zoom`, `center`, `filter` (`auto` `nearest` `linear`), `color` (`srgb` `display-p3` `rec709` `rec2020` `rec2100-pq` `rec2100-hlg` `linear-srgb` `linear-p3` `none`), `extended`, `black`, `white`, `gain`, `gamma`, `guides`, `probe`, `stats`, `probed`, `width`, `height`. Most apps want `video-viewer`; see `docs/video.md` |
+| `ui.agent_map { id = "map", data = json, group = "project", days = 2 }` | agent sessions over time, laid out and drawn in Rust for thousands of them: a bubble each, sized by the time it worked, in a circle for each group, joined to the one that started it, curves between those that wrote to each other in the last two hours, and a timeline to drag or play. Scroll pans, a pinch or ⌘-scroll zooms, a click picks. Panning, scrubbing and playing run no Luau: the mod hears `{ now }`, what to show beside it, at most five times a second, `{ selected = id or false }` and `{ playing }`. Built with the `agent-map` feature (`app.capabilities["agent-map"]` says so; elsewhere, and on Rune, it marks its spot) | `data` (JSON text or its parts, `AgentMapProps` in the types has its shape), `group` (`project`, `app`, `host`), `days`, `only` (a group), `selected` (a session), `playing`, `stale` (each new one sends `{ look = stale }`, once the map is on screen: ask the provider for `data` then), `camera` (`live`, `fit` or `zoom_by`, acted on with each new `seq`), `id`, `class`, `style` |
 | `ui.diagram { id = "flow", document = { nodes = {...}, edges = {...} } }` | a diagram drawn in Rust in the theme's colors and font: boxes, rounded boxes, pills, diamonds, circles, cylinders, notes and text, joined by orthogonal edges with heads, in groups; or a sequence diagram. Nodes without a place are laid out in layers (`direction` down, up, right or left), and a new document keeps what stayed where it was; placed ones (`x`, `y`, `w`, `h`, as an editor's) stay put. Scroll pans, a pinch or ⌘-scroll zooms. With `mode = "edit"` (the default with `shapes`) a click selects (shift adds, a drag on empty space draws a marquee), a drag moves with snapping guides, corners resize, the blue ports connect, a double click edits the label, and a `tool` draws new nodes; it never changes the document itself but tells the mod each edit (`selected`, `moved`, `resized`, `created`, `connected`, `deleted`, `edited`; `opened` on a double click in `view` mode; `zoom`, `tool`). Built with the `diagram` feature (the starter has it; `app.capabilities.diagram` says so; elsewhere, and on Rune, it marks its spot). The `diagram` component is the same canvas in Luau | `mermaid` or `dot` (Mermaid flowchart, sequence, state, class and ER diagrams, or Graphviz DOT, parsed in Rust; text that does not parse shows why), `shapes` and `links` (the `diagram` component's document) or `document` (`kind` `flow` or `sequence`, `direction`, `nodes` each `id`, `label`, `sublabel`, `kind`, `tone`, `fill`, `group`, `x`/`y`/`w`/`h`; `edges` each `from`, `to`, `label`, `kind` `solid` `dashed` `dotted` `thick` `invisible`, `start`/`end` `none` `arrow` `open` `circle` `cross` `triangle` `diamond` `hollow-diamond`, `tone`; `groups` each `id`, `label`, `parent`; a sequence's `messages` each `from`, `to`, `label`, `kind` `sync` `async` `reply`, and `notes` each `over`, `text`, `before`), `mode`, `tool`, `selected`, `highlight` (ids drawn in the accent), `camera` (`fit`, `keep_fit` (fits again unless the user panned or zoomed since), `zoom` or `zoom_by`, acted on with each new `seq`), `scroll = "focus"` (pans only after a click inside, in a page that scrolls), `export = { format = "png" | "svg", seq }` (writes the diagram in the app's colors to the share folder, once a big document is laid out, and sends `{ exported = { path, format, seq } }`, for `app:share`, or `{ exported = { error, format, seq } }`; each export writes a file of its own, and one waiting when the document changes, or asked of text that does not parse, is answered with its `error`) (⌘C in the diagram copies it as Mermaid: the user's action, not a mod's), `id`, `class`, `style` |
 | `ui.web_view { id = "plan", folder = "../web", data = {...} }` | a page this package brings (its folder's `index.html`), for what Luau can't draw and a web app can, such as an editor or a chart library; it talks with the mod showing it. Built with the `web-view` feature on macOS (the starter has it; `app.capabilities["web-view"]` says so: draw something else without it). The page is sandboxed: scripts, styles and pictures from its folder only, no network, no fonts from files. See "A page of your own" in the moonframe skill for its side | `id`, `folder` (relative to this Luau file, inside its package), `data` (what the page hears, again when it changes), `outline` (what it shows, in words, for an agent's `look`), `reload` (a new value loads the page again), `class`, `style`; what the page sends arrives as `{ page = id, data = ... }` |
 | `ui.html { id = "brief", html = state.html, link = { type = "open" } }` | an HTML document laid out by litehtml off the UI thread and drawn by the host in GPUI on every platform: tables, flex and grid, borders, gradients, `@media` and `prefers-color-scheme` (following the theme, or `dark`), in the theme's font unless the document sets one; it scrolls, a drag selects, ⌘C copies and ⌘A selects all. No JavaScript, no network (only `data:` pictures show; a remote one draws its alt text), no outside stylesheets; a document over 2 MiB, 16,384 elements or 256 levels deep shows as plain text. An `http` or `https` link opens in the system browser; any other link (`note:Inbox`, `mailto:`, an app's own scheme; never `javascript:`, `file:`, `data:`, `blob:` or `about:`) is the `link` message, with `url` added, so the app opens it; a relative link does nothing. For a designed report or a briefing a mod writes; `ui.document` is the sealed native web view, `ui.markdown` the themed text. Built with the `html` feature (the starter has it; `app.capabilities.html` says so; elsewhere it marks its spot) | `html` (the document or a fragment), `font` (a family), `size` (pixels, else 14), `dark`, `link`, `id`, `class`, `style` |
@@ -461,6 +462,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`t3-composer`](#t3-composer) | Controls | Draw inside the mod enabled as the T3 writer. Handle project, draft, picker and cancel messages locally and observe app.t3.results[id] for delivery. |
 | [`toolbar`](#toolbar) | Controls | A row of small quiet buttons above a panel or list. For icon-only buttons use `icon-button`; for one-of-many choices use `segmented`. |
 | [`transport-bar`](#transport-bar) | Controls | Along the bottom of an audio recorder, waveform editor, or media studio paired with `waveform-editor` and `app.audio`. For an inline chat audio player use `audio-clip`; for a plain app footer use `status-bar`. |
+| [`activity-timeline`](#activity-timeline) | Data | Going back through what happened: under a `cluster-map` or any view that can show an earlier moment, with up to some 300 steps of time. For bars to read rather than move along use `bar-chart`; to choose a saved version use `revision-timeline`; for sound use `waveform-editor`. |
 | [`agent-chat`](#agent-chat) | Data | Give an app a chat with Claude, Codex, OpenCode, pi or Gemini on the `chat` provider (crates/moonframe-chat) in a few lines; the mod must be in providers/chat's `starters`. For one run of an agent the app starts itself use `agent-run`; for a static message use `chat-message`; for a send box alone use `composer`. |
 | [`audio-clip`](#audio-clip) | Data | Voice notes, recorded clips, or inline audio attachments inside a chat stream. For live recording input levels use `audio-meter`; for image channel scopes use `waveform`. |
 | [`audio-meter`](#audio-meter) | Data | Sound levels while recording or playing, from values an engine or `app.audio` published. Use `orientation = "horizontal"` with `scale = true` inside a `transport-bar`; use the default vertical orientation for a mixer meter bridge. For a fraction that isn't sound use `vertical-bar` or `meter`. |
@@ -469,10 +471,12 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`bar-chart`](#bar-chart) | Data | Counts over time or per category: tokens per day, runs per hour, alerts per device, stacked by kind. For a tiny live trend in a status bar use `sparkline`; for one fraction use `meter`; for one headline number use `stat-tile`. |
 | [`board-data`](#board-data) | Data | Inside `diagram-board` only, or a view of your own of a board. |
 | [`board-follow`](#board-follow) | Data | `diagram-board` draws one for its `board`; use that. |
+| [`chat-actions`](#chat-actions) | Data | `agent-chat` draws it; use it under the field of a chat of your own. In a small window `chat-box` has its own. |
 | [`chat-box`](#chat-box) | Data | `agent-chat { compact = true }` draws it; use it for a chat of your own in a small window. For a box with the agent's name and larger controls use `composer`. |
 | [`chat-controls`](#chat-controls) | Data | Under the composer of an agent conversation from `app.chat`, or where a mod starts one with a model the user picks; `agent-chat` draws it already. For one choice of your own use `dropdown`; for a page of settings use `settings-row`. |
 | [`chat-empty`](#chat-empty) | Data | `agent-chat` draws it; use it over a composer of your own. |
 | [`chat-files`](#chat-files) | Data | Over a chat's box; `agent-chat` draws it already. Its messages go to the module that draws it. |
+| [`chat-machine`](#chat-machine) | Data | In a composer of your own that starts chats on the `chat` provider; `agent-chat` draws it with `machines = true`. |
 | [`chat-mark`](#chat-mark) | Data | A chat of your own on the `chat` provider; `agent-chat` draws it already. For a notice with words that fold use `chat-notice`. |
 | [`chat-message`](#chat-message) | Data | Each turn of a conversation with an agent or a person, stacked in a scrolling column over a `composer`. For a comment on a pull request use `comment-card`; for a notification use `toast`. |
 | [`chat-next`](#chat-next) | Data | A chat of your own on the `chat` provider; `agent-chat` draws it already. For the ideas an empty chat starts with use `chat-empty`. |
@@ -483,9 +487,12 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`chat-rows`](#chat-rows) | Data | Inside `agent-chat` only, or a transcript of your own look. |
 | [`chat-status`](#chat-status) | Data | Under a conversation of your own drawn from `app.chat`; `agent-chat` draws it already. |
 | [`chat-suggested`](#chat-suggested) | Data | A chat of your own whose shell hears `app/suggested`; `agent-chat` draws it already. For what the chat's agent suggests use `chat-next`. |
+| [`chat-tool-ask`](#chat-tool-ask) | Data | `agent-chat` draws it over the composer; elsewhere, for a chat of `app.chat` whose `host.tools.asks` has some. |
+| [`chat-tools`](#chat-tools) | Data | `chat-machine` draws it for a chat of the `chat` provider with a `host` that has `tools`. |
 | [`chat-waiting`](#chat-waiting) | Data | Between an agent conversation from `app.chat`'s view and its composer; `agent-chat` draws it already. For one run's question use `agent-run`; for a plain confirmation use `confirm`. |
 | [`chat-warm`](#chat-warm) | Data | `agent-chat` draws it with `warm = true`; use it beside a composer of your own that starts chats on the `chat` provider. |
 | [`chat-working`](#chat-working) | Data | Under an agent conversation drawn from `app.chat`'s view; `agent-chat` draws it already. For one run's status use `agent-run`; for a plain spinner use `loading`. |
+| [`cluster-map`](#cluster-map) | Data | Many things (tens to hundreds) in a few groups, where how much, how lately and what touches what matter more than exact figures: the work of agents by project, files by module, people by team. The same data always draws the same map. For parts of a system and what flows between them use `system-map`; for exact figures use `table` or `bar-chart`; for a diagram someone edits use `diagram-board`. |
 | [`code-view`](#code-view) | Data | Show code or a log read-only: a file at a line, a snippet in a comment, a test's output. For changes use `diff-view`; for a live shell use `terminal`. |
 | [`comment-card`](#comment-card) | Data | Comments in a pull request conversation, review threads, notes left by agents or people. Stack them in a column. For a numbered review note with a remove button use `note-card`; for events in order use `timeline`. |
 | [`contribution-graph`](#contribution-graph) | Data | Daily activity over months or a year, GitHub style: commits, agent runs, posts, workouts, a streak. Pass one count per day and the first day's date. For weekly or arbitrary buckets without dates use `heat-grid`; for counts with an axis use `bar-chart`; for picking a day use `month-grid`. |
@@ -542,6 +549,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`stat-tile`](#stat-tile) | Data | A headline number on a dashboard or overview: open PRs, tokens today, uptime, failing checks; put several in a wrapping row. For a status bar reading use `stat`; for a fraction use `meter`; for a quota use `usage-bar`; for a series use `bar-chart`. |
 | [`status-icon`](#status-icon) | Data | Beside a task's title in a list, a board card or a detail panel, and in the menu that changes it. For an agent's or job's state use `status-dot`; for a check the user ticks use `task-check`; for a priority use `priority-icon`. |
 | [`system-load`](#system-load) | Data | CPU and memory of a machine in a status bar, a host row of a sidebar, or a card header. Use `compact` beside a name in a tight row. For one reading alone use `sparkline`, `meter` or `vertical-bar`. |
+| [`system-map`](#system-map) | Data | The parts of a real system by where they live (a laptop, a server, GitHub, outside services), some ten to eighty of them, and the code, data and signals between them. It places and routes everything itself. For up to ten parts on a grid you place, with moving tokens, use `flow-diagram`; for a diagram someone edits use `diagram-board`; for hundreds of like things in groups use `cluster-map`. |
 | [`table`](#table) | Data | Tabular data with several aligned fields per row: devices, processes, files, runs; an admin list (audit log, orders) as `bordered` and `checkable`, with `filter-dropdown`s over it and `pagination` under it. For one field per row use `list`; for pull requests use `pr-row`; for label/value pairs use `key-values`. |
 | [`tags`](#tags) | Data | A wrapping set of small labels: languages, topics, states. |
 | [`threshold-line`](#threshold-line) | Data | A metric against its target or limit in a dashboard card: % within SLA against 95%, latency against 2s, lag against 5 minutes. For a line without a target use `ui.line`; for tiny bars use `sparkline`; for bars against a floor use `forecast-chart`. |
@@ -573,6 +581,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`composer`](#composer) | Forms | The bottom of a chat with an agent or a person. For a search box use `search-field`; for a longer form field use `ui.input` with `multiline`. |
 | [`curve-editor`](#curve-editor) | Forms | A tone or response curve the user shapes by hand: a photo's gradation curve per channel, an easing, a gain curve. For one value along a range use `slider`; for a fixed set of levels over a histogram use `histogram` with markers. |
 | [`date-picker`](#date-picker) | Forms | Setting a date on a record: a task's due date, a start date, a reminder, with presets for the usual ones. For the grid alone (a calendar view) use `month-grid`; for a time of day use `time-picker`; for a strip of days over a list use `day-strip`. |
+| [`decision-card`](#decision-card) | Forms | Decisions an agent, a team or a process hands to the user, one card each, with the answers given listed under them as `answer-row`. For a question that stops everything use `confirm`; for a vote use `poll-card`; for what a coding agent asks in its chat use `chat-question`. |
 | [`dictation`](#dictation) | Forms | Let the user talk instead of type: beside a prompt, in `composer`'s `actions`. The drawing mod must be in `recorders` of providers/speech. Give it `listening`, and send `provider:speech` `{ cancel = true }` if it stops being drawn while listening (a closing dialog), or the microphone stays on until the limit. |
 | [`dropzone`](#dropzone) | Forms | Adding attachments to a task, a message or a form: files dragged from other apps land on it, and browse opens the system's file panel (`{ to = "app:pick", ... }`). Show what was added under it with `file-card`. For a button alone use `ui.button`; for an empty list with one action use `empty-state`. |
 | [`filter-builder`](#filter-builder) | Forms | Filtering a list or board by conditions the user builds (status is Done, assignee is not Sarah), inside a `ui.popover` under a Filter button. For one filter per chip over a table use `filter-dropdown`; for toggles use `chips`; for a text query use `search-field`. |
@@ -613,9 +622,11 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`split-view`](#split-view) | Layout | The body of a shell or a large mod: a sidebar, the main content and optional inspector and bottom panes the user can resize and toggle. It is plain `ui.hsplit`/`ui.vsplit` with `ui.pane` children; write those directly for any other arrangement. For framing each pane use `pane-frame`; for a scrolling page inside the main area use `page`. |
 | [`variant-grid`](#variant-grid) | Layout | Showing the user several versions of a whole app or screen at once so they can pick one: `moonframe variants open` builds a throwaway mod around it. For small ideas drawn live from components use `mockups`; for choices inside the app use `choice-cards`. |
 | [`activity-feed`](#activity-feed) | Lists | An inbox of conversation activity (mentions, thread replies, reactions, invites, pins) in a chat or workspace app. For system error/success/info alerts use `notification-drawer`; for email rows use `mail-row`; for chronological audit events use `timeline`. |
+| [`answer-row`](#answer-row) | Lists | The list of decisions already made, under the `decision-card`s that still wait. For events in order use `timeline`; for a comment use `comment-card`. |
 | [`board-card`](#board-card) | Lists | Items in a `kanban-column`: deals, tickets, tasks, candidates. For a row in a list use `task-row` or `list`; for a pull request use `pr-row`. |
 | [`console-lines`](#console-lines) | Lists | Inside `listing`, or for a dense view of your own that should look like its console. |
 | [`document-row`](#document-row) | Lists | The list of documents in a writing or notes app (drafts, articles, notes), stacked in a scrolling column beside the editor. For mail use `mail-row`; for tasks use `task-row`; for files in folders use `tree` or `file-tree`; for a plain row use `list`. |
+| [`goal-row`](#goal-row) | Lists | A page of goals, targets or key results, stacked under `section` headings, where each has one figure that says how far it is. For a project with members and a due date use `project-card`; for one figure in a dashboard use `stat-tile` or `kpi-cell`; for a quota use `usage-bar`. |
 | [`group-header`](#group-header) | Lists | A heading inside a list that groups its rows by state or owner ("Needs you 3", "Waiting 3", a machine with its online dot). For a sidebar's own sections use `sidebar-section`; for a heading over arbitrary content use `section`; for nested rows use `tree`. |
 | [`kanban-column`](#kanban-column) | Lists | Each stage of a kanban board (deals, tickets, tasks by status); put several in a row that scrolls sideways and fill them with `board-card`. For a list grouped by status without columns use `group-header` over rows. |
 | [`level-row`](#level-row) | Lists | Rows of a breakdown where each part is read on its own scale: leads by status, a funnel's stages, tickets by priority. For parts of one whole with shares use `ratio-row` or `share-bar`; for one fraction with a percentage use `meter`; for a quota use `usage-bar`. |
@@ -2159,6 +2170,38 @@ A whole mod using it, with state: `app/components/demos/transport-bar.luau`.
 
 ### Data
 
+#### `activity-timeline`
+
+**Activity Timeline.** Stacked bars over time with a playhead to drag, a play button, and time labels under it.
+
+**When:** Going back through what happened: under a `cluster-map` or any view that can show an earlier moment, with up to some 300 steps of time. For bars to read rather than move along use `bar-chart`; to choose a saved version use `revision-timeline`; for sound use `waveform-editor`.
+
+| Prop | Meaning |
+| --- | --- |
+| `at` | the bar the playhead is on (default the last: now); those after it are faded |
+| `buckets` | { values = { one number per series }, tooltip? }: a bar for each step of time, oldest first |
+| `event` | key of the message a drag, a click or playing sends to what draws it, default "at": { at = index } |
+| `height` | the bars' height in pixels (default 84) |
+| `id` | the instance's id |
+| `labels` | { index (the bar, from 1), text, strong? }: "6 PM", or a strong "Wed" |
+| `play` | false hides the play button, which also needs bars and the app's clock |
+| `series` | { name, color? }: what each bar is split into, bottom first |
+
+**Styles:** `.activity-timeline` `.activity-timeline-knob` `.activity-timeline-label` `.activity-timeline-line` `.activity-timeline-play` `.activity-timeline-play:hover` `.activity-timeline-strong`
+
+```lua
+local activity_timeline = use "activity-timeline"
+
+activity_timeline {
+	id = "work", at = state.at, -- nil is now, the last bar
+	series = { { name = "Docs", color = "#5fb4ee" }, { name = "App", color = "#a78bfa" } },
+	buckets = { { values = { 1, 2 } }, { values = { 2, 4 } }, { values = { 3, 3 } } },
+	labels = { { index = 1, text = "6 AM" }, { index = 3, text = "Thu", strong = true } },
+}
+-- update: msg.at is the bar; keep nil for the last, so that "now" stays now
+-- as bars are added
+```
+
 #### `agent-chat`
 
 **Agent Chat.** A whole conversation with a coding agent through Sheprd's sheprd-acp: transcript with folded tool runs and handoffs, what the agent is doing with its stoppable sub-agents and shells, permission questions and questions with choices, a queue to steer or send now, Stop and Resume, pull requests, pickers for the agent (switched mid-conversation), mode, model, effort and other settings, auto-accept, the agent's suggested next messages with Auto to follow them, and a multiline composer with history, / commands and attachments.
@@ -2179,8 +2222,10 @@ A whole mod using it, with state: `app/components/demos/transport-bar.luau`.
 | `cwd` | the folder a new chat starts in (default the provider's) |
 | `id` | the instance's id (one per chat drawn) |
 | `link` | sent to the mod with `url` when a link in an answer is clicked |
+| `machines` | a new chat may start on another of the user's computers (`app.chat.hosts`), picked beside the agent |
 | `modes` | by agent, the mode a new chat starts in unless the user picks another (ids from `app.chat.controls`) |
 | `placeholder` | the composer's grey text |
+| `remote_brief` | the `brief` of an agent there, as what is said of this computer is not true of it; `{machine}` in it becomes that one's name |
 | `room` | sent when more shows than the empty field on its line (a menu, files, a longer prompt, the chat starting), for a window that opens only as high as that |
 | `start` | more for the `start` a first prompt sends (such as `seed`), but not for `warm` |
 | `started` | sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, `prompt` to its first words and `state` to what a `seed` keeps |
@@ -2412,6 +2457,24 @@ local board_follow = use "board-follow"
 board_follow { board = "order-flow", id = "example" }
 ```
 
+#### `chat-actions`
+
+**Chat Actions.** The end of a chat composer's line of settings: the tokens and cost used, Stop while the agent works, and Send.
+
+**When:** `agent-chat` draws it; use it under the field of a chat of your own. In a small window `chat-box` has its own.
+
+| Prop | Meaning |
+| --- | --- |
+| `accepts` | false while nothing can be sent |
+| `usage` | a chat view's `usage`: { text = "14.1k / 200k", percent, cost? } |
+| `working` | the agent works: Stop shows, and Send queues |
+
+```lua
+local chat_actions = use "chat-actions"
+
+chat_actions { usage = { cost = "$0.10", percent = 7, text = "14.1k / 200k" }, working = true }
+```
+
 #### `chat-box`
 
 **Chat Box.** An agent chat's composer in two slim lines: the field with Add files and Send or Stop, and under it the settings it runs with, the context used and the cost.
@@ -2494,6 +2557,32 @@ chat_empty { icon = "message-square", suggestions = { "What does this app do?", 
 local chat_files = use "chat-files"
 
 chat_files { files = { "/tmp/route.gpx", "/tmp/photo.png" } }
+```
+
+#### `chat-machine`
+
+**Chat Machine.** Which computer a chat's agent runs on: a menu of this one and the user's others before the first prompt, then the other's name; nothing where there is only this one.
+
+**When:** In a composer of your own that starts chats on the `chat` provider; `agent-chat` draws it with `machines = true`.
+
+| Prop | Meaning |
+| --- | --- |
+| `chat` | that chat: its name then opens what of this computer its agent may use (`chat-tools`) |
+| `event` | key of the message a pick sends, default "machine": { machine = id }, with "" for this computer |
+| `host` | of a chat already started, its `host` in `app.chat.chats`: its name shows, and no menu |
+| `hosts` | `app.chat.hosts` |
+| `open` | the menu shows |
+| `picked` | the id of the one a new chat starts on; nil for this computer |
+| `plain` | only small text, for a line of settings under a field |
+| `to` | mod to send messages to, if not the drawing one |
+| `toggle` | message that opens and closes it |
+
+**Styles:** `.chat-machine`
+
+```lua
+local chat_machine = use "chat-machine"
+
+chat_machine { hosts = { { agents = { "claude" }, id = "studio", name = "Studio", state = "ready" }, { agents = {  }, error = "Build VM can't be reached.", id = "vm", name = "Build VM", state = "failed" } }, picked = "studio" }
 ```
 
 #### `chat-mark`
@@ -2663,7 +2752,7 @@ chat_rows { shows = true }
 | --- | --- |
 | `chat` | the `app.chat` chat |
 | `open` | sub-agents and shells are listed rather than counted |
-| `toggle` | message sent when their count is clicked; Resume sends `"resume"` |
+| `toggle` | message sent when their count is clicked; Resume sends `"resume"`, and Try now, under a chat whose computer is away, `"try-now"` |
 
 **Styles:** `.agent-chat-ended` `.agent-chat-working`
 
@@ -2694,6 +2783,47 @@ chat_status { chat = { error = "The chat program ended", session = "s1", status 
 local chat_suggested = use "chat-suggested"
 
 chat_suggested { id = "example", offer = { by = "review-queue", n = 1, text = "Review pull request 12, and say what you would change." } }
+```
+
+#### `chat-tool-ask`
+
+**Chat Tool Ask.** A call an agent on another computer made of this one's tools (look at the chat's window, list or read a shared folder), with the real path and Allow, Always in this chat, or Don't allow; nothing while none waits.
+
+**When:** `agent-chat` draws it over the composer; elsewhere, for a chat of `app.chat` whose `host.tools.asks` has some.
+
+| Prop | Meaning |
+| --- | --- |
+| `chat` | the `app.chat` chat |
+| `to` | mod to send the answer to, if not the chat provider |
+
+**Styles:** `.chat-tool-ask` `.chat-tool-ask-icon` `.chat-tool-ask-path`
+
+```lua
+local chat_tool_ask = use "chat-tool-ask"
+
+chat_tool_ask { chat = { host = { name = "Studio", tools = { asks = { { id = 1, path = "/Users/me/Taxes/2025/notes.txt", tool = "read_file" } }, on = true } }, id = "a" } }
+```
+
+#### `chat-tools`
+
+**Chat Tools.** The other computer a chat's agent runs on, by name; a click opens what of this computer that agent may use: a switch (off at first), the folders shared with the chat, and the tools allowed without asking.
+
+**When:** `chat-machine` draws it for a chat of the `chat` provider with a `host` that has `tools`.
+
+| Prop | Meaning |
+| --- | --- |
+| `chat` | the chat's id |
+| `host` | its `host` in `app.chat.chats` |
+| `id` | the instance's id, one per chat |
+| `to` | mod to send messages to, if not the chat provider |
+| `working` | its agent works: an agent that must start again to get the tools can't get them now |
+
+**Styles:** `.chat-tools` `.chat-tools-error` `.chat-tools-muted` `.chat-tools-name` `.chat-tools-name:hover` `.chat-tools-name:selected` `.chat-tools-on`
+
+```lua
+local chat_tools = use "chat-tools"
+
+chat_tools { chat = "a", host = { name = "Studio", tools = { allowed = { "look" }, asks = {  }, folders = { { name = "Taxes", path = "/Users/me/Taxes" } }, on = true } }, id = "example" }
 ```
 
 #### `chat-waiting`
@@ -2760,6 +2890,43 @@ local chat_working = use "chat-working"
 
 chat_working { activities = { { call_id = "a", detail = "Reading lib.rs", kind = "subagent", label = "Explore the chat crates", running_for = "1m 05s", stoppable = true }, { call_id = "b", kind = "shell", label = "npm run dev", running_for = "3m 12s", stoppable = false } }, open = true, step = "Running cargo test", working = true, working_for = "42s" }
 ```
+
+#### `cluster-map`
+
+**Cluster Map.** Groups as big circles packed with a bubble for each thing in them, joined to a hub, with curved links between groups; what is live glows and is named. It pans, zooms and fits.
+
+**When:** Many things (tens to hundreds) in a few groups, where how much, how lately and what touches what matter more than exact figures: the work of agents by project, files by module, people by team. The same data always draws the same map. For parts of a system and what flows between them use `system-map`; for exact figures use `table` or `bar-chart`; for a diagram someone edits use `diagram-board`.
+
+| Prop | Meaning |
+| --- | --- |
+| `controls` | false hides the zoom buttons |
+| `event` | key of the message a click sends to what draws it, default "select": { select = id } |
+| `groups` | { id, label, color?, note? (after the label, such as how many are live), tooltip?, bubbles = { { id, label?, size? (any unit: its area), live? (it glows and shows its label), heat? (0 to 1: how strong its colour is, such as how lately it was at work), tooltip? } } }: each also has a hub, its middle, with the group's id. Ids are unique over all groups; some 800 bubbles in all |
+| `height` | pixels (default: fill the parent) |
+| `id` | the instance's id (its pan and zoom are kept under it) |
+| `links` | { from, to, weight? (0 to 1) }: curves between two bubbles or groups, by id |
+| `selected` | the id of the group or bubble picked: what it links to stays, the rest fades |
+
+**Styles:** `.cluster-map` `.cluster-map-dot` `.cluster-map-dot:hover` `.cluster-map-name` `.cluster-map-name-live` `.cluster-map-ring` `.cluster-map-ring:hover` `.cluster-map-ring:selected` `.cluster-map-tag` `.cluster-map-tool` `.cluster-map-tool:hover` `.cluster-map-tools`
+
+```lua
+local cluster_map = use "cluster-map"
+
+cluster_map {
+	id = "work", selected = state.picked,
+	groups = {
+		{ id = "docs", label = "Docs", color = "#5fb4ee", bubbles = {
+			{ id = "t1", label = "API pages", size = 5, live = true },
+			{ id = "t2", label = "Typos", size = 1, heat = 0.2 },
+		} },
+		{ id = "app", label = "App", bubbles = { { id = "t3", label = "Sign-in", size = 12 } } },
+	},
+	links = { { from = "t1", to = "t3", weight = 0.8 } }, -- a group's id is its middle
+}
+-- update: msg.select is the group's or bubble's id
+```
+
+A whole mod using it, with state: `app/components/demos/cluster-map.luau`.
 
 #### `code-view`
 
@@ -4452,6 +4619,53 @@ local system_load = use "system-load"
 system_load { cpu = 0.14, history = { 0.1, 0.2, 0.1, 0.3, 0.2, 0.6, 0.4, 0.2, 0.1, 0.14 }, memory = 0.5 }
 ```
 
+#### `system-map`
+
+**System Map.** Where a system runs and what talks to what: places as boxes in columns, their parts as cards with a state and a small chart, and lines that keep clear of the cards. Picking a card or a loop lights what it touches. It pans, zooms and fits.
+
+**When:** The parts of a real system by where they live (a laptop, a server, GitHub, outside services), some ten to eighty of them, and the code, data and signals between them. It places and routes everything itself. For up to ten parts on a grid you place, with moving tokens, use `flow-diagram`; for a diagram someone edits use `diagram-board`; for hundreds of like things in groups use `cluster-map`.
+
+| Prop | Meaning |
+| --- | --- |
+| `columns` | how many columns of places (default: as many as can be read in its width, up to 3) |
+| `controls` | false hides the zoom buttons |
+| `event` | key of the message a click on a card sends to what draws it, default "select": { select = id } |
+| `height` | pixels (default: fill the parent) |
+| `id` | the instance's id (its pan and zoom are kept under it) |
+| `legend` | what each kind of line is, { main = "Code", line = "Data", dashed = "Signals", dotted = "Requests" } |
+| `links` | { from, to, kind? = "main" \| "line" \| "dashed" \| "dotted", note? }: item ids; `note` is what the card at the other end says while one of them is picked ("written by the agent") |
+| `loops` | { id, items = { ids } }: with a loop's id in `selected`, its cards and the lines between them are lit. The names to click are the window's own, such as `chips` |
+| `places` | { id, title, note? (at its top right), column? (from 0; else the shortest), off? (faded: offline), sections = { { title?, items = { { id, title, detail?, icon?, tone? (success, warning, danger, accent), store? (it holds data: drawn filled), wide? (a row of its own), points? (a small line under it), tooltip? } } } } }: items go two to a row. Ids are unique over all places |
+| `selected` | the id of the item or loop picked |
+
+**Styles:** `.system-map` `.system-map-box` `.system-map-card` `.system-map-card:hover` `.system-map-card:selected` `.system-map-danger` `.system-map-key` `.system-map-line` `.system-map-off` `.system-map-place` `.system-map-store` `.system-map-tool` `.system-map-tool:hover` `.system-map-warning`
+
+```lua
+local system_map = use "system-map"
+
+system_map {
+	id = "system", selected = state.picked,
+	legend = { main = "Code", line = "Data", dashed = "Signals" },
+	places = {
+		{ id = "laptop", title = "Laptop", note = "23 GB free", sections = { { items = {
+			{ id = "agent", title = "Agent", detail = "1 thread working", tone = "success" },
+			{ id = "files", title = "Working files", store = true },
+		} } } },
+		{ id = "github", title = "GitHub", sections = { { title = "The app", items = {
+			{ id = "code", title = "Code", icon = "git-branch" },
+		} } } },
+	},
+	links = {
+		{ from = "agent", to = "code", kind = "main", note = "gets code from Agent" },
+		{ from = "agent", to = "files", note = "written by Agent" },
+	},
+	loops = { { id = "ship", items = { "agent", "code" } } }, -- selected = "ship" lights it
+}
+-- update: msg.select is the card's id
+```
+
+A whole mod using it, with state: `app/components/demos/system-map.luau`.
+
 #### `table`
 
 **Table.** Columns over selectable rows, with a sortable header showing the sort arrow, a column of checkboxes, rich cells, zebra stripes or a bordered card look, hover, and an empty text.
@@ -5445,6 +5659,36 @@ date_picker {
 ```
 
 A whole mod using it, with state: `app/components/demos/date-picker.luau`.
+
+#### `decision-card`
+
+**Decision Card.** A question waiting on the user: who asks, why, what happens after, buttons to answer with, and an optional note.
+
+**When:** Decisions an agent, a team or a process hands to the user, one card each, with the answers given listed under them as `answer-row`. For a question that stops everything use `confirm`; for a vote use `poll-card`; for what a coding agent asks in its chat use `chat-question`.
+
+| Prop | Meaning |
+| --- | --- |
+| `after` | what happens once answered |
+| `age` | when, as text ("2 h ago") |
+| `change` | message each edit of the note sends, with `value`; no note field without it |
+| `event` | key of the message an answer sends, default "answer": { answer = option id, decision = id } |
+| `from` | who asks |
+| `id` | the decision's id, sent with its answer |
+| `note` | the words typed with the answer, kept from `change` |
+| `options` | { id, label, primary? }: the answers (default Yes and No) |
+| `question` | what is asked, in one sentence |
+| `to` | mod to send them to, if not the drawing one |
+| `why` | what the user needs to know to answer |
+
+**Styles:** `.decision-card` `.decision-card-question` `.decision-card-quiet`
+
+```lua
+local decision_card = use "decision-card"
+
+decision_card { after = "It is turned off on all four machines, and we report back in an hour.", age = "12 min ago", change = "note", from = "Reliability", id = "provider", question = "Turn off the provider that gives old answers?", why = "26 of its last 142 answers were more than 10 seconds old. The other five gave none." }
+```
+
+A whole mod using it, with state: `app/components/demos/decision-card.luau`.
 
 #### `dictation`
 
@@ -6782,6 +7026,30 @@ activity_feed {
 
 A whole mod using it, with state: `app/components/demos/activity-feed.luau`.
 
+#### `answer-row`
+
+**Answer Row.** A question the user answered, their answer, what came of it and when, with a link to take it back.
+
+**When:** The list of decisions already made, under the `decision-card`s that still wait. For events in order use `timeline`; for a comment use `comment-card`.
+
+| Prop | Meaning |
+| --- | --- |
+| `age` | when, as text ("44 min ago") |
+| `answer` | the answer, with the note given ("Yes: go ahead") |
+| `question` | what was asked |
+| `result` | what came of it, or who has it ("With Strategy, no result yet") |
+| `to` | mod to send it to, if not the drawing one |
+| `undo` | message the Take back link sends; no link without it, once it is too late |
+| `undo_label` | the link's text (default "Take back") |
+
+**Styles:** `.answer-row` `.answer-row-quiet` `.answer-row-undo` `.answer-row-undo:hover`
+
+```lua
+local answer_row = use "answer-row"
+
+answer_row { age = "2 h ago", answer = "Yes: okay then yes", question = "Switch on a paid plan straight away if it didn't switch on by itself", result = "With Strategy, no result yet", undo = "take-back" }
+```
+
 #### `board-card`
 
 **Board Card.** A kanban card: title with a badge, a muted line, then an amount, a date and the owner's initials; a tone outlines it.
@@ -6853,6 +7121,40 @@ console_lines { shows = true }
 local document_row = use "document-row"
 
 document_row { date = "Today, 09:41", excerpt = "A short sentence is a door. It opens, you walk through, and you are somewhere new. Long sentences have their place, of course.", favorite = true, selected = true, title = "On short sentences", words = 1284 }
+```
+
+#### `goal-row`
+
+**Goal Row.** A goal in a list: its name and state, a large figure with a bar toward its target and what it measures, bars of recent work, and who is on it.
+
+**When:** A page of goals, targets or key results, stacked under `section` headings, where each has one figure that says how far it is. For a project with members and a due date use `project-card`; for one figure in a dashboard use `stat-tile` or `kpi-cell`; for a quota use `usage-bar`.
+
+| Prop | Meaning |
+| --- | --- |
+| `ask` | what waits on the user ("3 for you") |
+| `ask_msg` | message a click on `ask` sends (default `msg`) |
+| `detail` | a muted line under it ("0 of 3 finish lines") |
+| `effort` | work by period, oldest first, as small bars; the last, still running, is fainter |
+| `effort_note` | a line under the bars ("52 hours, 9% of all") |
+| `measure` | what the figure counts |
+| `msg` | message a click on the row sends |
+| `narrow` | stack its parts, for less than about 720 pixels |
+| `note` | a muted line under that ("Further away than last time") |
+| `of` | its target, as text ("of 100%", "aim 0") |
+| `progress` | 0 to 1: a bar under the figure; none when a bar would mean nothing |
+| `status` | how it goes ("Slipping", "On track") |
+| `title` | the goal |
+| `to` | mod to send them to, if not the drawing one |
+| `tone` | the status's colour: success, warning, danger, accent or muted (default plain) |
+| `value` | the figure now, as text ("85%") |
+| `who` | who is on it ("Nobody working") |
+
+**Styles:** `.goal-row` `.goal-row-ask` `.goal-row-ask:hover` `.goal-row-bar` `.goal-row-bars` `.goal-row-fill` `.goal-row-now` `.goal-row-quiet` `.goal-row-title` `.goal-row-track` `.goal-row-value`
+
+```lua
+local goal_row = use "goal-row"
+
+goal_row { ask = "2 for you", detail = "0 of 4 finish lines", effort = { 20, 48, 44 }, effort_note = "162 hours, 29% of all", measure = "Reads answered at 80 a second", note = "100% built, not out yet", of = "of 100%", progress = 0.85, status = "Slipping", title = "Prove it is the best", tone = "warning", value = "85%", who = "1 working now" }
 ```
 
 #### `group-header`

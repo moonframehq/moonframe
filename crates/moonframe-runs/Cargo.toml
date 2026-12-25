@@ -1,0 +1,26 @@
+[package]
+description            = "The `runs` native provider: when the agent sessions on this computer worked and who started them, from the agents' own logs, for `ui.agent_map`"
+edition.workspace      = true
+license.workspace      = true
+name                   = "moonframe-runs"
+publish.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono.workspace              = true
+memchr.workspace              = true
+moonframe-core.workspace      = true
+moonframe-past.workspace      = true
+moonframe-providers.workspace = true
+notify.workspace              = true
+serde.workspace               = true
+serde_json.workspace          = true
+tracing.workspace             = true
+
+[dev-dependencies]
+tempfile.workspace = true

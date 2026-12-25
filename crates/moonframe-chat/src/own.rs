@@ -23,7 +23,8 @@
 use {
     crate::place,
     herdr_chat_protocol::{
-        Command, EntryKind, Permission, PermissionKind, Tool, ToolContent, ToolKind, Transcript,
+        Command, EntryKind, Permission, PermissionId, PermissionKind, Tool, ToolContent, ToolKind,
+        Transcript,
     },
     moonframe_providers::Editable,
     std::path::{Component, Path},
@@ -87,6 +88,57 @@ pub(crate) fn answers(
         .collect()
 }
 
+/// An edit an agent on another computer asks for, of files that by their paths
+/// are its window's.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Edit {
+    pub(crate) permission: PermissionId,
+    pub(crate) paths: Vec<String>,
+    pub(crate) answer: Command,
+}
+
+/// What `transcript` asks that may be [`answers`]ed for an agent on another
+/// computer, which works in its window's folder `cwd` there: edits of the
+/// window alone. A path may lead elsewhere by a link, which only that computer
+/// can tell (see `remote::edits`), so none is answered on this alone.
+pub(crate) fn edits_there(transcript: &Transcript, cwd: &str) -> Vec<Edit> {
+    let within = |path: &str| {
+        let inner = path
+            .strip_prefix(cwd)
+            .and_then(|rest| rest.strip_prefix('/'));
+        inner.is_some_and(|inner| {
+            let name = inner.strip_prefix("components/").unwrap_or(inner);
+            name.ends_with(".luau")
+                && !name.contains(['/', '\\'])
+                && !name.starts_with('.')
+                && !name.contains(char::is_control)
+        })
+    };
+    // Until its computer said where the chat works, no path is its window's.
+    if !cwd.starts_with('/') {
+        return Vec::new();
+    }
+    let asked = transcript.permissions.iter();
+    asked
+        .filter_map(|asked| {
+            let tool = call(transcript, asked).filter(|tool| edits_only(tool, within))?;
+            Some(Edit {
+                permission: asked.id,
+                paths: changed(tool).chain(&tool.locations).cloned().collect(),
+                answer: once(asked)?,
+            })
+        })
+        .collect()
+}
+
+/// The files whose changes `tool` shows.
+fn changed(tool: &Tool) -> impl Iterator<Item = &String> {
+    tool.content.iter().filter_map(|part| match part {
+        ToolContent::Diff { path, .. } => Some(path),
+        _ => None,
+    })
+}
+
 /// The tool call `asked` is about; none for a guest's prompt or a question
 /// with choices, which only the user answers.
 fn call<'a>(transcript: &'a Transcript, asked: &Permission) -> Option<&'a Tool> {
@@ -107,20 +159,17 @@ fn call<'a>(transcript: &'a Transcript, asked: &Permission) -> Option<&'a Tool> 
 /// Whether `tool` only edits Luau files in `window`, going by its changes
 /// and the files it names, both.
 fn edits(tool: &Tool, window: &Path) -> bool {
-    let mut changed = Vec::new();
-    for part in &tool.content {
-        match part {
-            ToolContent::Diff { path, .. } => changed.push(path),
-            // Something it does that is not shown as a file's change.
-            _ => return false,
-        }
-    }
+    edits_only(tool, |path| holds(window, Path::new(path)))
+}
+
+/// Whether `tool` only edits files that are `own`.
+fn edits_only(tool: &Tool, own: impl Fn(&str) -> bool) -> bool {
+    // Something it does that is not shown as a file's change.
+    let shown = |part: &ToolContent| matches!(part, ToolContent::Diff { .. });
     tool.kind == ToolKind::Edit
-        && !changed.is_empty()
-        && changed
-            .into_iter()
-            .chain(&tool.locations)
-            .all(|path| holds(window, Path::new(path)))
+        && changed(tool).next().is_some()
+        && tool.content.iter().all(shown)
+        && changed(tool).chain(&tool.locations).all(|path| own(path))
 }
 
 /// Whether `tool` only reads components that came with the app, going by the

@@ -266,6 +266,9 @@ impl Build for Line {
 /// The most lines a `ui.paths` draws, and points each line has.
 const MOST_PATHS: usize = 500;
 const MOST_CORNERS: usize = 200;
+/// How a `dashed` line is drawn, and how long each part of a `dash` may be.
+const DASH: [f32; 2] = [4.0, 3.0];
+const DASHES: std::ops::RangeInclusive<f32> = 1.0..=64.0;
 
 impl Build for Paths {
     const KEYS: &'static [&'static [&'static str]] = &[TYPE, LOOK, &["paths", "width", "height"]];
@@ -292,7 +295,7 @@ impl Build for Paths {
 impl Read for Polyline {
     fn read(value: &Value, cx: &Cx) -> Result<Self, Error> {
         let fields = Fields::read(value, cx, &[&[
-            "points", "color", "stroke", "dashed", "radius", "arrow",
+            "points", "color", "stroke", "dashed", "dash", "radius", "arrow",
         ]])?;
         let flat: Vec<f32> = fields.need("points")?;
         let points = cx.key("points");
@@ -310,11 +313,23 @@ impl Read for Polyline {
         {
             return Err(points.fail("points are numbers of pixels"));
         }
+        let dashed = fields.get("dashed")?.unwrap_or(false);
+        let dash = match fields.get::<Vec<f32>>("dash")?.as_deref() {
+            None => dashed.then_some(DASH),
+            Some(&[on, off]) if [on, off].iter().all(|length| DASHES.contains(length)) => {
+                Some([on, off])
+            },
+            Some(_) => {
+                return Err(cx.key("dash").fail(
+                    "a dash is { drawn, left out }, each 1 to 64 pixels: { 2, 4 } for dots",
+                ));
+            },
+        };
         Ok(Self {
             points: flat.as_chunks::<2>().0.to_vec(),
             color: fields.get("color")?,
             stroke: fields.number("stroke", 0.5..=4096.0)?.unwrap_or(1.5),
-            dashed: fields.get("dashed")?.unwrap_or(false),
+            dash,
             radius: fields.number("radius", 0.0..=64.0)?.unwrap_or(0.0),
             arrow: fields.get("arrow")?,
         })

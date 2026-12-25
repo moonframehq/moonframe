@@ -53,6 +53,7 @@ pub(crate) fn natives() -> Natives {
         ("procs", procs),
         ("projects", projects),
         ("repo", repo),
+        ("runs", runs),
         ("shell", shell),
         ("speech", speech),
         ("terminals", terminals),
@@ -274,6 +275,16 @@ fn past() -> Box<dyn Native> {
 
 #[cfg(not(feature = "past"))]
 fn past() -> Box<dyn Native> {
+    Box::new(LeftOut)
+}
+
+#[cfg(feature = "runs")]
+fn runs() -> Box<dyn Native> {
+    moonframe_runs::native()
+}
+
+#[cfg(not(feature = "runs"))]
+fn runs() -> Box<dyn Native> {
     Box::new(LeftOut)
 }
 
@@ -510,6 +521,7 @@ fn words() -> Box<dyn Native> {
         feature = "planner",
         feature = "procs",
         feature = "projects",
+        feature = "runs",
         feature = "transcripts",
         feature = "shell",
         feature = "speech",
@@ -596,6 +608,7 @@ mod tests {
             "procs",
             "projects",
             "repo",
+            "runs",
             "shell",
             "terminals",
             "torrent",

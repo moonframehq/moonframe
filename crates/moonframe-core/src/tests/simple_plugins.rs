@@ -8,6 +8,11 @@ use {
 
 /// Simple with a plugin of one mod for each of `regions`.
 pub(super) fn simple(regions: &[&str]) -> (tempfile::TempDir, Workspace) {
+    simple_with(regions, &[])
+}
+
+/// Simple in a build with the features `built`.
+pub(super) fn simple_with(regions: &[&str], built: &[&str]) -> (tempfile::TempDir, Workspace) {
     let dir = tempfile::tempdir().unwrap();
     let plugin = dir.path().join("plugin");
     for region in regions {
@@ -31,7 +36,11 @@ pub(super) fn simple(regions: &[&str]) -> (tempfile::TempDir, Workspace) {
         None,
         dir.path().join("user"),
     );
-    let mut ws = Workspace::open(roots, false);
+    let built = built
+        .iter()
+        .map(|name| ((*name).to_owned(), true))
+        .collect();
+    let mut ws = Workspace::open_with_capabilities(roots, false, None, built);
     ws.take_outbox();
     sized(&mut ws, 680, 480);
     (dir, ws)
