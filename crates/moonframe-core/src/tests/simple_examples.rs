@@ -246,12 +246,23 @@ fn a_window_does_what_its_chat_says() {
         let post = shown.nodes.iter().map(|node| node.name.as_str());
         let post = post.chain(shown.lines().lines()).find_map(|line| {
             let from = line.find("I asked").or_else(|| line.find("I told"))?;
-            let end = line.find("https://moonframe.dev/simple/")?;
-            Some(line[from..end].trim().to_owned())
+            let site = "https://moonframe.dev/simple/";
+            let end = line.find(site)? + site.len();
+            Some(line[from..end].to_owned())
         });
         let words = post.unwrap_or_else(|| panic!("no {tone} post"));
-        let words = words.replace(' ', "%20").replace(',', "%2C");
-        assert!(about.contains(&words), "{tone}: {words}");
+        // The whole link of that tone, so none can post another's words.
+        let encoded: String = words
+            .bytes()
+            .map(|byte| match byte {
+                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                    char::from(byte).to_string()
+                },
+                _ => format!("%{byte:02X}"),
+            })
+            .collect();
+        let link = format!("[{tone}](https://x.com/intent/post?text={encoded})");
+        assert!(about.contains(&link), "{tone}: {link}");
     }
     for _ in 0..4 {
         let again = Data::map([("again", true.into())]);
@@ -334,6 +345,29 @@ fn an_example_ends_in_a_chat_of_ones_own() {
     ]);
     // Never an agent: the shell alone starts one.
     sound(&mut ws, "example chat");
+}
+
+#[test]
+fn links_on_their_own_in_an_answer_are_buttons() {
+    let at = ids().iter().position(|id| id == "star").unwrap() + 1;
+    let view = format!(r#"example_chat {{ example = examples.list[{at}], link = "link" }}"#);
+    let (_user, mut ws) = simple(&view, &[]);
+    ws.take_outbox();
+    press(&mut ws, SHELL, "Star Moonframe on GitHub");
+    press(&mut ws, SHELL, "Unhinged");
+    let heard = heard(&ws);
+    assert_eq!(
+        heard[0],
+        Data::map([
+            ("msg", "link".into()),
+            ("url", "https://github.com/moonframehq/moonframe".into()),
+        ])
+    );
+    assert!(matches!(
+        heard[1].get("url"),
+        Some(Data::String(url)) if url.starts_with("https://x.com/intent/post?text=I%20told")
+    ));
+    sound(&mut ws, "links");
 }
 
 #[test]

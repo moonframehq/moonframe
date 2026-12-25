@@ -8,6 +8,8 @@ return style {
 		secondary = { light = "#ededee", dark = "#29292c" },
 		border = { light = "#e6e6e8", dark = "#2b2b2f" },
 		["muted-foreground"] = { light = "#75757a", dark = "#98989f" },
+		-- White on the blue of buttons, in dark mode too.
+		["accent-foreground"] = "#ffffff",
 		["list-hover"] = { light = "#0000000a", dark = "#ffffff12" },
 	},
 
