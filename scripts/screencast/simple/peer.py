@@ -49,9 +49,10 @@ def tool(title, kind, seconds, path=None, content=None, raw=None):
            **({"content": content} if content else {}))
 
 
-def window(name, seconds):
-    """Writes windows/NAME.luau as this chat's window."""
+def window(name, seconds, stage=4):
+    """Writes windows/NAME.luau as this chat's window, as far along as `stage` says."""
     text = (HERE / "windows" / f"{name}.luau").read_text().replace("{home}", HOME)
+    text = text.replace("local STAGE = 4", f"local STAGE = {stage}")
     path = os.path.join(CWD, "main.luau")
     old = pathlib.Path(path).read_text() if os.path.exists(path) else None
     diff = [{"type": "diff", "path": path, "oldText": old, "newText": text}]
@@ -176,6 +177,13 @@ def habits():
         "Check off today's here or there. Tell me which habits you want instead.")
 
 
+def stages(name):
+    """Builds a window piece by piece, so that it is seen being built."""
+    time.sleep(0.4)
+    for stage in (1, 2, 3, 4):
+        window(name, 1.5, stage)
+
+
 # Only for the opening's grid (windows.py): no scene of the film shows these.
 def drums():
     window("drums", 1.0)
@@ -199,6 +207,40 @@ def colors():
     window("colors", 1.0)
     say("Five colors, from the kiln to the glaze. Click one to try it on the button and the card.\n\n"
         "Kiln is the one to use for anything people click.", 4)
+
+
+# For the six desktops (together.py).
+def planets():
+    stages("planets")
+    say("All eight, at their real sizes beside each other. Pick one to compare it with Earth.", 4)
+
+
+def chess():
+    stages("chess")
+    say("White wins in one move. Click a piece, then the square it goes to.\n\n"
+        "Ask for a hint if you're stuck.", 4)
+
+
+def poster():
+    stages("poster")
+    say("Here's the poster. Too loud?", 4)
+
+
+def blossoms():
+    stages("blossoms")
+    say("Five places, in the order to ride between them.\n\n"
+        "They bloom at different times, so tell me when you're going.", 4)
+
+
+def piano():
+    stages("piano")
+    say("Four chords that go round. Click one to see its keys.", 4)
+
+
+def cafe():
+    stages("cafe")
+    say("Saturday is your best day, and 9 in the morning your busiest hour.\n\n"
+        "These are example figures. Give me your export and I'll use it.", 4)
 
 
 def bakery():
@@ -237,7 +279,10 @@ SCENES = [("IDEA:", ideas), ("room I'd rent out", room), ("two homes side by sid
           ("how an order moves", order), ("website for my bakery", bakery),
           ("Hide the code", page), ("news from NASA", news), ("habit tracker", habits),
           ("drum pattern", drums), ("blueberry pancakes", recipe), ("invoice for the library", invoice),
-          ("colors for my pottery", colors)]
+          ("colors for my pottery", colors),
+          ("planets at their real size", planets), ("chess puzzle", chess),
+          ("poster for our gig", poster), ("cherry blossoms", blossoms), ("jazz chords", piano),
+          ("café's sales", cafe)]
 
 
 def turn(request):

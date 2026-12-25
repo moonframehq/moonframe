@@ -3,13 +3,14 @@
 
   screens.py SKILL_DIR IN.mp4 OUT.mp4 ICON.png
 
-Both are around Simple's icon, over a blurred picture of the desktop. The
-opening is a grid of Simple's windows, all different, and covers the first two sentences:
-they come up one after the other, then each turns into another, and what
-Simple is made with shows under its name as it is said. The closing follows
-the last scene: a wall of components (wall.py) that fills as
-features/closing.txt is spoken, which is added to the subtitles beside IN,
-written beside OUT.
+Both start around Simple's icon, over a blurred picture of the desktop. The
+opening is a grid of Simple's windows, all different, and covers the first two
+sentences: they come up one after the other, then each turns into another, and
+what Simple is made with shows under its name as it is said. The closing
+follows the last scene: a wall of components (wall.py) that fills as
+features/closing.txt is spoken, then that Simple is open source and where to get
+it (ending.py). What is said is added to the subtitles beside IN, written beside
+OUT.
 """
 import re
 import subprocess
@@ -19,6 +20,8 @@ from pathlib import Path
 
 skill, film, out, icon = sys.argv[1:5]
 sys.path.insert(0, skill + "/scripts")
+import ending  # noqa: E402
+import look  # noqa: E402
 import tts  # noqa: E402
 import wall  # noqa: E402
 
@@ -50,7 +53,7 @@ BEFORE = 2.4  # how long before the next sentence: its clicks come ahead of it
 DEMO = 3  # the sentence the demo starts with, after the opening
 CROSS = 0.8  # from the opening to the film, and from the film to the closing
 STARTS = 0.7  # the closing's voice, after the film's last picture
-RESTS = 2.6  # the closing screen, after its voice
+RESTS = 3.4  # the closing screen, after its voice
 FADES = 0.8  # to black
 SAME = "fps=60,format=yuv420p,setsar=1,settb=1/60"
 
@@ -108,8 +111,7 @@ def card():
     path = work / "card.png"
     magick("-size", "1920x1080", "xc:none", "(", icon, "-resize", "150x150", ")",
            "-gravity", "center", "-geometry", "+0-92", "-composite",
-           "-font", FONT, "-fill", "white", "-pointsize", "64",
-           "-annotate", "+0+32", "Simple", f"PNG32:{path}")
+           look.text("Simple", 68, work / "name.png"), "-geometry", "+0+30", "-composite", f"PNG32:{path}")
     return path
 
 
@@ -126,13 +128,16 @@ def logo(name, place):
 
 
 def screen(name, behind, seconds, layers):
-    """A clip of `layers`, (picture, when it fades in), over a blurred moment of the film."""
+    """A clip of `layers`, over a blurred moment of the film: a picture, when it
+    comes, and whether it slides in from the left instead of fading in."""
     path = work / f"{name}.mp4"
     inputs, steps, below = [], [], "back"
-    for i, (picture, at) in enumerate(layers):
+    for i, (picture, at, *slides) in enumerate(layers):
         inputs += ["-loop", "1", "-framerate", "60", "-t", f"{seconds:.3f}", "-i", picture]
-        steps.append(f"[{i + 1}:v]format=rgba,fade=in:st={at:.2f}:d=0.5:alpha=1[l{i}];"
-                     f"[{below}][l{i}]overlay=shortest=1[o{i}];")
+        slid = any(slides)
+        x = f"x='-1920*pow(1-min(1,max(0,(t-{at:.2f})/{ending.SLIDES})),3)':" if slid else ""
+        steps.append(f"[{i + 1}:v]format=rgba,fade=in:st={at:.2f}:d={0.02 if slid else 0.5}:alpha=1[l{i}];"
+                     f"[{below}][l{i}]overlay={x}shortest=1[o{i}];")
         below = f"o{i}"
     ffmpeg("-ss", f"{behind:.3f}", "-i", film, *inputs, "-filter_complex", f"""
         [0:v]select='eq(n,0)',setpts=PTS-STARTPTS,format=gbrp,gblur=sigma=130:steps=3,
@@ -201,10 +206,13 @@ others = [name for name in wall.TILES if name not in named]
 step = (min(named.values()) - 1.2) / len(others)
 when = {name: 1.0 + i * step for i, name in enumerate(others)} | named
 pictures = wall.tiles(moment, work)
+
+
 closing = screen("closing", end - 0.1, extra + CROSS, [
-    (wall.middle(icon, "moonframe.dev/simple", work), 0.6),
+    (wall.middle(icon, ending.SITE, work), 0.6),
     *((pictures[name], at) for name, at in sorted(when.items(), key=lambda it: it[1])),
-    *((wall.tile(name, moment, work, changed=True), heard("Change them")) for name in wall.CHANGED)])
+    *((wall.tile(name, moment, work, changed=True), heard("Change them")) for name in wall.CHANGED),
+    *ending.layers(heard("Simple is open source"), heard("Simple is available") + 0.9, work)])
 
 delay = round((end + STARTS) * 1000)
 ffmpeg("-i", film, "-i", opening, "-i", closing, "-i", voice, "-filter_complex", f"""

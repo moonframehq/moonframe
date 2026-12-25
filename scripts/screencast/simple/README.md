@@ -1,6 +1,6 @@
 # The Simple film
 
-A five and a half minute tour of Simple, voiced in English by ElevenLabs' Eric. The app
+A six and a half minute tour of Simple, voiced in English by ElevenLabs' Eric. The app
 is the real one, filmed in a virtual Mac. The agent is a script (`peer.py`), so
 each take is the same and needs no model; say so where the film is published.
 
@@ -12,13 +12,17 @@ each take is the same and needs no model; say so where the film is published.
 | `peer.py`, `windows/`, `site/` | The scripted agent, the windows it writes, the bakery's page. |
 | `logos/` | The logos of the opening screen, and their terms. |
 | `wall.py` | The closing screen's wall of components. |
+| `ending.py` | The last screen: that Simple is open source, and where to get it. |
+| `look.py`, `type.swift` | The film's colors, and its heavy titles, which `magick` can't draw. |
 | `windows.py` | Photographs the opening grid's windows that are not in the film. |
+| `together.py`, `features/together.txt` | Films the six desktops that play side by side, and what is said over them. |
+| `breaks.py` | Puts the chapters' titles and the six desktops in the film. |
 | `prepare.sh` | Makes a virtual Mac ready. |
 | `make.sh` | Records, voices and adds the opening and closing screens. |
 
 ## Make it
 
-It needs the `feature-screencast` skill, `ffmpeg`, `magick`, and
+It needs the `feature-screencast` skill, `ffmpeg`, `magick`, Swift (Xcode's tools), and
 `ELEVENLABS_API_KEY` in the environment. The film is written to
 `target/screencasts/default/elevenlabs-eric/`, which git ignores.
 
@@ -56,6 +60,10 @@ does; it says which one is too long.
   `windows.py`. The closing's map and diagram are scenes too (`TILES` in
   `wall.py`). After adding or removing a scene, change their numbers. After
   changing a photographed window, run `windows.py SKILL_DIR NAME` again.
+- The six desktops are filmed once, into `target/film/together`, each window in
+  four stages (`STAGE` in its file). After changing one, run
+  `together.py SKILL_DIR NAME` again. The chapters are `BREAKS` in `breaks.py`,
+  by the scene they come before.
 - The closing screen's other tiles are drawn from the components' own demos in
   `app/components/demos`, each cut to the part `TILES` says: look at them
   again after a change to a demo.

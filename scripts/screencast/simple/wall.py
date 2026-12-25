@@ -9,6 +9,8 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import look
+
 HERE = Path(__file__).parent
 ROOT = HERE / "../../.."
 APP = ROOT / "target/release/moonframe"
@@ -120,8 +122,7 @@ def middle(icon, address, work):
     subprocess.run([
         "magick", "-size", f"{WIDTH}x{HEIGHT}", "xc:none",
         "(", icon, "-resize", "150x150", ")", "-geometry", f"+{left}+{y + (h - 150) // 2}", "-composite",
-        "-font", FONT, "-gravity", "NorthWest", "-fill", "white", "-pointsize", "68",
-        "-annotate", f"+{left + 180}+{y + 30}", "Simple",
-        "-fill", "#ffffffc8", "-pointsize", "28", "-annotate", f"+{left + 183}+{y + 112}", address,
+        look.text("Simple", 72, work / "wall-name.png"), "-geometry", f"+{left + 178}+{y + 22}", "-composite",
+        "-font", FONT, "-gravity", "NorthWest", "-fill", "#ffffffc8", "-pointsize", "28", "-annotate", f"+{left + 183}+{y + 112}", address,
         f"PNG32:{path}"], check=True)
     return path

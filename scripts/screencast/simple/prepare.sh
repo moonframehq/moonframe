@@ -27,7 +27,7 @@ prepare.CHUNK = 6_000
 prepare.main()' "$skill/scripts/guest" --machine "$machine"
 
 mkdir "$stage/film" "$stage/serve"
-cp -R "$here/peer.py" "$here/reset.sh" "$here/sheprd-acp.sh" "$here/windows" "$here/site" \
+cp -R "$here/peer.py" "$here/reset.sh" "$here/desktop.sh" "$here/sheprd-acp.sh" "$here/windows" "$here/site" \
 	"$stage/film/"
 clang -O2 -arch arm64 -o "$stage/film/drag" "$here/drag.c" -framework ApplicationServices
 export COPYFILE_DISABLE=1
