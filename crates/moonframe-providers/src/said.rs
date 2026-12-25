@@ -313,7 +313,7 @@ mod tests {
         let text = format!(
             "{}\nthe  Redirect\nloops {}",
             "é".repeat(4000),
-            "x".repeat(300)
+            "x".repeat(200)
         );
         let words = Words::new("redirect");
         let [before, found, after] = words.around(&text).unwrap();
