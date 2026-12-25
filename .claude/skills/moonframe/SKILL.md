@@ -65,6 +65,7 @@ Pick the lowest layer that can do the job:
 | a text field, search box, prompt or text area | `ui.input` or `use "search-field"` | in a mod | no |
 | data from the machine, files, network or a CLI | a **provider** feeding `app.<name>` | `providers/<name>/` | no (the host builds Wasm providers itself) |
 | state that survives quitting the app (open panels, tabs, a choice) | nothing to add: every mod's state is saved; shape what comes back in `init` | the mod's `init` | no |
+| data several people will change at once (a trip's stops, a checklist), merged rather than overwritten | read `app.shared[<mod>][<doc>]`; send `provider:shared` `{ doc, set \| insert \| move \| remove = path }` (see "Shared documents") | in a mod | no (`shared` is built in) |
 | git status, a file's diff, commit or push | read `app.git`; send `provider:git` a message | in a mod | no (git is built in) |
 | markdown shown, or a project file read and saved | `ui.markdown` or `use "markdown"`; `use "markdown-editor"`, which reads and saves through `provider:docs` | in a mod | no (docs is built in) |
 | a coding agent doing a task (Claude, Codex, Gemini...) | send `provider:acp` `{ start = ... }`; show the run with `use "agent-run"` | in a mod | no (acp is built in) |
@@ -958,6 +959,48 @@ must stay plain data (see the rules above): a function in it is not saved.
 - The same `previous` comes back after each live reload, so a field added
   by an edit is nil in it until `init` fills it in. Never
   `return previous or { ... }` once the state has grown.
+
+## Shared documents
+
+`state` belongs to one person. What several people will change at once (a
+trip's stops, a checklist, votes) goes in a shared document instead: a CRDT
+(`crates/moonframe-sync`, on Loro), whose changes merge whatever order they
+arrive in. Nobody else receives them yet: that waits for Simple's sharing
+link (`plans/simple-sharing.md`). Documents are saved in the app's state
+folder and come back at launch.
+
+A mod reads its documents from `app.shared[<mod name>][<doc>]` and changes
+them only by sending `provider:shared`, never by changing the table:
+
+```lua
+-- in view: a row per stop, each naming the stop by its _id
+local plan = (app.shared and app.shared.trip or {}).plan or {}
+local rows = {}
+for _, stop in plan.stops or {} do
+	local mark = if stop.done then "✓ " else ""
+	table.insert(rows, ui.button { mark .. stop.title, msg = { tick = stop._id, done = not stop.done } })
+end
+return ui.column(rows)
+
+-- in update
+if type(msg) == "table" and msg.tick then
+	return state, { send "provider:shared" { doc = "plan", set = { msg.tick, "done" }, value = msg.done } }
+end
+-- elsewhere: { doc = "plan", set = { "stops" }, value = { { title = "Lisbon" } } }
+--            { doc = "plan", insert = { "stops" }, value = { title = "Seville" }, at = 1 }
+--            { doc = "plan", move = { "stops" }, from = 3, to = 1 }
+--            { doc = "plan", remove = { "stops", 2 } }
+```
+
+- A path is keys and 1-based positions from the document's root, or from a
+  table's `_id`. Name a row by its `_id`: a position may point at another
+  row by the time the message arrives, after someone moved or removed one.
+- `set` with a table makes shared tables and lists inside; nil removes a key.
+  `_id` and keys starting `cid:` are the provider's.
+- Add `id` to hear `{ reply = id, ok, error? }`; a row someone removed
+  answers `ok = false`.
+- A mod writes only its own documents (its components' messages count as
+  the mod's); every mod reads all of them.
 
 ## Instances: mods and components with state of their own
 
