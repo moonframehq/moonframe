@@ -217,7 +217,7 @@ return mod {
 	-- It writes as the person, so no other mod may drive it.
 	guarded = true,
 
-	init = function(previous: State?): (State, { any })
+	init = function(previous: State?, props: any): (State, { any })
 		local state: State = previous or {
 			layout = "library",
 			section = "notes",
@@ -243,7 +243,7 @@ return mod {
 		state.ws_offset = 0
 		state.seen = nil
 		state.ws_seen = nil
-		return state, watches(state, true)
+		return state, if props and props.shown then watches(state, true) else {}
 	end,
 
 	update = function(state: State, msg)
@@ -473,7 +473,10 @@ return mod {
 		end
 	end,
 
-	view = function(state: State, app)
+	view = function(state: State, app, props: any)
+		if not (props and props.shown) then
+			return ui.icon "book-open"
+		end
 		local notes = app.notes
 		if not notes then
 			return ui.column { grow = true, class = "mb-frame", align = "center", justify = "center", ui.text { "Opening the vault…", class = "mb-muted" } }

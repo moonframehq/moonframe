@@ -9,14 +9,18 @@ use {
     serde_json::{Value, json},
 };
 
-const PLUGIN: &str = "commonplace";
+/// The plugin as Simple's activity bar shows it.
+const PLUGIN: &str = "commonplace#shown";
 const NOTES: &str = "provider:notes";
 
 /// Simple with the plugin, the vault open and one note of it shown.
 fn opened() -> Opened {
-    let (user, mut ws) = simple(PLUGIN);
+    let (user, mut ws) = simple("commonplace");
     let sample = include_str!("../../../../apps/moonbase/crates/moonbase/embed/sample.json");
     host(&mut ws, "notes", serde_json::from_str(sample).unwrap());
+    // Loaded, it asks for nothing: that would start the provider.
+    assert_eq!(sent(&mut ws, "notes"), []);
+    ws.send(SHELL, SHELL, data(json!({ "activity": "commonplace" })));
     tell(
         &mut ws,
         NOTES,
@@ -95,19 +99,11 @@ fn no_other_mod_writes_a_note_through_it() {
     assert_eq!(asked(&mut ws, "save"), Vec::<String>::new());
 }
 
-/// Simple shows an app of its bar as an instance, whose name is the sender
-/// the provider judges.
+/// The provider judges the instance's name, not the mod's.
 #[test]
 fn what_simple_shows_may_read_and_write_the_vault() {
-    let (_user, mut ws) = simple(PLUGIN);
-    let sample = include_str!("../../../../apps/moonbase/crates/moonbase/embed/sample.json");
-    host(&mut ws, "notes", serde_json::from_str(sample).unwrap());
-    ws.take_outbox();
-    ws.send(SHELL, SHELL, data(json!({ "activity": PLUGIN })));
-    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
-    let shown = format!("{PLUGIN}#shown");
-    ws.send(NOTES, &shown, data(json!({ "view": "list", "data": { "rows": [{ "path": "notes/Trip.md", "title": "Trip" }], "total": 1, "offset": 0 } })));
-    ws.send(&shown, &shown, data(edit("By boat.\n")));
+    let (_user, mut ws) = opened();
+    tell(&mut ws, PLUGIN, PLUGIN, edit("By boat.\n"));
     let settings =
         include_str!("../../../../examples/plugins/commonplace/providers/notes/provider.toml");
     let may = |list: &str, from: &str| {
@@ -126,6 +122,6 @@ fn what_simple_shows_may_read_and_write_the_vault() {
     };
     assert!(may("readers", &of("watch")), "{asked:?}");
     let writer = of("save");
-    assert_eq!(writer, shown);
+    assert_eq!(writer, PLUGIN);
     assert!(may("writers", &writer) && may("editors", &writer));
 }

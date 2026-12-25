@@ -27,6 +27,11 @@ MOD = [
     ('local PROVIDER = "provider:moonbase:app"', 'local PROVIDER = "provider:notes"'),
     ('\ttitle = "Moonbase",\n', '\tregion = "activity",\n\ttab = { title = "Commonplace", icon = "book-open" },\n'),
     ('app["moonbase:app"]', "app.notes"),
+    # Simple keeps the mod loaded beside the one its bar shows: only the shown
+    # one asks for notes or reads them, so nothing starts until the plugin is opened.
+    ("init = function(previous: State?): (State, { any })", "init = function(previous: State?, props: any): (State, { any })"),
+    ("\t\tstate.ws_seen = nil\n\t\treturn state, watches(state, true)\n", "\t\tstate.ws_seen = nil\n\t\treturn state, if props and props.shown then watches(state, true) else {}\n"),
+    ("view = function(state: State, app)\n", 'view = function(state: State, app, props: any)\n\t\tif not (props and props.shown) then\n\t\t\treturn ui.icon "book-open"\n\t\tend\n'),
     ("topic:moonbase/open", "topic:commonplace/open"),
 ]
 
