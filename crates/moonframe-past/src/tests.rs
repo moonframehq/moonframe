@@ -1,4 +1,5 @@
 mod find;
+mod window;
 
 use {
     super::*,
