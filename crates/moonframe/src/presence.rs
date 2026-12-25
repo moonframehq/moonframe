@@ -320,7 +320,7 @@ impl Presence {
     }
 
     /// Where the pills are drawn.
-    #[cfg(test)]
+    #[cfg(all(test, unix, feature = "markdown"))]
     pub(crate) fn pills(&self) -> Vec<Bounds<Pixels>> {
         let agents = self.agents.borrow();
         agents.iter().filter_map(|agent| agent.pill.get()).collect()
