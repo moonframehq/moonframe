@@ -7,11 +7,13 @@ local example_chat = use "example-chat"
 local received_chat = use "received-chat"
 local saved_uis = use "saved-uis"
 local simple_chat = use "simple-chat"
+local simple_home = use "simple-home"
 
 type Size = { width: number, height: number }
 type Props = {
 	app: any,
 	state: any,
+	custom: any,
 	n: number,
 	chat: any,
 	copy: any,
@@ -42,6 +44,7 @@ return component {
 	when = "Simple's shell only: it hears what those send.",
 	props = {
 		["app"] = "the shell's `app`",
+		["custom"] = "the saved UI to show full width on Home",
 		["state"] = "the shell's state",
 		["n"] = "the place of the chat shown in the shell's list, or a new one's",
 		["chat"] = "the chat shown, once started",
@@ -91,6 +94,13 @@ return component {
 				narrow = width < NARROW,
 				mac = app.window.platform == "macos",
 			}
+		elseif state.home and state.app then
+			-- An activity covers Home. Stop watching the archive until it returns.
+			return ui.row {}
+		elseif props.custom then
+			return ui.mount { props.custom.id, id = "shown", props = { shown = true } }
+		elseif state.home then
+			return simple_home { id = "home", start = state.start, service = service, width = width }
 		end
 		local seat: number | string, room: number?, talk: any = n, nil, nil
 		if copy then
