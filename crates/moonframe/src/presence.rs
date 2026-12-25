@@ -15,7 +15,7 @@ mod looks;
 // keep-sorted end
 
 pub(crate) use {
-    held::{Hold, may_act},
+    held::{Hold, may_act, still_may_act},
     looks::{COLORS, CURSORS, pick},
 };
 
@@ -386,6 +386,7 @@ impl crate::app::MoonframeApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        still_may_act(who)?;
         if self.agent_plan(asked, reference, act, cx).as_ref() != Ok(plan) {
             return Err(
                 "the view changed on the way there, and nothing was done: look again".to_owned(),

@@ -116,8 +116,14 @@ fn a_row_of_a_list_comes_into_view_too(cx: &mut TestAppContext) {
 fn the_user_clicking_there_pauses_the_agent_and_the_pill_lets_it_go_on(cx: &mut TestAppContext) {
     let mut window = open(cx, CHORES);
     window.ticks("pausing", "chore-1", "[ ] Chore 1");
+    let next = window.reference("button", "[ ] Chore 2");
+    let (plan, _) = window.goes("pausing", &next);
+    window.settle();
     let own = window.bounds("chore-3").center();
     window.click_at(own);
+    // It was let go on before the click, and still does nothing.
+    let error = window.acts("pausing", &next, &plan).unwrap_err();
+    assert!(error.contains("paused"), "{error}");
     // Their click does what it says, and the agent waits.
     assert!(window.log().ends_with("|chore-3"));
     assert!(window.shows("agent-Resume"));

@@ -69,6 +69,12 @@ pub(crate) fn may_act(who: &str) -> Result<(), String> {
     may_act_within(who, WAITS)
 }
 
+/// Whether `who` may act right now, waiting for nobody: for the window's
+/// thread, where no press of the user's can come between this and the act.
+pub(crate) fn still_may_act(who: &str) -> Result<(), String> {
+    may_act_within(who, Duration::ZERO)
+}
+
 fn may_act_within(who: &str, waits: Duration) -> Result<(), String> {
     let until = Instant::now() + waits;
     let mut now = held();

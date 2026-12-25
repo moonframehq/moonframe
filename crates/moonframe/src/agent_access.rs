@@ -14,8 +14,9 @@
 //! user first (`asks`), as a command does.
 //!
 //! An agent asks before each tool as its mode says; the chat provider's
-//! `builds` spares the user that. The server is a program of the agent's, so it asks the running app over a
-//! socket. A mod that offers nothing is out of reach, whatever is asked.
+//! `builds` spares the user that. The server is a program of the agent's, so
+//! it asks the running app over a socket. A mod that offers nothing is out of
+//! reach, whatever is asked.
 
 use {
     crate::{
@@ -355,8 +356,9 @@ fn run(windows: &Windows, who: &str, asked: Run) -> Result<String, String> {
     } else {
         unasked()?;
     }
-    let of = name.clone();
+    let (of, who) = (name.clone(), who.to_owned());
     windows.on(Which::At(window), WAIT, move |app, _, cx| {
+        presence::still_may_act(&who)?;
         // The yes is for what was asked: what it is about may have changed
         // since, or the mod itself.
         if app.agent_question(&name, &command, value.as_deref()) != question {
