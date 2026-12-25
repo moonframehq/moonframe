@@ -261,7 +261,7 @@ class CleanupNeedsTheHook(unittest.TestCase):
     """Our own jobs fail on a runner whose hook is missing or stale, so one
     cannot quietly take forks' work."""
 
-    def cleans(self, hook):
+    def cleans(self, hook, **more):
         with tempfile.TemporaryDirectory() as checkout:
             checkout = Path(checkout)
             (checkout / "scripts").mkdir()
@@ -272,7 +272,7 @@ class CleanupNeedsTheHook(unittest.TestCase):
             subprocess.run([*git, "init", "-q"], check=True)
             subprocess.run([*git, "add", "."], check=True)
             subprocess.run([*git, "commit", "-q", "--no-gpg-sign", "-m", "checkout"], check=True)
-            env = {**os.environ, "ACTIONS_RUNNER_HOOK_JOB_STARTED": hook(checkout)}
+            env = {**os.environ, "ACTIONS_RUNNER_HOOK_JOB_STARTED": hook(checkout), **more}
             return subprocess.run([ROOT / "scripts/ci-clean-self-hosted.sh"], cwd=checkout, env=env,
                                   capture_output=True).returncode == 0
 
@@ -290,6 +290,19 @@ class CleanupNeedsTheHook(unittest.TestCase):
             old.chmod(0o755)
             return str(old)
         self.assertFalse(self.cleans(stale))
+
+    def test_a_job_builds_without_a_cache_out_of_reach(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        wrapper, job_env = folder / "sccache-wrap", folder / "env"
+        failed = "echo 'sccache: error: Server startup failed: %s' >&2; exit 2"
+        for does, off in (("exit 0", False), (failed % "Address in use", False),
+                          (failed % "cache storage failed to read", True)):
+            wrapper.write_text(f'#!/bin/sh\n[ "$1" = --start-server ] || exit 1\n{does}\n')
+            wrapper.chmod(0o755)
+            job_env.write_text("")
+            self.assertTrue(self.cleans(lambda checkout: str(checkout / "scripts/ci-runner-job-started.sh"),
+                                        RUSTC_WRAPPER=str(wrapper), GITHUB_ENV=str(job_env)))
+            self.assertEqual(job_env.read_text(), "RUSTC_WRAPPER=\n" if off else "", does)
 
 
 class JobCompletedHook(unittest.TestCase):

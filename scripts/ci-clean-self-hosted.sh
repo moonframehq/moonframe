@@ -36,6 +36,15 @@ if [[ -n "${GITHUB_PATH:-}" && -x "$brew_bin/python3" ]] &&
   printf '%s\n' "$brew_bin" >> "$GITHUB_PATH"
 fi
 
+# sccache answers for every compiler call, and refuses them all when it starts
+# while the shared cache is out of reach. That cache only saves time, so such
+# a job builds without it: an empty RUSTC_WRAPPER turns the runner's off.
+if [[ -n "${RUSTC_WRAPPER:-}" && -n "${GITHUB_ENV:-}" ]] &&
+  ! said=$("$RUSTC_WRAPPER" --start-server 2>&1) && [[ $said != *"Address in use"* ]]; then
+  echo "::warning::${RUNNER_NAME:-This runner} can't use its compile cache, so this job builds without it: $(grep -m 1 . <<<"$said" || true)"
+  printf 'RUSTC_WRAPPER=\n' >> "$GITHUB_ENV"
+fi
+
 git clean -ffdx -e /target/
 git reset --hard --quiet HEAD
 
