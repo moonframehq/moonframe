@@ -30,6 +30,9 @@ env:
   CARGO_TERM_COLOR: always
   # Smaller caches and faster builds; panics still report file and line.
   CARGO_PROFILE_DEV_DEBUG: '0'
+  # rust-cache sets this on hosted runners; our own skip it, and there
+  # incremental caches only grow target/: each commit rebuilds what changed.
+  CARGO_INCREMENTAL: '0'
 
 defaults:
   run:
