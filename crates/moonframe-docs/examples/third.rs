@@ -16,7 +16,7 @@ use {
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const PAGE: usize = 200;
 const WINDOW: usize = ListWindow::FIRST.len;
-const LIBRARY: &str = include_str!("../../../examples/commonplace/mods/library/main.luau");
+const LIBRARY: &str = include_str!("../../../apps/commonplace/mods/library/main.luau");
 
 // Wrap the shipped callback without copying its implementation. Fail if
 // source changes make the insertion point ambiguous.
@@ -50,11 +50,11 @@ fn open(library: &str) -> Result<(tempfile::TempDir, Workspace)> {
     for (path, source) in [
         (
             "main.luau",
-            include_str!("../../../examples/commonplace/main.luau"),
+            include_str!("../../../apps/commonplace/main.luau"),
         ),
         (
             "style.luau",
-            include_str!("../../../examples/commonplace/style.luau"),
+            include_str!("../../../apps/commonplace/style.luau"),
         ),
         ("mods/library/main.luau", library),
         (
@@ -63,7 +63,7 @@ fn open(library: &str) -> Result<(tempfile::TempDir, Workspace)> {
         ),
         (
             "components/note-page.luau",
-            include_str!("../../../examples/commonplace/components/note-page.luau"),
+            include_str!("../../../apps/commonplace/components/note-page.luau"),
         ),
         (
             "components/icon-button.luau",

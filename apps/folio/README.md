@@ -34,7 +34,7 @@ so restarting the provider recovers edits still waiting to be written.
 Edit the files elsewhere and the list follows.
 
 ```sh
-moonframe app link examples/folio   # from the repository
+moonframe app link apps/folio   # from the repository
 moonframe --profile folio
 ```
 

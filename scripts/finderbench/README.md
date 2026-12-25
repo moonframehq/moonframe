@@ -41,7 +41,7 @@ view with the preview pane closed. The windows and row heights differed.
 
 1. Build `cargo build --locked --release -p moonframe-app --bin moonframe`.
    In the VM, create a scratch directory, copy in `target/release/moonframe`
-   and `selection.swift`, and copy `examples/cabinet` as `cabinet` with the
+   and `selection.swift`, and copy `apps/cabinet` as `cabinet` with the
    contents of `app/components/` merged into `cabinet/components/`.
 2. In that scratch directory, run the following once in the guest:
 

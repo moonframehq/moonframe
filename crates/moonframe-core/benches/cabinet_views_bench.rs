@@ -4,7 +4,7 @@
 //!
 //!   cargo bench --locked -p moonframe-core --bench cabinet_views_bench
 //!
-//! `MOONFRAME_CABINET=DIR` loads another copy of examples/cabinet, so two
+//! `MOONFRAME_CABINET=DIR` loads another copy of apps/cabinet, so two
 //! versions of its mods can be measured back to back with one build.
 
 use {
@@ -57,7 +57,7 @@ fn running() -> Data {
 fn open() -> BenchResult<Workspace> {
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let cabinet = std::env::var_os("MOONFRAME_CABINET")
-        .map_or_else(|| repo.join("examples/cabinet"), PathBuf::from);
+        .map_or_else(|| repo.join("apps/cabinet"), PathBuf::from);
     let mut workspace = Workspace::open(Roots::new([repo.join("app"), cabinet]), false);
     workspace.set_host("providers", running());
     Ok(workspace)
@@ -106,7 +106,7 @@ fn bench(label: &str, tool: &str, key: &str, publish: impl Fn(usize) -> Data) ->
 
 fn main() -> BenchResult {
     let sample: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../examples/cabinet/providers/catalog/published.json"
+        "../../../apps/cabinet/providers/catalog/published.json"
     ))?;
     println!("=== Cabinet tool views ===");
     bench(
