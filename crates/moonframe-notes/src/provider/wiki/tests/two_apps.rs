@@ -341,3 +341,26 @@ fn only_the_readers_named_read_the_notes() {
         assert!(view(&seen, from, "note").unwrap()["text"].is_string());
     }
 }
+
+#[test]
+fn a_lock_file_that_is_a_link_is_left_alone() {
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink;
+    #[cfg(windows)]
+    use std::os::windows::fs::symlink_file as symlink;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    drop(start(&root));
+    let theirs = temp.path().join("theirs");
+    fs::write(&theirs, "theirs").unwrap();
+    let lock = root.join(".commonplace/wiki/run.lock");
+    fs::create_dir_all(lock.parent().unwrap()).unwrap();
+    let _ = fs::remove_file(&lock);
+    if symlink(&theirs, &lock).is_err() {
+        // Windows lets only some accounts make links.
+        return;
+    }
+    let mut app = start(&root);
+    assert_eq!(begin(&mut app, "Rollei")["ok"], false);
+    assert_eq!(fs::read_to_string(&theirs).unwrap(), "theirs");
+}

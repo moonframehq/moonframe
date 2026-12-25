@@ -147,6 +147,9 @@ impl Inner {
         options.create(true).truncate(false).write(true);
         no_follow(&mut options);
         let file = options.open(&self.path)?;
+        if !file.metadata()?.is_file() {
+            return Err(Error::Invalid(format!("{LOCK_FILE} is not a plain file")));
+        }
         for attempt in 0..ATTEMPTS {
             if attempt > 0 {
                 thread::sleep(BACKOFF);
@@ -179,6 +182,9 @@ impl Inner {
         let Ok(file) = options.open(&self.path) else {
             return Going::No;
         };
+        if !file.metadata().is_ok_and(|meta| meta.is_file()) {
+            return Going::No;
+        }
         match file.try_lock_shared() {
             Ok(()) if file.metadata().is_ok_and(|meta| meta.len() > 0) => Going::CutShort,
             Err(TryLockError::WouldBlock) => Going::Elsewhere,
@@ -216,10 +222,16 @@ impl Inner {
 }
 
 /// Never through a link: one planted here would lock, or make, a file
-/// anywhere.
+/// anywhere. Unix refuses to open one; Windows opens the link itself, which
+/// is no plain file, so whoever opens it looks.
 fn no_follow(options: &mut OpenOptions) {
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::custom_flags(options, libc::O_NOFOLLOW);
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        std::os::windows::fs::OpenOptionsExt::custom_flags(options, FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    #[cfg(not(any(unix, windows)))]
     let _ = options;
 }
