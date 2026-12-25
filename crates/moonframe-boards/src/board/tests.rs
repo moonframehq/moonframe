@@ -371,3 +371,36 @@ fn what_stands_on_a_moved_item_follows_or_goes() {
     }
     assert!(board.there("l").is_some() && field(&board, "b", "layer") == "top");
 }
+
+#[test]
+fn the_largest_change_can_be_undone_whole() {
+    let mut board = plan();
+    let before = board.count();
+    // As much is gone already as may be kept.
+    for round in 0..3 {
+        let ids: Vec<String> = (0..MOST_OPS).map(|n| format!("s{round}-{n}")).collect();
+        let put: Vec<Value> = ids.iter().map(|id| shape(id, 0)).collect();
+        let remove: Vec<Value> = ids
+            .iter()
+            .map(|id| json!({ "op": "remove", "id": id }))
+            .collect();
+        for ops in [put, remove] {
+            board
+                .apply(&change("ann", board.revision(), ops.into()))
+                .unwrap();
+        }
+    }
+    assert_eq!(board.count(), before);
+    let Ok(Drafted::New(draft)) = board.undo("ann", "back", false) else {
+        panic!("nothing to undo");
+    };
+    board.keep(draft);
+    assert_eq!(board.count(), before + MOST_OPS);
+    assert_eq!(field(&board, "s2-0", "page"), "p");
+}
+
+#[test]
+fn a_view_refuses_a_gesture_of_more_than_a_change_takes() {
+    let view = include_str!("../../../../app/components/board-data.luau");
+    assert!(view.contains(&format!("MOST_OPS = {MOST_OPS}\n")));
+}

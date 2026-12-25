@@ -12,6 +12,11 @@ const POINTER: Pixels = px(26.);
 const TIP: Pixels = px(3.5);
 /// How far the outline is from the element.
 const OUT: Pixels = px(3.);
+/// How far a pill is from the view's top or foot, how much of its height it
+/// takes with some room, and how wide it may be.
+const PILL_IN: Pixels = px(16.);
+const PILL_ROW: Pixels = px(40.);
+const PILL_WIDE: Pixels = px(360.);
 /// How far a click's ring spreads.
 const SPREAD: f32 = 12.;
 
@@ -29,6 +34,7 @@ impl MoonframeApp {
         let now = Instant::now();
         let mut moving = false;
         let mut drawn: Vec<AnyElement> = Vec::new();
+        let mut pills = Vec::new();
         for agent in self.presence.agents.borrow().iter() {
             let hold = held::of(&agent.who);
             let looks = looks::of(&agent.who);
@@ -37,7 +43,10 @@ impl MoonframeApp {
                 moving |= !still && agent.moves(now);
                 drawn.extend(agent.outline(color, now, still, cx));
             }
-            drawn.extend(agent.pill(&looks, color, hold, cx));
+            if let Some(area) = agent.area {
+                let top = clear(area, agent.pill_on_top, &mut pills);
+                drawn.push(agent.pill((area, top), &looks, color, hold, cx));
+            }
             if hold.is_none() {
                 drawn.extend(agent.pointer(&looks, color, now, cx));
             }
@@ -64,6 +73,25 @@ impl MoonframeApp {
                 .into_any_element(),
         )
     }
+}
+
+/// Where the top of a pill in `area` goes: past those `taken`, so that each
+/// agent's buttons can be reached, further into the view.
+fn clear(area: Bounds<Pixels>, on_top: bool, taken: &mut Vec<Point<Pixels>>) -> Pixels {
+    let middle = area.center().x;
+    let (mut top, step) = if on_top {
+        (area.top() + PILL_IN, PILL_ROW)
+    } else {
+        (area.bottom() - PILL_IN - PILL_ROW + px(4.), -PILL_ROW)
+    };
+    let over = |top: Pixels, at: &Point<Pixels>| {
+        (at.x - middle).abs() < PILL_WIDE && (at.y - top).abs() < PILL_ROW
+    };
+    while taken.iter().any(|at| over(top, at)) {
+        top += step;
+    }
+    taken.push(point(middle, top));
+    top
 }
 
 impl Agent {
@@ -184,12 +212,12 @@ impl Agent {
     /// top.
     fn pill(
         &self,
+        (area, top): (Bounds<Pixels>, Pixels),
         looks: &looks::Looks,
         color: Hsla,
         hold: Option<Hold>,
         cx: &mut Context<MoonframeApp>,
-    ) -> Option<AnyElement> {
-        let area = self.area?;
+    ) -> AnyElement {
         let theme = cx.theme();
         let (muted, hover, border) = (theme.muted_foreground, theme.secondary, theme.border);
         let (back, front) = (theme.popover, theme.popover_foreground);
@@ -260,20 +288,14 @@ impl Agent {
                 .inset_0(),
             )
             .child(crate::browser::cover());
-        Some(
-            div()
-                .absolute()
-                .left(area.origin.x)
-                .top(if self.pill_on_top {
-                    area.top() + px(16.)
-                } else {
-                    area.bottom() - px(52.)
-                })
-                .w(area.size.width)
-                .flex()
-                .justify_center()
-                .child(pill)
-                .into_any_element(),
-        )
+        div()
+            .absolute()
+            .left(area.origin.x)
+            .top(top)
+            .w(area.size.width)
+            .flex()
+            .justify_center()
+            .child(pill)
+            .into_any_element()
     }
 }

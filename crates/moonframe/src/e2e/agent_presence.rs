@@ -98,6 +98,28 @@ fn an_agent_ticks_boxes_that_come_into_view_first(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn agents_in_one_view_have_pills_that_do_not_cover_each_other(cx: &mut TestAppContext) {
+    let mut window = open(cx, CHORES);
+    let who = ["beside-1", "beside-2", "beside-3"];
+    for (who, chore) in who.into_iter().zip(["chore-1", "chore-2", "chore-3"]) {
+        window.ticks(who, chore, &chore.replace("chore-", "[ ] Chore "));
+    }
+    let app = window.app.clone();
+    let pills = window.cx.read_entity(&app, |app, _| app.presence.pills());
+    assert_eq!(pills.len(), who.len());
+    for (at, pill) in pills.iter().enumerate() {
+        for other in &pills[at + 1..] {
+            assert!(!pill.intersects(other), "{pill:?} and {other:?}");
+        }
+    }
+    // Each has its own buttons, where it is drawn.
+    let last = pills[2];
+    window.click_at(point(last.right() - px(20.), last.center().y));
+    assert!(may_act(who[2]).unwrap_err().contains("stopped"));
+    assert!(may_act(who[0]).is_ok() && may_act(who[1]).is_ok());
+}
+
+#[gpui_kit::test]
 fn a_row_of_a_list_comes_into_view_too(cx: &mut TestAppContext) {
     let mut window = open(cx, LISTED);
     window.ticks("listed", "chore-3", "[ ] Chore 3");

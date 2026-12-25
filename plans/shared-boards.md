@@ -141,7 +141,7 @@ one writer at a time, but for a part and not for the whole:
   since. Removed items are kept for that, the newest 1,000 of a board.
 - A change's `id` makes sending it twice harmless.
 - Pointers, drafts and who is here are sent live and never saved.
-- Limits: 5,000 items and 8 MiB a board, 500 operations a change.
+- Limits: 5,000 items and 8 MiB a board, 900 operations a change.
 
 **The code** of a window still has one writer: its own chat, unless you hand it
 over. Agents of other chats change the board.

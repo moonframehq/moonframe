@@ -6,8 +6,9 @@ use {
     serde_json::{Value, json},
 };
 
-/// Operations one change may hold.
-pub const MOST_OPS: usize = 500;
+/// Operations one change may hold: what it removes is kept for undo
+/// (`MOST_GONE`). `board-data.luau` refuses a gesture of more.
+pub const MOST_OPS: usize = 900;
 
 /// What a writer wants done: all of it is, or none.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

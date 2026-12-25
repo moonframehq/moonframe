@@ -319,6 +319,13 @@ impl Presence {
         press.is_some_and(|press| self.pause(|agent| agent.is_at(press)))
     }
 
+    /// Where the pills are drawn.
+    #[cfg(test)]
+    pub(crate) fn pills(&self) -> Vec<Bounds<Pixels>> {
+        let agents = self.agents.borrow();
+        agents.iter().filter_map(|agent| agent.pill.get()).collect()
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.agents.borrow().is_empty()
     }

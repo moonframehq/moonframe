@@ -491,3 +491,31 @@ fn pages_given_instead_of_a_board_are_the_users_to_change() {
         "{told:?}"
     );
 }
+
+#[test]
+fn a_gesture_of_too_much_is_refused_before_it_shows() {
+    let (_dir, mut ws) = shown();
+    // As much as one message holds at a time.
+    for (revision, some) in [(4, 0..450), (5, 450..901)] {
+        let shapes: String = some
+            .map(|n| shape(&format!("s{n}"), n, "Many") + ",")
+            .collect();
+        hear(&mut ws, ONE, &news(revision, &shapes, ""));
+    }
+    let delete = |count: usize| {
+        let ids: String = (0..count).map(|n| format!("\"s{n}\",")).collect();
+        format!("{{ deleted = {{ {ids} }} }}")
+    };
+    tell(&mut ws, ONE, &delete(901));
+    let now = look(&ws, "window-1");
+    assert!(
+        now.contains("too much at once") && now.contains("903 shapes"),
+        "{now}"
+    );
+    assert!(sent(&mut ws).is_empty());
+    // As much as one change takes goes, and the note with it.
+    tell(&mut ws, ONE, &delete(900));
+    let now = look(&ws, "window-1");
+    assert!(!now.contains("too much") && now.contains("s900"), "{now}");
+    assert_eq!(sent(&mut ws).len(), 1);
+}

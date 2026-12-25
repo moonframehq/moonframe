@@ -41,6 +41,11 @@ export type View = {
 	sent: { board: string, items: string, taken: boolean? }?,
 }
 
+-- Operations the provider takes as one change (crates/moonframe-boards), and
+-- values one message holds, with some room for the rest of it.
+local MOST_OPS = 900
+local MOST_VALUES = 9500
+
 -- The boards on show, by board and view.
 local boards: { [string]: Held } = {}
 
@@ -274,6 +279,19 @@ local function fresh(held: Held): string
 	return `{held.view}-{held.count}`
 end
 
+-- Whether a gesture is more than one change takes: it is done whole or not at
+-- all, so that one undo takes all of it back.
+local function too_much(ops: { Op }): boolean
+	local values = 0
+	for _, op in ops do
+		values += 6
+		for _ in op.fields or {} do
+			values += 1
+		end
+	end
+	return #ops > MOST_OPS or values > MOST_VALUES
+end
+
 -- What to tell the provider of the gesture: nothing, or one change.
 local function flush(held: Held): { any }
 	if #held.queue == 0 then
@@ -492,6 +510,12 @@ local function update(state: any, msg: any, props: any, step: (any, any, any, He
 		return { ask { [msg] = fresh(held) } }
 	end
 	local sends = step(state, msg, drawn, held)
+	if too_much(held.queue) then
+		held.queue = {}
+		changed(held)
+		state.problem = "That changes too much at once. Select fewer shapes."
+		return sends
+	end
 	for _, send in flush(held) do
 		table.insert(sends, send)
 	end

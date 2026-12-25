@@ -6,7 +6,7 @@ use {
         Acting, Flow, Reading, ViewAct, Visited, action, click, copied, disabled_control, fill,
         parse_reference, spare,
     },
-    crate::{Action, Node, Workspace},
+    crate::{Action, Data, Input, Node, Workspace},
 };
 
 /// The element an act is for.
@@ -132,25 +132,36 @@ impl Workspace {
         act: &ViewAct,
         acting: &Acting,
     ) -> Option<String> {
-        let (from, copies, sends) = match acting {
-            Acting::Send { owner, action } => (owner, None, Some(action.clone())),
-            Acting::Copy { owner, text, then } => (owner, Some(text), then.clone()),
+        let (from, copies, sends, field) = match acting {
+            Acting::Send { owner, action } => (owner, None, Some(action.clone()), false),
+            Acting::Copy { owner, text, then } => (owner, Some(text), then.clone(), false),
             Acting::FieldKey {
                 owner,
                 to,
                 msg: Some(msg),
+                ..
+            }
+            | Acting::Fill {
+                owner,
+                to,
+                change: Some(msg),
                 ..
             } => {
                 let sends = Action::Send {
                     to: to.clone(),
                     msg: msg.clone(),
                 };
-                (owner, None, Some(sends))
+                (owner, None, Some(sends), true)
             },
             _ => return None,
         };
         let same = |node: &Node| {
-            (sends.is_some() && action(node) == sends.as_ref())
+            let does = action(node);
+            (sends.is_some() && does == sends.as_ref())
+                || (field
+                    && does
+                        .zip(sends.as_ref())
+                        .is_some_and(|(does, sends)| says(does, sends)))
                 || (copies.is_some() && copied(node) == copies)
         };
         let asked = |at: &Visited<'_>| {
@@ -186,6 +197,31 @@ impl Workspace {
             })
         })
     }
+}
+
+/// Whether the control that `does` sends what a field makes of `sends`,
+/// whatever it holds: only the host knows that, and it may change by then.
+fn says(does: &Action, sends: &Action) -> bool {
+    let (
+        Action::Send { to, msg },
+        Action::Send {
+            to: field,
+            msg: sent,
+        },
+    ) = (does, sends)
+    else {
+        return false;
+    };
+    let bare = |msg: &Data| match msg {
+        Data::Map(entries) => {
+            let mut entries = entries.clone();
+            entries.remove("value");
+            entries.remove("caret");
+            Some(entries)
+        },
+        _ => None,
+    };
+    to == field && bare(msg).is_some_and(|msg| Some(msg) == bare(&Input::message(sent, "")))
 }
 
 fn asks(node: &Node) -> Option<&String> {
