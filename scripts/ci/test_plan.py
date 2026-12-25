@@ -7,7 +7,7 @@ import tomllib
 import unittest
 
 from framework import command
-from plan import MAC, PACKAGE, PRODUCTS, ROOT, TYPED, consumers, plan, required_jobs
+from plan import MAC, PACKAGE, PRODUCTS, ROOT, TYPED, consumers, luau_app, plan, required_jobs
 
 
 def selected(*paths):
@@ -262,6 +262,20 @@ class Selection(unittest.TestCase):
         self.assertEqual(ex_provider["examples"], ["audience"])
         self.assertTrue(ex_provider["ui"])
         self.assertFalse(ex_provider["build"] or ex_provider["products"])
+
+    def test_a_luau_app_in_apps_is_checked_as_a_profile(self):
+        for path in ("apps/folio/main.luau", "apps/folio/providers/library/provider.toml"):
+            jobs = plan([path])
+            self.assertEqual(jobs["examples"], ["folio"], path)
+            self.assertTrue(jobs["ui"], path)
+            self.assertFalse(jobs["build"] or jobs["products"] or jobs["smoke"], path)
+        self.assertEqual(plan(["apps/folio/moonframe.toml"])["package"], ["linux", "macos", "windows"])
+
+    def test_every_folder_in_apps_is_a_product_or_a_luau_app(self):
+        folders = {p.name for p in (ROOT / "apps").iterdir() if p.is_dir()}
+        luau = {name for name in folders if luau_app("apps", name)}
+        self.assertEqual(folders - luau, set(PRODUCTS))
+        self.assertFalse(luau & set(PRODUCTS))
 
     def test_no_tracked_file_unexpectedly_triggers_full_fallback(self):
         # Only the core CI planner/runner scripts should force a full run.

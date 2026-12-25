@@ -1,6 +1,6 @@
 # Infinite Cabinet and Living Lenses
 
-Design and execution plan · baseline `0445a0e6` · **proposal, not a shipped feature**. [Interactive study and five boards](../design/cabinet/atlas/README.md) · [earlier roadmap](cabinet-next.md) · [current app](../examples/cabinet/README.md) · [thumbnail measurements](../scripts/thumbbench/README.md).
+Design and execution plan · baseline `0445a0e6` · **proposal, not a shipped feature**. [Interactive study and five boards](../design/cabinet/atlas/README.md) · [earlier roadmap](cabinet-next.md) · [current app](../apps/cabinet/README.md) · [thumbnail measurements](../scripts/thumbbench/README.md).
 
 **First cut — [replay and measurements](../scripts/atlasbench/README.md):** `just atlasbench` shares the prototype fixture with native identity and camera tests. List and thumbnail demand now share one typed, revision-checked projection. The camera remains a test model; these results do not cover GPU uploads or displayed pixels. Next: connect a one-folder viewport to the host and run the pixel-sink experiment independently.
 
@@ -26,12 +26,12 @@ The designs share a quiet header, a visible path, a single selection summary and
 
 ## What to reuse and what to replace
 
-At this baseline `moonframe-fs` already has staged metadata, virtual rows, watchers, independent transfer work, a bounded worker pool and cached PNG paths. `examples/cabinet/mods/browser/main.luau` owns selection and viewport messages; `components/cabinet-icons.luau` presents image paths. `providers/catalog` is an opt-in SQLite process; history is a scan diff. ACP/MCP has a narrower, revocable current-folder grant. None of these is a cross-directory spatial index, content authorization for arbitrary renderers or proof of presentation latency.
+At this baseline `moonframe-fs` already has staged metadata, virtual rows, watchers, independent transfer work, a bounded worker pool and cached PNG paths. `apps/cabinet/mods/browser/main.luau` owns selection and viewport messages; `components/cabinet-icons.luau` presents image paths. `providers/catalog` is an opt-in SQLite process; history is a scan diff. ACP/MCP has a narrower, revocable current-folder grant. None of these is a cross-directory spatial index, content authorization for arbitrary renderers or proof of presentation latency.
 
 - Retain `listing.rs` and `dir.rs` for ordinary browsing. Build an adapter from the same entries; don't serialize all rows to Luau. The current `discover.rs` Unix ID mixes device and inode, other platforms may have no ID. It is not a durable globally unique directory-entry key.
 - Keep `viewport.rs` listing revision checks, `thumbs/{safe_open,scheduler,decode,cache}.rs` and the existing `ui.image` fallback. Add a bounded pixel result path before removing PNG from the first-paint path. The existing memory LRU indexes disk outputs; it isn't a GPU cache.
 - Reuse `crates/moonframe-core/src/node/pointer.rs`, stack wheel/pinch and `Area`, `crates/moonframe/src/render/{viewer,list}.rs`, `render/list/sync.rs`, `motion.rs` and `motion/{lists,reduce}.rs`. A one-dimensional list is insufficient for overlapping 2D fragments. Do not reinterpret list indices as coordinates.
-- Read `examples/cabinet/providers/catalog/{catalogdb,catalog}.py` through an adapter for authorized roots; no competing catalog writer. If the parallel native disk-map experiment lands, adapt its aggregates and treemap layout to the projection contract below. Do not introduce a second recursive walker for the Space tab. An independently scanned root must be offered as a new scope, not silently mixed with an existing filter.
+- Read `apps/cabinet/providers/catalog/{catalogdb,catalog}.py` through an adapter for authorized roots; no competing catalog writer. If the parallel native disk-map experiment lands, adapt its aggregates and treemap layout to the projection contract below. Do not introduce a second recursive walker for the Space tab. An independently scanned root must be offered as a new scope, not silently mixed with an existing filter.
 - Keep static UI, menus, consent, shortcuts and tool panels in Luau. Native Rust owns spatial queries, identity, byte accounting, decoding and effects. No new required AI dependency. Keep the data and layout core independent of GPUI and Rune. Proposed names below are internal working names, not declarations in `types/moonframe.d.luau`.
 
 ## Model and ownership
@@ -161,7 +161,7 @@ Each row is independently reviewable. Gate the new surface behind an app develop
 | Cut | Deliverables and proposed ownership | Depends on | Exit / rollback |
 | --- | --- | --- | --- |
 | 0 · Baseline | `scripts/thumbbench`, `scripts/finderbench`, new deterministic camera/lens input trace, 36-print identity manifest, 20k distinct-photo corpus manifest and offline large synthetic tree | None | Current-build distributions and raw data recorded. Keep traces without private paths. |
-| 1 · Shared state | Pure Rust session/identity module beside `moonframe-fs`, small Luau bridge in `examples/cabinet/mods/browser/`, geometry/property tests | 0 | List and Atlas read identical membership; no duplicate writer. Old List path remains switchable. |
+| 1 · Shared state | Pure Rust session/identity module beside `moonframe-fs`, small Luau bridge in `apps/cabinet/mods/browser/`, geometry/property tests | 0 | List and Atlas read identical membership; no duplicate writer. Old List path remains switchable. |
 | 2A · Spatial slice | Pure page index, anchor math, native viewport host and test scene for **one authorized directory**; gesture capture and accessible Fit | 1 | Zoom, pan, click, resize and restore with fake tiles on both renderers or explicit List fallback. No decoding required. |
 | 2B · First pixel | `thumbs` pixel sink, host upload queue, visible-range telemetry, test decoder, disk path as control | 0, identity from 1 | Actual first correct pixels measured with matched images. Disable sink to roll back. |
 | 3 · Infinite Cabinet | Combine 2A and 2B, add nested cells, progressive covers, tier transitions, detail crop tiles, filmstrip and memory pressure handling | 2A + 2B | Follow a print into Detail, return at the same anchor, reverse fling and close tab without stale pixels or work. |

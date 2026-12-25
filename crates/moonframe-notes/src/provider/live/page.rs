@@ -72,7 +72,7 @@ impl Rig {
             fs::write(file, text).unwrap();
         };
         let page = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../examples/commonplace/components/note-page.luau");
+            .join("../../apps/commonplace/components/note-page.luau");
         write("main.luau", SHELL);
         write("mods/workspace/main.luau", HOST);
         write(

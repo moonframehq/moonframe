@@ -16,7 +16,7 @@ fn cabinet() -> (tempfile::TempDir, Workspace) {
         root.join("app"),
         [],
         Some(AppLayer {
-            path: root.join("examples/cabinet"),
+            path: root.join("apps/cabinet"),
             keep: Vec::new(),
         }),
         None,

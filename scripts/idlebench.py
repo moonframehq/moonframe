@@ -24,6 +24,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import tabbench  # noqa: E402
+from profiles import profiles  # noqa: E402
 
 REPO = tabbench.REPO
 SLOW = re.compile(r"WARN.*moonframe::perf.*?: (.*)$")
@@ -51,7 +52,7 @@ def measure(name, args, out):
     command = [args.binary, "--user", str(user), "--release"]
     if name != "app":
         try:
-            tabbench.link_app(args.binary, user, env, REPO / "examples" / name)
+            tabbench.link_app(args.binary, user, env, profiles()[name])
         except subprocess.CalledProcessError:
             return {"app": name, "error": "could not be linked as a profile"}
         command += ["--profile", name]
@@ -119,16 +120,12 @@ def main():
     args = parse_args()
     if not Path(args.binary).exists():
         sys.exit(f"idlebench: no {args.binary}; build it with: cargo build --release -p moonframe-app --features profiler")
-    examples = sorted(
-        path.parent.name
-        for path in (REPO / "examples").glob("*/moonframe.toml")
-        if "[app]" in path.read_text()
-    )
+    examples = sorted(profiles())
     names = ["app", *examples] if args.all else list(args.apps) or ["app"]
     # Only names of apps here: never a path, which could reach outside.
     unknown = [name for name in names if name != "app" and name not in examples]
     if unknown:
-        sys.exit(f"idlebench: no example app named {', '.join(unknown)}; these are: {', '.join(examples)}")
+        sys.exit(f"idlebench: no app named {', '.join(unknown)}; these are: {', '.join(examples)}")
     # Absolute: the app takes only an absolute MOONFRAME_FRAME_LOG.
     out = Path(args.out).resolve() if args.out else Path(tempfile.mkdtemp(prefix="idlebench-"))
     out.mkdir(parents=True, exist_ok=True)

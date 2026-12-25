@@ -164,9 +164,13 @@ impl Native for Player {
 /// The app's folder with the providers only this host has. The same profile
 /// still opens elsewhere without them.
 fn app_dir(data: &Path, app: &str, natives: &[&str]) -> io::Result<PathBuf> {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples")
-        .join(app);
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let shipped = repo.join("apps").join(app);
+    let source = if shipped.is_dir() {
+        shipped
+    } else {
+        repo.join("examples").join(app)
+    };
     storage::stage(&source, data, app, natives)
 }
 

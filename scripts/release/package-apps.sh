@@ -76,7 +76,8 @@ which=(names)
 apps=$("$python" scripts/release/apps.py "${which[@]}" | tr -d '\r')
 [[ -n $apps ]] || { echo "no app has a [release] table" >&2; exit 1; }
 for name in $apps; do
-    "$binary" --user "$user" app link "examples/$name" --yes >/dev/null
+    folder=$("$python" -B scripts/profiles.py find "$name" | tr -d '\r')
+    "$binary" --user "$user" app link "$folder" --yes >/dev/null
     bundle=$(DIST=$out MOONFRAME_BINARY=$binary MOONFRAME_USER=$user \
         scripts/bundle-app.sh "$work/bundle" "$name" | tail -1)
     if [[ $(uname -s) == Darwin ]]; then
