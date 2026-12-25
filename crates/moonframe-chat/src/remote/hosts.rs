@@ -80,7 +80,7 @@ impl Hosts {
     }
 
     /// As the computer `id` had said it has `agents`.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(super) fn found(&mut self, id: &str, agents: &[&str]) {
         let offers = offers::parse(&agents.join("\n"));
         self.looks.insert(id.to_owned(), Look::Ready(offers));
