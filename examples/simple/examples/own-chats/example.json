@@ -1,0 +1,45 @@
+{
+ "order": 2,
+ "title": "Find any chat you had",
+ "kind": "Your chats",
+ "icon": "messages-square",
+ "reply": "Every chat you had with an agent on this computer, in one table. Search what was said, or click one to read it.",
+ "mod": "own-chats",
+ "next": {
+  "label": "Show this week's chats",
+  "prompt": "Show me a table with all my chats of this week.",
+  "placeholder": "Or say which chats to find"
+ },
+ "shown": 1,
+ "steps": [
+  {
+   "ask": "Show me every chat I had with an agent, wherever I had it.",
+   "answer": "Here they are, newest first: yours in Simple, and those Claude Code, Codex, Copilot, Gemini, OpenCode and Pi keep on this computer.\n\n**Search what was said**, click a bar for its month, or a chat to read it. The button at the top left shows every filter.\n\nThey are read where they are. Nothing was copied, and I was told nothing of them."
+  }
+ ],
+ "tries": [
+  {
+   "label": "Make it comfortable",
+   "ask": "Make it comfortable",
+   "answer": "Done. Each chat has two lines now, with its app, project and messages under the title.",
+   "set": {
+    "look": "comfortable"
+   }
+  },
+  {
+   "label": "Make it compact",
+   "ask": "Make it compact",
+   "answer": "Done. One line each, so more of them fit.",
+   "set": {
+    "look": "console"
+   }
+  }
+ ],
+ "tried": 2,
+ "picture": {
+  "width": 206,
+  "height": 104,
+  "marks": "0,0,206,104,secondary/60;10,10,186,84,card;18,18,96,10,secondary;122,34,6,6,accent;131,31,6,9,accent;140,33,6,7,accent;149,26,6,14,accent;158,29,6,11,accent;167,22,6,18,accent;176,25,6,15,accent;185,18,6,22,accent;18,50,5,5,accent;30,50,24,4,muted-foreground/50;62,50,74,4,muted-foreground;18,59,5,5,success;30,59,24,4,muted-foreground/50;62,59,96,4,muted-foreground;18,68,5,5,warning;30,68,24,4,muted-foreground/50;62,68,58,4,muted-foreground;18,77,5,5,muted-foreground;30,77,24,4,muted-foreground/50;62,77,88,4,muted-foreground;18,86,5,5,accent;30,86,24,4,muted-foreground/50;62,86,66,4,muted-foreground",
+  "words": []
+ }
+}

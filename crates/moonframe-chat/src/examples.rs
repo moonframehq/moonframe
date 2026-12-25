@@ -7,10 +7,14 @@
 //!
 //! `app.chat.examples` is `{ hidden, unread, list }`, `list` in the app's
 //! order: `{ id, title, kind, icon, reply, unread, following, picture, next =
-//! { label, prompt, placeholder }, messages? }`, `messages` (`{ who, text }`)
+//! { label, prompt, placeholder }, mod?, tries?, tried?, messages? }`, `messages` (`{ who, text }`)
 //! for those shown since launch and `following` the id of the one after. Their
 //! windows are the mods `received:example-<id>`, each there once it is shown,
-//! so an app that shows none loads none.
+//! so an app that shows none loads none. One that names a `mod` of the app
+//! has that for its window instead, with all the app gives it, and no folder of
+//! its own: it can show what is the user's. `tries` (`{ label, ask, answer, set }`)
+//! are what may be said next, with what each sets in that window, and `tried`
+//! which of them it is as at first.
 //!
 //! Which were read and whether they are hidden is kept beside the chats'
 //! records, in `<profile>.examples.json`, by id: one a later version adds is
@@ -61,6 +65,14 @@ struct About {
     next: Value,
     #[serde(default)]
     picture: Value,
+    /// The app's own mod that is its window.
+    #[serde(default, rename = "mod")]
+    own: Option<String>,
+    #[serde(default)]
+    tries: Value,
+    /// Which of them its window is as at first, from 1.
+    #[serde(default)]
+    tried: Value,
     /// How many of `steps` were said by the time its window was as it is.
     /// The others are how it could go on, which the window's `STEP` shows.
     shown: usize,
@@ -142,6 +154,11 @@ impl Examples {
                     "icon": about.icon, "reply": about.reply, "unread": unread(example),
                     "following": following.id, "picture": about.picture, "next": about.next,
                 });
+                if let Some(own) = &about.own {
+                    shared["mod"] = json!(own);
+                    shared["tries"] = about.tries.clone();
+                    shared["tried"] = about.tried.clone();
+                }
                 if self.shown.contains(&example.id) {
                     shared["messages"] = about.said();
                 }
@@ -165,6 +182,7 @@ impl Examples {
             .ok_or("no such example")?;
         if let Some(entries) = &self.entries
             && !self.shown.contains(id)
+            && example.about.own.is_none()
         {
             entries.add_received(&format!("example-{id}"), example.folder.join("window"))?;
         }
