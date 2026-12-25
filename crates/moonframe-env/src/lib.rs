@@ -112,9 +112,13 @@ pub fn generation() -> u64 {
 pub fn for_launch(cwd: Option<&Path>, agent: Option<&str>) -> Vec<(String, String)> {
     let vars = {
         let shared = shared();
-        let (shared, _) = READ
+        let (mut shared, waited) = READ
             .wait_timeout_while(shared, FIRST_READ, |shared| shared.pending)
             .unwrap_or_else(PoisonError::into_inner);
+        // A provider that never reads them holds up one launch, not each.
+        if waited.timed_out() {
+            shared.pending = false;
+        }
         Arc::clone(&shared.vars)
     };
     if vars.is_empty() {

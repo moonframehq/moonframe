@@ -78,8 +78,13 @@ pub(super) struct Private {
 impl Private {
     pub(super) fn write(text: &str) -> io::Result<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
+        // The time as well: a crash may have left the folder of an earlier
+        // process that had the same id.
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos());
         let dir = std::env::temp_dir().join(format!(
-            "moonframe-tmux-{}-{}",
+            "moonframe-tmux-{}-{nanos}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
