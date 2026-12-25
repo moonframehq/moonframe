@@ -11,6 +11,7 @@
 -- `simple/open` (show a chat or a new one) and publishes on `simple/chats`.
 -- With permission `app:suggest` puts words in the box; only the user sends.
 
+local home_requests = use "home-requests"
 local icon_button = use "icon-button"
 local app_bar = use "app-bar"
 local simple_apps = use "simple-apps"
@@ -32,18 +33,15 @@ type State = {
 	-- The app shown over the chats, and those opened once.
 	app: string?,
 	seen: { [string]: boolean },
-	-- The chat shown; nil for a new one.
-	current: number?,
-	-- The chat someone sent that shows instead (`app.chat.copies`).
-	copy: string?,
-	-- The example that shows instead (`app.chat.examples`).
-	example: string?,
+	current: number?, -- the chat shown, nil for a new one
+	copy: string?, -- from `app.chat.copies`
+	example: string?, -- from `app.chat.examples`
 	-- The saved UI a new chat starts from: opened beside it, or to copy.
 	opened: string?,
 	seed: string?,
 	home: boolean?, -- the dashboard, or the saved UI picked as Home
-	-- What Simple opens with: `last`, `new`, `home` or a saved UI's id.
-	start: string,
+	start: string, -- `last`, `new`, `home` or a saved UI's id
+	home_choice: number?, -- the last launch choice requested
 	-- The version the window of the chat `n` went back to, and from which.
 	back: { title: string, version: string, replaced: string, n: number }?,
 	-- Earlier Chats shows the saved UIs.
@@ -661,8 +659,8 @@ local function step(state: State, msg: any): (State?, { any }?)
 		state.shelf = msg.past == "saved"
 	elseif msg.open_ui then
 		return state, open_saved(state, msg.open_ui)
-	elseif msg.start_with then
-		state.start = msg.value or msg.start_with
+	elseif msg.start_with or msg.save_home or msg.home_snapshot or msg.action == "save_ui" or msg.action == "delete_ui" then
+		return state, home_requests { state = state, msg = msg } :: any
 	elseif msg.seed ~= nil then
 		-- A chat already begun keeps its own window: this is for a new one.
 		fresh(state)

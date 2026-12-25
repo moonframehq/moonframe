@@ -170,7 +170,11 @@ return component {
 		elseif msg == "save" or (type(msg) == "table" and msg.msg == "save") then
 			if string.match(state.name, "%S") and not state.waiting then
 				state.waiting = true
-				return state, look(props, { save_ui = props.chat, name = state.name, title = props.title, id = if state.home then "save-home" else nil })
+				local ask = { save_ui = props.chat, name = state.name, title = props.title }
+				if state.home then
+					return state, { { to = "parent", msg = { save_home = ask, mod = props.mod } } }
+				end
+				return state, look(props, ask)
 			end
 		elseif msg == "update" then
 			state.waiting = true
@@ -206,11 +210,11 @@ return component {
 				return state, { list(props) }
 			end
 			local sends: { any } = { list(props) }
-			if msg.action == "save_ui" or msg.action == "update_ui" then
+			if msg.action == "home_saved" then
+				-- The shell has already restored the saved window's state.
 				state.naming, state.home = false, false
-				if msg.reply == "save-home" then
-					table.insert(sends, { to = "parent", msg = { start_with = msg.saved } })
-				end
+			elseif msg.action == "save_ui" or msg.action == "update_ui" then
+				state.naming, state.home = false, false
 				-- The saved one opens with what was ticked, too.
 				table.insert(sends, restore(msg.saved, msg.state))
 			else

@@ -130,7 +130,7 @@ return component {
 			elseif msg.act == "start" then
 				return state, { { to = "parent", msg = { start_with = if props.start == id then "home" else id } } }
 			elseif msg.act == "delete" then
-				return state, { { to = "provider:chat", msg = { delete_ui = id } } }
+				return state, { { to = "parent", msg = { ask = { delete_ui = id } } } }
 			elseif msg.act == "rename" then
 				state.naming = id
 				for _, saved in state.list or {} do
@@ -139,9 +139,6 @@ return component {
 					end
 				end
 			end
-		elseif msg.action == "delete_ui" and msg.ok and props.start == msg.saved then
-			-- The number of the last saved UI can be given out again.
-			return state, { LIST, { to = "parent", msg = { start_with = "home" } } }
 		elseif msg.action == "list_ui" then
 			state.list = msg.list or {}
 		elseif msg.action then

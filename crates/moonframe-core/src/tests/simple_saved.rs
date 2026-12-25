@@ -386,11 +386,33 @@ fn deleting_a_custom_home_does_not_make_the_next_ui_with_its_number_home() {
             ("ok", ok.into()),
         ])
     };
-    ws.send(SAVED, SAVED, deletion(false));
+    let delete = |ws: &mut Workspace| {
+        ws.send(SAVED, SAVED, map([("menu", "saved-1".into())]));
+        ws.send(SAVED, SAVED, map([("act", "delete".into())]));
+        let (_, from, _) = ws
+            .take_outbox()
+            .into_iter()
+            .find(|(_, _, msg)| msg.get("delete_ui") == Some(&"saved-1".into()))
+            .unwrap();
+        assert_eq!(from, SHELL);
+    };
+    delete(&mut ws);
+    ws.send(SHELL, SHELL, deletion(false));
     assert_eq!(start(&ws), Some("saved-1".into()));
-    ws.send(SAVED, SAVED, deletion(true));
-    assert_eq!(start(&ws), Some("home".into()));
+    assert!(
+        settle(&mut ws)
+            .iter()
+            .any(|msg| msg.get("list_ui").is_some())
+    );
+    delete(&mut ws);
     ws.send(SHELL, SHELL, "home".into());
+    ws.send(SHELL, SHELL, deletion(true));
+    assert_eq!(start(&ws), Some("home".into()));
+    assert!(
+        !settle(&mut ws)
+            .iter()
+            .any(|msg| msg.get("list_ui").is_some())
+    );
     assert!(text(&ws, HOME).contains("Build your home"));
 }
 
@@ -476,21 +498,72 @@ fn the_home_prompt_starts_a_build_and_only_a_successful_bookmark_changes_startup
     );
     ws.send(bookmark, bookmark, "save".into());
     let sent = settle(&mut ws);
-    assert_eq!(find(&sent, "save_ui").get("id"), Some(&"save-home".into()));
-    let reply = |ok: bool| {
-        map([
-            ("action", "save_ui".into()),
-            ("reply", "save-home".into()),
-            ("ok", ok.into()),
-            ("saved", "saved-1".into()),
-        ])
-    };
-    ws.send(bookmark, bookmark, reply(false));
+    let ask = find(&sent, "save_ui");
+    ws.send(SHELL, SHELL, home_reply(ask, false));
     assert_eq!(start(&ws), Some("last".into()));
-    ws.send(bookmark, bookmark, "save".into());
+    assert!(text(&ws, bookmark).contains("Save failed"));
     settle(&mut ws);
-    ws.send(bookmark, bookmark, reply(true));
+
+    // Leave before even the window state has come back. Both replies
+    // must go to the shell, long after the originating bookmark is gone.
+    ws.send("window-1#shown", "window-1#shown", "tick".into());
+    ws.send(bookmark, bookmark, "save".into());
+    let (from, snapshot) = ws
+        .take_requests()
+        .into_iter()
+        .find_map(|(from, request)| {
+            if let Request::WindowState(snapshot) = request {
+                return Some((from, snapshot));
+            }
+            None
+        })
+        .unwrap();
+    assert_eq!(from, SHELL);
+    ws.send(SHELL, SHELL, "home".into());
+    let answer = ws.answer_window_state(&snapshot, Default::default());
+    ws.send(&from, &from, answer);
+    let (_, from, ask) = ws
+        .take_outbox()
+        .into_iter()
+        .find(|(_, _, msg)| msg.get("save_ui").is_some())
+        .unwrap();
+    assert_eq!(from, SHELL);
+    assert_eq!(ticks(&ask), Some(Data::Integer(1)));
+    ws.send(&from, &from, home_reply(&ask, true));
     assert_eq!(start(&ws), Some("saved-1".into()));
+    settle(&mut ws);
+    assert!(text(&ws, "saved-1#shown").contains("ticked 1"));
+}
+
+fn home_reply(ask: &Data, ok: bool) -> Data {
+    map([
+        ("action", "save_ui".into()),
+        ("reply", ask.get("id").unwrap().clone()),
+        ("ok", ok.into()),
+        ("error", "Save failed".into()),
+        ("saved", "saved-1".into()),
+        ("state", ask.get("state").unwrap().clone()),
+    ])
+}
+
+#[test]
+fn a_late_home_save_preserves_a_newer_launch_choice() {
+    let user = folder();
+    let mut ws = launch(user.path(), &Memory::default());
+    show(&mut ws);
+    settle(&mut ws);
+    let ask = map([("save_ui", "a".into()), ("name", "Agenda".into())]);
+    ws.send(
+        SHELL,
+        SHELL,
+        map([("save_home", ask), ("mod", "window-1".into())]),
+    );
+    let sent = settle(&mut ws);
+    ws.send(SHELL, SHELL, "show-saved".into());
+    ws.send(SAVED, SAVED, map([("starts", "new".into())]));
+    ws.send(SHELL, SHELL, home_reply(find(&sent, "save_ui"), true));
+    settle(&mut ws);
+    assert_eq!(start(&ws), Some("new".into()));
 }
 
 #[test]
