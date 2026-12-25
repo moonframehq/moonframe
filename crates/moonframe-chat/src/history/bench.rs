@@ -165,7 +165,7 @@ fn history_cost() {
         println!("{name}: {:?}", started.elapsed() / 50);
     };
     timed("a page of 100", &|| {
-        db.page(Place::All, None, 100, &now).unwrap();
+        db.page((Place::All, None), None, 100, &now).unwrap();
     });
     timed("app.chat.history", &|| {
         db.summary().unwrap();

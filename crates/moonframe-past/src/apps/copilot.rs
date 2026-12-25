@@ -2,13 +2,24 @@
 //! was said.
 
 use {
-    super::{App, Chat, Found, files},
+    super::{App, Chat, Each, Found, Look, files},
     crate::text,
     std::path::Path,
 };
 
 pub(super) fn find(dir: &Path) -> Vec<Found> {
     files(App::Copilot, dir, 1, &|name| name == "events.jsonl")
+}
+
+pub(super) fn said(one: &Found, look: &Look, each: &mut Each<'_>) {
+    text::each(&one.path, look, |line| {
+        let text = || text::content(&line["data"]["content"]);
+        match line["type"].as_str() {
+            Some("user.message") => each(true, &text()),
+            Some("assistant.message") => each(false, &text()),
+            _ => true,
+        }
+    });
 }
 
 pub(super) fn read(one: &Found) -> Option<Chat> {

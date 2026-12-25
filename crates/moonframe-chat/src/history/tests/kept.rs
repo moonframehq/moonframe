@@ -262,7 +262,7 @@ fn claudes_record_gives_what_was_said_alone() {
         time: NOW,
         working: &HashSet::new(),
     };
-    let page = db.page(Place::All, None, 10, &now).unwrap();
+    let page = db.page((Place::All, None), None, 10, &now).unwrap();
     let row = &page["rows"][0];
     assert_eq!(
         (&row["title"], &row["unread"]),

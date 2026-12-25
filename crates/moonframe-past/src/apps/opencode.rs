@@ -1,10 +1,10 @@
 //! OpenCode: one SQLite database, opened read only.
 
 use {
-    super::{App, Chat, Found},
+    super::{App, Chat, Each, Found, Look},
     crate::text,
     rusqlite::{Connection, OpenFlags},
-    std::{path::Path, time::Duration},
+    std::{path::Path, sync::atomic::Ordering, time::Duration},
 };
 
 /// How many messages from either end of a chat are looked at.
@@ -40,6 +40,39 @@ pub(super) fn find(path: &Path) -> Vec<Found> {
     } else {
         Vec::new()
     }
+}
+
+pub(super) fn said(one: &Found, look: &Look, each: &mut Each<'_>) {
+    let mut tell = || -> rusqlite::Result<()> {
+        let database = open(&one.path)?;
+        let mut messages = database.prepare(
+            "SELECT id, json_extract(data, '$.role') FROM message
+             WHERE session_id = ?1 ORDER BY time_created, id",
+        )?;
+        let mut parts = database.prepare(
+            "SELECT json_extract(data, '$.text') FROM part
+             WHERE message_id = ?1 AND json_extract(data, '$.type') = 'text'
+               AND json_extract(data, '$.synthetic') IS NOT 1 ORDER BY id",
+        )?;
+        let mut rows = messages.query([&one.key])?;
+        while let Some(row) = rows.next()? {
+            if look.stopped.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            let (id, role): (String, Option<String>) = (row.get(0)?, row.get(1)?);
+            let mut said = parts.query([&id])?;
+            while let Some(part) = said.next()? {
+                let text: Option<String> = part.get(0)?;
+                let user = role.as_deref() == Some("user");
+                if text.is_some_and(|text| !each(user, &text)) {
+                    return Ok(());
+                }
+            }
+        }
+        Ok(())
+    };
+    // One that can't be read says nothing, as a file cut short does.
+    let _ = tell();
 }
 
 pub(super) fn read(one: &Found) -> Option<Chat> {

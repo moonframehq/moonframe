@@ -5,9 +5,11 @@ use {
     super::{
         day,
         db::{Db, Result, count, time},
+        span::{self, Span},
         words,
     },
     chrono::Local,
+    moonframe_providers::said,
     rusqlite::{Row, params_from_iter, types::Value as Sql},
     serde_json::{Value, json},
     std::collections::HashSet,
@@ -24,7 +26,9 @@ const MAX_WORDS: usize = 12;
 const BEFORE: usize = 40;
 const AFTER: usize = 120;
 
-const FIELDS: &str = "n, id, cwd, title, reply, folder, favorite, unread, updated";
+const FIELDS: &str = "n, id, cwd, title, reply, folder, favorite, unread, updated, agent,
+    (SELECT count(*) FROM messages WHERE chat = n),
+    (SELECT name FROM folders WHERE folders.id = folder)";
 
 /// Which chats.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -45,7 +49,7 @@ impl Place {
         }
     }
 
-    fn limits(self) -> &'static str {
+    pub(super) fn limits(self) -> &'static str {
         match self {
             Self::All => "",
             Self::Favorites => " AND favorite = 1",
@@ -53,7 +57,7 @@ impl Place {
         }
     }
 
-    fn folder(self) -> Option<Sql> {
+    pub(super) fn folder(self) -> Option<Sql> {
         match self {
             Self::Folder(id) => Some(Sql::Integer(id)),
             _ => None,
@@ -114,16 +118,21 @@ impl Now<'_> {
                 "updated": updated,
                 "day": day,
                 "time": at,
+                "at": span::stamp(time(updated), &Local),
+                "agent": row.get::<_, String>(9)?,
+                "messages": row.get::<_, i64>(10)?,
+                "folder_name": row.get::<_, Option<String>>(11)?,
             }),
         })
     }
 }
 
 impl Db {
-    /// The page of `place` after `after`, an earlier page's `next`.
+    /// The page of `place`, of the days `span` if any, after `after`, an
+    /// earlier page's `next`.
     pub(super) fn page(
         &self,
-        place: Place,
+        (place, span): (Place, Option<Span>),
         after: Option<&str>,
         limit: usize,
         now: &Now<'_>,
@@ -131,6 +140,11 @@ impl Db {
         let mut values: Vec<Sql> = Vec::new();
         let mut sql = format!("SELECT {FIELDS} FROM chats WHERE 1{}", place.limits());
         values.extend(place.folder());
+        if let Some(span) = span {
+            let (from, before) = span.limits(&Local);
+            sql.push_str(" AND updated >= ? AND updated < ?");
+            values.extend([Sql::Integer(from), Sql::Integer(before)]);
+        }
         if let Some(after) = after {
             let (updated, n) = after
                 .split_once(':')
@@ -149,7 +163,8 @@ impl Db {
             .filter(|_| more)
             .map(|last| format!("{}:{}", last.updated, last.n));
         let rows: Vec<Value> = found.into_iter().map(|found| found.row).collect();
-        Ok(json!({ "rows": rows, "next": next }))
+        let now = span::stamp(now.time, &Local);
+        Ok(json!({ "rows": rows, "next": next, "today": now.get(..10) }))
     }
 
     /// The chats of `place` where every word of `text` was said, the last one
@@ -187,6 +202,20 @@ impl Db {
             hits.push(found.row);
         }
         Ok(json!({ "hits": hits, "more": more }))
+    }
+
+    /// A page of what was said in the chat `id` (moonframe-providers' `said`).
+    pub(super) fn read_chat(&self, id: &str, words: &str, at: Option<usize>) -> Result<Value> {
+        let chat = self.one("SELECT n FROM chats WHERE id = ?", [id], |row| row.get(0))?;
+        let said = self.messages(chat.ok_or("this chat is no longer there")?)?;
+        let said: Vec<_> = said
+            .into_iter()
+            .map(|one| said::Said {
+                user: one.user,
+                text: one.text,
+            })
+            .collect();
+        Ok(said::page(&said, &said::Words::new(words), at))
     }
 
     /// The words around a match in the chat `n`: in the last message with all
