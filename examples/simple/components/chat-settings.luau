@@ -75,7 +75,7 @@ return component<<Props>> {
 	category = "Simple",
 	icon = "settings",
 	description = "How long Simple keeps chats, which it keeps whatever their age, and whether examples show. A limit says how many chats it would delete before it is set.",
-	when = "Simple's page of Settings only (mods/settings-chats): the chat provider takes these changes from that mod alone. It hears `look` as the page shows.",
+	when = "Simple's page of Settings only (mods/settings-chats): the chat provider takes these changes from that mod alone. It hears `look` as the page shows, and `{ agreed = { days?, favorites?, filed? } }`.",
 	props = {
 		["keep"] = "`app.chat.history.keep`: { days, favorites, filed }",
 		["examples"] = "`app.chat.examples`",
@@ -115,6 +115,16 @@ return component<<Props>> {
 		elseif msg.limit then
 			state.picking, state.problem = false, nil
 			return state, set(state, props, "days", tonumber(msg.limit) or 0)
+		elseif msg.agreed then
+			-- What an agent asked for, and the user said yes to in the app's own
+			-- dialog: there is nothing left to confirm here.
+			local new: any = table.clone(keep_of(props))
+			for field, value in msg.agreed do
+				new[field] = value
+			end
+			state.wanted, state.count, state.problem = nil, nil, nil
+			state.tried += 1
+			return state, ask { keep_chats = new, confirm = true, id = "settings:set" }
 		elseif msg.keep then
 			state.problem = nil
 			return state, set(state, props, msg.keep, msg.on == true)

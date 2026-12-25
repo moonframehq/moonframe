@@ -389,6 +389,9 @@ pub struct WindowState {
     pub fullscreen: bool,
     /// Whether it is the frontmost window, which title bars often show.
     pub active: bool,
+    /// Closed but kept, off the screen, by an app that stays open
+    /// (`stay_open`).
+    pub hidden: bool,
     /// The screen it is on: an `id` from `app.displays`.
     pub display: Option<i64>,
     /// Its content's width and height, in whole points, where the renderer
@@ -404,6 +407,7 @@ impl Default for WindowState {
             maximized: false,
             fullscreen: false,
             active: true,
+            hidden: false,
             display: None,
             size: None,
         }
@@ -418,6 +422,7 @@ impl WindowState {
             ("maximized".to_owned(), Data::Bool(self.maximized)),
             ("fullscreen".to_owned(), Data::Bool(self.fullscreen)),
             ("active".to_owned(), Data::Bool(self.active)),
+            ("hidden".to_owned(), Data::Bool(self.hidden)),
         ]);
         if let Some(display) = self.display {
             fields.insert("display".to_owned(), Data::Integer(display));

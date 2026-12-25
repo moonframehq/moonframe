@@ -27,9 +27,10 @@ builds = true
 # Only the shell may start agents. It is `guarded` (main.luau): a window an
 # agent wrote can neither start one nor have the shell's chat do it.
 starters = ["shell"]
-# Settings' page about chats may say how long they are kept and hide the
-# examples, and nothing else. It is `guarded` too.
-keepers = ["settings-chats"]
+# Settings' pages may say how long chats are kept, hide the examples, and set
+# how a new chat opens from other apps (the menu bar, a shortcut), and nothing
+# else. They are `guarded` too.
+keepers = ["settings-chats", "settings-general"]
 # The windows agents write see the list of chats (titles, how each stands), and
 # nothing said in them: agents write them unasked, and one can show a web page.
 # So do the UIs saved from them, and installed plugins, unless the user allowed
