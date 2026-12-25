@@ -17,16 +17,22 @@ pub(crate) fn cabinet() -> Workspace {
 }
 
 /// Real Luau update + view work, excluding GPU presentation and input delivery.
-pub(super) fn selection_times(snapshot: Data) -> (std::time::Duration, std::time::Duration) {
+/// `mode` is the view the rows are in: "list" or "columns".
+pub(super) fn selection_times(
+    snapshot: Data,
+    mode: &str,
+) -> (std::time::Duration, std::time::Duration) {
     let mut app = cabinet();
     app.set_host("fs", snapshot);
+    app.send("shell", "shell", Data::map([("mode", mode.into())]));
     messages(&mut app);
     let mut samples = Vec::new();
     for i in 0..42 {
         let start = std::time::Instant::now();
         app.send("browser", "browser", "move-down".into());
         let elapsed = start.elapsed();
-        assert!(messages(&mut app).is_empty());
+        // Columns look at the file picked; a list only when asked to.
+        assert_eq!(messages(&mut app).is_empty(), mode == "list");
         if i >= 2 {
             samples.push(elapsed);
         }

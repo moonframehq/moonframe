@@ -109,6 +109,7 @@ mod simple_apps;
 mod simple_calendars;
 mod simple_copies;
 mod simple_examples;
+mod simple_folders;
 mod simple_history;
 mod simple_panes;
 mod simple_past;

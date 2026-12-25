@@ -33,6 +33,7 @@ pub(crate) fn natives() -> Natives {
         ("edit", edit),
         ("feeds", feeds),
         ("files", files),
+        ("folders", folders),
         ("fs", fs),
         ("git", git),
         ("github", github),
@@ -169,10 +170,18 @@ pub(crate) mod quicklook;
 
 #[cfg(feature = "fs")]
 mod file_windows;
+#[cfg(feature = "fs")]
+#[path = "natives/folders.rs"]
+mod folder_views;
 
 #[cfg(feature = "fs")]
 fn fs() -> Box<dyn Native> {
     Box::new(file_windows::Windows::new())
+}
+
+#[cfg(feature = "fs")]
+fn folders() -> Box<dyn Native> {
+    Box::new(folder_views::Folders::default())
 }
 
 #[cfg(feature = "fs")]
@@ -340,6 +349,11 @@ fn docs() -> Box<dyn Native> {
 
 #[cfg(not(feature = "docs"))]
 fn files() -> Box<dyn Native> {
+    Box::new(LeftOut)
+}
+
+#[cfg(not(feature = "fs"))]
+fn folders() -> Box<dyn Native> {
     Box::new(LeftOut)
 }
 
