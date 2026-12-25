@@ -7,7 +7,7 @@ the packages they share are in `examples/`. A product is one of two kinds:
 - **With a binary of its own** (Moonbase, Moonmail, Moonmap, Moonmux, msgvault):
   it owns its crates, features, version, packaging and justfile. The rest of
   this page is about these.
-- **A Luau app on Moonframe's binary** (Cabinet, Commonplace, Folio): a folder
+- **A Luau app on Moonframe's binary** (Cabinet, Commonplace, Folio, Simple): a folder
   with a `moonframe.toml`, as in `examples/`, opened with `just app folio`. Its
   `[release]` table ships it with Moonframe's version, in the `apps-v<version>`
   release ([releasing](releasing.md#apps)).

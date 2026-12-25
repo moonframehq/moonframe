@@ -1,5 +1,5 @@
 -- Mockups for: finding and continuing chats from Claude Code and Codex in Simple.
--- Draw them with Simple's look: copy examples/simple/style.luau into an empty
+-- Draw them with Simple's look: copy apps/simple/style.luau into an empty
 -- folder DIR, then `moonframe --user DIR mockup render FILE`.
 -- All chats, projects and counts are demo data.
 local chat_box = use "chat-box"

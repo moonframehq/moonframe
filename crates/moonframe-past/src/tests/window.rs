@@ -1,4 +1,4 @@
-//! What Simple's window of every chat (`examples/simple`) costs together with
+//! What Simple's window of every chat (`apps/simple`) costs together with
 //! this provider: a timing, over chats that are made up.
 
 use {
@@ -34,7 +34,7 @@ return mod { view = function() return chats_window { id = "c", days = 0, words =
     let roots: [PathBuf; 4] = [
         root.join("app"),
         root.join("examples/projects"),
-        root.join("examples/simple"),
+        root.join("apps/simple"),
         user.to_owned(),
     ];
     let mut ws = Workspace::open(Roots::new(roots), false);

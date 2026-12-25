@@ -1,4 +1,4 @@
-//! Simple's `chats-window` (`examples/simple`): what it asks the `chat` and
+//! Simple's `chats-window` (`apps/simple`): what it asks the `chat` and
 //! `past` providers, what it shows of the answers, and what a click does.
 use {super::*, crate::SHELL, serde_json::json};
 
@@ -23,7 +23,7 @@ return mod {{ view = function() return chats_window {{ id = "c"{props} }} end }}
     let roots = [
         root.join("app"),
         root.join("examples/projects"),
-        root.join("examples/simple"),
+        root.join("apps/simple"),
         user.path().to_owned(),
     ];
     let mut ws = Workspace::open(crate::Roots::new(roots), false);
@@ -627,7 +627,7 @@ return mod { tab = { title = "Chats" }, view = function() return chats_window { 
     );
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let app = crate::AppLayer {
-        path: root.join("examples/simple"),
+        path: root.join("apps/simple"),
         keep: Vec::new(),
     };
     let packages = vec![root.join("examples/projects")];

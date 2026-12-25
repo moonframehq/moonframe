@@ -1,4 +1,4 @@
-//! Earlier Chats in Simple (`examples/simple`), against what the chat
+//! Earlier Chats in Simple (`apps/simple`), against what the chat
 //! provider answers (plans/simple-history.md): pages by date, search,
 //! folders and what is unread; `settings` has how long chats are kept.
 use {
@@ -23,7 +23,7 @@ fn simple() -> (tempfile::TempDir, Workspace) {
     );
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let app = AppLayer {
-        path: root.join("examples/simple"),
+        path: root.join("apps/simple"),
         keep: Vec::new(),
     };
     let roots = Roots::profile(

@@ -1,5 +1,5 @@
 -- Mockups for: folders, unread chats and an Examples folder in Simple.
--- Draw them with Simple's look: copy examples/simple/style.luau into an empty
+-- Draw them with Simple's look: copy apps/simple/style.luau into an empty
 -- folder DIR, then `moonframe --user DIR mockup render FILE`.
 local chat_box = use "chat-box"
 local chat_markdown = use "chat-markdown"

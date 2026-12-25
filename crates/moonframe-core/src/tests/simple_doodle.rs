@@ -1,4 +1,4 @@
-//! The pen in Simple's bar (`examples/simple/components/doodle-pad`): what is
+//! The pen in Simple's bar (`apps/simple/components/doodle-pad`): what is
 //! drawn on its pad becomes shapes, and "Build it" sends them to the chat.
 use super::{
     simple_plugins::{simple, sized},
