@@ -316,6 +316,8 @@ pub(crate) fn a_chat_on_another_computer_outlives_what_happens_to_it(folder: &Pa
     kill(&pid);
     there.cut();
     app.chat("it ended", |chat| chat["status"] == "ended");
+    // It was live before that too.
+    app.anew();
     app.send(&json!({ "resume": chat }));
     app.chat("it runs again", |chat| chat["status"] == "live");
     let next = there.pid();
