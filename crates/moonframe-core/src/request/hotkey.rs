@@ -59,7 +59,7 @@ pub(super) fn hotkey(msg: &Data) -> Result<Hotkey, Error> {
         },
         Some(_) => return Err(fail("`release = true` comes with `keys` alone")),
     }
-    if !for_every_app(&chord) {
+    if !chord.for_every_app() {
         return Err(fail(&format!(
             "`{keys}` would take a key or shortcut every app uses; use two modifiers, \
              such as ctrl-alt or ctrl-shift, or a function key"
@@ -82,23 +82,6 @@ pub(super) fn hotkey(msg: &Data) -> Result<Hotkey, Error> {
         msg,
         to,
     })
-}
-
-/// Whether `chord` may be taken from every app: a function key, or two
-/// modifiers, at least one of them not shift.
-fn for_every_app(chord: &Chord) -> bool {
-    let function = chord
-        .key
-        .strip_prefix('f')
-        .is_some_and(|number| number.parse::<u32>().is_ok());
-    let held = [
-        chord.ctrl,
-        chord.alt,
-        chord.shift,
-        chord.cmd || chord.secondary,
-    ];
-    let count = held.into_iter().filter(|on| *on).count();
-    function || (count >= 2 && (chord.ctrl || chord.alt || chord.cmd || chord.secondary))
 }
 
 #[cfg(test)]

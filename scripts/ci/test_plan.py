@@ -34,7 +34,8 @@ class Selection(unittest.TestCase):
 
     def test_tooling_does_not_trigger_unrelated_app_builds(self):
         for file in ["scripts/sealed_plan.py", "scripts/tabbench.py", "scripts/ci-runner-job-started.sh",
-                     "app/providers/audio/published.json", ".github/workflows/ci.yml"]:
+                     "scripts/ci-runner-job-completed.sh", "app/providers/audio/published.json",
+                     ".github/workflows/ci.yml"]:
             self.assertFalse(plan([file])["products"], file)
         self.assertEqual(plan(["scripts/embed-dylibs.sh"])["package"], ["macos"])
 
@@ -186,7 +187,7 @@ class Selection(unittest.TestCase):
     def test_gate_selects_only_required_jobs(self):
         jobs = plan(["scripts/release/sign-macos.sh"])
         self.assertEqual(required_jobs(jobs, "pull_request"), ["package", "repository"])
-        self.assertEqual(required_jobs(jobs, "push"), ["repository"])
+        self.assertEqual(required_jobs(jobs, "push"), ["package", "repository"])
         self.assertEqual(required_jobs(plan(["plans/tailor.md"]), "pull_request"), [])
         jobs = plan(["app/providers/system/src/lib.rs"])
         self.assertEqual(jobs["provider_dirs"], ["app"])
@@ -270,6 +271,20 @@ class Selection(unittest.TestCase):
             self.assertTrue(jobs["ui"], path)
             self.assertFalse(jobs["build"] or jobs["products"] or jobs["smoke"], path)
         self.assertEqual(plan(["apps/folio/moonframe.toml"])["package"], ["linux", "macos", "windows"])
+
+    def test_main_builds_every_released_app_its_changes_reach(self):
+        every = ["linux", "macos", "windows"]
+        for path in ("examples/simple/main.luau", "apps/folio/mods/editor/main.luau",
+                     "crates/moonframe/src/lib.rs", "app/components/button.luau",
+                     "app/providers/t3/t3.py"):
+            self.assertEqual(plan([path], main=True)["package"], every, path)
+        # A pull request waits for four release builds only for packaging.
+        self.assertEqual(plan(["examples/simple/main.luau"])["package"], [])
+        # An app no release ships, or the website, builds no bundle.
+        for path in ("examples/demo/main.luau", "website/site/index.html", "plans/tailor.md"):
+            self.assertEqual(plan([path], main=True)["package"], [], path)
+        jobs = plan(["examples/simple/main.luau"], main=True)
+        self.assertIn("package", required_jobs(jobs, "push"))
 
     def test_every_folder_in_apps_is_a_product_or_a_luau_app(self):
         folders = {p.name for p in (ROOT / "apps").iterdir() if p.is_dir()}

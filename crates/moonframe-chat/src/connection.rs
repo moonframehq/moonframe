@@ -3,7 +3,7 @@
 //! clients use, which reaches only a program of this same user on Windows.
 
 use {
-    herdr_chat_protocol::MAX_FRAME_SIZE,
+    herdr_chat_protocol::{MAX_FRAME_SIZE, PermissionId},
     sheprd_client::private_endpoint::{Closer, Connection, Reader, Writer},
     std::{
         io::{self, Write},
@@ -31,6 +31,8 @@ const MOST: usize = 2 * MAX_FRAME_SIZE;
 /// so writing never waits: a pipe holds little, and a program that stopped
 /// reading would keep whoever writes, and the chats they hold, for good.
 pub(crate) struct Line {
+    /// Permissions answered on this connection and still open on the server.
+    pub(crate) answered: Vec<PermissionId>,
     closer: Closer,
     /// Says nothing: it ends when the thread does.
     done: Receiver<()>,
@@ -60,6 +62,7 @@ impl Line {
                 }
             })?;
         Ok(Self {
+            answered: Vec::new(),
             closer,
             done,
             queue,

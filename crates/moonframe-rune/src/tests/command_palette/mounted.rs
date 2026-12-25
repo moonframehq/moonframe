@@ -69,9 +69,9 @@ fn mounted_review() {
             window
                 .state
                 .watching
-                .as_ref()
+                .as_mut()
                 .unwrap()
-                .wait_for_full(&events);
+                .wait_and_stop(&events);
             let before = window.stats.commits;
             window.frame(FRAME);
             assert!(window.stats.commits > before);

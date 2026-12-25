@@ -45,16 +45,16 @@ return component {
 				local anc_dir = dirs[anc]
 				table.insert(chain, {
 					path = anc,
-					active_child = next_child,
-					is_active = false,
+					child = next_child,
+					active = false,
 					loading = anc_dir == nil or anc_dir.loading == true,
 					entries = (anc_dir and anc_dir.entries) or {},
 				})
 			end
 			table.insert(chain, {
 				path = current,
-				active_child = state.selected,
-				is_active = true,
+				child = state.selected,
+				active = true,
 				loading = state.pending,
 				selection = state.selection,
 				entries = visible,
@@ -64,8 +64,8 @@ return component {
 				local child_dir = dirs[state.selected]
 				table.insert(chain, {
 					path = state.selected,
-					active_child = nil,
-					is_active = false,
+					child = nil,
+					active = false,
 					loading = child_dir == nil or child_dir.loading == true,
 					entries = (child_dir and child_dir.entries) or {},
 				})

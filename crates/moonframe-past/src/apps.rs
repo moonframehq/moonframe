@@ -11,10 +11,15 @@ mod opencode;
 mod pi;
 // keep-sorted end
 
-use std::{
-    env, fs,
-    path::{Path, PathBuf},
-    time::UNIX_EPOCH,
+use {
+    crate::text,
+    regex::bytes::Regex,
+    std::{
+        env, fs,
+        path::{Path, PathBuf},
+        sync::{Arc, atomic::AtomicBool},
+        time::UNIX_EPOCH,
+    },
 };
 
 /// Declares each agent once: its name for the `chat` provider, its name for
@@ -48,6 +53,16 @@ macro_rules! apps {
         pub(crate) fn read(one: &Found) -> Option<Chat> {
             match one.app { $(App::$app => $module::read(one),)* }
         }
+
+        /// Calls `each` with what was said in the chat `one`, in order, until
+        /// it answers false; with `look.lines`, at least all where those are.
+        pub(crate) fn said(one: &Found, look: &Look, each: &mut Each<'_>) {
+            let mut own = |user: bool, text: &str| {
+                let text = if user { text::own(text) } else { Some(text.trim()) };
+                text.is_none_or(|text| text.is_empty() || each(user, text))
+            };
+            match one.app { $(App::$app => $module::said(one, look, &mut own),)* }
+        }
     };
 }
 
@@ -68,7 +83,18 @@ pub(crate) struct Root {
     pub(crate) dir: PathBuf,
 }
 
+/// Hears one message, and whether the user wrote it; false for no more.
+pub(crate) type Each<'a> = dyn FnMut(bool, &str) -> bool + 'a;
+
+/// How a whole chat is read.
+pub(crate) struct Look {
+    /// Only the lines of its file with one of these matter.
+    pub(crate) lines: Option<Regex>,
+    pub(crate) stopped: Arc<AtomicBool>,
+}
+
 /// A chat found, before it is opened.
+#[derive(Clone)]
 pub(crate) struct Found {
     pub(crate) app: App,
     /// The file it is in.

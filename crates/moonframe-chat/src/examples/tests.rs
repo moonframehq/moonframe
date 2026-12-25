@@ -121,10 +121,15 @@ fn every_example_simple_ships_is_whole() {
     // Each is read: a broken one would be left out with only a warning.
     assert_eq!(examples.all.len(), folders);
     for Example { id, folder, about } in &examples.all {
-        assert!(folder.join("window/main.luau").is_file(), "{id}");
         assert!((1..=about.steps.len()).contains(&about.shown), "{id}");
         for key in ["label", "prompt", "placeholder"] {
             assert!(about.next[key].is_string(), "{id}: {key}");
+        }
+        if let Some(own) = &about.own {
+            let own = folder.join("../../mods").join(own).join("main.luau");
+            assert!(own.is_file(), "{id}");
+            assert!(!folder.join("window").exists(), "{id}");
+            continue;
         }
         // The window is the one those words are about.
         let window = fs::read_to_string(folder.join("window/main.luau")).unwrap();

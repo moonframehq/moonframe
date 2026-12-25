@@ -34,9 +34,15 @@ impl Chats {
             "history": state.history.shared,
             "saved": state.versions.shared(),
             "bar": state.bar.shared(),
+            "menu_bar": state.quick.menu_bar,
+            "new_chat_keys": state.quick.keys,
             "versions": versions::shared(&state),
             "auto": auto::shared(&state),
         });
+        #[cfg(unix)]
+        if self.scheduler.is_some() {
+            published["scheduler"] = state.scheduler.badge.clone();
+        }
         if !self.list_only.is_empty() {
             published["list_only_mods"] = json!(self.list_only);
         }

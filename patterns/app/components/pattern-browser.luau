@@ -20,14 +20,14 @@ return component {
 		local entries = props.entries or {}
 		local categories = { "All patterns" }
 		local known = {}
-		local shown = {}
+		local shown: { any } = {}
 		local current = nil
 		for _, entry in entries do
 			if not known[entry.category] then table.insert(categories, entry.category); known[entry.category] = true end
 			if matches(entry, state.category, state.query) then table.insert(shown, entry) end
 			if entry.id == state.selected then current = entry end
 		end
-		local nav = {}
+		local nav: { any } = {}
 		for _, category in categories do
 			table.insert(nav, ui.row { class = "patterns-nav", selected = state.category == category, msg = { category = category }, ui.text(category) })
 		end
@@ -57,10 +57,10 @@ return component {
 				ui.text { `Copy patterns/app/components/{current.id}.luau to your app's components/ folder.`, size = "small", tone = "muted" },
 			}
 		else
-			local cards = {}
+			local cards: { any } = {}
 			for _, entry in shown do
 				table.insert(cards, ui.column { class = "patterns-tile", width = 350, shrink = false, gap = "normal",
-					ui.row { gap = "small", align = "center", ui.icon { name = entry.icon }, ui.text { entry.category, tone = "muted", size = "small" } },
+					ui.row { gap = "small", align = "center", ui.icon { name = entry.icon :: any }, ui.text { entry.category, tone = "muted", size = "small" } },
 					ui.text { entry.title, size = "large", weight = "medium" }, ui.text { entry.description, tone = "muted", size = "small" },
 					ui.button { "Explore pattern", icon = "arrow-right", msg = { select = entry.id }, variant = "outline" },
 				})

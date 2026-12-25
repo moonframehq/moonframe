@@ -499,8 +499,10 @@ fn finderbench() {
         let list = rows(&p.snapshot(), path);
         let cold = start.elapsed();
         assert_eq!(list.len(), count);
-        let (p50, p95) = crate::ui_tests::selection_times(p.snapshot());
-        eprintln!("{count} files: Luau selection + view p50 {p50:?} p95 {p95:?}");
+        for mode in ["list", "columns"] {
+            let (p50, p95) = crate::ui_tests::selection_times(p.snapshot(), mode);
+            eprintln!("{count} files: Luau selection + view, {mode} p50 {p50:?} p95 {p95:?}");
+        }
         let start = Instant::now();
         for _ in 0..100 {
             std::hint::black_box(p.snapshot());

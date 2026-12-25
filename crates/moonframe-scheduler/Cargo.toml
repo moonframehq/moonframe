@@ -1,0 +1,29 @@
+[package]
+description            = "Headless per-user schedule service and MCP bridge"
+edition.workspace      = true
+license.workspace      = true
+name                   = "moonframe-scheduler"
+publish.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+version.workspace      = true
+
+[[bin]]
+name = "moonframe-schedulerd"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace     = true
+chrono.workspace     = true
+chrono-tz.workspace  = true
+jsonschema           = { default-features = false, version = "0.45" }
+rusqlite.workspace   = true
+serde.workspace      = true
+serde_json.workspace = true
+sha2.workspace       = true
+tempfile.workspace   = true
+tokio                = { features = ["io-std", "io-util", "macros", "net", "rt", "sync", "time"], workspace = true }
+uuid.workspace       = true

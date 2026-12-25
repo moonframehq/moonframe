@@ -232,7 +232,7 @@ local function tells(state: State, app: any): any
 	for id, found in (simple_apps { app = app, chats = all_chats(state, app) } :: any).all do
 		table.insert(apps, { id = id, title = found.title, kept = found.kept, shown = id == state.app })
 	end
-	local told: { [string]: any } = { apps = apps, chats = chats, list_open = state.history, window_hidden = state.alone, saved_uis = app.chat and app.chat.saved }
+	local told: { [string]: any } = { apps = apps, chats = chats, list_open = state.history, window_hidden = state.alone, saved_uis = app.chat and app.chat.saved, opens_with = state.start }
 	local folders: { any } = {}
 	for _, folder in (app.chat and app.chat.history and app.chat.history.folders) or {} do
 		table.insert(folders, { id = folder.id, name = folder.name })
@@ -478,7 +478,7 @@ local function run(state: State, command: string, value: string): (State, { any 
 	return state, nil
 end
 
--- What a sidebar asks for: `{ n, new = true }` or `{ n, chat, window }`.
+-- What a sidebar asks for: `{ n, new = true }` or `{ n, chat, window, title? }`.
 local function asked(state: State, ask: any): { any }?
 	if type(ask) ~= "table" or type(ask.n) ~= "number" or ask.n == state.heard then
 		return nil
@@ -488,7 +488,7 @@ local function asked(state: State, ask: any): { any }?
 		fresh(state)
 		state.history = false
 	elseif type(ask.chat) == "string" and type(ask.window) == "number" then
-		return open(state, { window = ask.window, chat = ask.chat }, false)
+		return open(state, { window = ask.window, chat = ask.chat, title = if type(ask.title) == "string" then ask.title else nil }, false)
 	end
 	return nil
 end
@@ -661,7 +661,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg.open_ui then
 		return state, open_saved(state, msg.open_ui)
 	elseif msg.start_with then
-		state.start = msg.start_with
+		state.start = msg.value or msg.start_with
 	elseif msg.seed ~= nil then
 		-- A chat already begun keeps its own window: this is for a new one.
 		fresh(state)
@@ -718,10 +718,8 @@ local function step(state: State, msg: any): (State?, { any }?)
 		return state, { { to = "provider:chat", msg = { delete_copy = msg.delete_copy } } }
 	elseif msg.open then
 		-- A click wakes its agent; a package or an agent only shows the chat.
-		local number = msg.open.window or window_number(msg.open.cwd)
-		if not number then
-			return state, nil
-		end
+		-- One carried on from another app has no window here: 0 is nobody's.
+		local number = msg.open.window or window_number(msg.open.cwd) or 0
 		return state, open(state, { window = number, chat = msg.open.chat, title = msg.open.title }, true)
 	elseif msg.tight then
 		-- Its window asks for room again.
@@ -730,9 +728,9 @@ local function step(state: State, msg: any): (State?, { any }?)
 			chat.room = (chat.room or 0) + 1
 		end
 		return state, nil
-	elseif msg.action == "favorite" or msg.action == "close" then
+	elseif msg.action == "favorite" or msg.action == "close" or msg.action == "start" then
 		state.refused = if msg.ok then nil else msg.error
-		return state, nil
+		return state, if msg.ok and msg.action == "start" then open(state, { window = 0, chat = msg.chat, title = msg.reply }, false) else nil
 	elseif msg.favorite then
 		return state, { { to = "provider:chat", msg = { favorite = msg.favorite, on = msg.on == true } } }
 	elseif msg.started then
@@ -757,6 +755,9 @@ local function step(state: State, msg: any): (State?, { any }?)
 		if string.match(msg.url or "", "^https?://") then
 			return state, { { to = "app:open", msg = msg.url } }
 		end
+	elseif msg.carry_on then
+		-- From `provider:past`, for the chat the user picked in `chats-window`.
+		return state, { { to = "provider:chat", msg = { start = msg.carry_on.app, load = msg.carry_on.session, cwd = msg.carry_on.cwd, id = msg.carry_on.title } } }
 	elseif msg.forget then
 		return forget(state, msg.forget, msg.window or window_number(msg.cwd))
 	end
@@ -887,11 +888,11 @@ return mod<<State>> {
 		end
 		local seed: any = opened or (if empty then entry(app, "saved", state.seed) else nil)
 		local written = chat ~= nil and table.find(app.mods, `window-{chat.window}`) ~= nil
-		-- What someone sent, or an example, runs as a mod of its own.
-		local received = if copy and copy.window then `received:{copy.id}` elseif example then `received:example-{example.id}` else nil
+		-- What someone sent, or an example, runs as a mod of its own, or of the app's.
+		local received = if copy and copy.window then `received:{copy.id}` elseif example then example.mod or `received:example-{example.id}` else nil
 		local window_mod = if received and table.find(app.mods, received) then received elseif written and chat then `window-{chat.window}` elseif opened then opened.id else nil
 		local shown = if opened then kind_of(app, opened.id) else chat and window_of(app, chat.window)
-		local raw_place = if received and window_mod then app.received and app.received[window_mod] else shown and shown.props
+		local raw_place = if example and example.mod then (kind_of(app, example.mod) or {}).props elseif received and window_mod then app.received and app.received[window_mod] else shown and shown.props
 		local place = if type(raw_place) == "table" then raw_place else {}
 		-- What of it is not in windows of its own (components/window-places).
 		local placed = written and chat and state.placed[chat.chat]
@@ -919,7 +920,7 @@ return mod<<State>> {
 		local has_panel = has_tabs or chat ~= nil
 		local wanted = state.panel == true or (has_tabs and state.panel == nil)
 		local has_status = filled "status" or filled "status-right"
-		local apps: any = simple_apps { app = app, chats = all_chats(state, app) }
+		local apps: any = simple_apps { app = app, chats = all_chats(state, app), schedules = state.app == "schedules" }
 		-- A launcher has no room for it; its button makes some.
 		local launcher = empty and not opened and (app.window.height or CHAT.height) < 300
 		local framed = apps.any and not launcher
@@ -972,7 +973,7 @@ return mod<<State>> {
 			state.refused and ui.row { class = "simple-refused", shrink = false, justify = "center", ui.text { state.refused, size = "small", tone = "warning", wrap = true } },
 			body,
 			simple_helpers {
-				service = service,
+				service = service, hidden = app.window.hidden,
 				fresh = not chat and not state.history,
 				begin = state.begin ~= nil,
 				tight = (app.window.width or ROOM.width) - taken.width <= CHAT.width,

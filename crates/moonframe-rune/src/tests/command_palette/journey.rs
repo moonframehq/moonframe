@@ -262,9 +262,12 @@ fn first_frame(
         verify(host, window, "queued")
     });
     verify(host, window, "written");
-    let watching = window.state.watching.as_mut().unwrap();
-    watching.wait_for_full(&wakes);
-    watching.stop();
+    window
+        .state
+        .watching
+        .as_mut()
+        .unwrap()
+        .wait_and_stop(&wakes);
     let before = window.stats.commits;
     window.frame(FRAME);
     assert_eq!(window.stats.commits, before + 1);

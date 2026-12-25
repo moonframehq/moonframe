@@ -38,7 +38,7 @@ calendars = ["connections", "dep:moonframe-calendars"]
 capture = ["dep:gpui-apple-capture", "dep:gpui-capture", "dep:gpui-platform-capture", "dep:image"]
 # The `chat` native provider (`app.chat`): agent chats run by Sheprd's
 # sheprd-acp, attached over its chat protocol.
-chat = ["dep:moonframe-chat"]
+chat = ["dep:moonframe-chat", "dep:moonframe-scheduler"]
 # Test builds only: scripted ACP sessions for native recordings.
 chat-recording = ["chat", "moonframe-chat/chat-recording"]
 # Umbrella opt-in for chat UI components and icons (Slack/Discord/Teams style).
@@ -471,10 +471,12 @@ secrecy           = { optional = true, workspace = true }
 # `protocol` answers a folder app's pages from its folder.
 wry = { features = ["protocol"], optional = true, workspace = true }
 
-# The signals that ask a window to leave (signals.rs).
 [target.'cfg(unix)'.dependencies]
+# The signals that ask a window to leave (signals.rs).
 libc.workspace        = true
 signal-hook.workspace = true
+# The chat provider's local scheduler and MCP bridge.
+moonframe-scheduler = { optional = true, path = "../moonframe-scheduler" }
 
 # The Developer tools read and save relative to a folder opened and checked
 # once, so no link swapped in after the check leads them out of the app.
