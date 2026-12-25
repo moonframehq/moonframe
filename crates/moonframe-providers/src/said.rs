@@ -19,8 +19,9 @@ const MAX_MARKS: usize = 20;
 /// The most letters of a search that are read.
 const MAX_SEARCH: usize = 200;
 /// How much of a long message is shown on each side of a word past its cut,
-/// in bytes.
-const ASIDE: usize = 600;
+/// in bytes. With [`LONG`], and this for each of [`MAX_WORDS`] apart from the
+/// others, a message stays under the 16 KB one `ui.text` holds.
+const ASIDE: usize = 300;
 /// How much is shown around what was found, in characters.
 const LEAD: usize = 40;
 const REST: usize = 120;
@@ -361,6 +362,25 @@ mod tests {
             assert_eq!(page["messages"][0]["text"], said[0].text);
             assert_eq!(page["messages"][0]["cut"], Value::Null);
         }
+    }
+
+    #[test]
+    fn the_most_that_is_shown_of_a_message_fits_one_text() {
+        // As many words as are read, as long as they may be, all far apart.
+        let words: Vec<String> = ('a'..='l')
+            .map(|c| format!("{c}{}", "\u{20000}".repeat(14)))
+            .collect();
+        let gap = "\u{20001}".repeat(2000);
+        let text = format!("{gap}{}{gap}", words.join(&gap));
+        let search = Words::new(&words.join(" "));
+        assert_eq!(search.len(), MAX_WORDS);
+        let said = [Said { user: true, text }];
+        let page = page(&said, &search, None);
+        assert_eq!(marked(&page), words);
+        // The reader ends a cut one with " …".
+        let shown = format!("{} …", page["messages"][0]["text"].as_str().unwrap());
+        assert!(shown.len() < 16 * 1024, "{}", shown.len());
+        assert!(shown.len() > LONG + MAX_WORDS * 2 * ASIDE);
     }
 
     #[test]
