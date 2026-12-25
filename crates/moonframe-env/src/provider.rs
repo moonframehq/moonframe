@@ -102,7 +102,6 @@ impl Env {
             .collect();
         let highest = self.vars.iter().map(|var| var.id).max().unwrap_or(0);
         self.next = kept["next"].as_u64().unwrap_or(1).max(highest + 1);
-        share(&self.vars);
     }
 
     /// Shares the change for launches, and keeps it.
@@ -255,7 +254,10 @@ impl Env {
                 .iter_mut()
                 .find(|var| var.name == name && var.scope == scope)
             {
+                // Kept as a secret, as every imported value is: the line may
+                // hold a token the plain one never did.
                 var.value = SecretString::from(value);
+                var.secret = true;
                 imported += 1;
                 continue;
             }
@@ -281,6 +283,8 @@ impl Native for Env {
         if let Some(error) = &self.unread {
             tracing::warn!("env: {error}");
         }
+        // Read or not, launches waiting for it go on.
+        share(&self.vars);
         self.publish(host);
         Ok(())
     }

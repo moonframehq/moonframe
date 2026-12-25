@@ -15,15 +15,47 @@ pub(crate) const MAX_VALUE: usize = 8 * 1024;
 /// Most variables kept.
 pub(crate) const MAX_VARS: usize = 200;
 
-/// Names the app or the system sets for a program, or that make it load
-/// other code: never the user's to set here.
+/// Names the app or the system sets for a program, or that a shell or a
+/// runtime runs as code (a startup file, a command, a module to load):
+/// never the user's to set here, as a pasted `.env` could hide one.
 const RESERVED: &[&str] = &[
     // keep-sorted start
-    "HOME", "LOGNAME", "PATH", "PWD", "SHELL", "TERM", "USER",
+    "BASH_ENV",
+    "CDPATH",
+    "ENV",
+    "GIT_ASKPASS",
+    "GIT_EXEC_PATH",
+    "GIT_SSH",
+    "GIT_SSH_COMMAND",
+    "HOME",
+    "IFS",
+    "JAVA_TOOL_OPTIONS",
+    "LOGNAME",
+    "NODE_OPTIONS",
+    "NODE_PATH",
+    "PATH",
+    "PERL5LIB",
+    "PERL5OPT",
+    "PROMPT_COMMAND",
+    "PS1",
+    "PS4",
+    "PWD",
+    "PYTHONHOME",
+    "PYTHONPATH",
+    "PYTHONSTARTUP",
+    "RUBYLIB",
+    "RUBYOPT",
+    "SHELL",
+    "SHELLOPTS",
+    "SSH_ASKPASS",
+    "TERM",
+    "USER",
+    "ZDOTDIR",
     // keep-sorted end
 ];
 const RESERVED_PREFIXES: &[&str] = &[
     // keep-sorted start
+    "BASH_FUNC_",
     "DYLD_",
     "HC_",
     "HERDR_",
@@ -68,7 +100,14 @@ impl Scope {
                 if !folder.starts_with('/') && !folder.starts_with("~/") && folder != "~" {
                     return Err("the folder is a full path, or one under ~/".to_owned());
                 }
-                Ok(Self::Folder(folder.trim_end_matches('/').to_owned()))
+                // `/` stays itself.
+                let trimmed = folder.trim_end_matches('/');
+                let folder = if trimmed.is_empty() {
+                    "/"
+                } else {
+                    trimmed
+                };
+                Ok(Self::Folder(folder.to_owned()))
             },
             "agents" => {
                 let agents: Vec<String> = value["agents"]
@@ -100,17 +139,20 @@ impl Scope {
     }
 
     /// How closely it fits a launch in `cwd` of `agent`: none when it does
-    /// not, and a closer one wins over a wider one.
+    /// not, and a closer one wins over a wider one. `cwd` is resolved
+    /// already and `resolve` resolves the folder (`..`, links), so neither
+    /// a `..` nor a link reaches a folder's secrets from outside it.
     pub(crate) fn fit(
         &self,
         cwd: Option<&Path>,
         agent: Option<&str>,
         home: Option<&Path>,
+        resolve: &dyn Fn(&Path) -> Option<PathBuf>,
     ) -> Option<usize> {
         match self {
             Self::Everywhere => Some(0),
             Self::Folder(folder) => {
-                let folder = expand(folder, home)?;
+                let folder = resolve(&expand(folder, home)?)?;
                 let cwd = cwd?;
                 cwd.starts_with(&folder)
                     .then(|| 1 + folder.components().count())
@@ -249,14 +291,28 @@ pub(crate) fn dotenv(text: &str) -> (Vec<(String, String)>, Vec<String>) {
 
 fn unquote(value: &str) -> String {
     for quote in ['"', '\''] {
-        if value.len() >= 2 && value.starts_with(quote) && value.ends_with(quote) {
-            let inner = &value[1..value.len() - 1];
-            return if quote == '"' {
-                inner.replace("\\n", "\n").replace("\\\"", "\"")
-            } else {
-                inner.to_owned()
-            };
+        let Some(rest) = value.strip_prefix(quote) else {
+            continue;
+        };
+        // Up to the closing quote: a comment may follow it.
+        let mut inner = String::new();
+        let mut chars = rest.chars();
+        while let Some(char) = chars.next() {
+            if char == quote {
+                return inner;
+            }
+            if quote == '"' && char == '\\' {
+                match chars.next() {
+                    Some('n') => inner.push('\n'),
+                    Some(other) => inner.push(other),
+                    None => inner.push('\\'),
+                }
+                continue;
+            }
+            inner.push(char);
         }
+        // No closing quote: taken as written.
+        return value.to_owned();
     }
     // An unquoted value ends at a comment.
     match value.split_once(" #") {

@@ -1,8 +1,12 @@
 use {
     super::{Scope, Var, pick, var},
     secrecy::SecretString,
-    std::path::Path,
+    std::path::{Path, PathBuf},
 };
+
+fn same(path: &Path) -> Option<PathBuf> {
+    Some(path.to_owned())
+}
 
 fn var(id: u64, name: &str, value: &str, scope: Scope) -> Var {
     Var {
@@ -36,7 +40,9 @@ fn a_closer_scope_wins_over_a_wider_one() {
         var(4, "TOKEN", "codex", Scope::Agents(vec!["codex".to_owned()])),
         var(5, "PLAIN", "yes", Scope::Everywhere),
     ];
-    let at = |cwd: &str, agent: Option<&str>| pick(&vars, Some(Path::new(cwd)), agent, Some(home));
+    let at = |cwd: &str, agent: Option<&str>| {
+        pick(&vars, Some(Path::new(cwd)), agent, Some(home), &same)
+    };
     assert_eq!(get(&at("/tmp", None), "TOKEN"), Some("everywhere"));
     assert_eq!(get(&at("/home/me/code/other", None), "TOKEN"), Some("code"));
     assert_eq!(
@@ -66,9 +72,10 @@ fn a_folder_matches_whole_components_and_agents_never_reach_terminals() {
         Some(Path::new("/home/me/code/application")),
         None,
         Some(home),
+        &same,
     );
     assert!(picked.is_empty());
-    let picked = pick(&vars, None, None, Some(home));
+    let picked = pick(&vars, None, None, Some(home), &same);
     assert!(picked.is_empty());
 }
 
@@ -88,7 +95,13 @@ fn names_the_system_or_the_app_sets_are_refused() {
     ] {
         assert!(var::check_name(name).is_err(), "{name} was taken");
     }
-    for name in ["GITHUB_TOKEN", "_private", "openai_api_key"] {
+    for name in [
+        "GITHUB_TOKEN",
+        "_private",
+        "openai_api_key",
+        "NODE_ENV",
+        "ENVIRONMENT",
+    ] {
         assert!(var::check_name(name).is_ok(), "{name} was refused");
     }
 }
@@ -101,7 +114,7 @@ fn a_secret_shows_its_last_characters_only_when_long() {
 
 #[test]
 fn a_dotenv_file_is_read_line_by_line() {
-    let text = "# comment\n\nexport A=1\nB=\"two words\"\nC='x#y'\nD=plain # note\nnot a line\nPATH=/bin\n";
+    let text = "# comment\n\nexport A=1\nB=\"two words\"\nC='x#y'\nD=plain # note\nE=\"abc\" # note\nF='it' # x\nnot a line\nPATH=/bin\n";
     let (found, errors) = var::dotenv(text);
     let found: Vec<(&str, &str)> = found
         .iter()
@@ -111,11 +124,54 @@ fn a_dotenv_file_is_read_line_by_line() {
         ("A", "1"),
         ("B", "two words"),
         ("C", "x#y"),
-        ("D", "plain")
+        ("D", "plain"),
+        ("E", "abc"),
+        ("F", "it"),
     ]);
     assert_eq!(errors.len(), 2);
-    assert!(errors[0].starts_with("line 7"));
-    assert!(errors[1].starts_with("line 8"));
+    assert!(errors[0].starts_with("line 9"));
+    assert!(errors[1].starts_with("line 10"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_s_variables_stay_in_it_whatever_the_path_says() {
+    let root = tempfile_dir();
+    let private = root.join("private");
+    let public = root.join("public");
+    std::fs::create_dir_all(&private).unwrap();
+    std::fs::create_dir_all(&public).unwrap();
+    std::os::unix::fs::symlink(&private, root.join("link")).unwrap();
+    let vars = [var(
+        1,
+        "KEY",
+        "private",
+        Scope::Folder(private.display().to_string()),
+    )];
+    let resolve = |path: &Path| std::fs::canonicalize(path).ok();
+    let at = |cwd: PathBuf| {
+        let cwd = std::fs::canonicalize(cwd).ok();
+        pick(&vars, cwd.as_deref(), None, None, &resolve)
+    };
+    assert!(at(private.join("..").join("public")).is_empty());
+    assert_eq!(get(&at(root.join("link")), "KEY"), Some("private"));
+    assert_eq!(get(&at(private.clone()), "KEY"), Some("private"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+fn tempfile_dir() -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("moonframe-env-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn the_root_folder_stays_itself() {
+    let scope = Scope::from_json(&serde_json::json!({ "kind": "folder", "folder": "/" })).unwrap();
+    assert_eq!(scope, Scope::Folder("/".to_owned()));
+    assert_eq!(Scope::from_json(&scope.to_json()).unwrap(), scope);
 }
 
 #[cfg(feature = "provider")]
@@ -191,7 +247,7 @@ mod provider {
     }
 
     #[test]
-    fn an_import_adds_secrets_and_replaces_those_of_the_same_name() {
+    fn an_import_keeps_every_value_secret_even_over_a_plain_one() {
         let memory = Memory::default();
         let mut env = env(&memory);
         env.manage(
@@ -207,8 +263,8 @@ mod provider {
             .iter()
             .map(|var| (var.name.as_str(), var.secret))
             .collect();
-        assert_eq!(names, [("A", false), ("B", true)]);
+        assert_eq!(names, [("A", true), ("B", true)]);
         let a: Value = env.snapshot()["vars"][0].clone();
-        assert_eq!(a["shown"], "new");
+        assert_ne!(a["shown"], "new");
     }
 }

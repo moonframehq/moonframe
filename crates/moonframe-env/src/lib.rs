@@ -16,6 +16,10 @@
 //! most. Only the page's mods (`[settings] env` in provider.toml) change
 //! them.
 //!
+//! A folder matches once resolved on disk (`..`, links), the launch's too.
+//! A launch in the first moments of the app waits, on its own thread and
+//! for a few seconds at most, for the provider's first read ([`expect`]).
+//!
 //! A program has what was kept when it started: a change reaches the next
 //! one. A chat started ahead of its first prompt is started again when they
 //! changed since ([`generation`]).
@@ -47,47 +51,80 @@ use {
     secrecy::ExposeSecret as _,
     std::{
         collections::BTreeMap,
-        path::Path,
-        sync::{Arc, LazyLock, PoisonError, RwLock},
+        path::{Path, PathBuf},
+        sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError},
+        time::Duration,
     },
 };
+
+/// Longest a launch waits for the variables to be read the first time.
+const FIRST_READ: Duration = Duration::from_secs(3);
 
 /// What the provider last loaded or saved, for the launches of this run.
 struct Shared {
     vars: Arc<[Var]>,
     generation: u64,
+    /// The provider is to read them and has not yet: launches wait.
+    pending: bool,
 }
 
-static SHARED: LazyLock<RwLock<Shared>> = LazyLock::new(|| {
-    RwLock::new(Shared {
+static SHARED: LazyLock<Mutex<Shared>> = LazyLock::new(|| {
+    Mutex::new(Shared {
         vars: Arc::from(Vec::new()),
         generation: 0,
+        pending: false,
     })
 });
+static READ: Condvar = Condvar::new();
+
+fn shared() -> MutexGuard<'static, Shared> {
+    SHARED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The app runs the `env` provider: until it has read the variables, or for
+/// [`FIRST_READ`] at most, launches wait for them rather than start without.
+pub fn expect() {
+    let mut shared = shared();
+    if shared.generation == 0 {
+        shared.pending = true;
+    }
+}
 
 /// Takes `vars` for every launch from now on.
 pub(crate) fn share(vars: &[Var]) {
-    let mut shared = SHARED.write().unwrap_or_else(PoisonError::into_inner);
+    let mut shared = shared();
     shared.vars = vars.into();
     shared.generation += 1;
+    shared.pending = false;
+    READ.notify_all();
 }
 
 /// Counts the changes to the variables in this run: a program started at
 /// another count may have others.
 pub fn generation() -> u64 {
-    SHARED
-        .read()
-        .unwrap_or_else(PoisonError::into_inner)
-        .generation
+    shared().generation
 }
 
 /// The variables a program starting in `cwd` gets, as `agent` (`None` for
 /// a terminal's shell): for each name, the closest of those that fit.
-/// Cheap, and never waits on the keyring: the provider read that already.
+/// Never reads the keyring, but resolves folders on disk and may wait for
+/// the provider's first read ([`expect`]): call it off the window's thread.
 pub fn for_launch(cwd: Option<&Path>, agent: Option<&str>) -> Vec<(String, String)> {
-    let vars = Arc::clone(&SHARED.read().unwrap_or_else(PoisonError::into_inner).vars);
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-    pick(&vars, cwd, agent, home.as_deref())
+    let vars = {
+        let shared = shared();
+        let (shared, _) = READ
+            .wait_timeout_while(shared, FIRST_READ, |shared| shared.pending)
+            .unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(&shared.vars)
+    };
+    if vars.is_empty() {
+        return Vec::new();
+    }
+    let resolve = |path: &Path| std::fs::canonicalize(path).ok();
+    // A folder that can't be resolved gets no folder's variables.
+    let cwd = cwd.and_then(resolve);
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    pick(&vars, cwd.as_deref(), agent, home.as_deref(), &resolve)
 }
 
 fn pick(
@@ -95,10 +132,11 @@ fn pick(
     cwd: Option<&Path>,
     agent: Option<&str>,
     home: Option<&Path>,
+    resolve: &dyn Fn(&Path) -> Option<PathBuf>,
 ) -> Vec<(String, String)> {
     let mut best: BTreeMap<&str, (usize, &Var)> = BTreeMap::new();
     for var in vars {
-        let Some(fit) = var.scope.fit(cwd, agent, home) else {
+        let Some(fit) = var.scope.fit(cwd, agent, home, resolve) else {
             continue;
         };
         let closer = best

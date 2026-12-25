@@ -5,6 +5,8 @@
 capabilities = ["secrets"]
 interval     = 1.0
 kind         = "native"
+# At launch, whatever window shows: every terminal and chat needs it.
+start = "always"
 
 [settings]
 # Who changes them: the Settings page alone, `guarded`, which no agent can

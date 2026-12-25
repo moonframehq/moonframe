@@ -274,3 +274,40 @@ fn herdr_core_keeps_the_document() {
     );
     assert_eq!(resaved, Ok(Some(document)));
 }
+
+/// A terminal's variables reach its tmux session as written, through a
+/// private file rather than tmux's command line.
+#[test]
+fn a_tmux_terminal_gets_its_variables_unchanged() {
+    let Some(tmux) = Tmux::find() else {
+        eprintln!("tmux is not installed; skipped");
+        return;
+    };
+    let socket = format!("moonframe-test-env-{}", std::process::id());
+    let tmux = tmux.on_socket(&socket);
+    let value = "it's \"q\" $HOME #{pane_id} ~ a\\b\nline two";
+    let open = Open {
+        key: "test/env".into(),
+        cwd: None,
+        size: Size::default(),
+        env: vec![("SECRET_X".into(), value.into())],
+    };
+    let opened = tmux.open(&open).map(drop);
+    let shown = Command::new("tmux")
+        .args([
+            "-L",
+            &socket,
+            "show-environment",
+            "-t",
+            "test+env",
+            "SECRET_X",
+        ])
+        .output()
+        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+        .unwrap_or_default();
+    let _ = Command::new("tmux")
+        .args(["-L", &socket, "kill-server"])
+        .status();
+    opened.unwrap();
+    assert_eq!(shown.trim_end(), format!("SECRET_X={value}"));
+}

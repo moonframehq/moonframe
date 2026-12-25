@@ -16,6 +16,7 @@
 //! answers the program's queries itself.
 
 mod control;
+mod start;
 
 use {
     crate::program,
@@ -92,39 +93,31 @@ impl Tmux {
             .inspect(|_| tracing::debug!("tmux session `{name}` runs; attaching"))
     }
 
-    /// Starts session `name` detached, and returns its pane.
+    /// Starts session `name` detached, and returns its pane. The command
+    /// goes through a private file tmux reads (`source-file`), never its
+    /// command line, which other users can list: the terminal's variables
+    /// may hold the user's secrets.
     fn start(&self, name: &str, open: &Open) -> Result<String, String> {
-        let mut start = self.command();
-        start.args([
-            "new-session",
-            "-d",
-            "-P",
-            "-F",
-            "#{pane_id}",
-            "-s",
-            name,
-            "-x",
-            &open.size.cols.max(1).to_string(),
-            "-y",
-            &open.size.rows.max(1).to_string(),
-            "-e",
-            "COLORTERM=truecolor",
-            "-e",
-            "FORCE_HYPERLINK=1",
-        ]);
-        for (variable, value) in &open.env {
-            start.arg("-e").arg(format!("{variable}={value}"));
-        }
-        if let Some(cwd) = open.cwd.as_ref().filter(|cwd| cwd.is_dir()) {
-            start.arg("-c").arg(cwd);
-        } else if let Some(home) = std::env::var_os("HOME") {
-            start.arg("-c").arg(home);
-        }
-        let started = start
+        let cwd = open
+            .cwd
+            .as_ref()
+            .filter(|cwd| cwd.is_dir())
+            .cloned()
+            .or_else(|| std::env::var_os("HOME").map(PathBuf::from));
+        let line = start::new_session(name, open, cwd.as_deref());
+        let file = start::Private::write(&line)
+            .map_err(|error| format!("tmux could not start `{name}`: {error}"))?;
+        let started = self
+            .command()
+            .arg("start-server")
+            .arg(";")
+            .arg("source-file")
+            .arg(file.path())
             .stdin(Stdio::null())
             .stderr(Stdio::piped())
             .output()
             .map_err(|error| format!("cannot run tmux: {error}"))?;
+        drop(file);
         if !started.status.success() {
             return Err(format!(
                 "tmux could not start `{name}`: {}",
