@@ -121,7 +121,7 @@ return component {
 				msg = { activity = "schedules" },
 			},
 			mcp_servers { id = "tools", mcp = app.mcp },
-			history_button { open = props.listed, unread = history and history.unread, examples = service and service.examples },
+			history_button { open = props.listed, unread = history and history.unread },
 			icon_button { icon = "square-pen", size = "small", tooltip = "New chat (⌘N)", msg = "new" },
 			panel and icon_button {
 				icon = "panel-right",
