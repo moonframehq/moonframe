@@ -320,6 +320,22 @@ impl Worker {
         n.ok_or_else(|| "no such chat".into())
     }
 
+    /// Whether no chat `id` is left, here or loaded. One still to be written
+    /// is there.
+    fn is_gone(&self, id: &str) -> Result<bool> {
+        if self.deleted.contains(id) {
+            return Ok(true);
+        }
+        let known = (self.db).one("SELECT 1 FROM chats WHERE id = ?", [id], |row| {
+            row.get::<_, i64>(0)
+        })?;
+        Ok(
+            known.is_none()
+                && !self.pending().contains(id)
+                && lock(&self.shared).chat(id).is_none(),
+        )
+    }
+
     fn delete(&mut self, chats: &[i64]) -> Result<()> {
         let gone = self.db.whole(|db| {
             let mut gone: Vec<(String, String)> = Vec::new();
@@ -414,6 +430,16 @@ impl Worker {
                 let mut page = self.db.page(place, after, pages::limit(message), &now)?;
                 page["deletions"] = json!(self.deletions);
                 page
+            },
+            "keep_chat" => {
+                let id = named()?;
+                let gone = self.is_gone(id)?;
+                if gone {
+                    let mut state = lock(&self.shared);
+                    state.kept.forget(id);
+                    state.unsaved = true;
+                }
+                json!({ "chat": id, "gone": gone })
             },
             "read_chat" => {
                 let words = message.get("words").and_then(Value::as_str);

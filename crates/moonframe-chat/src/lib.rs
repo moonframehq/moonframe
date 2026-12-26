@@ -766,7 +766,9 @@ impl Chats {
             },
             "favorite" => keep::favorite(&self.state, owner, message),
             "keep_app" | "drop_app" => bar::handle(&self.state, action, message),
-            "keep_chat" | "keep_only" => kept::handle(&self.state, action, message),
+            "keep_chat" | "keep_only" => {
+                kept::handle(&self.state, host, (from, owner), action, message)
+            },
             action if quick::ACTIONS.contains(&action) => {
                 quick::handle(&self.state, action, message)
             },

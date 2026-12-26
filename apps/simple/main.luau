@@ -725,6 +725,9 @@ local function step(state: State, msg: any): (State?, { any }?)
 			chat.room = (chat.room or 0) + 1
 		end
 		return state, nil
+	elseif msg.action == "keep_chat" then
+		-- What a plugin asked to keep was deleted while it was off.
+		return state, if msg.gone then { { to = "topic:shell/closed-chat", msg = msg.chat } } else nil
 	elseif msg.action == "favorite" or msg.action == "close" or msg.action == "start" then
 		state.refused = if msg.ok then nil else msg.error
 		return state, if msg.ok and msg.action == "start" then open(state, { window = 0, chat = msg.chat, title = msg.reply }, false) else nil

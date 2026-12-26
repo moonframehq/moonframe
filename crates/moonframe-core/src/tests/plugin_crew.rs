@@ -393,3 +393,16 @@ fn no_other_mod_drives_the_crew() {
     press(&mut ws, "Change");
     assert!(format!("{:?}", told(&ws)).contains("Plants"));
 }
+
+/// Deleted while the plugin was off: the provider says so as it is asked to
+/// keep it again.
+#[test]
+fn a_member_whose_chat_went_while_crew_was_off_goes_too() {
+    let (_user, mut ws) = joined(&Memory::default());
+    let answer = |gone: bool| json!({ "action": "keep_chat", "reply": "keep_chat", "ok": true, "chat": "a", "gone": gone });
+    ws.send("provider:chat", SHELL, data(answer(false)));
+    assert_eq!(list(&told(&ws), "members"), 1);
+    ws.send("provider:chat", SHELL, data(answer(true)));
+    fine(&ws);
+    assert_eq!(list(&told(&ws), "members"), 0);
+}

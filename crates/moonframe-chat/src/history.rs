@@ -202,6 +202,11 @@ impl History {
         }
     }
 
+    /// Has `ask` answered from the database's thread.
+    pub(crate) fn ask(&self, ask: Ask) {
+        self.send(Job::Ask(ask));
+    }
+
     /// The mod of a window shows `chat` now, or none.
     fn view(&mut self, window: (Origin, String), chat: Option<&str>) {
         self.viewing.retain(|(at, _)| *at != window);

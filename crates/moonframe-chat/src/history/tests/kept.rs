@@ -573,3 +573,33 @@ fn a_search_is_read_a_page_at_a_time_to_its_end() {
     }
     assert_eq!(found, ["c0", "c1", "c2", "c3", "c4"]);
 }
+
+/// A plugin that was off while its chats were deleted hears of each as it asks
+/// for them again.
+#[test]
+fn keeping_a_chat_that_is_gone_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::open(dir.path(), SETTINGS);
+    let (one, two, stays) = (app.start(), app.start(), app.start());
+    for id in [&one, &two, &stays] {
+        app.hear(id, vec![user("Hi"), agent("Hello")], Status::Idle);
+    }
+    let keep = |id: &str| json!({ "keep_chat": id, "on": true, "by": "crew" });
+    for id in [&one, &two] {
+        assert_eq!(app.ask(json!({ "close": id }))["ok"], true);
+    }
+    for id in [one.as_str(), two.as_str(), "never"] {
+        let answer = app.ask(keep(id));
+        assert_eq!(
+            (&answer["ok"], &answer["gone"]),
+            (&json!(true), &json!(true))
+        );
+        assert!(!lock(&app.chats.state).kept.has(id));
+    }
+    assert_ne!(app.ask(keep(&stays))["gone"], true);
+    // Nor is one gone that only left memory.
+    app.ask(json!({ "history": "recent" }));
+    lock(&app.chats.state).chats.retain(|chat| chat.id != stays);
+    assert_eq!(app.ask(keep(&stays))["gone"], false);
+    assert!(lock(&app.chats.state).kept.has(&stays));
+}

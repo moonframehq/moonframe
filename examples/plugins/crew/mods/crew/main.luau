@@ -221,7 +221,8 @@ return mod<<State>> {
 		state.how, state.adding, state.menu, state.refused = false, false, nil, nil
 		local sends = said(state)
 		for _, member in state.members do
-			-- Again at each start: turned off, the plugin kept none.
+			-- Again at each start: turned off, the plugin kept none. The shell
+			-- answers with `shell/closed-chat` for one deleted meanwhile.
 			table.insert(sends, keep(member.chat, true))
 		end
 		return state, sends

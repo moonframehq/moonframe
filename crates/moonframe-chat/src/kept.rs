@@ -1,13 +1,16 @@
 //! Chats that are never deleted for being old, because a plugin the user
 //! allowed (`chats.keep`) asked, under its name. The shell passes both on:
 //!
-//! - `{ keep_chat = id, on = bool, by = name }`: keeps one, or lets it go.
+//! - `{ keep_chat = id, on = bool, by = name }`: keeps one, or lets it go. The
+//!   answer has `gone = true` when there is no such chat: deleted, perhaps
+//!   while the plugin was off.
 //! - `{ keep_only = { names } }`: the plugins that may still keep chats. What
 //!   any other kept goes when it is old, as any chat.
 //!
 //! The user deletes one as any other.
 use {
-    super::{Shared, lock},
+    super::{Shared, history::Ask, lock},
+    moonframe_providers::Handle,
     serde_json::{Value, json},
     std::collections::{BTreeMap, BTreeSet},
 };
@@ -69,6 +72,8 @@ impl Kept {
 /// `keep_chat` or `keep_only`.
 pub(crate) fn handle(
     shared: &Shared,
+    host: &Handle,
+    sender: (&str, &str),
     action: &str,
     message: &Value,
 ) -> Result<Option<Value>, String> {
@@ -85,9 +90,20 @@ pub(crate) fn handle(
     }
     let on = message.get("on").and_then(Value::as_bool);
     let on = on.ok_or("`on` is true or false")?;
-    state.kept.put(text("keep_chat"), text("by"), on)?;
+    let chat = text("keep_chat");
+    state.kept.put(chat, text("by"), on)?;
     state.unsaved = true;
-    Ok(Some(json!({ "chat": text("keep_chat") })))
+    if !on || state.chat(chat).is_some() {
+        return Ok(Some(json!({ "chat": chat })));
+    }
+    if state.history.on() {
+        // Only its thread knows the chats that are not loaded.
+        let ask = Ask::of(host, sender, "keep_chat", message);
+        state.history.ask(ask);
+        return Ok(None);
+    }
+    state.kept.forget(chat);
+    Ok(Some(json!({ "chat": chat, "gone": true })))
 }
 
 #[cfg(test)]
