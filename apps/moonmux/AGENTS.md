@@ -180,7 +180,7 @@ just ci
 
 ## Releases
 
-Run `just release-product moonmux` from the repository root. See
+Each merge to `main` that changes Moonmux releases it. See
 `../../docs/monorepo.md`. A release binary
 runs the app compiled into it (`AppFiles`); only one running from this
 checkout's `target/` reads `app/` live. Keep workflow actions pinned by SHA.

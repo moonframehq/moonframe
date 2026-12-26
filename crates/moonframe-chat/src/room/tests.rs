@@ -54,6 +54,7 @@ pub(crate) fn busy(id: usize, turns: u64, phase: Phase) -> Chat {
         settings: None,
         transcript: Some(transcript),
         output_revisions: output::Revisions::default(),
+        opened: crate::subagents::Opened::default(),
         cursor: None,
         writer: None,
         held: Vec::new(),

@@ -57,6 +57,8 @@
 //!   turn is stopped.
 //! - `{ stop_activity = "<call id>", chat }` ends one sub-agent or
 //!   background shell, leaving the turn running.
+//! - `{ open_subagent = "<call id>", chat }` shares its steps and its result in
+//!   the chat's `view.opened`, until `{ close_subagent = "<call id>", chat }`.
 //! - `{ agent = "<agent>", chat }` hands the conversation to another
 //!   installed agent while the chat is idle (a new chat offers them all).
 //! - `{ auto = bool, chat }` has it send what its agent suggests next by
@@ -144,6 +146,7 @@ mod scheduler;
 mod shown;
 mod start;
 mod store;
+mod subagents;
 mod versions;
 mod wake;
 mod warm;
@@ -203,6 +206,8 @@ pub(crate) struct Chat {
     pub(crate) settings: Option<String>,
     pub(crate) transcript: Option<Transcript>,
     pub(crate) output_revisions: output::Revisions,
+    /// The sub-agents whose steps a view shows.
+    pub(crate) opened: subagents::Opened,
     pub(crate) cursor: Option<Cursor>,
     pub(crate) writer: Option<connection::Line>,
     /// Commands that wait, in order (see `hold`).
@@ -234,6 +239,7 @@ impl Chat {
             settings: None,
             transcript: None,
             output_revisions: output::Revisions::default(),
+            opened: subagents::Opened::default(),
             cursor: None,
             writer: None,
             held: Vec::new(),
@@ -716,6 +722,12 @@ impl Chats {
                 )
                 .map(Some)
             },
+            "open_subagent" | "close_subagent" => subagents::handle(
+                &self.state,
+                (host.origin().window(), owner),
+                action,
+                message,
+            ),
             "look_host" => self.look_host(message),
             "tools" => self.set_tools(host, (from, owner), message),
             "start" => self.start_chat(host, owner, message).map(Some),
