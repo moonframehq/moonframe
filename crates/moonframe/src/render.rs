@@ -42,6 +42,8 @@ mod reach_end;
 mod reveal;
 mod revision_timeline;
 mod split;
+#[cfg_attr(not(any(feature = "acp", feature = "chat")), allow(dead_code))]
+pub(crate) mod spots;
 mod stack_measure;
 mod styling;
 #[cfg_attr(not(feature = "syntax"), path = "render/syntax_left_out.rs")]
@@ -362,6 +364,9 @@ pub(crate) struct Painter<'w, 'm> {
     /// A pane or keyed child drawn so far is growing or shrinking: what
     /// moves the rows after it, unlike a spinner or an easing color.
     resizing: bool,
+    /// The elements agents go to, and what scrolls around the node drawn.
+    spots: spots::Wanted,
+    scrollers: Vec<ScrollHandle>,
     /// The scrolling columns being drawn that keep their first keyed child
     /// in place, innermost last.
     anchoring: Vec<Rc<anchor::Anchoring>>,
@@ -418,6 +423,8 @@ impl<'w, 'm> Painter<'w, 'm> {
             outside: Vec::new(),
             reveal: Vec::new(),
             resizing: false,
+            spots: Vec::new(),
+            scrollers: Vec::new(),
             anchoring: Vec::new(),
         }
     }
@@ -456,6 +463,12 @@ impl<'w, 'm> Painter<'w, 'm> {
     /// [`Self::in_window`], not a frame of that window.
     pub(crate) fn kept_in(mut self, window: WindowId) -> Self {
         self.window = Some(window);
+        self
+    }
+
+    /// Notes where `spots` are drawn.
+    pub(crate) fn with_spots(mut self, spots: spots::Wanted) -> Self {
+        self.spots = spots;
         self
     }
 
@@ -716,7 +729,7 @@ impl<'w, 'm> Painter<'w, 'm> {
             .stylesheet()
             .resolve_in(part, look, states, local);
         // Its own part's radius, which comes first, not a part inside it.
-        if self.sink.is_some()
+        if (self.sink.is_some() || !self.spots.is_empty())
             && let Some(radius) = resolved.base.radius
         {
             self.radii
@@ -790,7 +803,8 @@ impl<'w> Draw<'w> for Node {
             std::cmp::Ordering::Greater => return div().into_any_element(),
         }
         let Some(sink) = painter.sink.clone() else {
-            return painter.draw_lifted(self, place, cx);
+            let child = painter.draw_lifted(self, place, cx);
+            return spots::noted(painter, self, place, child);
         };
         let crumb = Crumb::node(
             self,
@@ -806,6 +820,7 @@ impl<'w> Draw<'w> for Node {
         let outer = painter.outer.replace(crumb.clone());
         let child = painter.draw_lifted(self, &place, cx);
         painter.outer = outer;
+        let child = spots::noted(painter, self, &place, child);
         let styled = painter.radii.borrow_mut().remove(&place.path);
         Tracked {
             child,

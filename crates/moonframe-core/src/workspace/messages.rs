@@ -16,7 +16,7 @@ impl Workspace {
     /// Who a send from `from` to `to` reaches: `parent` is the module that
     /// drew an instance, `luau:<id>` the `ui.luau` it drew, and `tabbed#main` names an instance the sender drew
     /// before an instance of the app's of that name.
-    fn resolve(&self, from: &str, to: &str) -> String {
+    pub(crate) fn resolve(&self, from: &str, to: &str) -> String {
         if to == PARENT
             && let Some(mounted) = self.instances.get(from)
         {

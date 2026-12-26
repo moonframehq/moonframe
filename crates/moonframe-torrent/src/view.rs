@@ -4,6 +4,7 @@
 
 use {
     crate::{
+        column::{Column, Sort},
         format,
         model::{STATUSES, Status, Torrent},
         search::Search,
@@ -21,7 +22,7 @@ pub(crate) struct Choice {
     pub filter_kind: String,
     pub filter_id: String,
     pub query: String,
-    pub sort: String,
+    pub sort: Column,
     pub descending: bool,
     pub selected: Option<String>,
     /// The detail tab: general, trackers, peers or files.
@@ -38,7 +39,7 @@ impl Default for Choice {
             filter_kind: "status".to_owned(),
             filter_id: "all".to_owned(),
             query: String::new(),
-            sort: "name".to_owned(),
+            sort: Column::Name,
             descending: false,
             selected: None,
             tab: "general".to_owned(),
@@ -207,59 +208,24 @@ impl<'a> Filter<'a> {
     }
 }
 
-fn compare(a: &Torrent, b: &Torrent, key: &str) -> Ordering {
-    match key {
-        "name" => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
-        "tracker" => format::tracker_name(&a.tracker).cmp(&format::tracker_name(&b.tracker)),
-        "size" => a.size.cmp(&b.size),
-        "progress" => a.progress.total_cmp(&b.progress),
-        "status" => a.look().0.cmp(b.look().0),
-        "seeds" => a.seeds.cmp(&b.seeds),
-        "peers" => a.peers.cmp(&b.peers),
-        "down" => a.down.cmp(&b.down),
-        "up" => a.up.cmp(&b.up),
-        "ratio" => a.ratio.total_cmp(&b.ratio),
-        "eta" => a.eta.cmp(&b.eta),
-        "added" => a.added.cmp(&b.added),
-        "completed" => a.completed.cmp(&b.completed),
-        "seeded" => a.seeding_time.cmp(&b.seeding_time),
-        "category" => a.category.cmp(&b.category),
-        "tags" => a.tags.cmp(&b.tags),
-        "save_path" => a.save_path.cmp(&b.save_path),
-        // Queued first, in their places; the rest after.
-        "queue" => (a.queue == 0, a.queue).cmp(&(b.queue == 0, b.queue)),
-        "availability" => a.availability.total_cmp(&b.availability),
-        "ratio_limit" => a.ratio_limit.total_cmp(&b.ratio_limit),
-        "uploaded" => a.uploaded.cmp(&b.uploaded),
-        "downloaded" => a.downloaded.cmp(&b.downloaded),
-        _ => Ordering::Equal,
-    }
-}
-
-/// A sort: the column and whether it runs the other way.
-pub(crate) type Sort<'a> = (&'a str, bool);
-
 /// Whether the change from `a` to `b` leaves it in the same place.
-pub(crate) fn same_order(a: &Torrent, b: &Torrent, keys: &[&str]) -> bool {
+pub(crate) fn same_order(a: &Torrent, b: &Torrent, columns: &[Column]) -> bool {
     a.name == b.name
-        && keys.iter().all(|key| {
-            (*key != "tracker" || a.tracker == b.tracker) && compare(a, b, key) == Ordering::Equal
+        && columns.iter().all(|column| match column {
+            Column::Tracker => a.tracker == b.tracker,
+            column => column.compare(a, b) == Ordering::Equal,
         })
 }
 
 /// Sort indices once. A speed delta need not sort a library ordered by
 /// name. `then` breaks ties before the name does.
-pub(crate) fn order(
-    all: &[Torrent],
-    (key, descending): Sort<'_>,
-    then: Option<Sort<'_>>,
-) -> Vec<usize> {
+pub(crate) fn order(all: &[Torrent], (column, descending): Sort, then: Option<Sort>) -> Vec<usize> {
     let keys: Vec<_> = all
         .iter()
         .map(|t| {
             (
                 t.name.to_lowercase(),
-                if key == "tracker" {
+                if column == Column::Tracker {
                     format::tracker_name(&t.tracker)
                 } else {
                     String::new()
@@ -276,15 +242,15 @@ pub(crate) fn order(
     };
     let mut order: Vec<usize> = (0..all.len()).collect();
     order.sort_by(|&i, &j| {
-        let primary = match key {
-            "name" => keys[i].0.cmp(&keys[j].0),
-            "tracker" => keys[i].1.cmp(&keys[j].1),
-            _ => compare(&all[i], &all[j], key),
+        let primary = match column {
+            Column::Name => keys[i].0.cmp(&keys[j].0),
+            Column::Tracker => keys[i].1.cmp(&keys[j].1),
+            _ => column.compare(&all[i], &all[j]),
         };
         way(primary, descending)
             .then_with(|| {
-                then.map_or(Ordering::Equal, |(key, descending)| {
-                    way(compare(&all[i], &all[j], key), descending)
+                then.map_or(Ordering::Equal, |(column, descending)| {
+                    way(column.compare(&all[i], &all[j]), descending)
                 })
             })
             .then_with(|| keys[i].0.cmp(&keys[j].0))

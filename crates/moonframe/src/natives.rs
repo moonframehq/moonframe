@@ -20,6 +20,7 @@ pub(crate) fn natives() -> Natives {
         ("accounts", accounts),
         ("acp", acp),
         ("audio", audio),
+        ("boards", boards),
         ("calendars", calendars),
         ("chat", chat),
         ("clock", moonframe_providers::clock::native),
@@ -31,6 +32,7 @@ pub(crate) fn natives() -> Natives {
         ("diskmap", diskmap),
         ("docs", docs),
         ("edit", edit),
+        ("env", env),
         ("feeds", feeds),
         ("files", files),
         ("folders", folders),
@@ -98,6 +100,18 @@ fn msgvault() -> Box<dyn Native> {
 
 #[cfg(not(feature = "msgvault"))]
 fn msgvault() -> Box<dyn Native> {
+    Box::new(LeftOut)
+}
+
+#[cfg(feature = "boards")]
+fn boards() -> Box<dyn Native> {
+    #[cfg(feature = "chat")]
+    moonframe_chat::set_copy_fill(moonframe_boards::fill);
+    moonframe_boards::native()
+}
+
+#[cfg(not(feature = "boards"))]
+fn boards() -> Box<dyn Native> {
     Box::new(LeftOut)
 }
 
@@ -371,6 +385,16 @@ fn edit() -> Box<dyn Native> {
     Box::new(LeftOut)
 }
 
+#[cfg(feature = "env")]
+fn env() -> Box<dyn Native> {
+    moonframe_env::native()
+}
+
+#[cfg(not(feature = "env"))]
+fn env() -> Box<dyn Native> {
+    Box::new(LeftOut)
+}
+
 #[cfg(feature = "diagram")]
 fn diagrams() -> Box<dyn Native> {
     moonframe_diagrams::native()
@@ -498,6 +522,7 @@ fn words() -> Box<dyn Native> {
         feature = "accounts",
         feature = "acp",
         feature = "audio",
+        feature = "boards",
         feature = "calendars",
         feature = "chat",
         feature = "connections",
@@ -580,6 +605,7 @@ mod tests {
             "accounts",
             "acp",
             "audio",
+            "boards",
             "calendars",
             "chat",
             "clock",

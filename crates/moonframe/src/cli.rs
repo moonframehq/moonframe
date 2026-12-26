@@ -3,15 +3,10 @@
 
 use {
     crate::{app::MoonframeApp, backends::Backends, launch::Moonframe, packages, paths, profiles},
-    gpui_kit::{
-        AppContext as _, Bounds, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions,
-        component::{ActiveTheme as _, Root},
-        point, px, size,
-    },
-    moonframe_core::{Chrome, Roots, Titlebar, Workspace},
+    gpui_kit::{AppContext as _, WindowOptions, component::Root},
+    moonframe_core::{Roots, Workspace},
     moonframe_providers::Capabilities,
     std::{
-        fs,
         path::PathBuf,
         process::ExitCode,
         sync::{Arc, atomic::Ordering},
@@ -22,10 +17,12 @@ use {
 mod args;
 mod early;
 mod own_options;
+mod start;
+mod window;
 // keep-sorted end
 
 use args::{Command, parse_args, usage};
-pub(crate) use {early::hand_over_if_running, own_options::OWN_OPTIONS};
+pub(crate) use {early::hand_over_if_running, own_options::OWN_OPTIONS, window::framed};
 
 /// Where Developer Mode's choice is kept, the profile's own.
 fn developer_file(profile: Option<&str>) -> PathBuf {
@@ -166,34 +163,6 @@ fn catalogue(roots: Roots) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// The window's frame for what the shell asks. GPUI takes it only when it
-/// opens a window, so a change to the shell's `window` waits for a restart.
-///
-/// A hidden title bar puts the layout under the transparent title bar with
-/// the traffic lights over it on macOS, and drops the system frame on
-/// Windows and Linux (client-side decorations, where the compositor allows:
-/// gpui-component's `Root` then draws the resize edges and shadow). The
-/// layout moves the window from its `drag = true` stacks, so AppKit must
-/// not take the title bar's clicks for itself.
-pub(crate) fn framed(chrome: Chrome) -> WindowOptions {
-    let hidden = chrome.titlebar == Titlebar::Hidden;
-    WindowOptions {
-        titlebar: Some(TitlebarOptions {
-            // macOS names windows in the menu bar; taskbars and window
-            // switchers elsewhere read it from each window.
-            title: (!cfg!(target_os = "macos")).then(|| crate::title().into()),
-            appears_transparent: hidden,
-            traffic_light_position: chrome
-                .traffic_lights
-                .filter(|_| hidden)
-                .map(|(x, y)| point(px(x), px(y))),
-        }),
-        window_decorations: hidden.then_some(WindowDecorations::Client),
-        app_owns_titlebar_drag: hidden,
-        ..Default::default()
-    }
-}
-
 /// What `Moonframe::run` does.
 pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
     // An MCP server speaks on stdout: before anything else can print.
@@ -219,67 +188,12 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
     };
     #[cfg(any(feature = "acp", feature = "chat"))]
     crate::mcp::offer();
-    {
-        use tracing_subscriber::{
-            Layer as _, layer::SubscriberExt as _, util::SubscriberInitExt as _,
-        };
-        // `RUST_LOG` (else the app's filter) says what reaches stderr; the
-        // app's own layers see every event and filter for themselves.
-        let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-            .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(&launch.log));
-        // An empty list of layers tells tracing its most verbose level is
-        // OFF, which turns every event off, the perf log's included: add
-        // the app's layers only when it has some.
-        let layers = std::mem::take(&mut launch.log_layers);
-        tracing_subscriber::registry()
-            .with((!layers.is_empty()).then_some(layers))
-            .with(crate::trace::layer())
-            .with(
-                tracing_subscriber::fmt::layer()
-                    .with_writer(std::io::stderr)
-                    .with_filter(filter),
-            )
-            .init();
-    }
-    // The app's tokio runtime, else the one `run` is called in
-    // (`#[tokio::main]`), for async providers and views.
+    start::log(&mut launch);
     #[cfg(feature = "tokio")]
-    if let Some(runtime) = launch
-        .runtime
-        .clone()
-        .or_else(|| moonframe_providers::tokio::runtime::Handle::try_current().ok())
-        && !moonframe_providers::set_runtime(runtime)
-    {
-        tracing::warn!(
-            "a current-thread tokio runtime would never run beside the window; using one of Moonframe's own"
-        );
-    }
+    start::use_runtime(&launch);
     let name = &launch.identity.name;
-    if !packages::valid_name(name) {
-        eprintln!("`{name}` cannot name an app: use a-z, 0-9, - and _");
-        return ExitCode::from(2);
-    }
-    // Set already by an early `hand_over_if_running`: that one stands, so
-    // it should name the same app.
-    if let Err(asked) = crate::IDENTITY.set(launch.identity.clone())
-        && let Some(set) = crate::IDENTITY.get()
-        && (set.name != asked.name || set.id != asked.id)
-    {
-        tracing::warn!(
-            "`hand_over_if_running` ran as {} ({}); this run is {} ({}) but keeps the first",
-            set.name,
-            set.id,
-            asked.name,
-            asked.id
-        );
-    }
-    // Embedded miniapps wait for the cache, which the identity names.
-    let unwritten = launch.entries.set_files_dir(paths::cache().join("entries"));
-    if !unwritten.is_empty() {
-        for error in unwritten {
-            eprintln!("{error}");
-        }
-        return ExitCode::FAILURE;
+    if let Err(code) = start::take_name(&launch) {
+        return code;
     }
     if let Ok(dir) = std::env::current_dir() {
         // Terminals start here, and the explorer shows its project.
@@ -353,6 +267,9 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             app = paths::name(),
         );
         return ExitCode::from(2);
+    }
+    if let Some(Command::Config(words)) = &args.command {
+        return crate::settings::config::run(&folders, words);
     }
     if let Some(Command::Panes(words)) = &args.command {
         // A window without the user's folder takes no requests.
@@ -438,43 +355,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
 
     crate::branch_bar::init(launch.identity.hosted, args.checkout.as_deref());
 
-    // The user's folder, or the bundled app's profile in it, exists from
-    // the first run, so it is watched and easy to find.
-    if let Some(own) = folders.own()
-        && let Err(error) = fs::create_dir_all(&own)
-    {
-        tracing::warn!("cannot create {}: {error}", own.display());
-    }
-    // Developer Mode (Components, Inspect Element, the Developer tools,
-    // Reload Modules) is on until the user turns it off in the app menu,
-    // in every build: changing the app as it runs is what Moonframe is
-    // for. `--release` and `--dev` override the choice for this run. An
-    // app that must never show the tools leaves out the `studio` feature.
-    let developer_file = developer_file(folders.profile.as_deref());
-    let chosen = crate::developer_choice(&developer_file).map(|on| !on);
-    let _ = crate::DEVELOPER_FILE.set(developer_file);
-    crate::RELEASE.store(
-        args.release.or(chosen).unwrap_or_default(),
-        Ordering::Relaxed,
-    );
-    let _ = crate::TITLE.set(crate::variants::title(folders.title()));
-    #[cfg(feature = "updates")]
-    {
-        let _ = crate::update::SOURCE.set(folders.updates());
-        crate::update::load_beta(folders.profile.as_deref());
-    }
-    crate::dock::set_name(&crate::title());
-    tracing::info!(
-        "starting {} ({}{}) on {}",
-        crate::title(),
-        folders.app_id(),
-        if crate::release() {
-            ", release"
-        } else {
-            ""
-        },
-        folders.roots()
-    );
+    start::settle(&folders, args.release);
     let icon = folders.icon();
     let background = args.background;
     crate::BACKGROUND.store(background, Ordering::Relaxed);
@@ -494,17 +375,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
     let component = args.component.filter(|_| !crate::release());
     let (natives, views) = (launch.natives, launch.views);
     let panel = launch.panel.take();
-    // Where the main window was, read before the window opens; only with
-    // the user's folder, as the rest of what the app keeps.
-    let placement = folders
-        .user
-        .as_ref()
-        .filter(|_| !crate::variants::running())
-        .map(|_| {
-            let path = crate::placement::file(folders.profile.as_deref());
-            let saved = crate::placement::load(&path);
-            (path, saved)
-        });
+    let placement = window::last_place(&folders);
     // Links on the command line (Windows hands one to the app this way).
     let links = args.links;
     // An app that runs once: a second launch hands over and quits (unless
@@ -572,40 +443,16 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             .filter(|_| !crate::variants::running())
             .and_then(|_| crate::persist::open(&backends, folders.profile.as_deref()));
         // The shell says what window it wants, so it loads first.
-        let mut workspace = crate::capabilities::open_for_window(
-            launch.entries.apply(folders.roots()),
-            cx.theme().is_dark(),
+        let workspace = window::load(
+            &launch.entries,
+            &launch.providers,
+            launch.visible_mods_only,
+            launch.view_diagnostics.as_ref(),
+            &folders,
             persist,
+            cx,
         );
-        workspace.set_visible_mods_only(launch.visible_mods_only);
-        workspace.set_host("renderer", moonframe_core::Data::from("gpui"));
-        if let Some(report) = &launch.providers.on_entry_status {
-            workspace.on_entry_status(report.clone());
-        }
-        if let Some(report) = &launch.view_diagnostics {
-            workspace.on_view_diagnostic(report.clone());
-        }
-        workspace.share_views(launch.entries.clone());
-        let mut provider_options = launch.providers.clone();
-        provider_options.state_dir = folders
-            .user
-            .as_ref()
-            .map(|_| paths::state(folders.profile.as_deref()).with_file_name("entry-providers"));
-        // The hosts mods granted providers' `http`, kept beside them, and
-        // the capabilities turned off as packages were installed.
-        if folders.user.is_some() {
-            provider_options.http_grants = moonframe_providers::HttpGrants::open(
-                paths::state(folders.profile.as_deref()).with_file_name("http-grants.json"),
-            );
-        }
-        if let Some(own) = folders.own() {
-            provider_options.capability_choices =
-                moonframe_providers::CapabilityChoices::in_folder(&own)
-                    .with_packages(packages::package_folders(&own));
-            // Providers' `storage`, and `secrets` where there is no keyring.
-            provider_options.data_dir =
-                Some(paths::state(folders.profile.as_deref()).with_file_name("provider-data"));
-        }
+        let provider_options = window::provider_options(&launch.providers, &folders);
         let chrome = workspace.chrome();
         // Before the providers start: a window asks for its days at once.
         #[cfg(feature = "connections")]
@@ -634,55 +481,11 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         // A panel hangs under its item: no place to remember.
         let placement =
             placement.filter(|_| chrome.remember != moonframe_core::Remember::Never && !panel);
-        let least = chrome.min_size.unwrap_or(moonframe_core::SMALLEST_WINDOW);
-        // The shell's size if it asks, kept within the screen.
-        let (width, height) = crate::variants::size_asked()
-            .or(chrome.size)
-            .unwrap_or((1280., 820.));
-        let screen = cx.primary_display().map(|display| display.bounds().size);
-        // A variant drawn hidden keeps the size it asked for.
-        let (width, height) = match screen.filter(|_| !crate::variants::hidden()) {
-            Some(screen) => (
-                width.min(f32::from(screen.width) - 40.),
-                height.min(f32::from(screen.height) - 60.),
-            ),
-            None => (width, height),
-        };
-        // A live variant's cell in the grid; else where the window last
-        // was, kept on a screen; else the shell's size, centered.
-        let cell =
-            crate::variants::place(cx.primary_display().map(|display| display.visible_bounds()));
-        let (window_bounds, display_id) = match cell {
-            Some(cell) => (WindowBounds::Windowed(cell), None),
-            None => placement
-                .as_ref()
-                .and_then(|(_, saved)| crate::placement::reopen(saved.as_ref()?, least, cx))
-                .map_or_else(
-                    || {
-                        let size = size(px(width), px(height));
-                        (
-                            WindowBounds::Windowed(Bounds::centered(None, size, cx)),
-                            None,
-                        )
-                    },
-                    |(bounds, display)| (bounds, Some(display)),
-                ),
-        };
-        // A live variant's cell, or a variant drawn hidden, can be smaller
-        // than an app window may be.
-        let smallest = if cell.is_some() || crate::variants::hidden() {
-            (160., 100.)
-        } else {
-            least
-        };
+        let saved = placement.as_ref().and_then(|(_, saved)| saved.as_ref());
         let options = WindowOptions {
-            window_bounds: Some(window_bounds),
-            display_id,
-            window_min_size: Some(size(px(smallest.0), px(smallest.1))),
-            app_id: Some(crate::app_id()),
             focus: !background && !panel,
             show: !panel && !crate::variants::hidden(),
-            ..framed(chrome)
+            ..window::placed(chrome, saved, cx)
         };
         #[cfg(feature = "profiler")]
         let options = crate::frame_log::window_options(options);

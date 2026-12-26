@@ -1,7 +1,7 @@
 use super::*;
 
 impl Mail {
-    pub(super) fn confirm_expunge(&mut self, action: &str, message: &Data) -> Result<()> {
+    pub(super) fn confirm_expunge(&mut self, action: Action, message: &Data) -> Result<()> {
         let text = |key| {
             message
                 .get(key)
@@ -30,7 +30,7 @@ impl Mail {
             "Confirm deletion for a connected account"
         );
         let role = MailboxRole::parse(text("role")?).context("Missing folder role")?;
-        let target = if action == "confirm_empty_folder" {
+        let target = if action == Action::ConfirmEmptyFolder {
             moonmail_store::DeletionTarget::Through(number("upper")?.try_into()?)
         } else {
             moonmail_store::DeletionTarget::Message(
@@ -49,7 +49,7 @@ impl Mail {
         Ok(())
     }
 
-    pub(super) fn handle_folder_edit(&mut self, action: &str, message: &Data) -> Result<()> {
+    pub(super) fn handle_folder_edit(&mut self, action: Action, message: &Data) -> Result<()> {
         let text = |key| message.get(key).and_then(Data::as_str).unwrap_or_default();
         let id = || {
             message
@@ -58,13 +58,13 @@ impl Mail {
                 .context("Choose a folder operation")
         };
         match action {
-            "folder_cancel" => {
+            Action::FolderCancel => {
                 let op_id = id()?;
                 self.write_high("folder_cancel", move |archive| {
                     archive.cancel_folder_edit(op_id)
                 })?;
             },
-            "folder_dismiss" => {
+            Action::FolderDismiss => {
                 let op_id = id()?;
                 self.write_high("folder_dismiss", move |archive| {
                     archive.dismiss_folder_edit(op_id)
@@ -73,8 +73,8 @@ impl Mail {
             _ => {
                 let account = text("account");
                 let edit = match action {
-                    "folder_create" => moonmail_store::FolderEdit::Create(text("name").into()),
-                    "folder_rename" | "folder_delete" => {
+                    Action::FolderCreate => moonmail_store::FolderEdit::Create(text("name").into()),
+                    Action::FolderRename | Action::FolderDelete => {
                         let id = id()?;
                         let folder = self
                             .archive()?
@@ -89,7 +89,7 @@ impl Mail {
                                     == Some(i64::from(folder.epoch)),
                             "Folder changed; reopen its editor"
                         );
-                        if action == "folder_delete" {
+                        if action == Action::FolderDelete {
                             anyhow::ensure!(
                                 text("confirm") == folder.name,
                                 "Type the full folder name to delete it and its contents"

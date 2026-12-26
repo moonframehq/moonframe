@@ -394,6 +394,8 @@ export type StackProps = {
 	-- With `msg`, `command` or `copy`: what a screen reader calls it, over
 	-- its tooltip, else the words inside it.
 	accessibility_label: string?,
+	-- What the app asks the user before an agent clicks it.
+	asks: string?,
 	semantic: SemanticAction?,
 	-- Attach the same decision that controls the optional content.
 	layout: WidthDecision?,
@@ -661,6 +663,8 @@ export type ButtonProps = {
 	-- What a screen reader calls it, over its label, else its tooltip, else
 	-- its icon's name.
 	accessibility_label: string?,
+	-- What the app asks the user before an agent clicks it.
+	asks: string?,
 	semantic: SemanticAction?,
 	-- Attach the same decision that controls the optional content.
 	layout: WidthDecision?,
@@ -691,6 +695,8 @@ export type ItemProps = {
 	copy: string?,
 	-- What a screen reader calls it, over its label.
 	accessibility_label: string?,
+	-- What the app asks the user before an agent clicks it.
+	asks: string?,
 	semantic: SemanticAction?,
 	-- Attach the same decision that controls the optional content.
 	layout: WidthDecision?,
@@ -3093,7 +3099,7 @@ export type DiagramProps = {
 	-- Nodes and edges drawn in the accent.
 	highlight: { string }?,
 	-- Asked again with each new `seq`.
-	camera: { fit: boolean?, zoom: number?, zoom_by: number?, seq: any }?,
+	camera: { fit: boolean?, keep_fit: boolean?, zoom: number?, zoom_by: number?, seq: any }?,
 	-- "focus": scrolling pans only after a click inside (in a page that
 	-- scrolls, as a chat does).
 	scroll: "focus"?,
@@ -4562,6 +4568,8 @@ export type App = {
 	dark: boolean,
 	-- Absent where nothing draws, as in `--check`.
 	renderer: Renderer?,
+	-- Boolean preferences declared by the app and set with the config command.
+	config: { [string]: boolean }?,
 	-- The app's name, as its menu bar shows it ("Moonframe", or the
 	-- title of the app running as a profile or of the host app). Absent
 	-- where nothing draws, as in `--check`.
@@ -5890,7 +5898,8 @@ type UseAgentChatProps = {
 	read chip: { read icon: string?, read label: string, read msg: any }?,
 	read suggested: any,
 	read card: { read key: string, read element: any }?,
-	read above: any,
+	read above: { any }?,
+	read no_agents: boolean?,
 	read title: string?,
 	read started: any,
 	read link: any,
@@ -6024,6 +6033,7 @@ type UseBoardCardProps = {
 	read carry: any,
 	read accept: any,
 }
+type UseBoardFollowProps = { read id: string, read board: string }
 type UseBreadcrumbsCrumb = any
 type UseBreadcrumbsProps = {
 	read crumbs: { UseBreadcrumbsCrumb },
@@ -6417,6 +6427,7 @@ type UseChatStatusProps = {
 	read chat: any,
 	read open: boolean?,
 	read toggle: any,
+	read no_agents: boolean?,
 }
 type UseChatSuggestedProps = {
 	read id: string?,
@@ -6813,7 +6824,7 @@ type UseDecisionCardProps = {
 type UseDiagramBoardItem = any
 type UseDiagramBoardLayer = any
 type UseDiagramBoardPage = any
-type UseDiagramBoardProps = { read id: string, read pages: { UseDiagramBoardPage }? }
+type UseDiagramBoardProps = { read id: string, read pages: { UseDiagramBoardPage }?, read board: string? }
 type UseDiagramBoardChange = any
 type UseDiagramBoardRecord = any
 type UseDiagramBoardRecords = any
@@ -8960,12 +8971,15 @@ type UseSystemMapItem = any
 type UseSystemMapSection = any
 type UseSystemMapPlace = any
 type UseSystemMapLink = any
+type UseSystemMapNote = any
 type UseSystemMapLoop = any
 type UseSystemMapProps = {
 	read id: string,
 	read places: { UseSystemMapPlace },
 	read links: { UseSystemMapLink }?,
 	read loops: { UseSystemMapLoop }?,
+	read notes: { UseSystemMapNote }?,
+	read open_notes: boolean?,
 	read selected: string?,
 	read columns: number?,
 	read legend: { [string]: string }?,
@@ -9548,6 +9562,7 @@ type UseProps = {
 	["banner"]: UseBannerProps,
 	["bar-chart"]: UseBarChartProps,
 	["board-card"]: UseBoardCardProps,
+	["board-follow"]: UseBoardFollowProps,
 	["breadcrumbs"]: UseBreadcrumbsProps,
 	["browser"]: UseBrowserProps,
 	["button-group"]: UseButtonGroupProps,

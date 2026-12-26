@@ -36,7 +36,8 @@ type Props = {
 	chip: { icon: string?, label: string, msg: any }?,
 	suggested: any,
 	card: { key: string, element: any }?,
-	above: any,
+	above: { any }?,
+	no_agents: boolean?,
 	title: string?,
 	started: any,
 	link: any,
@@ -559,7 +560,8 @@ return component {
 		["chip"] = "what a new chat starts from, over the field like a file: { icon?, label, msg }, `msg` sent to the mod by its ×",
 		["suggested"] = "what the app's shell heard on `app/suggested`, { n, text, by }: an installed package's words for the box, which the user sends",
 		["card"] = "more under one row of the conversation, { key, element }: `key` is the row's in `app.chat`, such as a card for what a tool found",
-		["above"] = "an element right over the message box, such as what another chat asks",
+		["above"] = "elements right over the message box, in a list, such as what another chat asks",
+		["no_agents"] = "leave running sub-agents out of the status line, for an app that shows a chat view's `subagents` itself",
 		["title"] = "the empty chat's heading (default \"Ask the agent\")",
 		["started"] = "sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, `prompt` to its first words and `state` to what a `seed` keeps",
 		["link"] = "sent to the mod with `url` when a link in an answer is clicked",
@@ -896,7 +898,7 @@ end
 			if state.waiting then
 				table.insert(children, chat_prompt { key = "waiting", text = state.waiting.prompt, context = props.context ~= nil })
 			end
-			local status = chat and chat_status { chat = chat, open = state.folds["activities"] == true, toggle = { fold = "activities" } }
+			local status = chat and chat_status { chat = chat, no_agents = props.no_agents, open = state.folds["activities"] == true, toggle = { fold = "activities" } }
 			if status then
 				table.insert(children, status)
 			end
@@ -946,8 +948,8 @@ end
 		if state.error then
 			table.insert(bottom, ui.text { state.error, size = "small", class = "agent-chat-error", wrap = true })
 		end
-		if props.above then
-			table.insert(bottom, props.above)
+		for _, element in props.above or {} do
+			table.insert(bottom, element)
 		end
 		table.insert(bottom, chat_tool_ask { chat = chat, to = props.to })
 		table.insert(bottom, connect_card { asks = props.asks ~= false and app and app.connections and app.connections.asks })

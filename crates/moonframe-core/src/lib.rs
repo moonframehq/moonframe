@@ -100,7 +100,7 @@ pub use {
         Transition, TransitionKind,
     },
     view_access::{
-        Acting, MAX_VIEW_NODES, ViewAct, ViewList, ViewNode, ViewTree,
+        Acting, MAX_VIEW_NODES, ViewAct, ViewList, ViewNode, ViewTarget, ViewTree,
         actions::{ActionCatalog, ActionError, ActionPermission, ActionScope, ViewAction},
         query::{ActionSnapshot, ActionSubscription},
     },

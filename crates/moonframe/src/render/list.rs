@@ -143,6 +143,10 @@ impl<'w> Draw<'w> for List {
         // Keyed rows that went since the last frame, shrinking away, and those
         // that changed order, easing to their new places.
         let (leaving, moves) = leaving::Leaving::plan(painter, place, self, showed, shifted);
+        let scrolls = !painter.spots.is_empty();
+        if scrolls {
+            painter.scrollers.push(handle.clone());
+        }
         let rows: Vec<AnyElement> = painter.faded(look.base.opacity, |painter| {
             if !leaving.animated
                 && let Some(rows) = viewport::defer(self, painter, place, cx)
@@ -180,6 +184,9 @@ impl<'w> Draw<'w> for List {
             rows.extend(leaving.draw(painter, rows_of, cx));
             rows
         });
+        if scrolls {
+            painter.scrollers.pop();
+        }
         // Where the rows sit, under the list's padding, for `range`.
         let laid = std::rc::Rc::new(std::cell::Cell::new(Bounds::<Pixels>::default()));
         let measure = self.range.is_some().then(|| {

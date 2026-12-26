@@ -48,7 +48,8 @@ fn simple_with_apps(known: bool) -> (tempfile::TempDir, Workspace) {
     for number in [7, 8] {
         let source = format!(
             "return mod {{ tab = {{ title = 'App {number}', props = {{ app = true }} }},
-                view = function() return ui.text 'app' end }}"
+                view = function(_, _, props)
+                    return ui.text (if props and props.alone then 'app alone' else 'app') end }}"
         );
         write(
             &dir.path().join("user"),
@@ -176,6 +177,21 @@ fn only_the_app_shown_with_its_key_opens_its_chat_panel() {
     // Another app shown gets a key of its own.
     show(&mut ws, "window-8");
     assert_ne!(key(&ws), second);
+}
+
+#[test]
+fn an_app_is_told_whether_a_chat_is_beside_it() {
+    let (_dir, mut ws) = two_apps();
+    show(&mut ws, "window-7");
+    let alone = |ws: &Workspace| {
+        let shown = ws.slot("window-7#shown").unwrap();
+        format!("{:?}", shown.view().unwrap()).contains("app alone")
+    };
+    assert!(alone(&ws));
+    let key = key(&ws);
+    ask(&mut ws, 1.0, &key);
+    assert!(open_beside(&ws));
+    assert!(!alone(&ws));
 }
 
 /// Whether the new chat's composer starts an agent ahead (`chat-warm`).

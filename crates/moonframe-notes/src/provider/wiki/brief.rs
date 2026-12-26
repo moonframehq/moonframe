@@ -6,17 +6,25 @@
 
 use {
     super::{super::session::VaultSession, BY, spelling::Spellings},
-    crate::{Error, History, briefing, proposals, wiki},
+    crate::{
+        Error, History, briefing, proposals,
+        wiki::{self, Operation},
+    },
     std::fs,
 };
 
 /// Where run `op` on `title` writes its briefing, without extension: a
 /// `brief` run's is its work, a lint run's its report; others write none.
-pub(super) fn place(vault: &VaultSession, op: &str, title: &str, today: &str) -> Option<String> {
+pub(super) fn place(
+    vault: &VaultSession,
+    op: Operation,
+    title: &str,
+    today: &str,
+) -> Option<String> {
     let topic = match op {
-        "brief" => title,
-        "lint" => "wiki health",
-        _ => return None,
+        Operation::Brief => title,
+        Operation::Lint => "wiki health",
+        Operation::Ingest | Operation::Query | Operation::Unknown => return None,
     };
     Some(briefing::base_path(vault.root(), today, topic))
 }

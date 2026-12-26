@@ -21,6 +21,7 @@
 // keep-sorted start
 mod attachments;
 pub mod briefing;
+mod change;
 mod embed;
 #[cfg(feature = "history")]
 mod history;
@@ -45,14 +46,15 @@ mod writer;
 
 #[cfg(feature = "history")]
 pub use history::{
-    AUTHOR_DOMAIN, Actor, Authorship, ChangeKind, ChangedBy, ChangedPath, DiffLine, History,
-    HistoryEntry, LOCK_HISTORY_DEPTH, LinkLocks, Locks, NodeDiff,
+    AUTHOR_DOMAIN, Actor, Authorship, ChangedBy, ChangedPath, DiffLine, History, HistoryEntry,
+    LOCK_HISTORY_DEPTH, LinkLocks, Locks, NodeDiff,
 };
 #[cfg(feature = "provider")]
 pub use provider::native;
 
 pub use {
     attachments::{IngestedSource, StoredAttachment},
+    change::ChangeKind,
     embed::ResolvedEmbed,
     import::{ImportReport, Progress, SourceNote},
     index::{

@@ -16,9 +16,16 @@ use {
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-/// The slowest an interactive write may be, at p99, except on Windows: a few
-/// wait for the writer's 3 MiB WAL checkpoint, which took from 50 to 690 ms on
-/// GitHub's Windows runners. The median, under 1 ms there, is held everywhere.
+/// How many low writes may go before nine in ten interactive ones: the one the
+/// writer is at, and one more that starts as the interactive one is on its way.
+/// In turn with the four low writers it would be all of theirs. This is what
+/// the high lane promises, on any disk.
+const LOW_BEFORE_HIGH_P90: u64 = 2;
+/// The slowest an interactive write may be, at p99, except on Windows and in
+/// CI: a few wait for the writer's 3 MiB WAL checkpoint, which is as slow as
+/// the disk, and CI's are shared. It took from 50 to 690 ms on GitHub's Windows
+/// runners, and over 28 ms where four VMs have one disk. The median, under 1 ms
+/// there, is held everywhere.
 const WRITE_P99: Duration = Duration::from_millis(25);
 const WRITE_P50: Duration = Duration::from_millis(25);
 
@@ -27,10 +34,18 @@ fn four_low_writers_never_starve_high_priority_writes_or_produce_sqlite_busy() -
     // With 100 writes, p99 is the second slowest request. Pool ten independent
     // runs so a short stall on a shared runner doesn't dominate the tail.
     // Reset each archive to keep the same workload and low-priority backlog.
-    let mut latencies = Vec::new();
+    let (mut latencies, mut low_before) = (Vec::new(), Vec::new());
     for _ in 0..10 {
-        measure_writes(&mut latencies)?;
+        measure_writes(&mut latencies, &mut low_before)?;
     }
+
+    low_before.sort_unstable();
+    let before = low_before[(low_before.len() * 9).div_ceil(10) - 1];
+    eprintln!("low writes before a write_high, p90: {before}");
+    assert!(
+        before <= LOW_BEFORE_HIGH_P90,
+        "{before} low writes went before a write_high at p90, over {LOW_BEFORE_HIGH_P90}"
+    );
 
     latencies.sort_unstable();
     let rank = (latencies.len() * 99).div_ceil(100);
@@ -42,14 +57,14 @@ fn four_low_writers_never_starve_high_priority_writes_or_produce_sqlite_busy() -
         "write_high p50 {p50:?} reached the {WRITE_P50:?} limit under 4 low writers"
     );
     assert!(
-        cfg!(windows) || p99 < WRITE_P99,
+        cfg!(windows) || std::env::var_os("CI").is_some() || p99 < WRITE_P99,
         "write_high p99 {p99:?} reached the {WRITE_P99:?} limit under 4 low writers (tail: {:?})",
         &latencies[rank - 1..]
     );
     Ok(())
 }
 
-fn measure_writes(latencies: &mut Vec<Duration>) -> Result {
+fn measure_writes(latencies: &mut Vec<Duration>, low_before: &mut Vec<u64>) -> Result {
     let dir = tempfile::tempdir()?;
     let writer = ArchiveWriter::start(dir.path())?;
     let handle = writer.handle();
@@ -164,10 +179,16 @@ fn measure_writes(latencies: &mut Vec<Duration>) -> Result {
     let before = low_commits.load(Ordering::Relaxed);
     for i in 0..100usize {
         let flagged = i % 2 == 0;
+        let writes = handle.clone();
         let start = Instant::now();
-        handle.write_high(move |archive| archive.set_flag(target, "flagged", flagged))?;
-        let elapsed = start.elapsed();
-        latencies.push(elapsed);
+        let asked = handle.generation();
+        let begun = handle.write_high(move |archive| {
+            let begun = writes.generation();
+            archive.set_flag(target, "flagged", flagged)?;
+            Ok(begun)
+        })?;
+        latencies.push(start.elapsed());
+        low_before.push(begun - asked);
         // Read-your-own-writes immediately visible on a read-only handle.
         assert_eq!(reader.detail(target)?.summary.starred, flagged);
         std::thread::sleep(Duration::from_millis(2));

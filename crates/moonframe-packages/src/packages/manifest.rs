@@ -93,6 +93,9 @@ pub struct App {
     /// Built-in mods it keeps; it brings every other mod it shows.
     #[serde(default)]
     pub(crate) keep: Vec<String>,
+    /// Boolean preferences this app accepts from the config command.
+    #[serde(default)]
+    pub(crate) config: Vec<String>,
     /// Packages it needs, as `moonframe mod install` takes them.
     #[serde(default)]
     pub requires: Vec<String>,

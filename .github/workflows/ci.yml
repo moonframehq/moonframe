@@ -60,6 +60,7 @@ jobs:
     permissions:
       contents: read # compare commits
       actions: read # find main's commits whose CI passed
+      pull-requests: read # see whether a label asks for macOS packages
     outputs:
       aar: ${{ steps.classify.outputs.aar }}
       audits: ${{ steps.classify.outputs.audits }}
@@ -91,6 +92,7 @@ jobs:
       macos: ${{ steps.runners.outputs.macos }}
       linux_arm: ${{ steps.runners.outputs.linux_arm }}
       linux: ${{ steps.runners.outputs.linux }}
+      xcode: ${{ steps.runners.outputs.xcode }}
     steps:
       # The runners the macOS, ARM Linux and x86 Linux legs take, as JSON
       # for `runs-on`. The repository variables CI_MACOS_RUNNER,
@@ -116,6 +118,8 @@ jobs:
           MACOS: ${{ vars.CI_MACOS_RUNNER }}
           LINUX_ARM: ${{ vars.CI_LINUX_ARM_RUNNER }}
           LINUX: ${{ vars.CI_LINUX_RUNNER }}
+          # Apart from MACOS, so that `swift` can leave Macs without its Xcode.
+          XCODE: ${{ vars.CI_XCODE_RUNNER }}
         run: |
           set -euo pipefail
           # pick OUTPUT LABELS HOSTED: LABELS when set and the code is
@@ -133,6 +137,7 @@ jobs:
             pick macos "$MACOS" macos-15
             pick linux_arm "$LINUX_ARM" ubuntu-24.04-arm
             pick linux "$LINUX" ubuntu-24.04
+            pick xcode "$XCODE" xcode-27
           } | tee -a "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -145,6 +150,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
+          NUMBER: ${{ github.event.pull_request.number }}
         run: python3 -B scripts/ci/plan.py --github
 
   # Audits the workflows themselves: template injection, over-broad
@@ -467,7 +473,8 @@ jobs:
       linux_arm: ${{ needs.changes.outputs.linux_arm }}
       linux: ${{ needs.changes.outputs.linux }}
 
-  # A pull request packages when packaging changes; main also whenever a
+  # A pull request packages when packaging changes, for macOS only with the
+  # `package-macos` label; main packages every platform, and also whenever a
   # released app's bundle may have (scripts/ci/plan.py), so every app is
   # built as main changes.
   package:
@@ -525,7 +532,7 @@ jobs:
   swift:
     needs: changes
     if: needs.changes.outputs.swift == 'true'
-    runs-on: xcode-27
+    runs-on: ${{ fromJSON(needs.changes.outputs.xcode) }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -533,7 +540,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: brew install just xcodegen swiftlint
+          clean: ${{ runner.environment != 'self-hosted' }}
+      - name: Clean the self-hosted checkout but its build
+        if: runner.environment == 'self-hosted'
+        run: scripts/ci-clean-self-hosted.sh
+      - name: Install the tools that are missing
+        run: |
+          for tool in just xcodegen swiftlint; do
+            command -v "$tool" || brew install "$tool"
+          done
       # Exercise the consumer package before components-sync stages any files.
       - run: swift test --quiet
       - working-directory: runtimes/moonswift

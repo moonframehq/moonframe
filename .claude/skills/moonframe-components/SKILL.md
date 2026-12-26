@@ -83,7 +83,7 @@ for the API, limits, caller identity and build policies.
 | `ui.map { pins = { { lat = 37.79, lon = -122.40, label = "1" } } }` | a street map from a tile provider with numbered pins and routes over it; drag pans, the wheel, a pinch, a two-finger double tap, a double click and its buttons zoom, and two fingers turn it (it settles on north within a few degrees); without `center`/`zoom` it frames the pins and routes. With `glide`, a new `center`, `zoom` or `bearing` eases the map there. Tiles come only from the listed providers, cached under the cache folder; the provider's credit shows in the corner. Built with the `map` feature (the starter and sealed apps using it have it; elsewhere it marks its spot) | `provider` (`openstreetmap`, the default, and `carto-light` `carto-dark` `carto-voyager` `esri-streets` need no key, nor do `vector-liberty` `vector-positron` `vector-streets` `vector-dark` `vector-graphite`, vector tiles drawn on the GPU by gpui-maps in builds with the `map-vector` feature; `stadia-smooth` `stadia-smooth-dark` `maptiler-streets` `mapbox-streets` `thunderforest-transport` need `key`), `center = { lat, lon }`, `zoom`, `bearing` (the compass direction up the box, degrees clockwise from north; a new one turns the map where it stands, so feed `move`'s back in and a compass shown while it is not 0 sets it to 0 on a click), `pins` (each `lat`, `lon`, `label` up to 3 characters or `icon`, `color`, `shape` `dot` `disc` `balloon`, `selected`, `pulse` (a halo breathes out of it: where the user is), `msg`), `routes` (each `points` flat lat, lon pairs drawn as they are, or `via` stops and `mode` `walk` `bike` `car` routed along streets by routing.openstreetmap.de; `color`, `stroke`, `dashed`; the style's `color` otherwise), `routed` (sent with `route`, `seconds`, `meters` when a `via` route is found or `routed`/`to` changes), `move` (sent with `lat`, `lon`, `zoom`, `bearing` after the user moves it, as they go), `select` (sent with `pin`, its index, on a click), `locate` (draws a "Go to My Location" button under the zoom buttons, sent with `zoom` on a click; find the place and give it as `center`), `to`, `width`, `height`, `grow` |
 | `ui.video { source = "camera", white = 4095 }` | live frames from another process, from a ring in shared memory, in a 16-bit colour-managed native view that fills its space (macOS, the `video` feature); nothing draws over it, so `guides` draws crop frames and lines in the picture. `source`, `id`, `zoom`, `center`, `filter` (`auto` `nearest` `linear`), `color` (`srgb` `display-p3` `rec709` `rec2020` `rec2100-pq` `rec2100-hlg` `linear-srgb` `linear-p3` `none`), `extended`, `black`, `white`, `gain`, `gamma`, `guides`, `probe`, `stats`, `probed`, `width`, `height`. Most apps want `video-viewer`; see `docs/video.md` |
 | `ui.agent_map { id = "map", data = json, group = "project", days = 2 }` | agent sessions over time, laid out and drawn in Rust for thousands of them: a bubble each, sized by the time it worked, in a circle for each group, joined to the one that started it, curves between those that wrote to each other in the last two hours, and a timeline to drag or play. Scroll pans, a pinch or ⌘-scroll zooms, a click picks. Panning, scrubbing and playing run no Luau: the mod hears `{ now }`, what to show beside it, at most five times a second, `{ selected = id or false }` and `{ playing }`. Built with the `agent-map` feature (`app.capabilities["agent-map"]` says so; elsewhere, and on Rune, it marks its spot) | `data` (JSON text or its parts, `AgentMapProps` in the types has its shape), `group` (`project`, `app`, `host`), `days`, `only` (a group), `selected` (a session), `playing`, `stale` (each new one sends `{ look = stale }`, once the map is on screen: ask the provider for `data` then), `camera` (`live`, `fit` or `zoom_by`, acted on with each new `seq`), `id`, `class`, `style` |
-| `ui.diagram { id = "flow", document = { nodes = {...}, edges = {...} } }` | a diagram drawn in Rust in the theme's colors and font: boxes, rounded boxes, pills, diamonds, circles, cylinders, notes and text, joined by orthogonal edges with heads, in groups; or a sequence diagram. Nodes without a place are laid out in layers (`direction` down, up, right or left), and a new document keeps what stayed where it was; placed ones (`x`, `y`, `w`, `h`, as an editor's) stay put. Scroll pans, a pinch or ⌘-scroll zooms. With `mode = "edit"` (the default with `shapes`) a click selects (shift adds, a drag on empty space draws a marquee), a drag moves with snapping guides, corners resize, the blue ports connect, a double click edits the label, and a `tool` draws new nodes; it never changes the document itself but tells the mod each edit (`selected`, `moved`, `resized`, `created`, `connected`, `deleted`, `edited`; `opened` on a double click in `view` mode; `zoom`, `tool`). Built with the `diagram` feature (the starter has it; `app.capabilities.diagram` says so; elsewhere, and on Rune, it marks its spot). The `diagram` component is the same canvas in Luau | `mermaid` or `dot` (Mermaid flowchart, sequence, state, class and ER diagrams, or Graphviz DOT, parsed in Rust; text that does not parse shows why), `shapes` and `links` (the `diagram` component's document) or `document` (`kind` `flow` or `sequence`, `direction`, `nodes` each `id`, `label`, `sublabel`, `kind`, `tone`, `fill`, `group`, `x`/`y`/`w`/`h`; `edges` each `from`, `to`, `label`, `kind` `solid` `dashed` `dotted` `thick` `invisible`, `start`/`end` `none` `arrow` `open` `circle` `cross` `triangle` `diamond` `hollow-diamond`, `tone`; `groups` each `id`, `label`, `parent`; a sequence's `messages` each `from`, `to`, `label`, `kind` `sync` `async` `reply`, and `notes` each `over`, `text`, `before`), `mode`, `tool`, `selected`, `highlight` (ids drawn in the accent), `camera` (`fit`, `zoom` or `zoom_by`, acted on with each new `seq`), `scroll = "focus"` (pans only after a click inside, in a page that scrolls), `export = { format = "png" | "svg", seq }` (writes the diagram in the app's colors to the share folder, once a big document is laid out, and sends `{ exported = { path, format, seq } }`, for `app:share`, or `{ exported = { error, format, seq } }`; each export writes a file of its own, and one waiting when the document changes, or asked of text that does not parse, is answered with its `error`) (⌘C in the diagram copies it as Mermaid: the user's action, not a mod's), `id`, `class`, `style` |
+| `ui.diagram { id = "flow", document = { nodes = {...}, edges = {...} } }` | a diagram drawn in Rust in the theme's colors and font: boxes, rounded boxes, pills, diamonds, circles, cylinders, notes and text, joined by orthogonal edges with heads, in groups; or a sequence diagram. Nodes without a place are laid out in layers (`direction` down, up, right or left), and a new document keeps what stayed where it was; placed ones (`x`, `y`, `w`, `h`, as an editor's) stay put. Scroll pans, a pinch or ⌘-scroll zooms. With `mode = "edit"` (the default with `shapes`) a click selects (shift adds, a drag on empty space draws a marquee), a drag moves with snapping guides, corners resize, the blue ports connect, a double click edits the label, and a `tool` draws new nodes; it never changes the document itself but tells the mod each edit (`selected`, `moved`, `resized`, `created`, `connected`, `deleted`, `edited`; `opened` on a double click in `view` mode; `zoom`, `tool`). Built with the `diagram` feature (the starter has it; `app.capabilities.diagram` says so; elsewhere, and on Rune, it marks its spot). The `diagram` component is the same canvas in Luau | `mermaid` or `dot` (Mermaid flowchart, sequence, state, class and ER diagrams, or Graphviz DOT, parsed in Rust; text that does not parse shows why), `shapes` and `links` (the `diagram` component's document) or `document` (`kind` `flow` or `sequence`, `direction`, `nodes` each `id`, `label`, `sublabel`, `kind`, `tone`, `fill`, `group`, `x`/`y`/`w`/`h`; `edges` each `from`, `to`, `label`, `kind` `solid` `dashed` `dotted` `thick` `invisible`, `start`/`end` `none` `arrow` `open` `circle` `cross` `triangle` `diamond` `hollow-diamond`, `tone`; `groups` each `id`, `label`, `parent`; a sequence's `messages` each `from`, `to`, `label`, `kind` `sync` `async` `reply`, and `notes` each `over`, `text`, `before`), `mode`, `tool`, `selected`, `highlight` (ids drawn in the accent), `camera` (`fit`, `keep_fit` (fits again unless the user panned or zoomed since), `zoom` or `zoom_by`, acted on with each new `seq`), `scroll = "focus"` (pans only after a click inside, in a page that scrolls), `export = { format = "png" | "svg", seq }` (writes the diagram in the app's colors to the share folder, once a big document is laid out, and sends `{ exported = { path, format, seq } }`, for `app:share`, or `{ exported = { error, format, seq } }`; each export writes a file of its own, and one waiting when the document changes, or asked of text that does not parse, is answered with its `error`) (⌘C in the diagram copies it as Mermaid: the user's action, not a mod's), `id`, `class`, `style` |
 | `ui.web_view { id = "plan", folder = "../web", data = {...} }` | a page this package brings (its folder's `index.html`), for what Luau can't draw and a web app can, such as an editor or a chart library; it talks with the mod showing it. Built with the `web-view` feature on macOS (the starter has it; `app.capabilities["web-view"]` says so: draw something else without it). The page is sandboxed: scripts, styles and pictures from its folder only, no network, no fonts from files. See "A page of your own" in the moonframe skill for its side | `id`, `folder` (relative to this Luau file, inside its package), `data` (what the page hears, again when it changes), `outline` (what it shows, in words, for an agent's `look`), `reload` (a new value loads the page again), `class`, `style`; what the page sends arrives as `{ page = id, data = ... }` |
 | `ui.html { id = "brief", html = state.html, link = { type = "open" } }` | an HTML document laid out by litehtml off the UI thread and drawn by the host in GPUI on every platform: tables, flex and grid, borders, gradients, `@media` and `prefers-color-scheme` (following the theme, or `dark`), in the theme's font unless the document sets one; it scrolls, a drag selects, ⌘C copies and ⌘A selects all. No JavaScript, no network (only `data:` pictures show; a remote one draws its alt text), no outside stylesheets; a document over 2 MiB, 16,384 elements or 256 levels deep shows as plain text. An `http` or `https` link opens in the system browser; any other link (`note:Inbox`, `mailto:`, an app's own scheme; never `javascript:`, `file:`, `data:`, `blob:` or `about:`) is the `link` message, with `url` added, so the app opens it; a relative link does nothing. For a designed report or a briefing a mod writes; `ui.document` is the sealed native web view, `ui.markdown` the themed text. Built with the `html` feature (the starter has it; `app.capabilities.html` says so; elsewhere it marks its spot) | `html` (the document or a fragment), `font` (a family), `size` (pixels, else 14), `dark`, `link`, `id`, `class`, `style` |
 | `ui.tracks { id = "timeline", document = edit, playhead = t }` | a multitrack timeline of an edit document (moonframe-edit; the format is in plans/cutaway.md): a ruler with markers, track headers with mute or hide and lock, clips with their names and waveforms (from `peaks`), and the playhead, drawn in Rust in the theme's colors. A click on the ruler or an empty row scrubs; a click selects (shift adds), a drag moves a clip and those linked to it (or to another track of its kind), its ends trim it (⌥ ripples), snapping to edges, the playhead and markers; the blade splits; S splits at the playhead, ⌫ deletes (⇧ ripples), M marks, ←/→ step a frame (⇧ a second), Space asks to play, = and − zoom, ⌘0 fits; scroll pans, ⌘-scroll or a pinch zooms. It never changes the document: it tells the mod `{ edit = { ops, label } }` with the operations a gesture means (`insert`, `remove`, `move`, `trim`, `split`, `cut_range`, `set`, `set_track`, `mark`, …, the same an agent sends), and `selected`, `seek`, `play`, `open`, `tool`, `zoom`. Built with the `tracks` feature (the starter has it; `app.capabilities.tracks` says so) | `document` (`fps`, `media`, `tracks` each `id`, `kind` `video` `audio` `title` `caption`, `name`, `muted`, `hidden`, `locked`, `clips` each `id`, `start`, `duration`, `media`, `in`, `text`, `name`, `link`; `markers` each `id`, `at`, `label`, `tone`; or the document as JSON text, whole or in parts), `playhead`, `selected` (clip ids, or their list as JSON text), `peaks` (`{ [media] = { rate, values } }`), `tool` (`select`, `blade`), `snap`, `follow`, `camera` (`fit` or `zoom` pixels per second, acted on with each new `seq`), `scroll_needs_focus`, `id`, `class`, `style` |
@@ -372,6 +372,10 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
     icon-only button is named by its `tooltip`, else its icon, and a row or
     column with `msg`, `command` or `copy` shows as a button named by its
     `tooltip`, else the words inside it.
+  - `asks = "Delete these 3 photos?"` (`row`, `column`, `button`, `item`,
+    with a click) has the app ask the user that before an agent clicks it,
+    or does the same with a key, whatever the agent may do unasked. For what
+    deletes, sends or spends. The user's own click asks nothing.
   - `held = true` (`row`, `column`, `button`, `item`, with `msg`) adds the
     keys held to the click's message: `shift`, `alt`, `ctrl`, `cmd` and
     `secondary` (⌘ on macOS, Ctrl elsewhere), each `true` when held, a
@@ -465,6 +469,8 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`avatar`](#avatar) | Data | Stand for a person, space, project or agent by its name: comment authors, chat members, workspace switchers, people lists. Use `comment-card` for an authored message (it draws one), `status-dot` for a state alone. |
 | [`avatar-stack`](#avatar-stack) | Data | Who is in a group, in a card or a row (38 investors, 3 reviewers), when their names matter less than how many. For one person use `avatar`; for a list of people use `list` or `table`. |
 | [`bar-chart`](#bar-chart) | Data | Counts over time or per category: tokens per day, runs per hour, alerts per device, stacked by kind. For a tiny live trend in a status bar use `sparkline`; for one fraction use `meter`; for one headline number use `stat-tile`. |
+| [`board-data`](#board-data) | Data | Inside `diagram-board` only, or a view of your own of a board. |
+| [`board-follow`](#board-follow) | Data | `diagram-board` draws one for its `board`; use that. |
 | [`chat-actions`](#chat-actions) | Data | `agent-chat` draws it; use it under the field of a chat of your own. In a small window `chat-box` has its own. |
 | [`chat-box`](#chat-box) | Data | `agent-chat { compact = true }` draws it; use it for a chat of your own in a small window. For a box with the agent's name and larger controls use `composer`. |
 | [`chat-controls`](#chat-controls) | Data | Under the composer of an agent conversation from `app.chat`, or where a mod starts one with a model the user picks; `agent-chat` draws it already. For one choice of your own use `dropdown`; for a page of settings use `settings-row`. |
@@ -515,6 +521,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`kpi-cell`](#kpi-cell) | Data | A row of three to five headline figures across the top of a dashboard (readers, signups, churn), set side by side in a bordered strip. For a figure inside a card's text use `metric`; for a standalone tile with a sparkline use `stat-tile`. |
 | [`kpi-meter`](#kpi-meter) | Data | A strip of headline figures where each one is a part of a whole (on time / late, fixed / open, one segment per notice). For a figure with a change pill use `kpi-cell`; for one fraction use `meter`; for a whole split into labelled parts in a card use `share-bar`. |
 | [`line-chart`](#line-chart) | Data | A measure over days or weeks compared with a forecast or a target (actual against predicted, this year against last), where the user picks a day to read its figures. For several readings on one scale with a legend and a crosshair use `series-chart`; for bars against a floor use `forecast-chart`; for stacked counts use `bar-chart`; for a bare trend use `ui.line` or `sparkline`. |
+| [`map-notes`](#map-notes) | Data | Inside `system-map` only, which takes `notes`. |
 | [`media-grid`](#media-grid) | Data | Inline photo or video attachments inside a chat message, opening a `lightbox` on click. For a single zoomed image with pan controls use `image-viewer`; for generic file downloads use `file-card`. |
 | [`mention-chip`](#mention-chip) | Data | Inline references to people, channels, broadcasts, or message links inside a message, thread header, or activity row. For general status or category tags use `pill`; for editable filter chips use `chips`. |
 | [`message-header`](#message-header) | Data | Above the body of an email or a thread's message in a reading pane. For a row in the message list use `mail-row`; for a comment in a review use `comment-card`; for a chat turn use `chat-message`. |
@@ -2205,7 +2212,7 @@ activity_timeline {
 
 | Prop | Meaning |
 | --- | --- |
-| `above` | an element right over the message box, such as what another chat asks |
+| `above` | elements right over the message box, in a list, such as what another chat asks |
 | `agent` | the agent a new chat starts (default `app.chat.default`); the composer offers the others |
 | `asks` | false where there is no room for a `connect-card`, what the app asks before its agents read an account (default true) |
 | `brief` | text for the agent before the first prompt of a chat it starts, once: what the app is and what it may do; needs no `context`, which goes with every prompt instead |
@@ -2220,6 +2227,7 @@ activity_timeline {
 | `link` | sent to the mod with `url` when a link in an answer is clicked |
 | `machines` | a new chat may start on another of the user's computers (`app.chat.hosts`), picked beside the agent |
 | `modes` | by agent, the mode a new chat starts in unless the user picks another (ids from `app.chat.controls`) |
+| `no_agents` | leave running sub-agents out of the status line, for an app that shows a chat view's `subagents` itself |
 | `placeholder` | the composer's grey text |
 | `remote_brief` | the `brief` of an agent there, as what is said of this computer is not true of it; `{machine}` in it becomes that one's name |
 | `room` | sent when more shows than the empty field on its line (a menu, files, a longer prompt, the chat starting), for a window that opens only as high as that |
@@ -2424,6 +2432,35 @@ bar_chart {
 ```
 
 A whole mod using it, with state: `app/components/demos/bar-chart.luau`.
+
+#### `board-data`
+
+**Board Data.** The functions that hold a shared board for `diagram-board`, and what the user did on it until the board has it; it draws nothing.
+
+**When:** Inside `diagram-board` only, or a view of your own of a board.
+
+```lua
+local board_data = use "board-data"
+
+board_data { shows = true }
+```
+
+#### `board-follow`
+
+**Board Follow.** Asks for a shared board as it is first drawn, for the `diagram-board` around it; draws nothing.
+
+**When:** `diagram-board` draws one for its `board`; use that.
+
+| Prop | Meaning |
+| --- | --- |
+| `board` | the board's id, sent to what draws it as `{ follow = board }` |
+| `id` | names the board: another board, another id |
+
+```lua
+local board_follow = use "board-follow"
+
+board_follow { board = "order-flow", id = "example" }
+```
 
 #### `chat-actions`
 
@@ -2731,6 +2768,7 @@ chat_rows { shows = true }
 | Prop | Meaning |
 | --- | --- |
 | `chat` | the `app.chat` chat |
+| `no_agents` | sub-agents are neither: the app shows them elsewhere |
 | `open` | sub-agents and shells are listed rather than counted |
 | `toggle` | message sent when their count is clicked; Resume sends `"resume"`, and Try now, under a chat whose computer is away, `"try-now"` |
 
@@ -3157,10 +3195,11 @@ A whole mod using it, with state: `app/components/demos/diagram.luau`.
 
 | Prop | Meaning |
 | --- | --- |
+| `board` | instead of `pages`, the id of a shared board: its pages show live, and what the user does here changes it for every window that shows it. Needs the `boards` provider (`app.boards`), and a mod it lets use boards: a chat's own window, or one of its `managers` |
 | `id` | the instance's id; what the user does is kept under it |
 | `pages` | the tabs, a list of { id, title?, shapes?, links?, layers?, remove?, mermaid?, dot? }. `shapes` { id, kind (box pill diamond ellipse text sticky), x, y, w, h, label?, fill? (#rrggbb), layer? } and `links` { id, from, to, label?, dashed? } can be edited; `mermaid` or `dot` text is laid out and only shown. `layers` are { id, title?, hidden? }, bottom first; `remove` names shapes or links the user drew to take away. Ids are letters, digits, - and _: keep them, as the user's changes go by them. Some 800 shapes over all pages |
 
-**Styles:** `.diagram-board` `.diagram-board-layer` `.diagram-board-layer:hover` `.diagram-board-layer:selected` `.diagram-board-layers` `.diagram-board-tabs` `.diagram-board-tools`
+**Styles:** `.diagram-board` `.diagram-board-layer` `.diagram-board-layer:hover` `.diagram-board-layer:selected` `.diagram-board-layers` `.diagram-board-note` `.diagram-board-tabs` `.diagram-board-tools`
 
 ```lua
 local diagram_board = use "diagram-board"
@@ -3728,6 +3767,20 @@ line_chart { bars = { 6, 5, 6, 7, 6, 6, 6, 5 }, height = 160, labels = { "21 Oct
 ```
 
 A whole mod using it, with state: `app/components/demos/line-chart.luau`.
+
+#### `map-notes`
+
+**Map Notes.** The function that puts numbered notes on the cards of a `system-map`; it draws nothing by itself.
+
+**When:** Inside `system-map` only, which takes `notes`.
+
+**Styles:** `.map-note` `.map-note-pin`
+
+```lua
+local map_notes = use "map-notes"
+
+map_notes { shows = true }
+```
 
 #### `media-grid`
 
@@ -4600,7 +4653,7 @@ system_load { cpu = 0.14, history = { 0.1, 0.2, 0.1, 0.3, 0.2, 0.6, 0.4, 0.2, 0.
 
 #### `system-map`
 
-**System Map.** Where a system runs and what talks to what: places as boxes in columns, their parts as cards with a state and a small chart, and lines that keep clear of the cards. Picking a card or a loop lights what it touches. It pans, zooms and fits.
+**System Map.** Where a system runs and what talks to what: places as boxes in columns, their parts as cards with a state and a small chart, and lines that keep clear of the cards. Picking a card or a loop lights what it touches, and notes say something about a card. It pans, zooms and fits.
 
 **When:** The parts of a real system by where they live (a laptop, a server, GitHub, outside services), some ten to eighty of them, and the code, data and signals between them. It places and routes everything itself. For up to ten parts on a grid you place, with moving tokens, use `flow-diagram`; for a diagram someone edits use `diagram-board`; for hundreds of like things in groups use `cluster-map`.
 
@@ -4614,10 +4667,12 @@ system_load { cpu = 0.14, history = { 0.1, 0.2, 0.1, 0.3, 0.2, 0.6, 0.4, 0.2, 0.
 | `legend` | what each kind of line is, { main = "Code", line = "Data", dashed = "Signals", dotted = "Requests" } |
 | `links` | { from, to, kind? = "main" \| "line" \| "dashed" \| "dotted", note? }: item ids; `note` is what the card at the other end says while one of them is picked ("written by the agent") |
 | `loops` | { id, items = { ids } }: with a loop's id in `selected`, its cards and the lines between them are lit. The names to click are the window's own, such as `chips` |
-| `places` | { id, title, note? (at its top right), column? (from 0; else the shortest), off? (faded: offline), sections = { { title?, items = { { id, title, detail?, icon?, tone? (success, warning, danger, accent), store? (it holds data: drawn filled), wide? (a row of its own), points? (a small line under it), tooltip? } } } } }: items go two to a row. Ids are unique over all places |
+| `notes` | { id, text, title? }: something to say about up to nine cards. Each gets a numbered pin, in order; a click on it opens its words, about ten, beside the card. Say the same in the chat, by number |
+| `open_notes` | true has the words of all notes on the map: for when no chat is beside it to say them |
+| `places` | { id, title, note? (at its top right), column? (from 0; else the shortest), off? (faded: offline), sections = { { title?, items = { { id, title, detail?, icon?, tone? (success, warning, danger, accent), store? (it holds data: drawn filled), wide? (a row of its own), points? (a small line under it), value? (its figure, a string, at its top right), reading? = "old" \| "failed" (the figure is not of now, or can't be read: say since when, or what to do, in `detail`), tooltip? } } } } }: items go two to a row. Ids are unique over all places |
 | `selected` | the id of the item or loop picked |
 
-**Styles:** `.system-map` `.system-map-box` `.system-map-card` `.system-map-card:hover` `.system-map-card:selected` `.system-map-danger` `.system-map-key` `.system-map-line` `.system-map-off` `.system-map-place` `.system-map-store` `.system-map-tool` `.system-map-tool:hover` `.system-map-warning`
+**Styles:** `.system-map` `.system-map-box` `.system-map-card` `.system-map-card:hover` `.system-map-card:selected` `.system-map-danger` `.system-map-key` `.system-map-line` `.system-map-noted` `.system-map-off` `.system-map-place` `.system-map-store` `.system-map-tool` `.system-map-tool:hover` `.system-map-warning`
 
 ```lua
 local system_map = use "system-map"
@@ -4638,6 +4693,7 @@ system_map {
 		{ from = "agent", to = "code", kind = "main", note = "gets code from Agent" },
 		{ from = "agent", to = "files", note = "written by Agent" },
 	},
+	notes = { { id = "agent", text = "Waits for an answer since 10:20." } },
 	loops = { { id = "ship", items = { "agent", "code" } } }, -- selected = "ship" lights it
 }
 -- update: msg.select is the card's id

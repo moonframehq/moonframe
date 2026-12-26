@@ -386,6 +386,16 @@ impl DiagramView {
         cx.notify();
     }
 
+    /// Fits again after others changed the diagram, while the view still
+    /// shows its last fit: not once someone panned or zoomed, nor under
+    /// their hands.
+    pub fn keep_fit(&mut self, cx: &mut Context<Self>) {
+        let untouched = self.fitted.is_some_and(|(camera, _)| camera == self.camera);
+        if untouched && self.gesture.is_none() && self.editing.is_none() {
+            self.fit(cx);
+        }
+    }
+
     /// Whether the view shows a fit made for another size: a pane that
     /// slid open or a window that was resized since, with nobody having
     /// panned or zoomed.

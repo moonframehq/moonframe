@@ -1,5 +1,6 @@
 // keep-sorted start
 mod account_setup;
+mod action;
 mod agent;
 mod app_icon;
 mod archive_backup;

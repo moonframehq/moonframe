@@ -497,6 +497,11 @@ impl Folders {
             .collect()
     }
 
+    /// The flags this app accepts through `config` and reads as `app.config`.
+    pub fn config_keys(&self) -> Vec<String> {
+        self.manifest().map(|app| app.config).unwrap_or_default()
+    }
+
     /// The profile's app package, as the layers have it.
     fn app(&self) -> Option<PathBuf> {
         if let Some(bundled) = &self.bundled {

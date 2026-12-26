@@ -27,6 +27,7 @@ mod clock;
 mod controls;
 mod rows;
 mod session;
+mod subagents;
 mod suggest;
 mod text;
 mod tool;
@@ -46,6 +47,9 @@ pub use {
     },
     rows::{DiagramRef, FileChange, QuestionView, Row, ToolGroup, ToolItem, ToolView},
     session::{AgentChoice, PullRequestView},
+    subagents::{
+        StepView, SubagentSteps, SubagentView, steps as subagent_steps, stop as stop_subagents,
+    },
     suggest::{Suggestions, suggestions, without as without_suggestions},
     text::{duration, tokens},
 };
@@ -97,6 +101,8 @@ pub struct Limits {
     pub plan: usize,
     pub queue: usize,
     pub permissions: usize,
+    /// Sub-agents listed, the newest; `subagents_before` counts the others.
+    pub subagents: usize,
 }
 
 impl Limits {
@@ -113,6 +119,7 @@ impl Limits {
         plan: 100,
         queue: 50,
         permissions: 16,
+        subagents: 100,
     };
     /// A chat in a list: its last few rows, small.
     pub const SHORT: Self = Self {
@@ -127,6 +134,7 @@ impl Limits {
         plan: 20,
         queue: 10,
         permissions: 4,
+        subagents: 0,
     };
 }
 
@@ -186,6 +194,16 @@ pub struct ChatView {
     pub commands: Vec<CommandView>,
     /// Sub-agents and background shells still running.
     pub activities: Vec<ActivityView>,
+    /// Every sub-agent of the conversation, ended ones too, oldest first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub subagents: Vec<SubagentView>,
+    /// Sub-agents before the first one listed.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub subagents_before: usize,
+    /// The steps of those a view opened, which whoever prepares the view adds
+    /// with [`subagent_steps`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub opened: Vec<SubagentSteps>,
     /// The agent takes a queued prompt into its running turn, so `send_now`
     /// steers rather than stops the turn.
     pub can_steer: bool,
@@ -213,6 +231,10 @@ pub struct ChatView {
     pub newest: Option<String>,
 }
 
+fn is_zero(count: &usize) -> bool {
+    *count == 0
+}
+
 /// Prepares `transcript` for a view, within `limits`.
 pub fn prepare(transcript: &Transcript, limits: &Limits) -> ChatView {
     let (status, message) = match &transcript.status {
@@ -228,6 +250,7 @@ pub fn prepare(transcript: &Transcript, limits: &Limits) -> ChatView {
     let hidden = all.len().saturating_sub(limits.rows);
     all.drain(..hidden);
     let session = transcript.session.as_ref();
+    let (subagents, subagents_before) = subagents::subagents(transcript, limits);
     ChatView {
         agent: text::head(&transcript.agent, 200),
         status,
@@ -266,6 +289,9 @@ pub fn prepare(transcript: &Transcript, limits: &Limits) -> ChatView {
         usage: transcript.usage.as_ref().map(controls::usage),
         commands: controls::commands(transcript, limits),
         activities: controls::activities(transcript),
+        subagents,
+        subagents_before,
+        opened: Vec::new(),
         can_steer: session.is_some_and(|session| session.can_steer),
         agents: session::agents(transcript),
         pull_requests: session::pull_requests(transcript),

@@ -20,6 +20,7 @@ members = [
   "crates/moonframe-agent-map",
   "crates/moonframe-app",
   "crates/moonframe-audio",
+  "crates/moonframe-boards",
   "crates/moonframe-calendars",
   "crates/moonframe-chat",
   "crates/moonframe-chat-view",
@@ -33,6 +34,7 @@ members = [
   "crates/moonframe-documents",
   "crates/moonframe-edit",
   "crates/moonframe-edits",
+  "crates/moonframe-env",
   "crates/moonframe-feeds",
   "crates/moonframe-forge",
   "crates/moonframe-frames",
@@ -184,6 +186,7 @@ moonframe-acp         = { path = "crates/moonframe-acp" }
 moonframe-activity    = { path = "crates/moonframe-activity" }
 moonframe-agent-map   = { default-features = false, path = "crates/moonframe-agent-map" }
 moonframe-audio       = { path = "crates/moonframe-audio" }
+moonframe-boards      = { path = "crates/moonframe-boards" }
 moonframe-calendars   = { path = "crates/moonframe-calendars" }
 moonframe-chat        = { path = "crates/moonframe-chat" }
 moonframe-chat-view   = { path = "crates/moonframe-chat-view" }
@@ -197,6 +200,7 @@ moonframe-docs        = { path = "crates/moonframe-docs" }
 moonframe-documents   = { path = "crates/moonframe-documents" }
 moonframe-edit        = { default-features = false, path = "crates/moonframe-edit" }
 moonframe-edits       = { path = "crates/moonframe-edits" }
+moonframe-env         = { default-features = false, path = "crates/moonframe-env" }
 moonframe-feeds       = { path = "crates/moonframe-feeds" }
 moonframe-forge       = { path = "crates/moonframe-forge" }
 moonframe-frames      = { path = "crates/moonframe-frames" }

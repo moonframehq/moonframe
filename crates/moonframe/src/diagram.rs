@@ -63,7 +63,7 @@ pub(crate) struct DiagramHost {
     name: String,
     /// A fit asked for with a new document, done once that document is
     /// the view's.
-    fit_waiting: bool,
+    fit_waiting: Option<read::Camera>,
     _events: Subscription,
     /// Draws again when a background layout lands, for the exports
     /// waiting on it.
@@ -93,7 +93,7 @@ impl DiagramHost {
             asked: Vec::new(),
             messenger,
             name: format!("{}-{}", init.owner(), init.id()),
-            fit_waiting: false,
+            fit_waiting: None,
             _events: events,
             _laid_out: laid_out,
         };
@@ -146,8 +146,16 @@ impl HostView for DiagramHost {
             match camera.map(|(_, ask)| ask) {
                 // The waiting document is the one to fit, after render
                 // hands it over.
-                Some(read::Camera::Fit) if self.waiting.is_some() => self.fit_waiting = true,
+                Some(fit @ (read::Camera::Fit | read::Camera::KeepFit))
+                    if self.waiting.is_some() =>
+                {
+                    // One asked for outright is not made a lesser one.
+                    if !matches!(self.fit_waiting, Some(read::Camera::Fit)) {
+                        self.fit_waiting = Some(fit);
+                    }
+                },
                 Some(read::Camera::Fit) => view.fit(cx),
+                Some(read::Camera::KeepFit) => view.keep_fit(cx),
                 Some(read::Camera::ZoomBy(by)) => view.zoom_by(by, cx),
                 Some(read::Camera::ZoomTo(to)) => view.zoom_to(to, cx),
                 None => {},
@@ -160,11 +168,13 @@ impl HostView for DiagramHost {
 impl Render for DiagramHost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(diagram) = self.waiting.take() {
-            let fit = std::mem::take(&mut self.fit_waiting);
+            let fit = self.fit_waiting.take();
             self.view.update(cx, |view, cx| {
                 view.set_diagram(diagram, window, cx);
-                if fit {
-                    view.fit(cx);
+                match fit {
+                    Some(read::Camera::KeepFit) => view.keep_fit(cx),
+                    Some(_) => view.fit(cx),
+                    None => {},
                 }
             });
         }

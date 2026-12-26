@@ -5,7 +5,7 @@
 
 use {
     super::{access::AccessContext, args::Args},
-    crate::provider::AGENT_ACTIONS,
+    crate::{action::Action, provider::AGENT_ACTIONS},
     anyhow::{Context, Result, bail},
     moonmail_core::MailRepository,
     moonmail_store::{AgentRequest, Archive, Capability, RequestState},
@@ -100,19 +100,20 @@ pub fn call(
             return send(&archive, source, access, &id, args);
         },
         "app_action" => {
-            let action = args.required("action")?;
-            if !AGENT_ACTIONS.contains(&action) {
+            let name = args.required("action")?;
+            let Some(action) = Action::parse(name).filter(|action| AGENT_ACTIONS.contains(action))
+            else {
                 bail!(
-                    "Only the user can do `{action}` in Moonmail (send, files, accounts, settings); send_draft asks them to send"
+                    "Only the user can do `{name}` in Moonmail (send, files, accounts, settings); send_draft asks them to send"
                 );
-            }
+            };
             access.check_app_action(action)?;
             let mut message = match args.0.get("args") {
                 None | Some(Value::Null) => serde_json::Map::new(),
                 Some(Value::Object(fields)) => fields.clone(),
                 Some(_) => bail!("`args` must be an object"),
             };
-            message.insert("action".into(), json!(action));
+            message.insert("action".into(), json!(action.as_str()));
             let shown: String = Value::Object(message.clone())
                 .to_string()
                 .chars()

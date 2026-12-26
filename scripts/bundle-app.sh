@@ -259,6 +259,10 @@ if [ "$(uname)" != Darwin ]; then
     mkdir -p "$bundle/bin" "$bundle/share/$bin" "$bundle/share/applications" \
         "$bundle/share/icons/hicolor/512x512/apps"
     cp "$binary" "$bundle/bin/$bin"
+    # Keep the original binary name for resources, updates and desktop files.
+    if [ "$profile" = simple ]; then
+        ln -s "$bin" "$bundle/bin/simple"
+    fi
     stage "$bundle/share/$bin"
     chat_program "$bundle/share/$bin" "$bundle/share/$bin"
     cp "$icon" "$bundle/share/icons/hicolor/512x512/apps/$id.png"

@@ -74,6 +74,8 @@ type State = {
 	-- user says, when it has a tab.
 	panel: boolean?,
 	panel_width: number?, -- as the user dragged it
+	-- What of a chat's sub-agents was last asked for, to show in it.
+	agents: { n: number, chat: string, pick: (string | boolean)? }?,
 	-- The chats with an empty tab in it, and the tabs each has beside it.
 	blank: { [string]: { [string]: boolean } }?,
 	-- The chat deleted last, for a package that lists chats of its own.
@@ -394,8 +396,7 @@ end
 -- Takes back what the window of that number may use, and drops the documents
 -- it shared: its chat is gone, or a new one has its number.
 local function revoke(sends: { any }, number: number?): { any }
-	for _, name in if number then { "accounts", "msgvault" } else {} do table.insert(sends, { to = `provider:{name}`, msg = { revoke = `window-{number}` } }) end
-	if number then table.insert(sends, { to = "provider:shared", msg = { forget = `window-{number}` } }) end
+	for _, name in if number then { "accounts", "boards", "msgvault", "shared" } else {} do table.insert(sends, { to = `provider:{name}`, msg = { [if name == "shared" then "forget" else "revoke"] = `window-{number}` } }) end
 	return sends
 end
 
@@ -668,10 +669,8 @@ local function step(state: State, msg: any): (State?, { any }?)
 		-- As Home does: never with what is drafted for a new chat.
 		state.home = true
 		return step(state, { start_from = msg.value.text })
-	elseif msg.topic == "app/keep-chat" then
-		return state, { { to = "provider:chat", msg = { keep_chat = msg.value.chat, on = msg.value.on, by = msg.value.by } } }
-	elseif msg.topic == "app/keepers" then
-		return state, { { to = "provider:chat", msg = { keep_only = msg.value } } }
+	elseif msg.topic == "app/keep-chat" or msg.topic == "app/keepers" then
+		return state, { { to = "provider:chat", msg = if msg.topic == "app/keepers" then { keep_only = msg.value } else { keep_chat = msg.value.chat, on = msg.value.on, by = msg.value.by } } }
 	elseif msg.sidebar ~= nil then
 		state.sidebar = msg.sidebar == true
 		if state.sidebar then
@@ -688,6 +687,18 @@ local function step(state: State, msg: any): (State?, { any }?)
 			state.roomy = true
 			return state, { { to = "app:grow", msg = { width = msg.width, height = CHAT.height } } }
 		end
+	elseif msg.subagents then
+		state.agents = { n = (if state.agents then state.agents.n else 0) + 1, chat = msg.subagents, pick = msg.pick }
+		local shown = current(state)
+		local sends: { any } = {}
+		-- A chat beside an app has no panel of its own: it shows as itself.
+		if state.app or not shown or shown.chat ~= msg.subagents then
+			state.app = nil
+			sends = open(state, { chat = msg.subagents, window = msg.window }, false)
+		end
+		state.panel, state.roomy = true, true
+		table.insert(sends, { to = "app:grow", msg = { width = RAIL + (if state.sidebar then SIDEBAR else 0) + CHAT.width + PANEL, height = CHAT.height } })
+		return state, sends
 	elseif msg.example then
 		return state, open_shared(state, "example", msg.example)
 	elseif msg.start_from then
@@ -972,7 +983,8 @@ return mod<<State>> {
 			},
 			not framed and line and status_line(line),
 		}
-		local chats = simple_panes { framed = framed, bar = bar, main = main, lights = lights, toggle = toggle, sidebar = sidebar, panel = panel, sizes = { sidebar = SIDEBAR, panel = PANEL }, panel_width = state.panel_width, kinds = app.kinds, plugins = regions.right, chat = chat and chat.chat, blank = blank, mod = window_mod, listed = tabs, views = placed and placed.views or nil }
+		local agents = if chat and live and live.view and live.view.subagents then (if state.agents and state.agents.chat == chat.chat then state.agents else { n = 0 }) else nil
+		local chats = simple_panes { framed = framed, bar = bar, main = main, lights = lights, toggle = toggle, sidebar = sidebar, panel = panel, sizes = { sidebar = SIDEBAR, panel = PANEL }, panel_width = state.panel_width, kinds = app.kinds, plugins = regions.right, chat = chat and chat.chat, blank = blank, mod = window_mod, listed = tabs, views = placed and placed.views or nil, agents = agents }
 		return simple_frame {
 			framed = framed,
 			bar = bar,

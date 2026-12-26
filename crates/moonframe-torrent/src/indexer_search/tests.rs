@@ -33,7 +33,7 @@ fn search_with(results: Vec<Found>) -> Search {
         waiting: Vec::new(),
         errors: Vec::new(),
         view: View {
-            sort: "seeds".to_owned(),
+            sort: Order::Seeds,
             descending: true,
             ..View::default()
         },

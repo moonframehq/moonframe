@@ -11,8 +11,13 @@ mod activity_dispatch_bench;
 mod agent_chat;
 #[cfg(feature = "agent-map")]
 mod agent_map;
+#[cfg(any(feature = "acp", feature = "chat"))]
+mod agent_presence;
+#[cfg(any(feature = "acp", feature = "chat"))]
+mod agent_presence_bench;
 mod both_backends;
 mod carry_modifiers;
+mod carry_move_bench;
 mod chat_toolbar;
 mod click_held;
 mod click_held_bench;
@@ -76,6 +81,7 @@ mod project_editor;
 mod quit_key;
 mod reach_end;
 mod reach_end_bench;
+mod received_drag;
 mod received_window;
 mod regressions;
 #[cfg(all(
@@ -99,6 +105,7 @@ mod settings_pages;
 #[cfg(feature = "shared")]
 mod shared_documents;
 mod simple_drag;
+mod simple_subagents;
 mod spinner;
 mod split_resize;
 mod stack_anchor;
