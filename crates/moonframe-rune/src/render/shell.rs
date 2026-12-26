@@ -129,6 +129,7 @@ impl<'w> Painter<'w> {
         let element = element.child(probe);
         let element = match self.ui.terminals.screen(&key) {
             Ok(screen) => {
+                self.ui.terminals.painted(&key, &screen);
                 let selected = self.ui.terminals.selection(&key);
                 let tint = self.palette.token(Token::Accent).alpha(SELECTION_ALPHA);
                 let note = (screen.exited || screen.disconnected).then(|| {

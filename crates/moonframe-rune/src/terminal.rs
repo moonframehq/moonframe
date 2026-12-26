@@ -16,7 +16,7 @@ use {
     crate::{Ui, render::Metrics},
     moonframe_mux::{Backends, Preference},
     moonframe_terminal::{
-        Cell, Color, Engine, Key as ShellKey, Open, Screen, Session, Size, encode, paste,
+        Cell, Color, Draft, Engine, Key as ShellKey, Open, Screen, Session, Size, encode, paste,
     },
     rune::{
         ClipboardContent, Color as RuneColor, El, Key, KeyEvent, Phase, Span, Tx, color::hex, el,
@@ -30,6 +30,7 @@ use {
             Arc,
             atomic::{AtomicBool, Ordering},
         },
+        time::Instant,
     },
 };
 
@@ -49,6 +50,8 @@ pub(crate) struct View {
     open: Open,
     preference: Preference,
     engine: Engine,
+    /// Holds keys back until the user has seen the line typed for them.
+    draft: Option<Draft>,
     /// The text chosen with the pointer, in the visible screen's cells.
     pub(crate) selection: Option<Selection>,
     /// What the element sends as the shell exits, once.
@@ -160,6 +163,7 @@ impl Terminals {
             open,
             preference,
             engine,
+            draft: draft.map(Draft::new),
             selection: None,
             exit: None,
             shell: None,
@@ -208,6 +212,7 @@ impl Terminals {
             let session = self.spawn(&open, how, wake);
             if let Some(view) = self.views.borrow_mut().get_mut(key) {
                 view.session = session;
+                view.draft = None;
                 view.selection = None;
                 view.told = false;
             }
@@ -344,9 +349,31 @@ impl Terminals {
         });
     }
 
+    /// Whether `key` hears keys: not while the line typed for the user has
+    /// yet to be seen.
+    fn takes_key(&self, key: &str) -> bool {
+        let mut views = self.views.borrow_mut();
+        let draft = views.get_mut(key).and_then(|view| view.draft.as_mut());
+        draft.is_none_or(|draft| draft.takes_key(Instant::now()))
+    }
+
+    /// `screen` of `key` is drawn.
+    pub(crate) fn painted(&self, key: &str, screen: &Screen) {
+        let mut views = self.views.borrow_mut();
+        if let Some(draft) = views.get_mut(key).and_then(|view| view.draft.as_mut()) {
+            draft.painted(screen, Instant::now());
+        }
+    }
+
     /// The name [`encode`] knows `key` by, and the text it types.
     pub(crate) fn key(&self, key: &str, event: &KeyEvent) -> bool {
         *self.current.borrow_mut() = Some(key.to_owned());
+        // The app's own shortcuts go on; Control with a letter is a key, and
+        // with J or M a Return.
+        let app = matches!(event.key, Key::Command(_)) && !event.mods.ctrl;
+        if !app && !self.takes_key(key) {
+            return true;
+        }
         if let Some(view) = self.views.borrow_mut().get_mut(key)
             && !matches!(event.key, Key::Command(_))
         {
@@ -418,6 +445,9 @@ impl Terminals {
         let Some(key) = self.in_use() else {
             return false;
         };
+        if !self.takes_key(&key) {
+            return true;
+        }
         self.with(&key, |session| {
             session.write(&paste(text, session.screen().bracketed_paste));
         });

@@ -22,7 +22,7 @@ use {
     gpui_kit::*,
     moonframe_core::Data,
     moonframe_mux::{Backends, Preference},
-    moonframe_terminal::{Ansi, Engine, Key, Open, Session, encode, paste},
+    moonframe_terminal::{Ansi, Draft, Engine, Key, Open, Session, encode, paste},
     std::{
         cell::{Cell, OnceCell, RefCell},
         collections::{HashMap, HashSet},
@@ -80,6 +80,8 @@ pub(crate) struct TerminalView {
     untracked: Cell<bool>,
     /// The paint priority of the overlay it was last drawn in; 0 in none.
     pub(crate) layer: Cell<usize>,
+    /// Holds keys back until the user has seen the line typed for them.
+    pub(crate) draft: RefCell<Option<Draft>>,
     /// The text chosen with the pointer, in the visible screen's cells.
     pub(crate) selection: RefCell<Option<Selection>>,
     /// The left button went down on the grid and is still held.
@@ -111,6 +113,7 @@ impl TerminalView {
             elsewhere: Cell::new(false),
             untracked: Cell::new(false),
             layer: Cell::new(0),
+            draft: RefCell::new(None),
             selection: RefCell::new(None),
             selecting: Cell::new(false),
             over_link: Cell::new(false),
@@ -233,7 +236,7 @@ pub(crate) struct Terminals {
     /// What to type into a terminal as it starts, by its element `id`: a
     /// command line `moonframe pane new` asked for. The app sets it, never
     /// Luau, so a mod still picks where a terminal starts but not what runs
-    /// (a mod's own `draft` waits for the user's Return).
+    /// (a mod's own `draft` waits for the user to see it and press Return).
     typed: HashMap<String, Typed>,
     /// Whether shells may outlive the window, kept by herdr-core or tmux
     /// under their names: in the first main window only, as another's
@@ -445,7 +448,11 @@ impl Terminals {
         self.views.insert(key.to_owned(), view.clone());
         let typed = self
             .take_typed(key, view.spawn.open.cwd.as_deref())
-            .or_else(|| draft.map(|line| line.as_bytes().to_vec()));
+            .or_else(|| {
+                let line = draft?;
+                *view.draft.borrow_mut() = Some(Draft::new(line));
+                Some(line.as_bytes().to_vec())
+            });
         self.start(key, &view, typed);
         view
     }
@@ -482,6 +489,9 @@ impl Terminals {
         if self.in_main_frame && self.drawn.insert(key.to_owned()) && !self.last_drawn.contains(key)
         {
             self.appeared = Some(view.focus.clone());
+            if let Some(draft) = view.draft.borrow_mut().as_mut() {
+                draft.appeared();
+            }
         }
     }
 
@@ -644,6 +654,14 @@ impl MoonframeApp {
         };
         let modifiers = keystroke.modifiers;
         let screen = session.screen();
+        // Keys and pastes, but not the app's own shortcuts.
+        if !(screen.exited || screen.disconnected)
+            && (!modifiers.platform || keystroke.key == "v")
+            && let Some(draft) = view.draft.borrow_mut().as_mut()
+            && !draft.takes_key(Instant::now())
+        {
+            return true;
+        }
         if modifiers.platform {
             if keystroke.key == "c"
                 && let Some(text) = view.selected_text()

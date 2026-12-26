@@ -14,7 +14,10 @@ use {
     moonframe_core::{MonoFont, Part, Terminal, TerminalBackend, TerminalEngine},
     moonframe_mux::Preference,
     moonframe_terminal::{Cell, Color, Engine, Screen, Size},
-    std::{rc::Rc, time::Duration},
+    std::{
+        rc::Rc,
+        time::{Duration, Instant},
+    },
 };
 
 const FONT_SIZE: f32 = 13.;
@@ -200,6 +203,9 @@ fn grid(
                 return;
             };
             let screen = session.screen();
+            if let Some(draft) = view.draft.borrow_mut().as_mut() {
+                draft.painted(&screen, Instant::now());
+            }
             let origin = bounds.origin + point(px(PADDING), px(PADDING));
             view.grid.set(Some((origin, metrics.cell)));
             follow_pointer(&view, window);

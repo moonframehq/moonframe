@@ -48,6 +48,11 @@ fn wait(window: &mut Window<'_>, id: &str, seen: impl Fn(&str) -> bool) -> Strin
     }
 }
 
+/// Waits as someone reading the command does.
+fn seen() {
+    std::thread::sleep(Duration::from_secs(1));
+}
+
 fn screen(window: &mut Window<'_>, id: &str) -> String {
     let app = window.app.clone();
     window
@@ -65,10 +70,15 @@ fn a_typed_command_runs_as_the_user_presses_return(cx: &mut TestAppContext) {
     wait(&mut window, "behind", |text| !text.trim().is_empty());
     window.click("open");
     wait(&mut window, "typed", |text| text.contains("echo ran-$((40"));
+    // Someone still typing as it appears runs nothing, and leaves nothing.
+    window.keys("z enter");
     std::thread::sleep(Duration::from_millis(300));
     window.settle();
-    assert!(!screen(&mut window, "typed").contains("ran-42"));
-    // It has the keyboard as it appears: no click first.
+    window.keys("enter");
+    let text = screen(&mut window, "typed");
+    assert!(!text.contains("ran-42") && !text.contains("2))z"), "{text}");
+    // Once seen, it has the keyboard: no click first.
+    seen();
     window.keys("enter");
     wait(&mut window, "typed", |text| text.contains("ran-42"));
     // One behind, given the keyboard, stays deaf while the overlay is open.
@@ -131,6 +141,7 @@ fn a_failed_install_closes_while_the_player_is_tried_again(cx: &mut TestAppConte
     window.settle();
     let id = "clip-editor#one/ffmpeg-1";
     wait(&mut window, id, |text| text.contains("false"));
+    seen();
     window.keys("enter");
     std::thread::sleep(Duration::from_millis(300));
     window.settle();

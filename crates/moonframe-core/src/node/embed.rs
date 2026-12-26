@@ -40,7 +40,8 @@ pub struct Terminal {
     pub backend: TerminalBackend,
     /// Typed at the shell's first prompt and not run. One line of plain
     /// text: nothing in it can press Return or hide what it says. Its shell
-    /// is a new one of its own, never one a backend kept.
+    /// is a new one of its own, never one a backend kept, and it hears no key
+    /// until the line has been in sight for a moment with nobody typing.
     pub draft: Option<String>,
     /// Sent to the mod once, with `exited = true` added, as the shell
     /// exits (Ctrl-D, `exit`). Without it the terminal says the shell
