@@ -24,6 +24,12 @@ pub(crate) fn follows(chrome: Chrome) -> bool {
     cfg!(target_os = "macos") && chrome.titlebar == Titlebar::Hidden
 }
 
+/// Whether a window that is `barred` shows its bar now: one that fills the
+/// screen has none, as under the system's.
+pub(crate) fn shown(barred: bool, window: &Window) -> bool {
+    barred && !window.is_fullscreen()
+}
+
 /// `options` for a window titled `title`: with the bar when `barred`, else
 /// the system's.
 pub(crate) fn framed(

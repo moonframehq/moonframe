@@ -70,10 +70,70 @@ fn a_mods_window_under_the_systems_bar_has_none(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_mod_that_says_who_draws_its_title_bar_keeps_that(cx: &mut TestAppContext) {
-    for (says, reads) in [("system", "system"), ("hidden", "hidden")] {
+    // The Linux test window keeps the compositor's frame, which reads so.
+    let hidden = if cfg!(target_os = "linux") {
+        "system"
+    } else {
+        "hidden"
+    };
+    for (says, reads) in [("system", "system"), ("hidden", hidden)] {
         let card = format!(", titlebar = \"{says}\"");
         let (bar, height, read) = opened(cx, r#"titlebar = "hidden""#, &card);
         assert_eq!((bar, height), (None, 240.), "{says}");
         assert!(read.starts_with(reads), "{read}");
     }
+}
+
+/// Settings at a page of the app's, in an app that draws its own bar.
+#[gpui_kit::test]
+fn settings_keeps_a_page_under_its_bar_which_a_full_screen_has_not(cx: &mut TestAppContext) {
+    // Settings reads its connections on a thread of its own.
+    cx.executor().allow_parking();
+    let dir = folder(
+        r#"
+return mod {
+	window = { titlebar = "hidden" },
+	update = function(state)
+		return state, { { to = "app:window", msg = { open = "accounts" } } }
+	end,
+	view = function() return ui.row { class = "open", msg = "open", ui.text "Settings" } end,
+}
+"#,
+    );
+    let page = dir.path().join("mods/accounts");
+    std::fs::create_dir_all(&page).unwrap();
+    std::fs::write(
+        page.join("main.luau"),
+        r#"
+return mod {
+	region = "settings",
+	tab = { title = "Accounts", icon = "key-round" },
+	view = function() return ui.row { class = "page", ui.text "Accounts" } end,
+}
+"#,
+    )
+    .unwrap();
+    let mut window = open_in(cx, dir);
+    window.click("open");
+    window.settle();
+    let settings = window.cx.update(|_, cx| cx.windows())[1];
+    let mut cx = VisualTestContext::from_window(settings, window.cx);
+    let cx = &mut cx;
+    let area = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        cx.update(|window, _| f32::from(crate::render::area(window).origin.y))
+    };
+    if !cfg!(target_os = "macos") {
+        assert!(cx.debug_bounds("window-bar-page").is_none());
+        assert_eq!(area(cx), 0.);
+        return;
+    }
+    assert!(cx.debug_bounds("window-bar-sidebar").is_some());
+    // Where the page's popovers and overlays may draw.
+    assert_eq!(area(cx), crate::window_bar::HEIGHT);
+    cx.update(|window, _| window.toggle_fullscreen());
+    assert_eq!(area(cx), 0.);
+    assert!(cx.debug_bounds("window-bar-page").is_none());
+    assert!(cx.debug_bounds("window-bar-sidebar").is_none());
 }

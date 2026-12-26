@@ -253,10 +253,9 @@ impl ModWindow {
         );
     }
 
-    /// Whether the bar is over the layout: a window that fills the screen
-    /// has none, as under the system's.
+    /// Whether the bar is over the layout.
     fn shows_bar(&self, window: &Window) -> bool {
-        self.bar.is_some() && !window.is_fullscreen()
+        window_bar::shown(self.bar.is_some(), window)
     }
 
     fn sync_window(&self, window: &mut Window, cx: &mut Context<Self>) {

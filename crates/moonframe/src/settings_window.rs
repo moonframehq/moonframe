@@ -161,7 +161,7 @@ impl SettingsWindow {
             showing: None,
             folders,
             list,
-            connections: cx.new(|cx| ConnectionsPage::new(connections, !barred, cx)),
+            connections: cx.new(|cx| ConnectionsPage::new(connections, barred, cx)),
             plugins: None,
             focus: cx.focus_handle(),
         };
@@ -251,7 +251,7 @@ impl SettingsWindow {
         }
     }
 
-    fn navigation(&self, cx: &Context<Self>) -> Div {
+    fn navigation(&self, barred: bool, cx: &Context<Self>) -> Div {
         let theme = cx.theme();
         let app = self.app.as_ref().map(|app| app.read(cx).settings_pages());
         let app = app
@@ -277,7 +277,7 @@ impl SettingsWindow {
             .bg(theme.sidebar)
             .border_r_1()
             .border_color(theme.border)
-            .when(self.barred, |side| {
+            .when(barred, |side| {
                 // Under the traffic lights, over the padding.
                 side.pt_0()
                     .child(div().mx(px(-12.)).child(WindowBar::over_sidebar()))
@@ -328,11 +328,17 @@ impl Render for SettingsWindow {
                     window.request_animation_frame();
                 }
                 pages = browsed;
-                content
+                if self.barred {
+                    // Its popovers and overlays stay off the host's bar.
+                    crate::render::confine(content).into_any_element()
+                } else {
+                    content
+                }
             },
             (Page::Plugins, Some(plugins), _) => plugins.clone().into_any_element(),
             _ => self.connections.clone().into_any_element(),
         };
+        let barred = window_bar::shown(self.barred, window);
         let theme = cx.theme();
         div()
             .key_context("Settings")
@@ -351,7 +357,7 @@ impl Render for SettingsWindow {
             .text_color(theme.foreground)
             .font_family(theme.font_family.clone())
             .text_size(theme.font_size)
-            .child(self.navigation(cx))
+            .child(self.navigation(barred, cx))
             .child(
                 div()
                     .flex_1()
@@ -359,7 +365,7 @@ impl Render for SettingsWindow {
                     .h_full()
                     .flex()
                     .flex_col()
-                    .when(self.barred, |side| {
+                    .when(barred, |side| {
                         side.child(WindowBar::over_page(self.title()))
                     })
                     .child(div().flex_1().min_h_0().flex().flex_col().child(page)),

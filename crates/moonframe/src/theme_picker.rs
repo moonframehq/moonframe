@@ -236,7 +236,7 @@ fn swatch(scheme: Option<&Scheme>) -> Div {
 }
 
 impl Render for ThemePicker {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Omarchy may enter or leave this catalog even in a fixed appearance.
         let dark = self.app.read(cx).dark();
         let catalog: Vec<_> = themes::names_for(dark).collect();
@@ -258,7 +258,7 @@ impl Render for ThemePicker {
             .enumerate()
             .map(|(index, &name)| self.row(index, name, name == current, cx))
             .collect();
-        let barred = self.app.read(cx).bars_windows();
+        let barred = window_bar::shown(self.app.read(cx).bars_windows(), window);
         let theme = cx.theme();
         div()
             .key_context("ThemePicker")

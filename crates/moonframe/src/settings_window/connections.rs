@@ -2,7 +2,7 @@
 //! what it is, who may read it, and how to end it.
 
 use {
-    crate::connection_access::one_line,
+    crate::{connection_access::one_line, window_bar},
     futures::{
         StreamExt as _,
         channel::{mpsc::unbounded, oneshot},
@@ -24,8 +24,8 @@ type Key = (String, String);
 
 pub(super) struct ConnectionsPage {
     connections: Connections,
-    /// Names itself over its list, where no bar of the window's does.
-    named: bool,
+    /// The window has a bar that names this page.
+    barred: bool,
     /// Nothing until each service answered once.
     listed: Option<Vec<Listed>>,
     selected: Option<Key>,
@@ -41,7 +41,7 @@ pub(super) struct ConnectionsPage {
 }
 
 impl ConnectionsPage {
-    pub(super) fn new(connections: Connections, named: bool, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(connections: Connections, barred: bool, cx: &mut Context<Self>) -> Self {
         let (wake, mut woken) = unbounded();
         let watching = connections.watch(move || {
             let _ = wake.unbounded_send(());
@@ -57,7 +57,7 @@ impl ConnectionsPage {
         .detach();
         let mut this = Self {
             connections,
-            named,
+            barred,
             listed: None,
             selected: None,
             reading: false,
@@ -158,7 +158,7 @@ impl ConnectionsPage {
         std::mem::take(&mut self.confirm)
     }
 
-    fn list(&self, listed: &[Listed], cx: &Context<Self>) -> Div {
+    fn list(&self, listed: &[Listed], named: bool, cx: &Context<Self>) -> Div {
         let theme = cx.theme();
         let rows = all(listed).enumerate().map(|(index, (key, connection))| {
             let shown = self.selected.as_ref() == Some(&key);
@@ -222,7 +222,7 @@ impl ConnectionsPage {
             .flex_col()
             .border_r_1()
             .border_color(theme.border)
-            .when(self.named, |list| {
+            .when(named, |list| {
                 list.child(
                     div()
                         .flex_none()
@@ -523,14 +523,15 @@ fn tile(connection: &Connection, side: f32, cx: &App) -> Div {
 }
 
 impl Render for ConnectionsPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = div().size_full().flex();
         let Some(listed) = &self.listed else {
             return page;
         };
         let shown = (self.selected.as_ref())
             .and_then(|selected| all(listed).find(|(key, _)| key == selected));
-        page.child(self.list(listed, cx)).child(
+        let named = !window_bar::shown(self.barred, window);
+        page.child(self.list(listed, named, cx)).child(
             div()
                 .flex_1()
                 .min_w_0()

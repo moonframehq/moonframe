@@ -106,7 +106,7 @@ impl Render for Gallery {
         if animating {
             window.request_animation_frame();
         }
-        let barred = self.app.read(cx).bars_windows();
+        let barred = window_bar::shown(self.app.read(cx).bars_windows(), window);
         let theme = cx.theme();
         div()
             .key_context("Gallery")
