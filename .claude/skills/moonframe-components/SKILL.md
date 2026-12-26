@@ -497,6 +497,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`chat-warm`](#chat-warm) | Data | `agent-chat` draws it with `warm = true`; use it beside a composer of your own that starts chats on the `chat` provider. |
 | [`chat-working`](#chat-working) | Data | Under an agent conversation drawn from `app.chat`'s view; `agent-chat` draws it already. For one run's status use `agent-run`; for a plain spinner use `loading`. |
 | [`clip-editor`](#clip-editor) | Data | Show or make a video: a recording of what an agent changed, a demo cut from several. Beside a chat, give it the whole window. For frames another process makes live use `video-viewer`; for sound use `audio-clip`. Needs the `media` provider (macOS), and the mod that draws it in that provider's `components`. |
+| [`clip-notes`](#clip-notes) | Data | Notes on moments of a video. `clip-editor` draws it already. |
 | [`cluster-map`](#cluster-map) | Data | Many things (tens to hundreds) in a few groups, where how much, how lately and what touches what matter more than exact figures: the work of agents by project, files by module, people by team. The same data always draws the same map. For parts of a system and what flows between them use `system-map`; for exact figures use `table` or `bar-chart`; for a diagram someone edits use `diagram-board`. |
 | [`code-view`](#code-view) | Data | Show code or a log read-only: a file at a line, a snippet in a comment, a test's output. For changes use `diff-view`; for a live shell use `terminal`. |
 | [`comment-card`](#comment-card) | Data | Comments in a pull request conversation, review threads, notes left by agents or people. Stack them in a column. For a numbered review note with a remove button use `note-card`; for events in order use `timeline`. |
@@ -570,6 +571,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`week-calendar`](#week-calendar) | Data | Meetings, bookings or shifts placed in time: a day or week of hours where events span their length and overlapping ones share the column, or a month of them. For picking a day without events use `month-grid` or `day-strip`; for events in order without hours use `timeline`; for a day's list use `task-row`. |
 | [`commit-graph`](#commit-graph) | Developer | A repository's history with its branches. For a file's changes use `diff-view`, for a timeline of events `timeline`. |
 | [`banner`](#banner) | Feedback | A message across the whole window or pane that stays until dealt with: the current worktree's branch, a failed provider, an update ready. For a transient message use a toast (`ui.overlay` at `bottom-end`); for a status inside a row use `status-dot` or `ui.badge`; for an empty pane use `empty-state`. |
+| [`clip-notice`](#clip-notice) | Feedback | In the place of a video or a large picture that can't be shown yet. `clip-editor` draws it already. For an empty list or panel use `empty-state`. |
 | [`empty-state`](#empty-state) | Feedback | A list, panel or page with nothing to show yet, optionally with one action to fix that. For loading use `loading-row`; for failures use `notice`. |
 | [`error-state`](#error-state) | Feedback | In place of content that failed to load (a list, a pane, a provider's data). For an in-page warning that isn't a failed load use `notice`; for a lost daemon or SSH connection use `reconnecting`; for nothing to show use `empty-state`; for a transient failure use `toast`. |
 | [`insight-note`](#insight-note) | Feedback | An assistant's finding beside the data it explains (under a chart, over a table, in a checklist card). For a warning that must be dealt with use `notice`; for a conversation use `chat-message`; for a transient message use `toast`. |
@@ -2992,14 +2994,14 @@ chat_working { activities = { { call_id = "a", detail = "Reading lib.rs", kind =
 | `clips` | instead of `path`: the shots in order, { path, from?, to?, name? }, `from` and `to` in the file's seconds; a file may come several times |
 | `id` | an id of its own in the window |
 | `media` | stands in for `app.media`, for a preview |
-| `music` | a sound file under it all: { path, volume? = 0.3 } |
+| `music` | a sound file under it all: { path, volume? = 0.3, at?, from?, length? }, `at` in the cut's seconds, `from` in the file's; or a list of these |
 | `path` | the video file, an absolute path (.mp4, .mov, .mkv), for one played whole |
 | `timeline` | true opens on the timeline even for one clip |
 | `title` | what it shows: its saved file's name, and said with the notes |
 | `titles` | words over the picture: { text, at, length? = 3 }, `at` in the cut's seconds |
 | `to` | where its requests go (default "provider:media"; "parent" sends them to the mod, as a demo does) |
 
-**Styles:** `.clip-editor` `.clip-editor-frame` `.clip-editor-note` `.clip-editor-note:hover` `.clip-editor-offer` `.clip-editor-ring` `.clip-editor-start` `.clip-editor-timeline`
+**Styles:** `.clip-editor` `.clip-editor-frame` `.clip-editor-offer` `.clip-editor-ring` `.clip-editor-start` `.clip-editor-timeline`
 
 ```lua
 local clip_editor = use "clip-editor"
@@ -3007,6 +3009,25 @@ local clip_editor = use "clip-editor"
 clip_editor { id = "demo", title = "The calculator",
 	clips = { { path = "/Users/you/clips/calculator.mp4", from = 2, to = 11, name = "Drag a slider" } },
 	titles = { { text = "Rent or buy?", at = 0, length = 3 } } }
+```
+
+#### `clip-notes`
+
+**Clip Notes.** The notes made on a video in a row, each with its moment, and one button that copies them all in words an agent can follow.
+
+**When:** Notes on moments of a video. `clip-editor` draws it already.
+
+| Prop | Meaning |
+| --- | --- |
+| `notes` | the notes: { at, path, source, text, mark? }, `at` in the video's seconds, `source` in the file's, `mark` a part of the picture as { x, y, width, height } from 0 to 1. A click sends { look = index }, the cross { drop = index } |
+| `title` | the video's name, said with what is copied |
+
+**Styles:** `.clip-note` `.clip-note:hover`
+
+```lua
+local clip_notes = use "clip-notes"
+
+clip_notes { notes = { { at = 4, mark = { height = 0.2, width = 0.3, x = 0.6, y = 0.1 }, path = "/Users/you/clips/calculator.mp4", source = 6, text = "Make the total larger" } }, title = "The calculator" }
 ```
 
 #### `cluster-map`
@@ -5222,6 +5243,25 @@ banner { text = "The git provider stopped", detail = "exit status 1", icon = "tr
 ```
 
 A whole mod using it, with state: `app/components/demos/banner.luau`.
+
+#### `clip-notice`
+
+**Clip Notice.** Why there is no picture where a video should be, with up to two buttons. It fills the space it gets.
+
+**When:** In the place of a video or a large picture that can't be shown yet. `clip-editor` draws it already. For an empty list or panel use `empty-state`.
+
+| Prop | Meaning |
+| --- | --- |
+| `actions` | buttons, the main one first: { label, msg, icon? } |
+| `icon` | icon name |
+| `message` | one or two lines on why or what to do; alone it is a quiet line |
+| `title` | what is missing, in a few words |
+
+```lua
+local clip_notice = use "clip-notice"
+
+clip_notice { actions = { { icon = "download", label = "Install FFmpeg", msg = "install" }, { label = "Not now", msg = "later" } }, icon = "film", message = "A free video tool. It isn't on this Mac yet.", title = "Videos need FFmpeg" }
+```
 
 #### `empty-state`
 

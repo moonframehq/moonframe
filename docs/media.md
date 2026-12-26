@@ -44,6 +44,11 @@ ui.video { source = app.media.ring } ◄──────── frame ring ─�
   `show`, `again` and `close`. They never say where a movie goes: `save`
   writes a new file in `folder` (a setting) of the user's Movies, and replaces
   nothing. Simple lists its editor this way.
+- What they name may have been written by an agent, so they open only the
+  app's own files, the movies saved in that `folder`, and what the user handed
+  the app this run (picked, dropped or pasted: `moonframe_providers::given`).
+  Any other file, there or not, is answered `{ media = { ask = PATHS } }`, and
+  `clip-editor` asks the user to pick it in the system's panel.
 - With `wait = true` the engine starts at the first message, not with the app:
   `app.media.state` is `"waiting"` until then.
 - The engine reads only local files, by absolute path, through FFmpeg's
@@ -78,7 +83,7 @@ ui.video { source = app.media and app.media.ring or "", color = "rec709" }
 | --- | --- |
 | `{ open = document }` | Plays this document from where the playhead is; send it again after each edit. Learns about its files. |
 | `{ clip = { path, at, play } }` | One file, without a document of your own: from `at` seconds in (0), playing if `play`. `app.media.clip` is its path. It pauses by itself unless its player says `"watching"` every few seconds, so one in a tab that closed stops. |
-| `{ cut = { id, shots, titles, music, hidden, from, at, play } }` | A small edit for a player that keeps no document: `shots = { { path, from, to } }` follow each other with their sound, `titles = { { text, at, length } }` go over them and `music = { path, volume }` under them (0.3); `hidden = { video, titles, music }` leaves some out. `app.media.clip` is its `id`. Sent again it keeps its place, unless `at` is said, and plays or not as `play` says (`"toggle"` pauses it when it is the one playing); another cut starts at `from`. Pauses unwatched, as `clip` does. |
+| `{ cut = { id, shots, titles, music, hidden, from, at, play } }` | A small edit for a player that keeps no document: `shots = { { path, from, to } }` follow each other with their sound, `titles = { { text, at, length } }` go over them and `music = { { path, volume, at, from, length } }` under them (volume 0.3, `at` in the cut, `from` in the file, to the end of either without `length`); `hidden = { video, titles, music }` leaves some out. `app.media.clip` is its `id`. Sent again it keeps its place, unless `at` is said, and plays or not as `play` says (`"toggle"` pauses it when it is the one playing); another cut starts at `from`. Pauses unwatched, as `clip` does. |
 | `{ save = { name, id } }`, `{ save = false }`, `"show"` | For `components`: exports what is open to a new file named after `name`, cancels that, and shows the last one this component saved in the Finder. What went wrong comes as `{ media = { error } }`. |
 | `{ still = { path, at, width } }` | Replies to the mod that asked, in the window that asked, with `{ still = { path, at, file, width, height, duration } }`, or its `error`: a PNG of the picture at `at`, 1280 wide unless asked, never wider than the file. |
 | `"close"` | No document. |

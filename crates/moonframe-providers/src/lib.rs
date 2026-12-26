@@ -66,6 +66,7 @@ mod file_access;
 mod files;
 mod fingerprint;
 mod fixed;
+pub mod given;
 #[cfg(feature = "http")]
 mod http;
 mod http_access;

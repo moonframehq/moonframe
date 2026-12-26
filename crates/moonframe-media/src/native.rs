@@ -10,7 +10,10 @@
 //! the app doesn't list is refused, as the `words` provider refuses one.
 //! The components in `[settings] components` (`window-*/clip-editor`) may
 //! only play a clip or a small cut, look at it, and save it as a new movie
-//! among the user's ([`WATCHES`], `saved.rs`).
+//! among the user's ([`WATCHES`], `saved.rs`). They open the app's own files,
+//! the movies saved here and what the user handed the app (`reach.rs`); for
+//! any other, the answer is `{ media = { ask = PATHS } }`: the user has to
+//! pick them.
 //!
 //! With `[settings] wait = true` the engine starts at the first message
 //! rather than with the app, for one that seldom plays anything.
@@ -30,6 +33,7 @@
 
 mod ffmpeg;
 mod locate;
+mod reach;
 mod saved;
 
 use {
@@ -392,7 +396,8 @@ impl Native for Relay {
 
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
         let message = to_json(&message);
-        let refused = if self.askers.allows(from) {
+        let trusted = self.askers.allows(from);
+        let refused = if trusted {
             None
         } else if !self.components.allows(from) {
             Some(format!(
@@ -411,6 +416,20 @@ impl Native for Relay {
             }
             return;
         }
+        let folder = host.settings().get("folder").and_then(Data::as_str);
+        if !trusted {
+            let ask = reach::refused(&message, &reach::folders(saved::movies(folder)));
+            if !ask.is_empty() {
+                tracing::warn!(
+                    provider = "media",
+                    "`{from}` names files the user did not give"
+                );
+                if let Ok(reply) = from_json(&json!({ "media": { "ask": ask } })) {
+                    host.send_to_origin(host.origin(), from, reply);
+                }
+                return;
+            }
+        }
         self.asleep = false;
         if message == json!("again") {
             // The user installed something: look now, not after the wait.
@@ -428,7 +447,6 @@ impl Native for Relay {
             None => message,
             Some(Value::Bool(false)) => json!({ "export": false }),
             Some(asked) => {
-                let folder = host.settings().get("folder").and_then(Data::as_str);
                 let name = asked["name"].as_str().unwrap_or_default();
                 match saved::path(folder, name) {
                     Ok(path) => {

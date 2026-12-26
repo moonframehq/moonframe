@@ -3,8 +3,9 @@
 //! that keeps no document of its own (`clip-editor`).
 //!
 //! `{ id, shots = { { path, from, to } }, titles = { { text, at, length } },
-//! music = { path, volume }, hidden = { video, titles, music } }`: a shot
-//! without `to` runs to its file's end.
+//! music = { { path, volume, at, from, length } }, hidden = { video, titles,
+//! music } }`: a shot without `to` runs to its file's end, and music without
+//! `length` to the end of its file or of the cut.
 
 use {
     serde_json::{Value, json},
@@ -28,8 +29,10 @@ pub fn document(
     let list = |key: &str| cut[key].as_array().map(Vec::as_slice).unwrap_or_default();
     let hidden = |key: &str| cut["hidden"][key] == json!(true);
     let shots = list("shots");
-    if shots.is_empty() || shots.len() + list("titles").len() > MOST {
-        return Err(format!("a cut has 1 to {MOST} shots and titles"));
+    if shots.is_empty() || shots.len() + list("titles").len() + list("music").len() > MOST {
+        return Err(format!(
+            "a cut has 1 to {MOST} shots, titles and pieces of music"
+        ));
     }
     let mut media = BTreeMap::new();
     let mut found: BTreeMap<&str, (String, Value)> = BTreeMap::new();
@@ -88,23 +91,29 @@ pub fn document(
     tracks
         .push(json!({ "id": "V", "kind": "video", "hidden": hidden("video"), "clips": pictures }));
     tracks.push(json!({ "id": "A", "kind": "audio", "clips": sounds }));
-    if let Some(path) = cut["music"]["path"].as_str() {
-        let holds = probe(path)?;
-        if holds["audio"] != json!(true) {
-            return Err(format!("{path}: no sound in it"));
-        }
-        let length = holds["duration"].as_f64().unwrap_or(0.).min(start);
-        let volume = cut["music"]["volume"]
-            .as_f64()
-            .unwrap_or(MUSIC_VOLUME)
-            .clamp(0.001, 1.);
-        media.insert("music".into(), json!({ "path": path }));
-        tracks.push(
-            json!({ "id": "M", "kind": "audio", "muted": hidden("music"), "clips": [{
-            "id": "music", "media": "music", "start": 0, "in": 0, "duration": length,
-            "gain_db": 20. * volume.log10(), "fade_out": MUSIC_FADE.min(length / 2.),
-        }] }),
-        );
+    // A track each, as for titles.
+    let heard = music(list("music"), start, &probe)?;
+    for (at, piece) in heard.iter().enumerate() {
+        let id = format!("s{at}");
+        media.insert(id.clone(), json!({ "path": piece.path }));
+        // One that goes on in the next piece does not fade in between.
+        let near = |a: f64, b: f64| (a - b).abs() < LEAST;
+        let goes_on = heard.iter().any(|next| {
+            next.path == piece.path
+                && near(next.at, piece.at + piece.length)
+                && near(next.from, piece.from + piece.length)
+        });
+        let fade = if goes_on {
+            0.
+        } else {
+            MUSIC_FADE.min(piece.length / 2.)
+        };
+        tracks.push(json!({
+            "id": format!("M{at}"), "kind": "audio", "muted": hidden("music"), "clips": [{
+                "id": format!("music{at}"), "media": id, "start": piece.at, "in": piece.from,
+                "duration": piece.length, "gain_db": 20. * piece.volume.log10(), "fade_out": fade,
+            }],
+        }));
     }
     Ok(json!({
         "fps": format["fps"].as_f64().filter(|fps| *fps >= 1.).unwrap_or(30.),
@@ -113,6 +122,49 @@ pub fn document(
         "media": media,
         "tracks": tracks,
     }))
+}
+
+/// A piece of music as it is heard: from `at` in the cut and `from` in its
+/// file.
+struct Piece<'a> {
+    path: &'a str,
+    at: f64,
+    from: f64,
+    length: f64,
+    volume: f64,
+}
+
+/// The pieces of `asked` heard in a cut of `total` seconds.
+fn music<'a>(
+    asked: &'a [Value],
+    total: f64,
+    probe: impl Fn(&str) -> Result<Value, String>,
+) -> Result<Vec<Piece<'a>>, String> {
+    let mut heard = Vec::new();
+    for piece in asked {
+        let path = piece["path"].as_str().ok_or("music needs a `path`")?;
+        let holds = probe(path)?;
+        if holds["audio"] != json!(true) {
+            return Err(format!("{path}: no sound in it"));
+        }
+        let number = |key: &str| piece[key].as_f64();
+        let at = number("at").unwrap_or(0.).max(0.);
+        let from = number("from").unwrap_or(0.).max(0.);
+        let length = number("length")
+            .unwrap_or(f64::MAX)
+            .min(holds["duration"].as_f64().unwrap_or(0.) - from)
+            .min(total - at);
+        if length >= LEAST {
+            heard.push(Piece {
+                path,
+                at,
+                from,
+                length,
+                volume: number("volume").unwrap_or(MUSIC_VOLUME).clamp(0.001, 1.),
+            });
+        }
+    }
+    Ok(heard)
 }
 
 #[cfg(test)]
@@ -144,7 +196,7 @@ mod tests {
         let document = read(json!({
             "shots": [{ "path": "/a.mp4", "from": 2, "to": 5 }, { "path": "/silent.mp4" }, { "path": "/a.mp4", "from": 8, "to": 99 }],
             "titles": [{ "text": "One", "at": 0, "length": 2 }, { "text": "Two", "at": 1, "length": 50 }, { "text": "Late", "at": 30 }],
-            "music": { "path": "/song.m4a", "volume": 0.5 },
+            "music": [{ "path": "/song.m4a", "volume": 0.5 }],
         }));
         assert!(
             (document.duration() - 9.).abs() < 0.05,
@@ -163,11 +215,38 @@ mod tests {
             .collect();
         assert_eq!(starts, [0., 3., 7.]);
         assert_eq!(track("A").clips.len(), 2, "the silent shot has none");
-        assert!((track("M").clips[0].gain_db.unwrap() + 6.02).abs() < 0.01);
+        assert!((track("M0").clips[0].gain_db.unwrap() + 6.02).abs() < 0.01);
         assert!(
             document.track("T2").is_none(),
             "one past the end is left out"
         );
+    }
+
+    #[test]
+    fn music_is_heard_where_it_was_put() {
+        let document = read(json!({
+            "shots": [{ "path": "/a.mp4" }],
+            "music": [
+                { "path": "/song.m4a", "at": 1, "from": 20, "length": 3 },
+                { "path": "/song.m4a", "at": 4, "from": 23 },
+                { "path": "/song.m4a", "at": 2, "from": 58 },
+                { "path": "/song.m4a", "at": 10 },
+            ],
+        }));
+        let heard = |id: &str| {
+            let clip = &document.track(id).unwrap().clips[0];
+            let round = |seconds: f64| seconds.round();
+            (
+                round(clip.start),
+                round(clip.source.unwrap_or(0.)),
+                round(clip.duration),
+                clip.fade_out.is_some_and(|fade| fade > 0.),
+            )
+        };
+        assert_eq!(heard("M0"), (1., 20., 3., false), "goes on in the next");
+        assert_eq!(heard("M1"), (4., 23., 6., true), "to the end of the cut");
+        assert_eq!(heard("M2"), (2., 58., 2., true), "to the end of its file");
+        assert!(document.track("M3").is_none(), "past the end");
     }
 
     #[test]
@@ -180,7 +259,7 @@ mod tests {
                 "nothing is left",
             ),
             (
-                json!({ "shots": [{ "path": "/a.mp4" }], "music": { "path": "/silent.mp4" } }),
+                json!({ "shots": [{ "path": "/a.mp4" }], "music": [{ "path": "/silent.mp4" }] }),
                 "no sound",
             ),
         ] {

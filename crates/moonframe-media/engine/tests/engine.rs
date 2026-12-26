@@ -525,7 +525,7 @@ fn a_cut_plays_with_its_title_and_exports() {
     assert_eq!(state["playhead"], json!(0.5));
 
     // Edited, it stays where it was; another place is asked for with `at`.
-    let titled = json!({ "id": "one", "shots": shots, "from": 0, "titles": [{ "text": "Hello", "at": 0, "length": 3 }], "music": { "path": dir.join("pattern.mp4") } });
+    let titled = json!({ "id": "one", "shots": shots, "from": 0, "titles": [{ "text": "Hello", "at": 0, "length": 3 }], "music": [{ "path": dir.join("pattern.mp4") }] });
     engine.send(json!({ "cut": titled }));
     let mut moved = titled.clone();
     moved["at"] = json!(2);

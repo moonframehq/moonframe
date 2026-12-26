@@ -6503,6 +6503,7 @@ type UseChoiceCardsProps = {
 }
 type UseClipEditorShot = any
 type UseClipEditorTitle = any
+type UseClipEditorMusic = any
 type UseClipEditorCut = any
 type UseClipEditorMark = any
 type UseClipEditorNote = any
@@ -6519,6 +6520,16 @@ type UseClipEditorProps = {
 	read to: string?,
 }
 type UseClipEditorState = any
+type UseClipNotesMark = any
+type UseClipNotesNote = any
+type UseClipNotesProps = { read notes: { UseClipNotesNote }, read title: string? }
+type UseClipNoticeAction = any
+type UseClipNoticeProps = {
+	read icon: string?,
+	read title: string?,
+	read message: string?,
+	read actions: { UseClipNoticeAction }?,
+}
 type UseClipStripProps = {
 	read width: number,
 	read length: number,
@@ -9679,6 +9690,8 @@ type UseProps = {
 	["chips"]: UseChipsProps,
 	["choice-cards"]: UseChoiceCardsProps,
 	["clip-editor"]: UseClipEditorProps,
+	["clip-notes"]: UseClipNotesProps,
+	["clip-notice"]: UseClipNoticeProps,
 	["clip-strip"]: UseClipStripProps,
 	["cluster-map"]: UseClusterMapProps,
 	["code-view"]: UseCodeViewProps,

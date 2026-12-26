@@ -195,7 +195,9 @@ whose agent is signed out offers the same sign-in over its message box.
   the strip becomes a timeline. What you change by hand and what the agent
   changes are undone the same way. The pencil holds the picture: circle
   something and say what should change. **Save video** writes a new file in
-  `Movies/Simple`, never over another. On macOS, one video plays at a time
+  `Movies/Simple`, never over another. A video from elsewhere that you did not
+  drop in the chat asks you to pick it first, once each time the app runs. On
+  macOS, one video plays at a time
   (`providers/media`). The player is a program of its own that needs FFmpeg.
   Without it the video's place offers **Install FFmpeg**: a terminal opens over
   the window with the command typed (`brew install ffmpeg@7`, after Homebrew's

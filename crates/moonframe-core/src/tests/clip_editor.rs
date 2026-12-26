@@ -82,6 +82,13 @@ fn shots(sent: &[Data]) -> Vec<(String, f64, Option<f64>)> {
         .collect()
 }
 
+fn first<'a>(cut: &'a Data, key: &str) -> Option<&'a Data> {
+    let Some(Data::List(list)) = cut.get(key) else {
+        return None;
+    };
+    list.first()
+}
+
 fn timeline(view: &str) -> bool {
     view.contains("clip-editor-timeline")
 }
@@ -317,7 +324,7 @@ fn the_agent_may_change_the_file_or_the_volume_alone() {
     assert_eq!(shots(&sent), [("/b.mp4".into(), 1., Some(3.))]);
     let sent = draw("/b.mp4", "0.8");
     let cut = sent.iter().find_map(|msg| msg.get("cut")).expect("the cut");
-    let volume = cut.get("music").and_then(|music| music.get("volume"));
+    let volume = first(cut, "music").and_then(|music| music.get("volume"));
     assert_eq!(volume.and_then(Data::as_f64), Some(0.8));
 }
 
@@ -558,4 +565,127 @@ fn a_draft_never_presses_return() {
         let refused = format!("{:?}", ws.problems()).contains("a draft is one line");
         assert_eq!(!refused, taken, "{draft}: {:?}", ws.problems());
     }
+}
+
+const SONG: &str = r#"clip_editor { id = "one", path = "/a.mp4", music = { path = "/song.m4a" } }"#;
+
+#[test]
+fn music_stays_where_it_is_put_and_cut() {
+    let (_dir, mut ws) = loaded(SONG);
+    let heard = |sent: &[Data]| -> Vec<(f64, f64, Option<f64>)> {
+        let cut = sent.iter().rev().find_map(|msg| msg.get("cut")).unwrap();
+        let Some(Data::List(pieces)) = cut.get("music") else {
+            panic!("{cut:?}");
+        };
+        let number = |piece: &Data, key: &str| piece.get(key).and_then(Data::as_f64);
+        pieces
+            .iter()
+            .map(|piece| {
+                let at = number(piece, "at").unwrap();
+                (at, number(piece, "from").unwrap(), number(piece, "length"))
+            })
+            .collect()
+    };
+    let song = ("clip", Data::from("m1"));
+    let moved = edit(&[&[("op", "move".into()), song.clone(), ("start", 2.0.into())]]);
+    assert_eq!(heard(&say(&mut ws, moved)), [(2., 0., None)]);
+    let trim = |edge: &str, to: f64| {
+        edit(&[&[
+            ("op", "trim".into()),
+            song.clone(),
+            ("edge", edge.into()),
+            ("to", to.into()),
+        ]])
+    };
+    assert_eq!(heard(&say(&mut ws, trim("start", 3.))), [(3., 1., None)]);
+    assert_eq!(heard(&say(&mut ws, trim("end", 9.))), [(3., 1., Some(6.))]);
+    // Its file begins there.
+    assert_eq!(heard(&say(&mut ws, trim("start", 0.))), [(
+        2.,
+        0.,
+        Some(7.)
+    )]);
+    let split = edit(&[&[("op", "split".into()), song.clone(), ("at", 5.0.into())]]);
+    let two = [(2., 0., Some(3.)), (5., 3., Some(4.))];
+    assert_eq!(heard(&say(&mut ws, split)), two);
+    let remove = edit(&[&[("op", "remove".into()), song]]);
+    assert_eq!(heard(&say(&mut ws, remove)), [(5., 3., Some(4.))]);
+    assert_eq!(heard(&say(&mut ws, "undo".into())), two);
+}
+
+#[test]
+fn a_note_opens_the_frame_it_was_made_on() {
+    let (_dir, mut ws) = loaded(ONE);
+    say(&mut ws, map(&[("hold", true.into()), ("at", 5.0.into())]));
+    let typed = map(&[("typed", true.into()), ("value", "Larger".into())]);
+    say(&mut ws, typed);
+    say(&mut ws, "add".into());
+    assert!(shown(&ws).contains("0:05"));
+    // Two seconds less before it: the same frame plays at 0:03.
+    say(&mut ws, drag("from", "down", 0.));
+    say(&mut ws, drag("from", "up", 2.));
+    assert!(shown(&ws).contains("- At 0:03 (0:05 in /a.mp4): Larger"));
+    let look = map(&[("look", 1.0.into())]);
+    let frame = |sent: &[Data]| {
+        let still = sent.iter().find_map(|msg| msg.get("still")).unwrap();
+        still.get("at").and_then(Data::as_f64)
+    };
+    assert_eq!(frame(&say(&mut ws, look.clone())), Some(5.));
+    say(&mut ws, "watch".into());
+    // Cut out of the video, it is still the frame of the note.
+    say(&mut ws, drag("from", "down", 2.));
+    say(&mut ws, drag("from", "up", 8.));
+    assert_eq!(frame(&say(&mut ws, look)), Some(5.));
+}
+
+#[test]
+fn it_goes_on_from_where_another_video_took_the_player() {
+    let (_dir, mut ws) = loaded(ONE);
+    plays(&mut ws, 5.);
+    // What the video says each second carries where it plays.
+    let view = shown(&ws);
+    let stats = view.split("stats: ").nth(1).unwrap_or_default();
+    let stats = stats.split('}').next().unwrap_or_default();
+    assert!(stats.contains("alive") && stats.contains("5"), "{stats}");
+    say(&mut ws, map(&[("alive", true.into()), ("at", 5.0.into())]));
+    ws.set_host(
+        "media",
+        map(&[("ready", true.into()), ("clip", "b".into())]),
+    );
+    let sent = say(&mut ws, map(&[("toggle", true.into())]));
+    let cut = sent.iter().find_map(|msg| msg.get("cut")).unwrap();
+    assert_eq!(cut.get("from").and_then(Data::as_f64), Some(5.));
+}
+
+#[test]
+fn a_file_the_user_never_gave_is_theirs_to_pick() {
+    let (_dir, mut ws) = loaded(SONG);
+    let ask = |path: &str| {
+        let ask = Data::List(vec![path.into()]);
+        map(&[("media", map(&[("ask", ask)]))])
+    };
+    say(&mut ws, ask("/a.mp4"));
+    let view = shown(&ws);
+    assert!(view.contains("Open “a.mp4”?"), "{view}");
+    ws.send(EDITOR, EDITOR, "choose".into());
+    let requests = format!("{:?}", ws.take_requests());
+    assert!(requests.contains("Pick"), "{requests}");
+    // The system's panel answers; cancelled, it goes on asking.
+    let chose = |fields: &[(&str, Data)]| {
+        let mut said = map(fields);
+        if let Data::Map(said) = &mut said {
+            said.insert("chose".into(), "/a.mp4".into());
+        }
+        said
+    };
+    say(&mut ws, chose(&[("cancelled", true.into())]));
+    assert!(shown(&ws).contains("Open “a.mp4”?"));
+    let picked = Data::List(vec!["/real/a.mp4".into()]);
+    let sent = say(&mut ws, chose(&[("paths", picked)]));
+    let probed = sent.iter().find_map(|msg| msg.get("probe"));
+    let both = Data::List(vec!["/real/a.mp4".into(), "/song.m4a".into()]);
+    assert_eq!(probed, Some(&both));
+    assert!(!shown(&ws).contains("Open “"));
+    say(&mut ws, ask("/song.m4a"));
+    assert!(shown(&ws).contains("Open “song.m4a”?"));
 }

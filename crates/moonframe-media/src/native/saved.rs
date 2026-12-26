@@ -46,13 +46,15 @@ impl Saved {
 /// The path for a movie called `name`, in `folder` of the user's Movies,
 /// which is made if it isn't there.
 pub fn path(folder: Option<&str>, name: &str) -> Result<PathBuf, String> {
-    let home = std::env::var_os("HOME").ok_or("no home folder to save the video in")?;
-    free(
-        &Path::new(&home)
-            .join("Movies")
-            .join(plain(folder.unwrap_or_default(), "Moonframe")),
-        name,
-    )
+    let folder = movies(folder).ok_or("no home folder to save the video in")?;
+    free(&folder, name)
+}
+
+/// `folder` of the user's Movies, there or not.
+pub fn movies(folder: Option<&str>) -> Option<PathBuf> {
+    let home = std::env::var_os("HOME")?;
+    let name = plain(folder.unwrap_or_default(), "Moonframe");
+    Some(Path::new(&home).join("Movies").join(name))
 }
 
 fn free(folder: &Path, name: &str) -> Result<PathBuf, String> {

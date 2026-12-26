@@ -102,6 +102,11 @@ fn a_mod_not_among_the_askers_is_refused() {
 
 #[test]
 fn a_listed_component_only_plays_a_clip() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().canonicalize().unwrap();
+    std::fs::write(real.join("a.mp4"), "").unwrap();
+    moonframe_providers::given::give(&real.join("a.mp4"));
+    let path = real.join("a.mp4");
     let seen = Arc::new(Mutex::new(Vec::new()));
     let events: moonframe_providers::Events = {
         let seen = Arc::clone(&seen);
@@ -119,13 +124,15 @@ fn a_listed_component_only_plays_a_clip() {
         let refused = !std::mem::take(&mut *seen.lock().unwrap()).is_empty();
         (refused, relay.document.is_some(), relay.waiting.len())
     };
-    let clip = json!({ "clip": { "path": "/a.mp4" } });
+    let clip = json!({ "clip": { "path": path } });
     let player = "window-3#shown/clip-editor#a";
     assert_eq!(ask("window-3", clip.clone()), (true, false, 0));
     for message in [
         json!({ "export": { "path": "/a.mp4" } }),
         json!({ "open": { "tracks": [] } }),
-        json!({ "clip": { "path": "/a.mp4" }, "open": { "tracks": [] } }),
+        json!({ "clip": { "path": path }, "open": { "tracks": [] } }),
+        // Not a file the user gave.
+        json!({ "clip": { "path": real.join("b.mp4") } }),
         json!({}),
         json!(3),
     ] {
@@ -134,7 +141,7 @@ fn a_listed_component_only_plays_a_clip() {
     assert_eq!(ask(player, clip), (false, true, 0));
     // A still waits for the engine; a word to play does not.
     assert_eq!(ask(player, json!("play")), (false, true, 0));
-    let still = json!({ "still": { "path": "/a.mp4", "at": 1 } });
+    let still = json!({ "still": { "path": path, "at": 1 } });
     assert_eq!(ask(player, still), (false, true, 1));
     assert_eq!(ask(player, json!("close")), (false, false, 1));
 }
