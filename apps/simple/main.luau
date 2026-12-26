@@ -657,8 +657,8 @@ local function step(state: State, msg: any): (State?, { any }?)
 		return state, { { to = "app-go#go", msg = msg.go or msg.value }, msg.value and { to = "topic:simple/go", msg = false } or nil }
 	elseif msg.topic == "app/suggested" then
 		local last = state.suggested
-		-- For the new chat, if none is shown: a copy or an example may be over it.
-		state.copy, state.example, state.home = nil, nil, nil
+		-- Its box shows: a copy, an example or an app of the bar may be over it.
+		state.copy, state.example, state.home, state.app = nil, nil, nil, nil
 		state.suggested = { n = (if last then last.n else 0) + 1, seat = state.current or state.last + 1, text = msg.value.text, by = msg.value.by }
 		return state, close_history(state)
 	elseif msg.sidebar ~= nil then
