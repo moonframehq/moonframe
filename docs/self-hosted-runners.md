@@ -114,6 +114,13 @@ The Mac minis' Tart VMs are managed from herdr-gpui
   it, and a tool that finds AWS credentials may act on them (pi then picks
   an Amazon Bedrock model, failing Pilot's test). `RUSTC_WRAPPER` names a
   small script that loads the keys and runs `sccache`.
+- When that cache is unreachable, sccache's server does not start and says
+  `Timed out waiting for server startup`, at once, for every compiler. The
+  cleanup step of each job compiles an empty crate first: if only the wrapper
+  is in the way, it empties `RUSTC_WRAPPER` for the job, which then builds
+  without the cache, and warns on the run's page. Jobs are slower until the
+  cache is back; `SCCACHE_LOG=debug SCCACHE_NO_DAEMON=1` on a runner names
+  the reason.
 - Zig comes from `mlugg/setup-zig` in the job itself.
 - The job-start hook above, with `jq` and Git, on both, and the
   job-completed hook (The build directory, below).

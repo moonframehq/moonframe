@@ -179,10 +179,10 @@ impl Store<'_> {
             "delivery" => self.timeout(key),
             "review" => {
                 let mut r = self.get(kind, key)?;
-                if r["status"] != "pending" {
+                if r["status"] != ReviewStatus::Pending {
                     return self.delete(kind, key);
                 }
-                r["status"] = json!("expired");
+                r["status"] = ReviewStatus::Expired.into();
                 self.event("review.updated", &r)?;
                 self.put(kind, key, &r, Some(self.now + RETAIN))
             },

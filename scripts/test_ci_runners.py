@@ -272,6 +272,10 @@ class CleanupNeedsTheHook(unittest.TestCase):
     cannot quietly take forks' work."""
 
     def cleans(self, hook):
+        return self.clean(hook)[0].returncode == 0
+
+    def clean(self, hook, **extra):
+        """The cleanup's result, and what it leaves later steps in GITHUB_ENV."""
         with tempfile.TemporaryDirectory() as checkout:
             checkout = Path(checkout)
             (checkout / "scripts").mkdir()
@@ -282,9 +286,14 @@ class CleanupNeedsTheHook(unittest.TestCase):
             subprocess.run([*git, "init", "-q"], check=True)
             subprocess.run([*git, "add", "."], check=True)
             subprocess.run([*git, "commit", "-q", "--no-gpg-sign", "-m", "checkout"], check=True)
-            env = {**os.environ, "ACTIONS_RUNNER_HOOK_JOB_STARTED": hook(checkout)}
-            return subprocess.run([ROOT / "scripts/ci-clean-self-hosted.sh"], cwd=checkout, env=env,
-                                  capture_output=True).returncode == 0
+            later = checkout.parent / f"{checkout.name}-env"
+            later.touch()
+            self.addCleanup(later.unlink)
+            env = {**os.environ, "ACTIONS_RUNNER_HOOK_JOB_STARTED": hook(checkout),
+                   "GITHUB_ENV": str(later), **extra}
+            result = subprocess.run([ROOT / "scripts/ci-clean-self-hosted.sh"], cwd=checkout, env=env,
+                                    capture_output=True, text=True)
+            return result, later.read_text()
 
     def test_a_runner_with_the_current_hook_is_cleaned(self):
         self.assertTrue(self.cleans(lambda checkout: str(checkout / "scripts/ci-runner-job-started.sh")))
@@ -300,6 +309,29 @@ class CleanupNeedsTheHook(unittest.TestCase):
             old.chmod(0o755)
             return str(old)
         self.assertFalse(self.cleans(stale))
+
+    def with_wrapper(self, body, **extra):
+        """A cleanup on a runner whose RUSTC_WRAPPER is a script of `body`."""
+        wrapper = Path(self.enterContext(tempfile.TemporaryDirectory())) / "sccache"
+        wrapper.write_text(f"#!/bin/sh\n{body}\n")
+        wrapper.chmod(0o755)
+        result, later = self.clean(lambda checkout: str(checkout / "scripts/ci-runner-job-started.sh"),
+                                   RUSTC_WRAPPER=str(wrapper), **extra)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout, later
+
+    def test_a_compiler_cache_that_is_down_is_left_out_of_the_job(self):
+        said, later = self.with_wrapper('echo "sccache: error: Timed out" >&2; exit 2')
+        self.assertEqual(later, "RUSTC_WRAPPER=\n")
+        self.assertIn("::warning::The compiler cache", said)
+        self.assertIn("sccache: error: Timed out", said)
+
+    def test_a_working_compiler_cache_is_kept(self):
+        self.assertEqual(self.with_wrapper('exec "$@"'), ("", ""))
+
+    def test_a_broken_compiler_is_not_blamed_on_the_cache(self):
+        # The job's own build reports it.
+        self.assertEqual(self.with_wrapper("exit 2", RUSTC="/missing/rustc"), ("", ""))
 
 
 class JobCompletedHook(unittest.TestCase):

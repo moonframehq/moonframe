@@ -151,6 +151,8 @@ fn publish(
     let returned = Instant::now();
     let wake = wakes.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(wake >= start);
+    // A duplicate event holding the queue would put the reload off a frame.
+    window.state.watching.as_mut().unwrap().stop();
     let commits = window.stats.commits;
     let begin = Instant::now();
     window.frame(FRAME);
