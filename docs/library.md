@@ -160,6 +160,7 @@ ship only their selected components.
 | `socket` | Socket providers (`kind = "socket"`), on Unix. Off by default; without it one fails as it starts. |
 | `storage` | The `storage` capability: a wasm provider's own data (keys and JSON values in an SQLite file of its own), kept across launches. Off by default. |
 | `secrets` | The `secrets` capability: a wasm provider's own sign-in secrets, in the system's keyring. Off by default. |
+| `env` | The `env` native provider (`app.env`): environment variables and secrets the user keeps, kept in its `secrets` and added to the terminals and chat agents the app starts, by folder or agent; no mod reads a secret's value. Opt-in; includes `secrets`. See crates/moonframe-env. |
 | `feeds` | The `feeds` native provider: the RSS, Atom and JSON feeds the user follows, for `use "feed-reader"`. An app ships `providers/feeds/provider.toml` with the mod that draws the reader in `writers`. Off by default. |
 | `memories` | The `memories` native provider: what the user and their agents want remembered, shared by the user's apps, for `use "memories"`, with tools for agents (`moonframe mcp memories`, on Unix); what an agent saves waits for the user to keep it, and what is pinned goes with each new chat's first prompt. An app ships `providers/memories/provider.toml` with the mod that draws the panel in `managers`. Off by default. |
 | `files` | The `files` capability: wasm providers read the files the user picked, once a mod hands them over with `app:allow-files` (macOS and Linux). Off by default. |

@@ -41,6 +41,7 @@ fn compiled() -> std::collections::BTreeMap<String, bool> {
         "dock",
         "docs",
         "documents",
+        "env",
         "exec",
         "feeds",
         "files",

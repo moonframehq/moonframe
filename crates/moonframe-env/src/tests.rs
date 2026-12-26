@@ -1,0 +1,368 @@
+use {
+    super::{Scope, Shared, Var, pick, var},
+    secrecy::SecretString,
+    std::path::{Path, PathBuf},
+};
+
+fn same(path: &Path) -> Option<PathBuf> {
+    Some(path.to_owned())
+}
+
+fn var(id: u64, name: &str, value: &str, scope: Scope) -> Var {
+    Var {
+        id,
+        name: name.to_owned(),
+        value: SecretString::from(value.to_owned()),
+        secret: true,
+        scope,
+    }
+}
+
+fn get<'a>(picked: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    picked
+        .iter()
+        .find(|(one, _)| one == name)
+        .map(|(_, value)| value.as_str())
+}
+
+#[test]
+fn a_closer_scope_wins_over_a_wider_one() {
+    let home = Path::new("/home/me");
+    let vars = [
+        var(1, "TOKEN", "everywhere", Scope::Everywhere),
+        var(2, "TOKEN", "code", Scope::Folder("~/code".to_owned())),
+        var(
+            3,
+            "TOKEN",
+            "app",
+            Scope::Folder("/home/me/code/app".to_owned()),
+        ),
+        var(4, "TOKEN", "codex", Scope::Agents(vec!["codex".to_owned()])),
+        var(5, "PLAIN", "yes", Scope::Everywhere),
+    ];
+    let at = |cwd: &str, agent: Option<&str>| {
+        pick(&vars, Some(Path::new(cwd)), agent, Some(home), &same)
+    };
+    assert_eq!(get(&at("/tmp", None), "TOKEN"), Some("everywhere"));
+    assert_eq!(get(&at("/home/me/code/other", None), "TOKEN"), Some("code"));
+    assert_eq!(
+        get(&at("/home/me/code/app/src", None), "TOKEN"),
+        Some("app")
+    );
+    assert_eq!(
+        get(&at("/home/me/code/app/src", Some("Codex")), "TOKEN"),
+        Some("codex")
+    );
+    assert_eq!(
+        get(&at("/tmp", Some("claude")), "TOKEN"),
+        Some("everywhere")
+    );
+    assert_eq!(get(&at("/tmp", None), "PLAIN"), Some("yes"));
+}
+
+#[test]
+fn a_folder_matches_whole_components_and_agents_never_reach_terminals() {
+    let home = Path::new("/home/me");
+    let vars = [
+        var(1, "DB", "x", Scope::Folder("~/code/app".to_owned())),
+        var(2, "KEY", "y", Scope::Agents(vec!["codex".to_owned()])),
+    ];
+    let picked = pick(
+        &vars,
+        Some(Path::new("/home/me/code/application")),
+        None,
+        Some(home),
+        &same,
+    );
+    assert!(picked.is_empty());
+    let picked = pick(&vars, None, None, Some(home), &same);
+    assert!(picked.is_empty());
+}
+
+#[test]
+fn names_the_system_or_the_app_sets_are_refused() {
+    for name in [
+        "PATH",
+        "path",
+        "HOME",
+        "LD_PRELOAD",
+        "DYLD_INSERT_LIBRARIES",
+        "HC_TERMINAL_ID",
+        "MOONFRAME_X",
+        "1ABC",
+        "A-B",
+        "",
+    ] {
+        assert!(var::check_name(name).is_err(), "{name} was taken");
+    }
+    for name in [
+        "GITHUB_TOKEN",
+        "_private",
+        "openai_api_key",
+        "NODE_ENV",
+        "ENVIRONMENT",
+    ] {
+        assert!(var::check_name(name).is_ok(), "{name} was refused");
+    }
+}
+
+#[test]
+fn a_secret_shows_its_last_characters_only_when_long() {
+    assert_eq!(var::masked("short"), "••••••••");
+    assert_eq!(var::masked("ghp_0123456789abcdefQ7aF"), "••••••••Q7aF");
+}
+
+#[test]
+fn a_dotenv_file_is_read_line_by_line() {
+    let text = "# comment\n\nexport A=1\nB=\"two words\"\nC='x#y'\nD=plain # note\nE=\"abc\" # note\nF='it' # x\nnot a line\nPATH=/bin\n";
+    let (found, errors) = var::dotenv(text);
+    let found: Vec<(&str, &str)> = found
+        .iter()
+        .map(|(n, v)| (n.as_str(), v.as_str()))
+        .collect();
+    assert_eq!(found, [
+        ("A", "1"),
+        ("B", "two words"),
+        ("C", "x#y"),
+        ("D", "plain"),
+        ("E", "abc"),
+        ("F", "it"),
+    ]);
+    assert_eq!(errors.len(), 2);
+    assert!(errors[0].starts_with("line 9"));
+    assert!(errors[1].starts_with("line 10"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_s_variables_stay_in_it_whatever_the_path_says() {
+    let root = tempfile_dir();
+    let private = root.join("private");
+    let public = root.join("public");
+    std::fs::create_dir_all(&private).unwrap();
+    std::fs::create_dir_all(&public).unwrap();
+    std::os::unix::fs::symlink(&private, root.join("link")).unwrap();
+    let vars = [var(
+        1,
+        "KEY",
+        "private",
+        Scope::Folder(private.display().to_string()),
+    )];
+    let resolve = |path: &Path| std::fs::canonicalize(path).ok();
+    let at = |cwd: PathBuf| {
+        let cwd = std::fs::canonicalize(cwd).ok();
+        pick(&vars, cwd.as_deref(), None, None, &resolve)
+    };
+    assert!(at(private.join("..").join("public")).is_empty());
+    assert_eq!(get(&at(root.join("link")), "KEY"), Some("private"));
+    assert_eq!(get(&at(private.clone()), "KEY"), Some("private"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+fn tempfile_dir() -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("moonframe-env-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn the_root_folder_stays_itself() {
+    let scope = Scope::from_json(&serde_json::json!({ "kind": "folder", "folder": "/" })).unwrap();
+    assert_eq!(scope, Scope::Folder("/".to_owned()));
+    assert_eq!(Scope::from_json(&scope.to_json()).unwrap(), scope);
+}
+
+/// An instance that stops takes back what it shared, never what a newer one
+/// shared, and launches then wait for a replacement's read.
+#[test]
+fn a_stopped_provider_takes_back_only_its_own_variables() {
+    let mut shared = Shared {
+        vars: std::sync::Arc::from(Vec::new()),
+        generation: 0,
+        owner: 0,
+        pending: true,
+    };
+    let old = [var(1, "TOKEN", "old", Scope::Everywhere)];
+    let new = [var(1, "TOKEN", "new", Scope::Everywhere)];
+    shared.share(1, &old);
+    assert!(!shared.pending);
+    shared.share(2, &new);
+    shared.forget(1);
+    assert_eq!(shared.vars.len(), 1);
+    assert!(!shared.pending);
+
+    let before = shared.generation;
+    shared.forget(2);
+    assert!(shared.vars.is_empty());
+    assert!(shared.pending);
+    assert!(shared.generation > before);
+}
+
+#[cfg(feature = "provider")]
+mod provider {
+    use {
+        crate::provider::{Env, Keep},
+        secrecy::{ExposeSecret as _, SecretString},
+        serde_json::{Value, json},
+        std::sync::{Arc, Mutex},
+    };
+
+    #[derive(Clone, Default)]
+    struct Memory(Arc<Mutex<Option<String>>>);
+
+    impl Keep for Memory {
+        fn load(&self) -> Result<Option<SecretString>, String> {
+            Ok(self.0.lock().unwrap().clone().map(SecretString::from))
+        }
+
+        fn save(&self, record: &SecretString) -> Result<(), String> {
+            *self.0.lock().unwrap() = Some(record.expose_secret().to_owned());
+            Ok(())
+        }
+    }
+
+    fn env(memory: &Memory) -> Env {
+        let mut env = Env::new(Some(Box::new(memory.clone())));
+        env.load();
+        env
+    }
+
+    #[test]
+    fn what_is_saved_is_kept_and_never_shown() {
+        let memory = Memory::default();
+        let mut first = env(&memory);
+        let answer = first
+            .manage(&json!({ "save": { "name": "GITHUB_TOKEN", "value": "ghp_0123456789abcdefQ7aF", "secret": true, "scope": { "kind": "everywhere" } } }))
+            .unwrap();
+        let id = answer["saved"].as_u64().unwrap();
+        first.manage(&json!({ "save": { "name": "RUST_LOG", "value": "debug", "secret": false, "scope": { "kind": "folder", "folder": "~/code" } } }));
+        let shown = first.snapshot().to_string();
+        assert!(!shown.contains("0123456789"));
+        assert!(shown.contains("Q7aF"));
+        assert!(shown.contains("debug"));
+
+        let mut again = env(&memory);
+        assert_eq!(again.vars.len(), 2);
+        // Without a value, its value stays.
+        again.manage(&json!({ "save": { "id": id, "name": "GH_TOKEN", "secret": true, "scope": { "kind": "agents", "agents": ["codex"] } } }));
+        let var = again.vars.iter().find(|var| var.id == id).unwrap();
+        assert_eq!(var.name, "GH_TOKEN");
+        assert_eq!(var.value.expose_secret(), "ghp_0123456789abcdefQ7aF");
+        again.manage(&json!({ "delete": id }));
+        assert_eq!(env(&memory).vars.len(), 1);
+    }
+
+    #[test]
+    fn a_bad_variable_is_refused_with_why() {
+        let memory = Memory::default();
+        let mut env = env(&memory);
+        let answer = env
+            .manage(&json!({ "save": { "name": "PATH", "value": "/evil", "scope": {} } }))
+            .unwrap();
+        assert!(answer["error"].as_str().unwrap().contains("PATH"));
+        let answer = env.manage(&json!({ "save": { "name": "A", "value": "1", "scope": { "kind": "folder", "folder": "relative" } } })).unwrap();
+        assert!(answer["error"].is_string());
+        env.manage(&json!({ "save": { "name": "A", "value": "1", "scope": {} } }));
+        let answer = env
+            .manage(&json!({ "save": { "name": "A", "value": "2", "scope": {} } }))
+            .unwrap();
+        assert_eq!(answer["error"], "A is already given there");
+        assert!(memory.0.lock().unwrap().is_some());
+    }
+
+    #[test]
+    fn an_import_keeps_every_value_secret_even_over_a_plain_one() {
+        let memory = Memory::default();
+        let mut env = env(&memory);
+        env.manage(
+            &json!({ "save": { "name": "A", "value": "old", "secret": false, "scope": {} } }),
+        );
+        let answer = env
+            .manage(&json!({ "import": "A=new\nB=2\nPATH=x\n" }))
+            .unwrap();
+        assert_eq!(answer["imported"], 2);
+        assert_eq!(answer["errors"].as_array().map(Vec::len), Some(1));
+        let names: Vec<(&str, bool)> = env
+            .vars
+            .iter()
+            .map(|var| (var.name.as_str(), var.secret))
+            .collect();
+        assert_eq!(names, [("A", true), ("B", true)]);
+        let a: Value = env.snapshot()["vars"][0].clone();
+        assert_ne!(a["shown"], "new");
+    }
+
+    /// Values each within their limit, too many together for the store: the
+    /// change is refused and what was kept stays as it was.
+    #[test]
+    fn a_change_the_store_cannot_keep_is_refused_and_undone() {
+        let memory = Memory::default();
+        let mut env = env(&memory);
+        let big = "x".repeat(8 * 1024);
+        let mut refused = None;
+        for index in 0..10 {
+            let answer = env
+                .manage(&json!({ "save": { "name": format!("BIG_{index}"), "value": big, "scope": {} } }))
+                .unwrap();
+            if answer["error"].is_string() {
+                refused = Some(index);
+                break;
+            }
+        }
+        // Ten 8 KiB values are more than the store keeps.
+        let refused = refused.unwrap();
+        assert_eq!(env.vars.len(), refused);
+        assert!(env.snapshot().get("unsaved").is_none());
+        let kept = memory.0.lock().unwrap().clone().unwrap();
+        assert!(Value::String(kept).to_string().len() < 64 * 1024);
+        assert_eq!(self::env(&memory).vars.len(), refused);
+
+        let lines: String = (0..10)
+            .map(|index| format!("MORE_{index}={big}\n"))
+            .collect();
+        let answer = env.manage(&json!({ "import": lines })).unwrap();
+        assert_eq!(answer["imported"], 0);
+        assert_eq!(env.vars.len(), refused);
+    }
+
+    /// A keyring locked as the app starts, unlocked later.
+    struct Locked(Memory, Arc<Mutex<bool>>);
+
+    impl Keep for Locked {
+        fn load(&self) -> Result<Option<SecretString>, String> {
+            if *self.1.lock().unwrap() {
+                return Err("the keyring is locked".to_owned());
+            }
+            self.0.load()
+        }
+
+        fn save(&self, record: &SecretString) -> Result<(), String> {
+            self.0.save(record)
+        }
+    }
+
+    #[test]
+    fn a_keyring_unlocked_later_is_read_on_try_again_and_never_written_over() {
+        let memory = Memory::default();
+        env(&memory).manage(&json!({ "save": { "name": "KEPT", "value": "1", "scope": {} } }));
+        let locked = Arc::new(Mutex::new(true));
+        let mut env = Env::new(Some(Box::new(Locked(memory.clone(), locked.clone()))));
+        env.load();
+        assert!(env.snapshot()["unread"].is_string());
+        let answer = env
+            .manage(&json!({ "save": { "name": "NEW", "value": "2", "scope": {} } }))
+            .unwrap();
+        assert!(answer["error"].as_str().unwrap().contains("Try again"));
+        *locked.lock().unwrap() = false;
+        env.manage(&json!({ "retry": true }));
+        assert!(env.snapshot()["unread"].is_null());
+        let names: Vec<&str> = env.vars.iter().map(|var| var.name.as_str()).collect();
+        assert_eq!(names, ["KEPT"]);
+        let answer = env
+            .manage(&json!({ "save": { "name": "NEW", "value": "2", "scope": {} } }))
+            .unwrap();
+        assert!(answer["saved"].is_u64());
+    }
+}

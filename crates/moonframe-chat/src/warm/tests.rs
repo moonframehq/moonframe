@@ -172,6 +172,7 @@ fn its_new_folder_goes_with_it_unless_something_is_in_it() {
             asked: 0,
             process: None,
             starting: None,
+            env: 0,
         };
         (folder, warm)
     };
