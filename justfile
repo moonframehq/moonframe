@@ -425,6 +425,7 @@ check-sorted:
 # else's hosted (docs/self-hosted-runners.md).
 test-ci-runners:
     PYTHONDONTWRITEBYTECODE=1 python3 -I scripts/test_ci_runners.py
+    PYTHONDONTWRITEBYTECODE=1 python3 -I scripts/test_ci_sccache_wrap.py
 
 # Fail when architectural or security invariants regress (GATED sync, temp files, URL parsing).
 check-invariants:

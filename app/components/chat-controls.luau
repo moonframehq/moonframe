@@ -109,12 +109,15 @@ return component {
 		["controls"] = "the chat's `view`, or `app.chat.controls[agent]` before it starts: { mode?, model?, effort?, settings, auto_accept? }",
 		["picks"] = "before it starts, what was picked: { mode?, settings? = { [id] = value }, auto_accept? }, as `start` takes them",
 		["agent"] = "before it starts, the agent they are for; sent back as `picks_for`",
-		["compact"] = "only their values, as small text with no boxes or icons, for one quiet line; whether it asks is an icon there while it does, and words once it does not",
+		["compact"] = "only their values, as small text with no boxes or icons, for one quiet line; whether it asks is an icon alone: a shield while it does, a highlighted bolt once it does not",
 		["open"] = "the open dropdown: \"mode\", \"model\", \"effort\" or \"setting-<id>\"",
 	},
 	styles = {
 		[".chat-controls-quiet"] = { color = "muted-foreground", weight = "normal", background = "#00000000", padding = { 2, 5 } },
 		[".chat-controls-auto-accept"] = { color = "warning", border_color = "warning/50" },
+		-- As tall as the quiet one, so turning it on moves nothing.
+		[".chat-controls-quiet-auto-accept"] = { color = "warning", weight = "normal", background = "warning/18", padding = { 2, 5 } },
+		[".chat-controls-quiet-auto-accept:hover"] = { background = "warning/30" },
 	},
 	example = {
 		controls = {
@@ -150,14 +153,18 @@ return component {
 		if free and not auto_accept then
 			return ui.row { gap = if props.compact then "none" else "small", align = "center", wrap = true, table.unpack(children) }
 		end
+		local class = if auto_accept then "chat-controls-auto-accept" else nil
+		if props.compact then
+			class = if auto_accept then "chat-controls-quiet-auto-accept" else "chat-controls-quiet"
+		end
 		table.insert(children, ui.button {
-			(if auto_accept then "Auto-accepting" elseif props.compact then nil else "Asks first") :: any,
+			(if props.compact then nil elseif auto_accept then "Auto-accepting" else "Asks first") :: any,
 			icon = if auto_accept then "zap" else "shield",
 			small = true,
 			variant = if auto_accept and not props.compact then "outline" else "ghost",
-			class = if auto_accept then "chat-controls-auto-accept" elseif props.compact then "chat-controls-quiet" else nil,
+			class = class,
 			msg = { auto_accept = not auto_accept, picks_for = props.agent },
-			tooltip = if auto_accept then "Allows every request without asking; click to ask first again" else "Asks before acting; click to allow every request",
+			tooltip = if auto_accept then "Auto-accept is on: every request is allowed without asking. Click to ask first." else "Asks before acting. Click to allow every request without asking.",
 		})
 		return ui.row { gap = if props.compact then "none" else "small", align = "center", wrap = true, table.unpack(children) }
 	end,

@@ -39,6 +39,28 @@ fi
 git clean -ffdx -e /target/
 git reset --hard --quiet HEAD
 
+# RUSTC_WRAPPER sends compilers through sccache, whose server does not start
+# while the shared cache is unreachable: then every build fails before its
+# first crate. Compile an empty crate, and when only the wrapper is in the way,
+# build this job without it: slower, but it says something about the code. An
+# empty value also overrides a wrapper named in Cargo's own configuration.
+if [[ -n "${GITHUB_ENV:-}" ]]; then
+  probe=$(mktemp -d)
+  trap 'rm -rf "$probe"' EXIT
+  mkdir "$probe/src"
+  : > "$probe/src/lib.rs"
+  printf '[package]\nname = "probe"\nversion = "0.0.0"\nedition = "2024"\n[workspace]\n' > "$probe/Cargo.toml"
+  compiles() {
+    PATH="$cargo_bin:$PATH" CARGO_TARGET_DIR="$probe/target" \
+      cargo check --quiet --offline --manifest-path "$probe/Cargo.toml"
+  }
+  if ! refusal=$(compiles 2>&1) && RUSTC_WRAPPER='' compiles >/dev/null 2>&1; then
+    printf 'RUSTC_WRAPPER=\n' >> "$GITHUB_ENV"
+    printf '%s\n' "$refusal"
+    echo "::warning::The compiler cache on ${RUNNER_NAME:-this runner} is down, so this job builds without it (docs/self-hosted-runners.md)."
+  fi
+fi
+
 number() {
   [[ "$2" =~ ^[0-9]+$ ]] || { echo "$1 must be a whole number" >&2; exit 1; }
   echo "$2"

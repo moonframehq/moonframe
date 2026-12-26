@@ -105,6 +105,8 @@ fn run(case: Case) {
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
             .unwrap();
     }
+    // A duplicate event holding the queue would put the reload off a frame.
+    main.state.watching.as_mut().unwrap().stop();
     let before = (main.stats.commits, side.stats.commits);
     let begin = Instant::now();
     main.frame(FRAME);
