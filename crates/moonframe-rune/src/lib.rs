@@ -35,6 +35,7 @@ mod inspect;
 mod keys;
 mod launch;
 mod list_anchor;
+mod list_refill;
 mod map;
 mod menus;
 mod natives;
@@ -137,12 +138,6 @@ const COMPILED: &[(&str, bool)] = &[
     // keep-sorted end
 ];
 
-/// Rows built beyond those showing, on each side, as the GPUI list does.
-const OVERSCAN: usize = 16;
-/// Poll sees the previous frame's offset. Refill while the built rows can
-/// still cover a wheel step of up to three rows in either direction.
-const REFILL_MARGIN: usize = 3;
-
 /// A text field's edit state, kept across renders by its key.
 #[derive(Default)]
 pub(crate) struct Field {
@@ -174,6 +169,7 @@ pub(crate) struct Watched {
     pub(crate) id: String,
     pub(crate) row_height: moonframe_core::RowHeights,
     pub(crate) count: usize,
+    pub(crate) follow: bool,
     pub(crate) window: ListWindow,
     pub(crate) padding_top: f32,
     pub(crate) seen: Rc<Cell<rune::ScrollPos>>,
@@ -591,73 +587,6 @@ impl Ui {
         for (provider, problem) in refused {
             self.workspace_mut().refuse(&provider, problem);
         }
-    }
-
-    /// Asks mods for the rows of each list that have scrolled into view.
-    fn refill_lists(&mut self, tx: &mut Tx) -> bool {
-        let mut changed = false;
-        for (key, list) in self.lists.borrow_mut().iter_mut() {
-            let position = list.seen.get();
-            let (offset, height) = (position.offset[1], position.viewport[1]);
-            if height <= 0. {
-                continue;
-            }
-            // Act once, after layout provides a viewport. Refill the destination
-            // in this poll so jumping beyond the built rows does not flash blank.
-            let mut destination = offset;
-            let mut count = list.count;
-            if let Some(request) = list.pending.take() {
-                destination = request
-                    .offset(
-                        offset,
-                        height,
-                        list.padding_top,
-                        &list.row_height,
-                        list.count,
-                    )
-                    .min(position.max[1]);
-            } else if let Some(anchor) = list.anchor.take()
-                && let Some((shift, new_count)) = list.prepend_shift(&self.workspace(), &anchor)
-            {
-                // The old maximum excludes the new rows. Rune clamps this
-                // offset against the replacement layout in this frame.
-                destination += shift;
-                count = new_count;
-            }
-            if (destination - offset).abs() > 0.5 {
-                tx.scroll_to_instant(key.clone(), 0., destination);
-                changed = true;
-            }
-            // Rune measures from the scroll container, row geometry from row zero.
-            let shown = list
-                .row_height
-                .shown(destination - list.padding_top, height, count);
-            let built = list.window.start..list.window.start + list.window.len;
-            moonframe_core::perf::list(
-                "rune",
-                &list.owner,
-                &list.id,
-                count,
-                height,
-                &shown,
-                &built,
-            );
-            if shown.start.saturating_sub(REFILL_MARGIN) < built.start
-                || shown.end.saturating_add(REFILL_MARGIN).min(count) > built.end
-            {
-                let start = shown.start.saturating_sub(OVERSCAN);
-                let window = ListWindow {
-                    start,
-                    len: (shown.len() + 2 * OVERSCAN).min(count - start),
-                };
-                changed |=
-                    self.shared
-                        .workspace_mut()
-                        .set_list_window(&list.owner, &list.id, window);
-            }
-        }
-        self.touched.set(self.touched.get() || changed);
-        changed
     }
 }
 

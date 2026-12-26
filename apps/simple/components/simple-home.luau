@@ -2,9 +2,10 @@
 -- for the archive. Ask for just the first page while this view is on screen.
 local example_field = use "example-field"
 local history_watch = use "history-watch"
+local progress_question = use "progress-question"
 local start_picker = use "start-picker"
 
-type Props = { start: string, service: any, width: number?, chats: { any }?, extras: boolean? }
+type Props = { questions: any?, start: string, service: any, width: number?, chats: { any }?, extras: boolean? }
 type State = { choosing: boolean, recent: { any }?, problem: string? }
 
 local RECENT = 5
@@ -64,8 +65,10 @@ local function link(icon: string, title: string, msg: any): Element
 	}
 end
 
-local function activity(service: any, state: State, chats: { any }?): Element
+local function activity(service: any, state: State, chats: { any }?, questions: any): Element
 	local working: { any }, waiting: { any }, recent: { any } = {}, {}, {}
+	local helpers: { Element } = {}
+	for _, q in questions or {} do table.insert(helpers, progress_question { question = q }) end
 	local live: { [string]: boolean } = {}
 	-- One goes by how it began until its session has a title.
 	local began: { [string]: string } = {}
@@ -99,6 +102,7 @@ local function activity(service: any, state: State, chats: { any }?): Element
 		style = { gap = 22 },
 		if #waiting > 0
 			then ui.column { gap = "none", ui.text { "Waiting for you", weight = "semibold" }, table.unpack(waiting) }
+			elseif #helpers > 0 and unread == 0 then nil
 			else ui.column {
 				class = "home-summary",
 				align = "center",
@@ -108,6 +112,7 @@ local function activity(service: any, state: State, chats: { any }?): Element
 				ui.text { if unread > 0 then `{unread} unread {if unread == 1 then "chat" else "chats"}` else "All caught up", weight = "semibold" },
 				ui.text { if unread > 0 then "Open earlier chats" else "Chats that need a reply will appear here.", tone = "muted", size = "small", wrap = true },
 			},
+		#helpers > 0 and ui.column { gap = "small", ui.text { "Questions from helpers", weight = "semibold" }, table.unpack(helpers) },
 		#working > 0 and ui.column { gap = "none", ui.text { "Working now", weight = "semibold" }, table.unpack(working) },
 		ui.column {
 			gap = "none",
@@ -131,6 +136,7 @@ return component {
 	description = "What packages add, chat activity, a way to build a custom home, and what to show at launch.",
 	when = "Simple's shell shows it on Home unless a saved UI takes its place.",
 	props = {
+		["questions"] = "waiting progress decisions",
 		["start"] = "the launch choice, as in start-picker",
 		["service"] = "the shell's app.chat, only when Home is visible",
 		["width"] = "space available for the dashboard",
@@ -202,7 +208,7 @@ return component {
 				link("settings", "Chat settings", "settings"),
 			},
 		}
-		local chats = activity(service, state, props.chats)
+		local chats = activity(service, state, props.chats, props.questions)
 		local none = service.available ~= false and service.setup and service.setup.looked and #(service.agents or {}) == 0
 		return ui.column {
 			grow = true,

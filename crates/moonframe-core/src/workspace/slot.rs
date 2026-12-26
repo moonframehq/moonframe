@@ -33,6 +33,11 @@ impl Slot {
         self.lists.get(id).copied().unwrap_or(ListWindow::FIRST)
     }
 
+    /// The `ui.list` with `id` in its view, outside other lists' rows.
+    pub(crate) fn list_mut(&mut self, id: &str) -> Option<&mut crate::List> {
+        crate::module::find_list_mut(self.view.as_mut()?, id)
+    }
+
     pub fn view(&self) -> Option<&Node> {
         self.view.as_ref()
     }

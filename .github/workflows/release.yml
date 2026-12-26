@@ -11,7 +11,7 @@ run-name: Release @ ${{ inputs.expected_sha || github.sha }}
 # number (scripts/release/stamp-version.py), so nobody bumps one to release.
 #
 # Packages are built while CI runs, but nothing is signed, attested or published
-# until it has passed on the exact commit. Credentials live only in the
+# until its checks of what is released have passed on the exact commit. Credentials live only in the
 # protected `release` environment, and only the jobs that need them enter it.
 # This is a run of its own rather than part of CI's, as CI runs on our own machines too: what a release ships
 # comes from hosted runners alone.
@@ -139,13 +139,13 @@ jobs:
             echo "::warning::WINDOWS_SIGNING_SUBJECT is not set: the Windows zip ships without Authenticode signing"
           fi
 
-  # Everything that signs or publishes waits for this. The packages do not: CI
-  # takes about as long as they do. A commit that is not released gives their
-  # runners back, as this run then cancels itself.
+  # Everything of Moonframe's that signs or publishes waits for this: for CI's
+  # checks of Moonframe, not of the products. The packages do not wait: CI
+  # takes about as long as they do.
   ci-gate:
     name: Wait for CI on this commit
     needs: validate
-    if: needs.validate.outputs.framework == 'true' || needs.validate.outputs.products != '[]'
+    if: needs.validate.outputs.framework == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 350 # behind another commit's run, and then its own
     permissions:
@@ -158,40 +158,42 @@ jobs:
         with:
           ref: ${{ needs.validate.outputs.sha }}
           persist-credentials: false
-      # A newer merge replaces CI's waiting run, so this commit may never get
-      # its own: then the newer merge's release, already waiting behind this
-      # one, ships both, and this one cancels itself so that it can start. So
-      # does one whose CI failed, which says so itself. A release by hand is
-      # re-run once, and fails.
       - id: wait
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ needs.validate.outputs.sha }}
-        run: |
-          set -euo pipefail
-          rerun=false
-          while :; do
-            read -r id status conclusion < <(scripts/release/gh-api.sh "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA&branch=main&event=push" \
-              --jq '.workflow_runs | sort_by(.run_number) | last | if . == null then "- missing -" else "\(.id) \(.status) \(.conclusion // "-")" end')
-            echo "CI: $status $conclusion"
-            case "$status $conclusion" in
-              "completed success") echo "passed=true" >> "$GITHUB_OUTPUT"; exit 0 ;;
-              completed*)
-                if [[ $GITHUB_EVENT_NAME == push ]]; then
-                  echo "::notice::Nothing released: CI on $SHA ended $conclusion"
-                  echo "passed=false" >> "$GITHUB_OUTPUT"
-                  gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
-                  exit 0
-                elif [[ $conclusion == cancelled && $rerun == false ]]; then
-                  echo "Re-running cancelled CI run $id"
-                  gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/rerun" --silent
-                  rerun=true
-                else
-                  echo "::error::CI on $SHA ended $conclusion"; exit 1
-                fi ;;
-            esac
-            sleep 60
-          done
+        run: scripts/release/wait-for-ci.sh "$SHA" "Moonframe passed" | tee -a "$GITHUB_OUTPUT"
+      # The next release ships this commit too, and is already waiting for this
+      # run to end if a newer merge took its place in CI: give the packages'
+      # runners back. The products need all of CI, which has not passed either.
+      - name: Make way for the next release
+        if: steps.wait.outputs.passed == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+
+  # The products wait for the whole of CI, their own tests among it.
+  products-gate:
+    name: Wait for all of CI on this commit
+    needs: validate
+    if: needs.validate.outputs.products != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    permissions:
+      contents: read
+      actions: write # re-run CI for a release by hand
+    outputs:
+      passed: ${{ steps.wait.outputs.passed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
+          persist-credentials: false
+      - id: wait
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.validate.outputs.sha }}
+        run: scripts/release/wait-for-ci.sh "$SHA" | tee -a "$GITHUB_OUTPUT"
 
   package:
     name: Package
@@ -1039,9 +1041,9 @@ jobs:
   # runner there is for half an hour, and signing takes minutes.
   products:
     name: Release ${{ matrix.app }}
-    needs: [validate, ci-gate, package, sign-macos, sign-apps]
+    needs: [validate, products-gate, package, sign-macos, sign-apps]
     if: >-
-      !cancelled() && needs.ci-gate.outputs.passed == 'true' &&
+      !cancelled() && needs.products-gate.outputs.passed == 'true' &&
       needs.validate.outputs.products != '[]'
     strategy:
       fail-fast: false

@@ -406,6 +406,18 @@ impl Workspace {
         self.render_instances(&app, needed, active_mods, limited);
     }
 
+    /// Gives the `ui.list` with `id` in `owner`'s current view the heights
+    /// a host measured its rows at, for a list that asks for that.
+    pub fn set_row_heights(&mut self, owner: &str, id: &str, heights: crate::RowHeights) {
+        let list = self
+            .slot_mut(owner)
+            .and_then(|slot| slot.list_mut(id))
+            .filter(|list| list.row_height.measured() && heights.measured());
+        if let Some(list) = list {
+            list.row_height = heights;
+        }
+    }
+
     /// Has the list `id` drawn by `owner` build the rows in `window`, as the
     /// window scrolls it. When `owner` is current and retains the list's `row`
     /// closure, only newly entering rows are evaluated and spliced into the

@@ -2846,6 +2846,15 @@ row_height = function(i)
 end,
 ```
 
+Rows whose height only their content knows (a chat's messages, wrapped
+text, markdown) take `row_height = { estimate = 90 }`: each is as tall as
+what it holds, and one not drawn yet counts as 90 pixels. `gap` (or the
+class's) goes between them. Give each a `key`, so its height and what is
+being read stay with it as rows arrive above; such rows do not animate as
+they move or go. With `follow = true` the list opens at its last rows.
+`agent-chat` draws a conversation this way. (On Rune such a list builds at
+most 200 rows: the last with `follow`, else the first.)
+
 When the rows come from a provider that can't publish them all (a
 publish holds at most 10,000 values), give the list `range = msg`: it is
 sent, with `first` and `last` (the rows any part of which shows, from 1)
