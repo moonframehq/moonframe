@@ -1,14 +1,14 @@
-//! Who an agent's change is by. A chat's agent and the sub-agents it starts
-//! ask with one pass, and may use the same boards, but each is an author of
-//! its own: none writes over what another did unseen, or takes it back.
+//! The pass grants access to a chat. Attribution within it prevents accidental
+//! conflicts between cooperating agents. The agent process reports both call
+//! IDs and parentage, so it cannot authenticate one helper against another.
 
-use moonframe_providers::mcp::caller::{Caller, caller};
-
-/// Parts a chat from the agent in it. No app, profile or window has it.
-const PART: char = '~';
-/// How much of the id of the call that started a sub-agent names it: its end,
-/// as ids of one agent begin alike.
-const SHORT: usize = 8;
+use {
+    crate::mcp::fresh,
+    moonframe_providers::mcp::{
+        caller::{Caller, caller},
+        pass::pass,
+    },
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Author {
@@ -21,33 +21,26 @@ impl Author {
     /// Who made `call` in `chat`, which writes `window`. It may wait for the
     /// chat to hear of the call.
     pub(crate) fn of(chat: String, window: &str, call: Option<&str>) -> Self {
-        // Not every agent says which call it is: all of such a chat are one.
+        // Clients without call IDs keep their existing shared author. Omitting
+        // an ID cannot select the main agent of a client that reports IDs.
         let Some(call) = call else {
-            return Self::own(chat);
-        };
-        match caller(window, call) {
-            Some(Caller::Chat) => Self::own(chat),
-            Some(Caller::Helper(started)) => Self {
-                by: part(&chat, &started),
+            return Self {
+                by: chat.clone(),
                 chat,
                 known: true,
+            };
+        };
+        let (by, known) = match caller(window, call) {
+            Some(Caller::Chat) => (format!("{chat}~main-agent"), true),
+            Some(Caller::Helper(started)) => {
+                // Use the full parent ID without exposing it as a reusable call ID.
+                let id = pass("board-helper", &started);
+                (format!("{chat}~helper-{id}"), true)
             },
-            // A chat lists only the first calls of a sub-agent. One it does
-            // not know is by nobody else, so it writes over nothing unseen.
-            None => Self {
-                by: part(&chat, call),
-                chat,
-                known: false,
-            },
-        }
-    }
-
-    fn own(chat: String) -> Self {
-        Self {
-            by: chat.clone(),
-            chat,
-            known: true,
-        }
+            // Never let an unrecognized call choose or repeat an author.
+            None => (format!("{chat}~unknown-{}", fresh()), false),
+        };
+        Self { chat, by, known }
     }
 
     /// The chat, which is what may use a board.
@@ -64,12 +57,4 @@ impl Author {
     pub(crate) fn known(&self) -> bool {
         self.known
     }
-}
-
-fn part(chat: &str, call: &str) -> String {
-    let letters: Vec<char> = call.chars().filter(char::is_ascii_alphanumeric).collect();
-    let end: String = letters[letters.len().saturating_sub(SHORT)..]
-        .iter()
-        .collect();
-    format!("{chat}{PART}{end}")
 }

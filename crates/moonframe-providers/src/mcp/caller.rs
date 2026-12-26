@@ -4,13 +4,12 @@
 
 use std::{
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
-/// How long a call may be here before the chat hears that it was made.
-const LATE: Duration = Duration::from_millis(500);
-/// Between looks for one that is late.
-const PAUSE: Duration = Duration::from_millis(10);
+/// Give the transcript two chances to catch up without polling a missing
+/// call for the lifetime of the request.
+const RETRIES_MS: &[u64] = &[10, 40];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Caller {
@@ -38,36 +37,41 @@ pub fn offer_callers(callers: impl Fn(&str, &str) -> Option<Caller> + Send + Syn
 /// is for a thread that may.
 pub fn caller(window: &str, call: &str) -> Option<Caller> {
     let callers = CALLERS.lock().ok().and_then(|slot| slot.clone())?;
-    let until = Instant::now() + LATE;
-    loop {
-        let found = callers(window, call);
-        if found.is_some() || Instant::now() >= until {
-            return found;
+    let mut found = callers(window, call);
+    for &delay in RETRIES_MS {
+        if found.is_some() {
+            break;
         }
-        std::thread::sleep(PAUSE);
+        std::thread::sleep(Duration::from_millis(delay));
+        found = callers(window, call);
     }
+    found
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use {
-        super::*,
-        std::sync::atomic::{AtomicUsize, Ordering},
+        crate::mcp::caller::{Caller, RETRIES_MS, caller, offer_callers},
+        std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
     };
 
     #[test]
     fn a_chat_that_is_behind_is_waited_for_but_not_for_long() {
-        let looks = AtomicUsize::new(0);
+        let count = Arc::new(AtomicUsize::new(0));
+        let looks = Arc::clone(&count);
         offer_callers(move |window, call| {
-            let late = looks.fetch_add(1, Ordering::SeqCst) < 3;
+            let late = looks.fetch_add(1, Ordering::SeqCst) < RETRIES_MS.len();
             (window == "window-1" && call == "late" && !late)
                 .then(|| Caller::Helper("task".to_owned()))
         });
         let helper = Caller::Helper("task".to_owned());
         assert_eq!(caller("window-1", "late"), Some(helper));
-        let asked = Instant::now();
+        count.store(0, Ordering::SeqCst);
         assert_eq!(caller("window-1", "never"), None);
-        assert!(asked.elapsed() >= LATE);
+        assert_eq!(count.load(Ordering::SeqCst), 1 + RETRIES_MS.len());
     }
 }

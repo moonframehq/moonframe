@@ -264,7 +264,7 @@ fn agents_of_one_chat_are_authors_of_their_own() {
         let started = match call {
             "own" => return Some(Caller::Chat),
             "a1" | "a2" => "toolu_started_a",
-            "b1" => "toolu_started_b",
+            "b1" => "different_started_a",
             _ => return None,
         };
         (window == "window-1").then(|| Caller::Helper(started.to_owned()))
@@ -280,15 +280,19 @@ fn agents_of_one_chat_are_authors_of_their_own() {
     let args = json!({ "board": "plan", "seen": 0, "ops": draw(5) });
     ask("own", "board_change", args).unwrap();
 
+    // Dropping the call ID cannot impersonate the main agent.
+    let without_id =
+        |tool: &str, args: Value| mcp::ask(&socket, ("window-1", &own), None, tool, &args);
+    assert!(without_id("board_change", set(0, json!({ "x": 30 }))).is_err());
+    assert!(without_id("board_undo", json!({ "board": "plan" })).is_err());
+
     // Its helpers may use its board at once, and set different fields.
     ask("a1", "board_change", set(1, json!({ "x": 10 }))).unwrap();
     let told = ask("b1", "board_change", set(1, json!({ "y": 20 }))).unwrap();
-    assert!(
-        told.contains("\"by\":\"helpers/window-1~startedb\""),
-        "{told}"
-    );
+    assert!(told.contains("\"by\":\"helpers/window-1~helper-"), "{told}");
+    assert!(!told.contains("different_started_a"));
     // The same one, unseen, is refused: between helpers, and to the chat.
-    for call in ["b1", "own", "unlisted-1"] {
+    for call in ["b1", "own", "x-starteda", "unlisted-1"] {
         let refused = ask(call, "board_change", set(1, json!({ "x": 30 }))).unwrap_err();
         assert!(refused.contains("\"x\":10"), "{call}: {refused}");
     }
@@ -304,11 +308,14 @@ fn agents_of_one_chat_are_authors_of_their_own() {
         read.contains("\"x\":11") && read.contains("\"y\":0"),
         "{read}"
     );
-    assert!(read.contains("you are `helpers/window-1`"), "{read}");
+    assert!(
+        read.contains("you are `helpers/window-1~main-agent`"),
+        "{read}"
+    );
 
     // One the chat does not know writes only over what it saw, its own too.
     ask("unlisted-1", "board_change", set(4, json!({ "x": 40 }))).unwrap();
-    assert!(ask("unlisted-2", "board_change", set(4, json!({ "x": 50 }))).is_err());
+    assert!(ask("unlisted-1", "board_change", set(4, json!({ "x": 50 }))).is_err());
     ask("unlisted-2", "board_change", set(6, json!({ "x": 50 }))).unwrap();
     assert!(
         ask("unlisted-3", "board_undo", board())
