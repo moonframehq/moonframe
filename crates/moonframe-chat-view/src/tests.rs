@@ -601,6 +601,7 @@ fn output_key_is_exposed_only_after_a_tool_finishes() {
     assert_eq!(keys, [None, None, Some("e3"), Some("e4")]);
 }
 
+mod long;
 mod session;
 
 #[test]
@@ -650,37 +651,6 @@ fn a_chat_list_reads_the_opening_of_the_last_answer() {
     );
     let reply = long.reply.unwrap();
     assert!(reply.ends_with('…') && reply.len() <= 300 + '…'.len_utf8());
-}
-
-/// What preparing a long chat's view costs, the list's preview included:
-/// `cargo test --release -p moonframe-chat-view prepare_cost -- --ignored --nocapture`
-#[test]
-#[ignore = "a timing, run by hand"]
-fn prepare_cost() {
-    const ROUNDS: usize = 300;
-    let answer = "Some **bold** words, a [link](https://example.com), and `code`.\n".repeat(60);
-    for turns in [10, 200] {
-        let mut kinds = Vec::new();
-        for turn in 0..turns {
-            kinds.push(user(&format!("prompt {turn}")));
-            kinds.push(agent(&answer));
-        }
-        let transcript = transcript(kinds);
-        let mut took = Vec::new();
-        for round in 0..ROUNDS + 50 {
-            let started = std::time::Instant::now();
-            std::hint::black_box(prepare(&transcript, &Limits::FULL));
-            if round >= 50 {
-                took.push(started.elapsed());
-            }
-        }
-        took.sort();
-        println!(
-            "{turns} turns: p50 {:?}, p95 {:?}",
-            took[ROUNDS / 2],
-            took[ROUNDS * 95 / 100]
-        );
-    }
 }
 
 #[test]
