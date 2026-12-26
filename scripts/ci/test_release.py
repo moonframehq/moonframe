@@ -121,11 +121,42 @@ class Workflow(unittest.TestCase):
         group = re.search(r"(?m)^  group: (.*)$", self.RELEASE)[1]
         self.assertEqual(group, "release${{ github.triggering_actor != 'penso' && format('-{0}', github.run_id) || '' }}")
 
-    def test_nothing_is_built_before_ci_has_passed(self):
-        for name in ("package", "sbom", "products"):
+    def test_nothing_is_signed_before_ci_has_passed(self):
+        for name in ("sign-macos", "sign-windows", "attest", "products"):
             job = self.job(self.RELEASE, name)
             self.assertIn("ci-gate", re.search(r"needs: \[(.*)\]", job)[1])
             self.assertIn("needs.ci-gate.outputs.passed == 'true'", job)
+        # Every other job with the credentials comes after one of those.
+        for name, before in (("publish", "attest"), ("promote", "publish"), ("sign-apps", "publish"),
+                             ("sign-apps-windows", "publish"), ("attest-apps", "publish"),
+                             ("publish-apps", "attest-apps"), ("promote-apps", "publish-apps")):
+            job = self.job(self.RELEASE, name)
+            self.assertIn(before, re.findall(r"[\w-]+", re.search(r"needs: (.*)", job)[1]))
+            self.assertIn(f"needs.{before}.result == 'success'", job)
+        # Packages are built meanwhile, by jobs with no credentials.
+        for name in ("package", "package-apps", "sbom"):
+            job = self.job(self.RELEASE, name)
+            self.assertNotIn("ci-gate", job)
+            self.assertNotRegex(job, r"environment:|secrets|: write")
+
+    def test_a_commit_that_is_not_released_gives_its_runners_back(self):
+        gate = self.job(self.RELEASE, "ci-gate")
+        self.assertRegex(gate, r'passed=false" >> "\$GITHUB_OUTPUT"\n +gh run cancel "\$GITHUB_RUN_ID"')
+        self.assertIn("actions: write", gate)
+
+    def test_moonframe_ships_without_waiting_for_the_apps(self):
+        self.assertIn("part: moonframe\n", self.job(self.RELEASE, "package"))
+        self.assertIn("part: apps\n", self.job(self.RELEASE, "package-apps"))
+        for name in ("sign-macos", "sign-windows", "attest", "publish", "promote"):
+            self.assertNotIn("package-apps", self.job(self.RELEASE, name))
+        for name in ("sign-apps", "sign-apps-windows", "attest-apps"):
+            self.assertIn("needs.package-apps.result == 'success'", self.job(self.RELEASE, name))
+        package = (ROOT / ".github/workflows/package.yml").read_text()
+        for name in ("macos-build", "linux", "windows"):
+            self.assertIn("if: inputs.part != 'apps' && (", self.job(package, name))
+            app = self.job(package, f"apps-{name.removesuffix('-build')}")
+            self.assertIn("(inputs.part == 'apps' || inputs.part != 'moonframe' && needs.", app)
+        self.assertIn("needs: macos-build\n", self.job(package, "macos"))
 
     def test_products_leave_the_macos_runners_to_signing(self):
         job = self.job(self.RELEASE, "products")
@@ -164,6 +195,14 @@ class Workflow(unittest.TestCase):
         self.assertIn("--latest=false", self.job(self.RELEASE, "promote-apps"))
         self.assertIn("--latest=false", self.job(self.PRODUCT, "promote"))
 
+    def test_the_sites_downloads_follow_every_release(self):
+        self.assertIn("needs.promote-apps.result == 'success'", self.job(self.RELEASE, "site"))
+        for name in ("site", "site-products"):
+            self.assertIn("gh workflow run site.yml", self.job(self.RELEASE, name))
+        site = (ROOT / ".github/workflows/site.yml").read_text()
+        self.assertIn("\n  workflow_dispatch:\n", site)
+        self.assertLess(site.index("website/tools/downloads.py >>"), site.index("netlify deploy"))
+
     def test_an_older_release_never_replaces_a_newer_one(self):
         script = textwrap.dedent(self.job(self.RELEASE, "promote").split("        run: |\n")[1])
         for released, promoted in (("v1.9.0 v1.11.42 apps-v1.12.0 v2.0.0-beta.1", True), ("", True),
@@ -191,6 +230,82 @@ esac
                                (self.PRODUCT, ("validate", "sign-macos"))):
             for name in jobs:
                 self.assertIn("scripts/release/stamp-version.py", self.job(workflow, name), name)
+
+
+class SignApps(unittest.TestCase):
+    """sign-apps.sh itself, with every macOS tool a stand-in."""
+    TOOLS = {
+        "uname": "echo Darwin",
+        "base64": "cat",
+        "codesign": "",
+        "ditto": '[[ $1 == -c ]] && touch "${@: -1}"; exit 0',
+        "hdiutil": '[[ $3 != "$UNMADE" ]] && touch "${@: -1}"',
+        "plutil": "scripts/release/version.sh",
+        "security": "",
+        "sleep": "",
+        "spctl": "",
+        # A disk image is accepted only once all three are submitted.
+        "xcrun": """
+            [[ $1 == notarytool ]] || { echo "$1 $2 ${@: -1}" >> "$LOG/calls"; exit 0; }
+            name=$(basename "$3")
+            if [[ $name == *.dmg ]]; then
+                touch "$LOG/$name"
+                for _ in {1..100}; do
+                    images=("$LOG"/*.dmg)
+                    [[ ${#images[@]} == 3 ]] && break
+                    /bin/sleep 0.1
+                done
+                [[ ${#images[@]} == 3 ]] || { echo '{"status": "Alone"}'; echo "$name alone" >> "$LOG/calls"; exit 0; }
+            fi
+            if [[ $name == "$REJECTED" ]]; then echo '{"status": "Invalid"}'; else echo '{"status": "Accepted"}'; fi
+        """,
+    }
+
+    def sign(self, rejected="", unmade=""):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            for name in ("tools", "log", "bundle", "tmp"):
+                (root / name).mkdir()
+            for name, script in self.TOOLS.items():
+                (root / "tools" / name).write_text("#!/usr/bin/env bash\n" + textwrap.dedent(script) + "\n")
+                (root / "tools" / name).chmod(0o755)
+            for name in ("Folio", "Lemon Grove", "Simple"):
+                (root / "bundle" / f"{name}.app/Contents/MacOS").mkdir(parents=True)
+            subprocess.run(["tar", "-cf", root / "apps.tar", "-C", root / "bundle", "."], check=True)
+            secrets = dict.fromkeys(("MACOS_CERTIFICATE_P12_BASE64", "MACOS_CERTIFICATE_PASSWORD",
+                                     "APPLE_API_PRIVATE_KEY", "APPLE_API_KEY_ID", "APPLE_API_ISSUER_ID"), "x")
+            run = subprocess.run(
+                ["bash", "scripts/release/sign-apps.sh", root / "apps.tar", root / "out"], cwd=ROOT,
+                capture_output=True, text=True, timeout=60, env=os.environ | secrets | {
+                    "MACOS_SIGNING_IDENTITY": "Developer ID Application: Test", "REJECTED": rejected,
+                    "UNMADE": unmade,
+                    "LOG": str(root / "log"), "TMPDIR": str(root / "tmp"),
+                    "PATH": f"{root / 'tools'}:{os.environ['PATH']}"})
+            calls = (root / "log/calls").read_text() if (root / "log/calls").exists() else ""
+            return run, sorted(path.name for path in (root / "out").iterdir()), calls
+
+    def test_the_disk_images_are_notarized_together(self):
+        run, made, calls = self.sign()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        version = subprocess.check_output(["scripts/release/version.sh"], cwd=ROOT, text=True).strip()
+        self.assertEqual(made, [f"{name}-{version}-universal-apple-darwin.dmg"
+                                for name in ("Folio", "Lemon-Grove", "Simple")])
+        self.assertEqual(calls.count(".dmg"), 3)
+
+    def test_one_that_is_refused_fails_them_all(self):
+        # The last one's answer is not the only one that counts.
+        for rejected in ("Folio.dmg", "Simple.dmg", "apps.zip"):
+            run, made, _ = self.sign(rejected)
+            self.assertNotEqual(run.returncode, 0, rejected)
+            self.assertEqual(made, [], rejected)
+            self.assertIn(f"{rejected}: notarization was not accepted", run.stderr)
+
+    def test_one_that_cannot_be_made_stops_the_others(self):
+        run, made, calls = self.sign(unmade="Simple")
+        self.assertNotEqual(run.returncode, 0)
+        self.assertEqual(made, [])
+        # Left running, each would have given up on the third by itself.
+        self.assertNotIn("alone", calls)
 
 
 if __name__ == "__main__":

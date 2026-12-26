@@ -83,7 +83,7 @@ for the API, limits, caller identity and build policies.
 | `ui.map { pins = { { lat = 37.79, lon = -122.40, label = "1" } } }` | a street map from a tile provider with numbered pins and routes over it; drag pans, the wheel, a pinch, a two-finger double tap, a double click and its buttons zoom, and two fingers turn it (it settles on north within a few degrees); without `center`/`zoom` it frames the pins and routes. With `glide`, a new `center`, `zoom` or `bearing` eases the map there. Tiles come only from the listed providers, cached under the cache folder; the provider's credit shows in the corner. Built with the `map` feature (the starter and sealed apps using it have it; elsewhere it marks its spot) | `provider` (`openstreetmap`, the default, and `carto-light` `carto-dark` `carto-voyager` `esri-streets` need no key, nor do `vector-liberty` `vector-positron` `vector-streets` `vector-dark` `vector-graphite`, vector tiles drawn on the GPU by gpui-maps in builds with the `map-vector` feature; `stadia-smooth` `stadia-smooth-dark` `maptiler-streets` `mapbox-streets` `thunderforest-transport` need `key`), `center = { lat, lon }`, `zoom`, `bearing` (the compass direction up the box, degrees clockwise from north; a new one turns the map where it stands, so feed `move`'s back in and a compass shown while it is not 0 sets it to 0 on a click), `pins` (each `lat`, `lon`, `label` up to 3 characters or `icon`, `color`, `shape` `dot` `disc` `balloon`, `selected`, `pulse` (a halo breathes out of it: where the user is), `msg`), `routes` (each `points` flat lat, lon pairs drawn as they are, or `via` stops and `mode` `walk` `bike` `car` routed along streets by routing.openstreetmap.de; `color`, `stroke`, `dashed`; the style's `color` otherwise), `routed` (sent with `route`, `seconds`, `meters` when a `via` route is found or `routed`/`to` changes), `move` (sent with `lat`, `lon`, `zoom`, `bearing` after the user moves it, as they go), `select` (sent with `pin`, its index, on a click), `locate` (draws a "Go to My Location" button under the zoom buttons, sent with `zoom` on a click; find the place and give it as `center`), `to`, `width`, `height`, `grow` |
 | `ui.video { source = "camera", white = 4095 }` | live frames from another process, from a ring in shared memory, in a 16-bit colour-managed native view that fills its space (macOS, the `video` feature); nothing draws over it, so `guides` draws crop frames and lines in the picture. `source`, `id`, `zoom`, `center`, `filter` (`auto` `nearest` `linear`), `color` (`srgb` `display-p3` `rec709` `rec2020` `rec2100-pq` `rec2100-hlg` `linear-srgb` `linear-p3` `none`), `extended`, `black`, `white`, `gain`, `gamma`, `guides`, `probe`, `stats`, `probed`, `width`, `height`. Most apps want `video-viewer`; see `docs/video.md` |
 | `ui.agent_map { id = "map", data = json, group = "project", days = 2 }` | agent sessions over time, laid out and drawn in Rust for thousands of them: a bubble each, sized by the time it worked, in a circle for each group, joined to the one that started it, curves between those that wrote to each other in the last two hours, and a timeline to drag or play. Scroll pans, a pinch or ⌘-scroll zooms, a click picks. Panning, scrubbing and playing run no Luau: the mod hears `{ now }`, what to show beside it, at most five times a second, `{ selected = id or false }` and `{ playing }`. Built with the `agent-map` feature (`app.capabilities["agent-map"]` says so; elsewhere, and on Rune, it marks its spot) | `data` (JSON text or its parts, `AgentMapProps` in the types has its shape), `group` (`project`, `app`, `host`), `days`, `only` (a group), `selected` (a session), `playing`, `stale` (each new one sends `{ look = stale }`, once the map is on screen: ask the provider for `data` then), `camera` (`live`, `fit` or `zoom_by`, acted on with each new `seq`), `id`, `class`, `style` |
-| `ui.diagram { id = "flow", document = { nodes = {...}, edges = {...} } }` | a diagram drawn in Rust in the theme's colors and font: boxes, rounded boxes, pills, diamonds, circles, cylinders, notes and text, joined by orthogonal edges with heads, in groups; or a sequence diagram. Nodes without a place are laid out in layers (`direction` down, up, right or left), and a new document keeps what stayed where it was; placed ones (`x`, `y`, `w`, `h`, as an editor's) stay put. Scroll pans, a pinch or ⌘-scroll zooms. With `mode = "edit"` (the default with `shapes`) a click selects (shift adds, a drag on empty space draws a marquee), a drag moves with snapping guides, corners resize, the blue ports connect, a double click edits the label, and a `tool` draws new nodes; it never changes the document itself but tells the mod each edit (`selected`, `moved`, `resized`, `created`, `connected`, `deleted`, `edited`; `opened` on a double click in `view` mode; `zoom`, `tool`). Built with the `diagram` feature (the starter has it; `app.capabilities.diagram` says so; elsewhere, and on Rune, it marks its spot). The `diagram` component is the same canvas in Luau | `mermaid` or `dot` (Mermaid flowchart, sequence, state, class and ER diagrams, or Graphviz DOT, parsed in Rust; text that does not parse shows why), `shapes` and `links` (the `diagram` component's document) or `document` (`kind` `flow` or `sequence`, `direction`, `nodes` each `id`, `label`, `sublabel`, `kind`, `tone`, `fill`, `group`, `x`/`y`/`w`/`h`; `edges` each `from`, `to`, `label`, `kind` `solid` `dashed` `dotted` `thick` `invisible`, `start`/`end` `none` `arrow` `open` `circle` `cross` `triangle` `diamond` `hollow-diamond`, `tone`; `groups` each `id`, `label`, `parent`; a sequence's `messages` each `from`, `to`, `label`, `kind` `sync` `async` `reply`, and `notes` each `over`, `text`, `before`), `mode`, `tool`, `selected`, `highlight` (ids drawn in the accent), `camera` (`fit`, `keep_fit` (fits again unless the user panned or zoomed since), `zoom` or `zoom_by`, acted on with each new `seq`), `scroll = "focus"` (pans only after a click inside, in a page that scrolls), `export = { format = "png" | "svg", seq }` (writes the diagram in the app's colors to the share folder, once a big document is laid out, and sends `{ exported = { path, format, seq } }`, for `app:share`, or `{ exported = { error, format, seq } }`; each export writes a file of its own, and one waiting when the document changes, or asked of text that does not parse, is answered with its `error`) (⌘C in the diagram copies it as Mermaid: the user's action, not a mod's), `id`, `class`, `style` |
+| `ui.diagram { id = "flow", document = { nodes = {...}, edges = {...} } }` | a diagram drawn in Rust in the theme's colors and font: boxes, rounded boxes, pills, diamonds, circles, cylinders, notes and text, joined by orthogonal edges with heads, in groups; or a sequence diagram. Nodes without a place are laid out in layers (`direction` down, up, right or left), and a new document keeps what stayed where it was; placed ones (`x`, `y`, `w`, `h`, as an editor's) stay put. Scroll pans, a pinch or ⌘-scroll zooms. With `mode = "edit"` (the default with `shapes`) a click selects (shift adds, a drag on empty space draws a marquee), a drag moves with snapping guides, corners resize, the blue ports connect, a double click edits the label, and a `tool` draws new nodes; it never changes the document itself but tells the mod each edit (`selected`, `moved`, `resized`, `created`, `connected`, `deleted`, `edited`; `opened` on a double click in `view` mode; `zoom`, `tool`). Built with the `diagram` feature (the starter has it; `app.capabilities.diagram` says so; elsewhere, and on Rune, it marks its spot). The `diagram` component is the same canvas in Luau | `mermaid` or `dot` (Mermaid flowchart, sequence, state, class and ER diagrams, or Graphviz DOT, parsed in Rust; text that does not parse shows why), `shapes` and `links` (the `diagram` component's document) or `document` (`kind` `flow` or `sequence`, `direction`, `nodes` each `id`, `label`, `sublabel`, `kind`, `tone`, `fill`, `group`, `x`/`y`/`w`/`h`; `edges` each `from`, `to`, `label`, `kind` `solid` `dashed` `dotted` `thick` `invisible`, `start`/`end` `none` `arrow` `open` `circle` `cross` `triangle` `diamond` `hollow-diamond`, `tone`; `groups` each `id`, `label`, `parent`; a sequence's `messages` each `from`, `to`, `label`, `kind` `sync` `async` `reply`, and `notes` each `over`, `text`, `before`), `mode`, `tool`, `selected`, `highlight` (ids drawn in the accent), `camera` (`fit`, `keep_fit` (fits again unless the user panned or zoomed since), `zoom` or `zoom_by`, acted on with each new `seq`), `scroll = "focus"` (pans only after a click inside, in a page that scrolls), `export = { format = "png" | "svg", seq }` (writes the diagram in the app's colors to the share folder, once a big document is laid out, and sends `{ exported = { path, format, seq } }`, for `app:share`, or `{ exported = { error, format, seq } }`; with `to`, the path a save panel (`app:pick`) just answered with, it is written there, once per answer; `format = "mermaid"` writes no file and sends its `text`, for the `copy` of a control the user clicks; each export writes a file of its own, and one waiting when the document changes, or asked of text that does not parse, is answered with its `error`) (⌘C in the diagram copies it as Mermaid: the user's action, not a mod's), `id`, `class`, `style` |
 | `ui.web_view { id = "plan", folder = "../web", data = {...} }` | a page this package brings (its folder's `index.html`), for what Luau can't draw and a web app can, such as an editor or a chart library; it talks with the mod showing it. Built with the `web-view` feature on macOS (the starter has it; `app.capabilities["web-view"]` says so: draw something else without it). The page is sandboxed: scripts, styles and pictures from its folder only, no network, no fonts from files. See "A page of your own" in the moonframe skill for its side | `id`, `folder` (relative to this Luau file, inside its package), `data` (what the page hears, again when it changes), `outline` (what it shows, in words, for an agent's `look`), `reload` (a new value loads the page again), `class`, `style`; what the page sends arrives as `{ page = id, data = ... }` |
 | `ui.html { id = "brief", html = state.html, link = { type = "open" } }` | an HTML document laid out by litehtml off the UI thread and drawn by the host in GPUI on every platform: tables, flex and grid, borders, gradients, `@media` and `prefers-color-scheme` (following the theme, or `dark`), in the theme's font unless the document sets one; it scrolls, a drag selects, ⌘C copies and ⌘A selects all. No JavaScript, no network (only `data:` pictures show; a remote one draws its alt text), no outside stylesheets; a document over 2 MiB, 16,384 elements or 256 levels deep shows as plain text. An `http` or `https` link opens in the system browser; any other link (`note:Inbox`, `mailto:`, an app's own scheme; never `javascript:`, `file:`, `data:`, `blob:` or `about:`) is the `link` message, with `url` added, so the app opens it; a relative link does nothing. For a designed report or a briefing a mod writes; `ui.document` is the sealed native web view, `ui.markdown` the themed text. Built with the `html` feature (the starter has it; `app.capabilities.html` says so; elsewhere it marks its spot) | `html` (the document or a fragment), `font` (a family), `size` (pixels, else 14), `dark`, `link`, `id`, `class`, `style` |
 | `ui.tracks { id = "timeline", document = edit, playhead = t }` | a multitrack timeline of an edit document (moonframe-edit; the format is in plans/cutaway.md): a ruler with markers, track headers with mute or hide and lock, clips with their names and waveforms (from `peaks`), and the playhead, drawn in Rust in the theme's colors. A click on the ruler or an empty row scrubs; a click selects (shift adds), a drag moves a clip and those linked to it (or to another track of its kind), its ends trim it (⌥ ripples), snapping to edges, the playhead and markers; the blade splits; S splits at the playhead, ⌫ deletes (⇧ ripples), M marks, ←/→ step a frame (⇧ a second), Space asks to play, = and − zoom, ⌘0 fits; scroll pans, ⌘-scroll or a pinch zooms. It never changes the document: it tells the mod `{ edit = { ops, label } }` with the operations a gesture means (`insert`, `remove`, `move`, `trim`, `split`, `cut_range`, `set`, `set_track`, `mark`, …, the same an agent sends), and `selected`, `seek`, `play`, `open`, `tool`, `zoom`. Built with the `tracks` feature (the starter has it; `app.capabilities.tracks` says so) | `document` (`fps`, `media`, `tracks` each `id`, `kind` `video` `audio` `title` `caption`, `name`, `muted`, `hidden`, `locked`, `clips` each `id`, `start`, `duration`, `media`, `in`, `text`, `name`, `link`; `markers` each `id`, `at`, `label`, `tone`; or the document as JSON text, whole or in parts), `playhead`, `selected` (clip ids, or their list as JSON text), `peaks` (`{ [media] = { rate, values } }`), `tool` (`select`, `blade`), `snap`, `follow`, `camera` (`fit` or `zoom` pixels per second, acted on with each new `seq`), `scroll_needs_focus`, `id`, `class`, `style` |
@@ -422,6 +422,9 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | --- | --- | --- |
 | [`account-mail`](#account-mail) | Accounts | Showing the user's own mail from an account in the `accounts` provider. It asks for it, holds it and draws it: write no requests of your own for that. For mail from anywhere else fill a `listing`. |
 | [`account-row`](#account-row) | Accounts | A settings page or panel listing what the app can connect to (mail, model providers, forges), one row each. The mod keeps which is open and draws that service's `sign-in` as the child. For any other setting use `settings-row`. |
+| [`account-work`](#account-work) | Accounts | Showing the user's pull requests, reviews or issues from the account they signed in to in the `accounts` provider. It asks for them, holds them and draws them: write no requests of your own for that. For things from anywhere else (Linear, a spreadsheet) fill a `work-list`; for the repository the app itself is in use `pr-row` with `app.github`. |
+| [`account-work-rows`](#account-work-rows) | Accounts | Inside `account-work` only. |
+| [`account-work-watch`](#account-work-watch) | Accounts | Inside `account-work` only. |
 | [`sign-in`](#sign-in) | Accounts | Connecting an account: a mail server, a model provider, a forge. Put it in a `dialog`, a settings page, or under an `account-row`. The provider at `to` keeps the sign-in and publishes `auth`; the mod drawing this must be one it takes sign-ins from. For GitHub and GitLab use `forge-sign-in`. |
 | [`agent-run`](#agent-run) | Agents | Show what an agent started through `app.acp` is doing or did, with Stop and the answers to its permission questions. For the Send feedback dialog, which lists runs with this, use `feedback`; for a chat transcript use `chat-message`. |
 | [`connect-card`](#connect-card) | Agents | In a chat of your own that shows `app.connections.asks`; `agent-chat` has it already. The mod that draws it must be in the `connections` provider's `askers`. |
@@ -503,6 +506,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`date-tile`](#date-tile) | Data | Beside dated items in a list (deadlines, calls, distributions, events) where the date leads. For a date inside a line of text use plain text; for picking a day use `day-strip` or `month-grid`. |
 | [`diagram`](#diagram) | Data | An editable diagram the user draws: flows, architecture sketches, mind maps. The parent keeps `shapes`, `links` and `selected` and applies the edits it is sent. For a fixed system diagram on a grid use `flow-diagram`; for dependency arrows between dated bars use `gantt`. |
 | [`diagram-board`](#diagram-board) | Data | Any diagram a user may edit while an agent or a mod also changes it, and several diagrams side by side as tabs. For a canvas whose document the mod keeps itself use `ui.diagram`, or `diagram` in a build without it. |
+| [`diagram-export`](#diagram-export) | Data | Inside `diagram-board` only, which has the button already. For a canvas of your own give `ui.diagram` its `export`. |
 | [`document-card`](#document-card) | Data | A home screen or a folder of notes shown as a grid. For a list beside an editor use `document-row`; for attached files use `file-card`; for reading material with progress use `guide-card`. |
 | [`dot-chart`](#dot-chart) | Data | A daily or weekly count compared with the period before (signups, orders), where the squares' rhythm reads better than smooth bars. For stacked counts by kind use `bar-chart`; for a balance against a floor use `forecast-chart`; for a trend line use `ui.line`. |
 | [`embed-card`](#embed-card) | Data | Unfurled links, bot notifications, or structured attachment summaries inside a chat message. For a compact single-line linked record use `record-card`; for an attached file use `file-card`; for a gallery of photos or videos use `media-grid`. |
@@ -647,6 +651,12 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`t3-thread`](#t3-thread) | Lists | Use for one thread from app.t3 in a project sidebar or session overview. Set expanded to show its worktree, provider and update time. |
 | [`task-row`](#task-row) | Lists | Rows of tasks, to-dos, habits or events in a planner, an inbox or a day view; stack them in a column under `section` headings. For a plain selectable row use `list`; for pull requests use `pr-row`. |
 | [`tree`](#tree) | Lists | Nested rows: a file tree in a review, worktrees under a repository, agents and their sub-agents. For flat rows use `list`; for a heading over a group of rows use `group-header`; for one foldable block use `collapsible`. |
+| [`work-list`](#work-list) | Lists | Whenever what is listed waits for someone to do something: pull requests, issues, invoices to approve, requests, applications, a queue. For the user's own pull requests and issues on GitHub use `account-work`, which fills one by itself. For things to read or look through by date (mail, receipts) use `listing`; for columns to drag cards between use `kanban-column`; for one decision use `decision-card`. |
+| [`work-list-data`](#work-list-data) | Lists | Inside `work-list` only. |
+| [`work-list-item`](#work-list-item) | Lists | Inside `work-list` only. For a decision by itself use `decision-card`. |
+| [`work-list-rows`](#work-list-rows) | Lists | Inside `work-list` only. |
+| [`work-list-told`](#work-list-told) | Lists | Inside `work-list-watch` only. |
+| [`work-list-watch`](#work-list-watch) | Lists | Inside `work-list` only. |
 | [`year-bars`](#year-bars) | Lists | Over a list that goes back years, or is searched a year at a time; `listing` has it built in. For other quantities use `bar-chart`. |
 | [`call-pip`](#call-pip) | Messaging | Floated in the corner of a 1-to-1 messaging app while a call is active. For multi-participant meeting grids use `call-stage`. Needs the `messaging` Cargo feature (on in the starter app). |
 | [`channel-browser`](#channel-browser) | Messaging | Browsing and joining public or private channels and groups in a team-chat workspace. For the active channel list in the left sidebar use `channel-row`. |
@@ -776,6 +786,63 @@ account_row {
 ```
 
 A whole mod using it, with state: `app/components/demos/account-row.luau`.
+
+#### `account-work`
+
+**Account Work.** The user's own pull requests or issues on GitHub, over all their repositories, as a `work-list`: what needs them, what waits on others, each with its checks, and merging or approving once they say yes.
+
+**When:** Showing the user's pull requests, reviews or issues from the account they signed in to in the `accounts` provider. It asks for them, holds them and draws them: write no requests of your own for that. For things from anywhere else (Linear, a spreadsheet) fill a `work-list`; for the repository the app itself is in use `pr-row` with `app.github`.
+
+| Prop | Meaning |
+| --- | --- |
+| `account` | the account's id in `accounts` (default "github") |
+| `id` | an id of its own |
+| `limit` | how many at most (default and most 200) |
+| `look` | "comfortable" (default) or "compact" |
+| `repos` | only these repositories, "owner/name" each, and everyone's in them |
+| `search` | GitHub's own search words instead of the user's own: "label:bug", "org:acme author:alice", "is:closed" |
+| `show` | "pulls" (default) or "issues" |
+| `title` | what the list is, over it |
+| `to` | where its requests go (default "provider:accounts"; "parent" sends them to the mod, as a demo does) |
+
+```lua
+local account_work = use "account-work"
+account_work { id = "pulls" }
+
+-- The issues assigned to them, or everyone's in a repository:
+account_work { id = "issues", show = "issues" }
+account_work { id = "bugs", show = "issues", repos = { "acme/app" }, search = "label:bug" }
+```
+
+A whole mod using it, with state: `app/components/demos/account-work.luau`.
+
+#### `account-work-rows`
+
+**Account Work Rows.** The queries `account-work` asks GitHub with, and how it reads the answers; it draws nothing.
+
+**When:** Inside `account-work` only.
+
+```lua
+local account_work_rows = use "account-work-rows"
+
+account_work_rows { shows = true }
+```
+
+#### `account-work-watch`
+
+**Account Work Watch.** Tells an `account-work` that what it is asked for changed; it draws nothing.
+
+**When:** Inside `account-work` only.
+
+| Prop | Meaning |
+| --- | --- |
+| `id` | made of what is asked for |
+
+```lua
+local account_work_watch = use "account-work-watch"
+
+account_work_watch { id = "example" }
+```
 
 #### `sign-in`
 
@@ -3205,6 +3272,20 @@ A whole mod using it, with state: `app/components/demos/diagram.luau`.
 local diagram_board = use "diagram-board"
 
 diagram_board { id = "example", pages = { { id = "checkout", layers = { { id = "steps", title = "Steps" }, { id = "notes", title = "Notes" } }, links = { { from = "cart", id = "l1", to = "auth" } }, shapes = { { fill = "#e2e8f0", h = 56, id = "cart", kind = "box", label = "Cart", w = 130, x = 0, y = 0 }, { fill = "#ddd6fe", h = 56, id = "auth", kind = "pill", label = "Signed in?", w = 140, x = 210, y = 0 }, { fill = "#fde68a", h = 80, id = "ask", kind = "sticky", label = "Guest checkout later?", layer = "notes", w = 150, x = 210, y = 110 } }, title = "Checkout" }, { id = "services", mermaid = "flowchart LR\n  web --> api --> store", title = "Services" } } }
+```
+
+#### `diagram-export`
+
+**Diagram Export.** The functions behind the Export button of `diagram-board`: the page on show saved as PNG or SVG, or copied as Mermaid; it draws nothing by itself.
+
+**When:** Inside `diagram-board` only, which has the button already. For a canvas of your own give `ui.diagram` its `export`.
+
+**Styles:** `.diagram-export-menu`
+
+```lua
+local diagram_export = use "diagram-export"
+
+diagram_export { shows = true }
 ```
 
 #### `document-card`
@@ -7783,6 +7864,144 @@ tree { selected = state.selected, guides = true, nodes = {
 ```
 
 A whole mod using it, with state: `app/components/demos/tree.luau`.
+
+#### `work-list`
+
+**Work List.** Things to act on, in groups by who has to act: counts that filter it, rows that say why they are there with their next step, and one opened as a decision with the answers to pick, checks and facts. Comfortable, or compact with a line each.
+
+**When:** Whenever what is listed waits for someone to do something: pull requests, issues, invoices to approve, requests, applications, a queue. For the user's own pull requests and issues on GitHub use `account-work`, which fills one by itself. For things to read or look through by date (mail, receipts) use `listing`; for columns to drag cards between use `kanban-column`; for one decision use `decision-card`.
+
+| Prop | Meaning |
+| --- | --- |
+| `busy` | it is being read again |
+| `empty` | what to say while there are no items: { title, message?, icon?, busy? } |
+| `id` | an id of its own |
+| `items` | { id (kept for good), title, ref? ("#482", "€412"), why? (why it is there, in a few words), stage? (the id of its group), also? (other stages whose count and filter take it too), tone? = success \| danger \| warning \| accent, act? (its next step in a word: it opens the item, and does nothing else), more? (how many others go with it), age? ("3h"), meta?, url?, prompt? (what to ask a chat about it) }, and for the one opened: state?, steps? = { names }, at? (the step it is at), ask? (the question), know? = { sentences }, choices? = { { id, title, text?, act? (its button), best? (recommended), primary? } }, checks? and checks_title? as `checks` takes them, facts? = { { label, value } }, text?, said? (what came of a choice), said_tone?, busy?, loading? |
+| `look` | "comfortable" (default) or "compact", until the user picks one |
+| `note` | a few words after the title: where it is from, how old |
+| `opened` | more of the item that is open, once it is known: { id, ... }, laid over the item |
+| `prompt` | how the message to a chat starts, where an item has no `prompt` |
+| `refresh` | a button, and `r`, that send "refresh" |
+| `scope` | where the items are from, such as "linear", when other lists may show the same ones: an item then has one chat in all of them. Without it, ids are this list's own |
+| `stages` | the groups, in order: { id, title, label? (a shorter name for its count), tone?, filter? = true (only a count that filters, no group), working? = true (where an item goes while a chat works on it) }; without them, one for each `stage` in the items |
+| `title` | what the list is, over it |
+| `words` | what items are called: { one = "invoice", many? } |
+
+```lua
+local work_list = use "work-list"
+work_list {
+	id = "invoices", title = "Invoices", words = { one = "invoice" },
+	stages = { { id = "you", title = "Needs you", tone = "accent" }, { id = "done", title = "Paid", tone = "success" } },
+	items = {
+		{ id = "power-11", ref = "€412", title = "Harbour Power, November", why = "Due Friday", stage = if state.answers["power-11"] then "done" else "you", act = "Pay",
+			ask = "Pay €412 on Friday?", choices = { { id = "plan", title = "Pay on the due date", act = "Schedule", best = true } } },
+	},
+}
+
+-- `update` hears { choose = "plan", item = "power-11" }, and { open = id }
+-- as one opens: answer with `opened` where there is more to read first.
+if type(msg) == "table" and msg.choose then
+	state.answers[msg.item] = msg.choose
+end
+```
+
+A whole mod using it, with state: `app/components/demos/work-list.luau`.
+
+#### `work-list-data`
+
+**Work List Data.** The functions that group, filter and count what a `work-list` shows; it draws nothing.
+
+**When:** Inside `work-list` only.
+
+```lua
+local work_list_data = use "work-list-data"
+
+work_list_data { shows = true }
+```
+
+#### `work-list-item`
+
+**Work List Item.** One item of a `work-list`, opened as a decision: its steps, what to know, the answers to pick, checks and facts.
+
+**When:** Inside `work-list` only. For a decision by itself use `decision-card`.
+
+| Prop | Meaning |
+| --- | --- |
+| `back` | what the list is called |
+| `chat` | what its chat does, { state, title } |
+| `item` | the item, with what `opened` added |
+| `place` | its place among those shown |
+| `total` | how many are shown |
+| `width` | the pixels it has |
+| `works` | it can be handed to a chat |
+
+**Styles:** `.work-list-choice` `.work-list-choice:best` `.work-list-foot` `.work-list-step` `.work-list-step:done` `.work-list-step:now` `.work-list-steps` `.work-list-top`
+
+```lua
+local work_list_item = use "work-list-item"
+
+work_list_item { back = "invoices", item = { ask = "Pay 412.00 on Friday?", choices = { { act = "Schedule", best = true, id = "pay", title = "Pay on the due date" } }, id = 1, title = "Pay the November bill" }, total = 1, width = 640 }
+```
+
+#### `work-list-rows`
+
+**Work List Rows.** The list of a `work-list`, in its comfortable and compact looks: counts that filter it, over rows in groups.
+
+**When:** Inside `work-list` only.
+
+| Prop | Meaning |
+| --- | --- |
+| `busy` | it is being read again |
+| `counts` | how many each has |
+| `doing` | what a chat does for an item, by its id |
+| `empty` | what to say when no row passes the filters |
+| `lines` | headings and items, as `work-list-data` gives them |
+| `note` | a few words after it |
+| `refresh` | it has a refresh button |
+| `stages` | the filters and headings |
+| `state` | the list's own state |
+| `title` | what the list is |
+| `works` | an item can be handed to a chat |
+
+**Styles:** `.work-list-find` `.work-list-head` `.work-list-heading` `.work-list-keys` `.work-list-number` `.work-list-pill` `.work-list-pill:hover` `.work-list-pill:selected` `.work-list-pills` `.work-list-ref` `.work-list-row` `.work-list-row:hover` `.work-list-row:selected` `.work-list-thin` `.work-list-thin:hover` `.work-list-thin:selected` `.work-list-tile` `.work-list-tile:hover` `.work-list-tile:selected` `.work-list-tiles`
+
+```lua
+local work_list_rows = use "work-list-rows"
+
+work_list_rows { counts = {  }, doing = {  }, empty = "Nothing here", lines = {  }, stages = {  }, state = { width = 600 } }
+```
+
+#### `work-list-told`
+
+**Work List Told.** Says once how the chats of a `work-list`'s items are; it draws nothing.
+
+**When:** Inside `work-list-watch` only.
+
+| Prop | Meaning |
+| --- | --- |
+| `doing` | what to tell |
+
+```lua
+local work_list_told = use "work-list-told"
+
+work_list_told { doing = {  }, id = "example" }
+```
+
+#### `work-list-watch`
+
+**Work List Watch.** Tells a `work-list` as the chats of its items start, wait or end; it draws nothing.
+
+**When:** Inside `work-list` only.
+
+| Prop | Meaning |
+| --- | --- |
+| `chats` | the chat of each item, by the item's id |
+
+```lua
+local work_list_watch = use "work-list-watch"
+
+work_list_watch { id = "example" }
+```
 
 #### `year-bars`
 
