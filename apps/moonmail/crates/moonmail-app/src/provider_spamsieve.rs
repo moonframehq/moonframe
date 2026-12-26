@@ -19,6 +19,19 @@ pub(super) struct Filter {
 }
 
 impl Mail {
+    /// Have SpamSieve judge the chosen messages, or only score them again.
+    pub(super) fn evaluate_spamsieve(&mut self, action: Action) -> Result<()> {
+        anyhow::ensure!(cfg!(target_os = "macos"), "SpamSieve requires macOS");
+        let ids = self.move_selection();
+        let source = self.query.mailbox;
+        let score_only = action == Action::SpamsieveRescore;
+        self.write_high("spamsieve_evaluate", move |a| {
+            a.evaluate_spamsieve(&ids, source, score_only)
+        })?;
+        self.status = "Queued for SpamSieve".into();
+        Ok(())
+    }
+
     pub(super) fn configure_spamsieve(&mut self, msg: &Data) -> Result<()> {
         anyhow::ensure!(cfg!(target_os = "macos"), "SpamSieve requires macOS");
         let mut settings = self.archive()?.spamsieve_settings()?;
