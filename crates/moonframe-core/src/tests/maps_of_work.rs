@@ -9,6 +9,7 @@ use {
 
 const CLUSTER: &str = include_str!("../../../../app/components/cluster-map.luau");
 const SYSTEM: &str = include_str!("../../../../app/components/system-map.luau");
+const NOTES: &str = include_str!("../../../../app/components/map-notes.luau");
 const TIMELINE: &str = include_str!("../../../../app/components/activity-timeline.luau");
 
 /// A mod that draws `name` with `props`, notes what it hears, and passes what
@@ -30,6 +31,7 @@ return mod {{
     let dir = app(&[("office", &source)]);
     for (name, source) in [
         ("cluster-map", CLUSTER),
+        ("map-notes", NOTES),
         ("system-map", SYSTEM),
         ("activity-timeline", TIMELINE),
     ] {
@@ -361,6 +363,93 @@ fn a_picked_card_or_loop_lights_its_lines() {
     assert_eq!(bright(&ws), [150, 6]);
 }
 
+/// Two cards with something to say about, and room for it under them.
+const NOTED: &str = r#"places = { { id = "p", title = "P", sections = { { items = {
+      { id = "a", title = "A", value = "36", tone = "warning", points = { 1, 2 } },
+      { id = "b", title = "B", value = "2", reading = "failed", points = { 1, 2 } },
+      { id = "c", title = "C" }, { id = "d", title = "D" } } } } } },
+    notes = { { id = "b", text = "Two of three stopped at 10:20." }, { id = "a", text = "Usually under 3." }, { id = "gone", text = "No such card." } },"#;
+
+/// What says something to who can't see the map, by class.
+fn labels(ws: &Workspace, key: &str, class: &str) -> Vec<String> {
+    let (mut stacks, mut paths) = (Vec::new(), Vec::new());
+    each(
+        ws.slot(key).unwrap().view().unwrap(),
+        &mut stacks,
+        &mut paths,
+    );
+    stacks
+        .iter()
+        .filter(|stack| stack.look.class.iter().any(|each| each == class))
+        .filter_map(|stack| stack.extras.accessibility_label.clone())
+        .map(|label| label.to_string())
+        .collect()
+}
+
+/// Left, top and width of each open note.
+fn open_notes(ws: &Workspace, key: &str) -> Vec<[f32; 3]> {
+    let (mut stacks, mut paths) = (Vec::new(), Vec::new());
+    each(
+        ws.slot(key).unwrap().view().unwrap(),
+        &mut stacks,
+        &mut paths,
+    );
+    stacks
+        .iter()
+        .filter(|stack| stack.look.class.iter().any(|each| each == "map-note"))
+        .map(|stack| {
+            let float = stack.frame.float.unwrap();
+            [
+                float.left.unwrap(),
+                float.top.unwrap(),
+                stack.frame.width.unwrap(),
+            ]
+        })
+        .collect()
+}
+
+#[test]
+fn a_pin_opens_the_words_of_its_note() {
+    let (_dir, mut ws, key) = open("system-map", NOTED);
+    assert_eq!(labels(&ws, &key, "map-note-pin"), [
+        "1. B: Two of three stopped at 10:20.",
+        "2. A: Usually under 3."
+    ]);
+    assert_eq!(labels(&ws, &key, "system-map-card"), [
+        "A 36", "B", "C", "D"
+    ]);
+    assert!(open_notes(&ws, &key).is_empty());
+    let click = |ws: &mut Workspace, n| tell(ws, &key, &[("note", Data::Integer(n))]);
+    click(&mut ws, 1);
+    let first = open_notes(&ws, &key);
+    assert_eq!(first.len(), 1);
+    click(&mut ws, 2);
+    assert_eq!(open_notes(&ws, &key).len(), 1);
+    assert_ne!(open_notes(&ws, &key), first);
+    click(&mut ws, 2);
+    assert!(open_notes(&ws, &key).is_empty());
+    assert!(heard(&ws).is_empty());
+}
+
+#[test]
+fn open_notes_cover_no_card_and_not_each_other() {
+    let (_dir, ws, key) = open("system-map", &format!("{NOTED} open_notes = true,"));
+    let notes = open_notes(&ws, &key);
+    assert_eq!(notes.len(), 2);
+    // At least as high as two lines of small words.
+    let boxes: Vec<[f32; 4]> = notes.iter().map(|[x, y, w]| [*x, *y, *w, 50.0]).collect();
+    let apart = |a: &[f32; 4], b: &[f32; 4]| {
+        a[0] + a[2] <= b[0] || b[0] + b[2] <= a[0] || a[1] + a[3] <= b[1] || b[1] + b[3] <= a[1]
+    };
+    assert!(apart(&boxes[0], &boxes[1]), "{boxes:?}");
+    for card in self::boxes(&ws, &key, "system-map-card") {
+        assert!(
+            boxes.iter().all(|note| apart(note, &card)),
+            "{boxes:?} {card:?}"
+        );
+    }
+}
+
 const HOURS: &str = r#"series = { { name = "A" }, { name = "B" } },
     buckets = (function()
       local out = {}
@@ -436,6 +525,17 @@ fn a_pan_of_each_map() {
     for (name, props) in [
         ("cluster-map", groups(100)),
         ("system-map", PLACES.to_owned()),
+        (
+            "system-map",
+            format!(
+                "{PLACES} open_notes = true, notes = {{ {} }},",
+                ["a", "e", "f", "h", "j", "m"]
+                    .map(|id| format!(
+                        r#"{{ id = "{id}", text = "Ten words or so about what is slow here." }},"#
+                    ))
+                    .concat()
+            ),
+        ),
         ("activity-timeline", HOURS.to_owned()),
     ] {
         let (_dir, mut ws, key) = open(name, &props);
