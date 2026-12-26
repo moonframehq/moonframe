@@ -20,13 +20,14 @@ return component {
 		end
 		return ui.column {
 			key = q.id, shrink = false,
-			style = { padding = 12, radius = 8, gap = 8, background = "warning/10" },
+			style = { padding = 12, radius = 8, gap = 8, background = "secondary" },
 			ui.row { gap = "small", align = "center",
-				ui.icon { name = "hand", size = "small", tone = "warning" },
-				ui.text { "Needs you", size = "small", weight = "semibold", tone = "warning" },
+				ui.icon { name = "bot", size = "small", tone = "muted" },
+				ui.text { "Helper question", size = "small", weight = "semibold" },
 				ui.spacer(), ui.text { q.title, size = "small", tone = "muted", truncate = true },
 			},
 			ui.text { q.question, weight = "medium", wrap = true },
+			ui.text { "Your reply goes to the helper. It grants no permissions.", size = "small", tone = "muted", wrap = true },
 			ui.row { wrap = true, gap = "small", table.unpack(buttons) },
 		}
 	end,

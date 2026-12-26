@@ -13,6 +13,7 @@ use {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Author {
     chat: String,
+    pub(crate) generation: i64,
     by: String,
     known: bool,
     pub(crate) role: Option<Caller>,
@@ -21,13 +22,14 @@ pub(crate) struct Author {
 impl Author {
     /// Who made `call` in `chat`, which writes `window`. It may wait for the
     /// chat to hear of the call.
-    pub(crate) fn of(chat: String, window: &str, call: Option<&str>) -> Self {
+    pub(crate) fn of(chat: String, generation: i64, window: &str, call: Option<&str>) -> Self {
         // Clients without call IDs keep their existing shared author. Omitting
         // an ID cannot select the main agent of a client that reports IDs.
         let Some(call) = call else {
             return Self {
                 by: chat.clone(),
                 chat,
+                generation,
                 known: true,
                 role: None,
             };
@@ -46,6 +48,7 @@ impl Author {
         Self {
             chat,
             by,
+            generation,
             known,
             role,
         }

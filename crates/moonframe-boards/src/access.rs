@@ -73,9 +73,10 @@ impl Access {
     pub(crate) fn revoke(&self, desk: &Desk, chat: &str) -> Result<(), String> {
         let mut gone = self.gone.lock().unwrap_or_else(PoisonError::into_inner);
         *gone.entry(chat.to_owned()).or_default() += 1;
-        self.progress.forget(chat)?;
+        let progress = self.progress.forget(chat);
         self.owed().insert(chat.to_owned());
-        self.settle(desk, chat)
+        self.settle(desk, chat)?;
+        progress
     }
 
     fn owed(&self) -> MutexGuard<'_, BTreeSet<String>> {

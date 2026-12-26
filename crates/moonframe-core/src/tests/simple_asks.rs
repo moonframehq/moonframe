@@ -296,6 +296,27 @@ fn progress_in_simple() {
         words(&ws),
         ws.problems()
     );
+    publish(&mut ws, vec![
+        chat("a", 1, Some("Travel?")),
+        chat("b", 2, None),
+        chat("c", 3, Some("Another?")),
+    ]);
+    for text in ["Travel?", "Another?"] {
+        let bar = words(&ws);
+        for expected in [
+            text,
+            "Keep both?",
+            "Helper question",
+            "grants no permissions",
+        ] {
+            assert!(bar.contains(expected), "{bar}");
+        }
+        ws.send(
+            SHELL,
+            "shell/agent-chat#talk-2/asks-bar#asks-2",
+            "next".into(),
+        );
+    }
     press(&mut ws, 2, "Yes");
     assert!(ws.take_outbox().into_iter().any(|(_, _, m)| {
         m.get("progress")

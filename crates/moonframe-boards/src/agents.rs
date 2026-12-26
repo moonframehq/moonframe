@@ -26,7 +26,16 @@ use {
 /// Where agents ask, while the provider listens.
 static LISTENS: Mutex<Option<Listens>> = Mutex::new(None);
 
+fn audience(window: &str, generation: i64) -> String {
+    if generation == 0 {
+        return window.to_owned();
+    }
+    format!("{window}/{generation}")
+}
+
+#[derive(Clone)]
 struct Listens {
+    access: Arc<Access>,
     path: PathBuf,
     own: PathBuf,
     secret: String,
@@ -39,16 +48,21 @@ struct Listens {
 /// It waits for a provider that starts: never on the window's thread.
 pub fn servers(exe: &Path, window: &str) -> Vec<Value> {
     moonframe_providers::started(NAME, OPENS);
-    let Ok(listens) = LISTENS.lock() else {
+    let Some(listens) = LISTENS.lock().ok().and_then(|l| l.clone()) else {
         return Vec::new();
     };
-    let Some(listens) = listens.as_ref() else {
+    let Ok(generation) = listens
+        .access
+        .progress
+        .generation(&listens.access.chat(window))
+    else {
         return Vec::new();
     };
+    let scope = audience(window, generation);
     let file = listens
         .path
-        .with_extension(format!("{}.pass", pass("file", window)));
-    if let Err(error) = write_private(&file, &pass(&listens.secret, window)) {
+        .with_extension(format!("{}.pass", pass("file", &scope)));
+    if let Err(error) = write_private(&file, &pass(&listens.secret, &scope)) {
         tracing::warn!("boards: {window}'s agent has no tools for them: {error}");
         return Vec::new();
     }
@@ -81,24 +95,29 @@ pub(crate) fn listen(
     access: Arc<Access>,
 ) -> Result<Answering, String> {
     let checks = secret.to_owned();
+    let issuer = Arc::clone(&access);
     let listening = socket::serve(path, "boards", move |line| {
         let answer = serde_json::from_str::<Asked>(line)
             .map_err(|error| error.to_string())
             .and_then(|asked| {
-                if !window::is(&asked.window) || asked.pass != pass(&checks, &asked.window) {
+                if !window::is(&asked.window) {
+                    return Err("invalid window".into());
+                }
+                let chat = access.chat(&asked.window);
+                let generation = access.progress.generation(&chat)?;
+                if asked.pass != pass(&checks, &audience(&asked.window, generation)) {
                     return Err(
                         "this chat's tools are from another run of the app; start a new chat"
                             .to_owned(),
                     );
                 }
-                let chat = access.chat(&asked.window);
                 if asked.tool == "cancel" {
                     access
                         .progress
                         .cancel(&chat, asked.token.ok_or("missing token")?);
                     return Ok(String::new());
                 }
-                let author = Author::of(chat, &asked.window, asked.call.as_deref());
+                let author = Author::of(chat, generation, &asked.window, asked.call.as_deref());
                 if asked.tool == "progress_report" && asked.token.is_some() {
                     return access
                         .progress
@@ -114,6 +133,7 @@ pub(crate) fn listen(
     })?;
     if let Ok(mut listens) = LISTENS.lock() {
         *listens = Some(Listens {
+            access: issuer,
             path: listening.path().to_owned(),
             own: listening.own().to_owned(),
             secret: secret.to_owned(),

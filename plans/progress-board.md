@@ -49,7 +49,9 @@ are 12 jobs and 24 steps per job.
 
 The provider keeps one current board per chat in a private SQLite file
 beside its profile's boards key. Each report reads and writes in an immediate
-transaction. Opening another replaces it. Revoking the chat removes it.
+transaction. Opening another replaces it. Revoking the chat deletes the board and advances the window pass generation
+in the same transaction. Each write checks the generation captured before
+caller lookup, so a delayed request cannot recreate a board after revoke.
 `board_read` reads a full snapshot in that chat, without parent ids.
 The distinct id space keeps diagram editing, grants, copying and undo away
 from progress. There is no cross-chat sharing, revision history or custom
@@ -69,8 +71,9 @@ A question accepts two to four labels. The stdio reader dispatches waiting
 reports on bounded workers and serializes only the output. Replies may
 arrive out of order. The socket thread releases the store lock before
 waiting. A shell choice must match a live question id and one of its labels.
-The same controls appear in the panel, other chats' asks bar and built-in
-Home. A choice grants no permission. Questions are transient and expire
+The shell labels helper questions separately on the panel and Home and
+gives them their own navigation alongside other chats’ permission requests.
+Both the card and the reply tell the recipient that no permission is granted. Questions are transient and expire
 after 120 seconds. Cancellation, EOF, revoke and shutdown withdraw them.
 If a client gives up sooner or the helper cannot continue, the brief asks
 it to stop, return the question and let the main agent resume the work.

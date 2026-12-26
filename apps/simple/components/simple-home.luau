@@ -36,7 +36,8 @@ end
 
 local function activity(service: any, state: State, questions: any): Element
 	local working: { any }, waiting: { any }, recent: { any } = {}, {}, {}
-	for _, q in questions or {} do table.insert(waiting, progress_question { question = q }) end
+	local helpers: { Element } = {}
+	for _, q in questions or {} do table.insert(helpers, progress_question { question = q }) end
 	local live: { [string]: boolean } = {}
 	for _, chat in service.chats or {} do
 		if chat.owner ~= "shell" or chat.status ~= "live" or not string.match(chat.cwd or "", "window%-%d+$") then
@@ -65,6 +66,7 @@ local function activity(service: any, state: State, questions: any): Element
 		style = { gap = 22 },
 		if #waiting > 0
 			then ui.column { gap = "none", ui.text { "Waiting for you", weight = "semibold" }, table.unpack(waiting) }
+			elseif #helpers > 0 and unread == 0 then nil
 			else ui.column {
 				class = "home-summary",
 				align = "center",
@@ -74,6 +76,7 @@ local function activity(service: any, state: State, questions: any): Element
 				ui.text { if unread > 0 then `{unread} unread {if unread == 1 then "chat" else "chats"}` else "All caught up", weight = "semibold" },
 				ui.text { if unread > 0 then "Open earlier chats" else "Chats that need a reply will appear here.", tone = "muted", size = "small", wrap = true },
 			},
+		#helpers > 0 and ui.column { gap = "small", ui.text { "Questions from helpers", weight = "semibold" }, table.unpack(helpers) },
 		#working > 0 and ui.column { gap = "none", ui.text { "Working now", weight = "semibold" }, table.unpack(working) },
 		ui.column {
 			gap = "none",

@@ -84,7 +84,12 @@ impl Rig {
 
     fn tool(&self, window: &str, tool: &str, args: &Value) -> Result<String, String> {
         let access = &self.boards.access;
-        let author = Author::of(access.chat(window), window, None);
+        let author = Author::of(
+            access.chat(window),
+            access.progress.generation(&access.chat(window))?,
+            window,
+            None,
+        );
         agents::run(&self.boards.desk, access, &author, tool, args)
     }
 }

@@ -71,6 +71,18 @@ impl State {
             .ok_or_else(|| "progress closed".into())
     }
 
+    fn generation(&self, chat: &str) -> Result<i64, String> {
+        self.db()?
+            .query_row(
+                "SELECT generation FROM revocations WHERE chat=?1",
+                [chat],
+                |row| row.get(0),
+            )
+            .optional()
+            .map(|n| n.unwrap_or_default())
+            .map_err(error)
+    }
+
     fn load(&self, chat: &str) -> Result<Option<Board>, String> {
         let body: Option<String> = self
             .db()?
@@ -182,7 +194,8 @@ impl Progress {
         }
         crate::desk::private(file).map_err(error)?;
         let db = Connection::open(file).map_err(error)?;
-        db.execute_batch("CREATE TABLE IF NOT EXISTS progress(chat TEXT PRIMARY KEY, body TEXT NOT NULL) WITHOUT ROWID").map_err(error)?;
+        db.execute_batch("CREATE TABLE IF NOT EXISTS progress(chat TEXT PRIMARY KEY, body TEXT NOT NULL) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS revocations(chat TEXT PRIMARY KEY, generation INTEGER NOT NULL) WITHOUT ROWID;").map_err(error)?;
         self.inner.lock().store = Some((db, host));
         Ok(())
     }
@@ -268,13 +281,28 @@ impl Progress {
         Ok(())
     }
 
+    /// Window passes survive app restarts. Keep their generation alongside
+    /// progress so an earlier server cannot speak for a reused window.
+    pub(crate) fn generation(&self, chat: &str) -> Result<i64, String> {
+        let state = self.inner.lock();
+        // Diagram tools are independent of progress. Use a separate audience
+        // if its store failed to open, never a previously issued pass.
+        if state.store.is_none() {
+            return Ok(-1);
+        }
+        state.generation(chat)
+    }
+
     pub(crate) fn forget(&self, chat: &str) -> Result<(), String> {
         let mut s = self.inner.lock();
-        if let Some((db, _)) = &s.store {
-            db.execute("DELETE FROM progress WHERE chat=?1", [chat])
-                .map_err(error)?;
-        }
         s.pending.retain(|q| q.chat != chat);
+        if let Some((db, _)) = &mut s.store {
+            let tx = db.transaction().map_err(error)?;
+            tx.execute("INSERT INTO revocations VALUES (?1,1) ON CONFLICT(chat) DO UPDATE SET generation=generation+1",[chat]).map_err(error)?;
+            tx.execute("DELETE FROM progress WHERE chat=?1", [chat])
+                .map_err(error)?;
+            tx.commit().map_err(error)?;
+        }
         s.broadcast();
         self.inner.changed.notify_one();
         Ok(())
@@ -304,9 +332,11 @@ impl Progress {
     }
 
     pub(crate) fn read(&self, author: &Author, args: &Value) -> Result<String, String> {
-        let b = self
-            .inner
-            .lock()
+        let state = self.inner.lock();
+        if state.generation(author.chat())? != author.generation {
+            return Err("this chat has ended".into());
+        }
+        let b = state
             .load(author.chat())?
             .filter(|b| args["board"] == b.id)
             .ok_or("no such progress board")?;
@@ -343,6 +373,11 @@ impl Progress {
         // between the read and the commit. Never wait for the user in here.
         let tx =
             Transaction::new_unchecked(s.db()?, TransactionBehavior::Immediate).map_err(error)?;
+        // Caller lookup may have waited while revoke ran. Check inside
+        // the same write transaction as the save, including across processes.
+        if s.generation(chat)? != author.generation {
+            return Err("this chat has ended".into());
+        }
         let current = s.load(chat)?;
         if tool == "progress_open" {
             if s.pending.iter().any(|q| q.chat == chat) {
@@ -415,7 +450,7 @@ impl Progress {
         s.broadcast();
         drop(s);
         match rx.recv_timeout(timeout) {
-            Ok(answer) => Ok(format!("User selected: {answer}")),
+            Ok(answer) => Ok(format!("Helper reply (no permission granted): {answer}")),
             Err(reason) => {
                 let mut s = self.inner.lock();
                 s.pending.retain(|q| q.id != id);

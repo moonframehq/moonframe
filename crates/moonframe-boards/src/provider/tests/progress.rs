@@ -87,7 +87,8 @@ fn progress_survives_reopen_and_disappears_on_revoke() {
     let dir = tempfile::tempdir().unwrap();
     let first = rig(dir.path(), "save", false);
     let board = first.tool("window-1", "progress_open", &plan()).unwrap();
-    let author = crate::author::Author::of(first.boards.access.chat("window-1"), "window-1", None);
+    let author =
+        crate::author::Author::of(first.boards.access.chat("window-1"), 0, "window-1", None);
     let report = json!({"board":board,"job":"j2","question":"Continue?","choices":["Yes","No"]});
     assert!(
         first
@@ -113,7 +114,22 @@ fn progress_survives_reopen_and_disappears_on_revoke() {
             .unwrap()
             .contains("said")
     );
+    let socket = address(next.host.dir(), &next.boards.key);
+    let old = pass::pass(&pass::secret(&next.boards.key).unwrap(), "window-1");
+    let stale = crate::author::Author::of(next.boards.access.chat("window-1"), 0, "window-1", None);
     next.tell("shell", &json!({"revoke":"window-1"}));
+    let delayed = || {
+        next.boards
+            .access
+            .progress
+            .run(&stale, "progress_open", &plan(), None)
+    };
+    assert!(delayed().unwrap_err().contains("ended"));
+    assert!(mcp::ask(&socket, ("window-1", &old), None, "progress_open", &plan()).is_err());
+    let new = next.tool("window-1", "progress_open", &plan()).unwrap();
+    assert!(delayed().is_err());
+    next.tool("window-1", "board_read", &json!({"board":new}))
+        .unwrap();
     assert!(next.tool("window-1", "progress_report", &args).is_err());
 }
 
@@ -172,11 +188,19 @@ fn progress_questions_do_not_hold_stdio_and_only_shell_answers() {
     );
     let result = receive();
     assert_eq!(result["id"], 5);
-    assert!(result.to_string().contains("User selected: No"));
+    assert!(
+        result
+            .to_string()
+            .contains("Helper reply (no permission granted): No")
+    );
     rig.tell("shell/progress-question#card", &answer("Yes"));
     let result = receive();
     assert_eq!(result["id"], 1);
-    assert!(result.to_string().contains("User selected: Yes"));
+    assert!(
+        result
+            .to_string()
+            .contains("Helper reply (no permission granted): Yes")
+    );
     writeln!(client, "{}", call(3, question("j3"))).unwrap();
     rig.heard("shell", |msg| msg["progress_questions"][0]["job"] == "j3");
     writeln!(
@@ -261,7 +285,7 @@ fn progress_updates_only_the_live_simple_component() {
     relay(&mut ws, &mut rig);
     let access = &rig.boards.access;
     for (job, parent) in [("j2", "task"), ("j3", "background")] {
-        let mut helper = crate::author::Author::of(access.chat("window-1"), "window-1", None);
+        let mut helper = crate::author::Author::of(access.chat("window-1"), 0, "window-1", None);
         helper.role = Some(moonframe_providers::mcp::caller::Caller::Helper(
             parent.into(),
         ));
@@ -297,11 +321,40 @@ fn progress_updates_only_the_live_simple_component() {
     let panel = format!("shell/side-panel#side/progress-board#expanded-{component}");
     assert!(format!("{:?}", ws.slot(&panel).unwrap().view()).contains("Reported"));
     assert!(!format!("{:?}", ws.slot(&id).unwrap().view()).contains("Job 4"));
+    for x in [0, 1, 0] {
+        ws.send(
+            SHELL,
+            "shell/side-panel#side",
+            from_json(&json!({"tab_drop":"subagents","carry":{"panel_tab":"progress"},"x":x}))
+                .unwrap(),
+        );
+        let state = ws
+            .slot("shell/side-panel#side")
+            .unwrap()
+            .state()
+            .unwrap()
+            .unwrap();
+        let tabs = to_json(&state);
+        let order = tabs["chats"]["work"]["order"].as_array().unwrap();
+        assert_eq!(
+            order.iter().filter(|id| *id == "progress").count(),
+            1,
+            "{order:?}"
+        );
+        assert_eq!(
+            order[0],
+            if x == 0 {
+                "progress"
+            } else {
+                "subagents"
+            }
+        );
+    }
     // Answer directly on the expanded card through the provider outbox.
     let access = std::sync::Arc::clone(&rig.boards.access);
     let args = json!({"board":board,"job":"j4","question":"Keep both?","choices":["Keep","Skip"]});
     let waiting = thread::spawn(move || {
-        let author = crate::author::Author::of(access.chat("window-1"), "window-1", None);
+        let author = crate::author::Author::of(access.chat("window-1"), 0, "window-1", None);
         access.progress.call(
             &author,
             "progress_report",
@@ -323,7 +376,10 @@ fn progress_updates_only_the_live_simple_component() {
     let button = choose(ws.slot(&panel).unwrap().view().unwrap()).unwrap();
     ws.dispatch(&panel, &button);
     relay(&mut ws, &mut rig);
-    assert_eq!(waiting.join().unwrap().unwrap(), "User selected: Keep");
+    assert_eq!(
+        waiting.join().unwrap().unwrap(),
+        "Helper reply (no permission granted): Keep"
+    );
     ws.send(SHELL, SHELL, "home".into());
     relay(&mut ws, &mut rig);
     rig.tool("window-1", "progress_report", &report).unwrap();

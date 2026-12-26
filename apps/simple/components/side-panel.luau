@@ -134,7 +134,7 @@ local function arranged(props: Props, state: State, keep: Kept): { string }
 	if props.blank and not table.find(ids, BLANK) then
 		table.insert(ids, BLANK)
 	end
-	if props.progress then table.insert(ids, PROGRESS) end
+	if props.progress and not table.find(ids, PROGRESS) then table.insert(ids, PROGRESS) end
 	if props.agents and not table.find(ids, AGENTS) then
 		table.insert(ids, AGENTS)
 	end
