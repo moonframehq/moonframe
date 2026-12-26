@@ -21,6 +21,8 @@ type Props = {
 	blank: boolean?,
 	mod: string?,
 	listed: any,
+	-- Where each of the chat's views shows (components/window-places).
+	views: { any }?,
 }
 
 return component {
@@ -45,6 +47,7 @@ return component {
 		["blank"] = "it has an empty tab in the panel",
 		["mod"] = "the window whose agent may list tabs",
 		["listed"] = "the tabs it lists",
+		["views"] = "where each of its views shows: { id, title, at }",
 	},
 	example = { main = ui.text "The chat", sidebar = false, panel = false, sizes = { sidebar = 240, panel = 320 } },
 
@@ -92,7 +95,7 @@ return component {
 						visible = props.panel,
 						lazy = true,
 						gap = "none",
-						side_panel { id = "side", width = width, plugins = plugins, titles = titles, chat = props.chat, blank = props.blank, mod = props.mod, listed = props.listed },
+						side_panel { id = "side", width = width, plugins = plugins, titles = titles, chat = props.chat, blank = props.blank, mod = props.mod, listed = props.listed, views = props.views },
 					},
 				},
 			},

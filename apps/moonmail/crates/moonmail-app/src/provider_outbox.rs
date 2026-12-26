@@ -29,34 +29,34 @@ impl Mail {
         self
     }
 
-    pub(super) fn update_outbox_active(&mut self, action: &str) {
-        if matches!(action, "outbox_open" | "outbox_select") {
+    pub(super) fn update_outbox_active(&mut self, action: Action) {
+        if matches!(action, Action::OutboxOpen | Action::OutboxSelect) {
             self.outbox_active = true;
         } else if matches!(
             action,
-            "account"
-                | "attachments"
-                | "choose_copy"
-                | "choose_move"
-                | "confirm_delete_message"
-                | "confirm_empty_folder"
-                | "confirm_empty_mailbox"
-                | "draft_discard"
-                | "filter"
-                | "folder"
-                | "history_back"
-                | "history_forward"
-                | "hook_open"
-                | "inbox"
-                | "outbox_sent"
-                | "partition_choose"
-                | "partition_close"
-                | "partition_open"
-                | "related"
-                | "search"
-                | "search_open"
-                | "select"
-                | "toggle_selection"
+            Action::Account
+                | Action::Attachments
+                | Action::ChooseCopy
+                | Action::ChooseMove
+                | Action::ConfirmDeleteMessage
+                | Action::ConfirmEmptyFolder
+                | Action::ConfirmEmptyMailbox
+                | Action::DraftDiscard
+                | Action::Filter
+                | Action::Folder
+                | Action::HistoryBack
+                | Action::HistoryForward
+                | Action::HookOpen
+                | Action::Inbox
+                | Action::OutboxSent
+                | Action::PartitionChoose
+                | Action::PartitionClose
+                | Action::PartitionOpen
+                | Action::Related
+                | Action::Search
+                | Action::SearchOpen
+                | Action::Select
+                | Action::ToggleSelection
         ) {
             self.outbox_active = false;
         }
@@ -124,10 +124,10 @@ impl Mail {
             .outbox_view(self.outbox_before, 50, self.outbox_show_history)?)
     }
 
-    fn navigate_outbox(&mut self, action: &str, message: &Data) -> Result<()> {
+    fn navigate_outbox(&mut self, action: Action, message: &Data) -> Result<()> {
         let page = self.outbox_rows()?;
         let mut last = false;
-        let action = if action == "outbox_move" {
+        let action = if action == Action::OutboxMove {
             let down = match message.get("value").and_then(Data::as_str) {
                 Some("down") => true,
                 Some("up") => false,
@@ -149,17 +149,17 @@ impl Mail {
             }
             last = !down;
             if current.is_none() {
-                "outbox_open"
+                Action::OutboxOpen
             } else if down {
-                "outbox_next"
+                Action::OutboxNext
             } else {
-                "outbox_previous"
+                Action::OutboxPrevious
             }
         } else {
             action
         };
         match action {
-            "outbox_open" => {
+            Action::OutboxOpen => {
                 if let Some(row) = page
                     .rows
                     .iter()
@@ -177,17 +177,17 @@ impl Mail {
                 self.outbox_reader.id = None;
                 return Ok(());
             },
-            "outbox_first" => {
+            Action::OutboxFirst => {
                 self.outbox_before = None;
                 self.outbox_history.clear();
             },
-            "outbox_previous" => {
+            Action::OutboxPrevious => {
                 let Some(previous) = self.outbox_history.pop() else {
                     return Ok(());
                 };
                 self.outbox_before = previous;
             },
-            "outbox_next" => {
+            Action::OutboxNext => {
                 let Some(next) = page.next else {
                     return Ok(());
                 };
@@ -205,27 +205,31 @@ impl Mail {
         Ok(())
     }
 
-    pub(super) fn handle_outbox(&mut self, action: &str, message: &Data) -> Result<()> {
+    pub(super) fn handle_outbox(&mut self, action: Action, message: &Data) -> Result<()> {
         if matches!(
             action,
-            "outbox_open" | "outbox_move" | "outbox_first" | "outbox_previous" | "outbox_next"
+            Action::OutboxOpen
+                | Action::OutboxMove
+                | Action::OutboxFirst
+                | Action::OutboxPrevious
+                | Action::OutboxNext
         ) {
             return self.navigate_outbox(action, message);
         }
-        if action == "outbox_history" {
+        if action == Action::OutboxHistory {
             // Verified messages leave the Outbox; history shows every entry.
             self.outbox_show_history = !self.outbox_show_history;
             self.outbox_before = None;
             self.outbox_history.clear();
-            return self.navigate_outbox("outbox_open", message);
+            return self.navigate_outbox(Action::OutboxOpen, message);
         }
         let id = message
             .get("id")
             .and_then(Data::as_i64)
             .context("Missing outbox ID")?;
         match action {
-            "outbox_select" => self.select_outbox(id)?,
-            "outbox_verify" => {
+            Action::OutboxSelect => self.select_outbox(id)?,
+            Action::OutboxVerify => {
                 let writer = self.writer_handle()?;
                 self.launch(move |root, _| {
                     Ok(moonmail_network::repair_sent_copy_with_writer(
@@ -233,7 +237,7 @@ impl Mail {
                     )?)
                 })?;
             },
-            "outbox_sent" => {
+            Action::OutboxSent => {
                 let item = self.archive()?.outbox_item(id)?;
                 let account = item.account;
                 self.write_high("reconcile_sent", move |archive| {
@@ -242,11 +246,11 @@ impl Mail {
                 let message = self.archive()?.outbox_item(id)?.sent_message.context("No unique matching copy in the synced Sent folder; Sync and check the folder role")?;
                 self.select(message, true)?;
             },
-            "outbox_cancel" => {
+            Action::OutboxCancel => {
                 self.write_high("cancel_outbox", move |archive| archive.cancel_outbox(id))?;
                 self.status = "Outbox message cancelled before submission".into();
             },
-            "outbox_edit" => {
+            Action::OutboxEdit => {
                 let draft_id = uuid::Uuid::new_v4().to_string();
                 let blob = self.archive()?.outbox_item(id)?.blob;
                 let original = FileBlobs::new(&self.root).get(&blob)?;
@@ -276,7 +280,7 @@ impl Mail {
                 self.draft_before = None;
                 self.status = "Returned to drafts; original outbox entry cancelled".into();
             },
-            "outbox_retry" => {
+            Action::OutboxRetry => {
                 anyhow::ensure!(!self.demo, "Sending is disabled in the synthetic demo");
                 anyhow::ensure!(
                     self.job.is_none(),

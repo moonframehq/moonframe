@@ -180,14 +180,21 @@ impl MoonframeApp {
             match open {
                 Some(_) if crate::background() => {},
                 Some(handle) => {
+                    // One that leaves the keyboard where it is still comes
+                    // forward: the window that had it then comes back over.
+                    let keeps = pane
+                        .filter(|pane| !pane.focus)
+                        .and_then(|_| cx.active_window())
+                        .filter(|active| active.window_id() != handle.window_id());
                     let _ = handle.update(cx, |_, window, _| {
                         if let Some(size) = size {
                             grow(window, size);
                         }
-                        if pane.is_none_or(|pane| pane.focus) {
-                            window.activate_window();
-                        }
+                        window.activate_window();
                     });
+                    if let Some(active) = keeps {
+                        let _ = active.update(cx, |_, window, _| window.activate_window());
+                    }
                 },
                 None => {
                     let opened = app.clone();

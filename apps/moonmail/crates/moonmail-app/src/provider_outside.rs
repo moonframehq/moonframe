@@ -7,7 +7,7 @@
 //! agent does: a `send` request waits in the assistant panel until the user
 //! presses Send, which approves the digest of exactly what they were shown.
 
-use super::*;
+use {super::*, moonmail_store::RequestState};
 
 /// The window's actions an agent may perform with `app_action`: moving
 /// around, selecting, editing mail and drafts, rules, tags, folders and
@@ -15,115 +15,115 @@ use super::*;
 /// file picker (attach, save, import, Maildir), accounts, credentials,
 /// identities and settings, opening links or remote images, permanent
 /// deletion, and sending, retrying or answering a send request.
-pub(crate) const AGENT_ACTIONS: &[&str] = &[
+pub(crate) const AGENT_ACTIONS: &[Action] = &[
     // Moving around and selecting.
-    "account",
-    "attachments",
-    "calendar_folder",
-    "calendar_jump",
-    "calendar_load",
-    "calendar_open",
-    "clear_selection",
-    "columns_edit",
-    "drafts_first",
-    "drafts_next",
-    "expand",
-    "filter",
-    "first",
-    "folder",
-    "inbox",
-    "keyword_first",
-    "keyword_next",
-    "layout",
-    "list_position",
-    "move",
-    "next",
-    "outbox_first",
-    "outbox_next",
-    "partition_choose",
-    "partition_close",
-    "partition_field",
-    "partition_first",
-    "partition_next",
-    "partition_open",
-    "people",
-    "previous",
-    "related",
-    "related_first",
-    "related_mode",
-    "related_next",
-    "related_sort",
-    "rule_first",
-    "rule_next",
-    "search",
-    "search_delete",
-    "search_open",
-    "search_save",
-    "seek_thread",
-    "seek_unread",
-    "select",
-    "sort",
-    "thread_first",
-    "thread_branch",
-    "thread_next",
-    "threaded",
-    "toggle_selection",
+    Action::Account,
+    Action::Attachments,
+    Action::CalendarFolder,
+    Action::CalendarJump,
+    Action::CalendarLoad,
+    Action::CalendarOpen,
+    Action::ClearSelection,
+    Action::ColumnsEdit,
+    Action::DraftsFirst,
+    Action::DraftsNext,
+    Action::Expand,
+    Action::Filter,
+    Action::First,
+    Action::Folder,
+    Action::Inbox,
+    Action::KeywordFirst,
+    Action::KeywordNext,
+    Action::Layout,
+    Action::ListPosition,
+    Action::Move,
+    Action::Next,
+    Action::OutboxFirst,
+    Action::OutboxNext,
+    Action::PartitionChoose,
+    Action::PartitionClose,
+    Action::PartitionField,
+    Action::PartitionFirst,
+    Action::PartitionNext,
+    Action::PartitionOpen,
+    Action::People,
+    Action::Previous,
+    Action::Related,
+    Action::RelatedFirst,
+    Action::RelatedMode,
+    Action::RelatedNext,
+    Action::RelatedSort,
+    Action::RuleFirst,
+    Action::RuleNext,
+    Action::Search,
+    Action::SearchDelete,
+    Action::SearchOpen,
+    Action::SearchSave,
+    Action::SeekThread,
+    Action::SeekUnread,
+    Action::Select,
+    Action::Sort,
+    Action::ThreadFirst,
+    Action::ThreadBranch,
+    Action::ThreadNext,
+    Action::Threaded,
+    Action::ToggleSelection,
     // Changing mail.
-    "archive_messages",
-    "cancel_move",
-    "choose_copy",
-    "choose_move",
-    "copy_messages",
-    "dismiss_move",
-    "gmail_label_set",
-    "keyword_account",
-    "keyword_discard",
-    "keyword_label",
-    "keyword_retry",
-    "keyword_set",
-    "move_messages",
-    "selection_flag",
-    "star",
-    "thread_read",
-    "thread_unread",
-    "trash_messages",
-    "undo_move",
-    "unread",
+    Action::ArchiveMessages,
+    Action::CancelMove,
+    Action::ChooseCopy,
+    Action::ChooseMove,
+    Action::CopyMessages,
+    Action::DismissMove,
+    Action::GmailLabelSet,
+    Action::KeywordAccount,
+    Action::KeywordDiscard,
+    Action::KeywordLabel,
+    Action::KeywordRetry,
+    Action::KeywordSet,
+    Action::MoveMessages,
+    Action::SelectionFlag,
+    Action::Star,
+    Action::ThreadRead,
+    Action::ThreadUnread,
+    Action::TrashMessages,
+    Action::UndoMove,
+    Action::Unread,
     // Writing mail; `queue_only` puts a message in the Outbox without sending it.
-    "compose",
-    "draft",
-    "draft_account",
-    "draft_close",
-    "draft_detach",
-    "draft_discard",
-    "draft_identity",
-    "draft_markdown",
-    "draft_open",
-    "draft_signature",
-    "forward",
-    "forward_attachment",
-    "forward_text",
-    "outbox_cancel",
-    "outbox_edit",
-    "queue_only",
-    "reply",
-    "reply_all",
-    "reply_list",
+    Action::Compose,
+    Action::Draft,
+    Action::DraftAccount,
+    Action::DraftClose,
+    Action::DraftDetach,
+    Action::DraftDiscard,
+    Action::DraftIdentity,
+    Action::DraftMarkdown,
+    Action::DraftOpen,
+    Action::DraftSignature,
+    Action::Forward,
+    Action::ForwardAttachment,
+    Action::ForwardText,
+    Action::OutboxCancel,
+    Action::OutboxEdit,
+    Action::QueueOnly,
+    Action::Reply,
+    Action::ReplyAll,
+    Action::ReplyList,
     // Rules, folders and sync.
-    "cancel_sync",
-    "expunge_dismiss",
-    "folder_cancel",
-    "folder_create",
-    "folder_delete",
-    "folder_dismiss",
-    "folder_rename",
-    "folder_role",
-    "folder_sync",
-    "reindex",
-    "rule_apply",
-    "rule_delete",
-    "rule_save",
-    "sync",
+    Action::CancelSync,
+    Action::ExpungeDismiss,
+    Action::FolderCancel,
+    Action::FolderCreate,
+    Action::FolderDelete,
+    Action::FolderDismiss,
+    Action::FolderRename,
+    Action::FolderRole,
+    Action::FolderSync,
+    Action::Reindex,
+    Action::RuleApply,
+    Action::RuleDelete,
+    Action::RuleSave,
+    Action::Sync,
 ];
 
 /// The newest agent calls shown in the window.
@@ -171,7 +171,7 @@ impl Mail {
             if request.kind != "send" {
                 let req_id = request.id;
                 self.write_high("expire_request", move |archive| {
-                    archive.settle_request(req_id, "expired", "Moonmail was not open")
+                    archive.settle_request(req_id, RequestState::Expired, "Moonmail was not open")
                 })?;
             }
         }
@@ -248,10 +248,10 @@ impl Mail {
             }
             let (state, detail) = match self.serve(&request) {
                 Ok(answer) => (
-                    "done",
+                    RequestState::Done,
                     answer.map(|answer| answer.to_string()).unwrap_or_default(),
                 ),
-                Err(error) => ("failed", format!("{error:#}")),
+                Err(error) => (RequestState::Failed, format!("{error:#}")),
             };
             let req_id = request.id;
             self.write_high("settle_request", move |archive| {
@@ -294,11 +294,13 @@ impl Mail {
             "action" => {
                 let message: serde_json::Value =
                     serde_json::from_str(&request.target).context("Invalid UI action")?;
-                let action = message.get("action").and_then(serde_json::Value::as_str);
-                anyhow::ensure!(action.is_some(), "Name the UI action");
+                let action = message
+                    .get("action")
+                    .and_then(serde_json::Value::as_str)
+                    .context("Name the UI action")?;
                 // Only what agents may do; the rest is the user's own click.
                 anyhow::ensure!(
-                    action.is_some_and(|action| AGENT_ACTIONS.contains(&action)),
+                    Action::parse(action).is_some_and(|action| AGENT_ACTIONS.contains(&action)),
                     "Only the user can do that in Moonmail (send, files, accounts, settings); send_draft asks them to send"
                 );
                 let message = data_from_json(message);
@@ -349,12 +351,12 @@ impl Mail {
         let request = self
             .archive()?
             .agent_request(id)?
-            .filter(|request| request.state == "pending" && request.kind == "send")
+            .filter(|request| request.state == RequestState::Pending && request.kind == "send")
             .context("The assistant's request was already answered")?;
         if message.get("decision").and_then(Data::as_str) != Some("approve") {
             self.outside.keys.borrow_mut().remove(&id);
             self.write_high("deny_agent_request", move |archive| {
-                archive.settle_request(id, "denied", "The user declined")
+                archive.settle_request(id, RequestState::Denied, "The user declined")
             })?;
             self.status = "Declined the assistant's send".into();
             return Ok(());
@@ -370,7 +372,7 @@ impl Mail {
         if let Err(error) = &result {
             let detail = format!("{error:#}");
             self.write_high("settle_agent_send", move |archive| {
-                archive.settle_request(id, "failed", &detail)
+                archive.settle_request(id, RequestState::Failed, &detail)
             })?;
         }
         result.map(|detail| self.status = detail)
@@ -668,7 +670,7 @@ mod tests {
         )?;
         mail.outside_changes()?;
         let raw = mail.archive()?.agent_request(raw)?.context("request")?;
-        assert_eq!(raw.state, "failed");
+        assert_eq!(raw.state, RequestState::Failed);
         tool(dir.path(), "delete_draft", json!({"id":draft}))?;
         assert!(mail.outside_changes()?);
         assert!(mail.draft.is_none());
@@ -855,7 +857,7 @@ mod tests {
         mail.initialize()?;
 
         // Agent cannot invoke redirect via app_action.
-        assert!(!AGENT_ACTIONS.contains(&"redirect"));
+        assert!(!AGENT_ACTIONS.contains(&Action::Redirect));
 
         // Even if the user created a redirect draft locally, the agent cannot
         // tamper with its subject/body or send it through the approval card.

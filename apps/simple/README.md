@@ -130,6 +130,11 @@ not installed, with the first agent that is.
   nothing left to suggest, you stop a turn, or ten steps went by. It pauses
   while you have something typed, and it answers no request: the mode still
   decides what asks. It is off again after a relaunch.
+- When another chat's agent asks you something, a bar over the message box
+  says which chat and what: answer a question with a few choices, or a short
+  request once, right there, or **Open** that chat. `›` goes to the next one.
+  A long request, or "always", waits for the chat itself
+  (`components/asks-bar.luau`).
 - What you can do in the app, its agent can when you ask: show another chat,
   hide the window, start a chat, make one a favorite, change a setting, click and fill the window it built. The app
   asks you before it ends a chat, changes the model, or sets the shortcut or
@@ -204,7 +209,9 @@ not installed, with the first agent that is.
   your decision, with your answers and what came of them (`decision-card`,
   `answer-row`), the goals (`goal-row`), who works on what, with a timeline to
   go back through (`cluster-map`, `activity-timeline`), and where it all runs
-  (`system-map`). The example "Run an app with agents" is one. The agent
+  (`system-map`). When the agent explains something there, each card it is
+  about gets a number, and its answer says the rest; with no chat beside the
+  map, the words are on it. The example "Run an app with agents" is one. The agent
   hears an answer when it looks at the window: a window can't write in a chat.
 - With the [Excalidraw plugin](../../examples/plugins/excalidraw), ask for a sketch and the
   agent draws it in Excalidraw, where you draw too.
@@ -305,6 +312,31 @@ shows once there is one, and the top bar and status line join it as a frame.
 - For a window that isn't in the bar, ask its chat to keep it there; the app
   asks you first. A kept app stays after its chat is deleted, as its window was.
 - A plugin's mod of `region = "activity"` is above the line from the start.
+- An app can open another: a window publishes `{ app = "<id>" }`, or
+  `{ saved = "<id>" }` for a saved UI, on the topic `simple/go`, so an agent
+  can build a hub whose cards open the others. The app opened has a **←**
+  button back to where it came from (`{ back = true }` does the same). Only an
+  app or saved UI that is there opens; it never starts a chat
+  (components/app-go).
+- An app can have a chat beside it, the shell's own: a window publishes
+  `{ n = heard + 1, app = "<its mod>", key, show = "side" | "full" | false,
+  context? = { title?, text } }` on `simple/app-chat`, and hears
+  `{ heard, app, show, refused? }` on `simple/app-chat-shown`. The panel opens
+  beside the app, or over it with a **Back to …** button, and closes from its
+  ✕ too. `context` puts words in its box, marked with the app's name, as
+  **Copy scenario** would: you read them, change them and send them. The
+  window never sends a prompt or starts an agent: the panel's chat is the
+  app's own chat, or one the first message you send starts
+  (components/app-chat). `key` is the app's `props.chat_key`, which no other
+  window sees, so none can pass its words off as the app's; it changes after
+  each ask, and as another app is shown.
+- Simple claims `simple:` links. The link button of an app's top bar copies
+  `simple://app/<id>`, and **Copy Link** in a saved UI's menu
+  `simple://saved/<id>`; opened in a browser, a note or a terminal
+  (`open simple://app/…`, `xdg-open` on Linux), it brings Simple forward on
+  that app or saved UI. Anyone can make a link, so a link only opens what is
+  there: it never starts a chat, sends a prompt or changes a setting, and an
+  id that isn't there does nothing.
 
 What is kept, and what you took off, is the same in every window of Simple.
 
@@ -340,6 +372,8 @@ It can't message the shell or a chat.
 | --- | --- | --- |
 | Each chat's id, title, status, times, owner and agent | yes | yes |
 | `waiting`, true while its agent asks you something | yes | yes |
+| `asks`, whether that is a `question` or a `permission` | yes | yes |
+| `unread`, its turn ended while no window showed it | yes | yes |
 | Links of its pull requests | yes | yes |
 | What is said, tool calls and their output, the queue, questions | no | yes |
 

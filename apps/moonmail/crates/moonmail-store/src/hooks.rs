@@ -153,7 +153,7 @@ pub struct AiHookRun {
     pub mail_scope: HookMailScope,
     pub started_at: i64,
     pub finished_at: Option<i64>,
-    pub state: String,
+    pub state: crate::HookRunState,
     pub summary: String,
     pub actions: Vec<String>,
     pub draft_id: Option<String>,

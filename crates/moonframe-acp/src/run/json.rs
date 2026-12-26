@@ -1,7 +1,7 @@
 //! A run as `app.acp` shows it, and as it is saved and restored.
 
 use {
-    super::{Allow, Run, Scope, Start, Status, Timing, Tool, Transcript},
+    super::{Allow, Run, Scope, Start, Status, Timing, Tool, Transcript, answers::named},
     serde_json::{Value, json},
     std::path::PathBuf,
 };
@@ -153,8 +153,8 @@ impl Run {
             run.tools.push_back(Tool {
                 id: field("id"),
                 title: field("title"),
-                kind: field("kind"),
-                status: field("status"),
+                kind: named(tool.get("kind")),
+                status: named(tool.get("status")),
                 paths: Vec::new(),
                 command: None,
                 targets: None,

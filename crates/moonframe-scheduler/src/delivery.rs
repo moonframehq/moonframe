@@ -8,10 +8,10 @@ const ITEM: &str =
 const DAY: i64 = 86400;
 
 fn before_dispatch(d: &V) -> bool {
-    matches!(text(d, "state"), "pending" | "claimed" | "accepted")
+    DeliveryState::read(d, "state").is_some_and(DeliveryState::before_dispatch)
 }
 fn in_flight(d: &V) -> bool {
-    matches!(text(d, "state"), "authorized" | "started")
+    DeliveryState::read(d, "state").is_some_and(DeliveryState::in_flight)
 }
 
 impl Store<'_> {
@@ -23,19 +23,19 @@ impl Store<'_> {
         d["payload"] = result;
         d["delivery"] = delivery.clone();
         let state = if delivery["kind"] == "notify" {
-            "completed"
+            DeliveryState::Completed
         } else if self.find("binding", text(delivery, "target"))?.is_none() {
-            "blocked"
+            DeliveryState::Blocked
         } else {
-            "pending"
+            DeliveryState::Pending
         };
         self.transition(&mut d, state)?;
         Ok(())
     }
 
-    fn transition(&self, d: &mut V, state: &str) -> Result<V> {
-        d["state"] = json!(state);
-        if state == "unknown" {
+    fn transition(&self, d: &mut V, state: DeliveryState) -> Result<V> {
+        d["state"] = state.into();
+        if state == DeliveryState::Unknown {
             // Retention must never silently unlock a conversation after an
             // ambiguous submission. Operator reconciliation is independent
             // of the lifetime of the delivery payload.
@@ -48,19 +48,26 @@ impl Store<'_> {
         }
         let deadline = clock::instant(text(d, "deadline"))?;
         let due = match state {
-            "pending" => deadline,
-            "claimed" | "accepted" => number(d, "lease_end").min(deadline),
-            "authorized" => number(d, "start_end") + 60,
-            "started" => {
+            DeliveryState::Pending => deadline,
+            DeliveryState::Claimed | DeliveryState::Accepted => {
+                number(d, "lease_end").min(deadline)
+            },
+            DeliveryState::Authorized => number(d, "start_end") + 60,
+            DeliveryState::Started => {
                 number(d, "start_end") + number(&d["delivery"]["limits"], "wall_seconds") + 60
             },
-            _ => {
+            DeliveryState::Blocked
+            | DeliveryState::Canceled
+            | DeliveryState::Completed
+            | DeliveryState::Expired
+            | DeliveryState::Failed
+            | DeliveryState::Unknown => {
                 d["payload"] = V::Null;
                 d["delivery"] = V::Null;
                 self.now + RETAIN
             },
         };
-        if !matches!(state, "claimed" | "accepted") {
+        if !matches!(state, DeliveryState::Claimed | DeliveryState::Accepted) {
             d["lease_id"] = V::Null;
         }
         self.put("delivery", text(d, "delivery_id"), d, Some(due))?;
@@ -72,13 +79,13 @@ impl Store<'_> {
         let mut d = self.get("delivery", key)?;
         if before_dispatch(&d) {
             let state = if clock::instant(text(&d, "deadline"))? <= self.now {
-                "expired"
+                DeliveryState::Expired
             } else {
-                "pending"
+                DeliveryState::Pending
             };
             self.transition(&mut d, state)?;
         } else if in_flight(&d) {
-            self.transition(&mut d, "unknown")?;
+            self.transition(&mut d, DeliveryState::Unknown)?;
         } else {
             self.delete("delivery", key)?;
         }
@@ -88,7 +95,7 @@ impl Store<'_> {
     pub fn cancel_unissued(&self, field: &str, key: &str) -> Result<()> {
         for mut d in self.outstanding()? {
             if d[field] == key && before_dispatch(&d) {
-                self.transition(&mut d, "canceled")?;
+                self.transition(&mut d, DeliveryState::Canceled)?;
             }
         }
         Ok(())
@@ -102,8 +109,8 @@ impl Store<'_> {
             params![self.scope, key, Role::Agent],
         )?;
         for mut j in self.rows("job")? {
-            if j["plan"]["delivery"]["target"] == key && j["state"] == "active" {
-                j["state"] = json!("attention");
+            if j["plan"]["delivery"]["target"] == key && j["state"] == JobState::Active {
+                j["state"] = JobState::Attention.into();
                 j["revision"] = json!(number(&j, "revision") + 1);
                 self.put("job", text(&j, "job_id"), &j, None)?;
                 self.event("job.updated", &j)?;
@@ -180,7 +187,7 @@ impl Store<'_> {
             return Ok(out);
         }
         if name == "receiver_claim" {
-            ensure!(d["state"] == "pending", "busy");
+            ensure!(d["state"] == DeliveryState::Pending, "busy");
             self.get("binding", text(&d, "binding_id"))?;
             ensure!(self.find("hold", text(&d, "binding_id"))?.is_none(), "busy");
             ensure!(clock::instant(text(&d, "deadline"))? > self.now, "expired");
@@ -193,7 +200,7 @@ impl Store<'_> {
             ensure!(first == key, "busy");
             d["lease_id"] = json!(id());
             d["lease_end"] = json!((self.now + 30).min(clock::instant(text(&d, "deadline"))?));
-            let item = self.transition(&mut d, "claimed")?;
+            let item = self.transition(&mut d, DeliveryState::Claimed)?;
             return Ok(
                 json!({"lease_id":d["lease_id"],"lease_until":timestamp(number(&d,"lease_end")),"item":item}),
             );
@@ -204,14 +211,15 @@ impl Store<'_> {
                 "stale_lease"
             );
             match name {
-                "receiver_accept" if d["state"] == "claimed" => {
-                    return self.transition(&mut d, "accepted");
+                "receiver_accept" if d["state"] == DeliveryState::Claimed => {
+                    return self.transition(&mut d, DeliveryState::Accepted);
                 },
                 "receiver_receipt" => {
                     d["reason"] = a["reason"].clone();
-                    return self.transition(&mut d, text(a, "state"));
+                    let state = DeliveryState::read(a, "state").context("invalid_transition")?;
+                    return self.transition(&mut d, state);
                 },
-                "receiver_authorize" if d["state"] == "accepted" => {
+                "receiver_authorize" if d["state"] == DeliveryState::Accepted => {
                     return self.authorize(&mut d, a);
                 },
                 _ => bail!("invalid_transition"),
@@ -223,7 +231,7 @@ impl Store<'_> {
                 && a["dispatch_id"] == d["dispatch_id"],
             "invalid_transition"
         );
-        let state = text(a, "state");
+        let state = DeliveryState::read(a, "state").context("invalid_transition")?;
         if d["state"] == state
             && d["turn_id"] == a["turn_id"]
             && d["publication_id"] == a["publication_id"]
@@ -234,19 +242,22 @@ impl Store<'_> {
         let wake = d["delivery"]["kind"] == "wake_conversation";
         ensure!(in_flight(&d), "invalid_transition");
         match state {
-            "started" => {
-                ensure!(wake && d["state"] == "authorized", "invalid_transition");
+            DeliveryState::Started => {
+                ensure!(
+                    wake && d["state"] == DeliveryState::Authorized,
+                    "invalid_transition"
+                );
                 d["turn_id"] = a["turn_id"].clone();
             },
-            "completed" if wake => ensure!(
-                d["state"] == "started" && a["turn_id"] == d["turn_id"],
+            DeliveryState::Completed if wake => ensure!(
+                d["state"] == DeliveryState::Started && a["turn_id"] == d["turn_id"],
                 "invalid_transition"
             ),
-            "completed" => {
+            DeliveryState::Completed => {
                 ensure!(a["publication_id"].is_string(), "invalid_transition");
                 d["publication_id"] = a["publication_id"].clone();
             },
-            "failed" | "unknown" | "canceled" => {
+            DeliveryState::Failed | DeliveryState::Unknown | DeliveryState::Canceled => {
                 ensure!(d["turn_id"] == a["turn_id"], "invalid_transition");
                 d["reason"] = a["reason"].clone();
             },
@@ -288,7 +299,7 @@ impl Store<'_> {
         d["dispatch_id"] = json!(id());
         d["start_end"] = json!(end);
         d["start_by"] = json!(timestamp(end));
-        self.transition(d, "authorized")?;
+        self.transition(d, DeliveryState::Authorized)?;
         Ok(
             json!({"dispatch_id":d["dispatch_id"],"start_by":d["start_by"],"delivery":d["delivery"],"result":d["payload"]}),
         )

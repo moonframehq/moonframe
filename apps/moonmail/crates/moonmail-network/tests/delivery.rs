@@ -24,7 +24,7 @@ fn disconnected_outbox_account_is_rejected_before_credentials_or_submission() ->
         error,
         moonmail_network::Error::Invalid("Reconnect the message's sending account")
     ));
-    assert_eq!(archive.outbox_item(id)?.state, "queued");
+    assert_eq!(archive.outbox_item(id)?.state.as_str(), "queued");
     Ok(())
 }
 
@@ -102,7 +102,7 @@ fn explicit_retry_of_pre_submission_failure_reuses_identical_mime_and_envelope()
     );
     assert!(fake.calls.is_empty());
     assert!(transmit_queued(&archive, &write()?, "me@example.org", id, &blobs, &mut fake).is_err());
-    assert_eq!(archive.outbox_item(id)?.state, "failed");
+    assert_eq!(archive.outbox_item(id)?.state.as_str(), "failed");
     assert!(transmit_queued(&archive, &write()?, "me@example.org", id, &blobs, &mut fake).is_err());
     assert_eq!(fake.calls.len(), 1);
     drop(archive);
@@ -111,7 +111,7 @@ fn explicit_retry_of_pre_submission_failure_reuses_identical_mime_and_envelope()
     fake.failure = None;
     transmit_queued(&archive, &write()?, "me@example.org", id, &blobs, &mut fake)?;
     assert_eq!(fake.calls[0], fake.calls[1]);
-    assert_eq!(archive.outbox_item(id)?.state, "sent");
+    assert_eq!(archive.outbox_item(id)?.state.as_str(), "sent");
     assert!(archive.retry_outbox(id).is_err());
     Ok(())
 }
@@ -145,7 +145,7 @@ fn lost_acknowledgment_never_retries_and_cancel_winning_the_claim_prevents_submi
         calls: Vec::new(),
     };
     assert!(transmit_queued(&archive, &write()?, "me@example.org", id, &blobs, &mut fake).is_err());
-    assert_eq!(archive.outbox_item(id)?.state, "unknown");
+    assert_eq!(archive.outbox_item(id)?.state.as_str(), "unknown");
     drop(archive);
     let mut archive = Archive::open(dir.path())?;
     assert!(archive.retry_outbox(id).is_err());
@@ -169,7 +169,7 @@ fn lost_acknowledgment_never_retries_and_cancel_winning_the_claim_prevents_submi
         )
         .is_err()
     );
-    assert_eq!(archive.outbox_item(cancelled)?.state, "cancelled");
+    assert_eq!(archive.outbox_item(cancelled)?.state.as_str(), "cancelled");
     assert_eq!(fake.calls.len(), 1);
     Ok(())
 }

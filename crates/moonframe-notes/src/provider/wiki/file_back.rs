@@ -3,10 +3,10 @@
 //! accepted run of the assistant's.
 
 use {
-    super::{super::session::VaultSession, Run, history, now_ms, read, summary},
+    super::{super::session::VaultSession, Run, Status, history, now_ms, read, summary, written},
     crate::{
-        Actor, Error,
-        wiki::{self, Touched},
+        Actor, ChangeKind, Error,
+        wiki::{self, Operation, Touched},
     },
     serde_json::{Value, json},
 };
@@ -53,19 +53,14 @@ pub(super) fn file_back(
     let mut pages = vec![
         Touched {
             path: path.clone(),
-            change: "added".to_string(),
+            change: ChangeKind::Added,
         },
         Touched {
             path: "index.md".to_string(),
-            change: if index.is_some() {
-                "modified"
-            } else {
-                "added"
-            }
-            .to_string(),
+            change: written(index.as_deref()),
         },
     ];
-    let entry = wiki::log_entry(today, "query", question, &pages, &[]);
+    let entry = wiki::log_entry(today, Operation::Query, question, &pages, &[]);
     let log = read(vault, "log.md")?;
     vault.write_unrecorded(
         "log.md",
@@ -74,27 +69,22 @@ pub(super) fn file_back(
     )?;
     pages.push(Touched {
         path: "log.md".to_string(),
-        change: if log.is_some() {
-            "modified"
-        } else {
-            "added"
-        }
-        .to_string(),
+        change: written(log.as_deref()),
     });
     let parent = history(vault)?.head_oid()?;
     let paths: Vec<&str> = pages.iter().map(|page| page.path.as_str()).collect();
     let commit = vault.commit_run(
         &paths,
         Actor::Assistant,
-        &wiki::commit_message("query", question),
+        &wiki::commit_message(Operation::Query, question),
     )?;
     let run = Run {
         id: format!("w{}", now_ms()),
-        op: "query".to_string(),
+        op: Operation::Query,
         title: question.to_string(),
         day: today.to_string(),
         started_ms: now_ms(),
-        status: "accepted".to_string(),
+        status: Status::Accepted,
         parent,
         commit,
         pages,

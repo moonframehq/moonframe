@@ -8,7 +8,7 @@
 use {
     super::{execute_job, resolve_runner},
     moonmail_search::SqliteIndex,
-    moonmail_store::{Archive, ArchiveWriterHandle, SpamSieveScope},
+    moonmail_store::{Archive, ArchiveWriterHandle, HookRunState, SpamSieveScope},
     std::{
         path::{Path, PathBuf},
         sync::{
@@ -36,7 +36,7 @@ pub enum HookWorkerEvent {
     CircuitBroken(String),
     Finished {
         hook_name: String,
-        state: String,
+        state: HookRunState,
         wrote_mail: bool,
         circuit_open: bool,
     },
@@ -163,7 +163,11 @@ fn run_loop(
                     Ok(Some(false)) => {
                         let job_clone = job.clone();
                         let _ = writer.write_low_labeled("hook_skip_scope", move |a| {
-                            a.record_hook_skip(&job_clone, "skipped", "Outside smart mailbox")
+                            a.record_hook_skip(
+                                &job_clone,
+                                HookRunState::Skipped,
+                                "Outside smart mailbox",
+                            )
                         });
                         continue;
                     },
@@ -178,7 +182,7 @@ fn run_loop(
                         let job_clone = job.clone();
                         let reason = format!("{error:#}");
                         let _ = writer.write_low_labeled("hook_skip_err", move |a| {
-                            a.record_hook_skip(&job_clone, "skipped", &reason)
+                            a.record_hook_skip(&job_clone, HookRunState::Skipped, &reason)
                         });
                         continue;
                     },
@@ -192,7 +196,7 @@ fn run_loop(
                     let job_clone = job.clone();
                     let msg_clone = msg.clone();
                     let _ = writer.write_low_labeled("hook_unavailable", move |a| {
-                        a.record_hook_skip(&job_clone, "failed", &msg_clone)
+                        a.record_hook_skip(&job_clone, HookRunState::Failed, &msg_clone)
                     });
                     if !job.manual {
                         consecutive_failures += 1;
@@ -203,7 +207,7 @@ fn run_loop(
                     }
                     let _ = outbox.send(HookWorkerEvent::Finished {
                         hook_name: job.hook.name.clone(),
-                        state: "failed".into(),
+                        state: HookRunState::Failed,
                         wrote_mail: false,
                         circuit_open,
                     });
@@ -219,7 +223,10 @@ fn run_loop(
             match execute_job(root, writer, &job, &runner, moonmail_bin) {
                 Ok(state) => {
                     if !job.manual {
-                        if state == "done" || state == "skipped" || state == "rate_limited" {
+                        if matches!(
+                            state,
+                            HookRunState::Done | HookRunState::Skipped | HookRunState::RateLimited
+                        ) {
                             consecutive_failures = 0;
                         } else {
                             consecutive_failures += 1;
@@ -231,8 +238,8 @@ fn run_loop(
                     }
                     let _ = outbox.send(HookWorkerEvent::Finished {
                         hook_name: job.hook.name.clone(),
-                        state: state.clone(),
-                        wrote_mail: wrote_profile && state == "done",
+                        state,
+                        wrote_mail: wrote_profile && state == HookRunState::Done,
                         circuit_open,
                     });
                     if tripped {
@@ -336,7 +343,7 @@ mod tests {
                 circuit_open,
             } => {
                 assert_eq!(hook_name, "Echo command");
-                assert_eq!(state, "done");
+                assert_eq!(state, HookRunState::Done);
                 assert!(!wrote_mail);
                 assert!(!circuit_open);
             },
@@ -346,7 +353,7 @@ mod tests {
 
         let runs = Archive::open_read_only(dir.path())?.message_hook_runs(target, 5)?;
         assert_eq!(runs.len(), 1);
-        assert_eq!(runs[0].state, "done");
+        assert_eq!(runs[0].state, HookRunState::Done);
         assert_eq!(runs[0].summary, "Handled by shell command");
         Ok(())
     }
@@ -475,7 +482,7 @@ mod tests {
                 ..
             }) => {
                 assert_eq!(hook_name, "Manual echo");
-                assert_eq!(state, "done");
+                assert_eq!(state, HookRunState::Done);
                 assert!(
                     circuit_open,
                     "successful manual test must preserve open circuit state"

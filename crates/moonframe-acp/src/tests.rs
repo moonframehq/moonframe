@@ -452,24 +452,25 @@ fn a_real_agent_answers() {
 
 #[test]
 fn allowed_to_read_means_tools_that_only_look() {
+    use acp::v1::ToolKind;
     let read = Allow::parse("read").unwrap();
-    for kind in ["read", "search", "think"] {
-        assert!(read.covers(Some(kind)), "{kind}");
+    for kind in [ToolKind::Read, ToolKind::Search, ToolKind::Think] {
+        assert!(read.covers(Some(kind)), "{kind:?}");
     }
     // Fetching sends what it was given out; an unknown kind may change anything.
     for kind in [
-        Some("edit"),
-        Some("delete"),
-        Some("move"),
-        Some("execute"),
-        Some("fetch"),
-        Some("other"),
+        Some(ToolKind::Edit),
+        Some(ToolKind::Delete),
+        Some(ToolKind::Move),
+        Some(ToolKind::Execute),
+        Some(ToolKind::Fetch),
+        Some(ToolKind::Other),
         None,
     ] {
         assert!(!read.covers(kind), "{kind:?}");
     }
     assert!(Allow::parse("all").unwrap().covers(None));
-    assert!(!Allow::Ask.covers(Some("read")));
+    assert!(!Allow::Ask.covers(Some(ToolKind::Read)));
     assert_eq!(Allow::parse("always"), None);
 }
 

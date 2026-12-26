@@ -80,6 +80,7 @@
 mod actions;
 mod automation;
 mod built;
+mod column;
 mod creator;
 mod desktop;
 mod details;
@@ -118,9 +119,11 @@ mod view;
 mod vpn;
 #[cfg(feature = "native")]
 mod webapi;
+mod words;
 // keep-sorted end
 
 use {
+    column::Column,
     moonframe_core::Data,
     moonframe_providers::{Handle, Mods, Native, to_json},
     qbit::{Client, Failure, account},
@@ -377,13 +380,16 @@ impl Provider {
         if let Some(query) = message.get("query") {
             self.choice.query = text(query);
         }
-        if let Some(key) = message.get("sort").and_then(Value::as_str) {
-            if self.choice.sort == key {
+        if let Some(column) = message
+            .get("sort")
+            .and_then(Value::as_str)
+            .and_then(Column::parse)
+        {
+            if self.choice.sort == column {
                 self.choice.descending = !self.choice.descending;
             } else {
-                self.choice.sort = key.to_owned();
-                // Numbers read best biggest first; names from A.
-                self.choice.descending = !list::ascending(key);
+                self.choice.sort = column;
+                self.choice.descending = !column.ascending();
             }
         }
         let mut fetch = false;

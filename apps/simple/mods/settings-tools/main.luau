@@ -16,7 +16,7 @@ local CHANGES: { [string]: { does: string, asks: string } } = {
 return mod {
 	title = "Tools",
 	region = "settings",
-	order = 2,
+	order = 3,
 	guarded = true,
 	tab = { title = "Tools", icon = "plug" },
 	-- Told as the page shows, to ask Sheprd how each server stands now.

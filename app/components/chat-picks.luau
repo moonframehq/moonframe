@@ -1,0 +1,46 @@
+-- How `agent-chat` reads a picker's choice and keeps it for a new chat:
+-- `chat_picks {}` gives the functions.
+
+-- A picker's choice, `{ ["pick:<send>:<setting id>"] = choice }`: how it is
+-- sent ("mode" or "setting"), the setting's id and the choice.
+local function picked(msg: { [any]: any }): (string?, string?, any)
+	for key, choice in msg do
+		if type(key) == "string" then
+			local send, setting = string.match(key, "^pick:(%a+):(.+)$")
+			if send then
+				return send, setting, choice
+			end
+		end
+	end
+	return nil, nil, nil
+end
+
+-- Keeps a choice for a new chat, as `start` takes it.
+local function pick(picks: any, send: string?, setting: string, choice: any)
+	if send == "mode" then
+		picks.mode = choice
+	else
+		local settings = picks.settings or {}
+		settings[setting] = choice
+		picks.settings = settings
+	end
+end
+
+local all = {
+	picked = picked,
+	pick = pick,
+}
+
+return component {
+	title = "Chat Picks",
+	category = "Data",
+	icon = "sliders-horizontal",
+	description = "The functions that read a choice made in `chat-controls` and keep it for a chat not started yet; it draws nothing.",
+	when = "Inside `agent-chat` only, or a composer of your own that starts chats with `chat-controls`.",
+	props = {},
+	example = { shows = true },
+
+	build = function(props: any): any
+		return if props.shows then ui.text { "Reads a picker's choice", tone = "muted" } else all
+	end,
+}

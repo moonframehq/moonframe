@@ -19,7 +19,7 @@ fn window(props: &str) -> String {
             update = function(state) state.n += 1 end,
             view = function(state, app, props)
                 local what = props and (props.pane or props.tab) or 'main'
-                return ui.text(`{{what}} {{state.n}}`)
+                return ui.text(`{{what}} {{state.n}}{{if props and props.alone then ' alone' else ''}}`)
             end }}"
     )
 }
@@ -124,7 +124,7 @@ fn a_pane_with_no_room_beside_opens_a_window_of_its_own() {
     // It comes by itself: the user goes on typing in the chat.
     assert!(!page.focus);
     assert!(closed.is_empty());
-    assert_eq!(says(&ws, "window-7#pane-page"), "page 0");
+    assert_eq!(says(&ws, "window-7#pane-page"), "page 0 alone");
 }
 
 #[test]
@@ -178,7 +178,8 @@ fn any_view_moves_out_and_back_as_it_is() {
         // The user asked, so it takes the keyboard.
         assert!(opened[0].focus);
         assert_eq!(opened[0].instance.key(PLACES), copy);
-        assert_eq!(says(&ws, copy), words);
+        // It is told that no chat is beside it there, and when one is again.
+        assert_eq!(says(&ws, copy), format!("{words} alone"));
         place(&mut ws, view, "beside");
         assert_eq!(windows(&mut ws).1, [copy]);
         // The window goes, and its message changes nothing.
@@ -333,4 +334,44 @@ fn a_view_whose_window_is_refused_stays_beside() {
     place(&mut ws, "main", "window");
     assert!(windows(&mut ws).0.is_empty());
     assert_eq!(beside(&ws), ["shown"]);
+}
+
+#[test]
+fn a_chats_windows_come_forward_as_it_shows_again() {
+    let (dir, mut ws) = on_chat(1900, "");
+    place(&mut ws, "main", "window");
+    windows(&mut ws);
+    // Another chat shows: nothing of this one's comes forward.
+    write(
+        &dir.path().join("user"),
+        "mods/window-8/main.luau",
+        &window(""),
+    );
+    ws.reload();
+    let other = Data::map([
+        ("started", Data::Integer(2)),
+        ("chat", "b".into()),
+        ("cwd", "/mods/window-8".into()),
+        ("prompt", "notes".into()),
+    ]);
+    ws.send(SHELL, SHELL, other);
+    assert!(windows(&mut ws).0.is_empty());
+    // Back on the first, its window comes forward, the keyboard staying.
+    let open = Data::map([("chat", "a".into()), ("window", Data::Integer(7))]);
+    ws.send(SHELL, SHELL, Data::map([("open", open)]));
+    let (opened, closed) = windows(&mut ws);
+    assert_eq!(opened.len(), 1);
+    assert_eq!(opened[0].instance.key(PLACES), "window-7#shown");
+    assert!(!opened[0].focus);
+    // As it is: a window made smaller stays so.
+    assert_eq!(opened[0].size, None);
+    assert!(closed.is_empty());
+    // Earlier Chats covers it, and closing the list brings them forward too.
+    ws.send(SHELL, SHELL, "history".into());
+    assert!(windows(&mut ws).0.is_empty());
+    ws.send(SHELL, SHELL, "history".into());
+    let (opened, _) = windows(&mut ws);
+    assert_eq!(opened.len(), 1);
+    assert_eq!(opened[0].instance.key(PLACES), "window-7#shown");
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }

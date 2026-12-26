@@ -4,11 +4,12 @@
 -- the first prompt, what this app is and how to write its window (`brief`).
 
 local agent_chat = use "agent-chat"
+local asks_bar = use "asks-bar"
 local listing_card = use "listing-card"
 local simple_remote: any = use "simple-remote"
 local REMOTE: string = simple_remote {}
 
-type Props = { app: any, seat: number, window: number?, locates: boolean?, chat: string?, started: any, link: any, launcher: boolean?, loading: boolean?, room: any?, ideas: { any }?, saved: { any }?, seed: any, suggested: any, blank: boolean? }
+type Props = { app: any, seat: number | string, window: number?, locates: boolean?, chat: string?, started: any, link: any, launcher: boolean?, loading: boolean?, room: any?, ideas: { any }?, saved: { any }?, seed: any, suggested: any, blank: boolean?, inside: string?, warm: boolean?, sending: any }
 
 -- Goes with each prompt while the panel has an empty tab. An earlier chat may
 -- have started before its brief told of tabs, so this says how.
@@ -27,6 +28,11 @@ return mod {
 }
 ```
 Keep the window and the tabs already there. With no window yet, add `window = false` to `props`: only the tabs show. A tab is about 320 wide, and each keeps a `state` of its own. An id is letters, digits and `-`; the title is one or two words.]==]
+
+-- Goes with each prompt of a chat in an app's panel (components/app-chat).
+local function inside(app: string): string
+	return `The user is talking to you from a chat panel inside the app "{app}" of the activity bar, which shows beside this chat. What they paste may come from it.`
+end
 
 -- What the agent is told. {dir} is its working folder, {name} its window's
 -- mod, {check} the command that checks the app, {parts} where the
@@ -160,6 +166,9 @@ The bar on the left of the app holds apps: views that are for the whole app and 
 tab = { title = "Habits", icon = "list-checks", props = { app = true, chat = "right" } },
 ```
 Its `title` and `icon` name it there. The bar draws your window's main view over the whole app window, with no chat beside it, so make it work on its own (`app.window.width` is what it has). It is the same window: what they tick in one place shows in the other, and your later edits reach it. It starts under the bar's line, temporary, until they keep it (or `keep_app`, when they ask). Declare one only for what they would come back to; a view about this chat's subject stays a window or a tab. Never say it is in the bar before the check passes.
+A window can open another app of the bar or a saved UI, say for a hub whose cards open the others: from `update`, `return state, { { to = "topic:simple/go", msg = { app = "<id>" } } }`, or `{ saved = "<id>" }`, with the ids of `apps` and `saved_uis` you are told. The app it opens gets a "← <title>" button back; `{ back = true }` goes back too. Only one that is there opens, and nothing starts a chat or sends anything.
+An app can have a chat panel of the shell's beside it, like a desk's "Coding" panel: send `{ to = "topic:simple/app-chat", msg = { n = heard + 1, app = "<its mod>", key = <the key>, show = "side", context = { title = "Scenario", text = "..." } } }`. The key is `props.chat_key` in `build`, which `update` doesn't get: put it in the button's `msg` and send that one; it changes after each ask. `heard` comes from the topic `simple/app-chat-shown` (`{ heard, app, show, refused? }`, which says why an ask was not done). `show` is "side", "full" (over the app, with a way back) or false to close it; `context` puts words in its message box, for the user to read and send: it never sends them, nor starts an agent. Only the app shown is heard. Use it for a button such as "Ask about this" or "Copy scenario".
+For a link to it, the link button of its top bar copies `simple://app/<id>`, and a saved UI's menu `simple://saved/<id>`: opened anywhere, it brings Simple there. A link only opens what is there; it never starts a chat or sends anything.
 
 # Ready-made
 Call these as written here; there is no need to read them.
@@ -176,7 +185,7 @@ Call these as written here; there is no need to read them.
   Decide: `use "decision-card"` { id, question, from?, age?, why?, after?, options? = { { id, label, primary? } }, note?, change? } for what waits on them (its number is the `count` in the nav), then "Your answers" of `use "answer-row"` { question, answer, result?, age?, undo? }. A click sends `{ answer = "yes", decision = id }`; `change = { note = id }` sends `{ note = id, value }` as they type. An answer reaches you only when you `look`, so say that they can tell you once they answered. Then do it, and write what came of it in `result`.
   Goals: `use "goal-row"` { title, detail?, status?, tone? = "success" | "warning" | "danger", value = "410", of? = "of 1,000", progress? = 0.41, measure?, note?, effort? = { 20, 48, 44 }, effort_note?, who?, ask?, ask_msg?, narrow? } under a heading for each aim. `effort` is oldest first; `narrow = true` stacks it, for a page under 720 wide (`measure` on its scrolling column tells the `width`).
   Work: `use "cluster-map"` { id, selected?, event?, groups = { { id, label, color? = "#5fb4ee", note?, bubbles = { { id, label, size?, live?, heat? } } } }, links? = { { from, to, weight? } } }, a circle for each group with a bubble for each piece of work (`heat` 0 to 1: how lately). Under it `use "activity-timeline"` { id, at?, series = { { name, color? } }, buckets = { { values = { 1, 2 } } }, labels? = { { index, text, strong? } } }, to go back in time, oldest first: it sends `{ at = index }`, from 1, from which you work out `live` and `heat`. Leave `at` nil for now, also when they drag to the last bar. Keep every bubble at any time, or the map jumps.
-  Where it runs: `use "system-map"` { id, selected?, event?, places = { { id, title, note?, sections = { { title?, items = { { id, title, detail?, tone?, store?, wide?, points? = { 3, 5, 4 } } } } } } }, links = { { from, to, kind? = "main" | "line" | "dashed" | "dotted", note? } }, loops? = { { id, items = { ids } } }, legend? = { main = "Code", line = "Data" } }. It places the boxes and draws the lines itself. `use "chips"` { chips = { { id, label } }, selected = { state.part }, event = "part" } over it names the loops: a loop's id in the map's `selected` lights it.
+  Where it runs: `use "system-map"` { id, selected?, event?, places = { { id, title, note?, sections = { { title?, items = { { id, title, detail?, tone?, store?, wide?, points? = { 3, 5, 4 }, value? = "36", reading? = "old" | "failed" } } } } } }, links = { { from, to, kind? = "main" | "line" | "dashed" | "dotted", note? } }, loops? = { { id, items = { ids } } }, legend? = { main = "Code", line = "Data" } }. It places the boxes and draws the lines itself. `use "chips"` { chips = { { id, label } }, selected = { state.part }, event = "part" } over it names the loops: a loop's id in the map's `selected` lights it. To explain something on the map, a cause or what is slow, give it `notes = { { id = "queue", text = "36 wait, usually under 3." } }`, about ten words each, and say the same in the chat as a numbered list in that order: each card gets its number. Add `open_notes = props.alone` (`view(state, app, props)`), which has the words on the map when no chat is beside it. Take the notes out once they are dealt with.
   Both maps fill the space they get, so put them in a column with `grow = true` and no `scroll`. Keep the id a click sends, and give it back as `selected`. Ask where the real figures are, or read them; examples only when they want some, said on the window. Of this app's own chats, `app.chat.chats` lists { id, agent, status, waiting, view? = { title, status } }, live: who works now needs nothing written in the file. Test each field for nil.
 - `use "chats-window"`: { id, days? = 7, from? = "2026-12-01", to?, words?, project?, look? = "console" | "comfortable" }. Every chat the user had with an agent, live: theirs in this app, and those Claude Code, Codex, Copilot, Gemini, OpenCode and Pi keep on this computer, read where they are. For "show me a table of this week's chats", "find the chat about the login bug", "what did I ask Codex": build it straight away, without asking first and without looking for their chats yourself. `days` counts back from today (1, 7 or 30; 0 for every chat), or give `from` and `to`; `words` starts a search of what was said. It asks for them itself, counts each day or month, searches, filters, and shows a chat to read: write no chats in the file. The window is told nothing of them. `look` is how dense it is and has no button, so tell them they can ask, and suggest it as a next message, the one it isn't: "Make it comfortable" or "Make it compact" ("console"). Use `tab = { title = "Chats", icon = "messages-square", props = { chat = "right", width = 340 } }`.
 - `use "listing"`, for whatever you list that has dates, names or titles (messages, invoices, orders, issues, search results), instead of rows of your own: { id, items = { { id, from, subject, text?, sent? = "2026-03-14", body?, unread?, files? } }, words = { one = "invoice", who = "SHOP" }, pick? }. It brings the years, filters, find, keys, an open row and a console look. For mail in an account or in msgvault it fills itself, as said below.
@@ -385,6 +394,17 @@ end
 
 -- The card for what the agent found in the mail, under the last row of its
 -- tools that has a search or a message read.
+-- Whether another of the shell's chats waits on the user, for `asks-bar`,
+-- which draws nothing else.
+local function others_ask(service: any, current: string?): boolean
+	for _, chat in (service and service.chats) or {} do
+		if chat.waiting and chat.owner == "shell" and chat.id ~= current then
+			return true
+		end
+	end
+	return false
+end
+
 local function card_of(app: any, id: string?, window: string): any
 	if not (id and app.msgvault and app.msgvault.available) then
 		return nil
@@ -455,6 +475,9 @@ return component {
 		["seed"] = "the one a new chat starts from, { id, name, linked }: `linked` when it shows beside the chat already",
 		["ideas"] = "prompts to start from, { label, prompt }; simple starters without them",
 		["blank"] = "the panel shows an empty tab, which the agent is told it may fill",
+		["sending"] = "sent as a first prompt asks for a new chat, as `agent-chat` takes it",
+		["warm"] = "false: no agent starts before the first prompt (an app's panel)",
+		["inside"] = "the title of the app whose panel shows the chat (components/app-chat): the agent is told so",
 		["suggested"] = "a package's words for the message box, as `agent-chat` takes them",
 	},
 	example = { seat = 1 },
@@ -476,7 +499,7 @@ return component {
 			chat = props.chat,
 			compact = true,
 			asks = not props.launcher,
-			warm = true,
+			warm = props.warm ~= false,
 			-- Its own window's folder and no other: once the user lets an
 			-- agent write without asking, that covers its folder, and a mod
 			-- under another name could get the rights a provider grants it.
@@ -486,19 +509,24 @@ return component {
 			room = props.room,
 			-- One whose agent was started again is still the same chat.
 			continued = true,
-			brief = brief(app, window, props.locates, props.seed),
+			-- A first prompt's `context` takes the brief's place, so a new chat in an
+			-- app's panel has its note in the brief, and later prompts in `context`.
+			brief = brief(app, window, props.locates, props.seed) .. if props.inside and not props.chat then `\n\n{inside(props.inside)}` else "",
 			-- A saved UI, or a tab here to fill, is changed where it is kept.
 			machines = props.seed == nil and not props.blank,
 			remote_brief = REMOTE,
-			context = if props.blank and not elsewhere(service, props.chat) then BLANK else nil,
+			context = if props.blank and not elsewhere(service, props.chat) then BLANK elseif props.inside and props.chat then inside(props.inside) else nil,
 			start = props.seed and { seed = props.seed.id, linked = props.seed.linked },
 			chip = props.seed and not props.seed.linked and { icon = "bookmark", label = props.seed.name, msg = { seed = false } } or nil,
 			agent = service and service.default,
 			modes = modes_of(app),
 			started = props.started,
+			sending = props.sending,
 			link = props.link,
 			suggested = props.suggested,
 			card = card_of(app, props.chat, window),
+			-- What other chats ask, answered without leaving this one.
+			above = if not props.launcher and others_ask(service, props.chat) then asks_bar { id = `asks-{props.seat}`, app = app, current = props.chat } else nil,
 			suggestions = fitting(offered(props, service), ((app.window and app.window.width) or 680) - 40),
 		}
 	end,

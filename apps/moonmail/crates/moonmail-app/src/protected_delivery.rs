@@ -1,6 +1,9 @@
 //! Stage each encrypted delivery separately. The writer publishes every blob
 //! reference and consumes the source draft in one transaction after success.
-use {super::*, moonmail_store::FrozenDelivery};
+use {
+    super::*,
+    moonmail_store::{FrozenDelivery, RequestState},
+};
 
 pub(super) type ProtectFn = fn(
     &[u8],
@@ -279,7 +282,7 @@ impl Mail {
             } = job.source
             {
                 self.write_high("settle_protected_send", move |archive| {
-                    archive.settle_request(request_id, "failed", &detail)
+                    archive.settle_request(request_id, RequestState::Failed, &detail)
                 })?;
             }
         }

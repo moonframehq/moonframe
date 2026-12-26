@@ -5,6 +5,7 @@ use {
         jmap_writes::pointer,
         store::SyncStore,
     },
+    moonmail_store::DeletionState,
     serde_json::json,
     std::collections::{BTreeSet, HashMap, HashSet},
 };
@@ -91,7 +92,11 @@ impl Client {
                 let present = target.is_some_and(|members| members.contains_key(&op.folder));
                 if !valid || !present {
                     let op_id = op.id;
-                    let outcome = if valid && missing { "done" } else { "stale" };
+                    let outcome = if valid && missing {
+                        DeletionState::Done
+                    } else {
+                        DeletionState::Stale
+                    };
                     store.write_low("finish_expunge", move |archive| {
                         archive.finish_expunge(op_id, outcome)
                     })?;
@@ -121,7 +126,7 @@ impl Client {
                     for (op, _, _) in claimed {
                         let op_id = op.id;
                         store.write_low("finish_expunge", move |archive| {
-                            archive.finish_expunge(op_id, "stale")
+                            archive.finish_expunge(op_id, DeletionState::Stale)
                         })?;
                     }
                     continue;
@@ -140,11 +145,11 @@ impl Client {
                 let op_id = op.id;
                 if acknowledged || reason == Some("notFound") {
                     store.write_low("finish_expunge", move |archive| {
-                        archive.finish_expunge(op_id, "done")
+                        archive.finish_expunge(op_id, DeletionState::Done)
                     })?;
                 } else if reason.is_some() {
                     store.write_low("finish_expunge", move |archive| {
-                        archive.finish_expunge(op_id, "unsupported")
+                        archive.finish_expunge(op_id, DeletionState::Unsupported)
                     })?;
                 } else {
                     return Err(JmapError::Protocol.into());

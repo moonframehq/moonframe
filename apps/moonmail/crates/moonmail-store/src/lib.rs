@@ -55,6 +55,7 @@ mod sent;
 mod sent_copy;
 mod spamsieve;
 mod spamsieve_scope;
+mod states;
 mod sync_inventory;
 mod thread_graph;
 mod thread_outline;
@@ -119,6 +120,10 @@ pub use {
     saved_searches::SavedSearch,
     spamsieve::{SpamSieveJob, SpamSieveSettings},
     spamsieve_scope::SpamSieveScope,
+    states::{
+        DeletionState, HookRunState, KeywordState, OperationState, OutboxState, RequestState,
+        RuleRunState, SentCopyState, SentStatus, TransferKind,
+    },
     sync_inventory::{GmailMetadata, InventoryKind, SyncCheckpoint, SyncFlags, SyncMessage},
     writer::{ArchiveWriter, ArchiveWriterHandle},
 };

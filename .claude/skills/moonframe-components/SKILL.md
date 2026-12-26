@@ -475,6 +475,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`chat-message`](#chat-message) | Data | Each turn of a conversation with an agent or a person, stacked in a scrolling column over a `composer`. For a comment on a pull request use `comment-card`; for a notification use `toast`. |
 | [`chat-next`](#chat-next) | Data | A chat of your own on the `chat` provider; `agent-chat` draws it already. For the ideas an empty chat starts with use `chat-empty`. |
 | [`chat-notice`](#chat-notice) | Data | A `notice` or `handoff` row in an agent conversation of your own; `agent-chat` draws it already. For a message of the app itself use `banner`. |
+| [`chat-picks`](#chat-picks) | Data | Inside `agent-chat` only, or a composer of your own that starts chats with `chat-controls`. |
 | [`chat-prompt`](#chat-prompt) | Data | A user's row in an agent conversation of your own; `agent-chat` draws it already. For messages between people use `message-row`. |
 | [`chat-pulls`](#chat-pulls) | Data | A chat of your own on the `chat` provider; `agent-chat` draws it already. |
 | [`chat-question`](#chat-question) | Data | A permission in `app.chat`'s view that carries a `question`; `agent-chat` draws it already. For a yes/no permission use the permission's options as buttons; for a form of your own use `form-grid`. |
@@ -514,6 +515,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`kpi-cell`](#kpi-cell) | Data | A row of three to five headline figures across the top of a dashboard (readers, signups, churn), set side by side in a bordered strip. For a figure inside a card's text use `metric`; for a standalone tile with a sparkline use `stat-tile`. |
 | [`kpi-meter`](#kpi-meter) | Data | A strip of headline figures where each one is a part of a whole (on time / late, fixed / open, one segment per notice). For a figure with a change pill use `kpi-cell`; for one fraction use `meter`; for a whole split into labelled parts in a card use `share-bar`. |
 | [`line-chart`](#line-chart) | Data | A measure over days or weeks compared with a forecast or a target (actual against predicted, this year against last), where the user picks a day to read its figures. For several readings on one scale with a legend and a crosshair use `series-chart`; for bars against a floor use `forecast-chart`; for stacked counts use `bar-chart`; for a bare trend use `ui.line` or `sparkline`. |
+| [`map-notes`](#map-notes) | Data | Inside `system-map` only, which takes `notes`. |
 | [`media-grid`](#media-grid) | Data | Inline photo or video attachments inside a chat message, opening a `lightbox` on click. For a single zoomed image with pan controls use `image-viewer`; for generic file downloads use `file-card`. |
 | [`mention-chip`](#mention-chip) | Data | Inline references to people, channels, broadcasts, or message links inside a message, thread header, or activity row. For general status or category tags use `pill`; for editable filter chips use `chips`. |
 | [`message-header`](#message-header) | Data | Above the body of an email or a thread's message in a reading pane. For a row in the message list use `mail-row`; for a comment in a review use `comment-card`; for a chat turn use `chat-message`. |
@@ -2204,6 +2206,7 @@ activity_timeline {
 
 | Prop | Meaning |
 | --- | --- |
+| `above` | an element right over the message box, such as what another chat asks |
 | `agent` | the agent a new chat starts (default `app.chat.default`); the composer offers the others |
 | `asks` | false where there is no room for a `connect-card`, what the app asks before its agents read an account (default true) |
 | `brief` | text for the agent before the first prompt of a chat it starts, once: what the app is and what it may do; needs no `context`, which goes with every prompt instead |
@@ -2221,6 +2224,7 @@ activity_timeline {
 | `placeholder` | the composer's grey text |
 | `remote_brief` | the `brief` of an agent there, as what is said of this computer is not true of it; `{machine}` in it becomes that one's name |
 | `room` | sent when more shows than the empty field on its line (a menu, files, a longer prompt, the chat starting), for a window that opens only as high as that |
+| `sending` | sent to the mod as a first prompt asks for a new chat, before `started` says it did |
 | `start` | more for the `start` a first prompt sends (such as `seed`), but not for `warm` |
 | `started` | sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, `prompt` to its first words and `state` to what a `seed` keeps |
 | `suggested` | what the app's shell heard on `app/suggested`, { n, text, by }: an installed package's words for the box, which the user sends |
@@ -2472,12 +2476,12 @@ chat_box { typed = true, usage = { cost = "$0.10", percent = 7, text = "14.1k / 
 | Prop | Meaning |
 | --- | --- |
 | `agent` | before it starts, the agent they are for; sent back as `picks_for` |
-| `compact` | only their values, as small text with no boxes or icons, for one quiet line; whether it asks is an icon there while it does, and words once it does not |
+| `compact` | only their values, as small text with no boxes or icons, for one quiet line; whether it asks is an icon alone: a shield while it does, a highlighted bolt once it does not |
 | `controls` | the chat's `view`, or `app.chat.controls[agent]` before it starts: { mode?, model?, effort?, settings, auto_accept? } |
 | `open` | the open dropdown: "mode", "model", "effort" or "setting-<id>" |
 | `picks` | before it starts, what was picked: { mode?, settings? = { [id] = value }, auto_accept? }, as `start` takes them |
 
-**Styles:** `.chat-controls-auto-accept` `.chat-controls-quiet`
+**Styles:** `.chat-controls-auto-accept` `.chat-controls-quiet` `.chat-controls-quiet-auto-accept` `.chat-controls-quiet-auto-accept:hover`
 
 ```lua
 local chat_controls = use "chat-controls"
@@ -2637,6 +2641,18 @@ local chat_notice = use "chat-notice"
 chat_notice { open = true, row = { details = "exit status 1", key = "e1", level = "warning", text = "The agent restarted", type = "notice" } }
 ```
 
+#### `chat-picks`
+
+**Chat Picks.** The functions that read a choice made in `chat-controls` and keep it for a chat not started yet; it draws nothing.
+
+**When:** Inside `agent-chat` only, or a composer of your own that starts chats with `chat-controls`.
+
+```lua
+local chat_picks = use "chat-picks"
+
+chat_picks { shows = true }
+```
+
 #### `chat-prompt`
 
 **Chat Prompt.** A prompt the user sent an agent: a bubble at the right with its files, the guest who wrote it, and whether context went along.
@@ -2697,7 +2713,7 @@ chat_question { id = "example", permission = { id = 1, question = { header = "Ta
 
 #### `chat-rows`
 
-**Chat Rows.** The functions that read the rows of a conversation: which draws a diagram's card, and which came before; it draws nothing.
+**Chat Rows.** The functions that read the rows of a conversation: which draws a diagram's card, which came before, and the slash commands a draft completes; it draws nothing.
 
 **When:** Inside `agent-chat` only, or a transcript of your own look.
 
@@ -3714,6 +3730,20 @@ line_chart { bars = { 6, 5, 6, 7, 6, 6, 6, 5 }, height = 160, labels = { "21 Oct
 
 A whole mod using it, with state: `app/components/demos/line-chart.luau`.
 
+#### `map-notes`
+
+**Map Notes.** The function that puts numbered notes on the cards of a `system-map`; it draws nothing by itself.
+
+**When:** Inside `system-map` only, which takes `notes`.
+
+**Styles:** `.map-note` `.map-note-pin`
+
+```lua
+local map_notes = use "map-notes"
+
+map_notes { shows = true }
+```
+
 #### `media-grid`
 
 **Media Grid.** Adaptive inline attachment gallery for 1, 2, 3, or 4+ images and video posters, with +N overflow and spoiler veil toggles.
@@ -4585,7 +4615,7 @@ system_load { cpu = 0.14, history = { 0.1, 0.2, 0.1, 0.3, 0.2, 0.6, 0.4, 0.2, 0.
 
 #### `system-map`
 
-**System Map.** Where a system runs and what talks to what: places as boxes in columns, their parts as cards with a state and a small chart, and lines that keep clear of the cards. Picking a card or a loop lights what it touches. It pans, zooms and fits.
+**System Map.** Where a system runs and what talks to what: places as boxes in columns, their parts as cards with a state and a small chart, and lines that keep clear of the cards. Picking a card or a loop lights what it touches, and notes say something about a card. It pans, zooms and fits.
 
 **When:** The parts of a real system by where they live (a laptop, a server, GitHub, outside services), some ten to eighty of them, and the code, data and signals between them. It places and routes everything itself. For up to ten parts on a grid you place, with moving tokens, use `flow-diagram`; for a diagram someone edits use `diagram-board`; for hundreds of like things in groups use `cluster-map`.
 
@@ -4599,10 +4629,12 @@ system_load { cpu = 0.14, history = { 0.1, 0.2, 0.1, 0.3, 0.2, 0.6, 0.4, 0.2, 0.
 | `legend` | what each kind of line is, { main = "Code", line = "Data", dashed = "Signals", dotted = "Requests" } |
 | `links` | { from, to, kind? = "main" \| "line" \| "dashed" \| "dotted", note? }: item ids; `note` is what the card at the other end says while one of them is picked ("written by the agent") |
 | `loops` | { id, items = { ids } }: with a loop's id in `selected`, its cards and the lines between them are lit. The names to click are the window's own, such as `chips` |
-| `places` | { id, title, note? (at its top right), column? (from 0; else the shortest), off? (faded: offline), sections = { { title?, items = { { id, title, detail?, icon?, tone? (success, warning, danger, accent), store? (it holds data: drawn filled), wide? (a row of its own), points? (a small line under it), tooltip? } } } } }: items go two to a row. Ids are unique over all places |
+| `notes` | { id, text, title? }: something to say about up to nine cards. Each gets a numbered pin, in order; a click on it opens its words, about ten, beside the card. Say the same in the chat, by number |
+| `open_notes` | true has the words of all notes on the map: for when no chat is beside it to say them |
+| `places` | { id, title, note? (at its top right), column? (from 0; else the shortest), off? (faded: offline), sections = { { title?, items = { { id, title, detail?, icon?, tone? (success, warning, danger, accent), store? (it holds data: drawn filled), wide? (a row of its own), points? (a small line under it), value? (its figure, a string, at its top right), reading? = "old" \| "failed" (the figure is not of now, or can't be read: say since when, or what to do, in `detail`), tooltip? } } } } }: items go two to a row. Ids are unique over all places |
 | `selected` | the id of the item or loop picked |
 
-**Styles:** `.system-map` `.system-map-box` `.system-map-card` `.system-map-card:hover` `.system-map-card:selected` `.system-map-danger` `.system-map-key` `.system-map-line` `.system-map-off` `.system-map-place` `.system-map-store` `.system-map-tool` `.system-map-tool:hover` `.system-map-warning`
+**Styles:** `.system-map` `.system-map-box` `.system-map-card` `.system-map-card:hover` `.system-map-card:selected` `.system-map-danger` `.system-map-key` `.system-map-line` `.system-map-noted` `.system-map-off` `.system-map-place` `.system-map-store` `.system-map-tool` `.system-map-tool:hover` `.system-map-warning`
 
 ```lua
 local system_map = use "system-map"
@@ -4623,6 +4655,7 @@ system_map {
 		{ from = "agent", to = "code", kind = "main", note = "gets code from Agent" },
 		{ from = "agent", to = "files", note = "written by Agent" },
 	},
+	notes = { { id = "agent", text = "Waits for an answer since 10:20." } },
 	loops = { { id = "ship", items = { "agent", "code" } } }, -- selected = "ship" lights it
 }
 -- update: msg.select is the card's id

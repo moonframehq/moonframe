@@ -1,7 +1,7 @@
 use {
     moonmail_core::{MailboxRole, MessageId},
     moonmail_mime::StalwartParser,
-    moonmail_store::{Archive, Draft, FileBlobs, IncomingMessage},
+    moonmail_store::{Archive, Draft, FileBlobs, IncomingMessage, OutboxState},
 };
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -37,9 +37,9 @@ fn sent_observation_is_account_role_and_remote_occurrence_scoped_without_changin
         Some("frozen@moonmail.local"),
     )?;
     assert!(archive.claim_send(id)?);
-    archive.send_result(id, "unknown", "Acknowledgment lost")?;
+    archive.send_result(id, OutboxState::Unknown, "Acknowledgment lost")?;
     archive.reconcile_sent(&draft.account)?;
-    assert_eq!(archive.outbox_item(id)?.sent_status, "unavailable");
+    assert_eq!(archive.outbox_item(id)?.sent_status.as_str(), "unavailable");
     let sent = archive.mailbox(&draft.account, "Enviados")?;
     archive.mailbox_server_role(sent, Some(MailboxRole::Sent))?;
     let inbox = archive.mailbox(&draft.account, "INBOX")?;
@@ -49,13 +49,13 @@ fn sent_observation_is_account_role_and_remote_occurrence_scoped_without_changin
     ingest(&mut archive, &blobs, "other@example.org", other, Some(1))?;
     ingest(&mut archive, &blobs, &draft.account, sent, None)?;
     archive.reconcile_sent(&draft.account)?;
-    assert_eq!(archive.outbox_item(id)?.sent_status, "missing");
+    assert_eq!(archive.outbox_item(id)?.sent_status.as_str(), "missing");
     let message = ingest(&mut archive, &blobs, &draft.account, sent, Some(2))?;
     archive.reconcile_sent(&draft.account)?;
     let item = archive.outbox_item(id)?;
-    assert_eq!(item.sent_status, "visible");
+    assert_eq!(item.sent_status.as_str(), "visible");
     assert_eq!(item.sent_message, Some(message));
-    assert_eq!(item.state, "unknown");
+    assert_eq!(item.state.as_str(), "unknown");
     assert!(!item.editable);
     assert!(archive.retry_outbox(id).is_err());
     assert!(archive.restore_outbox_draft(id, "replacement").is_err());
@@ -65,12 +65,12 @@ fn sent_observation_is_account_role_and_remote_occurrence_scoped_without_changin
     assert_eq!(archive.outbox_item(id)?.sent_message, Some(message));
     ingest(&mut archive, &blobs, &draft.account, sent, Some(3))?;
     archive.reconcile_sent(&draft.account)?;
-    assert_eq!(archive.outbox_item(id)?.sent_status, "ambiguous");
+    assert_eq!(archive.outbox_item(id)?.sent_status.as_str(), "ambiguous");
     assert!(archive.outbox_item(id)?.sent_message.is_none());
     archive.reconcile(sent, 8, &[])?;
     archive.reconcile_sent(&draft.account)?;
-    assert_eq!(archive.outbox_item(id)?.sent_status, "missing");
-    assert_eq!(archive.outbox_item(id)?.state, "unknown");
+    assert_eq!(archive.outbox_item(id)?.sent_status.as_str(), "missing");
+    assert_eq!(archive.outbox_item(id)?.state.as_str(), "unknown");
     Ok(())
 }
 
@@ -92,7 +92,7 @@ fn duplicate_roles_are_not_guessed_and_explicit_override_selects_only_one_folder
         Some("frozen@moonmail.local"),
     )?;
     assert!(archive.claim_send(id)?);
-    archive.send_result(id, "sent", "SMTP accepted")?;
+    archive.send_result(id, OutboxState::Sent, "SMTP accepted")?;
     let sent = archive.mailbox(&draft.account, "Sent")?;
     let second = archive.mailbox(&draft.account, "Sent2")?;
     for mailbox in [sent, second] {
@@ -100,14 +100,14 @@ fn duplicate_roles_are_not_guessed_and_explicit_override_selects_only_one_folder
     }
     ingest(&mut archive, &blobs, &draft.account, second, Some(1))?;
     archive.reconcile_sent(&draft.account)?;
-    assert_eq!(archive.outbox_item(id)?.sent_status, "unavailable");
+    assert_eq!(archive.outbox_item(id)?.sent_status.as_str(), "unavailable");
     archive.set_mailbox_role(sent, Some(MailboxRole::Sent))?;
     archive.reconcile_sent(&draft.account)?;
-    assert_eq!(archive.outbox_item(id)?.sent_status, "missing");
+    assert_eq!(archive.outbox_item(id)?.sent_status.as_str(), "missing");
     archive.set_mailbox_role(second, Some(MailboxRole::Sent))?;
     archive.reconcile_sent(&draft.account)?;
-    assert_eq!(archive.outbox_item(id)?.sent_status, "visible");
-    assert_eq!(archive.outbox_item(id)?.state, "sent");
+    assert_eq!(archive.outbox_item(id)?.sent_status.as_str(), "visible");
+    assert_eq!(archive.outbox_item(id)?.state.as_str(), "sent");
     Ok(())
 }
 
@@ -148,14 +148,16 @@ fn queue_saved_draft_commits_only_the_approved_snapshot() -> Result {
         archive
             .agent_request(approved)?
             .ok_or("missing approval")?
-            .state,
+            .state
+            .as_str(),
         "done"
     );
     assert_eq!(
         archive
             .agent_request(other)?
             .ok_or("missing request")?
-            .state,
+            .state
+            .as_str(),
         "expired"
     );
     Ok(())

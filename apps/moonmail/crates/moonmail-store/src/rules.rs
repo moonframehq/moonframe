@@ -1,5 +1,5 @@
 use {
-    crate::{Archive, Error, Result},
+    crate::{Archive, Error, Result, RuleRunState},
     moonmail_core::{MailPredicate, MessageId, canonical_keyword},
     rusqlite::{Connection, OptionalExtension, params, types::Value},
     serde::{Deserialize, Serialize},
@@ -34,7 +34,7 @@ pub struct KeywordRuleRun {
     pub keyword: String,
     pub value: bool,
     pub mode: String,
-    pub state: String,
+    pub state: RuleRunState,
     pub detail: String,
 }
 
@@ -97,14 +97,14 @@ fn run(db: &Connection, rule: &KeywordRule, id: MessageId, mode: &str) -> Result
             .map(|()| "Keyword action committed".to_owned())
     };
     let (state, detail) = match action {
-        Ok(detail) => ("applied", detail),
-        Err(Error::Invalid(detail)) => ("blocked", detail.to_owned()),
+        Ok(detail) => (RuleRunState::Applied, detail),
+        Err(Error::Invalid(detail)) => (RuleRunState::Blocked, detail.to_owned()),
         Err(error) => return Err(error),
     };
     db.execute("INSERT INTO keyword_rule_runs(rule_id,revision,name,mailbox_id,message_id,epoch,uid,keyword,value,mode,state,detail)
         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
         params![rule.id,rule.revision,rule.name,rule.mailbox,id.0 as i64,epoch,uid,rule.keyword,rule.value,mode,state,detail])?;
-    Ok(state == "applied")
+    Ok(state == RuleRunState::Applied)
 }
 
 pub(crate) fn on_entry(db: &Connection, mailbox: i64, id: MessageId) -> Result<()> {

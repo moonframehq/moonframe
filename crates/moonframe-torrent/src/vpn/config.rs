@@ -6,6 +6,67 @@ use {
     std::{env, fs, path::PathBuf},
 };
 
+/// Which port qBittorrent listens on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PortMethod {
+    // keep-sorted start
+    /// Asked of the VPN's gateway, as ProtonVPN does.
+    NatPmp,
+    /// None the VPN forwards.
+    None,
+    /// One the VPN reserved, as AirVPN does.
+    Static,
+    // keep-sorted end
+}
+
+impl PortMethod {
+    fn parse(word: &str) -> Option<Self> {
+        match word {
+            "natpmp" => Some(Self::NatPmp),
+            "none" => Some(Self::None),
+            "static" => Some(Self::Static),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::NatPmp => "natpmp",
+            Self::None => "none",
+            Self::Static => "static",
+        }
+    }
+}
+
+/// What carries the torrents' traffic.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Route {
+    // keep-sorted start
+    /// A VPN's interface, which qBittorrent binds to.
+    Interface,
+    /// A SOCKS5 proxy: a WireGuard tunnel in user space such as wireproxy,
+    /// or a VPN's own proxy.
+    Socks,
+    // keep-sorted end
+}
+
+impl Route {
+    fn parse(word: &str) -> Option<Self> {
+        match word {
+            "interface" => Some(Self::Interface),
+            "socks" => Some(Self::Socks),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Interface => "interface",
+            Self::Socks => "socks",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Config {
     /// The guard is on: qBittorrent is bound to the VPN and watched.
@@ -15,17 +76,12 @@ pub(crate) struct Config {
     pub interface: String,
     /// Stop every torrent while the VPN is down.
     pub kill_switch: bool,
-    /// `static` (a port the VPN reserved, as AirVPN does), `natpmp` (asked
-    /// of the VPN's gateway, as ProtonVPN does) or `none`.
-    pub port_method: String,
+    pub port_method: PortMethod,
     /// The static port; 0 leaves qBittorrent's own.
     pub port: u16,
     /// The NAT-PMP gateway; empty: the VPN address with a last part of 1.
     pub gateway: String,
-    /// `interface` (bind to a VPN's interface) or `socks` (send everything
-    /// through a SOCKS5 proxy: a WireGuard tunnel in user space such as
-    /// wireproxy, or a VPN's own proxy).
-    pub route: String,
+    pub route: Route,
     /// The proxy, `host:port`.
     pub proxy: String,
     /// Torrents the kill switch stopped, to start again when the VPN is
@@ -39,10 +95,10 @@ impl Default for Config {
             enabled: false,
             interface: String::new(),
             kill_switch: true,
-            port_method: "static".to_owned(),
+            port_method: PortMethod::Static,
             port: 0,
             gateway: String::new(),
-            route: "interface".to_owned(),
+            route: Route::Interface,
             proxy: String::new(),
             stopped: Vec::new(),
         }
@@ -73,10 +129,12 @@ impl Config {
         if let Some(kill) = value.get("kill_switch").and_then(Value::as_bool) {
             self.kill_switch = kill;
         }
-        if let Some(method) = value.get("port_method").and_then(Value::as_str)
-            && matches!(method, "static" | "natpmp" | "none")
+        if let Some(method) = value
+            .get("port_method")
+            .and_then(Value::as_str)
+            .and_then(PortMethod::parse)
         {
-            self.port_method = method.to_owned();
+            self.port_method = method;
         }
         match value.get("port") {
             Some(Value::Number(port)) => {
@@ -88,10 +146,12 @@ impl Config {
             Some(Value::String(port)) => self.port = port.trim().parse().unwrap_or(self.port),
             _ => {},
         }
-        if let Some(route) = value.get("route").and_then(Value::as_str)
-            && matches!(route, "interface" | "socks")
+        if let Some(route) = value
+            .get("route")
+            .and_then(Value::as_str)
+            .and_then(Route::parse)
         {
-            self.route = route.to_owned();
+            self.route = route;
         }
         if let Some(proxy) = value.get("proxy").and_then(Value::as_str) {
             self.proxy = proxy.trim().to_owned();
@@ -106,10 +166,10 @@ impl Config {
             "enabled": self.enabled,
             "interface": self.interface,
             "kill_switch": self.kill_switch,
-            "port_method": self.port_method,
+            "port_method": self.port_method.as_str(),
             "port": self.port,
             "gateway": self.gateway,
-            "route": self.route,
+            "route": self.route.as_str(),
             "proxy": self.proxy,
             "stopped": self.stopped,
         })

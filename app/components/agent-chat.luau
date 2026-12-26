@@ -36,6 +36,7 @@ type Props = {
 	chip: { icon: string?, label: string, msg: any }?,
 	suggested: any,
 	card: { key: string, element: any }?,
+	above: any,
 	title: string?,
 	started: any,
 	link: any,
@@ -93,6 +94,7 @@ local chat_markdown = use "chat-markdown"
 local chat_mark = use "chat-mark"
 local chat_next = use "chat-next"
 local chat_notice = use "chat-notice"
+local chat_picks: any = use "chat-picks" {}
 local chat_prompt = use "chat-prompt"
 local chat_tool_ask = use "chat-tool-ask"
 local chat_pulls = use "chat-pulls"
@@ -164,24 +166,6 @@ local function auto_of(props: Props, state: State, service: any): any
 	end
 	local id = chat_id(props, state)
 	return id and service and service.auto and service.auto[id] or nil
-end
-
--- The slash commands that complete what is typed, when it is `/word`.
-local function completions(draft: string, view: any): { any }
-	local typed = string.match(draft, "^/(%S*)$")
-	if typed == nil or view == nil then
-		return {}
-	end
-	local found: { any } = {}
-	for _, command in view.commands or {} do
-		if string.sub(command.name, 1, #typed) == typed then
-			table.insert(found, command)
-			if #found == 12 then
-				break
-			end
-		end
-	end
-	return found
 end
 
 -- The id of the other computer a new chat starts on, and what
@@ -319,31 +303,6 @@ local function send_prompt(props: Props, state: State, text: string, keep: boole
 	return sends
 end
 
--- A picker's choice, `{ ["pick:<send>:<setting id>"] = choice }`: how it is
--- sent ("mode" or "setting"), the setting's id and the choice.
-local function picked(msg: { [any]: any }): (string?, string?, any)
-	for key, choice in msg do
-		if type(key) == "string" then
-			local send, setting = string.match(key, "^pick:(%a+):(.+)$")
-			if send then
-				return send, setting, choice
-			end
-		end
-	end
-	return nil, nil, nil
-end
-
--- Keeps a choice for a new chat, as `start` takes it.
-local function pick(picks: any, send: string?, setting: string, choice: any)
-	if send == "mode" then
-		picks.mode = choice
-	else
-		local settings = picks.settings or {}
-		settings[setting] = choice
-		picks.settings = settings
-	end
-end
-
 local function row_element(row: any, state: State, props: Props, diagrams: { any }?, owners: { [string]: string }?, memories: any): any
 	local kind = row.type
 	if kind == "user" then
@@ -423,7 +382,7 @@ local function needs_room(state: State): boolean
 end
 
 local function composer(props: Props, state: State, view: any, chat: any, service: any): any
-	local found = completions(state.draft, view)
+	local found = chat_rows.completions(state.draft, view)
 	local completing = #found > 0 and state.open ~= "no-complete"
 	local working = view ~= nil and view.status == "working"
 	local accepts = chat == nil or view == nil or view.accepts
@@ -588,6 +547,7 @@ return component {
 		["modes"] = "by agent, the mode a new chat starts in unless the user picks another (ids from `app.chat.controls`)",
 		["continued"] = "show a resumed session's conversation from before right away, not behind a button",
 		["room"] = "sent when more shows than the empty field on its line (a menu, files, a longer prompt, the chat starting), for a window that opens only as high as that",
+		["sending"] = "sent to the mod as a first prompt asks for a new chat, before `started` says it did",
 		["asks"] = "false where there is no room for a `connect-card`, what the app asks before its agents read an account (default true)",
 		["warm"] = "starts the agent while the chat is still empty, so the first prompt does not wait for it; one not used within ten minutes is ended, and started again as the user types",
 		["machines"] = "a new chat may start on another of the user's computers (`app.chat.hosts`), picked beside the agent",
@@ -599,6 +559,7 @@ return component {
 		["chip"] = "what a new chat starts from, over the field like a file: { icon?, label, msg }, `msg` sent to the mod by its ×",
 		["suggested"] = "what the app's shell heard on `app/suggested`, { n, text, by }: an installed package's words for the box, which the user sends",
 		["card"] = "more under one row of the conversation, { key, element }: `key` is the row's in `app.chat`, such as a card for what a tool found",
+		["above"] = "an element right over the message box, such as what another chat asks",
 		["title"] = "the empty chat's heading (default \"Ask the agent\")",
 		["started"] = "sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, `prompt` to its first words and `state` to what a `seed` keeps",
 		["link"] = "sent to the mod with `url` when a link in an answer is clicked",
@@ -669,7 +630,7 @@ end
 
 	update = function(state: State, msg: any, props: any)
 		local id = chat_id(props, state)
-		local fitted = not needs_room(state)
+		local fitted, idle = not needs_room(state), state.waiting == nil
 		local sends: { any } = {}
 		local function chat_msg(fields: any)
 			if id then
@@ -792,21 +753,21 @@ end
 			else
 				picks_of(props, state).auto_accept = msg.auto_accept
 			end
-		elseif type(msg) == "table" and picked(msg) then
-			local send, setting, choice = picked(msg)
+		elseif type(msg) == "table" and chat_picks.picked(msg) then
+			local send, setting, choice = chat_picks.picked(msg)
 			if send == "mode" then
 				chat_msg({ mode = choice })
 			else
 				chat_msg({ setting = setting, value = choice })
 			end
 			if not id and setting then
-				pick(picks_of(props, state), send, setting, choice)
+				chat_picks.pick(picks_of(props, state), send, setting, choice)
 			end
 			state.open = ""
 		elseif type(msg) == "table" and msg.toggle_setting then
 			chat_msg({ setting = msg.toggle_setting, value = msg.on })
 			if not id then
-				pick(picks_of(props, state), "setting", msg.toggle_setting, msg.on)
+				chat_picks.pick(picks_of(props, state), "setting", msg.toggle_setting, msg.on)
 			end
 		elseif type(msg) == "table" and msg.machine then
 			state.open = ""
@@ -875,6 +836,8 @@ end
 		if props.room ~= nil and fitted and needs_room(state) then
 			table.insert(sends, { to = "parent", msg = props.room })
 		end
+		-- A first prompt just asked for a new chat, which is not there yet.
+		if props.sending ~= nil and idle and state.waiting then table.insert(sends, { to = "parent", msg = props.sending }) end
 		return state, sends
 	end,
 
@@ -982,6 +945,9 @@ end
 		end
 		if state.error then
 			table.insert(bottom, ui.text { state.error, size = "small", class = "agent-chat-error", wrap = true })
+		end
+		if props.above then
+			table.insert(bottom, props.above)
 		end
 		table.insert(bottom, chat_tool_ask { chat = chat, to = props.to })
 		table.insert(bottom, connect_card { asks = props.asks ~= false and app and app.connections and app.connections.asks })

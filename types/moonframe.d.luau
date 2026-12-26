@@ -4987,7 +4987,8 @@ export type EditMsg = {
 -- what a view mounted moves there as it is, and back once the view mounts
 -- it again and `{ close = "<mod>", id = "<id>" }` closes the window. It
 -- opens beside the main window and closes with it, `closed` unheard then;
--- `focus = false` leaves the keyboard where it is. At most 12 at once, and
+-- `focus = false` leaves the keyboard where it is: asked again, it comes
+-- forward and the window that had the keyboard keeps it. At most 12 at once, and
 -- none on Rune: one refused sends `closed` at once, with `refused` saying
 -- why.
 export type WindowMsg =
@@ -5284,10 +5285,15 @@ type ProviderSharedMessage =
 	| { doc: string, move: ProviderSharedPath, from: number, to: number, id: any? }
 	-- A key or a list's item.
 	| { doc: string, remove: ProviderSharedPath, id: any? }
+	-- Every document of a mod, as its chat is deleted. Only for a mod in
+	-- `[settings] managers`; the reply says how many it `removed`.
+	| { forget: string, id: any? }
 type ProviderSharedReply = {
 	reply: any,
 	ok: boolean,
 	error: string?,
+	-- For `forget`: how many documents went.
+	removed: number?,
 }
 type ProviderSystemPublished = {
 	-- Fractions from 0 to 1.
@@ -5863,6 +5869,7 @@ type UseAgentChatProps = {
 	read chip: { read icon: string?, read label: string, read msg: any }?,
 	read suggested: any,
 	read card: { read key: string, read element: any }?,
+	read above: any,
 	read title: string?,
 	read started: any,
 	read link: any,
@@ -8932,12 +8939,15 @@ type UseSystemMapItem = any
 type UseSystemMapSection = any
 type UseSystemMapPlace = any
 type UseSystemMapLink = any
+type UseSystemMapNote = any
 type UseSystemMapLoop = any
 type UseSystemMapProps = {
 	read id: string,
 	read places: { UseSystemMapPlace },
 	read links: { UseSystemMapLink }?,
 	read loops: { UseSystemMapLoop }?,
+	read notes: { UseSystemMapNote }?,
+	read open_notes: boolean?,
 	read selected: string?,
 	read columns: number?,
 	read legend: { [string]: string }?,

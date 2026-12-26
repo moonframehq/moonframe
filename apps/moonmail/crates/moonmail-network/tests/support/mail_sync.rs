@@ -664,7 +664,7 @@ fn read_only_account_syncs_but_never_changes_the_server() -> Result {
     drop(archive);
     fixture.sync(&a)?;
     let archive = Archive::open(a.root.path())?;
-    assert_eq!(archive.move_operations()?[0].state, "queued");
+    assert_eq!(archive.move_operations()?[0].state.as_str(), "queued");
     assert_eq!(archive.pending_flags(ACCOUNTS[0])?.len(), 1);
     // The dry-run log says what would have gone to the server.
     let logged = archive.dry_runs(10)?;
@@ -708,7 +708,12 @@ fn read_only_account_syncs_but_never_changes_the_server() -> Result {
         Some(Error::ReadOnly)
     ));
     let archive = Archive::open(a.root.path())?;
-    assert!(archive.outbox()?.iter().all(|item| item.state == "queued"));
+    assert!(
+        archive
+            .outbox()?
+            .iter()
+            .all(|item| item.state.as_str() == "queued")
+    );
     assert!(
         archive
             .dry_runs(10)?
@@ -726,7 +731,7 @@ fn read_only_account_syncs_but_never_changes_the_server() -> Result {
     a.account.read_only = false;
     fixture.sync(&a)?;
     let archive = Archive::open(a.root.path())?;
-    assert_eq!(archive.move_operations()?[0].state, "done");
+    assert_eq!(archive.move_operations()?[0].state.as_str(), "done");
     assert!(archive.pending_flags(ACCOUNTS[0])?.is_empty());
     let mut session = fixture.session(&a)?;
     assert_eq!(session.examine("Archive")?.exists, 1);

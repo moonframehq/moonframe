@@ -40,7 +40,7 @@ pub(crate) fn paths(
 /// known kind counts as one that changes things.
 pub(crate) fn refused<'a>(
     installed: &Installed,
-    kind: Option<&str>,
+    kind: Option<wire::ToolKind>,
     paths: &'a [PathBuf],
     cwd: &Path,
 ) -> Option<&'a PathBuf> {

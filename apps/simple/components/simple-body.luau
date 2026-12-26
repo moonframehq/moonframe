@@ -99,7 +99,7 @@ return component {
 			-- An activity covers Home. Stop watching the archive until it returns.
 			return ui.row {}
 		elseif props.custom then
-			return ui.mount { props.custom.id, id = "shown", props = { shown = true } }
+			return ui.mount { props.custom.id, id = "shown", props = { shown = true, alone = true } }
 		elseif state.home then
 			return simple_home { id = "home", start = state.start, service = service, width = width }
 		end
@@ -127,6 +127,8 @@ return component {
 				suggested = if suggested and suggested.seat == n then suggested else nil,
 				saved = service and service.saved,
 				seed = seed and { id = seed.id, name = seed.name, linked = props.linked == true } or nil,
+				-- A saved UI a link or a window opened starts no agent before the user sends.
+				warm = not (state.opened and state.from and state.from.asked),
 			}
 		end
 		local stage = chat_stage { app = app, n = seat, room = room, mod = props.mod, talk = talk, there = props.there, main = props.main, panes = props.panes, shown = props.shown, place = props.place, taken = props.taken, roomy = props.roomy, chat = props.size }

@@ -8924,6 +8924,7 @@ dependencies = [
  "moonframe-documents",
  "moonframe-edit",
  "moonframe-edits",
+ "moonframe-env",
  "moonframe-feeds",
  "moonframe-forge",
  "moonframe-frames",
@@ -9103,6 +9104,7 @@ dependencies = [
  "libc",
  "moonframe-chat-view",
  "moonframe-core",
+ "moonframe-env",
  "moonframe-packages",
  "moonframe-providers",
  "moonframe-scheduler",
@@ -9254,6 +9256,17 @@ dependencies = [
  "moonframe-providers",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "moonframe-env"
+version = "1.11.0"
+dependencies = [
+ "moonframe-core",
+ "moonframe-providers",
+ "secrecy",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]
@@ -9692,8 +9705,8 @@ version = "1.11.0"
 dependencies = [
  "anyhow",
  "chrono",
- "chrono-tz",
  "jsonschema",
+ "moonkit-schedule",
  "rusqlite",
  "serde",
  "serde_json",
@@ -9843,6 +9856,17 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "url",
+]
+
+[[package]]
+name = "moonkit-schedule"
+version = "0.1.0"
+source = "git+https://github.com/moonframehq/moonkit?rev=695743f35380fc69428b86acf486eb2b17a0484f#695743f35380fc69428b86acf486eb2b17a0484f"
+dependencies = [
+ "chrono",
+ "chrono-tz",
+ "serde",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

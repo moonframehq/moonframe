@@ -71,6 +71,13 @@ pub fn is_received(name: &str) -> bool {
     crate::received::home(name).is_some()
 }
 
+/// Whether what `from` drew may hand a dragged thing to what `to` drew, or
+/// hear it pass over: a received mod drags only within itself, and hears
+/// nothing the app's own mods or another received one carry.
+pub fn carries_to(from: &str, to: &str) -> bool {
+    crate::received::home(from) == crate::received::home(to)
+}
+
 /// Whether `name` is a scratch mod's (`scratch:<id>`) or an instance owned
 /// by one (`scratch:<id>/...`).
 pub fn is_scratch(name: &str) -> bool {

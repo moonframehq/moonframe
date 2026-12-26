@@ -2,7 +2,7 @@
 //! lifecycle, cached runner discovery (zero PATH scans on hot mail publishes),
 //! snapshot fields, and UI actions (`hook_open`, `hook_save`, `hook_delete`,
 //! `hook_preview`, `hook_test`, `hook_pause`, `hook_retry`).
-use super::*;
+use {super::*, moonmail_store::HookRunState};
 
 #[derive(Default)]
 pub(super) struct HooksState {
@@ -113,7 +113,7 @@ impl Mail {
                 circuit_open,
             } => {
                 self.status = format!("AI hook “{hook_name}”: {state}");
-                if state == "done" && !circuit_open {
+                if state == HookRunState::Done && !circuit_open {
                     self.hooks.error = None;
                 }
                 wrote_mail
@@ -140,7 +140,7 @@ impl Mail {
         Ok(())
     }
 
-    pub(super) fn handle_hook(&mut self, action: &str, message: &Data) -> Result<()> {
+    pub(super) fn handle_hook(&mut self, action: Action, message: &Data) -> Result<()> {
         let text = |key| message.get(key).and_then(Data::as_str).unwrap_or_default();
         let integer = |key| {
             message
@@ -149,10 +149,10 @@ impl Mail {
                 .context("Missing hook identity")
         };
         match action {
-            "hook_open" => {
+            Action::HookOpen => {
                 self.refresh_hook_runners();
             },
-            "hook_preview" => {
+            Action::HookPreview => {
                 self.hooks.preview = None;
                 let source = text("source").to_owned();
                 let predicate = if source.trim().is_empty() {
@@ -189,7 +189,7 @@ impl Mail {
                     })?;
                 self.hooks.preview_job = Some(rx);
             },
-            "hook_save" => {
+            Action::HookSave => {
                 let source = text("source");
                 let predicate = if source.trim().is_empty() {
                     None
@@ -260,7 +260,7 @@ impl Mail {
                 self.status =
                     "AI hook saved for future arrivals; use Test on selected to try it now".into();
             },
-            "hook_delete" => {
+            Action::HookDelete => {
                 let id = integer("id")?;
                 let revision = integer("revision")?;
                 self.write_high("delete_ai_hook", move |archive| {
@@ -268,7 +268,7 @@ impl Mail {
                 })?;
                 self.status = "Deleted AI hook".into();
             },
-            "hook_test" => {
+            Action::HookTest => {
                 let hook_id = integer("id")?;
                 let message_id = message
                     .get("message")
@@ -285,7 +285,7 @@ impl Mail {
                 }
                 self.status = "Queued AI hook test run".into();
             },
-            "hook_pause" => {
+            Action::HookPause => {
                 let paused = message
                     .get("paused")
                     .and_then(Data::as_bool)
@@ -305,7 +305,7 @@ impl Mail {
                     "Resumed automatic AI hooks".into()
                 };
             },
-            "hook_retry" => {
+            Action::HookRetry => {
                 self.hooks.error = None;
                 if let Some(worker) = &self.hooks.worker {
                     worker.retry();
@@ -521,7 +521,7 @@ mod tests {
             &MockRunner,
             std::path::Path::new("moonmail"),
         )?;
-        assert_eq!(state, "done");
+        assert_eq!(state, HookRunState::Done);
 
         let snap = mail.snapshot()?;
         assert_eq!(snap["selected_hook_runs"][0]["state"], "done");
@@ -552,7 +552,7 @@ mod tests {
         assert!(mail.hooks.error.is_some());
         mail.apply_hook_worker_event(crate::hooks::HookWorkerEvent::Finished {
             hook_name: "Manual test".into(),
-            state: "done".into(),
+            state: HookRunState::Done,
             wrote_mail: false,
             circuit_open: true,
         });

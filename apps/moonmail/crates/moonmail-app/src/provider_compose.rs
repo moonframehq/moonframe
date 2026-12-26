@@ -57,7 +57,7 @@ impl Mail {
 
     /// The draft for Reply to List, Forward as Attachment or Redirect of the
     /// selected message, from the account that received it.
-    pub(super) fn message_mode_draft(&self, action: &str) -> Result<Draft> {
+    pub(super) fn message_mode_draft(&self, action: Action) -> Result<Draft> {
         let detail = self.loaded_selected().context("Select a message first")?;
         let id = detail.summary.id;
         let archive = self.archive()?;
@@ -83,12 +83,12 @@ impl Mail {
             Some(&raw),
         )?;
         let mut draft = match action {
-            "reply_list" => {
+            Action::ReplyList => {
                 let list = moonmail_mime::list_post_address(&raw)
                     .context("This message has no List-Post address to reply to")?;
                 moonmail_network::compose_list_reply(&detail, headers, &account, &list)?
             },
-            "forward_attachment" => {
+            Action::ForwardAttachment => {
                 anyhow::ensure!(
                     raw.len() as u64 <= moonmail_store::MAX_ATTACHMENT_BYTES,
                     "This message is over 25 MiB; use Message → Forward Text Only instead"
@@ -103,7 +103,7 @@ impl Mail {
                 });
                 draft
             },
-            "redirect" => Draft {
+            Action::Redirect => Draft {
                 account: account.clone(),
                 subject: detail.summary.subject.clone(),
                 redirect: Some(moonmail_store::RedirectSource {

@@ -225,12 +225,20 @@ fn a_window_does_what_its_chat_says() {
     press(&mut ws, &run, "10");
     assert!(state(&ws, &run).contains("race") || state(&ws, &run).contains("long"));
 
-    // Cards are clicked on: a confined window can't be dragged in.
+    // A card moves on a click, or as it is dropped on a column.
     let (_user, mut ws, board) = open("move");
     assert!(tree(&ws, &board).lines().contains("2 of 9 done"));
-    assert!(tree(&ws, &board).lines().contains("Click a card"));
+    assert!(tree(&ws, &board).lines().contains("Drag a card"));
     press(&mut ws, &board, "Sell the old sofa");
     assert!(tree(&ws, &board).lines().contains("3 of 9 done"));
+    let carry = Data::map([("card", "van".into())]);
+    let drop = Data::map([
+        ("into", "done".into()),
+        ("phase", "drop".into()),
+        ("carry", carry),
+    ]);
+    ws.send(&board, &board, drop);
+    assert!(tree(&ws, &board).lines().contains("4 of 9 done"));
 
     let (_user, mut ws, verbs) = open("verbs");
     press(&mut ws, &verbs, "tuve");

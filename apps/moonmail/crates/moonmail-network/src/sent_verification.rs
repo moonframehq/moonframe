@@ -6,7 +6,7 @@ use {
     },
     mailparse::MailHeaderMap,
     moonmail_core::{BlobStore, MailboxRole},
-    moonmail_store::{Archive, ArchiveWriterHandle, FileBlobs},
+    moonmail_store::{Archive, ArchiveWriterHandle, FileBlobs, OutboxState, SentCopyState},
     std::{collections::BTreeSet, path::Path},
 };
 
@@ -29,7 +29,7 @@ pub fn repair_sent_copy_with_writer(
 
 fn repair_sent_copy_store(root: &Path, id: i64, store: &mut SyncStore<'_>) -> Result<()> {
     let item = store.reader().outbox_item(id)?;
-    if item.state != "sent" || item.rfc_id.is_none() {
+    if item.state != OutboxState::Sent || item.rfc_id.is_none() {
         return Err(Error::Invalid(
             "Choose an SMTP-accepted message with a tracked Message-ID",
         ));
@@ -123,7 +123,9 @@ pub fn check_sent_copy(
     id: i64,
 ) -> Result<SentCopyCheck> {
     let item = archive.outbox_item(id)?;
-    if item.account != account.email || item.state != "sent" || account.transport != Transport::Imap
+    if item.account != account.email
+        || item.state != OutboxState::Sent
+        || account.transport != Transport::Imap
     {
         return Err(Error::Invalid(
             "Only an accepted message from this IMAP account can be verified",
@@ -167,14 +169,17 @@ pub fn check_sent_copy(
         archive.observed_sent_copy(id, &folder)?;
         return Ok(SentCopyCheck::Verified);
     }
-    if !matches!(item.sent_copy_state.as_str(), "pending" | "verify") {
+    if !matches!(
+        item.sent_copy_state,
+        SentCopyState::Pending | SentCopyState::Verify
+    ) {
         return Ok(SentCopyCheck::Absent);
     }
     // Refuse before claiming, so a mismatched connection records nothing.
     incoming.writable()?;
     let raw = blobs.get(&item.blob)?;
     if !archive.claim_sent_copy(id, &folder)? {
-        return if archive.outbox_item(id)?.sent_copy_state == "verified" {
+        return if archive.outbox_item(id)?.sent_copy_state == SentCopyState::Verified {
             Ok(SentCopyCheck::Verified)
         } else {
             Err(Error::Invalid(
@@ -187,13 +192,17 @@ pub fn check_sent_copy(
         Err(error) => {
             archive.sent_copy_result(
                 id,
-                "unknown",
+                SentCopyState::Unknown,
                 "IMAP filing outcome unknown; check Sent before any further action",
             )?;
             return Err(error);
         },
     };
-    archive.sent_copy_result(id, "confirm", "Filed on server; awaiting read-back")?;
+    archive.sent_copy_result(
+        id,
+        SentCopyState::Confirm,
+        "Filed on server; awaiting read-back",
+    )?;
     let hint = Hint {
         appended: match (receipt.uid_validity, receipt.uids.as_deref()) {
             (Some(epoch), Some([imap_proto::UidSetMember::Uid(uid)])) if epoch > 0 && *uid > 0 => {
@@ -220,7 +229,9 @@ pub(crate) fn check_sent_copy_store(
     id: i64,
 ) -> Result<SentCopyCheck> {
     let item = store.reader().outbox_item(id)?;
-    if item.account != account.email || item.state != "sent" || account.transport != Transport::Imap
+    if item.account != account.email
+        || item.state != OutboxState::Sent
+        || account.transport != Transport::Imap
     {
         return Err(Error::Invalid(
             "Only an accepted message from this IMAP account can be verified",
@@ -266,7 +277,10 @@ pub(crate) fn check_sent_copy_store(
         })?;
         return Ok(SentCopyCheck::Verified);
     }
-    if !matches!(item.sent_copy_state.as_str(), "pending" | "verify") {
+    if !matches!(
+        item.sent_copy_state,
+        SentCopyState::Pending | SentCopyState::Verify
+    ) {
         return Ok(SentCopyCheck::Absent);
     }
     // Refuse before claiming, so a mismatched connection records nothing.
@@ -276,7 +290,7 @@ pub(crate) fn check_sent_copy_store(
     if !store.write_high("claim_sent_copy", move |archive| {
         archive.claim_sent_copy(id, &folder_for_claim)
     })? {
-        return if store.reader().outbox_item(id)?.sent_copy_state == "verified" {
+        return if store.reader().outbox_item(id)?.sent_copy_state == SentCopyState::Verified {
             Ok(SentCopyCheck::Verified)
         } else {
             Err(Error::Invalid(
@@ -290,7 +304,7 @@ pub(crate) fn check_sent_copy_store(
             store.write_high("sent_copy_result", move |archive| {
                 archive.sent_copy_result(
                     id,
-                    "unknown",
+                    SentCopyState::Unknown,
                     "IMAP filing outcome unknown; check Sent before any further action",
                 )
             })?;
@@ -298,7 +312,11 @@ pub(crate) fn check_sent_copy_store(
         },
     };
     store.write_high("sent_copy_result", move |archive| {
-        archive.sent_copy_result(id, "confirm", "Filed on server; awaiting read-back")
+        archive.sent_copy_result(
+            id,
+            SentCopyState::Confirm,
+            "Filed on server; awaiting read-back",
+        )
     })?;
     let hint = Hint {
         appended: match (receipt.uid_validity, receipt.uids.as_deref()) {

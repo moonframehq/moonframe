@@ -43,8 +43,8 @@
 use {
     super::session::VaultSession,
     crate::{
-        Actor, Error, History, Saved, briefing, proposals,
-        wiki::{self, Touched},
+        Actor, ChangeKind, Error, History, Saved, briefing, proposals,
+        wiki::{self, Operation, Touched},
     },
     serde::{Deserialize, Serialize},
     serde_json::{Value, json},
@@ -59,6 +59,7 @@ use {
 mod brief;
 mod file_back;
 mod spelling;
+mod status;
 mod view;
 // keep-sorted end
 
@@ -67,6 +68,7 @@ pub(super) mod run_lock;
 #[cfg(test)]
 mod tests;
 
+use status::Status;
 pub(super) use view::view;
 
 /// Where the runs are kept, in the vault's own folder (not synced by git).
@@ -124,12 +126,11 @@ pub(super) struct Proposed {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(super) struct Run {
     pub id: String,
-    pub op: String,
+    pub op: Operation,
     pub title: String,
     pub day: String,
     pub started_ms: u64,
-    /// `running`, `review`, `accepted`, `rejected`, `undone`, `interrupted`.
-    pub status: String,
+    pub status: Status,
     /// The commit as it began, which its drafts are proposed against.
     #[serde(default)]
     pub start: Option<String>,
@@ -163,10 +164,7 @@ fn save(root: &Path, runs: &mut Vec<Run>) -> Result<(), Error> {
     // The oldest decided runs go first: one still waiting on the person
     // stays reachable however many come after it.
     while runs.len() > MAX_RUNS {
-        let Some(at) = runs
-            .iter()
-            .position(|run| !matches!(run.status.as_str(), "review" | "running"))
-        else {
+        let Some(at) = runs.iter().position(|run| !run.status.open()) else {
             break;
         };
         runs.remove(at);
@@ -199,6 +197,14 @@ fn read(vault: &VaultSession, path: &str) -> Result<Option<String>, Error> {
     }
 }
 
+/// What writing a file whose text was `before` does to it.
+fn written(before: Option<&str>) -> ChangeKind {
+    if before.is_some() {
+        return ChangeKind::Modified;
+    }
+    ChangeKind::Added
+}
+
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or("").trim()
 }
@@ -224,7 +230,7 @@ pub(super) fn act(vault: &VaultSession, message: &Value, today: &str) -> Result<
         let abandon = message.get("abandon").and_then(Value::as_bool) == Some(true);
         if !runs
             .iter()
-            .any(|run| run.id == id && run.status == "running")
+            .any(|run| run.id == id && run.status == Status::Running)
         {
             return Err(Error::Invalid(format!("no wiki run {id} going")));
         }
@@ -259,9 +265,9 @@ pub(super) fn act(vault: &VaultSession, message: &Value, today: &str) -> Result<
             .unwrap_or_default();
         accept(vault, &mut runs, id, &reviewed)?
     } else if let Some(id) = message.get("reject").and_then(Value::as_str) {
-        take_back(vault, &mut runs, id, "review", "rejected")?
+        take_back(vault, &mut runs, id, Status::Review, Status::Rejected)?
     } else if let Some(id) = message.get("undo").and_then(Value::as_str) {
-        take_back(vault, &mut runs, id, "accepted", "undone")?
+        take_back(vault, &mut runs, id, Status::Accepted, Status::Undone)?
     } else {
         return Err(Error::Invalid("unknown wiki message".to_string()));
     };
@@ -276,16 +282,16 @@ fn begin(
     title: &str,
     today: &str,
 ) -> Result<Value, Error> {
-    if !matches!(op, "brief" | "ingest" | "lint" | "query") {
+    let Some(op) = Operation::parse(op) else {
         return Err(Error::Invalid(format!("no wiki operation {op:?}")));
-    }
+    };
     if title.is_empty() || title.len() > 400 {
         return Err(Error::Invalid("a run needs a title".to_string()));
     }
     let now = now_ms();
     let going: Vec<String> = runs
         .iter()
-        .filter(|run| run.status == "running")
+        .filter(|run| run.status == Status::Running)
         .map(|run| run.id.clone())
         .collect();
     for id in going {
@@ -312,11 +318,11 @@ fn begin(
     vault.hold_wiki(true);
     runs.push(Run {
         id: id.clone(),
-        op: op.to_string(),
+        op,
         title: title.to_string(),
         day: today.to_string(),
         started_ms: now,
-        status: "running".to_string(),
+        status: Status::Running,
         start,
         ..Run::default()
     });
@@ -436,9 +442,9 @@ fn settle(
             }
         }
         let change = match (&before, &after) {
-            (None, _) => "added",
-            (Some(_), None) => "deleted",
-            (Some(_), Some(_)) => "modified",
+            (None, _) => ChangeKind::Added,
+            (Some(_), None) => ChangeKind::Deleted,
+            (Some(_), Some(_)) => ChangeKind::Modified,
         };
         if let Some(after) = &after {
             warnings.extend(wiki::provenance_problems(&path, after));
@@ -449,10 +455,7 @@ fn settle(
                 }
             }
         }
-        pages.push(Touched {
-            path,
-            change: change.to_string(),
-        });
+        pages.push(Touched { path, change });
     }
     Ok(pages)
 }
@@ -466,7 +469,7 @@ fn finish(
 ) -> Result<Value, Error> {
     let at = runs
         .iter()
-        .position(|run| run.id == id && run.status == "running")
+        .position(|run| run.id == id && run.status == Status::Running)
         .ok_or_else(|| Error::Invalid(format!("no wiki run {id} going")))?;
     // What a person changed elsewhere meanwhile (log.md, their notes) is
     // theirs, recorded before the run's commit can take it in.
@@ -474,7 +477,7 @@ fn finish(
     let head = history(vault)?.head_oid()?;
     let mut warnings = Vec::new();
     let mut pages = settle(vault, id, &head, &mut warnings)?;
-    let message = wiki::commit_message(&runs[at].op, &runs[at].title);
+    let message = wiki::commit_message(runs[at].op, &runs[at].title);
     // A run cut short leaves its drafts unproposed.
     if !abandon {
         let reason = format!("Drafted by the run {message}");
@@ -485,14 +488,14 @@ fn finish(
     let changed = pages.iter().any(|page| page.path != "log.md") || !proposals.is_empty();
     // What it tried and was refused (a page it deleted) is shown too.
     let noted = changed || !warnings.is_empty();
-    if !noted && (abandon || runs[at].op == "query") {
-        runs[at].status = "dropped".to_string();
+    if !noted && (abandon || runs[at].op == Operation::Query) {
+        runs[at].status = Status::Dropped;
         return Ok(json!({ "dropped": true, "run": id }));
     }
     let mut proposed: Vec<String> = proposals.iter().map(|p| p.path.clone()).collect();
     proposed.sort();
     proposed.dedup();
-    let entry = wiki::log_entry(today, &runs[at].op, &runs[at].title, &pages, &proposed);
+    let entry = wiki::log_entry(today, runs[at].op, &runs[at].title, &pages, &proposed);
     let log = read(vault, "log.md")?;
     vault.write_unrecorded(
         "log.md",
@@ -502,12 +505,7 @@ fn finish(
     if !pages.iter().any(|page| page.path == "log.md") {
         pages.push(Touched {
             path: "log.md".to_string(),
-            change: if log.is_some() {
-                "modified"
-            } else {
-                "added"
-            }
-            .to_string(),
+            change: written(log.as_deref()),
         });
     }
     let run = &mut runs[at];
@@ -523,11 +521,10 @@ fn finish(
     let paths: Vec<&str> = run.pages.iter().map(|page| page.path.as_str()).collect();
     run.commit = vault.commit_run(&paths, Actor::Assistant, &message)?;
     run.status = if noted {
-        "review"
+        Status::Review
     } else {
-        "accepted"
-    }
-    .to_string();
+        Status::Accepted
+    };
     Ok(json!({ "record": summary(run) }))
 }
 
@@ -543,7 +540,7 @@ pub(super) fn recover(vault: &mut VaultSession) {
     let mut runs = load(&root);
     let going: Vec<String> = runs
         .iter()
-        .filter(|run| run.status == "running")
+        .filter(|run| run.status == Status::Running)
         .map(|run| run.id.clone())
         .collect();
     let mut failed = false;
@@ -577,7 +574,7 @@ fn salvage(vault: &VaultSession, runs: &mut [Run], id: &str, why: &str) -> Resul
     let mut warnings = Vec::new();
     let pages = settle(vault, id, &head, &mut warnings)?;
     let paths: Vec<&str> = pages.iter().map(|page| page.path.as_str()).collect();
-    let message = format!("{} (cut short)", wiki::commit_message(&run.op, &run.title));
+    let message = format!("{} (cut short)", wiki::commit_message(run.op, &run.title));
     run.commit = if paths.is_empty() {
         None
     } else {
@@ -586,11 +583,10 @@ fn salvage(vault: &VaultSession, runs: &mut [Run], id: &str, why: &str) -> Resul
     run.parent = head;
     run.proposals = pending(vault, id)?;
     run.status = if run.commit.is_some() || !run.proposals.is_empty() {
-        "review"
+        Status::Review
     } else {
-        "interrupted"
-    }
-    .to_string();
+        Status::Interrupted
+    };
     run.pages = pages;
     run.warnings.push(format!(
         "The run was cut short ({why}): what it wrote is kept as the assistant's, for you to review."
@@ -605,7 +601,7 @@ fn salvage(vault: &VaultSession, runs: &mut [Run], id: &str, why: &str) -> Resul
 /// for review. When not, its log entry goes, as a cut-short run leaves none.
 fn finished(vault: &VaultSession, run: &mut Run) -> Result<bool, Error> {
     let history = history(vault)?;
-    let message = wiki::commit_message(&run.op, &run.title);
+    let message = wiki::commit_message(run.op, &run.title);
     let mut meant: Vec<String> = run.pages.iter().map(|page| page.path.clone()).collect();
     meant.sort();
     // Back from the newest commit to the one the run was recorded against:
@@ -635,11 +631,10 @@ fn finished(vault: &VaultSession, run: &mut Run) -> Result<bool, Error> {
             || !run.proposals.is_empty()
             || !run.warnings.is_empty();
         run.status = if changed {
-            "review"
+            Status::Review
         } else {
-            "accepted"
-        }
-        .to_string();
+            Status::Accepted
+        };
         return Ok(true);
     }
     if let Some(log) = read(vault, "log.md")?
@@ -719,7 +714,7 @@ fn accept(
     id: &str,
     reviewed: &[&str],
 ) -> Result<Value, Error> {
-    let run = find(runs, id, "review")?;
+    let run = find(runs, id, Status::Review)?;
     if vault.wiki_held() {
         return Err(Error::Invalid(
             "a wiki run is going; decide this one once it ends".to_string(),
@@ -732,7 +727,7 @@ fn accept(
     if run.accept_parent.is_none() {
         run.accept_parent = parent.clone();
     }
-    let message = format!("Accept {}", wiki::commit_message(&run.op, &run.title));
+    let message = format!("Accept {}", wiki::commit_message(run.op, &run.title));
     let mut applied: Vec<String> = Vec::new();
     let mut failed = false;
     for (file, proposal) in proposals::proposal_files(vault.root(), Some(id))? {
@@ -797,7 +792,7 @@ fn accept(
     }
     run.accepted = head;
     if !failed {
-        run.status = "accepted".to_string();
+        run.status = Status::Accepted;
     }
     Ok(json!({ "record": summary(run), "warnings": run.warnings }))
 }
@@ -809,8 +804,8 @@ fn take_back(
     vault: &VaultSession,
     runs: &mut [Run],
     id: &str,
-    from: &str,
-    to: &str,
+    from: Status,
+    to: Status,
 ) -> Result<Value, Error> {
     let run = find(runs, id, from)?;
     if vault.wiki_held() {
@@ -849,12 +844,12 @@ fn take_back(
         touched.push(path.to_string());
         Ok(())
     };
-    let verb = if to == "rejected" {
+    let verb = if to == Status::Rejected {
         "Reject"
     } else {
         "Undo"
     };
-    let message = format!("{verb} {}", wiki::commit_message(&run.op, &run.title));
+    let message = format!("{verb} {}", wiki::commit_message(run.op, &run.title));
     // The person's pages first, as they were before the proposals they
     // accepted, the newest accept first, each page once per accept; then
     // the run's own pages, as they were before it. Each group is committed
@@ -903,12 +898,12 @@ fn take_back(
     }
     let paths: Vec<&str> = touched.iter().map(String::as_str).collect();
     vault.commit_run(&paths, Actor::Assistant, &message)?;
-    run.status = to.to_string();
+    run.status = to;
     run.warnings.extend(warnings.iter().cloned());
     Ok(json!({ "record": summary(run), "warnings": warnings }))
 }
 
-fn find<'a>(runs: &'a mut [Run], id: &str, status: &str) -> Result<&'a mut Run, Error> {
+fn find<'a>(runs: &'a mut [Run], id: &str, status: Status) -> Result<&'a mut Run, Error> {
     runs.iter_mut()
         .find(|run| run.id == id)
         .filter(|run| run.status == status)

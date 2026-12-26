@@ -18,6 +18,7 @@ use {
         store::SyncStore,
     },
     moonmail_core::FolderChange,
+    moonmail_store::{DeletionState, KeywordState, OperationState, TransferKind},
     reqwest::Method,
     serde_json::{Value, json},
 };
@@ -366,7 +367,7 @@ impl Client {
             }
             for op in ops {
                 after = op.id;
-                if op.state != "queued" || op.epoch != 0 {
+                if op.state != KeywordState::Queued || op.epoch != 0 {
                     continue;
                 }
                 boundary()?;
@@ -472,9 +473,9 @@ impl Client {
                 if dest != ALL_MAIL_ID {
                     add.push(dest);
                 }
-                if op.kind == "move" && source != dest && source != ALL_MAIL_ID {
+                if op.kind == TransferKind::Move && source != dest && source != ALL_MAIL_ID {
                     remove.push(source);
-                } else if op.kind == "move" && dest == ALL_MAIL_ID {
+                } else if op.kind == TransferKind::Move && dest == ALL_MAIL_ID {
                     remove.push(LABEL_INBOX);
                 }
                 if add.is_empty() && remove.is_empty() {
@@ -595,7 +596,7 @@ impl Client {
                         .write_low("claim_expunge", move |archive| archive.claim_expunge(op_id))?
                     {
                         store.write_low("finish_expunge", move |archive| {
-                            archive.finish_expunge(op_id, "stale")
+                            archive.finish_expunge(op_id, DeletionState::Stale)
                         })?;
                     }
                     continue;
@@ -611,7 +612,7 @@ impl Client {
                                 archive.claim_expunge(op_id)
                             })? {
                                 store.write_low("finish_expunge", move |archive| {
-                                    archive.finish_expunge(op_id, "stale")
+                                    archive.finish_expunge(op_id, DeletionState::Stale)
                                 })?;
                             }
                             continue;
@@ -622,7 +623,7 @@ impl Client {
                             archive.claim_expunge(op_id)
                         })? {
                             store.write_low("finish_expunge", move |archive| {
-                                archive.finish_expunge(op_id, "done")
+                                archive.finish_expunge(op_id, DeletionState::Done)
                             })?;
                         }
                         continue;
@@ -635,12 +636,12 @@ impl Client {
                 match self.delete_message(access, &op.remote_id, Lane::Now) {
                     Ok(()) | Err(GmailError::NotFound) => {
                         store.write_low("finish_expunge", move |archive| {
-                            archive.finish_expunge(op_id, "done")
+                            archive.finish_expunge(op_id, DeletionState::Done)
                         })?;
                     },
                     Err(GmailError::Rejected) => {
                         store.write_low("finish_expunge", move |archive| {
-                            archive.finish_expunge(op_id, "unsupported")
+                            archive.finish_expunge(op_id, DeletionState::Unsupported)
                         })?;
                     },
                     Err(error) => return Err(error.into()),
@@ -659,14 +660,14 @@ fn draft_payload(raw: &[u8], thread_id: Option<&str>) -> Value {
     json!({ "message": Value::Object(message) })
 }
 
-fn operation_result(result: &Result<()>) -> (&'static str, &'static str) {
+fn operation_result(result: &Result<()>) -> (OperationState, &'static str) {
     match result {
-        Ok(()) => ("done", "Gmail acknowledged the change"),
+        Ok(()) => (OperationState::Done, "Gmail acknowledged the change"),
         Err(GmailError::Rejected | GmailError::NotFound | GmailError::Unauthorized) => {
-            ("failed", "Gmail rejected the change")
+            (OperationState::Failed, "Gmail rejected the change")
         },
         Err(_) => (
-            "unknown",
+            OperationState::Unknown,
             "Gmail response was interrupted; inspect the label before retrying",
         ),
     }
