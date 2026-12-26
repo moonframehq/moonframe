@@ -30,6 +30,7 @@ mod interactions;
 mod maps;
 mod markdown;
 mod motion;
+mod received_carry;
 #[cfg(all(not(feature = "sealed"), any(target_os = "macos", target_os = "linux")))]
 mod relay;
 mod reload;
