@@ -36,6 +36,68 @@ type Props = {
 	panel: { open: boolean, width: number, lit: boolean }?,
 }
 
+-- Takes no place until `shown`, then pops in. The seat is drawn before, so
+-- that the first time animates; a new `key` draws what already shows at once.
+-- The children stay while hidden, to hear what is sent to them.
+local function popping(key: string, shown: any, ...: any): Element
+	return ui.row {
+		key = key,
+		float = if shown then nil else "top-left",
+		gap = "none",
+		shrink = false,
+		ui.row { key = "seat", width = 0, shrink = false },
+		ui.row {
+			key = if shown then "shown" else "held",
+			class = if shown then "bar-pop" else nil,
+			gap = "none",
+			shrink = false,
+			align = "center",
+			...,
+		},
+	}
+end
+
+-- Nothing until there is a schedule, or one to review or read.
+local function schedules_button(schedules: any): Element
+	local pending = schedules.pending > 0
+	local shown = (schedules.count or 0) > 0 or pending or schedules.unread or schedules.attention
+	return popping("schedules", shown, shown and icon_button {
+		icon = "calendar-clock",
+		size = "small",
+		tooltip = if pending then "Review schedules" elseif schedules.unread then "New scheduled results" else "Schedules",
+		active = pending or schedules.unread or schedules.attention,
+		msg = { activity = "schedules" },
+	})
+end
+
+-- What the chat `id` has to act on: a first reply to keep, and a reply or a
+-- failure to send. Before that, its star and share buttons have nothing to do.
+local function progress(service: any, id: string): (boolean, boolean)
+	for _, record in (service and service.chats) or {} do
+		if record.id ~= id then
+			continue
+		end
+		local view = record.view
+		local asked, replied, over = 0, false, false
+		for _, row in (view and view.rows) or {} do
+			if row.type == "user" then
+				asked += 1
+			elseif row.type == "answer" and not row.streaming then
+				replied = true
+			elseif row.type == "turn" then
+				over = true
+			end
+		end
+		-- The first turn may write between its tools: wait for it to end.
+		local kept = replied and (view.status ~= "working" or asked > 1)
+		local failed = record.status == "failed"
+			or record.status == "ended"
+			or (view ~= nil and (view.status == "failed" or view.status == "exited"))
+		return kept, kept or failed or over
+	end
+	return false, false
+end
+
 return component {
 	title = "Simple Bar",
 	category = "Simple",
@@ -71,6 +133,10 @@ return component {
 		local config = unread > 0 and app.config
 		local schedules = service and service.scheduler
 		local mac = app.window ~= nil and app.window.platform == "macos"
+		local kept, sendable = false, false
+		if chat then
+			kept, sendable = progress(service, chat.id)
+		end
 		-- Each with the icon of the window its agent wrote.
 		local icons: { [string]: string? } = {}
 		for _, kind in app.kinds or {} do
@@ -108,20 +174,19 @@ return component {
 			props.hidden and icon_button { icon = "eye", size = "small", tooltip = "Show the window again (⌘\\)", msg = "alone" },
 			props.places and window_places(props.places),
 			chat and versions and ui_bookmark { id = `versions-{chat.n}`, hidden = props.listed, chat = chat.id, title = chat.title, mod = chat.mod, version = versions.version, busy = versions.busy, icon = versions.icon },
-			star and chat_star { chat = star.id, on = star.on },
+			star and popping(`star-{if chat then chat.n else 0}`, star.on or kept, chat_star { chat = star.id, on = star.on }),
 			simple_ideas { id = "ideas", app = app, found = "ideas", topics = props.topics or {} },
 			-- Drawn in Earlier Chats too, to hear an agent open them from there.
-			chat and chat_share { id = `share-{chat.n}`, hidden = props.listed, chat = chat.id, title = chat.title, mod = chat.mod, mac = mac },
-			chat and chat_export { id = `export-{chat.n}`, hidden = props.listed, chat = chat.id, title = chat.title, mac = mac },
+			-- One place for both: the export's panel has no button of its own.
+			chat and popping(
+				`sharing-{chat.n}`,
+				not props.listed and sendable,
+				chat_share { id = `share-{chat.n}`, hidden = props.listed or not sendable, chat = chat.id, title = chat.title, mod = chat.mod, mac = mac },
+				chat_export { id = `export-{chat.n}`, hidden = props.listed, chat = chat.id, title = chat.title, mac = mac }
+			),
 			app.accounts and account_asks { accounts = app.accounts, chats = props.topics or {}, live = (service and service.chats) or {} },
 			memories { id = "memories", memories = app.memories, titles = titles, name = "Simple", room = { width = 680, height = 640 }, opened = "tools-open", closed = "tools-closed" },
-			schedules and icon_button {
-				icon = "calendar-clock",
-				size = "small",
-				tooltip = if schedules.pending > 0 then "Review schedules" elseif schedules.unread then "New scheduled results" else "Schedules",
-				active = schedules.pending > 0 or schedules.unread or schedules.attention,
-				msg = { activity = "schedules" },
-			},
+			schedules and schedules_button(schedules),
 			mcp_servers { id = "tools", mcp = app.mcp },
 			history_button { open = props.listed, unread = unread, show_count = config and config.show_unread_count },
 			icon_button { icon = "square-pen", size = "small", tooltip = "New chat (⌘N)", msg = "new" },

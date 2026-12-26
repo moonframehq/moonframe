@@ -152,7 +152,7 @@ return component {
 
 	build = function(props: Props, state: State)
 		if props.hidden then
-			return ui.row { width = 0, shrink = false }
+			return ui.row { float = "top-left", width = 0, shrink = false }
 		end
 		return ui.popover {
 			open = state.open,
