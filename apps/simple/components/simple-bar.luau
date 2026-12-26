@@ -42,7 +42,8 @@ type Props = {
 local function popping(key: string, shown: any, ...: any): Element
 	return ui.row {
 		key = key,
-		float = if shown then nil else "top-left",
+		-- At the right, where a panel opened from here still shows well.
+		float = if shown then nil else "top-right",
 		gap = "none",
 		shrink = false,
 		ui.row { key = "seat", width = 0, shrink = false },
@@ -78,22 +79,13 @@ local function progress(service: any, id: string): (boolean, boolean)
 			continue
 		end
 		local view = record.view
-		local asked, replied, over = 0, false, false
-		for _, row in (view and view.rows) or {} do
-			if row.type == "user" then
-				asked += 1
-			elseif row.type == "answer" and not row.streaming then
-				replied = true
-			elseif row.type == "turn" then
-				over = true
-			end
-		end
+		-- Not from `view.rows`, which drops the older ones of a long chat.
 		-- The first turn may write between its tools: wait for it to end.
-		local kept = replied and (view.status ~= "working" or asked > 1)
+		local kept = view ~= nil and view.answered == true and (view.status ~= "working" or view.ended == true)
 		local failed = record.status == "failed"
 			or record.status == "ended"
 			or (view ~= nil and (view.status == "failed" or view.status == "exited"))
-		return kept, kept or failed or over
+		return kept, kept or failed or (view ~= nil and view.ended == true)
 	end
 	return false, false
 end
@@ -174,14 +166,14 @@ return component {
 			props.hidden and icon_button { icon = "eye", size = "small", tooltip = "Show the window again (⌘\\)", msg = "alone" },
 			props.places and window_places(props.places),
 			chat and versions and ui_bookmark { id = `versions-{chat.n}`, hidden = props.listed, chat = chat.id, title = chat.title, mod = chat.mod, version = versions.version, busy = versions.busy, icon = versions.icon },
-			star and popping(`star-{if chat then chat.n else 0}`, star.on or kept, chat_star { chat = star.id, on = star.on }),
+			star and popping(`star-{if chat then chat.n else 0}`, star.on or kept, (star.on or kept) and chat_star { chat = star.id, on = star.on }),
 			simple_ideas { id = "ideas", app = app, found = "ideas", topics = props.topics or {} },
 			-- Drawn in Earlier Chats too, to hear an agent open them from there.
 			-- One place for both: the export's panel has no button of its own.
 			chat and popping(
 				`sharing-{chat.n}`,
 				not props.listed and sendable,
-				chat_share { id = `share-{chat.n}`, hidden = props.listed or not sendable, chat = chat.id, title = chat.title, mod = chat.mod, mac = mac },
+				chat_share { id = `share-{chat.n}`, hidden = props.listed, bare = not sendable, chat = chat.id, title = chat.title, mod = chat.mod, mac = mac },
 				chat_export { id = `export-{chat.n}`, hidden = props.listed, chat = chat.id, title = chat.title, mac = mac }
 			),
 			app.accounts and account_asks { accounts = app.accounts, chats = props.topics or {}, live = (service and service.chats) or {} },

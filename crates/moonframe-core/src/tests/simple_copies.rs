@@ -360,3 +360,22 @@ fn non_table_received_tab_props_do_not_break_simple() {
         .expect("received window mounts");
     assert_eq!(theirs.error(), None);
 }
+
+#[test]
+fn a_chat_with_no_reply_yet_has_no_star_and_still_sends_a_copy_when_asked() {
+    let (_user, mut ws) = simple(&Entries::default());
+    let (to, msg) = ws
+        .agent_command(SHELL, "show_chat", Some("1:a"), false)
+        .unwrap();
+    ws.send(&to, &to, msg);
+    let drawn = |ws: &Workspace, key| format!("{:?}", ws.slot(key).unwrap().view().unwrap());
+    let bar = drawn(&ws, SHELL);
+    assert!(bar.contains("Home"), "{bar}");
+    assert!(!bar.contains("Add to favorites"), "{bar}");
+    assert!(!drawn(&ws, SHARE).contains("Send a copy"));
+    // As File > Send a Copy does.
+    ws.send(SHARE, SHARE, "open".into());
+    let panel = drawn(&ws, SHARE);
+    assert!(panel.contains("Nothing they do comes back"), "{panel}");
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
