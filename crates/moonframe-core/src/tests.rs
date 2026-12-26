@@ -110,6 +110,7 @@ mod sign_in;
 mod simple;
 mod simple_accounts;
 mod simple_agents;
+mod simple_app_go;
 mod simple_apps;
 mod simple_asks;
 mod simple_calendars;

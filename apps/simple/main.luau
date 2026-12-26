@@ -31,7 +31,7 @@ type Chat = { n: number, window: number, chat: string, title: string?, room: num
 
 type State = {
 	-- The app shown over the chats, and those opened once.
-	app: string?,
+	app: string?, from: any?, -- `from`: the way back, as components/app-go says
 	seen: { [string]: boolean },
 	current: number?, -- the chat shown, nil for a new one
 	copy: string?, -- from `app.chat.copies`
@@ -358,9 +358,9 @@ local function fresh(state: State)
 end
 
 -- Shows a saved UI beside a new chat, which starts on it.
-local function open_saved(state: State, id: string): { any }
+local function open_saved(state: State, id: string, from: any?): { any }
 	fresh(state)
-	state.opened = id
+	state.opened, state.from = id, from
 	state.alone = false
 	state.history = false
 	state.roomy = true
@@ -592,10 +592,10 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif type(msg) ~= "table" then
 		return nil, nil
 	elseif msg.activity ~= nil then
-		state.app = msg.activity or nil
+		state.app, state.from = msg.activity or nil, msg.from
 		if state.app then
 			state.seen[state.app], state.history = true, false
-			return state, { { to = "app:grow", msg = { width = CHAT.width + RAIL, height = CHAT.height } } }
+			return state, { { to = "app:grow", msg = { width = CHAT.width + RAIL, height = CHAT.height } }, { to = "app-chat#app-chat", msg = "rekey" } }
 		end
 	elseif msg.keep or msg.drop then
 		if msg.drop == state.app then state.app = nil end
@@ -659,7 +659,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg.past then
 		state.shelf = msg.past == "saved"
 	elseif msg.open_ui then
-		return state, open_saved(state, msg.open_ui)
+		return state, open_saved(state, msg.open_ui, msg.from)
 	elseif msg.start_with or msg.save_home or msg.home_snapshot or msg.action == "save_ui" or msg.action == "delete_ui" then
 		return state, home_requests { state = state, msg = msg } :: any
 	elseif msg.seed ~= nil then
@@ -678,6 +678,8 @@ local function step(state: State, msg: any): (State?, { any }?)
 		state.ideas = msg.ideas
 	elseif msg.topic == "simple/open" then
 		return state, asked(state, msg.value)
+	elseif msg.topic == "simple/go" or msg.go then -- components/app-go checks it; a window's ask is kept, so cleared
+		return state, { { to = "app-go#go", msg = msg.go or msg.value }, msg.value and { to = "topic:simple/go", msg = false } or nil }
 	elseif msg.topic == "app/suggested" then
 		local last = state.suggested
 		-- For the new chat, if none is shown: a copy or an example may be over it.
@@ -845,7 +847,7 @@ return mod<<State>> {
 		return state, sends
 	end,
 
-	subscribe = { "app/window", "simple/open", "app/suggested" },
+	subscribe = { "app/window", "simple/open", "simple/go", "app/suggested" },
 
 	-- While no text field has the keyboard: a chat's window may have a ⌘F of
 	-- its own.
@@ -947,9 +949,9 @@ return mod<<State>> {
 		local with_panel = math.max(beside_panel, rail + (if sidebar then SIDEBAR else 0) + CHAT.width) + PANEL
 		-- Over the window and the panel alike.
 		local bar = if open
-			then app_bar { app = open, lights = lights, accounts = app.accounts, chats = state.chats, live = app.chat and app.chat.chats }
+			then app_bar { app = open, back = state.from, lights = lights, accounts = app.accounts, chats = state.chats, live = app.chat and app.chat.chats }
 			else simple_bar {
-				app = app,
+				app = app, back = state.opened and state.from,
 				left = (framed or not sidebar) and ui.row { align = "center", lights, toggle },
 				favorites = if empty and not state.history then state.favorites else nil,
 				title = if custom then custom.name else title,
@@ -993,7 +995,7 @@ return mod<<State>> {
 			open = open,
 			state = state,
 			status = line,
-			window = app.window,
+			window = app.window, saved = app.chat and app.chat.saved, mods = app.mods, ready = app.chat ~= nil,
 		}
 	end,
 }

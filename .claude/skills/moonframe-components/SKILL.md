@@ -2223,6 +2223,7 @@ activity_timeline {
 | `placeholder` | the composer's grey text |
 | `remote_brief` | the `brief` of an agent there, as what is said of this computer is not true of it; `{machine}` in it becomes that one's name |
 | `room` | sent when more shows than the empty field on its line (a menu, files, a longer prompt, the chat starting), for a window that opens only as high as that |
+| `sending` | sent to the mod as a first prompt asks for a new chat, before `started` says it did |
 | `start` | more for the `start` a first prompt sends (such as `seed`), but not for `warm` |
 | `started` | sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, `prompt` to its first words and `state` to what a `seed` keeps |
 | `suggested` | what the app's shell heard on `app/suggested`, { n, text, by }: an installed package's words for the box, which the user sends |
@@ -2474,12 +2475,12 @@ chat_box { typed = true, usage = { cost = "$0.10", percent = 7, text = "14.1k / 
 | Prop | Meaning |
 | --- | --- |
 | `agent` | before it starts, the agent they are for; sent back as `picks_for` |
-| `compact` | only their values, as small text with no boxes or icons, for one quiet line; whether it asks is an icon there while it does, and words once it does not |
+| `compact` | only their values, as small text with no boxes or icons, for one quiet line; whether it asks is an icon alone: a shield while it does, a highlighted bolt once it does not |
 | `controls` | the chat's `view`, or `app.chat.controls[agent]` before it starts: { mode?, model?, effort?, settings, auto_accept? } |
 | `open` | the open dropdown: "mode", "model", "effort" or "setting-<id>" |
 | `picks` | before it starts, what was picked: { mode?, settings? = { [id] = value }, auto_accept? }, as `start` takes them |
 
-**Styles:** `.chat-controls-auto-accept` `.chat-controls-quiet`
+**Styles:** `.chat-controls-auto-accept` `.chat-controls-quiet` `.chat-controls-quiet-auto-accept` `.chat-controls-quiet-auto-accept:hover`
 
 ```lua
 local chat_controls = use "chat-controls"
@@ -2711,7 +2712,7 @@ chat_question { id = "example", permission = { id = 1, question = { header = "Ta
 
 #### `chat-rows`
 
-**Chat Rows.** The functions that read the rows of a conversation: which draws a diagram's card, and which came before; it draws nothing.
+**Chat Rows.** The functions that read the rows of a conversation: which draws a diagram's card, which came before, and the slash commands a draft completes; it draws nothing.
 
 **When:** Inside `agent-chat` only, or a transcript of your own look.
 
