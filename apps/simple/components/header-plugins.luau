@@ -204,8 +204,10 @@ return component {
 
 	subscribe = { "simple/header/*" },
 
-	init = function(previous: any): State
-		return { pins = (previous and previous.pins) or {}, menu = false, open = nil, status = {} }
+	init = function(previous: any): any
+		local state: State = { pins = (previous and previous.pins) or {}, menu = false, open = nil, status = {} }
+		-- The app may have been quit with a panel open, and topics are kept.
+		return state, { { to = "topic:simple/header-open", msg = false } }
 	end,
 
 	update = function(state: State, msg: any, props: Props): (State?, { any }?)

@@ -210,3 +210,17 @@ fn no_other_mod_drives_the_memories() {
     let out = ws.take_outbox();
     assert!(!out.iter().any(|(to, ..)| to == "memories"), "{out:?}");
 }
+
+#[test]
+fn a_panel_open_as_the_app_quit_is_not_open_in_the_next_run() {
+    let (_dir, mut ws) = with_memories();
+    // What the last run left in the topic, before the header is drawn anew.
+    ws.send(SHELL, "topic:simple/header-open", MEMORIES.into());
+    assert_eq!(state(&ws, MEMORIES, "open"), Some(true.into()));
+    ws.reload();
+    fine(&ws);
+    assert_eq!(state(&ws, MEMORIES, "open"), Some(false.into()));
+    publish(&mut ws, vec![memory("1", false)]);
+    publish(&mut ws, vec![memory("2", false), memory("1", false)]);
+    assert!(header(&ws).contains("Memories, 1 new"));
+}
