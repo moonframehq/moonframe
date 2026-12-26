@@ -82,6 +82,9 @@ pub(crate) fn shown(
     };
     let mut view = prepare(whole, limits);
     clock(&mut view, now_ms);
+    if limits.subagents > 0 {
+        view.opened = chat.opened.steps(whole);
+    }
     let mut fields = vec![("view", serde_json::to_value(view).unwrap_or_default())];
     if let Some(entries) = raw {
         fields.push(("transcript", transcript(whole, entries)));

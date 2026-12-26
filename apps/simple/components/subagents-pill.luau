@@ -1,0 +1,130 @@
+-- A chat's sub-agents over its message box: a pill that counts them, and on a
+-- click those running and the last few that ended. All of them, however many a
+-- long chat had, are in the panel (components/subagents-panel).
+
+local subagent_row = use "subagent-row"
+
+type Props = { id: string?, chat: string, agents: { any }, before: number?, to: string? }
+type State = { open: boolean }
+
+-- Ended ones listed, and how high the list grows before it scrolls: a new
+-- chat's window is 480 high.
+local RECENT = 3
+local HEIGHT = 280
+
+local function heading(text: string): Element
+	return ui.text { text, size = "small", tone = "muted", class = "subagents-heading" }
+end
+
+return component {
+	title = "Sub-agents Pill",
+	category = "Simple",
+	icon = "bot",
+	description = "How many sub-agents a chat has had, over its message box; a click lists those running and the last few that ended.",
+	when = "Simple's chat only: the shell hears `{ subagents = chat, pick }` and shows them in the panel.",
+	props = {
+		["id"] = "one per chat",
+		["chat"] = "the chat's id",
+		["agents"] = "its view's `subagents`",
+		["before"] = "its view's `subagents_before`",
+		["to"] = "who shows them all (default the shell)",
+	},
+	styles = {
+		[".subagents-pill"] = { padding = { 3, 10 }, radius = 999, gap = 6, border = "all", border_color = "border", color = "muted-foreground" },
+		[".subagents-pill:hover"] = { background = "list-hover", color = "foreground" },
+		[".subagents-pill:selected"] = { background = "secondary", color = "foreground" },
+		[".subagents-heading"] = { padding = { 6, 8, 2, 8 } },
+		[".subagents-all"] = { padding = { 6, 8 }, radius = 7, gap = 6 },
+		[".subagents-all:hover"] = { background = "list-hover" },
+	},
+	example = {
+		id = "example",
+		chat = "a",
+		agents = {
+			{ call_id = "a", label = "Compare driving routes", status = "done", detail = "Going north to south saves 18 minutes.", took = "1m 20s" },
+			{ call_id = "b", label = "Find parking near each stop", status = "running", detail = "Searching: street parking", took = "1m 05s" },
+		},
+	},
+
+	init = function(previous: State?, _props: any, restored: boolean): State
+		return if previous and not restored then previous else { open = false }
+	end,
+
+	update = function(state: State, msg: any, props: Props): (State?, { any }?)
+		if msg == "toggle" then
+			state.open = not state.open
+			return state, nil
+		elseif msg == "close" then
+			state.open = false
+			return state, nil
+		elseif type(msg) == "table" and msg.show ~= nil then
+			state.open = false
+			return state, { { to = props.to or "shell", msg = { subagents = props.chat, pick = msg.show } } }
+		end
+		return nil, nil
+	end,
+
+	build = function(props: Props, state: State)
+		local agents = props.agents
+		local count = #agents + (props.before or 0)
+		local running = 0
+		for _, agent in agents do
+			running += if agent.status == "running" then 1 else 0
+		end
+		-- Built only while open: the pill draws again each second as one runs.
+		local content: any = ui.column {}
+		if state.open then
+			local now: { any }, ended: { any } = {}, {}
+			for index = #agents, 1, -1 do
+				local agent = agents[index]
+				local list = if agent.status == "running" then now else ended
+				if list == now or #ended < RECENT then
+					table.insert(list, subagent_row { agent = agent, detail = true, msg = { show = agent.call_id } })
+				end
+			end
+			content = ui.column {
+				gap = "none",
+				ui.column {
+					gap = "none",
+					scroll = true,
+					max_height = HEIGHT,
+					#now > 0 and heading "Running",
+					ui.column { gap = "none", shrink = false, table.unpack(now) },
+					#ended > 0 and heading "Recently ended",
+					ui.column { gap = "none", shrink = false, table.unpack(ended) },
+				},
+				ui.row {
+					class = "subagents-all",
+					align = "center",
+					msg = { show = false },
+					ui.text { if count > #now + #ended then `See all {count}` else "Open in the panel", size = "small" },
+					ui.spacer(),
+					ui.icon { name = "panel-right", size = "small", tone = "muted" },
+				},
+			}
+		end
+		local words = `{count} {if count == 1 then "sub-agent" else "sub-agents"}`
+		return ui.row {
+			shrink = false,
+			ui.popover {
+				open = state.open,
+				dismiss = "close",
+				side = "top",
+				align = "start",
+				gap = 6,
+				width = 360,
+				keys = { escape = "close" },
+				style = { padding = 6, radius = 12 },
+				content = content,
+				ui.row {
+					class = "subagents-pill",
+					selected = state.open,
+					align = "center",
+					msg = "toggle",
+					ui.icon { name = if running > 0 then "loader-circle" else "bot", size = "small", spin = running > 0 },
+					ui.text { if running > 0 then `{words} · {running} running` else words, size = "small" },
+				},
+			},
+		}
+	end,
+}

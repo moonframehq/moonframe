@@ -389,6 +389,12 @@ For the date and timers a plugin has `app.clock`
 
 ### Tabs from the chat
 
+Once a chat has had sub-agents, a pill over its message box counts them. A
+click lists those running and the last three that ended. The panel's
+**Sub-agents** tab has every one (the last 100), under the message each was
+started for, the newest message first; a click on one shows its steps, as they
+come, and what it answered.
+
 The chat's agent can open tabs in the panel too, after the plugins': ask for one
 ("keep the budget in a tab"), or press `+` in the panel for an empty tab and ask
 for what should fill it. `+` sends nothing itself; while the empty tab is open,

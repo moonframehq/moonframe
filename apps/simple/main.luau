@@ -74,6 +74,8 @@ type State = {
 	-- user says, when it has a tab.
 	panel: boolean?,
 	panel_width: number?, -- as the user dragged it
+	-- What of a chat's sub-agents was last asked for, to show in it.
+	agents: { n: number, chat: string, pick: (string | boolean)? }?,
 	-- The chats with an empty tab in it, and the tabs each has beside it.
 	blank: { [string]: { [string]: boolean } }?,
 	-- How often an agent asked for room, each once acted on by its size.
@@ -676,6 +678,10 @@ local function step(state: State, msg: any): (State?, { any }?)
 			state.roomy = true
 			return state, { { to = "app:grow", msg = { width = msg.width, height = CHAT.height } } }
 		end
+	elseif msg.subagents then
+		state.agents = { n = (if state.agents then state.agents.n else 0) + 1, chat = msg.subagents, pick = msg.pick }
+		state.panel, state.roomy = true, true
+		return state, { { to = "app:grow", msg = { width = RAIL + (if state.sidebar then SIDEBAR else 0) + CHAT.width + PANEL, height = CHAT.height } } }
 	elseif msg.example then
 		return state, open_shared(state, "example", msg.example)
 	elseif msg.start_from then
@@ -960,7 +966,8 @@ return mod<<State>> {
 			},
 			not framed and line and status_line(line),
 		}
-		local chats = simple_panes { framed = framed, bar = bar, main = main, lights = lights, toggle = toggle, sidebar = sidebar, panel = panel, sizes = { sidebar = SIDEBAR, panel = PANEL }, panel_width = state.panel_width, kinds = app.kinds, plugins = regions.right, chat = chat and chat.chat, blank = blank, mod = window_mod, listed = tabs, views = placed and placed.views or nil }
+		local agents = if chat and live and live.view and live.view.subagents then (if state.agents and state.agents.chat == chat.chat then state.agents else { n = 0 }) else nil
+		local chats = simple_panes { framed = framed, bar = bar, main = main, lights = lights, toggle = toggle, sidebar = sidebar, panel = panel, sizes = { sidebar = SIDEBAR, panel = PANEL }, panel_width = state.panel_width, kinds = app.kinds, plugins = regions.right, chat = chat and chat.chat, blank = blank, mod = window_mod, listed = tabs, views = placed and placed.views or nil, agents = agents }
 		return simple_frame {
 			framed = framed,
 			bar = bar,
