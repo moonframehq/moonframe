@@ -247,6 +247,8 @@ def plan(files=None, *, nightly=False, release=False):
             continue
         elif top == "website" or path == "netlify.toml":
             flags.add("site")
+            if path in {"website/tools/apps.py", "website/tools/downloads.py"}:
+                flags.add("planner")  # scripts/ci/test_downloads.py runs them.
             if "wasm-guide" in path or "wasm-providers" in path:
                 flags.add("guide")
         elif path == "docs/wasm-providers.md":

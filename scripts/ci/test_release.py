@@ -164,6 +164,14 @@ class Workflow(unittest.TestCase):
         self.assertIn("--latest=false", self.job(self.RELEASE, "promote-apps"))
         self.assertIn("--latest=false", self.job(self.PRODUCT, "promote"))
 
+    def test_the_sites_downloads_follow_every_release(self):
+        self.assertIn("needs.promote-apps.result == 'success'", self.job(self.RELEASE, "site"))
+        for name in ("site", "site-products"):
+            self.assertIn("gh workflow run site.yml", self.job(self.RELEASE, name))
+        site = (ROOT / ".github/workflows/site.yml").read_text()
+        self.assertIn("\n  workflow_dispatch:\n", site)
+        self.assertLess(site.index("website/tools/downloads.py >>"), site.index("netlify deploy"))
+
     def test_an_older_release_never_replaces_a_newer_one(self):
         script = textwrap.dedent(self.job(self.RELEASE, "promote").split("        run: |\n")[1])
         for released, promoted in (("v1.9.0 v1.11.42 apps-v1.12.0 v2.0.0-beta.1", True), ("", True),

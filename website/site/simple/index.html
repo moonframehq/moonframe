@@ -44,9 +44,9 @@
     <p class="deck">One small chat that becomes the app you need. Say what you’re doing, and your agent builds the window for it.</p>
   </div>
   <div class="aside">
-    <p class="get"><span class="button pending">Downloads arrive with apps 1.11.0</span></p>
-    <div class="actions"><a href="#install">How to run it</a><a href="#film">▶ Watch 2:23</a><a href="#try">Try it here</a></div>
-    <small>Arrives in apps 1.11.0 &nbsp; · &nbsp; macOS &amp; Linux</small>
+    <p class="get"><a class="button" href="/download/simple/mac" data-os="mac">macOS <span>.dmg ↓</span></a><a class="button" href="/download/simple/linux" data-os="linux">Linux <span>.tar.gz ↓</span></a></p>
+    <div class="actions"><a href="#install">More downloads &amp; Homebrew</a><a href="#film">▶ Watch 2:23</a><a href="#try">Try it here</a></div>
+    <small>Latest release &nbsp; · &nbsp; macOS &amp; Linux</small>
   </div>
 </section>
 <link rel="stylesheet" href="/simple/live/live.css">
@@ -100,12 +100,24 @@
     <h2>Get Simple</h2>
     <p>Chats run through Sheprd and a coding agent such as Claude Code. Install both and sign in to the agent first.</p>
     <p>With Claude, a new chat asks before it edits or runs anything, until you switch that off. Your location is used only on macOS, once you allow it.</p>
+    <a href="/download/simple/notes">Release notes &amp; checksums ↗</a>
   </div>
   <div class="systems">
     <section>
-      <h3>Coming with apps 1.11.0</h3>
-      <p>Downloads for macOS and Linux arrive with the next apps release. Until then, run it from a Moonframe checkout.</p>
-      <code>just app simple</code>
+      <h3>macOS 13+</h3>
+      <a href="/download/simple/mac">Download .dmg ↓</a>
+      <p>Open the disk image and drag Simple to Applications. Checks for updates automatically.</p>
+      <p>Or use Homebrew</p><code>brew install moonframehq/tap/moonframe-simple</code>
+    </section>
+    <section>
+      <h3>Windows</h3>
+      <p>Simple doesn’t run on Windows yet.</p>
+    </section>
+    <section>
+      <h3>Linux</h3>
+      <span><a href="/download/simple/linux">x86-64 (.tar.gz) ↓</a> ·
+      <a href="/download/simple/linux-arm">ARM64 (.tar.gz) ↓</a></span>
+      <p>Unpack the archive and run <code>bin/moonframe-simple</code> inside it.</p>
     </section>
   </div>
 </section>
