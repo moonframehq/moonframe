@@ -4,7 +4,9 @@
 -- (`expand`). The screen is a `ui.machine`, which draws only while it shows:
 -- a hidden tab or a closed panel costs nothing. Until Take control, clicks
 -- and keys stay out of the machine, so an agent driving it is never fought;
--- with it, they go to the machine, and the frame says so.
+-- with it, they go to the machine, and the frame says so. It needs the
+-- machines provider (the VMs plugin): in an app where that is off, it shows
+-- no screen and takes no screenshots.
 
 type Stream = { state: string?, reason: string?, width: number?, height: number? }
 
@@ -104,7 +106,7 @@ return component {
 	category = "Content",
 	icon = "monitor",
 	description = "A Sheprd virtual machine's screen, live, under a strip with its name, a Live pill, its size, Take control, Start or Suspend, and an optional button to show it larger. Clicks and keys reach the machine only after Take control.",
-	when = "Watching a virtual machine an agent works in (an install, a test in a fresh system, an app on another OS), as a window, a tab, a card in a chat or an app listing them. `app.machines` (the machines provider) lists the machines; give its `name`. For the bare picture without a strip use `ui.machine`.",
+	when = "Watching a virtual machine an agent works in (an install, a test in a fresh system, an app on another OS), as a window, a tab, a card in a chat or an app listing them. `app.machines` (the machines provider, from the VMs plugin) lists the machines; give its `name`. Without that provider it shows no screen. For the bare picture without a strip use `ui.machine`.",
 	props = {
 		["id"] = "keeps one machine's screen apart from another's in the same mod (default \"main\")",
 		["name"] = "the machine, as `sheprd machine list` and `app.machines` name it (default \"default\")",
@@ -177,7 +179,10 @@ return component {
 	end,
 
 	build = function(props: Props, state: State, app: any)
-		app = app or {} -- the gallery's preview draws it without the app
+		-- The machines provider is off (the VMs plugin): no screenshots. The
+		-- gallery's preview draws it without the app.
+		local off = app ~= nil and app.machines == nil
+		app = app or {}
 		local name = props.name or "default"
 		-- `app.machines` and its actions are this computer's: a machine on
 		-- another host is only watched and driven here, never started or
@@ -185,14 +190,16 @@ return component {
 		local machine = if props.host then nil else machine_of(app, name)
 		local machines = app.machines
 		local busy = props.host == nil and type(machines) == "table" and machines.busy == `start {name}`
-		local running = machine == nil or machine.state == "running"
+		local running = not off and (machine == nil or machine.state == "running")
 		local compact = props.compact == true
 		-- Control and the stream's state hold for the machine they came with.
 		local fresh = state.target == target_of(props)
 		local driving = fresh and state.control and running
 
 		local actions: { any } = {}
-		if not running then
+		if off then
+			-- Nothing to start or drive.
+		elseif not running then
 			table.insert(actions, ui.button {
 				"Start",
 				icon = "play",
@@ -231,7 +238,13 @@ return component {
 				justify = "center",
 				gap = "small",
 				ui.icon { name = "monitor-off", tone = "muted" },
-				ui.text { if machine then `{name} is {machine.state}` else `{name} is not running`, size = "small", tone = "muted" },
+				ui.text {
+					if off then `Turn on the VMs plugin in Settings to see {name}`
+						elseif machine then `{name} is {machine.state}`
+						else `{name} is not running`,
+					size = "small",
+					tone = "muted",
+				},
 			}
 
 		return ui.column {
@@ -247,7 +260,7 @@ return component {
 				align = "center",
 				ui.icon { name = "monitor", size = "small", tone = "muted" },
 				ui.text { props.title or name, class = "machine-screen-name", truncate = true },
-				pill(if fresh then state.stream else nil, machine, busy),
+				not off and pill(if fresh then state.stream else nil, machine, busy),
 				size and ui.text { size, class = "machine-screen-size", truncate = true },
 				ui.spacer(),
 				table.unpack(actions),
