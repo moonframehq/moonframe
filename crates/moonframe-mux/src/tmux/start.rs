@@ -88,9 +88,13 @@ impl Private {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-        let mut folder = DirBuilder::new();
+        let folder = DirBuilder::new();
         #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+        let folder = {
+            let mut folder = folder;
+            std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+            folder
+        };
         // A folder of that name made by another user is refused here.
         folder.create(&dir)?;
         let private = Self {
