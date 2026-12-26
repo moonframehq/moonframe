@@ -254,9 +254,11 @@ class Symbols(unittest.TestCase):
             subprocess.run(["rustc", "--edition=2024", "-O", "--crate-name=moonframe", "app.rs", "-o", "app"],
                            cwd=folder, check=True)
             target = "test-apple-darwin" if sys.platform == "darwin" else "test-unknown-linux-gnu"
-            split = subprocess.run(["bash", ROOT / "scripts/release/split-symbols.sh", "app", target, "symbols"],
-                                   cwd=folder, check=True, capture_output=True, text=True)
-            report = subprocess.check_output([folder / "app"], text=True)
+            # Twice, as packaging again without a change does.
+            for _ in range(2):
+                split = subprocess.run(["bash", ROOT / "scripts/release/split-symbols.sh", "app", target, "symbols"],
+                                       cwd=folder, check=True, capture_output=True, text=True)
+            report = subprocess.check_output([folder / "stripped/app"], text=True)
             self.assertNotIn("fails", report)
             (folder / "report.txt").write_text(report)
             read = subprocess.check_output([sys.executable, "-B", ROOT / "scripts/release/symbolicate.py",

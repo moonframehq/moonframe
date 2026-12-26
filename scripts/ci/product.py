@@ -23,7 +23,7 @@ def package():
             run("bash", "../../scripts/release/split-symbols.sh", f"../../target/{target}/release/{binary}",
                 target, "symbols")
         run("bash", "scripts/release/package-macos.sh", "dist",
-            *(f"../../target/{t}/release/{binary}" for t in targets))
+            *(f"../../target/{t}/release/stripped/{binary}" for t in targets))
     else:
         win = sys.platform == "win32"
         arch = "aarch64" if platform.machine() in ("arm64", "aarch64") else "x86_64"
@@ -34,9 +34,10 @@ def package():
         if win:
             bash = subprocess.check_output(["cygpath", "-w", "/usr/bin/bash.exe"], text=True).strip()
         run("cargo", "build", "--release", "--locked", "-p", PRODUCTS[app].main, "--target", target)
-        built = f"../../target/{target}/release/{binary}" + (".exe" if win else "")
-        run(bash, "../../scripts/release/split-symbols.sh", built, target, "symbols")
-        run(bash, "scripts/release/package-archive.sh", target, built, "dist")
+        release = f"../../target/{target}/release"
+        name = binary + (".exe" if win else "")
+        run(bash, "../../scripts/release/split-symbols.sh", f"{release}/{name}", target, "symbols")
+        run(bash, "scripts/release/package-archive.sh", target, f"{release}/stripped/{name}", "dist")
 
 
 def execute():

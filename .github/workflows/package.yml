@@ -101,7 +101,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: executable-${{ matrix.target }}
-          path: target/${{ matrix.target }}/release/moonframe
+          path: target/${{ matrix.target }}/release/stripped/moonframe
           if-no-files-found: error
           retention-days: 7
 
@@ -201,7 +201,7 @@ jobs:
           if-no-files-found: error
           retention-days: 90
       - name: Package the tarball
-        run: scripts/release/package-archive.sh "$TARGET" "target/$TARGET/release/moonframe" dist
+        run: scripts/release/package-archive.sh "$TARGET" "target/$TARGET/release/stripped/moonframe" dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: package-${{ matrix.target }}
@@ -258,7 +258,7 @@ jobs:
           if-no-files-found: error
           retention-days: 90
       - name: Package the zip
-        run: scripts/release/package-archive.sh "$TARGET" "target/$TARGET/release/moonframe.exe" dist
+        run: scripts/release/package-archive.sh "$TARGET" "target/$TARGET/release/stripped/moonframe.exe" dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: package-${{ matrix.target }}
