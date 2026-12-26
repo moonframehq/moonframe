@@ -339,6 +339,7 @@ const GATE_KEYS: &[&str] = &[
     "askers",
     "components",
     "editors",
+    "env",
     "files",
     "folders",
     "keepers",
