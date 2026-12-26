@@ -39,7 +39,12 @@ let stripes: [UInt32] = [0xf2b33d, 0xe8642c, 0xc53d23]
 let teal: UInt32 = 0x2e6462, sky: UInt32 = 0x3a84ad, cobalt: UInt32 = 0x3f6fd0, brown: UInt32 = 0x3b2417
 let panels = [teal, sky, cobalt, brown]
 // Apps whose panel was chosen by eye; any other gets one from its icon.
-let chosen = ["Cabinet": cobalt, "Simple": sky]
+let chosen = [
+    // keep-sorted start
+    "Cabinet": cobalt,
+    "Simple": sky,
+    // keep-sorted end
+]
 
 /// CIE L*a*b* (D65), where distance is roughly how different colours look.
 func lab(_ rgb: [Double]) -> [Double] {
