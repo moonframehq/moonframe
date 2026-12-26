@@ -5,9 +5,11 @@ import subprocess
 import sys
 import tomllib
 import unittest
+from unittest import mock
 
 from framework import command
-from plan import MAC, PACKAGE, PRODUCTS, ROOT, TYPED, consumers, luau_app, plan, required_jobs
+from plan import (MAC, MACOS_LABEL, PACKAGE, PRODUCTS, ROOT, TYPED, consumers, for_pull_request, luau_app, plan,
+                  required_jobs)
 
 
 def selected(*paths):
@@ -128,6 +130,34 @@ class Selection(unittest.TestCase):
         self.assertEqual(plan(["apps/moonmap/scripts/release/package-macos.sh"])["products"],
                          [{"app": "moonmap", "task": "package", "runner": MAC}])
         self.assertEqual(selected("scripts/release/version.sh"), set(PRODUCTS))
+
+    def pull_request(self, result, *labels):
+        """What a pull request with `labels` checks, and whether it asked."""
+        with mock.patch("plan.api", return_value="".join(f"{label}\n" for label in labels)) as api, \
+                mock.patch.dict("os.environ", NUMBER="7"), mock.patch("builtins.print"):
+            return for_pull_request(result), api.called
+
+    def test_a_pull_request_packages_for_macos_only_with_the_label(self):
+        everything = plan(None)
+        jobs, _ = self.pull_request(everything, "rust")
+        self.assertEqual(jobs["package"], ["linux", "windows"])
+        self.assertEqual([row for row in everything["products"] if row not in jobs["products"]],
+                         [{"app": app, "task": "package", "runner": MAC} for app in sorted(PRODUCTS)])
+        self.assertEqual({key for key in jobs if jobs[key] != everything[key]}, {"package", "products"})
+        self.assertEqual(self.pull_request(everything, "rust", MACOS_LABEL), (everything, True))
+        # The gate does not wait for what was left out.
+        jobs, _ = self.pull_request(plan(["scripts/release/sign-macos.sh"]))
+        self.assertEqual(required_jobs(jobs, "pull_request"), ["repository"])
+        # Nothing to leave out: the labels are not fetched.
+        jobs = plan(["crates/moonframe/src/lib.rs"])
+        self.assertEqual(self.pull_request(jobs), (jobs, False))
+
+    def test_rune_packages_without_macos(self):
+        rune = (ROOT / ".github/workflows/package.yml").read_text().split("\n  rune:\n")[1].split("\n    steps:")[0]
+        self.assertNotIn("'macos'", re.search(r"(?m)^    if: (.*)$", rune)[1])
+        every, fewer = map(json.loads, re.findall(r"'(\[.*?\])'", rune))
+        self.assertEqual([target for target in every if target not in fewer], ["aarch64-apple-darwin"])
+        self.assertEqual(set(json.loads(re.search(r"'(\{.*?\})'", rune)[1])), set(every))
 
     def test_ambiguous_diff_and_nightly(self):
         self.assertEqual(plan(["unknown/new-build-tool"]), plan(None))

@@ -98,8 +98,14 @@ workflows. An unexpected skip fails the gate.
 | Kotlin runtime | Host VM tests and Android library build |
 | Kotlin tests or fixtures only | Host VM tests |
 | Luau app or example UI | Changed profiles on one Linux runner |
-| Packaging | Relevant product or framework packages and platform families |
+| Packaging | Relevant product or framework packages and platform families; on a pull request, macOS only with the `package-macos` label |
 | Dependency manifests or locks | Relevant advisory checks alongside applicable builds |
+
+A pull request leaves macOS packages to `main`, which builds them after the
+merge and before a release: an organization gets five hosted macOS jobs at
+once, and pull requests' packages kept `main`'s waiting. To build them before
+merging, add the `package-macos` label, then push or re-run all jobs; adding
+the label alone starts nothing. `just ci-plan` lists them either way.
 
 Mixed changes take the union. Full tests for a product replace its headless
 job. The headless job shares compiled dependencies across affected apps.
