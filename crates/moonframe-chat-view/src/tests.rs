@@ -601,8 +601,10 @@ fn output_key_is_exposed_only_after_a_tool_finishes() {
     assert_eq!(keys, [None, None, Some("e3"), Some("e4")]);
 }
 
+// keep-sorted start
 mod long;
 mod session;
+// keep-sorted end
 
 #[test]
 fn a_chat_list_reads_the_opening_of_the_last_answer() {
