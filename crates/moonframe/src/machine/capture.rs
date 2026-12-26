@@ -45,6 +45,9 @@ const MOST_BYTES: u64 = 64 << 20;
 /// place to one asked for after it, so names that never answer can't keep
 /// every other screen out.
 const MOST_SHOWN: usize = 8;
+/// How long a machine that gave up its place waits before it may take one
+/// again, so failing machines don't keep pushing each other out.
+const REST: Duration = Duration::from_secs(30);
 
 /// How the stream of a machine is doing.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -179,6 +182,9 @@ struct Shared {
 /// The machines some element shows, or whose worker has yet to end. Taken
 /// before a machine's own lock, never after.
 static MACHINES: LazyLock<Mutex<HashMap<Target, Arc<Shared>>>> = LazyLock::new(Mutex::default);
+/// The machines that gave up their place, and until when they wait. Taken
+/// only with [`MACHINES`] held.
+static RESTING: LazyLock<Mutex<HashMap<Target, Instant>>> = LazyLock::new(Mutex::default);
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -192,14 +198,15 @@ pub(crate) fn show(target: &Target, fps: Option<f32>, events: &UnboundedSender<E
     let idle = machines
         .get(target)
         .is_none_or(|shared| !lock(&shared.inner).running);
-    if fps.is_some() && idle && !make_room(&machines, target) {
-        return Snapshot {
-            frame: None,
-            size: (0, 0),
-            status: Status::Unavailable(format!(
-                "{MOST_SHOWN} machines are already shown; close one to see this one"
-            )),
-        };
+    if fps.is_some() && idle {
+        let mut resting = lock(&RESTING);
+        if let Err(reason) = make_room(&machines, &mut resting, target, Instant::now()) {
+            return Snapshot {
+                frame: None,
+                size: (0, 0),
+                status: Status::Unavailable(reason),
+            };
+        }
     }
     let shared = match (machines.get(target), fps) {
         (Some(shared), _) => shared.clone(),
@@ -219,35 +226,49 @@ pub(crate) fn show(target: &Target, fps: Option<f32>, events: &UnboundedSender<E
     shared.snapshot()
 }
 
-/// Whether a worker may start for `target`: fewer than [`MOST_SHOWN`] run,
-/// or one of them, failing, gives up its place.
-fn make_room(machines: &HashMap<Target, Arc<Shared>>, target: &Target) -> bool {
+/// Whether a worker may start for `target` at `now`, or why not: fewer
+/// than [`MOST_SHOWN`] run, counting those yet to exit. When all run, one
+/// failing gives up its place: it ends, and the screens refused one ask
+/// again as it does (see `Event::Stopped`), while it rests for [`REST`].
+fn make_room(
+    machines: &HashMap<Target, Arc<Shared>>,
+    resting: &mut HashMap<Target, Instant>,
+    target: &Target,
+    now: Instant,
+) -> Result<(), String> {
+    resting.retain(|_, until| *until > now);
+    let full = format!("{MOST_SHOWN} machines are already shown; close one to see this one");
+    if resting.contains_key(target) {
+        return Err(format!("{full}, as this one isn't answering"));
+    }
     let mut failing = None;
     let mut busy = 0;
+    let mut leaving = false;
     for (shown, shared) in machines {
         let inner = lock(&shared.inner);
-        if !inner.running || inner.evicted {
+        if !inner.running {
             continue;
         }
         busy += 1;
-        if shown != target && matches!(inner.status, Status::Unavailable(_)) {
-            failing = Some(shared);
+        leaving |= inner.evicted;
+        if shown != target && !inner.evicted && matches!(inner.status, Status::Unavailable(_)) {
+            failing = Some((shown, shared));
         }
     }
     if busy < MOST_SHOWN {
-        return true;
+        return Ok(());
     }
-    let Some(failing) = failing else {
-        return false;
+    // One place at a time: a worker already leaving makes room soon.
+    let (false, Some((shown, failing))) = (leaving, failing) else {
+        return Err(full);
     };
+    resting.insert(shown.clone(), now + REST);
     let mut inner = lock(&failing.inner);
     inner.evicted = true;
-    inner.status = Status::Unavailable(format!(
-        "{MOST_SHOWN} machines are already shown, and this one isn't answering"
-    ));
+    inner.status = Status::Unavailable(format!("{full}, as this one isn't answering"));
     drop(inner);
     failing.shown.notify_all();
-    true
+    Err(full)
 }
 
 /// Whether a worker captures `target` now.
@@ -591,52 +612,50 @@ mod tests {
     }
 
     #[test]
-    fn a_failing_machine_gives_its_place_to_another() {
+    fn a_failing_machine_gives_its_place_to_another_once_it_ends() {
+        let named = |name: &str| Target {
+            name: name.to_owned(),
+            host: None,
+        };
         let shown = |name: &str, status: Status| {
             let mut inner = Inner::new(Instant::now());
             inner.shown = Some(1.);
             inner.running = true;
             inner.status = status;
-            let target = Target {
-                name: name.to_owned(),
-                host: None,
-            };
             let shared = Arc::new(Shared {
-                target: target.clone(),
+                target: named(name),
                 inner: Mutex::new(inner),
                 shown: Condvar::new(),
             });
-            (target, shared)
+            (named(name), shared)
         };
-        let mut machines: HashMap<_, _> = (0..MOST_SHOWN)
+        let now = Instant::now();
+        let mut resting = HashMap::new();
+        let mut machines: HashMap<_, _> = (1..MOST_SHOWN)
             .map(|n| shown(&format!("live-{n}"), Status::Live))
             .collect();
-        let new = Target {
-            name: "new".to_owned(),
-            host: None,
-        };
-        // Every place streams: no room.
-        assert!(!make_room(&machines, &new));
         let (bad, failing) = shown("missing", Status::Unavailable("no such machine".to_owned()));
-        machines.remove(&Target {
-            name: "live-0".to_owned(),
-            host: None,
-        });
-        machines.insert(bad, failing.clone());
-        assert!(make_room(&machines, &new));
-        assert_eq!(
-            lock(&failing.inner).next(Instant::now(), Instant::now()),
-            Next::Stop
+        machines.insert(bad.clone(), failing.clone());
+        let new = named("new");
+        // All places taken: the failing one is told to end, and the new one
+        // waits for it.
+        assert!(make_room(&machines, &mut resting, &new, now).is_err());
+        assert_eq!(lock(&failing.inner).next(now, now), Next::Stop);
+        // Still counted until it ends; nothing else is pushed out meanwhile.
+        assert!(make_room(&machines, &mut resting, &new, now).is_err());
+        assert!(
+            machines
+                .values()
+                .filter(|shared| lock(&shared.inner).evicted)
+                .count()
+                == 1
         );
-        // Its place is given once: with the new one in it, the next finds
-        // none.
-        let (new, started) = shown("new", Status::Connecting);
-        machines.insert(new, started);
-        let next = Target {
-            name: "next".to_owned(),
-            host: None,
-        };
-        assert!(!make_room(&machines, &next));
+        lock(&failing.inner).stopped();
+        machines.remove(&bad);
+        assert!(make_room(&machines, &mut resting, &new, now).is_ok());
+        // The one that left can't take a place back until it has rested.
+        assert!(make_room(&machines, &mut resting, &bad, now).is_err());
+        assert!(make_room(&machines, &mut resting, &bad, now + REST).is_ok());
     }
 
     #[test]
