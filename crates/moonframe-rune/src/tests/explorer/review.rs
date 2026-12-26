@@ -13,10 +13,11 @@ use {
         watch,
     },
     files_review::Trial,
-    moonframe_core::{ActionPermission, ActionScope, Data, SHELL, SemanticAction, Workspace},
+    moonframe_core::{ActionPermission, ActionScope, Data, SHELL, SemanticAction},
     rune::{Key, KeyEvent, Mods, Runtime},
     std::{
         fs,
+        path::Path,
         sync::{Arc, mpsc},
         time::{Duration, Instant},
     },
@@ -131,9 +132,10 @@ fn publish(
     arm: &str,
     change: &str,
     input: Input,
-    single_mod: bool,
-    review: impl FnOnce(&Workspace),
+    trial: &Trial,
+    root: &Path,
 ) {
+    let undo = change == "undo";
     let (post, wakes) = mpsc::channel();
     window.state.watching = Some(
         watch::watch_edits(
@@ -141,24 +143,36 @@ fn publish(
             Arc::new(move || {
                 let _ = post.send(Instant::now());
             }),
-            single_mod,
+            trial.single_mod,
         )
         .unwrap(),
     );
     let draws = files_review::Draws::read(&window.state.workspace());
     let start = Instant::now();
-    review(&window.state.workspace());
+    let source = if undo {
+        trial.undo(root, &window.state.workspace());
+        trial.starter()
+    } else {
+        trial.apply(root, &window.state.workspace());
+        trial.candidate()
+    };
     let returned = Instant::now();
-    let wake = wakes.recv_timeout(Duration::from_secs(5)).unwrap();
+    let watching = window.state.watching.as_mut().unwrap();
+    // The first wake can be for what the save replaced, and a duplicate
+    // event can hold the queue as the frame draws.
+    let wake = loop {
+        let wake = wakes.recv_timeout(Duration::from_secs(5)).unwrap();
+        if watching.source_pending(source) {
+            break wake;
+        }
+    };
+    watching.stop();
     assert!(wake >= start);
-    // A duplicate event holding the queue would put the reload off a frame.
-    window.state.watching.as_mut().unwrap().stop();
     let commits = window.stats.commits;
     let begin = Instant::now();
     window.frame(FRAME);
     let first = Instant::now();
     assert_eq!(window.stats.commits, commits + 1);
-    let undo = change == "undo";
     let sizes = observe(window, arm, &format!("{change}-first"), 239, input);
     let settling = Instant::now();
     settle(window);
@@ -176,7 +190,7 @@ fn publish(
         (settled - start).as_nanos(),
         (settled - settling).as_nanos()
     );
-    draws.check(&window.state.workspace(), single_mod);
+    draws.check(&window.state.workspace(), trial.single_mod);
     assert_eq!(sizes, undo);
     window.state.watching = None;
 }
@@ -201,14 +215,7 @@ fn run(arm: &str, trial: Trial) {
     window.wheel(100., 180., -SELECTED.scroll);
     settle(&mut window);
     assert!(observe(&window, arm, "starter", 239, SELECTED));
-    publish(
-        &mut window,
-        arm,
-        "apply",
-        SELECTED,
-        trial.single_mod,
-        |ws| trial.apply(&root, ws),
-    );
+    publish(&mut window, arm, "apply", SELECTED, &trial, &root);
     for width in [240, 241, 239] {
         resize(&mut window, width);
         observe(&window, arm, "resize-first", width, SELECTED);
@@ -226,9 +233,7 @@ fn run(arm: &str, trial: Trial) {
     window.wheel(100., 180., -NEWER.scroll);
     settle(&mut window);
     assert!(!observe(&window, arm, "newer", 239, NEWER));
-    publish(&mut window, arm, "undo", NEWER, trial.single_mod, |ws| {
-        trial.undo(&root, ws)
-    });
+    publish(&mut window, arm, "undo", NEWER, &trial, &root);
     press(&mut window, Key::Escape);
     assert!(observe(&window, arm, "escape", 239, Input {
         cursor: false,
