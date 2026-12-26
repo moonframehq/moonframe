@@ -6,9 +6,26 @@ type Props = {
 	chat: any,
 	open: boolean?,
 	toggle: any,
+	no_agents: boolean?,
 }
 
 local chat_working = use "chat-working"
+
+-- What runs in the background, without the sub-agents where those show
+-- elsewhere.
+local function background(props: Props, view: any): { any }
+	local all = view.activities or {}
+	if not props.no_agents then
+		return all
+	end
+	local out: { any } = {}
+	for _, activity in all do
+		if activity.kind ~= "subagent" then
+			table.insert(out, activity)
+		end
+	end
+	return out
+end
 
 -- The step the running turn is on: the live tool run's current call.
 local function current_step(view: any): string?
@@ -33,6 +50,7 @@ return component {
 	props = {
 		["chat"] = "the `app.chat` chat",
 		["open"] = "sub-agents and shells are listed rather than counted",
+		["no_agents"] = "sub-agents are neither: the app shows them elsewhere",
 		["toggle"] = "message sent when their count is clicked; Resume sends `\"resume\"`, and Try now, under a chat whose computer is away, `\"try-now\"`",
 	},
 	styles = {
@@ -86,7 +104,7 @@ return component {
 				waiting = working and #(view.permissions or {}) > 0,
 				step = if working then current_step(view) else nil,
 				working_for = view.working_for,
-				activities = view.activities,
+				activities = background(props, view),
 				open = props.open,
 				toggle = props.toggle,
 			}

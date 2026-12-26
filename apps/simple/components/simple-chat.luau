@@ -7,6 +7,7 @@ local agent_chat = use "agent-chat"
 local agent_setup = use "agent-setup"
 local asks_bar = use "asks-bar"
 local listing_card = use "listing-card"
+local subagents_pill = use "subagents-pill"
 local simple_remote: any = use "simple-remote"
 local REMOTE: string = simple_remote {}
 
@@ -416,6 +417,31 @@ local function others_ask(service: any, current: string?): boolean
 	return false
 end
 
+-- What is right over the message box: what other chats ask, answered without
+-- leaving this one, the chat's sub-agents, once it has had any, and the
+-- sign-in its agent asks for, which a launcher makes room for.
+local function above(props: Props, service: any): { any }
+	local rows: { any } = {}
+	for _, chat in if props.chat and service then service.chats or {} else {} do
+		if chat.id == props.chat and chat.sign_in then
+			table.insert(rows, agent_setup { id = `sign-in-{props.seat}`, service = service, chat = chat.id, room = props.room })
+		end
+	end
+	if props.launcher then
+		return rows
+	end
+	if others_ask(service, props.chat) then
+		table.insert(rows, asks_bar { id = `asks-{props.seat}`, app = props.app, current = props.chat })
+	end
+	for _, chat in (service and service.chats) or {} do
+		local agents = if chat.id == props.chat and chat.view then chat.view.subagents or {} else {}
+		if #agents > 0 then
+			table.insert(rows, subagents_pill { id = `subagents-{chat.id}`, chat = chat.id, window = props.window, agents = agents, before = chat.view.subagents_before })
+		end
+	end
+	return rows
+end
+
 local function card_of(app: any, id: string?, window: string): any
 	if not (id and app.msgvault and app.msgvault.available) then
 		return nil
@@ -480,19 +506,6 @@ local function setup_of(service: any, room: any): any
 		card = agent_setup { id = "setup", service = service, room = room },
 		waits = if none then "Your message is kept: send it once you have an agent." else nil,
 	}
-end
-
--- What shows right over the message box: the sign-in its agent asks for, and
--- what other chats ask, answered without leaving this one.
-local function above(props: Props, service: any): any
-	local asks = not props.launcher and others_ask(service, props.chat) and asks_bar { id = `asks-{props.seat}`, app = props.app, current = props.chat }
-	for _, chat in if props.chat and service then service.chats or {} else {} do
-		if chat.id == props.chat and chat.sign_in then
-			local form = agent_setup { id = `sign-in-{props.seat}`, service = service, chat = chat.id, room = props.room }
-			return if asks then ui.column { gap = "small", asks, form } else form
-		end
-	end
-	return asks or nil
 end
 
 return component {
@@ -568,8 +581,9 @@ return component {
 			link = props.link,
 			suggested = props.suggested,
 			card = card_of(app, props.chat, window),
-			above = above(props, service),
 			setup = setup,
+			above = above(props, service),
+			no_agents = true,
 			suggestions = fitting(offered(props, service), ((app.window and app.window.width) or 680) - 40),
 		}
 	end,

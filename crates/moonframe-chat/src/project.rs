@@ -11,7 +11,7 @@
 use {
     crate::{Chat, Phase, setup},
     herdr_chat_protocol::Transcript,
-    moonframe_chat_view::{Limits, clock, prepare, without_suggestions},
+    moonframe_chat_view::{Limits, clock, prepare, stop_subagents, without_suggestions},
     serde_json::{Map, Value, json},
 };
 
@@ -84,7 +84,14 @@ pub(crate) fn shown(
         return Vec::new();
     };
     let mut view = prepare(whole, limits);
+    // Nothing runs once its program ended, whatever was told last.
+    if matches!(chat.phase, Phase::Ended(_) | Phase::Failed(_)) {
+        stop_subagents(&mut view);
+    }
     clock(&mut view, now_ms);
+    if limits.subagents > 0 {
+        view.opened = chat.opened.steps(whole);
+    }
     let mut fields = vec![("view", serde_json::to_value(view).unwrap_or_default())];
     if let Some(entries) = raw {
         fields.push(("transcript", transcript(whole, entries)));

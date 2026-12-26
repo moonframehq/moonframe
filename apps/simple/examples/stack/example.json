@@ -1,0 +1,52 @@
+{
+ "order": 3,
+ "title": "See what Simple is made of",
+ "kind": "System map",
+ "icon": "waypoints",
+ "reply": "Follow the numbers: they show what happens when you send a message.",
+ "next": {
+  "label": "Map my project",
+  "prompt": "Draw me a map of how one of my projects is built: its stack, its modules and its packages, with the file behind each part. Ask me which folder first, and read the code rather than guess.",
+  "placeholder": "Or say which project"
+ },
+ "shown": 2,
+ "steps": [
+  {
+   "ask": "Show me what you're built with: your stack, your modules and your packages.",
+   "answer": "Here's Simple itself. **Stack** goes from what you see down to the libraries, **Modules** shows which screen asks what, and **Packages** shows the crates and plugins.\n\nClick a part to see what it touches, and the code behind it."
+  },
+  {
+   "ask": "What happens when I send a message?",
+   "answer": "Follow the numbers on the map:\n\n1. **Message box** takes your message and passes it on.\n2. **Chat** keeps it, and hands it to the chat's own program.\n3. **sheprd-acp** runs that chat's agent, and goes on when Simple closes.\n4. **Your agent** answers. When you want a window, it writes the window's file.\n5. **Core** reads that file as it's saved, and you see it at once.\n\nPick **What is kept** to see where it all stays: in files on your computer."
+  }
+ ],
+ "picture": {
+  "width": 206,
+  "height": 104,
+  "marks": "0,0,206,104,secondary/60;16,14,78,34,background;16,58,78,34,background;112,14,78,78,background;22,24,30,16,accent/70;58,24,30,16,muted-foreground/25;22,68,30,16,accent/70;58,68,30,16,muted-foreground/25;118,24,30,16,accent/70;154,24,30,16,muted-foreground/25;118,46,30,16,muted-foreground/25;154,46,30,16,muted-foreground/25;118,68,30,16,muted-foreground/25",
+  "lines": [
+   {
+    "points": [
+     52,
+     32,
+     118,
+     32
+    ],
+    "color": "accent",
+    "stroke": 1.5
+   },
+   {
+    "points": [
+     133,
+     40,
+     133,
+     76,
+     52,
+     76
+    ],
+    "color": "accent",
+    "stroke": 1.5
+   }
+  ]
+ }
+}
