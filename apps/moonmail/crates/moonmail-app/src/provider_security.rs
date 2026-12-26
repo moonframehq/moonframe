@@ -359,10 +359,13 @@ impl Mail {
         Ok(())
     }
 
-    pub(super) fn handle_security(&mut self, action: &str, message: &Data) -> Result<()> {
+    pub(super) fn handle_security(&mut self, action: Action, message: &Data) -> Result<()> {
         let text = |key: &str| message.get(key).and_then(Data::as_str).unwrap_or_default();
         match action {
-            "security_index" | "security_details" | "security_remember" | "security_lookup" => {
+            Action::SecurityIndex
+            | Action::SecurityDetails
+            | Action::SecurityRemember
+            | Action::SecurityLookup => {
                 let detail = self.loaded_selected()?;
                 anyhow::ensure!(
                     self.security.message == Some(detail.summary.id)
@@ -371,7 +374,7 @@ impl Mail {
                     "Select the message again"
                 );
                 match action {
-                    "security_index" => {
+                    Action::SecurityIndex => {
                         let opened = self
                             .security
                             .view(&detail)
@@ -394,8 +397,8 @@ impl Mail {
                             ))
                         })?;
                     },
-                    "security_details" => self.security.details = !self.security.details,
-                    "security_lookup" => {
+                    Action::SecurityDetails => self.security.details = !self.security.details,
+                    Action::SecurityLookup => {
                         anyhow::ensure!(
                             self.security
                                 .report
@@ -431,11 +434,11 @@ impl Mail {
                     },
                 }
             },
-            "security_unlock_search" | "security_clear_search" => {
+            Action::SecurityUnlockSearch | Action::SecurityClearSearch => {
                 let root = self.root.clone();
                 let search = self.session_search.clone();
                 let writer = self.writer_handle()?;
-                let clear = action == "security_clear_search";
+                let clear = action == Action::SecurityClearSearch;
                 self.start_security_action(move || {
                     if clear {
                         writer.write_high_labeled("forget_encrypted_search", |archive| {
@@ -487,7 +490,7 @@ impl Mail {
                     }))
                 })?;
             },
-            "reader_decrypt" => {
+            Action::ReaderDecrypt => {
                 // The reader button names its message; the menu item acts on
                 // the selected one.
                 let id = message.get("message").and_then(Data::as_i64);
@@ -502,7 +505,7 @@ impl Mail {
                 );
                 self.start_security(&detail, true)?;
             },
-            "draft_protection" => {
+            Action::DraftProtection => {
                 let id = text("id");
                 anyhow::ensure!(
                     self.draft.as_ref().is_some_and(|draft| draft.id == id),

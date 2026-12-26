@@ -91,8 +91,11 @@ fn disconnect_and_calendar_writes_are_mutually_exclusive() -> Result<()> {
     let guard = slot.begin_disconnect(&account.email)?;
     slot.with(|cal| {
         assert!(
-            cal.handle("calendar_connect", &data(json!({"account": account.email})))
-                .is_err()
+            cal.handle(
+                Action::CalendarConnect,
+                &data(json!({"account": account.email}))
+            )
+            .is_err()
         );
         assert!(cal.remote.job.is_none());
     });
@@ -207,9 +210,9 @@ fn remote_calendar_polls_during_mail_sync_and_restores_the_selected_source() -> 
     mail.job = Some(mail_channel);
     mail.calendar_slot
         .with(|cal| cal.remote.fixture = Some(endpoint.clone()));
-    mail.handle_calendar("calendar_open", &Data::Nil)?;
+    mail.handle_calendar(Action::CalendarOpen, &Data::Nil)?;
     mail.handle_calendar(
-        "calendar_connect",
+        Action::CalendarConnect,
         &data(json!({"account":account.email, "anchor":"2026-12-02"})),
     )?;
     // Taking Alice offline must preserve Bob's pending discovery result.
@@ -244,7 +247,7 @@ fn remote_calendar_polls_during_mail_sync_and_restores_the_selected_source() -> 
     mail.handle(data(json!({"action":"partition_close"})))?;
     due(&mut mail)?;
     assert!(mail.calendar_slot.with(|cal| cal.remote.job.is_none()));
-    mail.handle_calendar("calendar_open", &Data::Nil)?;
+    mail.handle_calendar(Action::CalendarOpen, &Data::Nil)?;
     // Polling after reentry performs an actual REPORT without a manual refresh.
     mail.poll_calendar_remote()?;
     assert!(mail.calendar_slot.with(|cal| cal.remote.job.is_some()));
@@ -258,7 +261,7 @@ fn remote_calendar_polls_during_mail_sync_and_restores_the_selected_source() -> 
         Ok((event.id.clone(), event.etag.clone()))
     })?;
     mail.handle_calendar(
-        "calendar_accept",
+        Action::CalendarAccept,
         &data(json!({
             "account":account.email,"calendar":calendar,"anchor":"2026-12-02",
             "event":event_id, "etag":event_etag
@@ -297,7 +300,7 @@ fn remote_calendar_polls_during_mail_sync_and_restores_the_selected_source() -> 
     reopened.calendar_slot.with(|cal| {
         assert_eq!(cal.snapshot()["catalog"][&account.email][0]["id"], calendar);
     });
-    reopened.handle_calendar("calendar_open", &Data::Nil)?;
+    reopened.handle_calendar(Action::CalendarOpen, &Data::Nil)?;
     finish_remote(&mut reopened)?;
     reopened.calendar_slot.with(|cal| -> Result<()> {
         let view = cal.view.as_ref().context("restored calendar")?;
@@ -305,7 +308,7 @@ fn remote_calendar_polls_during_mail_sync_and_restores_the_selected_source() -> 
         assert_eq!(view.selected.as_ref().map(|c| &c.id), Some(&calendar));
         Ok(())
     })?;
-    reopened.handle_calendar("calendar_folder", &Data::Nil)?;
+    reopened.handle_calendar(Action::CalendarFolder, &Data::Nil)?;
     assert!(!root.path().join(REMOTE_PREF).exists());
     Ok(())
 }

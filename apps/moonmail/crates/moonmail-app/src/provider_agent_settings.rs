@@ -9,7 +9,7 @@ use {
 };
 
 impl Mail {
-    pub(super) fn handle_agent_settings(&mut self, action: &str, message: &Data) -> Result<()> {
+    pub(super) fn handle_agent_settings(&mut self, action: Action, message: &Data) -> Result<()> {
         let text = |key: &str| {
             message
                 .get(key)
@@ -18,7 +18,7 @@ impl Mail {
                 .to_owned()
         };
         match action {
-            "agent_access_toggle" => {
+            Action::AgentAccessToggle => {
                 let current = self.archive()?.agent_access_enabled()?;
                 let enabled = message
                     .get("enabled")
@@ -33,7 +33,7 @@ impl Mail {
                     "Agent access disabled".into()
                 };
             },
-            "agent_key_create" => {
+            Action::AgentKeyCreate => {
                 let name = text("name");
                 let preset_raw = text("preset");
                 let preset = if preset_raw.is_empty() {
@@ -50,7 +50,7 @@ impl Mail {
                 self.outside.revealed_key = Some((record.name.clone(), secret));
                 self.status = format!("Created agent key for {}", record.name);
             },
-            "agent_key_rotate" => {
+            Action::AgentKeyRotate => {
                 let id = text("id");
                 let id_for_write = id.clone();
                 let (record, secret) = self.write_high("agent_key_rotate", move |archive| {
@@ -62,7 +62,7 @@ impl Mail {
                 self.outside.revealed_key = Some((record.name.clone(), secret));
                 self.status = format!("Rotated key for {} (previous key invalidated)", record.name);
             },
-            "agent_key_revoke" => {
+            Action::AgentKeyRevoke => {
                 let id = text("id");
                 let id_for_write = id.clone();
                 let record = self.write_high("agent_key_revoke", move |archive| {
@@ -81,7 +81,7 @@ impl Mail {
                 }
                 self.status = format!("Revoked agent {}", record.name);
             },
-            "agent_key_delete" => {
+            Action::AgentKeyDelete => {
                 let id = text("id");
                 let existing = self.archive()?.agent_by_id_or_name(&id)?;
                 let id_for_write = id.clone();
@@ -96,10 +96,10 @@ impl Mail {
                 self.outside.revealed_key = None;
                 self.status = "Removed agent".into();
             },
-            "agent_key_dismiss" => {
+            Action::AgentKeyDismiss => {
                 self.outside.revealed_key = None;
             },
-            "agent_perm_toggle" => {
+            Action::AgentPermToggle => {
                 let id = text("id");
                 let account = text("account");
                 let cap_raw = text("capability");
@@ -126,7 +126,7 @@ impl Mail {
                     record.name
                 );
             },
-            "agent_preset_apply" => {
+            Action::AgentPresetApply => {
                 let id = text("id");
                 let preset_raw = text("preset");
                 let preset = AgentPreset::parse(&preset_raw)
@@ -138,7 +138,7 @@ impl Mail {
                 })?;
                 self.status = format!("Updated {} preset to {}", record.name, preset.as_str());
             },
-            "agent_undo" => {
+            Action::AgentUndo => {
                 let action_id = text("action_id");
                 anyhow::ensure!(!action_id.is_empty(), "Missing action_id");
                 let (_, summary) = crate::agent::undo::execute(

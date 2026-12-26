@@ -127,6 +127,10 @@ diskmap = ["dep:moonframe-diskmap"]
 # app keeps and makes requests with, for windows and agents the user allows.
 # Off by default; the starter turns it on.
 accounts = ["dep:moonframe-accounts", "secrets"]
+# The `env` native provider (`app.env`): environment variables and secrets
+# the user keeps for the terminals and agents the app starts. Off by default;
+# the starter turns it on.
+env = ["dep:moonframe-env", "moonframe-env/provider", "secrets"]
 # The `location` native provider and `moonframe mcp location`: where the Mac
 # is, for an agent that asks (macOS, from an app bundle).
 location = ["dep:moonframe-location"]
@@ -389,6 +393,7 @@ moonframe-docs                = { optional = true, workspace = true }
 moonframe-documents           = { optional = true, workspace = true }
 moonframe-edit                = { optional = true, workspace = true }
 moonframe-edits               = { optional = true, workspace = true }
+moonframe-env                 = { optional = true, workspace = true }
 moonframe-feeds               = { optional = true, workspace = true }
 moonframe-forge               = { optional = true, workspace = true }
 moonframe-fs                  = { optional = true, workspace = true }

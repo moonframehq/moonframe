@@ -205,6 +205,12 @@ impl Hub {
                 workspace.wanted_providers(),
                 launch.providers.clone(),
             );
+            // Terminals and chats that start before the user's variables are
+            // read wait for them, on their own threads.
+            #[cfg(feature = "env")]
+            if providers.discovered().any(|name| name == "env") {
+                moonframe_env::expect();
+            }
             scheduler::listen(events, cx);
             // Processes are told to leave as the app quits, and waited for.
             cx.on_app_quit(|hub, cx| {

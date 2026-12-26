@@ -4,16 +4,25 @@ impl Mail {
     // Open only after a successful durable action and its published snapshot.
     // Deleting a different draft in the mailbox must not close the composer.
     pub(super) fn composer_window_event(&self, message: &Data) -> Option<&'static str> {
-        match message.get("action").and_then(Data::as_str)? {
-            "compose" | "reply" | "reply_all" | "forward" | "forward_text" | "reply_list"
-            | "forward_attachment" | "redirect" | "draft_open" | "outbox_edit" => Some("open"),
-            "reader_unsubscribe"
+        let action = message.get("action").and_then(Data::as_str)?;
+        match Action::parse(action)? {
+            Action::Compose
+            | Action::Reply
+            | Action::ReplyAll
+            | Action::Forward
+            | Action::ForwardText
+            | Action::ReplyList
+            | Action::ForwardAttachment
+            | Action::Redirect
+            | Action::DraftOpen
+            | Action::OutboxEdit => Some("open"),
+            Action::ReaderUnsubscribe
                 if message.get("method").and_then(Data::as_str) == Some("mail") =>
             {
                 Some("open")
             },
-            "draft_close" | "queue" | "queue_only" => Some("close"),
-            "draft_discard"
+            Action::DraftClose | Action::Queue | Action::QueueOnly => Some("close"),
+            Action::DraftDiscard
                 if message.get("id").and_then(Data::as_str).is_some_and(|id| {
                     self.composers
                         .as_ref()
@@ -103,7 +112,7 @@ impl Mail {
         Ok(())
     }
 
-    pub(super) fn handle_draft(&mut self, action: &str, message: &Data) -> Result<()> {
+    pub(super) fn handle_draft(&mut self, action: Action, message: &Data) -> Result<()> {
         let text = |key| {
             message
                 .get(key)
@@ -112,102 +121,110 @@ impl Mail {
                 .to_owned()
         };
         match action {
-            "compose" | "reply" | "reply_all" | "forward" | "forward_text" | "reply_list"
-            | "forward_attachment" | "redirect" => {
+            Action::Compose
+            | Action::Reply
+            | Action::ReplyAll
+            | Action::Forward
+            | Action::ForwardText
+            | Action::ReplyList
+            | Action::ForwardAttachment
+            | Action::Redirect => {
                 let configured = self.configured_account()?;
-                let mut draft =
-                    if matches!(action, "reply_list" | "forward_attachment" | "redirect") {
-                        self.message_mode_draft(action)?
-                    } else if action == "compose" {
-                        let account = self.compose_account()?;
-                        Draft {
-                            identity: moonmail_network::choose_identity(
-                                &self.archive()?.identities(&account)?,
-                                &account,
-                                None,
-                            ),
-                            account,
-                            ..Default::default()
-                        }
-                    } else {
-                        let detail = self
-                            .loaded_selected()
-                            .context("Select a message to reply to")?;
-                        let detail_id = detail.summary.id;
-                        let headers = match self.archive()?.cached_reply_headers(detail_id)? {
-                            Some(headers) => headers,
-                            None => {
-                                let blob = self.archive()?.message_blob(detail_id)?;
-                                let raw = FileBlobs::new(&self.root).get(&blob)?;
-                                let parsed = moonmail_core::MimeParser::parse(
-                                    &moonmail_mime::StalwartParser::default(),
-                                    &raw,
-                                )?;
-                                let addresses = moonmail_core::ReplyAddresses::from(&parsed);
-                                let refs = parsed.references.clone();
-                                let irt = parsed.in_reply_to.clone();
-                                let addrs = addresses.clone();
-                                self.write_high("cache_reply_headers", move |archive| {
-                                    archive.cache_reply_headers(
-                                        detail_id,
-                                        &refs,
-                                        irt.as_deref(),
-                                        &addrs,
-                                    )
-                                })?;
-                                moonmail_core::ReplyHeaders {
-                                    message_id: parsed.message_id,
-                                    references: parsed.references,
-                                    in_reply_to: parsed.in_reply_to,
-                                    addresses,
-                                }
-                            },
-                        };
-                        let original = self.archive()?.message_account(detail.summary.id)?;
-                        let account = if moonmail_network::validate_address(&original).is_ok() {
-                            original
-                        } else {
-                            configured
-                        };
-                        let identities = self.archive()?.identities(&account)?;
-                        let identity = self.choose_reply_identity(
+                let mut draft = if matches!(
+                    action,
+                    Action::ReplyList | Action::ForwardAttachment | Action::Redirect
+                ) {
+                    self.message_mode_draft(action)?
+                } else if action == Action::Compose {
+                    let account = self.compose_account()?;
+                    Draft {
+                        identity: moonmail_network::choose_identity(
+                            &self.archive()?.identities(&account)?,
                             &account,
-                            &identities,
-                            Some(&headers),
-                            Some(detail_id),
                             None,
-                        )?;
-                        let mut draft = if matches!(action, "forward" | "forward_text") {
-                            moonmail_network::compose_forward(&detail, &headers, &account)?
-                        } else {
-                            let mode = if action == "reply_all" {
-                                moonmail_network::ReplyMode::All
-                            } else {
-                                moonmail_network::ReplyMode::Sender
-                            };
-                            if let Some(account_config) = Account::load_for(&self.root, &account)? {
-                                moonmail_network::compose_reply_for_account(
-                                    &detail,
-                                    headers,
-                                    &account_config,
-                                    mode,
-                                    &identities,
-                                )?
-                            } else {
-                                moonmail_network::compose_reply_with_identities(
-                                    &detail,
-                                    headers,
-                                    &account,
-                                    mode,
-                                    &identities,
-                                )?
+                        ),
+                        account,
+                        ..Default::default()
+                    }
+                } else {
+                    let detail = self
+                        .loaded_selected()
+                        .context("Select a message to reply to")?;
+                    let detail_id = detail.summary.id;
+                    let headers = match self.archive()?.cached_reply_headers(detail_id)? {
+                        Some(headers) => headers,
+                        None => {
+                            let blob = self.archive()?.message_blob(detail_id)?;
+                            let raw = FileBlobs::new(&self.root).get(&blob)?;
+                            let parsed = moonmail_core::MimeParser::parse(
+                                &moonmail_mime::StalwartParser::default(),
+                                &raw,
+                            )?;
+                            let addresses = moonmail_core::ReplyAddresses::from(&parsed);
+                            let refs = parsed.references.clone();
+                            let irt = parsed.in_reply_to.clone();
+                            let addrs = addresses.clone();
+                            self.write_high("cache_reply_headers", move |archive| {
+                                archive.cache_reply_headers(
+                                    detail_id,
+                                    &refs,
+                                    irt.as_deref(),
+                                    &addrs,
+                                )
+                            })?;
+                            moonmail_core::ReplyHeaders {
+                                message_id: parsed.message_id,
+                                references: parsed.references,
+                                in_reply_to: parsed.in_reply_to,
+                                addresses,
                             }
-                        };
-                        draft.identity = identity;
-                        draft
+                        },
                     };
+                    let original = self.archive()?.message_account(detail.summary.id)?;
+                    let account = if moonmail_network::validate_address(&original).is_ok() {
+                        original
+                    } else {
+                        configured
+                    };
+                    let identities = self.archive()?.identities(&account)?;
+                    let identity = self.choose_reply_identity(
+                        &account,
+                        &identities,
+                        Some(&headers),
+                        Some(detail_id),
+                        None,
+                    )?;
+                    let mut draft = if matches!(action, Action::Forward | Action::ForwardText) {
+                        moonmail_network::compose_forward(&detail, &headers, &account)?
+                    } else {
+                        let mode = if action == Action::ReplyAll {
+                            moonmail_network::ReplyMode::All
+                        } else {
+                            moonmail_network::ReplyMode::Sender
+                        };
+                        if let Some(account_config) = Account::load_for(&self.root, &account)? {
+                            moonmail_network::compose_reply_for_account(
+                                &detail,
+                                headers,
+                                &account_config,
+                                mode,
+                                &identities,
+                            )?
+                        } else {
+                            moonmail_network::compose_reply_with_identities(
+                                &detail,
+                                headers,
+                                &account,
+                                mode,
+                                &identities,
+                            )?
+                        }
+                    };
+                    draft.identity = identity;
+                    draft
+                };
                 let mut quote = None;
-                if matches!(action, "reply" | "reply_all" | "reply_list")
+                if matches!(action, Action::Reply | Action::ReplyAll | Action::ReplyList)
                     && let Some((protocol, original)) = self.security.encrypted_original()
                 {
                     let mut preview = String::new();
@@ -226,7 +243,7 @@ impl Mail {
                 if draft.redirect.is_none() {
                     moonmail_network::insert_signature(&mut draft);
                 }
-                if action == "forward" {
+                if action == Action::Forward {
                     let id = self
                         .selected
                         .as_ref()
@@ -248,7 +265,7 @@ impl Mail {
                 self.draft_before = None;
                 self.suggestions = None;
             },
-            "draft_markdown" => {
+            Action::DraftMarkdown => {
                 let mut draft = self.draft.clone().context("Open a draft first")?;
                 anyhow::ensure!(text("id") == draft.id, "This compose view is stale");
                 anyhow::ensure!(
@@ -262,20 +279,20 @@ impl Mail {
                 })?;
                 self.draft = Some(draft);
             },
-            "draft_open" => {
+            Action::DraftOpen => {
                 let draft = self
                     .archive()?
                     .draft(&text("id"))?
                     .context("Draft no longer exists")?;
                 self.draft = Some(draft);
             },
-            "draft_close" => {
+            Action::DraftClose => {
                 let draft = self.draft.as_ref().context("No open draft")?;
                 anyhow::ensure!(text("id") == draft.id, "This compose view is stale");
                 // Inputs are persisted before this ordered close request. Keep
                 // the draft available; closing its window is not discarding it.
             },
-            "draft_account" => {
+            Action::DraftAccount => {
                 let mut draft = self.draft.clone().context("Open a draft first")?;
                 anyhow::ensure!(text("id") == draft.id, "This compose view is stale");
                 let account = text("account");
@@ -299,10 +316,10 @@ impl Mail {
                 self.draft = Some(draft);
                 self.status = "Sending account saved".into();
             },
-            "draft_identity" | "draft_signature" => {
+            Action::DraftIdentity | Action::DraftSignature => {
                 let mut draft = self.draft.clone().context("Open a draft first")?;
                 anyhow::ensure!(text("id") == draft.id, "This compose view is stale");
-                if action == "draft_signature" {
+                if action == Action::DraftSignature {
                     moonmail_network::insert_signature(&mut draft);
                 } else {
                     let identity_id = text("identity");
@@ -317,7 +334,7 @@ impl Mail {
                 self.status =
                     "Sender saved. Signature text changes only when explicitly inserted.".into();
             },
-            "draft_discard" => {
+            Action::DraftDiscard => {
                 let id = text("id");
                 let id_for_write = id.clone();
                 self.write_high("discard_draft", move |archive| {
@@ -330,7 +347,7 @@ impl Mail {
                 }
                 self.draft_before = None;
             },
-            "draft" => {
+            Action::Draft => {
                 // Late input events from an old compose view cannot overwrite
                 // another draft, resurrect a deleted draft, or alter queued MIME.
                 if let Some(mut draft) = self.draft.clone() {
@@ -368,8 +385,8 @@ impl Mail {
                     self.draft = Some(draft);
                 }
             },
-            "drafts_first" => self.draft_before = None,
-            "drafts_next" => {
+            Action::DraftsFirst => self.draft_before = None,
+            Action::DraftsNext => {
                 if let Some(next) = self.archive()?.drafts(self.draft_before.as_ref(), 50)?.next {
                     self.draft_before = Some(next);
                 }
