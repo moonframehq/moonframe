@@ -1023,6 +1023,9 @@ jobs:
       id-token: write
       attestations: write
     uses: ./.github/workflows/release-product.yml # zizmor: ignore[self-repository]
+    # Without it, the called workflow's jobs find the release environment's
+    # signing secrets empty. The repository has no other secrets to pass on.
+    secrets: inherit # zizmor: ignore[secrets-inherit]
     with:
       app: ${{ matrix.app }}
       expected_sha: ${{ needs.validate.outputs.sha }}

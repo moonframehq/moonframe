@@ -135,6 +135,10 @@ class Workflow(unittest.TestCase):
         self.assertIn("!cancelled()", job)
         self.assertNotIn("needs.sign", job)
 
+    def test_products_are_signed_with_the_release_environments_secrets(self):
+        self.assertIn("secrets.MACOS_CERTIFICATE_P12_BASE64", self.PRODUCT)
+        self.assertRegex(self.job(self.RELEASE, "products"), r"(?m)^    secrets: inherit\b")
+
     def test_what_ships_never_touches_our_own_machines(self):
         names = ("release", "release-product", "package")
         for name in names:
