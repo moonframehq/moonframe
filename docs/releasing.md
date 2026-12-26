@@ -69,7 +69,8 @@ The workflow:
    `apps-v<version>`, and their casks. The products are packaged after
    Moonframe and released each on its own.
 
-When a run fails, re-run its failed jobs. The next merge also releases
+When a run fails, re-run its failed jobs, unless a newer release is out: an
+older one refuses to replace it, and stays a beta. The next merge also releases
 whatever has no release yet. `just release`, on an up-to-date, clean checkout
 of `main`, starts a new run for its HEAD.
 

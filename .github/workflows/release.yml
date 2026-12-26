@@ -101,6 +101,12 @@ jobs:
             echo "::error::v$version already exists: run just release for a new number"
             exit 1
           fi
+          # An old run started again has its old number, and older code.
+          newest=$({ git tag --list 'v*'; echo "v$version"; } | grep -xE 'v[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n 1)
+          if [[ "$newest" != "v$version" ]]; then
+            echo "::error::$newest is newer than v$version: run just release instead"
+            exit 1
+          fi
           printf 'sha=%s\nversion=%s\n' "$EXPECTED_SHA" "$version" >> "$GITHUB_OUTPUT"
           echo "Moonframe would be v$version from $EXPECTED_SHA"
       # Developer ID signing is on once MACOS_SIGNING_IDENTITY is set (with
@@ -559,6 +565,15 @@ jobs:
           set -euo pipefail
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease |
             jq -e '.isDraft == false and .isPrerelease'
+          # Checked here too: re-running a failed job does not run `validate`
+          # again, and a newer release may be in production by then.
+          released=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select((.draft or .prerelease) | not) | .tag_name')
+          newest=$(printf '%s\n' "$released" "$TAG" | grep -xE 'v[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n 1)
+          if [[ "$newest" != "$TAG" ]]; then
+            echo "::error::$newest is already in production: $TAG stays a beta"
+            exit 1
+          fi
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest
 
   # Points moonframehq/homebrew-tap's cask at the published disk image, through

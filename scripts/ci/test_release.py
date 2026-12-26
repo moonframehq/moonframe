@@ -1,9 +1,12 @@
 """What a merge to main releases, at which version, and in what order."""
 from importlib.util import module_from_spec, spec_from_file_location
+import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import tempfile
+import textwrap
 import tomllib
 import unittest
 
@@ -123,6 +126,26 @@ class Workflow(unittest.TestCase):
         self.assertRegex(self.job(self.RELEASE, "promote"), r"--latest\n")
         self.assertIn("--latest=false", self.job(self.RELEASE, "promote-apps"))
         self.assertIn("--latest=false", self.job(self.PRODUCT, "promote"))
+
+    def test_an_older_release_never_replaces_a_newer_one(self):
+        script = textwrap.dedent(self.job(self.RELEASE, "promote").split("        run: |\n")[1])
+        for released, promoted in (("v1.9.0 v1.11.42 apps-v1.12.0 v2.0.0-beta.1", True), ("", True),
+                                   ("v1.11.42 v1.11.100", False), ("v1.12.1", False)):
+            with self.subTest(released), tempfile.TemporaryDirectory() as directory:
+                gh = Path(directory, "gh")
+                gh.write_text("""#!/bin/bash
+case "$1 $2" in
+    "release view") echo '{"isDraft": false, "isPrerelease": true}' ;;
+    "release edit") echo "$@" >"$DIR/edit" ;;
+    *) printf '%s\\n' $RELEASED ;;
+esac
+""")
+                gh.chmod(0o755)
+                result = subprocess.run(["bash", "-ec", script], capture_output=True, text=True, env={
+                    **os.environ, "PATH": f"{directory}:{os.environ['PATH']}", "DIR": directory,
+                    "RELEASED": released, "TAG": "v1.11.43", "GITHUB_REPOSITORY": "o/r"})
+                self.assertEqual(result.returncode == 0, promoted, result.stderr)
+                self.assertEqual(Path(directory, "edit").exists(), promoted)
 
     def test_every_job_that_reads_the_version_takes_it(self):
         package = (ROOT / ".github/workflows/package.yml").read_text()
