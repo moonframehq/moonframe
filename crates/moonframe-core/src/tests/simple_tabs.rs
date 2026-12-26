@@ -348,13 +348,32 @@ fn panel_cost() {
     let tabs: Vec<_> = (0..8)
         .map(|n| format!("{{ id = 't{n}', title = 'T{n}' }}"))
         .collect();
-    for (name, source) in [("no tabs", None), ("8 tabs", Some(tabs.join(", ")))] {
+    let all = Some(tabs.join(", "));
+    // Out: views in windows of their own, which the panel lists.
+    let cases = [
+        ("no tabs", None, &[][..]),
+        ("8 tabs", all.clone(), &[][..]),
+        (
+            "8 tabs, 3 views in windows",
+            all,
+            &["main", "tab-t6", "tab-t7"][..],
+        ),
+    ];
+    for (name, source, out) in cases {
         let source = source.map(|tabs| window(&tabs, ""));
         let (_dir, mut ws) = on_chat(&[], source.as_deref());
         sized(&mut ws, 1500, 760);
         ws.send(SHELL, SHELL, Data::map([("panel", true.into())]));
+        for view in out {
+            let place = Data::map([("place", (*view).into()), ("at", "window".into())]);
+            ws.send(SHELL, SHELL, place);
+        }
         let mut took = Vec::new();
+        let mut on_cpu = None;
         for round in 0..ROUNDS + 50 {
+            if round == 50 {
+                on_cpu = cpu_time();
+            }
             let started = std::time::Instant::now();
             chat(&mut ws, "working", &format!("e{round}"));
             if round >= 50 {
@@ -363,8 +382,22 @@ fn panel_cost() {
         }
         took.sort();
         let (p50, p95) = (took[ROUNDS / 2], took[ROUNDS * 95 / 100]);
-        println!("{name}: p50 {p50:?}, p95 {p95:?}");
+        print!("{name}: p50 {p50:?}, p95 {p95:?}");
+        // Over all the rounds: the clock it reads from moves in steps.
+        if let Some((now, then)) = cpu_time().zip(on_cpu) {
+            let rounds = u32::try_from(ROUNDS).unwrap_or(u32::MAX);
+            print!("; on the CPU {:?} each", (now - then) / rounds);
+        }
+        println!();
     }
+}
+
+/// The time this thread has spent on a CPU (Linux), which a busy machine
+/// does not add to as it does to the time that passes.
+fn cpu_time() -> Option<std::time::Duration> {
+    let stat = fs::read_to_string("/proc/thread-self/schedstat").ok()?;
+    let nanos = stat.split_whitespace().next()?.parse().ok()?;
+    Some(std::time::Duration::from_nanos(nanos))
 }
 
 #[test]
@@ -409,4 +442,24 @@ fn the_panel_keeps_the_width_the_user_dragged_it_to() {
     let shell = format!("{:?}", ws.slot(SHELL).unwrap().view());
     assert!(shell.contains("size: Some(420.0)"), "{shell}");
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
+fn the_panel_lists_what_shows_in_other_windows() {
+    let source = window(BUDGET, "");
+    let (_dir, mut ws) = on_chat(&[], Some(&source));
+    sized(&mut ws, 1900, 900);
+    let place = Data::map([("place", "main".into()), ("at", "window".into())]);
+    ws.send(SHELL, SHELL, place);
+    let words_now = words(&ws);
+    let at = words_now.iter().position(|word| word == "In other windows");
+    assert_eq!(
+        words_now.get(at.unwrap() + 1).map(String::as_str),
+        Some("Trip")
+    );
+    // Its button puts it back beside the chat, and the list goes.
+    let back = Data::map([("place", "main".into()), ("at", "beside".into())]);
+    ws.send(PANEL, PANEL, back);
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    assert!(!words(&ws).iter().any(|word| word == "In other windows"));
 }

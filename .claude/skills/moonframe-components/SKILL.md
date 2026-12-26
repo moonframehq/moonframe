@@ -475,6 +475,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`chat-message`](#chat-message) | Data | Each turn of a conversation with an agent or a person, stacked in a scrolling column over a `composer`. For a comment on a pull request use `comment-card`; for a notification use `toast`. |
 | [`chat-next`](#chat-next) | Data | A chat of your own on the `chat` provider; `agent-chat` draws it already. For the ideas an empty chat starts with use `chat-empty`. |
 | [`chat-notice`](#chat-notice) | Data | A `notice` or `handoff` row in an agent conversation of your own; `agent-chat` draws it already. For a message of the app itself use `banner`. |
+| [`chat-picks`](#chat-picks) | Data | Inside `agent-chat` only, or a composer of your own that starts chats with `chat-controls`. |
 | [`chat-prompt`](#chat-prompt) | Data | A user's row in an agent conversation of your own; `agent-chat` draws it already. For messages between people use `message-row`. |
 | [`chat-pulls`](#chat-pulls) | Data | A chat of your own on the `chat` provider; `agent-chat` draws it already. |
 | [`chat-question`](#chat-question) | Data | A permission in `app.chat`'s view that carries a `question`; `agent-chat` draws it already. For a yes/no permission use the permission's options as buttons; for a form of your own use `form-grid`. |
@@ -2204,6 +2205,7 @@ activity_timeline {
 
 | Prop | Meaning |
 | --- | --- |
+| `above` | an element right over the message box, such as what another chat asks |
 | `agent` | the agent a new chat starts (default `app.chat.default`); the composer offers the others |
 | `asks` | false where there is no room for a `connect-card`, what the app asks before its agents read an account (default true) |
 | `brief` | text for the agent before the first prompt of a chat it starts, once: what the app is and what it may do; needs no `context`, which goes with every prompt instead |
@@ -2221,6 +2223,7 @@ activity_timeline {
 | `placeholder` | the composer's grey text |
 | `remote_brief` | the `brief` of an agent there, as what is said of this computer is not true of it; `{machine}` in it becomes that one's name |
 | `room` | sent when more shows than the empty field on its line (a menu, files, a longer prompt, the chat starting), for a window that opens only as high as that |
+| `sending` | sent to the mod as a first prompt asks for a new chat, before `started` says it did |
 | `start` | more for the `start` a first prompt sends (such as `seed`), but not for `warm` |
 | `started` | sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, `prompt` to its first words and `state` to what a `seed` keeps |
 | `suggested` | what the app's shell heard on `app/suggested`, { n, text, by }: an installed package's words for the box, which the user sends |
@@ -2472,12 +2475,12 @@ chat_box { typed = true, usage = { cost = "$0.10", percent = 7, text = "14.1k / 
 | Prop | Meaning |
 | --- | --- |
 | `agent` | before it starts, the agent they are for; sent back as `picks_for` |
-| `compact` | only their values, as small text with no boxes or icons, for one quiet line; whether it asks is an icon there while it does, and words once it does not |
+| `compact` | only their values, as small text with no boxes or icons, for one quiet line; whether it asks is an icon alone: a shield while it does, a highlighted bolt once it does not |
 | `controls` | the chat's `view`, or `app.chat.controls[agent]` before it starts: { mode?, model?, effort?, settings, auto_accept? } |
 | `open` | the open dropdown: "mode", "model", "effort" or "setting-<id>" |
 | `picks` | before it starts, what was picked: { mode?, settings? = { [id] = value }, auto_accept? }, as `start` takes them |
 
-**Styles:** `.chat-controls-auto-accept` `.chat-controls-quiet`
+**Styles:** `.chat-controls-auto-accept` `.chat-controls-quiet` `.chat-controls-quiet-auto-accept` `.chat-controls-quiet-auto-accept:hover`
 
 ```lua
 local chat_controls = use "chat-controls"
@@ -2637,6 +2640,18 @@ local chat_notice = use "chat-notice"
 chat_notice { open = true, row = { details = "exit status 1", key = "e1", level = "warning", text = "The agent restarted", type = "notice" } }
 ```
 
+#### `chat-picks`
+
+**Chat Picks.** The functions that read a choice made in `chat-controls` and keep it for a chat not started yet; it draws nothing.
+
+**When:** Inside `agent-chat` only, or a composer of your own that starts chats with `chat-controls`.
+
+```lua
+local chat_picks = use "chat-picks"
+
+chat_picks { shows = true }
+```
+
 #### `chat-prompt`
 
 **Chat Prompt.** A prompt the user sent an agent: a bubble at the right with its files, the guest who wrote it, and whether context went along.
@@ -2697,7 +2712,7 @@ chat_question { id = "example", permission = { id = 1, question = { header = "Ta
 
 #### `chat-rows`
 
-**Chat Rows.** The functions that read the rows of a conversation: which draws a diagram's card, and which came before; it draws nothing.
+**Chat Rows.** The functions that read the rows of a conversation: which draws a diagram's card, which came before, and the slash commands a draft completes; it draws nothing.
 
 **When:** Inside `agent-chat` only, or a transcript of your own look.
 

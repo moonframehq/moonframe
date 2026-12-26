@@ -7,7 +7,7 @@
 //! agent does: a `send` request waits in the assistant panel until the user
 //! presses Send, which approves the digest of exactly what they were shown.
 
-use super::*;
+use {super::*, moonmail_store::RequestState};
 
 /// The window's actions an agent may perform with `app_action`: moving
 /// around, selecting, editing mail and drafts, rules, tags, folders and
@@ -171,7 +171,7 @@ impl Mail {
             if request.kind != "send" {
                 let req_id = request.id;
                 self.write_high("expire_request", move |archive| {
-                    archive.settle_request(req_id, "expired", "Moonmail was not open")
+                    archive.settle_request(req_id, RequestState::Expired, "Moonmail was not open")
                 })?;
             }
         }
@@ -248,10 +248,10 @@ impl Mail {
             }
             let (state, detail) = match self.serve(&request) {
                 Ok(answer) => (
-                    "done",
+                    RequestState::Done,
                     answer.map(|answer| answer.to_string()).unwrap_or_default(),
                 ),
-                Err(error) => ("failed", format!("{error:#}")),
+                Err(error) => (RequestState::Failed, format!("{error:#}")),
             };
             let req_id = request.id;
             self.write_high("settle_request", move |archive| {
@@ -349,12 +349,12 @@ impl Mail {
         let request = self
             .archive()?
             .agent_request(id)?
-            .filter(|request| request.state == "pending" && request.kind == "send")
+            .filter(|request| request.state == RequestState::Pending && request.kind == "send")
             .context("The assistant's request was already answered")?;
         if message.get("decision").and_then(Data::as_str) != Some("approve") {
             self.outside.keys.borrow_mut().remove(&id);
             self.write_high("deny_agent_request", move |archive| {
-                archive.settle_request(id, "denied", "The user declined")
+                archive.settle_request(id, RequestState::Denied, "The user declined")
             })?;
             self.status = "Declined the assistant's send".into();
             return Ok(());
@@ -370,7 +370,7 @@ impl Mail {
         if let Err(error) = &result {
             let detail = format!("{error:#}");
             self.write_high("settle_agent_send", move |archive| {
-                archive.settle_request(id, "failed", &detail)
+                archive.settle_request(id, RequestState::Failed, &detail)
             })?;
         }
         result.map(|detail| self.status = detail)
@@ -668,7 +668,7 @@ mod tests {
         )?;
         mail.outside_changes()?;
         let raw = mail.archive()?.agent_request(raw)?.context("request")?;
-        assert_eq!(raw.state, "failed");
+        assert_eq!(raw.state, RequestState::Failed);
         tool(dir.path(), "delete_draft", json!({"id":draft}))?;
         assert!(mail.outside_changes()?);
         assert!(mail.draft.is_none());

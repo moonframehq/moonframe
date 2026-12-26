@@ -2,9 +2,12 @@
 -- bar, the bar and the status line are one frame, and the chats or the app
 -- show inside it. With none there is only the chats, as they were.
 
+local app_chat = use "app-chat"
 local app_gone = use "app-gone"
+local app_go = use "app-go"
 local app_rail = use "app-rail"
 local make_room = use "make-room"
+local simple_links = use "simple-links"
 local status_line = use "status-line"
 
 type Props = {
@@ -21,6 +24,12 @@ type Props = {
 	status: any,
 	-- The app's window, for what it grows to as the bar first shows.
 	window: any,
+	-- `app.chat.saved` and `app.mods`, for components/app-go: not all of `app`,
+	-- which changes with every word an answer streams.
+	saved: { any }?,
+	mods: { string }?,
+	-- `app.chat` is there, for components/app-go.
+	ready: boolean?,
 }
 
 -- components/app-rail.
@@ -37,6 +46,9 @@ return component {
 		["chats"] = "the chats' splits",
 		["apps"] = "what `simple-apps` returned",
 		["window"] = "`app.window`",
+		["saved"] = "`app.chat.saved`, for opening a saved UI when a window asks",
+		["mods"] = "`app.mods`, the same",
+		["ready"] = "`app.chat` is there: a link that came first waits for it",
 	},
 	example = { framed = false, chats = "The chats", apps = { kept = {}, recent = {}, all = {} }, state = { seen = {} }, window = {} },
 
@@ -60,11 +72,16 @@ return component {
 					ui.hsplit {
 						id = "activity",
 						ui.pane { visible = open == nil, gap = "none", props.chats },
-						ui.pane { visible = open ~= nil, lazy = true, gap = "none", open and ui.mount { open.id, id = "shown", props = { shown = true } } },
+						-- Not lazy: the shell rekeys app-chat as each app shows, before it draws one.
+						ui.pane { visible = open ~= nil, gap = "none", app_chat { id = "app-chat", open = open } },
 					},
 				},
 			},
 			framed and props.status and status_line(props.status),
+			-- What a window, the back button or a link asks to open.
+			app_go { id = "go", apps = props.apps, saved = props.saved, mods = props.mods, ready = props.ready, state = props.state },
+			-- A `simple://` link asks app-go too, through the shell.
+			simple_links { id = "links" },
 			props.state.app and not props.apps.all[props.state.app] and app_gone { id = `gone-{props.state.app}` },
 			-- Once, as the bar first shows: the rest keeps its width.
 			framed and make_room { id = "rail-room", width = (props.window.width or 680) + RAIL, height = props.window.height or 480 },

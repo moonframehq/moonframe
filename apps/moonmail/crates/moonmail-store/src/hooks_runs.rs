@@ -1,7 +1,7 @@
 //! AI hook queue operations, runtime token verification, and execution audit log.
 use {
     crate::{
-        Archive, Error, Result, content_digest,
+        Archive, Error, HookRunState, Result, content_digest,
         hooks::{AiHookJob, AiHookRun, HookMailScope, HookProfile, HookTokenGrant},
     },
     moonmail_core::MessageId,
@@ -213,10 +213,13 @@ impl Archive {
     pub fn record_hook_skip(
         &mut self,
         job: &AiHookJob,
-        state: &str,
+        state: HookRunState,
         reason: &str,
     ) -> Result<Option<i64>> {
-        if !matches!(state, "skipped" | "rate_limited" | "failed") {
+        if !matches!(
+            state,
+            HookRunState::Skipped | HookRunState::RateLimited | HookRunState::Failed
+        ) {
             return Err(Error::Invalid("Invalid skipped hook state"));
         }
         let tx = self
@@ -345,12 +348,15 @@ impl Archive {
     pub fn finish_ai_hook_run(
         &mut self,
         run_id: i64,
-        state: &str,
+        state: HookRunState,
         fallback_summary: Option<&str>,
         error: &str,
         session_id: Option<&str>,
     ) -> Result<()> {
-        if !matches!(state, "done" | "failed" | "timed_out") {
+        if !matches!(
+            state,
+            HookRunState::Done | HookRunState::Failed | HookRunState::TimedOut
+        ) {
             return Err(Error::Invalid("Invalid terminal hook run state"));
         }
         let fallback: String = fallback_summary

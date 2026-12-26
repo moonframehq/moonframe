@@ -18,7 +18,10 @@ plugins = [
   # keep-sorted end
 ]
 requires = ["../../examples/projects"]
-title = "Simple"
+# Links to Simple (simple://app/<id>, simple://saved/<id>) open that app or
+# saved UI: components/simple-links. They never start an agent.
+schemes = ["simple"]
+title   = "Simple"
 
 [release]
 cask        = "moonframe-simple"

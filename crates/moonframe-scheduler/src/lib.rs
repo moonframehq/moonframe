@@ -21,6 +21,8 @@ mod protocol;
 #[cfg(unix)]
 mod role;
 #[cfg(unix)]
+mod states;
+#[cfg(unix)]
 mod store;
 #[cfg(all(test, unix))]
 mod tests;
@@ -35,6 +37,7 @@ mod wire;
 #[cfg(unix)]
 use {
     role::{Channel, Role},
+    states::{DeliveryState, JobState, Operation, ReviewStatus, RunState, Word},
     store::Store,
 };
 

@@ -508,12 +508,19 @@ return mod {
 
     // Unrelated renders must neither re-run `viewer` nor deep-clone/compare `app.big`.
     let before_header = first_text(&workspace, "viewer");
-    let start_unrelated = Instant::now();
-    for i in 0..20 {
-        workspace.set_host("other", Data::Integer(i));
-        workspace.send("bystander", "bystander", Data::Nil);
-    }
-    let unrelated_elapsed = start_unrelated.elapsed();
+    // The fastest of a few rounds: a busy runner stalls some of them, while
+    // touching the 50k rows would slow down every one.
+    let unrelated_elapsed = (0..5)
+        .map(|round| {
+            let start = Instant::now();
+            for i in 0..20 {
+                workspace.set_host("other", Data::Integer(round * 20 + i));
+                workspace.send("bystander", "bystander", Data::Nil);
+            }
+            start.elapsed()
+        })
+        .min()
+        .unwrap();
     assert_eq!(first_text(&workspace, "viewer"), before_header);
     assert!(
         unrelated_elapsed < Duration::from_millis(100),
