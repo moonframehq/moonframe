@@ -5,7 +5,7 @@ use {
     gpui_kit::HeadlessAppContext,
     moonframe_diagram::{
         Options,
-        export::Colors,
+        export::{Colors, Line, NodeColors, Paint, Pen},
         layout::{Approx, Measure as _, layout},
         parse,
     },
@@ -24,15 +24,21 @@ fn a_diagram_exports_as_svg_and_png() {
         parse::mermaid::parse("flowchart LR\n a[Export] --> b{Works?} -->|yes| c((Done))")
             .expect("parsed");
     let laid = layout(&diagram, &Approx, &Options::default(), None);
-    let mut approx = |text: &str, size: f32| Approx.width(text, size);
-    let text = moonframe_diagram::export::svg(
-        &diagram,
-        &laid,
-        &Colors::light(),
-        "Helvetica",
-        &[],
-        &mut approx,
-    );
+    let mut approx = |text: &str, size: f32, _| Line {
+        width: Approx.width(text, size),
+        rise: size * 0.35,
+    };
+    let node = |_, _, _: Option<&str>| NodeColors {
+        fill: Paint::solid("#ffffff"),
+        outline: Paint::solid("#d4d4d8"),
+        text: Paint::solid("#18181b"),
+    };
+    let mut pen = Pen {
+        font: "Helvetica",
+        node: &node,
+        measure: &mut approx,
+    };
+    let text = moonframe_diagram::export::svg(&diagram, &laid, &Colors::light(), &[], &mut pen);
     let name = format!("test-{}", std::process::id());
     let write = |text: &str, format: &str, to: Option<&str>| {
         super::export::write(
@@ -82,14 +88,7 @@ fn a_diagram_exports_as_svg_and_png() {
         for (colors, file) in [(Colors::light(), "light.svg"), (Colors::dark(), "dark.svg")] {
             let _ = std::fs::write(
                 keep.join(file),
-                moonframe_diagram::export::svg(
-                    &diagram,
-                    &laid,
-                    &colors,
-                    "Helvetica",
-                    &["b".into()],
-                    &mut approx,
-                ),
+                moonframe_diagram::export::svg(&diagram, &laid, &colors, &["b".into()], &mut pen),
             );
         }
     }

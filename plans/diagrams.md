@@ -414,10 +414,12 @@ As built:
   groups, a sequence's lifelines and notes, the highlight), in
   `export::Colors`; `view::export_colors` reads them from the theme, so
   an export matches the app, light or dark. Font families fall back to a
-  sans serif any renderer knows. Labels wrap and shorten to their boxes
-  as the view's do (`view::export_svg` measures them in the theme's
-  font), and a fill of a node's own gets light or dark text by its
-  lightness.
+  sans serif any renderer knows. What only the view knows comes through
+  `export::Pen`: a node's colors (`Palette::node`) and each line of text's
+  width and baseline in the theme's font, so labels wrap, shorten and sit
+  as on screen. Boxes and text land on a Retina screen's pixels as GPUI
+  puts them, and a group's border has its dashes. The one difference left
+  is smoothing: macOS thickens text on screen, and a file doesn't.
 - `ui.diagram { export = { format = "png" | "svg", seq } }` writes the
   diagram to the app's share folder (where `app:share` may take it, and
   nowhere a mod names) and sends `{ exported = { path, format } }`, or

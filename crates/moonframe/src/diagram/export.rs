@@ -88,10 +88,11 @@ fn stamp() -> String {
     format!("{}-{millis}-{count}", std::process::id())
 }
 
-/// `svg` rasterized at twice its size by GPUI's SVG renderer, as a PNG.
+/// `svg` rasterized at twice its size, as a Retina screen shows it, as a PNG.
 fn png(svg: &str, renderer: &SvgRenderer) -> Result<Vec<u8>, String> {
     let picture = renderer
-        .render_single_frame(svg.as_bytes(), 2.0)
+        // GPUI's renderer doubles what it is asked for, to smooth it.
+        .render_single_frame(svg.as_bytes(), 1.0)
         .map_err(|e| e.to_string())?;
     let size = picture.size(0);
     let mut pixels = picture.as_bytes(0).ok_or("nothing drawn")?.to_vec();
