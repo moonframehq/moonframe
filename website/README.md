@@ -61,31 +61,28 @@ app is.
 
 ```sh
 python3 website/tools/apps.py
-python3 website/tools/apps.py --check --verify-releases
+python3 website/tools/apps.py --check
 ```
 
 The generator writes the directory, product HTML and `site/data/releases.js`.
 CI runs the offline `--check` to catch stale output and missing media.
-The optional `--verify-releases` checks a separate repository's downloads
-against its published assets using `gh`.
 
-A bundled app's links never change, so no release needs an edit here:
+Download links never change, so no release needs an edit here:
 `/download/<id>/mac`, `windows`, `windows-zip`, `linux` and `linux-arm` go to
-its files in the newest `apps-v` release in production, and `/download/notes`
-to that release's page. `tools/downloads.py` writes those redirects into
+the app's files in its newest release in production (`apps-v` for the bundled
+ones, `<id>-v` for the products of `apps/`), and `/download/<id>/notes` to that
+release's page. `tools/downloads.py` writes those redirects into
 `site/_redirects` whenever the site is deployed (`site.yml`), and
-`release.yml` deploys it again after each release of the apps. They are not
+`release.yml` deploys it again after each release. They are not
 committed, so a local server does not have them.
 
 The homepage picker takes its names and casks from the same manifests as
 the release workflow.
 
-- For a bundled app, use the folder name under `examples/`. For a separate
-  repository following Moonmap's packaging convention, also set `repository`,
-  `title` and `version`, and list in `missing` any asset its release lacks
-  (`["exe"]` for no Windows installer). Check the filenames and installation steps.
-- Until an app added to the release manifests is first released, its download
-  links go to the list of releases.
+- For a bundled app, use the folder name under `examples/`. For a
+  product of `apps/`, use its folder there, set `title`, and name its files in
+  `PRODUCTS` of `tools/downloads.py`.
+- Until an app is first released, its download links go to the list of releases.
 - Supply `site/img/<id>.webp` for the directory. A screen lists its label,
   image path and alt text. Paths start at the app folder or at the site
   root. The first screen is the default unless `cover` names another.

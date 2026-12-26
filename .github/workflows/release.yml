@@ -1044,3 +1044,17 @@ jobs:
       app: ${{ matrix.app }}
       expected_sha: ${{ needs.validate.outputs.sha }}
       number: ${{ github.run_number }}
+
+  # Again for the products' own, whichever of them made it.
+  site-products:
+    name: Point the site's downloads at the products
+    needs: products
+    if: "!cancelled() && contains(fromJSON('[\"success\", \"failure\"]'), needs.products.result)"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write # start the site's own deploy
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run site.yml --repo "$GITHUB_REPOSITORY" --ref main

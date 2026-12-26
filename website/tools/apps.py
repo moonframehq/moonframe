@@ -7,7 +7,6 @@ import json
 import re
 import subprocess
 import sys
-from functools import cache
 from html import escape
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
@@ -100,10 +99,11 @@ def directory(entries, releases):
       <span class="label">{app['label']}</span>
       <h2>{app['title']} <span>↗</span></h2>
       <p>{app['intro']}</p>
-    </a>{quick(app)}
+    </a>
+    {quick(slug, app['windows'])}
   </article>""")
     others = "\n".join(
-        f'  <a href="/#app-{slug}">{app["title"]}</a>'
+        f'  <div><a href="/#app-{slug}">{app["title"]}</a> {quick(slug, app["windows"])}</div>'
         for slug, app in releases.items() if not app["page"]
     )
     description = "Independent desktop apps for macOS, Windows and Linux. Pick one to see it in action and install it on its own."
@@ -117,7 +117,7 @@ def directory(entries, releases):
 </div>
 <section class="others">
   <h2>More desktop apps</h2>
-  <p>Open a screenshot and installation instructions in the Moonframe gallery.</p>
+  <p>Open one in the Moonframe gallery for a screenshot and what it needs, or download it here.</p>
   <div>
 {others}
   </div>
@@ -126,15 +126,7 @@ def directory(entries, releases):
                 entries[0]["alt"], body)
 
 
-@cache
-def published(repo, tag):
-    result = subprocess.check_output(
-        ["gh", "release", "view", tag, "--repo", repo, "--json", "assets"]
-    )
-    return {asset["url"] for asset in json.loads(result)["assets"]}
-
-
-# Every bundled app's downloads keep one address, /download/<id>/<name>, that
+# Every app's downloads keep one address, /download/<id>/<name>, that
 # downloads.py points at the newest release each time the site is deployed.
 LATEST = {
     # keep-sorted start
@@ -151,57 +143,33 @@ TARGETS = {
     "exe": "x86_64-pc-windows-msvc-setup.exe",
     "linux": "x86_64-unknown-linux-gnu.tar.gz",
     "mac": "universal-apple-darwin.dmg",
-    "macz": "universal-apple-darwin.zip",
     "zip": "x86_64-pc-windows-msvc.zip",
     # keep-sorted end
 }
-# The one download each system gets at the top of a page and on its card:
-# the first of its assets the release has.
-SYSTEMS = (("mac", "macOS", (("mac", ".dmg"), ("macz", ".zip"))),
-           ("exe", "Windows", (("exe", ".exe"), ("zip", ".zip"))),
-           ("linux", "Linux", (("linux", ".tar.gz"),)))
+# The one download each system gets at the top of a page and on its card.
+SYSTEMS = (("mac", "macOS", ".dmg"), ("exe", "Windows", ".exe"), ("linux", "Linux", ".tar.gz"))
+
+
+def downloads(slug, windows):
+    """Where each kind of download is."""
+    return {key: f"/download/{slug}/{path}" for key, path in LATEST.items()
+            if windows or key not in ("exe", "zip")}
 
 
 def offered(urls):
-    for os, system, choices in SYSTEMS:
-        found = next(((key, kind) for key, kind in choices if key in urls), None)
-        if found:
-            yield os, system, found[1], urls[found[0]]
+    for os, system, kind in SYSTEMS:
+        if os in urls:
+            yield os, system, kind, urls[os]
 
 
 def systems(app):
     return "macOS, Windows and Linux" if app["windows"] else "macOS and Linux"
 
 
-def downloads(app, verify):
-    """Where each kind of download is."""
-    repo = app["repo"]
-    if repo == PROJECT:
-        return {key: f"/download/{app['id']}/{path}" for key, path in LATEST.items()
-                if app["windows"] or key not in ("exe", "zip")}
-    tag, version = app["tag"], app["version"]
-    name = app["title"].replace(" ", "-")
-    urls = {}
-    missing = set(app["missing"])
-    # A release without disk images has the app zipped instead.
-    missing.add("mac" if "mac" in missing else "macz")
-    for key, target in TARGETS.items():
-        if key in missing:
-            continue
-        url = f"https://github.com/{repo}/releases/download/{tag}/{name}-{version}-{target}"
-        if verify and url not in published(repo, tag):
-            raise SystemExit(f"No release asset for {url}")
-        urls[key] = url
-    return urls
-
-
-def quick(app):
-    urls = app.get("downloads")
-    if not urls:  # A custom page has its own.
-        return ""
+def quick(slug, windows):
     links = " ".join(f'<a href="{url}" data-os="{os}">{system} <span>{kind} ↓</span></a>'
-                     for os, system, kind, url in offered(urls))
-    return f'\n    <p class="get">{links}</p>'
+                     for os, system, kind, url in offered(downloads(slug, windows)))
+    return f'<p class="get">{links}</p>'
 
 
 def hero_downloads(app):
@@ -212,25 +180,15 @@ def hero_downloads(app):
 
 
 def installation(app):
-    repo = app["repo"]
     name = app["title"].replace(" ", "-")
-    bundle = repo == PROJECT
-    notes = "/download/notes" if bundle else f"https://github.com/{repo}/releases/tag/{app['tag']}"
+    bundle = "cask" in app
     urls = app["downloads"]
-    if "mac" in urls:
-        mac = f'<a href="{urls["mac"]}">Download .dmg ↓</a>'
-        open_mac = f"Open the disk image and drag {app['title']} to Applications."
-    else:
-        mac = f'<a href="{urls["macz"]}">Download .zip ↓</a>'
-        open_mac = f"Unzip it and move {app['title']} to Applications."
     exe = name if bundle else app["id"]
-    windows = f'<a href="{urls.get("zip")}">Portable .zip ↓</a>'
-    how = f"Extract the zip and open <code>{exe}.exe</code>."
-    if "zip" not in urls:
-        windows, how = "", f"{app['title']} doesn’t run on Windows yet."
-    elif "exe" in urls:
-        windows = f'<span><a href="{urls["exe"]}">Installer (.exe) ↓</a> ·\n      {windows}</span>'
-        how = f"Run the installer (no admin required), or extract the zip and open <code>{exe}.exe</code>."
+    windows = f"<p>{app['title']} doesn’t run on Windows yet.</p>"
+    if app["windows"]:
+        windows = f"""<span><a href="{urls['exe']}">Installer (.exe) ↓</a> ·
+      <a href="{urls['zip']}">Portable .zip ↓</a></span>
+      <p>Run the installer (no admin required), or extract the zip and open <code>{exe}.exe</code>.</p>"""
     brew = ""
     if bundle:
         brew = f'\n      <p>Or use Homebrew</p><code>brew install moonframehq/tap/{app["cask"]}</code>'
@@ -239,18 +197,17 @@ def installation(app):
     <h2>Get {app['title']}</h2>
     <p>{escape(app['note'])}</p>
     <p>{escape(app['data'])}</p>
-    <a href="{notes}">Release notes &amp; checksums ↗</a>
+    <a href="/download/{app['id']}/notes">Release notes &amp; checksums ↗</a>
   </div>
   <div class="systems">
     <section>
       <h3>macOS{' 13+' if bundle else ''}</h3>
-      {mac}
-      <p>{open_mac} Checks for updates automatically.</p>{brew}
+      <a href="{urls['mac']}">Download .dmg ↓</a>
+      <p>Open the disk image and drag {app['title']} to Applications. Checks for updates automatically.</p>{brew}
     </section>
     <section>
       <h3>Windows</h3>
       {windows}
-      <p>{how}</p>
     </section>
     <section>
       <h3>Linux</h3>
@@ -318,9 +275,7 @@ def product(app):
         f'  <div><span class="label">§ {number}</span><h3>{escape(name)}</h3><p>{escape(copy)}</p></div>'
         for number, (name, copy) in zip(("I", "II", "III"), app["features"], strict=True)
     )
-    more, version = "More downloads &amp; Homebrew", "Latest release"
-    if app["repo"] != PROJECT:
-        more, version = "More downloads", f"Version {app['version']}"
+    more = "More downloads &amp; Homebrew" if "cask" in app else "More downloads"
     figure = f"""  <figure>
     <a class="frame" href="{app['image']}"><img src="{app['image']}" alt="{app['alt']}" fetchpriority="high"></a>
     <img class="seal" src="/apps/seal.svg" alt="">
@@ -333,7 +288,7 @@ def product(app):
     <h1{' class="long"' if len(title) > 8 else ''}>{title}</h1>"""
     get = f"""    {hero_downloads(app)}
     <div class="actions"><a href="#install">{more}</a>{action}</div>
-    <small>{version} &nbsp; · &nbsp; {systems(app).replace(" and ", " &amp; ")}</small>"""
+    <small>Latest release &nbsp; · &nbsp; {systems(app).replace(" and ", " &amp; ")}</small>"""
     deck = f"""    <p class="deck">{app['intro']}</p>"""
     if "live" in app:
         # The app runs on the page in the picture's place; the pictures follow.
@@ -376,21 +331,21 @@ def product(app):
                 app["alt"], body)
 
 
-def build(verify):
+def build():
     catalog = json.loads((WEB / "apps.json").read_text())
     entries = catalog["collection"]
     # The release script owns which examples ship, their names and their casks.
     manifests = subprocess.check_output([sys.executable, WEB.parent / "scripts/release/apps.py", "json"])
     releases = {
-        item["name"]: {key: escape(item[key]) for key in ("title", "cask", "description")}
+        item["name"]: {key: escape(item[key]) for key in ("title", "cask", "description")} | {"windows": item["windows"]}
         for item in json.loads(manifests)
     }
-    folders = {item["name"]: item["folder"] for item in json.loads(manifests)}
-    unix_only = {item["name"] for item in json.loads(manifests) if not item["windows"]}
     pages = {}
     for position, app in enumerate(entries, 1):
         slug = app["id"]
         path = SITE / slug / "index.html"
+        # A bundled app comes from its manifest; a product is all in the catalog.
+        app.setdefault("windows", True)
         if app.get("custom_page"):
             thumb = SITE / f"img/{slug}.webp"
             if not path.is_file() or not thumb.is_file() or not thumb.stat().st_size:
@@ -402,17 +357,10 @@ def build(verify):
         if (not re.fullmatch("[a-z][a-z0-9-]*", slug) or slug == "apps" or path in pages
                 or (path.exists() and MARK not in path.read_text())):
             raise SystemExit(f"Invalid, reserved or repeated app path: {slug}")
-        app["repo"] = app.get("repository", PROJECT)
-        # Assets a separate repository's release lacks.
-        app.setdefault("missing", [])
-        app["windows"] = app["repo"] != PROJECT or slug not in unix_only
-        app["source"] = f'https://github.com/{app["repo"]}'
-        if app["repo"] == PROJECT:
+        if slug in releases:
             app.update(releases[slug])
-            app["source"] += f"/tree/main/{folders[slug]}"
         else:
             app["title"] = escape(app["title"])
-            app["tag"] = "v" + app["version"]
         app["label"] = f'Nº {position:02} &nbsp; / &nbsp; {escape(app["category"])}'
         app["intro"] = escape(app["intro"])
         screens = app["screens"]
@@ -429,7 +377,7 @@ def build(verify):
             file = SITE / urljoin(f"/{slug}/", asset).lstrip("/")
             if not file.is_file() or not file.stat().st_size:
                 raise SystemExit(f"Missing media: {file}")
-        app["downloads"] = downloads(app, verify)
+        app["downloads"] = downloads(slug, app["windows"])
         pages[path] = product(app)
     for slug, release in releases.items():
         release["page"] = SITE / slug / "index.html" in pages
@@ -451,9 +399,8 @@ def build(verify):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="fail instead of writing stale pages")
-    parser.add_argument("--verify-releases", action="store_true", help="check download links with gh")
     args = parser.parse_args()
-    pages = build(args.verify_releases)
+    pages = build()
     for file in SITE.glob("*/index.html"):
         if file not in pages and MARK in file.read_text():
             raise SystemExit(f"Orphaned collection page: {file}")

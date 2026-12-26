@@ -3,9 +3,6 @@
     {
       "id": "moonmap",
       "title": "Moonmap",
-      "repository": "moonframehq/moonmap",
-      "version": "1.0.1",
-      "missing": ["exe"],
       "category": "Desktop maps",
       "intro": "A desktop atlas for finding new places, tracing routes and wandering at street level.",
       "headline": "Desktop map app for places and routes",
@@ -141,8 +138,6 @@
     {
       "id": "moonmail",
       "title": "Moonmail",
-      "repository": "moonframehq/moonmail",
-      "version": "0.1.0",
       "custom_page": true,
       "category": "Local-first mail",
       "intro": "A local-first mail and calendar client built around Correspondence, native JMAP & IMAP, Message Safety, and built-in agents."
