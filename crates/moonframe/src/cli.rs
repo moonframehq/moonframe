@@ -354,6 +354,9 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         );
         return ExitCode::from(2);
     }
+    if let Some(Command::Config(words)) = &args.command {
+        return crate::settings::config::run(&folders, words);
+    }
     if let Some(Command::Panes(words)) = &args.command {
         // A window without the user's folder takes no requests.
         let Some(user) = &folders.user else {

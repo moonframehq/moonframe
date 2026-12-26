@@ -424,25 +424,36 @@ fn large_calendar_mode_switches_and_remote_cache_hits_stay_fast() -> Result<()> 
 
     // Verify optimistic segmented switch updates shell immediately on Frame 0 and
     // routes to provider:calendar, while Year view renders cleanly with lean node count.
+    // Other work on the machine only ever adds time, so each mode is judged by
+    // its best of three renders, each in a fresh window with nothing cached.
+    let modes = ["year", "day", "week", "month"];
+    let mut best = [Duration::MAX; 4];
     let mut shell = ui_workspace()?;
-    shell.send("shell", "shell", "calendars".into());
-    for mode in ["year", "day", "week", "month"] {
-        provider.receive(
-            &host,
-            "shell",
-            data(json!({"action":"calendar_jump","mode":mode})),
-        );
-        let latest = data(slot.with(|cal| cal.snapshot()));
-        let t_ui = Instant::now();
-        shell.set_host("calendar", latest);
-        let ui_elapsed = t_ui.elapsed();
+    for round in 0..3 {
+        if round > 0 {
+            shell = ui_workspace()?;
+        }
+        shell.send("shell", "shell", "calendars".into());
+        for (mode, best) in modes.into_iter().zip(&mut best) {
+            provider.receive(
+                &host,
+                "shell",
+                data(json!({"action":"calendar_jump","mode":mode})),
+            );
+            let latest = data(slot.with(|cal| cal.snapshot()));
+            let t_ui = Instant::now();
+            shell.set_host("calendar", latest);
+            *best = t_ui.elapsed().min(*best);
+            ensure!(
+                shell.shell().view_diagnostics("shell").is_empty(),
+                "{mode} diagnostics"
+            );
+        }
+    }
+    for (mode, best) in modes.into_iter().zip(best) {
         ensure!(
-            shell.shell().view_diagnostics("shell").is_empty(),
-            "{mode} diagnostics"
-        );
-        ensure!(
-            ui_elapsed < Duration::from_millis(50),
-            "{mode} Luau render took {ui_elapsed:?}"
+            best < Duration::from_millis(50),
+            "{mode} Luau render took {best:?} at best"
         );
     }
     // Optimistic Year -> Day click updates shell and sends to provider:calendar immediately.

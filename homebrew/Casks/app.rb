@@ -2,8 +2,8 @@
 # moonframehq/homebrew-tap. scripts/release/render-app-casks.py fills it in
 # for each app with a [release] table.
 #
-# It links no command: every bundle's executable is called `moonframe`, as is
-# the starter's. Each app updates itself from GitHub releases (`auto_updates`).
+# Apps with a command link their own name. The executable inside each
+# bundle is called `moonframe`, as is the starter's.
 cask "@TOKEN@" do
   version "@VERSION@"
   sha256 "@SHA256@"
@@ -16,5 +16,5 @@ cask "@TOKEN@" do
   auto_updates true
   depends_on macos: :ventura
 
-  app "@TITLE@.app"
+  app "@TITLE@.app"@BINARY@
 end

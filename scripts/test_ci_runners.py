@@ -27,6 +27,7 @@ PRODUCT = (ROOT / ".github/workflows/products.yml").read_text().split("\n  produ
 MACOS = '["self-hosted", "macOS", "ARM64", "tart"]'
 LINUX_ARM = '["self-hosted", "Linux", "ARM64", "tart-linux"]'
 LINUX = '["self-hosted", "Linux", "X64", "mf-linux"]'
+XCODE = '["self-hosted", "macOS", "ARM64", "tart-xcode27"]'
 REPO = "moonframehq/moonframe"
 
 
@@ -81,12 +82,12 @@ def members(context):
     return "true" if evaluate(body, context) else "false"
 
 
-def picked(context, macos=MACOS, linux_arm=LINUX_ARM, linux=LINUX):
+def picked(context, macos=MACOS, linux_arm=LINUX_ARM, linux=LINUX, xcode=XCODE):
     """The `changes` job's outputs the step writes, from running it."""
     script = re.search(r"run: \|\n((?:          .*\n|\n)+)", step("changes", "Pick the runners"))[1]
     with tempfile.NamedTemporaryFile("r") as output:
         env = {**os.environ, "MEMBERS": members(context), "MACOS": macos,
-               "LINUX_ARM": linux_arm, "LINUX": linux, "GITHUB_OUTPUT": output.name}
+               "LINUX_ARM": linux_arm, "LINUX": linux, "XCODE": xcode, "GITHUB_OUTPUT": output.name}
         subprocess.run(["bash", "-c", script], env=env, check=True, capture_output=True)
         lines = output.read().splitlines()
     return {f"needs.changes.outputs.{k}": v for k, v in (line.split("=", 1) for line in lines)}
@@ -125,7 +126,8 @@ class RunnerChoice(unittest.TestCase):
                                      ("rune", ("macos-15", "ubuntu-24.04")),
                                      ("desktop", ("macos-15", "ubuntu-24.04")),
                                      ("features", ("ubuntu-24.04",)),
-                                     ("smoke", ("macos-15",)))
+                                     ("smoke", ("macos-15",)),
+                                     ("swift", ("xcode-27",)))
                 for runner in runners}
 
     def assert_ours(self, context):
@@ -138,6 +140,7 @@ class RunnerChoice(unittest.TestCase):
         for leg in (("checks", "ubuntu-24.04"), ("rune", "ubuntu-24.04"), ("desktop", "ubuntu-24.04"),
                     ("features", "ubuntu-24.04")):
             self.assertEqual(legs[leg], json.loads(LINUX), leg)
+        self.assertEqual(legs["swift", "xcode-27"], json.loads(XCODE))
         self.assertEqual(legs["checks", "windows-2025"], "windows-2025")
 
     def assert_hosted(self, context, **variables):
@@ -162,7 +165,12 @@ class RunnerChoice(unittest.TestCase):
             self.assert_hosted({**pull_request(), "github.event_name": event})
 
     def test_unset_variables_leave_everything_hosted(self):
-        self.assert_hosted({"github.event_name": "push", "github.repository": REPO}, macos="", linux_arm="", linux="")
+        self.assert_hosted({"github.event_name": "push", "github.repository": REPO}, macos="", linux_arm="", linux="", xcode="")
+
+    def test_swift_waits_for_a_variable_of_its_own(self):
+        outputs = picked({"github.event_name": "push"}, xcode="")
+        self.assertEqual(runs_on("swift", "", outputs), "xcode-27")
+        self.assertEqual(runs_on("smoke", "", outputs), json.loads(MACOS))
 
     def test_a_malformed_variable_fails_the_step(self):
         with self.assertRaises(subprocess.CalledProcessError):
@@ -202,7 +210,8 @@ class RunnerChoice(unittest.TestCase):
 
     def test_self_hosted_jobs_clean_their_checkout_and_skip_the_hosted_cache(self):
         for job, text in (("checks", JOBS["checks"]), ("rune", JOBS["rune"]), ("smoke", JOBS["smoke"]),
-                          ("desktop", JOBS["desktop"]), ("features", JOBS["features"]), ("product", PRODUCT)):
+                          ("desktop", JOBS["desktop"]), ("features", JOBS["features"]), ("swift", JOBS["swift"]),
+                          ("product", PRODUCT)):
             self.assertIn("clean: ${{ runner.environment != 'self-hosted' }}", text, job)
             self.assertIn("run: scripts/ci-clean-self-hosted.sh", text, job)
             for cache in re.findall(r"- uses: Swatinem/rust-cache@.*\n(.*)\n", text):
