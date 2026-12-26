@@ -87,6 +87,13 @@ local function states(words: string): boolean
 	return false
 end
 
+-- Whether all a search finds waits for the user's review: it asks for that,
+-- and nothing in it is turned around or one of several.
+local function owes(text: string): boolean
+	local all = ` {string.lower(text)} `
+	return string.find(all, " review-requested:@me ", 1, true) ~= nil and not string.find(all, " or ", 1, true) and not string.find(all, " not ", 1, true) and not string.find(all, "(", 1, true)
+end
+
 -- How many are listed at most, over all the searches.
 local function most(props: Props): number
 	return math.clamp(props.limit or MOST, 1, MOST)
@@ -209,7 +216,7 @@ local function found(state: State, props: Props, step: any, data: any): { any }
 	local new: { any } = {}
 	-- GitHub knows best whose review is asked for: only the first of those
 	-- asked are read, and the user may be in a team that is.
-	local owed = string.find(step.text, "review-requested:@me", 1, true) ~= nil
+	local owed = owes(step.text)
 	for _, node in search.nodes or {} do
 		if owed and type(node) == "table" then
 			node.owed = true

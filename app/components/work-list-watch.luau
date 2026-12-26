@@ -34,16 +34,14 @@ return component {
 	end,
 
 	build = function(props: Props, _: any, app: any)
-		if not props.chats then
-			return ui.row {}
-		end
+		-- With no chat left it says that too.
 		local records: { [string]: any } = {}
-		for _, chat in (app and app.chat and app.chat.chats) or {} do
+		for _, chat in (props.chats and app and app.chat and app.chat.chats) or {} do
 			records[chat.id] = chat
 		end
 		local doing: { [string]: any } = {}
 		local said: { string } = {}
-		for item, id in props.chats do
+		for item, id in props.chats or {} do
 			local chat = records[id]
 			if chat then
 				local view = chat.view

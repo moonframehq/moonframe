@@ -274,6 +274,20 @@ fn a_review_owed_is_one_even_when_the_user_is_not_named() {
     let review = page(&[pull(5, "mina", Some("a-team"))], None);
     answer(&mut ws, &first[1].0, 200, &review);
     assert!(text(&ws, INNER).contains("mina asked for your review"));
+    for (search, owed) in [
+        ("org:acme review-requested:@me", true),
+        ("-review-requested:@me", false),
+        ("review-requested:@me OR label:bug", false),
+        ("NOT review-requested:@me", false),
+    ] {
+        let view = format!(r#"account_work {{ id = "pulls", search = "{search}" }}"#);
+        let (_user, mut ws) = drawn(&view);
+        let first = asked(&mut ws);
+        let found = page(&[pull(5, "mina", Some("a-team"))], None);
+        answer(&mut ws, &first[0].0, 200, &found);
+        let says = text(&ws, INNER).contains("mina asked for your review");
+        assert_eq!(says, owed, "{search}");
+    }
 }
 
 #[test]
@@ -525,4 +539,16 @@ fn only_a_change_of_how_a_chat_is_draws_the_list_again() {
     assert_eq!(said("working", "one two"), (2, true));
     let (last, working) = said("idle", "one two");
     assert!(!working && last > 2, "{last}");
+    // The chat is no longer the item's, and then no item has one.
+    for gone in [json!({ "s:other": "c1" }), json!({})] {
+        ws.send(SHELL, "topic:work/chats", map(&json!({ "s:power": "c1" })));
+        let view = json!({ "status": "working", "title": "Pay" });
+        ws.set_host(
+            "chat",
+            map(&json!({ "chats": [{ "id": "c1", "view": view }] })),
+        );
+        assert!(text(&ws, LIST).contains("An agent is working on it"));
+        ws.send(SHELL, "topic:work/chats", map(&gone));
+        assert!(!text(&ws, LIST).contains("An agent is working on it"));
+    }
 }

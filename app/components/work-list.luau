@@ -239,6 +239,7 @@ end
 	update = function(state: State, msg: any, props: Props)
 		if type(msg) == "table" and msg.topic then
 			state.chats = if type(msg.value) == "table" then msg.value else nil
+			state.doing = if state.chats then state.doing else nil
 			return state
 		elseif msg == "close" then
 			if state.finding then
