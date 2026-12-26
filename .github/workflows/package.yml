@@ -16,6 +16,12 @@ on:
         description: Selected platform families as JSON (all by default)
         type: string
         default: '["macos","linux","windows"]'
+      # The release's number (scripts/release/stamp-version.py). Empty, the
+      # packages have the versions the manifests state.
+      number:
+        required: false
+        type: string
+        default: ''
   workflow_dispatch:
 
 permissions: {}
@@ -51,6 +57,13 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+      - name: Give the build its release's version
+        if: inputs.number != ''
+        env:
+          NUMBER: ${{ inputs.number }}
+        run: |
+          python=$(command -v python3 || command -v python)
+          "$python" -B scripts/release/stamp-version.py "$NUMBER"
       - name: Install the pinned Rust toolchain
         run: |
           rustup toolchain install
@@ -104,6 +117,13 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+      - name: Give the build its release's version
+        if: inputs.number != ''
+        env:
+          NUMBER: ${{ inputs.number }}
+        run: |
+          python=$(command -v python3 || command -v python)
+          "$python" -B scripts/release/stamp-version.py "$NUMBER"
       - name: Install Linux build dependencies
         run: scripts/install-linux-deps.sh
       - name: Install the pinned Rust toolchain
@@ -147,6 +167,13 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+      - name: Give the build its release's version
+        if: inputs.number != ''
+        env:
+          NUMBER: ${{ inputs.number }}
+        run: |
+          python=$(command -v python3 || command -v python)
+          "$python" -B scripts/release/stamp-version.py "$NUMBER"
       - name: Install the pinned Rust toolchain
         run: |
           rustup toolchain install
@@ -172,10 +199,9 @@ jobs:
   # above. `rune-package-*` stays out of the release's `package-*` download, so
   # what ships signed is unchanged until a release chooses to carry these.
   rune:
-    # The release's, and a pull request's packaging every platform (macOS is
-    # its label's to ask for); not main's CI run, which packages to build its
-    # apps.
-    if: inputs.platforms == '' || github.workflow != 'CI' || github.event_name == 'pull_request' && contains(fromJSON(inputs.platforms), 'windows') && contains(fromJSON(inputs.platforms), 'linux')
+    # A pull request's packaging every platform (macOS is its label's to ask
+    # for) and a manual run's; not a release's, which would not ship them.
+    if: inputs.platforms == '' || github.event_name == 'pull_request' && contains(fromJSON(inputs.platforms), 'windows') && contains(fromJSON(inputs.platforms), 'linux')
     name: Rune (${{ matrix.target }})
     strategy:
       fail-fast: false
@@ -195,6 +221,13 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+      - name: Give the build its release's version
+        if: inputs.number != ''
+        env:
+          NUMBER: ${{ inputs.number }}
+        run: |
+          python=$(command -v python3 || command -v python)
+          "$python" -B scripts/release/stamp-version.py "$NUMBER"
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: scripts/install-linux-deps.sh
@@ -231,8 +264,7 @@ jobs:
 
   # The apps with a [release] table, each a bundle of the executable above:
   # no Rust is built for them here but their Wasm providers. A pull request
-  # and main's CI must get them right, but a broken app never holds up
-  # Moonframe's release.
+  # must get them right, but a broken app never holds up Moonframe's release.
   apps-macos:
     name: Apps (macOS)
     needs: macos
@@ -246,6 +278,13 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+      - name: Give the build its release's version
+        if: inputs.number != ''
+        env:
+          NUMBER: ${{ inputs.number }}
+        run: |
+          python=$(command -v python3 || command -v python)
+          "$python" -B scripts/release/stamp-version.py "$NUMBER"
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
       - name: Require Rosetta for the x86_64 check
@@ -289,6 +328,13 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+      - name: Give the build its release's version
+        if: inputs.number != ''
+        env:
+          NUMBER: ${{ inputs.number }}
+        run: |
+          python=$(command -v python3 || command -v python)
+          "$python" -B scripts/release/stamp-version.py "$NUMBER"
       - name: Install Linux dependencies
         run: scripts/install-linux-deps.sh
       - name: Install the pinned Rust toolchain
@@ -333,6 +379,13 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+      - name: Give the build its release's version
+        if: inputs.number != ''
+        env:
+          NUMBER: ${{ inputs.number }}
+        run: |
+          python=$(command -v python3 || command -v python)
+          "$python" -B scripts/release/stamp-version.py "$NUMBER"
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
       # No token or run-id: artifacts can only come from this workflow run.

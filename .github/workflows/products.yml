@@ -26,10 +26,16 @@ on:
         required: false
         type: string
         default: ''
-      # Prefix of the uploaded artifacts' names. A release runs inside CI's
-      # run of the push, beside CI's own package jobs: its artifacts need
-      # names of their own, or the two would clash and mix.
+      # Prefix of the uploaded artifacts' names. Products are released in
+      # Moonframe's own release run: their artifacts need names of their own,
+      # or the two would clash and mix.
       artifact_prefix:
+        required: false
+        type: string
+        default: ''
+      # The release's number (scripts/release/stamp-version.py). Empty, the
+      # packages have the versions the manifests state.
+      number:
         required: false
         type: string
         default: ''
@@ -105,6 +111,13 @@ jobs:
       - name: Clean the self-hosted checkout but its build
         if: runner.environment == 'self-hosted'
         run: scripts/ci-clean-self-hosted.sh
+      - name: Give the build its release's version
+        if: inputs.number != ''
+        env:
+          NUMBER: ${{ inputs.number }}
+        run: |
+          python=$(command -v python3 || command -v python)
+          "$python" -B scripts/release/stamp-version.py "$NUMBER"
       # Only for speed: a runner whose Defender service is down still builds.
       - name: Stop Windows Defender scanning the build
         if: runner.os == 'Windows'
