@@ -203,6 +203,21 @@ class Workflow(unittest.TestCase):
         self.assertIn("--latest=false", self.job(self.RELEASE, "promote-apps"))
         self.assertIn("--latest=false", self.job(self.PRODUCT, "promote"))
 
+    def test_every_app_is_verified_before_it_is_published(self):
+        """The step's own command, with a `gh` that finds one file forged."""
+        script = re.search(r"( +cut .*\| xargs (?:.*\\\n)+.*)\n", self.job(self.RELEASE, "publish-apps"))[1]
+        for forged, passes in (("none", True), ("App-7.zip", False), ("App-19.zip", False)):
+            with tempfile.TemporaryDirectory() as root:
+                root = Path(root)
+                (root / "gh").write_text('#!/usr/bin/env bash\necho "$3" >> seen\n[[ $3 != "$FORGED" ]]\n')
+                (root / "gh").chmod(0o755)
+                files = ["Bob's App-1.zip", *(f"App-{number}.zip" for number in range(20))]
+                (root / "SHA256SUMS").write_text("".join(f"{'0' * 64}  {file}\n" for file in files))
+                run = subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=root, capture_output=True, env=os.environ | {
+                    "PATH": f"{root}:{os.environ['PATH']}", "FORGED": forged, "GITHUB_REPOSITORY": "o/r", "RELEASE_SHA": "abc"})
+                self.assertEqual(run.returncode == 0, passes, run.stderr)
+                self.assertEqual(sorted((root / "seen").read_text().splitlines()), sorted(files))
+
     def test_the_sites_downloads_follow_every_release(self):
         self.assertIn("needs.promote-apps.result == 'success'", self.job(self.RELEASE, "site"))
         for name in ("site", "site-products"):
