@@ -40,4 +40,4 @@ for arch in $(lipo -archs "$app/Contents/MacOS/moonmail"); do
 done
 
 tar -C "$work/bundle" -cf "$out/Moonmail.app.tar" Moonmail.app
-scripts/release/make-dmg.sh "$app" "$out/Moonmail-$version-universal-apple-darwin.dmg"
+../../scripts/release/make-dmg.sh "$app" "$out/Moonmail-$version-universal-apple-darwin.dmg"

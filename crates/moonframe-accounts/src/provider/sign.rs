@@ -5,7 +5,7 @@ use {
     crate::{
         fetch::Answer,
         keep::Account,
-        service::{Call, Service},
+        service::{Call, Method, Service},
     },
     moonframe_core::Data,
     moonframe_providers::Handle,
@@ -73,7 +73,7 @@ impl Accounts {
         standing.error = None;
         self.spawn(host, move |fetch| {
             let call = Call {
-                post: false,
+                method: Method::Get,
                 path: service.check.to_owned(),
                 body: None,
             };

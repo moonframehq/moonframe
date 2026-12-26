@@ -247,6 +247,8 @@ def plan(files=None, *, nightly=False, release=False):
             continue
         elif top == "website" or path == "netlify.toml":
             flags.add("site")
+            if path in {"website/tools/apps.py", "website/tools/downloads.py"}:
+                flags.add("planner")  # scripts/ci/test_downloads.py runs them.
             if "wasm-guide" in path or "wasm-providers" in path:
                 flags.add("guide")
         elif path == "docs/wasm-providers.md":
@@ -335,8 +337,12 @@ def plan(files=None, *, nightly=False, release=False):
             # Line endings reach what is built into the framework and the apps.
             flags.update(["build", "lint"])
             select(PRODUCTS, "ui")
-        elif path in {"scripts/embed-dylibs.sh", "scripts/sign-app.sh", "scripts/draw-dmg-background.swift"}:
+        elif path in {"scripts/embed-dylibs.sh", "scripts/sign-app.sh"}:
             packages.add("macos")
+        elif path == "scripts/draw-dmg-background.swift" or path.startswith("assets/macos/dmg/"):
+            # The one disk image layout of Moonframe and every product.
+            packages.add("macos")
+            package(PRODUCTS, {"macos"})
         elif top == "homebrew" or path.startswith("assets/macos/"):
             packages.add("macos")
         elif path == "scripts/release/gh-api.sh":
@@ -346,6 +352,8 @@ def plan(files=None, *, nightly=False, release=False):
                 flags.add("planner")
             if base == "version.sh":
                 package(PRODUCTS)
+            if "dmg" in base:
+                package(PRODUCTS, {"macos"})
             if "macos" in base or "dmg" in base or "homebrew" in base:
                 packages.add("macos")
             elif "windows" in base:

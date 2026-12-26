@@ -130,6 +130,12 @@ class Selection(unittest.TestCase):
         self.assertEqual(plan(["apps/moonmap/scripts/release/package-macos.sh"])["products"],
                          [{"app": "moonmap", "task": "package", "runner": MAC}])
         self.assertEqual(selected("scripts/release/version.sh"), set(PRODUCTS))
+        for path in ("scripts/release/make-dmg.sh", "scripts/draw-dmg-background.swift", "assets/macos/dmg/settings.py"):
+            with self.subTest(path):
+                jobs = plan([path])
+                self.assertEqual(jobs["package"], ["macos"])
+                self.assertEqual(jobs["products"],
+                                 [{"app": app, "task": "package", "runner": MAC} for app in sorted(PRODUCTS)])
 
     def pull_request(self, result, *labels):
         """What a pull request with `labels` checks, and whether it asked."""

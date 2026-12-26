@@ -3,7 +3,10 @@
 //! the accent. A tone tints a node; a fill of its own replaces the card.
 
 use {
-    crate::model::{NodeKind, Tone},
+    crate::{
+        export::{NodeColors, Paint, Pen},
+        model::{NodeKind, Tone},
+    },
     gpui_kit::{component::ActiveTheme as _, *},
 };
 
@@ -68,20 +71,7 @@ impl Palette {
         cx: &App,
     ) -> (Hsla, Hsla, Hsla) {
         if let Some(color) = fill.and_then(hex) {
-            // A light fill of its own keeps dark text in either theme.
-            let text = if color.l > 0.6 {
-                hsla(0.0, 0.0, 0.12, 1.0)
-            } else {
-                hsla(0.0, 0.0, 0.96, 1.0)
-            };
-            return (
-                color,
-                color
-                    .blend(self.outline.opacity(0.9))
-                    .opacity(1.0)
-                    .darken(0.15),
-                text,
-            );
+            return self.filled(color);
         }
         match (kind, tone) {
             (NodeKind::Text, _) => (transparent_black(), transparent_black(), self.text),
@@ -96,6 +86,21 @@ impl Palette {
             },
             (_, None) => (self.card, self.outline, self.text),
         }
+    }
+
+    /// The colors of a node with a fill of its own.
+    fn filled(&self, color: Hsla) -> (Hsla, Hsla, Hsla) {
+        // A light fill keeps dark text in either theme.
+        let text = if color.l > 0.6 {
+            hsla(0.0, 0.0, 0.12, 1.0)
+        } else {
+            hsla(0.0, 0.0, 0.96, 1.0)
+        };
+        let outline = color
+            .blend(self.outline.opacity(0.9))
+            .opacity(1.0)
+            .darken(0.15);
+        (color, outline, text)
     }
 }
 
@@ -127,16 +132,19 @@ pub fn hex(text: &str) -> Option<Hsla> {
     Some(rgb(value).into())
 }
 
+/// `color` as `#rrggbb`, without its alpha.
+fn opaque(color: Hsla) -> String {
+    let rgb = color.to_rgb();
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!("#{:02x}{:02x}{:02x}", byte(rgb.r), byte(rgb.g), byte(rgb.b))
+}
+
 /// The theme's colors for an SVG export, so it matches the view, light or
 /// dark.
 pub fn export_colors(cx: &App) -> crate::export::Colors {
     let p = Palette::of(cx);
     let theme = cx.theme();
-    let hex = |c: Hsla| {
-        let rgb = c.to_rgb();
-        let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-        format!("#{:02x}{:02x}{:02x}", byte(rgb.r), byte(rgb.g), byte(rgb.b))
-    };
+    let hex = opaque;
     crate::export::Colors {
         background: hex(p.background),
         card: hex(p.card),
@@ -145,8 +153,6 @@ pub fn export_colors(cx: &App) -> crate::export::Colors {
         quiet: hex(p.quiet),
         edge: hex(p.edge),
         accent: hex(p.accent),
-        note: hex(p.note),
-        note_text: hex(p.note_text),
         success: hex(theme.success),
         warning: hex(theme.warning),
         danger: hex(theme.danger),
@@ -154,7 +160,7 @@ pub fn export_colors(cx: &App) -> crate::export::Colors {
 }
 
 /// `diagram` laid out as `layout`, as SVG in the theme's colors and font,
-/// its labels measured as the view measures them; `highlight` ids in the
+/// its nodes colored and its labels set as the view does it; `highlight` ids in the
 /// accent.
 pub fn export_svg(
     diagram: &crate::model::Diagram,
@@ -163,21 +169,50 @@ pub fn export_svg(
     window: &mut Window,
     cx: &App,
 ) -> String {
-    let font = cx.theme().font_family.to_string();
-    crate::export::svg(
-        diagram,
-        layout,
-        &export_colors(cx),
-        &font,
-        highlight,
-        &mut |text, size| super::paint::text_width(text, size, window, cx),
-    )
+    let palette = Palette::of(cx);
+    let paint = |color: Hsla| Paint::faded(&opaque(color), color.a);
+    let node = |kind, tone, fill: Option<&str>| {
+        let (fill, outline, text) = palette.node(kind, tone, fill, cx);
+        NodeColors {
+            fill: paint(fill),
+            outline: paint(outline),
+            text: paint(text),
+        }
+    };
+    crate::export::svg(diagram, layout, &export_colors(cx), highlight, &mut Pen {
+        font: &cx.theme().font_family,
+        node: &node,
+        measure: &mut |text, size, bold| super::paint::text_line(text, size, bold, window, cx),
+    })
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
-    use super::hex;
+    use {
+        super::{Palette, hex, opaque},
+        gpui_kit::black,
+    };
+
+    #[test]
+    fn a_dark_fill_gets_light_text_and_a_light_fill_dark() {
+        let c = black();
+        let palette = Palette {
+            background: c,
+            card: c,
+            outline: c,
+            text: c,
+            quiet: c,
+            edge: c,
+            accent: c,
+            note: c,
+            note_text: c,
+            dark: true,
+        };
+        let text = |fill| opaque(palette.filled(hex(fill).unwrap()).2);
+        assert_eq!(text("#18181b"), "#f5f5f5");
+        assert_eq!(text("#fde68a"), "#1f1f1f");
+    }
 
     #[test]
     fn hex_reads_both_lengths() {
