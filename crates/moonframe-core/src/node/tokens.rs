@@ -208,6 +208,8 @@ tokens! {
         /// Takes the window to full screen, or back: a player's picture.
         ToggleFullscreen = "toggle-fullscreen",
         CloseWindow = "close-window",
+        /// Opens the Plugins window, as the app menu's Plugins… does.
+        ShowPlugins = "show-plugins",
         ShowThemes = "show-themes",
         /// Starts Inspect Element for the mod that asked: the pick, or
         /// Escape, comes back to it on the topic `app/inspect`.

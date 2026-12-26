@@ -941,6 +941,7 @@ A whole mod using it, with state: `app/components/demos/feedback.luau`.
 
 | Prop | Meaning |
 | --- | --- |
+| `bare` | only what the panel shows, for an app that draws the button and the popover itself: it sends `closed` as Escape leaves an empty search |
 | `closed` | and as it closes |
 | `id` | names it, as an app draws one: "memories" |
 | `memories` | `app.memories`; nothing shows without it, nor until there is a memory |

@@ -99,10 +99,15 @@ pub struct App {
     /// Packages it needs, as `moonframe mod install` takes them.
     #[serde(default)]
     pub requires: Vec<String>,
-    /// Optional plugins it ships with, off by default in Plugins…: `./` or
-    /// `../` paths inside its repository.
+    /// Optional plugins it ships with, off by default in Plugins… unless
+    /// `plugins_on` names them: `./` or `../` paths inside its repository.
     #[serde(default)]
     pub plugins: Vec<String>,
+    /// Those of `plugins`, by their folder's name, that are on until the
+    /// user turns them off: they run where they ship, so they change with
+    /// the app, and nothing is installed or asked.
+    #[serde(default)]
+    pub plugins_on: Vec<String>,
     /// Its version (`1.2.0`): the About panel's, a bundle's, and the one
     /// Check for Updates compares with its releases.
     #[serde(default)]

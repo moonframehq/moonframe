@@ -21,6 +21,23 @@ struct StarterPlugins {
 }
 
 impl Folders {
+    /// Those of [`Folders::bundled_plugins`] that are on until the user turns
+    /// them off (`[app] plugins_on`).
+    pub fn plugins_on(&self) -> Vec<PathBuf> {
+        let on = self
+            .manifest()
+            .map(|app| app.plugins_on)
+            .unwrap_or_default();
+        if on.is_empty() {
+            return Vec::new();
+        }
+        let mut folders = self.bundled_plugins();
+        folders.retain(|folder| {
+            (folder.file_name()).is_some_and(|name| on.iter().any(|one| name == one.as_str()))
+        });
+        folders
+    }
+
     /// Optional plugins shipped with this app, off by default in Plugins….
     ///
     /// Inside a bundle (`Simple.app` or `Moonframe.app`), reads the staged

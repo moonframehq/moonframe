@@ -175,7 +175,7 @@ mod tests {
         fn run(&self, yes: bool, args: &[&str]) {
             let args = args.iter().map(|arg| (*arg).to_owned());
             let args: Vec<String> = args.chain(yes.then(|| "--yes".to_owned())).collect();
-            let _ = run(&self.user(), Some(&self.folders.shipped()), &[], &args);
+            let _ = run(&self.user(), Some(&self.folders.shipped()), &[], &[], &args);
         }
 
         /// The folder whose component `name` the app draws.

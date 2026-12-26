@@ -169,7 +169,10 @@ pub(crate) fn update(
     let list = List::read(user)?;
     let ids = match query {
         Some(query) => vec![list.find(query)?],
-        None => list.package.keys().cloned().collect(),
+        None => (list.package.iter())
+            .filter(|(id, entry)| !entry.only_off(user, id))
+            .map(|(id, _)| id.clone())
+            .collect(),
     };
     Ok(ids
         .into_iter()
@@ -333,6 +336,7 @@ pub fn installed(user: &Path) -> Result<Vec<Installed>, String> {
     Ok(List::read(user)?
         .package
         .into_iter()
+        .filter(|(id, entry)| !entry.only_off(user, id))
         .map(|(id, entry)| {
             let folder = entry.folder(user, &id);
             let name = package_name(&id).to_owned();

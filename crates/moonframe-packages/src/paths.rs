@@ -372,6 +372,8 @@ impl Folders {
             .into_iter()
             .chain(host)
             .chain(bundled)
+            // On or off, as one is turned on without being asked about.
+            .chain(self.plugins_on())
             .collect()
     }
 
@@ -445,6 +447,9 @@ impl Folders {
                 // A profile with no app of its own runs the host's.
                 let app = app.or_else(|| self.host.clone());
                 let running = app.as_ref().map(|app| app.path.clone());
+                // Under all of those, what it ships turned on.
+                let on = packages::plugins::layers(Some(&own), self.plugins_on());
+                packages.splice(0..0, on.iter().cloned());
                 let roots = Roots::profile(
                     self.builtin.clone(),
                     packages.clone(),
@@ -453,20 +458,24 @@ impl Folders {
                     own.clone(),
                 );
                 // What a bundle brings is part of its app.
-                let roots = (shipped.iter()).fold(roots, |roots, folder| roots.trusting(folder));
+                let roots =
+                    (shipped.iter().chain(&on)).fold(roots, |roots, folder| roots.trusting(folder));
                 let roots = packages::permissions::granted(roots, &own, running.as_deref());
                 self.with_shipped(packages::allow_replacing(roots, &own, &packages))
             },
             (user, _) => {
-                let packages = user
+                let mut packages = user
                     .as_deref()
                     .map(|user| packages::enabled_layers(user, false).0)
                     .unwrap_or_default();
+                let on = packages::plugins::layers(user.as_deref(), self.plugins_on());
+                packages.splice(0..0, on.iter().cloned());
                 let (builtin, over) = (self.builtin.clone(), packages.clone());
                 let roots = match &self.host {
                     Some(host) => Roots::hosted(builtin, host.clone(), over, user.clone()),
                     None => Roots::with_packages(builtin, over, user.clone()),
                 };
+                let roots = (on.iter()).fold(roots, |roots, folder| roots.trusting(folder));
                 match user {
                     Some(user) => {
                         let roots = packages::permissions::granted(roots, user, None);

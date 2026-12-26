@@ -21,6 +21,28 @@ type BenchResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 const ITERATIONS: usize = 2_000;
 const WARMUP: usize = 200;
 
+/// Memories, for the brain in the bar to show with something new.
+fn memories() -> Data {
+    let list = (1..=20)
+        .rev()
+        .map(|number: i64| {
+            Data::map([
+                ("id", number.to_string().as_str().into()),
+                ("text", "Takes the train.".into()),
+                ("every", false.into()),
+                ("pinned", (number == 1).into()),
+                ("agent", "claude".into()),
+            ])
+        })
+        .collect::<Vec<_>>();
+    Data::map([
+        ("available", true.into()),
+        ("tools", true.into()),
+        ("count", 20.into()),
+        ("list", Data::List(list)),
+    ])
+}
+
 fn chat(number: usize, words: usize) -> Data {
     let row = Data::map([
         ("type", "assistant".into()),
@@ -131,17 +153,24 @@ fn bench(label: &str, chats: usize, signed_in: Option<usize>, scene: Scene) -> B
             "return mod { tab = { title = 'App', props = { app = true } }, view = function() return ui.text 'app' end }",
         )?;
     }
-    let roots = Roots::new([
-        repo.join("app"),
+    // The plugin Simple has on, unless the checkout still had it built in.
+    let memories_plugin = repo.join("examples/plugins/memories");
+    let mut layers = vec![repo.join("app")];
+    if memories_plugin.is_dir() {
+        layers.push(memories_plugin);
+    }
+    layers.extend([
         repo.join("examples/projects"),
         repo.join("apps/simple"),
         user.path().to_owned(),
     ]);
+    let roots = Roots::new(layers);
     let mut workspace = Workspace::open(roots, false);
     workspace.set_window(WindowState {
         size: Some((1180, 760)),
         ..WindowState::default()
     });
+    workspace.set_host("memories", memories());
     if let Some(grants) = signed_in {
         workspace.set_host("accounts", accounts(grants));
     }

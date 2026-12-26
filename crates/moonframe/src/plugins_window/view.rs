@@ -497,7 +497,8 @@ impl PluginsWindow {
             .flex()
             .items_center()
             .gap(px(10.))
-            .child(more)
+            // What comes with the app is turned off, never removed.
+            .children((!plugin.shipped_on).then_some(more))
             .child(switch)
             .into_any_element()
     }

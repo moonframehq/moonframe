@@ -275,9 +275,10 @@ impl PluginsWindow {
         let Some(own) = self.own.clone() else {
             return;
         };
+        let folders = self.folders.clone();
         let installed = cx
             .background_executor()
-            .spawn(async move { read_installed(&own) });
+            .spawn(async move { read_installed(&own, &folders.plugins_on()) });
         cx.spawn(async move |this, cx| {
             let installed = installed.await;
             let _ = this.update(cx, |this, cx| {
@@ -348,8 +349,9 @@ impl PluginsWindow {
     }
 
     fn turn(&mut self, id: String, title: String, on: bool, cx: &mut Context<Self>) {
+        let folders = self.folders.clone();
         self.change(id.clone(), title, None, cx, move |own, _| {
-            plugins::set_enabled(own, &id, on)
+            plugins::set_enabled_with(own, &folders.plugins_on(), &id, on)
         });
     }
 
@@ -377,6 +379,7 @@ impl PluginsWindow {
         self.problem = None;
         cx.notify();
         let folders = self.folders.clone();
+        let shipped = folders.clone();
         let (ask, mut asked) = mpsc::unbounded::<Asked>();
         let (finish, finished) = oneshot::channel();
         let started = std::thread::Builder::new()
@@ -384,7 +387,7 @@ impl PluginsWindow {
             .spawn(move || {
                 let done = change(&own, &ask);
                 drop(ask);
-                let _ = finish.send((done, read_installed(&own)));
+                let _ = finish.send((done, read_installed(&own, &shipped.plugins_on())));
             });
         if let Err(error) = started {
             tracing::warn!("cannot start changing a plugin: {error}");
@@ -488,8 +491,8 @@ impl PluginsWindow {
     }
 }
 
-fn read_installed(own: &std::path::Path) -> Result<Read, String> {
-    let installed = plugins::installed(own)?;
+fn read_installed(own: &std::path::Path, on: &[PathBuf]) -> Result<Read, String> {
+    let installed = plugins::installed_with(own, on)?;
     let pictures = tile::own(&installed);
     Ok((installed, pictures))
 }

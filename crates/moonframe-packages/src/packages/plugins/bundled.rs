@@ -100,7 +100,7 @@ pub(super) fn install(
         }
         let id = format!("bundled/{name}");
         let mut list = List::read(own)?;
-        if list.package.contains_key(&id) {
+        if (list.package.get(&id)).is_some_and(|entry| !entry.only_off(own, &id)) {
             return Err(format!("{id} is already installed"));
         }
         let packages = own.join(DIR);
@@ -677,6 +677,7 @@ access = "Web requests to Open-Meteo"
             "Countdown",
             "Draw It",
             "Focus Timer",
+            "Memories",
             "Notes",
             "Simple Threads",
             "Usage",
