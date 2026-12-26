@@ -52,25 +52,26 @@ jobs:
           # with this plan in it: that run released what it found, as a
           # failed release fails its run and leaves its commits to the next
           # one, and the tag check below skips what did publish. With no
-          # such commit, check every app.
+          # such commit in the last 20 runs, check every app: each run looked
+          # at is a request, slow and one more to fail.
           base=""
-          runs=$(gh api "repos/$repo/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=100" \
+          runs=$(scripts/release/gh-api.sh "repos/$repo/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=20" \
             --jq ".workflow_runs[] | select(.id != $GITHUB_RUN_ID) | \"\\(.id) \\(.head_sha)\"")
           while read -r id sha; do
             [[ -n $id ]] || continue
             # A run from before releases moved into CI, or whose plan was
             # skipped, released nothing.
-            plan=$(gh api --paginate "repos/$repo/actions/runs/$id/jobs?per_page=100" \
+            plan=$(scripts/release/gh-api.sh --paginate "repos/$repo/actions/runs/$id/jobs?per_page=100" \
               --jq '.jobs[] | select(.name | endswith("Find changed apps")) | .conclusion' | sed -n 1p)
             [[ $plan == success ]] || continue
-            status=$(gh api "repos/$repo/compare/$sha...$GITHUB_SHA" --jq .status)
+            status=$(scripts/release/gh-api.sh "repos/$repo/compare/$sha...$GITHUB_SHA" --jq .status)
             [[ $status == ahead || $status == identical ]] && base=$sha
             break
           done <<<"$runs"
           all=true
           if [[ -n $base ]]; then
             echo "changes since $base"
-            changed=$(gh api --paginate "repos/$repo/compare/$base...$GITHUB_SHA?per_page=100" --jq '(.files // [])[].filename')
+            changed=$(scripts/release/gh-api.sh --paginate "repos/$repo/compare/$base...$GITHUB_SHA?per_page=100" --jq '(.files // [])[].filename')
             # The API lists at most 300 files: past that, check every app.
             (( $(grep -c . <<<"$changed") >= 300 )) || all=false
           else
@@ -83,7 +84,7 @@ jobs:
             [[ $all == true ]] || grep -q "^apps/$app/" <<<"$changed" || continue
             version=$(cd "$dir" && ../../scripts/release/version.sh)
             # A failed lookup stops the plan instead of reading as "not released".
-            refs=$(gh api "repos/$repo/git/matching-refs/tags/$app-v$version")
+            refs=$(scripts/release/gh-api.sh "repos/$repo/git/matching-refs/tags/$app-v$version")
             released=$(jq --arg tag "refs/tags/$app-v$version" 'any(.[]; .ref == $tag)' <<<"$refs")
             case $released in
               true)

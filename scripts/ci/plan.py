@@ -505,8 +505,8 @@ def local(base):
 
 
 def api(path, query="."):
-    return subprocess.check_output(["gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/{path}",
-                                    "--jq", query], text=True)
+    return subprocess.check_output([ROOT / "scripts/release/gh-api.sh",
+                                    f"repos/{os.environ['GITHUB_REPOSITORY']}/{path}", "--jq", query], text=True)
 
 
 def for_pull_request(result):
