@@ -123,9 +123,11 @@ class PlanTests(unittest.TestCase):
         # Only the windows its agents write use the reader, and what it draws with.
         self.assertLessEqual({"feed-reader", "feed-follow", "notice"}, plan.chosen["components"])
         self.assertLessEqual({"feeds", "html"}, plan.chosen["features"])
-        # A machine's screen, which its agents name, and the provider it lists them with.
+        # A machine's screen, which its agents name.
         self.assertIn("machine-screen", plan.chosen["components"])
         self.assertIn("machine", plan.chosen["features"])
+        # Its VMs plugin brings the provider it lists them with, not the app.
+        self.assertNotIn("machines", plan.chosen["providers"])
         # An example whose window is a mod of the app, which only its data names.
         self.assertIn("own-chats", plan.entries["mods"])
         self.assertLessEqual({"chats-window", "chats-reader", "chats-table"}, plan.chosen["components"])

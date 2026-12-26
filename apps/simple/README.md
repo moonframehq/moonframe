@@ -310,23 +310,24 @@ can ask Claude.
 
 ## Virtual machines
 
-A chat's agent can work in one of [Sheprd](https://sheprd.dev)'s virtual
-machines, to try an install in a clean system or an app on another OS, and you
-watch its screen live. You say where it shows, and can move it whenever you
-like:
+With the [VMs plugin](../../examples/plugins/machines) on (Settings →
+Plugins), a chat's agent can work in one of [Sheprd](https://sheprd.dev)'s
+virtual machines, to try an install in a clean system or an app on another OS,
+and you watch its screen live. You say where it shows, and can move it
+whenever you like:
 
 - as the chat's window, the usual for a task you will watch;
 - as a tab of the panel on the right, beside a window you keep in sight;
 - as a card in the agent's answer, `[vm-ubuntu](machine:default)` on a line of
   its own, for a quick look;
-- with all your machines in the VMs app of the activity bar (the
-  [VMs plugin](../../examples/plugins/machines)).
+- with all your machines in the VMs app of the activity bar.
 
 Each is `machine-screen`: the screen, a Live pill, the machine's size, Start or
 Suspend, and Take control, after which your clicks and keys go to the machine
 instead of the agent's. Its `ui.machine` captures frames only while it shows,
 from `sheprd machine screenshot`, so a hidden tab or a closed panel costs
-nothing. The `machines` provider lists them.
+nothing. The plugin's `machines` provider lists them; with the plugin off,
+nothing polls Sheprd and the agent is not told about machines.
 
 ## The activity bar
 

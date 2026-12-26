@@ -4658,7 +4658,6 @@ export type App = {
 	clock: ProviderClockPublished?,
 	diagrams: ProviderDiagramsPublished?,
 	feeds: ProviderFeedsPublished?,
-	machines: ProviderMachinesPublished?,
 	shared: ProviderSharedPublished?,
 	system: ProviderSystemPublished?,
 	t3: ProviderT3Published?,
@@ -5314,32 +5313,6 @@ type ProviderFeedsArticle = {
 	html: string,
 	text: string,
 }
-type ProviderMachinesMachine = {
-	name: string,
-	-- "running", "stopped", "suspended", "starting"…, as Sheprd says.
-	state: string,
-	cpus: number?,
-	-- Gigabytes of memory, and of disk it takes.
-	memory: number?,
-	disk: number?,
-	-- Its screen, such as "2560x1600".
-	display: string,
-	-- "unreserved", or who holds it.
-	reservation: string,
-	reserved: boolean,
-}
-type ProviderMachinesPublished = {
-	available: boolean,
-	reason: string?,
-	-- "0 of 29 in use, 29 available".
-	slots: string?,
-	machines: { ProviderMachinesMachine },
-	-- The command running now, such as "start default".
-	busy: string?,
-	-- What the last command that failed said.
-	error: string?,
-}
-type ProviderMachinesMessage = { start: string } | { claim: string } | { release: string } | { suspend: string } | "refresh"
 type ProviderSharedPublished = { [string]: { [string]: { [string]: any } } }
 type ProviderSharedPath = { string | number }
 type ProviderSharedMessage =
@@ -5503,7 +5476,6 @@ type SendMessages = {
 	["provider:clock"]: ProviderClockMessage,
 	["provider:diagrams"]: ProviderDiagramsMessage,
 	["provider:feeds"]: ProviderFeedsMessage,
-	["provider:machines"]: ProviderMachinesMessage,
 	["provider:shared"]: ProviderSharedMessage,
 	["provider:system"]: ProviderSystemMessage,
 	["provider:t3"]: ProviderT3Message,

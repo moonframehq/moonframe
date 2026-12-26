@@ -10,8 +10,12 @@ moonframe --profile simple mod link examples/plugins/machines
 moonframe --profile simple mod remove machines
 ```
 
-It reads `app.machines` (the toolbox's `machines` provider, which runs
-`sheprd machine list`) and draws each screen with `machine-screen`, whose
+It brings the `machines` provider (`providers/machines`, which runs
+`sheprd machine list`), published as `app.machines`, and draws each screen with `machine-screen`, whose
 `ui.machine` captures frames only while it shows: the thumbnails at one frame
-a second, the one picked at the full rate. Chats show a machine too, as their
-window, a tab or a card in an answer: ask the agent.
+a second, the one picked at the full rate.
+
+It is the switch for virtual machines in Simple: while it is on and Sheprd is
+there, a chat's agent is told how to show a machine too, as its window, a tab
+or a card in an answer. Turn it off in Settings → Plugins and nothing lists or
+polls your machines, and the agent is not told about them.

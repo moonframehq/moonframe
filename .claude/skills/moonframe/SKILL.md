@@ -3375,7 +3375,9 @@ mod's `"install"` copies them, each skill folder replaced whole; it sends
 that when the user agrees on its offer, which comes back when an update
 ships newer skills.
 
-`app.machines` (machines, from `bash`): Sheprd's virtual machines, `{
+`app.machines` (machines, from `bash`, which the VMs plugin
+`examples/plugins/machines` brings, so it is there only while that plugin
+is on): Sheprd's virtual machines, `{
 available, reason?, slots?, machines = { { name, state, cpus, memory,
 display, disk, reservation, reserved } }, busy?, error? }`, every 30 s
 (every 3 while one starts) and on any message. `{ start = "<name>" }`

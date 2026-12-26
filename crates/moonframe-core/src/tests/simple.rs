@@ -120,9 +120,12 @@ fn a_new_chat_asks_first_and_writes_the_window_the_provider_numbers() {
         "{calendars}",
         "{schedule}",
         "{mail}",
+        "{machines}",
     ] {
         assert!(!brief.contains(left), "{left}");
     }
+    // No VMs plugin here: the agent is not told about machines.
+    assert!(!brief.contains("# Virtual machines"));
     // No boards here: a diagram is written in the window's own file.
     assert!(brief.contains("remove = { \"u3\" }") && !brief.contains("board_open"));
     started(&mut ws, "c1", "/mods/window-7");
@@ -605,6 +608,24 @@ fn an_agent_draws_on_a_board_where_the_app_has_them() {
         panic!("no brief");
     };
     assert!(brief.contains("board_open") && !brief.contains("remove = { \"u3\" }"));
+}
+
+#[test]
+fn an_agent_hears_of_machines_only_with_the_vms_plugin_and_sheprd() {
+    let (_user, mut ws) = simple(&[]);
+    // The plugin's provider, where Sheprd is missing: nothing to drive.
+    ws.set_host("machines", Data::map([("available", false.into())]));
+    let msg = start(&mut ws);
+    let Some(Data::String(brief)) = msg.get("context") else {
+        panic!("no brief");
+    };
+    assert!(!brief.contains("# Virtual machines"));
+    ws.set_host("machines", Data::map([("available", true.into())]));
+    let msg = start(&mut ws);
+    let Some(Data::String(brief)) = msg.get("context") else {
+        panic!("no brief");
+    };
+    assert!(brief.contains("# Virtual machines") && brief.contains("machine_screen"));
 }
 
 /// Agents copy the windows in their brief, so each has to be right.

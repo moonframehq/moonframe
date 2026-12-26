@@ -44,7 +44,6 @@ providers = [
   "feeds",
   "folders",
   "location",
-  "machines",
   "mcp",
   "memories",
   "msgvault",

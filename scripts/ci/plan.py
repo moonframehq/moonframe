@@ -366,8 +366,6 @@ def plan(files=None, *, nightly=False, main=False):
                 flags.update(["lint", "t3"])
         elif path.startswith("app/providers/") and (base in {"provider.toml", "published.json"} or path.endswith(".sh")):
             flags.update(["ui", "catalogue", "repository"])
-            if path.startswith("app/providers/machines/"):
-                flags.add("types")  # runs its test against a fake sheprd
             examples.add("*")
             select(PRODUCTS, "ui")
         elif path == "app/plugins.toml":
@@ -423,6 +421,8 @@ def plan(files=None, *, nightly=False, main=False):
                 flags.add("pi")
         elif top == "examples" or top == "assets":
             flags.update(["lint", "build", "rune", "providers", "site"])
+            if path.startswith("examples/plugins/machines/providers/"):
+                flags.add("types")  # runs its test against a fake sheprd
             if top == "assets":
                 select(PRODUCTS, "ui")
         elif path == "deny.toml":

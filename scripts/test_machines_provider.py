@@ -8,7 +8,7 @@ import tempfile
 import textwrap
 import unittest
 
-PROVIDER = Path(__file__).resolve().parents[1] / "app/providers/machines/machines.sh"
+PROVIDER = Path(__file__).resolve().parents[1] / "examples/plugins/machines/providers/machines/machines.sh"
 
 LISTING = "VM slots: 1 of 29 in use, 28 available\n" \
     "default\trunning\t4 CPUs\t4 GB\t2560x1600\t13.9 GB on disk\tunreserved\n" \
