@@ -1,0 +1,5 @@
+[plugin]
+description = "Draw a window, and the chat's agent builds it"
+miniature   = '{"mark":[{"icon":{"name":"pencil","ink":"accent"}}]}'
+permissions = ["chats.suggest"]
+title       = "Draw It"

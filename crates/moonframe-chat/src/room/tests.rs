@@ -151,6 +151,17 @@ fn each_chat_shown_is_whole_even_where_the_others_lose_their_rows() {
     assert!(shared.iter().all(|chat| chat["view"]["status"] == "idle"));
 }
 
+#[test]
+fn chats_running_or_on_screen_say_whether_they_were_answered() {
+    let mut chats: Vec<Chat> = (0..3).map(|id| busy(id, 1, ended())).collect();
+    chats[2] = busy(2, 1, Phase::Live);
+    let shared = taken(&chats, &["c1"], false);
+    assert_eq!(shared[1]["view"]["answered"], true);
+    assert_eq!(shared[2]["view"]["answered"], true);
+    assert!(shared[0]["view"].get("answered").is_none());
+    assert!(shared[1]["view"].get("ended").is_none());
+}
+
 /// What is kept a place for, such as a mark on each unread chat, still fits
 /// once added: the room counts it before sharing the rest.
 #[test]

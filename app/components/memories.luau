@@ -360,7 +360,7 @@ memories { id = "memories", memories = app.memories, name = "Simple" }
 		local memories = props.memories
 		if memories == nil then
 			-- A build, or an app, without the provider.
-			return ui.row { width = 0, shrink = false }
+			return ui.row { float = "top-left", width = 0, shrink = false }
 		end
 		local count = memories.count or 0
 		local _, fresh = news(props, state.seen)
@@ -375,6 +375,8 @@ memories { id = "memories", memories = app.memories, name = "Simple" }
 			return ui.row {
 				gap = "none",
 				shrink = false,
+				-- With no button it takes no place, nor the gap beside one.
+				float = if button then nil else "top-left",
 				ui.row { key = "seat", width = 0, shrink = false },
 				button and ui.row { key = "button", class = "memories-button", gap = "none", shrink = false, button },
 				ui.row {
