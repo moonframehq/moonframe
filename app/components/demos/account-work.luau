@@ -58,7 +58,7 @@ local function respond(request: any, merged: { [string]: boolean }): any
 		local id = `n{pull[1]}`
 		local rollup: any = { state = pull[3] }
 		if variables.ids and table.find(variables.ids, id) then
-			table.insert(nodes, { id = id, mergeable = if pull[4] == "DIRTY" then "CONFLICTING" else "MERGEABLE", mergeStateStatus = pull[4], commits = { nodes = { { commit = { statusCheckRollup = rollup } } } } })
+			table.insert(nodes, { id = id, headRefOid = `head{pull[1]}`, mergeable = if pull[4] == "DIRTY" then "CONFLICTING" else "MERGEABLE", mergeStateStatus = pull[4], commits = { nodes = { { commit = { statusCheckRollup = rollup } } } } })
 		elseif variables.id == id then
 			rollup.contexts = {
 				totalCount = 3,

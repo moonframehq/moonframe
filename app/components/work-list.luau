@@ -60,7 +60,7 @@ local function keys(working: { any }): any
 		a = "all",
 		c = "look",
 		r = "refresh",
-		w = "work",
+		w = { work = true, working = working },
 	}
 end
 
@@ -141,10 +141,20 @@ local function move(state: State, by: number, now: any): { any }
 	return {}
 end
 
+-- The item selected, while the filters show it.
+local function selected(state: State, now: any): any
+	for _, item in now.rows do
+		if item.id == state.selected then
+			return item
+		end
+	end
+	return nil
+end
+
 -- Hands an item to a chat: the app opens the one it has, or a new one with
 -- these words in its box, for the user to send.
-local function work(state: State, props: Props): { any }
-	local item = item_of(props, if state.open ~= nil then state.open else state.selected)
+local function work(state: State, props: Props, now: any): { any }
+	local item = if state.open ~= nil then item_of(props, state.open) else selected(state, now)
 	if not item or not state.chats then
 		return {}
 	end
@@ -242,8 +252,9 @@ end
 			return state
 		elseif msg == "refresh" then
 			return state, if props.refresh and not props.busy then { { to = "parent", msg = "refresh" } } else {}
-		elseif msg == "work" then
-			return state, work(state, props)
+		elseif msg == "work" or (type(msg) == "table" and msg.work) then
+			local working = if type(msg) == "table" then msg.working else nil
+			return state, work(state, props, shown(state, props, doing_by(working)))
 		elseif type(msg) == "table" and msg.measured then
 			state.width = math.floor(msg.width or state.width)
 			return state
@@ -262,7 +273,7 @@ end
 		end
 		local now = shown(state, props, doing_by(msg.working))
 		if msg.enter then
-			return state, if state.open == nil and state.selected ~= nil and item_of(props, state.selected) then open(state, state.selected, now) else move(state, 0, now)
+			return state, if state.open == nil and selected(state, now) then open(state, state.selected, now) else move(state, 0, now)
 		elseif msg.msg == "found" then
 			state.finding = (msg.value or "") ~= "" or nil
 			return state, move(state, 0, now)

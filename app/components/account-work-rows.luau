@@ -30,7 +30,7 @@ local FIND = [[query($q: String!, $n: Int!, $after: String) {
 
 local STAND = [[query($ids: [ID!]!) {
   nodes(ids: $ids) {
-    ... on PullRequest { id mergeable mergeStateStatus commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }
+    ... on PullRequest { id headRefOid mergeable mergeStateStatus commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }
   }
 }]]
 
@@ -158,7 +158,7 @@ local function stand(node: any, me: string?): any
 	elseif node.reviewDecision == "REVIEW_REQUIRED" or who ~= "" then
 		return { stage = "waiting", why = if who ~= "" then `Waiting for {who}` else "Waiting for a review" }
 	elseif not node.stood or merge == "UNKNOWN" then
-		return { stage = "waiting", why = if node.unknown then "GitHub did not say how it stands" else "Reading its checks…" }
+		return { stage = "waiting", why = if node.moved then "It was pushed to just now: refresh" elseif node.unknown then "GitHub did not say how it stands" else "Reading its checks…" }
 	end
 	return { stage = "waiting", why = "Not ready to merge" }
 end
@@ -215,12 +215,29 @@ local function cut(text: string?, most: number): string?
 	return if stop and stop <= #whole then string.sub(whole, 1, stop - 1) .. "…" else whole
 end
 
--- What was read of the one opened, laid over its item.
+-- Whether what was read of it is of the commit the list has.
+local function told(node: any, one: any): boolean
+	return one ~= nil and one.error == nil and one.headRefOid == node.headRefOid
+end
+
+-- What is left to pick where nothing may change.
+local function only_open(choices: { any }): { any }
+	for _, choice in choices do
+		if choice.id == "open" then
+			return { choice }
+		end
+	end
+	return {}
+end
+
+-- What was read of the one opened, laid over its item. Nothing is to be
+-- decided before it is there.
 local function detail(item: any, node: any, one: any)
-	if not one then
-		item.loading = true
+	if not one or (not one.error and not told(node, one)) then
+		item.loading, item.busy = true, #item.choices > 1
 		return
 	elseif one.error then
+		item.choices = only_open(item.choices)
 		item.said, item.said_tone = one.error, "danger"
 		return
 	end
@@ -287,7 +304,7 @@ local function items(work: any, today: number?, issues: boolean): { any }
 		if said then
 			item.said, item.said_tone, item.busy = said.said, said.said_tone, said.busy
 			if said.done then
-				item.choices = { item.choices[#item.choices] }
+				item.choices = only_open(item.choices)
 			end
 		end
 		if work.opened == item.id then
@@ -298,7 +315,7 @@ local function items(work: any, today: number?, issues: boolean): { any }
 	return list
 end
 
-local all = { FIND = FIND, STAND = STAND, ONE = ONE, stages = stages, key = key, items = items, day_of = day_of }
+local all = { FIND = FIND, STAND = STAND, ONE = ONE, stages = stages, key = key, told = told, items = items, day_of = day_of }
 
 return component {
 	title = "Account Work Rows",

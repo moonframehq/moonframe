@@ -14,6 +14,11 @@ return component {
 		return {}, { { to = "parent", msg = { again = true } } }
 	end,
 
+	-- Only a component with an `update` is mounted, and so has its `init` run.
+	update = function(state: any)
+		return state
+	end,
+
 	build = function()
 		return ui.row {}
 	end,

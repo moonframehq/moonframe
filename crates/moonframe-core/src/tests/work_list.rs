@@ -116,6 +116,24 @@ fn a_row_only_opens_and_a_choice_goes_to_what_draws_it() {
 }
 
 #[test]
+fn the_keys_leave_an_item_the_filter_hides() {
+    let (_user, mut ws) = drawn(INVOICES);
+    ws.send(SHELL, "topic:work/chats", map(&json!({ "none": "c0" })));
+    ws.send(LIST, LIST, map(&json!({ "open": "power" })));
+    ws.send(LIST, LIST, "close".into());
+    ws.send(LIST, LIST, map(&json!({ "only": "paid" })));
+    ws.send(LIST, LIST, map(&json!({ "work": true })));
+    assert!(ws.topic("work/ask").is_none());
+    ws.send(LIST, LIST, map(&json!({ "move": 0, "enter": true })));
+    ws.send(LIST, LIST, map(&json!({ "move": 0, "enter": true })));
+    let state = format!("{:?}", ws.slot(LIST).unwrap().state().unwrap());
+    assert!(
+        state.contains("rent") && !state.contains("power"),
+        "{state}"
+    );
+}
+
+#[test]
 fn only_an_app_that_takes_items_is_handed_one() {
     let (_user, mut ws) = drawn(INVOICES);
     ws.send(LIST, LIST, map(&json!({ "open": "power" })));
@@ -173,8 +191,14 @@ fn pull(number: i64, author: &str, reviewer: Option<&str>) -> Value {
 }
 
 fn stands(number: i64, merge: &str, mergeable: &str, checks: &str) -> Value {
-    json!({ "id": format!("n{number}"), "mergeable": mergeable, "mergeStateStatus": merge,
+    json!({ "id": format!("n{number}"), "headRefOid": format!("head{number}"), "mergeable": mergeable, "mergeStateStatus": merge,
         "commits": { "nodes": [{ "commit": { "statusCheckRollup": { "state": checks } } }] } })
+}
+
+/// The rest of one, as it was at the commit `head`.
+fn one(number: i64, head: &str) -> Value {
+    json!({ "data": { "node": { "id": format!("n{number}"), "headRefOid": head,
+        "bodyText": format!("Text of {head}") } } })
 }
 
 fn page(nodes: &[Value], next: Option<&str>) -> Value {
@@ -229,8 +253,13 @@ fn pull_requests_say_why_they_need_the_user() {
 fn a_merge_takes_what_was_read_and_shows_why_it_was_refused() {
     let (_user, mut ws) = read();
     ws.send(INNER, INNER, map(&json!({ "open": "harbor/desk#1" })));
-    assert_eq!(asked(&mut ws).len(), 1, "the rest of it");
+    let rest = asked(&mut ws);
+    assert_eq!(rest.len(), 1, "the rest of it");
     let choose = json!({ "choose": "merge", "item": "harbor/desk#1" });
+    // Not before what is merged was shown.
+    ws.send(INNER, WORK, map(&choose));
+    assert!(asked(&mut ws).is_empty());
+    answer(&mut ws, &rest[0].0, 200, &one(1, "head1"));
     ws.send(INNER, WORK, map(&choose));
     let sent = asked(&mut ws);
     assert_eq!(sent.len(), 1);
@@ -259,6 +288,92 @@ fn a_merge_takes_what_was_read_and_shows_why_it_was_refused() {
     let again = asked(&mut ws);
     answer(&mut ws, &again[0].0, 200, &json!({ "merged": true }));
     assert_eq!(asked(&mut ws).len(), 2, "read anew");
+}
+
+#[test]
+fn what_was_pushed_since_is_shown_before_it_is_merged() {
+    let (_user, mut ws) = read();
+    ws.send(INNER, INNER, map(&json!({ "open": "harbor/desk#1" })));
+    let rest = asked(&mut ws);
+    answer(&mut ws, &rest[0].0, 200, &one(1, "head1"));
+    assert!(text(&ws, INNER).contains("Text of head1"));
+    ws.send(INNER, WORK, "refresh".into());
+    let find = asked(&mut ws);
+    let mut pushed = pull(1, "me", None);
+    pushed["headRefOid"] = "new".into();
+    answer(&mut ws, &find[0].0, 200, &page(&[pushed], None));
+    let next = asked(&mut ws);
+    assert_eq!(next.len(), 2, "the one open, and how it stands");
+    assert!(!text(&ws, INNER).contains("Text of head1"));
+    let choose = json!({ "choose": "merge", "item": "harbor/desk#1" });
+    ws.send(INNER, WORK, map(&choose));
+    assert!(asked(&mut ws).is_empty(), "its checks are not there yet");
+    // Pushed to once more, between the list and this.
+    let step = |of: &Data| format!("{of:?}").contains("one");
+    let (reading, _) = next.iter().find(|(id, _)| step(id)).unwrap();
+    answer(&mut ws, reading, 200, &one(1, "newer"));
+    assert!(text(&ws, INNER).contains("Text of newer"));
+    assert_eq!(asked(&mut ws).len(), 1, "how the newer one stands");
+    ws.send(INNER, WORK, map(&choose));
+    let (_, request) = asked(&mut ws).remove(0);
+    let sha = request.get("body").and_then(|body| body.get("sha"));
+    assert_eq!(sha.and_then(Data::as_str), Some("newer"));
+}
+
+#[test]
+fn the_limit_is_for_all_the_searches_and_keeps_the_latest() {
+    let (_user, mut ws) = drawn(r#"account_work { id = "pulls", limit = 2 }"#);
+    let first = asked(&mut ws);
+    let on = |number: i64, author: &str, day: i64| {
+        let mut pull = pull(number, author, Some("me"));
+        pull["updatedAt"] = format!("2026-12-{day}T09:00:00Z").into();
+        pull
+    };
+    let mine = page(&[on(1, "me", 24), on(2, "me", 20)], None);
+    answer(&mut ws, &first[0].0, 200, &mine);
+    let review = page(&[on(3, "mina", 22), on(4, "mina", 19)], None);
+    answer(&mut ws, &first[1].0, 200, &review);
+    let props = text(&ws, INNER);
+    for (title, there) in [
+        ("Change 1", true),
+        ("Change 2", false),
+        ("Change 3", true),
+        ("Change 4", false),
+    ] {
+        assert_eq!(props.contains(title), there, "{title}");
+    }
+}
+
+#[test]
+fn only_words_for_a_state_look_past_what_is_open() {
+    for (search, open) in [
+        ("is:draft", true),
+        ("label:bug is:private", true),
+        ("is:closed", false),
+        ("label:bug -is:open", false),
+        ("state:closed", false),
+        ("merged:>2026-01-01", false),
+    ] {
+        let view = format!(r#"account_work {{ id = "pulls", search = "{search}" }}"#);
+        let (_user, mut ws) = drawn(&view);
+        let query = format!("{:?}", asked(&mut ws)[0].1);
+        let added = query.contains("sort:updated-desc is:open");
+        assert_eq!(added, open, "{search}");
+    }
+}
+
+#[test]
+fn another_request_is_read_at_once() {
+    let (_user, mut ws) =
+        drawn(r#"account_work { id = "pulls", show = app.shows and "issues" or "pulls" }"#);
+    assert_eq!(asked(&mut ws).len(), 2);
+    // There and back: each is asked for anew.
+    for (shows, kind) in [(true, "is:issue"), (false, "is:pr"), (true, "is:issue")] {
+        ws.set_host("shows", shows.into());
+        let _ = text(&ws, INNER);
+        let sent = format!("{:?}", asked(&mut ws));
+        assert!(sent.contains(kind), "{kind}: {sent}");
+    }
 }
 
 #[test]

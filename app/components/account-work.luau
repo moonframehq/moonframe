@@ -72,6 +72,26 @@ local function issues(props: Props): boolean
 	return props.show == "issues"
 end
 
+-- Words that say whether what is looked for is open. `is:draft` or
+-- `is:private` doesn't, so it is looked for among the open ones.
+local STATES = { "is:open", "is:closed", "is:merged", "is:unmerged", "state:%a+", "closed:%S+", "merged:%S+" }
+
+local function states(words: string): boolean
+	for word in string.gmatch(string.lower(words), "%S+") do
+		for _, state in STATES do
+			if string.match(word, `^%-?{state}$`) then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+-- How many are listed at most, over all the searches.
+local function most(props: Props): number
+	return math.clamp(props.limit or MOST, 1, MOST)
+end
+
 -- The searches that find them: the user's own and those that ask for their
 -- review, or all that pass `search` and are in `repos`.
 local function searches(props: Props): { string }
@@ -82,8 +102,7 @@ local function searches(props: Props): { string }
 		words ..= ` repo:{repo}`
 	end
 	if string.match(words, "%S") then
-		local stated = string.match(` {words}`, "%sis:%a") or string.match(` {words}`, "%sstate:%a")
-		return { `{base}{if stated then "" else " is:open"} {words}` }
+		return { `{base}{if states(words) then "" else " is:open"} {words}` }
 	elseif issues(props) then
 		return { `{base} is:open assignee:@me` }
 	end
@@ -105,7 +124,7 @@ local function query(state: State, props: Props, step: any, text: string, variab
 end
 
 local function find(state: State, props: Props, text: string, after: string?, got: number): any
-	local many = math.min(PAGE, math.clamp(props.limit or MOST, 1, MOST) - got)
+	local many = math.min(PAGE, most(props) - got)
 	return query(state, props, { step = "found", text = text, got = got }, rows.FIND, { q = text, n = many, after = after })
 end
 
@@ -157,6 +176,22 @@ local function data_of(msg: any): (any, string?)
 	return nil, first and tostring(first.message) or "GitHub gave no answer"
 end
 
+-- Leaves the latest `limit` of what all the searches found.
+local function trim(work: Work, props: Props)
+	table.sort(work.nodes, function(a: any, b: any)
+		local first, second = a.updatedAt or "", b.updatedAt or ""
+		return if first == second then a.id < b.id else first > second
+	end)
+	for index = #work.nodes, most(props) + 1, -1 do
+		work.known[work.nodes[index].id] = nil
+		work.nodes[index] = nil
+	end
+end
+
+local function read_one(state: State, props: Props, node: any): any
+	return query(state, props, { step = "one", node = node.id }, rows.ONE, { id = node.id })
+end
+
 -- Takes a search's answer; what is to be asked next.
 local function found(state: State, props: Props, step: any, data: any): { any }
 	local work = work_of(state)
@@ -171,7 +206,7 @@ local function found(state: State, props: Props, step: any, data: any): { any }
 	if step.got == 0 then
 		work.total += search.issueCount or 0
 	end
-	local ids: { string } = {}
+	local new: { any } = {}
 	for _, node in search.nodes or {} do
 		if type(node) == "table" and node.id and not work.known[node.id] then
 			local old = work.before and work.before[node.id]
@@ -179,7 +214,18 @@ local function found(state: State, props: Props, step: any, data: any): { any }
 			node.stood = if old and old.headRefOid == node.headRefOid then old.stood else nil
 			work.known[node.id] = node
 			table.insert(work.nodes, node)
+			table.insert(new, node)
+		end
+	end
+	trim(work, props)
+	local ids: { string } = {}
+	for _, node in new do
+		if work.known[node.id] then
 			table.insert(ids, node.id)
+			-- The one open is read again too: what shows is of this reading.
+			if rows.key(node) == work.opened then
+				table.insert(sends, read_one(state, props, node))
+			end
 		end
 	end
 	if #ids > 0 and not issues(props) then
@@ -187,7 +233,7 @@ local function found(state: State, props: Props, step: any, data: any): { any }
 	end
 	local got = step.got + #(search.nodes or {})
 	local page = search.pageInfo
-	if page and page.hasNextPage and #(search.nodes or {}) > 0 and got < math.clamp(props.limit or MOST, 1, MOST) then
+	if page and page.hasNextPage and #(search.nodes or {}) > 0 and got < most(props) then
 		table.insert(sends, find(state, props, step.text, page.endCursor, got))
 	end
 	return sends
@@ -202,10 +248,6 @@ local function node_of(work: Work, item: any): any
 	return nil
 end
 
-local function read_one(state: State, props: Props, node: any): any
-	return query(state, props, { step = "one", node = node.id }, rows.ONE, { id = node.id })
-end
-
 -- What a choice asks of GitHub. The app shows the request, and asks first.
 local function choose(state: State, props: Props, choice: string, item: string): { any }
 	local work = work_of(state)
@@ -218,8 +260,11 @@ local function choose(state: State, props: Props, choice: string, item: string):
 	end
 	local path = `/repos/{node.repository.nameWithOwner}/pulls/{node.number}`
 	local step, request: any = { step = "done", node = node.id, item = item, choice = choice }, nil
-	-- Only what was read is merged or approved: not what was pushed since.
-	if choice == "merge" then
+	-- Only the commit whose checks and changes show is merged or approved: not
+	-- what was pushed since.
+	if not rows.told(node, work.details[node.id]) then
+		return {}
+	elseif choice == "merge" then
 		request = { method = "PUT", path = `{path}/merge`, body = { sha = node.headRefOid, merge_method = string.lower(node.repository.viewerDefaultMergeMethod or "merge") } }
 	elseif choice == "approve" then
 		request = { method = "POST", path = `{path}/reviews`, body = { event = "APPROVE", commit_id = node.headRefOid } }
@@ -254,13 +299,20 @@ local function hear(state: State, msg: any, props: Props): (State, { any })
 	if step.step == "one" then
 		local one = data and data.node
 		work.details[step.node] = if one then one else { error = problem or "It is gone, or this token may not read it." }
-		return state, {}
+		local node = work.known[step.node]
+		if not (one and node and one.headRefOid and one.headRefOid ~= node.headRefOid) then
+			return state, {}
+		end
+		-- Pushed to since the list was read: how it stood is of the old commit.
+		node.headRefOid, node.stood, node.moved = one.headRefOid, nil, nil
+		return state, { query(state, props, { step = "stand" }, rows.STAND, { ids = { node.id } }) }
 	elseif step.step == "stand" then
 		-- Without it the list is still of use.
 		for _, node in (data and data.nodes) or {} do
 			local known = type(node) == "table" and work.known[node.id]
 			if known then
-				known.stood = node
+				known.moved = node.headRefOid ~= known.headRefOid
+				known.stood = if known.moved then nil else node
 			end
 		end
 		for _, node in work.nodes do
