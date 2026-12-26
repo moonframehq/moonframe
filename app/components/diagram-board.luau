@@ -983,7 +983,7 @@ return component {
 			follow(props, props.board or (not came and state.board or nil)),
 			tab_strip(props, page, state),
 			toolbar(props, page, state, editable, native and exports.button(state, page.id, blank)),
-			exports.note(state),
+			exports.note(state, pages_of(props, state)),
 			props.board and state.problem and ui.row { class = "diagram-board-note", ui.text { state.problem, size = "small", tone = "muted", wrap = true } },
 			ui.column { grow = true, gap = "none", body },
 		}

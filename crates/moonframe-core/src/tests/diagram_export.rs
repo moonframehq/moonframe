@@ -117,6 +117,19 @@ fn a_picture_is_asked_for_once_the_user_says_where() {
 }
 
 #[test]
+fn a_save_whose_tab_was_removed_says_so() {
+    let mut board = Board::open(true);
+    board.tell(r#"{ save_export = "png", page = "gone", path = "/tmp/gone.png" }"#);
+    assert_eq!(board.asked(), None);
+    assert!(board.drawn().contains("its tab was removed"));
+    board.tell(r#""close-export-problem""#);
+    assert!(!board.drawn().contains("its tab was removed"));
+    // One still there is only waited for.
+    board.tell(r#"{ save_export = "png", page = "plan", path = "/tmp/plan.png" }"#);
+    assert!(!board.drawn().contains("was not saved"));
+}
+
+#[test]
 fn mermaid_is_asked_for_as_the_menu_opens_and_copied_by_the_click() {
     let mut board = Board::open(true);
     board.tell(r#"{ page = "flow" }"#);

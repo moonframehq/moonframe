@@ -66,17 +66,20 @@ pub(super) fn write(
 /// agreed to that name in that folder, not to where a link leads.
 fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let folder = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    let before = std::fs::symlink_metadata(path)
+        .ok()
+        .filter(std::fs::Metadata::is_file);
     let mut made = tempfile::Builder::new();
     made.prefix(".moonframe-export-");
-    // As any new file of the user's, not a private one.
+    // A new file is as open to others as any of the user's. One that takes
+    // another's place is private until it has that one's permissions.
     #[cfg(unix)]
-    made.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666));
+    if before.is_none() {
+        made.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666));
+    }
     let mut file = made.tempfile_in(folder)?;
     file.write_all(bytes)?;
-    // A file replaced stays as open to others as it was.
-    if let Ok(before) = std::fs::symlink_metadata(path)
-        && before.is_file()
-    {
+    if let Some(before) = before {
         file.as_file().set_permissions(before.permissions())?;
     }
     file.as_file().sync_all()?;

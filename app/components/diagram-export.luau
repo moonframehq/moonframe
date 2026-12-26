@@ -68,7 +68,7 @@ local function update(state: State, msg: any, page: string, title: string): { an
 		export.open, export.mermaid = nil, nil
 		return {}
 	elseif msg == "close-export-problem" then
-		export.problem = nil
+		export.problem, export.ask = nil, nil
 		return {}
 	elseif type(msg) ~= "table" then
 		return nil
@@ -89,6 +89,7 @@ local function update(state: State, msg: any, page: string, title: string): { an
 			-- The one they asked for, though another may have come to the front.
 			state.page = msg.page
 			export.last += 1
+			export.problem = nil
 			export.ask = { format = msg.save_export, page = msg.page, seq = export.last, to = msg.path }
 		end
 		return {}
@@ -148,9 +149,19 @@ local function button(state: State, page: string, blank: boolean): any
 	}
 end
 
--- Says why a file was not saved, until dismissed.
-local function note(state: State): any
-	local problem = state.export.problem
+-- Says why a file was not saved, until dismissed. `pages` are those there
+-- are: one an agent took away since the user chose it has no canvas to answer.
+local function note(state: State, pages: { any }): any
+	local export = state.export
+	local problem = export.problem
+	if export.ask and not problem then
+		problem = "its tab was removed"
+		for _, page in pages do
+			if page.id == export.ask.page then
+				problem = nil
+			end
+		end
+	end
 	return problem
 		and ui.row {
 			class = "diagram-board-note",
