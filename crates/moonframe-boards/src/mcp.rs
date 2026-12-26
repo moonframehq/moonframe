@@ -223,7 +223,7 @@ pub(crate) fn fresh() -> String {
 
 /// Asks the app at `path` to run `tool` for the chat of a window that shows
 /// its pass, whose agents know this by the id `call`: what it says, for them.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn ask(
     path: &Path,
     (window, pass): (&str, &str),
