@@ -7,7 +7,7 @@
 //! ran has no settings to pick yet; an older program names the agents alone.
 
 use {
-    crate::{Chats, lock, program, recording},
+    crate::{Chats, lock, program, recording, setup},
     herdr_chat_protocol::{
         Agent, ConfigOption, Modes, OptionCategory, OptionKind, OptionValue, Setting, Settings,
     },
@@ -205,24 +205,45 @@ pub(crate) fn settings(
 impl Chats {
     /// Asks the program, on a thread, which agents are installed and what
     /// they offer.
-    pub(crate) fn look_for_agents(&self) {
+    pub(crate) fn look_for_agents(&self, host: &moonframe_providers::Handle) {
         let offers_mockup = self.fixture.is_some();
         let Some(program) = self.program.clone() else {
             return;
         };
         let shared = Arc::clone(&self.state);
         let path = self.path.clone();
+        let host = host.clone();
+        let (look, tools) = {
+            let mut state = lock(&shared);
+            // Shown only while no agent is known: this runs at every draft.
+            state.dirty |= state.agents.is_empty();
+            (state.setup.look(), state.setup.tools)
+        };
         let _ = thread::Builder::new()
             .name("chat-agents".to_owned())
             .spawn(move || {
-                let offers = program::agents(&program, &path);
+                let installable = setup::installable(tools, &path);
+                let Some(offers) = program::agents(&program, &path) else {
+                    // Those known stay: it could not tell they went.
+                    let mut state = lock(&shared);
+                    state.dirty |= state.setup.looked(look, None, installable);
+                    drop(state);
+                    host.wake();
+                    return;
+                };
                 let mut agents: Vec<String> =
                     offers.iter().map(|offer| offer.agent.clone()).collect();
                 if offers_mockup {
                     agents.push(recording::AGENT.into());
                 }
                 let mut state = lock(&shared);
+                let told = state.setup.looked(look, Some(&agents), installable);
+                state.dirty |= told;
                 if state.agents == agents && state.offers == offers {
+                    drop(state);
+                    if told {
+                        host.wake();
+                    }
                     return;
                 }
                 state.controls =
@@ -230,6 +251,8 @@ impl Chats {
                 state.agents = agents;
                 state.offers = offers;
                 state.dirty = true;
+                drop(state);
+                host.wake();
             });
     }
 }
