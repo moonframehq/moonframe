@@ -69,8 +69,8 @@ CI runs the offline `--check` to catch stale output and missing media.
 
 Download links never change, so no release needs an edit here:
 `/download/<id>/mac`, `windows`, `windows-zip`, `linux` and `linux-arm` go to
-the app's files in its newest release in production (`apps-v` for the bundled
-ones, `<id>-v` for the products of `apps/`), and `/download/<id>/notes` to that
+the app's files in its newest release in production (`apps-v` or `<id>-v` for
+the bundled ones, `<id>-v` for the products of `apps/`), and `/download/<id>/notes` to that
 release's page. `tools/downloads.py` writes those redirects into
 `site/_redirects` whenever the site is deployed (`site.yml`), and
 `release.yml` deploys it again after each release. They are not
