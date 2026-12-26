@@ -224,7 +224,13 @@ impl Engine {
         } else if self.player.position() > end {
             self.player.seek(end);
         }
-        match asked["play"].as_bool() {
+        // Plays, or pauses what plays: only when it is this one.
+        let play = if asked["play"] == json!("toggle") {
+            Some(!(same && self.player.playing()))
+        } else {
+            asked["play"].as_bool()
+        };
+        match play {
             Some(true) if self.error.is_none() => self.player.play(),
             Some(false) => self.player.pause(),
             _ => {},

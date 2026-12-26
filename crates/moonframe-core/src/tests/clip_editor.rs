@@ -422,6 +422,50 @@ fn saving_opens_this_cut_and_names_the_file() {
     );
 }
 
+#[test]
+fn a_locked_track_keeps_what_it_has() {
+    let (_dir, mut ws) = loaded(
+        r#"clip_editor { id = "one", clips = { { path = "/a.mp4" }, { path = "/b.mp4" } }, titles = { { text = "Hello", at = 0 } } }"#,
+    );
+    let lock = |track: &str, locked: bool| {
+        edit(&[&[
+            ("op", "set_track".into()),
+            ("track", track.into()),
+            ("props", map(&[("locked", locked.into())])),
+        ]])
+    };
+    let pick = |id: &str| map(&[("selected", Data::List(vec![id.into()]))]);
+    say(&mut ws, lock("V1", true));
+    say(&mut ws, pick("s1"));
+    assert!(say(&mut ws, "delete".into()).is_empty());
+    assert!(say(&mut ws, map(&[("split", 5.0.into())])).is_empty());
+    for op in ["remove", "move", "trim", "split"] {
+        let gesture = [
+            ("op", op.into()),
+            ("clip", "s1".into()),
+            ("edge", "end".into()),
+            ("start", 15.0.into()),
+            ("to", 4.0.into()),
+            ("at", 4.0.into()),
+        ];
+        assert!(say(&mut ws, edit(&[&gesture])).is_empty(), "{op}");
+    }
+    // The titles are not locked.
+    say(&mut ws, pick("t1"));
+    assert!(!say(&mut ws, "delete".into()).is_empty());
+    say(&mut ws, lock("V1", false));
+    say(&mut ws, pick("s1"));
+    assert_eq!(shots(&say(&mut ws, "delete".into())).len(), 1);
+}
+
+#[test]
+fn space_plays_this_editors_cut() {
+    let (_dir, mut ws) = loaded(ONE);
+    let sent = say(&mut ws, map(&[("play", true.into())]));
+    let cut = sent[0].get("cut").expect("its own cut");
+    assert_eq!(cut.get("play"), Some(&"toggle".into()));
+}
+
 /// The provider says FFmpeg is missing, and what installs it.
 fn lacks(ws: &mut Workspace, command: &str, homebrew: bool) {
     let install = map(&[("command", command.into()), ("homebrew", homebrew.into())]);

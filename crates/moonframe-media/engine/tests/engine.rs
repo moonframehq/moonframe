@@ -532,6 +532,22 @@ fn a_cut_plays_with_its_title_and_exports() {
     engine.send(json!({ "cut": moved }));
     engine.state("moved", |state| state["playhead"] == json!(2.0));
 
+    // Toggled, it plays and stops; another is opened and plays.
+    let mut toggled = titled.clone();
+    toggled["play"] = json!("toggle");
+    engine.send(json!({ "cut": toggled }));
+    engine.state("playing", |state| state["playing"] == json!(true));
+    engine.send(json!({ "cut": toggled }));
+    engine.state("paused", |state| state["playing"] == json!(false));
+    let mut other = toggled.clone();
+    other["id"] = json!("two");
+    engine.send(json!({ "cut": other }));
+    engine.state("the other plays", |state| {
+        state["clip"] == json!("two") && state["playing"] == json!(true)
+    });
+    engine.send(json!({ "cut": { "id": "one", "shots": shots, "play": false } }));
+    engine.state("back", |state| state["clip"] == json!("one"));
+
     let out = dir.join("out.mp4");
     engine.send(json!({ "export": { "path": out } }));
     let state = engine.state("the movie", |state| {

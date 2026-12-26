@@ -172,7 +172,22 @@ end
 -- Does what a gesture on the timeline means (moonframe-edit's operations) to
 -- this cut, whose shots always follow each other.
 local function apply(state: State, cut: Cut, op: any)
+	-- A locked track keeps what it has, however that is asked.
+	local function held(id: string?): boolean
+		if id == "music" then
+			return cut.locked[MUSIC] == true
+		end
+		for _, title in cut.titles do
+			if title.id == id then
+				return cut.locked[TITLES] == true
+			end
+		end
+		return cut.locked[VIDEO] == true
+	end
 	local function shift(id: string, start: number?, by: number?)
+		if held(id) then
+			return
+		end
 		local sum = 0
 		for index, shot in cut.shots do
 			if shot.id == id then
@@ -188,6 +203,9 @@ local function apply(state: State, cut: Cut, op: any)
 		end
 	end
 	local function drop(id: string)
+		if held(id) then
+			return
+		end
 		if id == "music" then
 			cut.music = nil
 		end
@@ -216,6 +234,8 @@ local function apply(state: State, cut: Cut, op: any)
 		for _, id in op.clips do
 			drop(id)
 		end
+	elseif (op.op == "trim" or op.op == "split") and held(op.clip) then
+		return
 	elseif op.op == "trim" then
 		local sum = 0
 		for _, shot in cut.shots do
@@ -643,7 +663,7 @@ clip_editor { id = "demo", title = "The calculator",
 		elseif msg.trim then
 			local shot = state.cut.shots[1]
 			local value, length = msg.value, shot and state.lengths[shot.path]
-			if type(value) ~= "number" or not shot or not length then
+			if type(value) ~= "number" or not shot or not length or (msg.edge and state.cut.locked[VIDEO]) then
 				return nil, nil
 			end
 			if not msg.edge then
@@ -687,7 +707,8 @@ clip_editor { id = "demo", title = "The calculator",
 			state.at = math.clamp(msg.seek, 0, total(state, state.cut))
 			return state, { play(props, state, state.cut, { at = state.at }) }
 		elseif msg.play then
-			return state, { ask(props, "toggle") }
+			-- Its own cut, whichever is open.
+			return state, { play(props, state, state.cut, { play = "toggle" }) }
 		elseif msg.hold then
 			return state, hold(msg.at)
 		elseif msg.draw then
