@@ -44,6 +44,7 @@ default = [
   "accounts",
   "acp",
   "agent-map",
+  "agent-skill",
   "alacritty",
   "audio",
   "awake",
@@ -116,12 +117,13 @@ default = [
   # keep-sorted end
 ]
 # keep-sorted start
-accounts  = ["moonframe/accounts"]
-acp       = ["moonframe/acp"]
-agent-map = ["moonframe/agent-map"]
-alacritty = ["moonframe/alacritty"]
-audio     = ["moonframe/audio"]
-awake     = ["moonframe/awake"]
+accounts    = ["moonframe/accounts"]
+acp         = ["moonframe/acp"]
+agent-map   = ["moonframe/agent-map"]
+agent-skill = ["moonframe/agent-skill"]
+alacritty   = ["moonframe/alacritty"]
+audio       = ["moonframe/audio"]
+awake       = ["moonframe/awake"]
 # Diagrams that several chats and apps change at once, and the tools
 # `moonframe mcp boards` gives agents.
 boards    = ["moonframe/boards"]

@@ -7,6 +7,7 @@ local agent_chat = use "agent-chat"
 local agent_setup = use "agent-setup"
 local asks_bar = use "asks-bar"
 local listing_card = use "listing-card"
+local skill_offer = use "skill-offer"
 local subagents_pill = use "subagents-pill"
 local simple_remote: any = use "simple-remote"
 local REMOTE: string = simple_remote {}
@@ -204,7 +205,7 @@ A file's `when` says what it is for, `props` what it takes and `example` a call.
 - A window can be very wide. Keep forms, lists and text in a `ui.column { max_width = 640, ... }`, as above, so a value stays near its label; give the full width only to maps, tables, charts, boards and editors. Numbers in a column line up when each has the same `width`.
 - Text and rows need padding from the edges: a window's root is flush with the frame.
 
-# Checking
+{plugins}# Checking
 After writing the window, run this, exactly and with nothing else in the command, and fix the lines that name `{name}`. Change your file with your file editing tool, not a shell command: only then are they not asked.
 {check}
 
@@ -287,6 +288,13 @@ local PAGES = [==[- `use "diagram-board"`, for any diagram: { id, pages = { { id
 local SKETCHES = [==[- `use "excalidraw"`, the Excalidraw editor they installed, in place of `diagram-board` when they ask for it, for a sketch, a whiteboard, a wireframe, or to draw freehand: { id, elements = { { id, type = "rectangle" | "ellipse" | "diamond", x, y, width, height, label?, backgroundColor? = "#a5d8ff" }, { id, type = "text", x, y, text, fontSize? }, { id, type = "arrow" | "line", from, to, label? } }, remove? }. It brings its own tools, undo, Open and Export. Leave 100 or more between shapes for the arrows. They draw in it too, and it is kept by `id`: as with a board, `look` first (it lists every element, `theirs` those they drew, and `selected`), keep ids, and change only the fields you mean to: what they changed stays until you change that same field.
 ]==]
 
+-- With the skill the app ships (providers/agent_skill): {skill} is its file and
+-- {command} the app's own command line.
+local PLUGINS = [==[# Plugins
+A window is this chat's. When they ask for a plugin, or for something every chat should have (an item in the status line, a tab in the panel on the right, a sidebar, an app they can share), make a plugin: read {skill} first and follow it, whole path, with your file reading tool. Where it writes `simple`, run {command}. A plugin is a folder of its own, not your window's file.
+
+]==]
+
 -- Whether the window is there yet: a chat may start on a copy of a saved UI.
 local EMPTY = "It isn't there yet, and its folder is empty: write it straight away. While it is missing, only the chat shows."
 local SEEDED = [[It is there already: a copy of a window they saved earlier, "{saved}", with what they ticked and typed in it. Read it first. Then fit it to what they ask here: keep its layout and how it works, and change what it is about. The saved one stays as it is.]]
@@ -300,9 +308,15 @@ local function brief(app: any, name: string, locates: boolean?, seed: any): stri
 	local parts = "Components are files, used by name with `use \"name\"`."
 	local others: { string } = {}
 	local sketches = false
+	local plugins = ""
+	-- The check command is the app's own command line with `--check` after it.
+	local command = string.match(target.check or "", "^(.-)%s+%-%-check%s*$")
 	for _, layer in target.layers or {} do
 		if layer.role == "toolbox" then
 			parts ..= ` Every one named below is {layer.path}/components/<name>.luau.`
+		elseif layer.role == "app" and command and app.agent_skill and app.agent_skill.available then
+			local told = { skill = `{layer.path}/providers/agent_skill/simple-plugins/SKILL.md`, command = `\`{command}\`` }
+			plugins = (string.gsub(PLUGINS, "{(%a+)}", told :: any))
 		elseif layer.role == "package" then
 			table.insert(others, `{layer.path}/components`)
 			sketches = sketches or string.match(layer.path, "excalidraw[^/]*$") ~= nil
@@ -324,6 +338,7 @@ local function brief(app: any, name: string, locates: boolean?, seed: any): stri
 		parts = parts,
 		diagrams = if app.boards and app.boards.available then BOARDS else PAGES,
 		sketches = if sketches then SKETCHES else "",
+		plugins = plugins,
 		there = EMPTY,
 	}
 	if seed then
@@ -423,6 +438,7 @@ end
 -- What is right over the message box: what other chats ask, answered without
 -- leaving this one, the chat's sub-agents, once it has had any, and the
 -- sign-in its agent asks for, which a launcher makes room for.
+-- Under them, once they made a plugin, the offer to teach it to other agents.
 local function above(props: Props, service: any): { any }
 	local rows: { any } = {}
 	for _, chat in if props.chat and service then service.chats or {} else {} do
@@ -440,6 +456,15 @@ local function above(props: Props, service: any): { any }
 		local agents = if chat.id == props.chat and chat.view then chat.view.subagents or {} else {}
 		if #agents > 0 then
 			table.insert(rows, subagents_pill { id = `subagents-{chat.id}`, chat = chat.id, window = props.window, agents = agents, before = chat.view.subagents_before })
+		end
+	end
+	-- It looks for a plugin once as it is mounted: a new one for each turn that
+	-- ended, and the same one from when there is an offer.
+	local skill = props.app and props.app.agent_skill
+	for _, chat in if skill and skill.available then (service and service.chats) or {} else {} do
+		if chat.id == props.chat and chat.host == nil and chat.view and (skill.offer or chat.view.status == "idle") then
+			local turn = if skill.offer then "" else `-{#(chat.view.rows or {})}`
+			table.insert(rows, skill_offer { id = `skill-offer-{props.seat}{turn}`, skill = skill })
 		end
 	end
 	return rows

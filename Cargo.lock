@@ -8912,6 +8912,7 @@ dependencies = [
  "moonframe-acp",
  "moonframe-activity",
  "moonframe-agent-map",
+ "moonframe-agent-skill",
  "moonframe-audio",
  "moonframe-boards",
  "moonframe-calendars",
@@ -9042,6 +9043,19 @@ dependencies = [
  "gpui-kit",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "moonframe-agent-skill"
+version = "1.11.0"
+dependencies = [
+ "moonframe-core",
+ "moonframe-packages",
+ "moonframe-providers",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "tracing",
 ]
 
 [[package]]

@@ -237,6 +237,17 @@ pub fn package_folders(user: &Path) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
+/// The folders used in place as packages in `user` and enabled, apps left
+/// out: a mod someone develops, or one an app ships beside it.
+pub fn linked_folders(user: &Path) -> Vec<PathBuf> {
+    let list = List::read(user).unwrap_or_default();
+    let linked = (list.package.into_values()).filter(|entry| entry.link && entry.enabled);
+    linked
+        .map(|entry| PathBuf::from(entry.url))
+        .filter(|folder| matches!(App::read(folder), Ok(None)))
+        .collect()
+}
+
 pub fn enabled_layers(user: &Path, apps: bool) -> (Vec<PathBuf>, Option<AppLayer>) {
     let list = match List::read(user) {
         Ok(list) => list,

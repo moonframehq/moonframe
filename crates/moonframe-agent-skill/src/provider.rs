@@ -1,0 +1,288 @@
+//! The provider: where the skill goes, whether to offer it, and what mods ask.
+
+use {
+    crate::copy::{self, Found},
+    moonframe_core::Data,
+    moonframe_providers::{Editable, Handle, Mods, Native, to_json},
+    serde_json::{Value, json},
+    std::{
+        fs,
+        path::{Path, PathBuf},
+    },
+};
+
+/// The folders agents read skills from, in the user's home.
+const PLACES: &[Place] = &[
+    Place {
+        id: "claude",
+        name: "Claude Code",
+        folder: ".claude/skills",
+    },
+    Place {
+        id: "agents",
+        name: "Codex and others",
+        folder: ".agents/skills",
+    },
+];
+
+struct Place {
+    id: &'static str,
+    name: &'static str,
+    folder: &'static str,
+}
+
+pub fn native() -> Box<dyn Native> {
+    Box::new(AgentSkill::new(Folders::of_the_app()))
+}
+
+/// What the provider reads and writes outside its own folder.
+#[derive(Default)]
+struct Folders {
+    home: Option<PathBuf>,
+    /// The user's folder of the app, where its packages are listed.
+    user: Option<PathBuf>,
+    /// What holds the app and all it ships: a package linked from there is
+    /// not one the user made.
+    shipped: Option<PathBuf>,
+    /// There once the user answered the offer.
+    answered: Option<PathBuf>,
+}
+
+impl Folders {
+    fn of_the_app() -> Self {
+        Self::of(moonframe_providers::editable())
+    }
+
+    fn of(app: Option<&Editable>) -> Self {
+        // Lowest first: a profile's own folder is over the one it shares with
+        // the starter.
+        let user = app.and_then(|app| {
+            let mut layers = app.layers.iter().rev();
+            layers.find(|(role, _)| role == "user")
+        });
+        let file = match moonframe_providers::profile() {
+            Some(profile) => format!("agent-skill-{profile}.answered"),
+            None => "agent-skill.answered".to_owned(),
+        };
+        Self {
+            home: std::env::home_dir().filter(|home| home.is_absolute()),
+            user: user.map(|(_, path)| path.clone()),
+            shipped: app
+                .and_then(|app| app.toolbox())
+                .and_then(Path::parent)
+                .map(Path::to_owned),
+            answered: Some(moonframe_packages::paths::state_dir().join(file)),
+        }
+    }
+
+    /// Whether the user linked a package of their own.
+    fn made(&self) -> bool {
+        let Some(user) = &self.user else {
+            return false;
+        };
+        let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
+        let shipped = self.shipped.as_deref().map(real);
+        moonframe_packages::packages::linked_folders(user)
+            .iter()
+            .any(|folder| {
+                let ours = shipped
+                    .as_ref()
+                    .is_some_and(|shipped| real(folder).starts_with(shipped));
+                !ours && folder.is_dir()
+            })
+    }
+}
+
+struct AgentSkill {
+    folders: Folders,
+    writers: Mods,
+    /// The skill's folder in the app, and its name.
+    skill: Option<(PathBuf, String)>,
+    error: Option<String>,
+}
+
+impl AgentSkill {
+    fn new(folders: Folders) -> Self {
+        Self {
+            folders,
+            writers: Mods::default(),
+            skill: None,
+            error: None,
+        }
+    }
+
+    /// Where the copy for the agents of `place` goes.
+    fn target(&self, place: &Place) -> Option<PathBuf> {
+        let (_, name) = self.skill.as_ref()?;
+        Some(self.folders.home.as_ref()?.join(place.folder).join(name))
+    }
+
+    /// Replaces the app's own copies from an older version. Another build of
+    /// this version leaves them, so two don't take turns.
+    fn update(&mut self) {
+        for place in PLACES {
+            let Some(target) = self.target(place) else {
+                return;
+            };
+            if let Found::Installed(version) = copy::find(&target)
+                && newer(env!("CARGO_PKG_VERSION"), &version)
+                && let Err(problem) = self.install(&target)
+            {
+                tracing::warn!("the agent skill was not updated: {problem}");
+            }
+        }
+    }
+
+    fn install(&self, target: &Path) -> Result<(), String> {
+        let Some((source, _)) = &self.skill else {
+            return Err("this build has no skill for agents".to_owned());
+        };
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
+        }
+        copy::install(source, target, env!("CARGO_PKG_VERSION"))
+    }
+
+    /// Does what `message` asks, and says whether it answers the offer.
+    fn act(&self, message: &Value) -> Result<bool, String> {
+        if message["look"] == true {
+            return Ok(false);
+        }
+        if message["decline"] == true {
+            return Ok(true);
+        }
+        if let Some(ids) = message["install"].as_array() {
+            // One that fails does not keep the others from it.
+            let mut problems = Vec::new();
+            for id in ids {
+                let done = self.named(id).and_then(|target| self.install(&target));
+                problems.extend(done.err());
+            }
+            return if problems.is_empty() {
+                Ok(true)
+            } else {
+                Err(problems.join("\n"))
+            };
+        }
+        if !message["remove"].is_null() {
+            copy::remove(&self.named(&message["remove"])?)?;
+            return Ok(true);
+        }
+        Err(format!("not something `agent_skill` does: {message}"))
+    }
+
+    fn named(&self, id: &Value) -> Result<PathBuf, String> {
+        PLACES
+            .iter()
+            .find(|place| id == place.id)
+            .and_then(|place| self.target(place))
+            .ok_or_else(|| format!("no folder for the agents {id}"))
+    }
+
+    fn answer(&self) {
+        let Some(file) = &self.folders.answered else {
+            return;
+        };
+        let written = file
+            .parent()
+            .map_or(Ok(()), fs::create_dir_all)
+            .and_then(|()| fs::write(file, ""));
+        if let Err(error) = written {
+            tracing::warn!("{}: {error}", file.display());
+        }
+    }
+
+    fn published(&self) -> Value {
+        let mut missing = true;
+        let places: Vec<Value> = PLACES
+            .iter()
+            .filter_map(|place| {
+                let state = match copy::find(&self.target(place)?) {
+                    Found::Missing => "missing",
+                    Found::Installed(_) => "installed",
+                    Found::Yours => "yours",
+                };
+                missing &= state == "missing";
+                let (_, name) = self.skill.as_ref()?;
+                Some(json!({
+                    "id": place.id, "name": place.name, "state": state,
+                    "path": format!("~/{}/{name}", place.folder),
+                }))
+            })
+            .collect();
+        let answered = self.folders.answered.as_deref().is_some_and(Path::exists);
+        let available = !places.is_empty();
+        json!({
+            "available": available,
+            "offer": available && missing && !answered && self.folders.made(),
+            "places": places,
+            "error": self.error,
+        })
+    }
+}
+
+/// Whether version `ours` comes after `theirs`. What can't be read does not.
+fn newer(ours: &str, theirs: &str) -> bool {
+    let read = |version: &str| -> Option<Vec<u64>> {
+        let plain = version.split(['-', '+']).next()?;
+        plain.split('.').map(|part| part.parse().ok()).collect()
+    };
+    match (read(ours), read(theirs)) {
+        (Some(ours), Some(theirs)) => ours > theirs,
+        _ => false,
+    }
+}
+
+impl Native for AgentSkill {
+    fn start(&mut self, host: &Handle) -> Result<(), String> {
+        self.writers = Mods::from_settings(host.settings(), "writers");
+        let settings = to_json(host.settings());
+        let name = settings["skill"]
+            .as_str()
+            .filter(|name| moonframe_packages::packages::valid_name(name))
+            .ok_or("name the skill's folder: `skill` in [settings]")?;
+        let source = host.dir().join(name);
+        if source.join("SKILL.md").is_file() {
+            self.skill = Some((source, name.to_owned()));
+        }
+        self.update();
+        host.publish_json(&self.published());
+        Ok(())
+    }
+
+    fn needs_tick(&self) -> bool {
+        false
+    }
+
+    fn tick(&mut self, _host: &Handle) {}
+
+    fn receive(&mut self, host: &Handle, from: &str, message: Data) {
+        // The host's own news.
+        if from.is_empty() {
+            return;
+        }
+        if !self.writers.allows(from) {
+            tracing::warn!("{from} may not install the agent skill");
+            return;
+        }
+        let message = to_json(&message);
+        match self.act(&message) {
+            Ok(answered) => {
+                if answered {
+                    self.answer();
+                }
+                // A look keeps what went wrong before it on screen.
+                if message["look"] != true {
+                    self.error = None;
+                }
+            },
+            Err(problem) => self.error = Some(problem),
+        }
+        host.publish_json(&self.published());
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+#[path = "provider/tests.rs"]
+mod tests;

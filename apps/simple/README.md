@@ -392,6 +392,12 @@ its own with `region`:
   plugin can go in both.
 - `Plugins…` in the app menu installs them. To try one you write:
   `moonframe --profile simple mod link <folder>`.
+- An agent can write one. A chat's own agent knows how; Claude Code, Codex and
+  others learn it from the `simple-plugins` skill, which Settings, under
+  General, installs in `~/.claude/skills` and `~/.agents/skills`, or removes.
+  Simple offers it once, in the chat, after the first plugin you link. Its
+  copies update with the app, and one you changed is left alone
+  (`providers/agent_skill`, `crates/moonframe-agent-skill`).
 
 A plugin reads what Simple's providers share, as any mod, but of your chats it
 sees only the list, and can hear which one is shown on `simple/chats` (below).

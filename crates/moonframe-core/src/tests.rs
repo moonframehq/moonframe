@@ -131,6 +131,7 @@ mod simple_remote;
 mod simple_reopen;
 mod simple_saved;
 mod simple_setup;
+mod simple_skill;
 mod simple_stack;
 mod simple_tabs;
 mod simple_threads;

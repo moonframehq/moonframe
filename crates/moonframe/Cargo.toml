@@ -113,6 +113,10 @@ agent-map = ["dep:moonframe-agent-map", "moonframe-agent-map/view"]
 # The `runs` native provider: when the agent sessions on this computer
 # worked and who started them, for `ui.agent_map` (apps/simple).
 runs = ["dep:moonframe-runs"]
+# The `agent_skill` native provider: installs the skill an app ships for
+# coding agents where they look for skills (apps/simple). Off by default; the
+# starter turns it on.
+agent-skill = ["dep:moonframe-agent-skill"]
 # `ui.diagram`: diagrams drawn, laid out and edited by moonframe-diagram.
 # Off by default; the starter turns it on.
 diagram = ["dep:image", "dep:moonframe-diagram", "dep:moonframe-diagrams", "moonframe-diagram/view"]
@@ -385,6 +389,7 @@ moonframe-accounts            = { optional = true, workspace = true }
 moonframe-acp                 = { optional = true, workspace = true }
 moonframe-activity.workspace  = true
 moonframe-agent-map           = { optional = true, workspace = true }
+moonframe-agent-skill         = { optional = true, workspace = true }
 moonframe-audio               = { optional = true, workspace = true }
 moonframe-boards              = { optional = true, workspace = true }
 moonframe-calendars           = { optional = true, workspace = true }
