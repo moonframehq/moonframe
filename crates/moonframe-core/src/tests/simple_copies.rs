@@ -379,3 +379,32 @@ fn a_chat_with_no_reply_yet_has_no_star_and_still_sends_a_copy_when_asked() {
     assert!(panel.contains("Nothing they do comes back"), "{panel}");
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
+
+#[test]
+fn an_ended_chat_known_only_by_its_reply_keeps_its_star() {
+    let (_user, mut ws) = simple(&Entries::default());
+    let mut shared = service(&[]);
+    let Data::Map(fields) = &mut shared else {
+        panic!("{shared:?}");
+    };
+    fields.insert(
+        "chats".into(),
+        Data::List(vec![map([
+            ("id", "a".into()),
+            ("owner", SHELL.into()),
+            ("cwd", "/mods/window-1".into()),
+            ("status", "ended".into()),
+            (
+                "view",
+                map([("status", "idle".into()), ("reply", "Done.".into())]),
+            ),
+        ])]),
+    );
+    ws.set_host("chat", shared);
+    let (to, msg) = ws
+        .agent_command(SHELL, "show_chat", Some("1:a"), false)
+        .unwrap();
+    ws.send(&to, &to, msg);
+    let bar = format!("{:?}", ws.slot(SHELL).unwrap().view().unwrap());
+    assert!(bar.contains("Add to favorites"), "{bar}");
+}

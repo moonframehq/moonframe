@@ -81,7 +81,9 @@ local function progress(service: any, id: string): (boolean, boolean)
 		local view = record.view
 		-- Not from `view.rows`, which drops the older ones of a long chat.
 		-- The first turn may write between its tools: wait for it to end.
-		local kept = view ~= nil and view.answered == true and (view.status ~= "working" or view.ended == true)
+		-- An ended chat off screen has only its `reply` to say it was answered.
+		local replied = view ~= nil and (view.answered == true or view.reply ~= nil)
+		local kept = replied and (record.status ~= "live" or view.status ~= "working" or view.ended == true)
 		local failed = record.status == "failed"
 			or record.status == "ended"
 			or (view ~= nil and (view.status == "failed" or view.status == "exited"))

@@ -56,9 +56,11 @@ pub(crate) fn share_with_reserved(
     let mut left = MAX_ENTRIES.saturating_sub(taken);
     let part = |at: usize, limits: &Limits, entries: Option<usize>| {
         let mut fields = project::shown(&chats[at], limits, entries.filter(|_| raw), now_ms);
-        // Only the header of a chat on screen reads these: the room they
-        // would take in every other chat is better left to rows.
+        // A header reads these. A window may still show a chat no longer
+        // among those shown last, while it runs. In the ended ones off
+        // screen, of which an app keeps many, rows need the room more.
         if shown.rank(&chats[at].id).is_none()
+            && chats[at].phase != Phase::Live
             && let Some((_, Value::Object(view))) =
                 fields.iter_mut().find(|(key, _)| *key == "view")
         {
