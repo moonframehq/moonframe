@@ -3,7 +3,6 @@
 
 local chat_history = use "chat-history"
 local chat_stage = use "chat-stage"
-local doodle_pad = use "doodle-pad"
 local example_chat = use "example-chat"
 local received_chat = use "received-chat"
 local saved_uis = use "saved-uis"
@@ -131,15 +130,6 @@ return component {
 				warm = not (state.opened and state.from and state.from.asked),
 			}
 		end
-		local stage = chat_stage { app = app, n = seat, room = room, mod = props.mod, talk = talk, there = props.there, main = props.main, panes = props.panes, shown = props.shown, place = props.place, taken = props.taken, roomy = props.roomy, chat = props.size }
-		-- The pen's pad (components/simple-bar opens it): only the user's own
-		-- chat builds from it, a copy or an example has no agent.
-		local own = copy == nil and example == nil
-		return ui.column {
-			grow = true,
-			gap = "none",
-			stage,
-			doodle_pad { id = "draw", seat = if own then n else nil, mod = props.mod, launcher = props.launcher },
-		}
+		return chat_stage { app = app, n = seat, room = room, mod = props.mod, talk = talk, there = props.there, main = props.main, panes = props.panes, shown = props.shown, place = props.place, taken = props.taken, roomy = props.roomy, chat = props.size }
 	end,
 }

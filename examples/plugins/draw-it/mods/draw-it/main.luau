@@ -1,50 +1,38 @@
--- Draw the window you want and the chat's agent builds it. The pen in the
--- bar (components/simple-bar) opens this pad over the app: rough boxes become boxes, round loops circles,
--- straight strokes lines, and the rest stays a scribble. Typing labels the
--- shape just drawn, Tab makes it a box. "Build it" sends the agent each shape
--- as words and numbers, in the window's own points, as its chat's prompt.
---
--- A chat that has a window shows it under the pad, as its sketch
--- (`app:window-state`): draw over a part, a loop around it or a box beside
--- it, and say what to change.
---
--- Drawn by the shell, which alone may send its chat a prompt
--- (`shell/agent-chat#talk-<seat>`): a window an agent wrote can't.
+-- Draw the window you want, and the chat's agent builds it: an app of
+-- Simple's activity bar (`region = "activity"`), over the whole window.
+-- Rough boxes become boxes, round loops circles, straight strokes lines, and
+-- the rest stays a scribble. Typing labels the shape just drawn, Tab makes it
+-- a box. "Build it" puts each shape, as words and numbers in the window's own
+-- points, in the chat's message box (`app:suggest`, which the user allowed as
+-- they turned the plugin on); Simple shows the chat, and the user sends it.
 
 local icon_button = use "icon-button"
-local ui_sketch = use "ui-sketch"
 
 type Kind = "box" | "circle" | "line" | "scribble"
 -- Where a shape is, in fractions of the pad: its bounds, and for a line or a
 -- scribble the points it went through, flat ({ x1, y1, x2, y2, ... }).
 type Shape = { kind: Kind, x: number, y: number, w: number, h: number, points: { number }?, label: string? }
 type State = {
-	open: boolean,
 	shapes: { Shape },
-	-- The stroke being drawn, in pixels of the pad, and how large that is.
+	-- The stroke being drawn, in pixels of the pad, and how large the pad is.
 	live: { number }?,
 	size: { w: number, h: number }?,
 	selected: number?,
 	undo: { { Shape } },
-	-- The window under the pad, as `app:window-state` drew it.
-	sketch: any?,
 	-- The shape whose label is being typed: its first key was kept for Undo.
 	labelling: number?,
-	-- The pad grew a launcher, which gets its room back if nothing is built.
-	grew: boolean?,
-	-- The chat and window it was drawn for: one pad serves every chat.
-	drawn_for: string?,
+	-- Why the last Build was refused.
+	error: string?,
 }
-type Props = { id: string?, seat: number?, mod: string?, launcher: boolean? }
 
--- How wide the pad is drawn, and the window it stands for when the chat has
--- none yet: about what one beside a chat is, once Simple has grown for it.
-local PAD = 640
-local WINDOW = { width = 820, height = 680 }
+-- How wide the window drawn is said to be; its height follows the pad's.
+local WIDTH = 820
 -- Pixels a pointer moves before the stroke takes another point, and the
 -- least a stroke goes to be more than a click.
 local STEP, CLICK = 3, 8
 local UNDO = 30
+-- What `app:suggest` takes: the user sees all of it in their box.
+local MOST = 500
 
 local function copy_shapes(shapes: { Shape }): { Shape }
 	local out: { Shape } = {}
@@ -132,27 +120,27 @@ local function hit(shapes: { Shape }, x: number, y: number): number?
 	return nil
 end
 
--- The prompt ------------------------------------------------------------
+-- The message ------------------------------------------------------------
 
-local function describe(shapes: { Shape }, width: number, height: number, changing: boolean): string
-	local lines = {
-		if changing
-			then `Change this chat's window by what I drew over it. The drawing is the window as it shows now, {width} × {height} points, x to the right and y down from its top left. A loop or circle around something means that part, and its label says what to change; a labelled box where nothing is means add that there. Keep the rest as it is.`
-			else `Build the window from my drawing. It is the whole window, {width} × {height} points, x to the right and y down from its top left. Boxes are areas, panels, cards or buttons; circles round things; lines dividers or arrows; scribbles loose marks. A label says what goes there. Make it real and usable in the app's own style, not a copy of the strokes, and keep the layout.`,
-		"",
-	}
-	for _, shape in shapes do
-		local x, y = math.floor(shape.x * width + 0.5), math.floor(shape.y * height + 0.5)
-		local w, h = math.floor(shape.w * width + 0.5), math.floor(shape.h * height + 0.5)
+-- The words for the chat's box, short enough for it: the window's size, then
+-- each shape, as `box "Kitchen" 82,68 328×204`.
+local function describe(state: State): string
+	local size = state.size or { w = WIDTH, h = WIDTH * 0.75 }
+	local width, height = WIDTH, math.floor(WIDTH * size.h / size.w + 0.5)
+	local function at(fraction: number, whole: number): number
+		return math.floor(fraction * whole + 0.5)
+	end
+	local parts: { string } = {}
+	for _, shape in state.shapes do
 		local named = if shape.label and shape.label ~= "" then ` "{shape.label}"` else ""
-		local where = `x {x}, y {y}, {w} × {h}`
+		local where = `{at(shape.x, width)},{at(shape.y, height)} {at(shape.w, width)}×{at(shape.h, height)}`
 		if shape.kind == "line" and shape.points then
 			local p = shape.points
-			where = `from {math.floor(p[1] * width + 0.5)}, {math.floor(p[2] * height + 0.5)} to {math.floor(p[3] * width + 0.5)}, {math.floor(p[4] * height + 0.5)}`
+			where = `{at(p[1], width)},{at(p[2], height)} to {at(p[3], width)},{at(p[4], height)}`
 		end
-		table.insert(lines, `- {shape.kind}{named}: {where}`)
+		table.insert(parts, `{shape.kind}{named} {where}`)
 	end
-	return table.concat(lines, "\n")
+	return `Build this chat's window from my drawing: {width}×{height} points, x right and y down from its top left. Boxes are areas, cards or buttons, circles round things, lines dividers or arrows; a label says what goes there. Make it real, in the app's style, with this layout:\n{table.concat(parts, "; ")}.`
 end
 
 -- Drawing ---------------------------------------------------------------
@@ -193,7 +181,7 @@ local function inked(state: State, w: number, h: number): ({ any }, { any })
 				area = { left = shape.x, top = shape.y - over, width = shape.w, height = shape.h + (if over > 0 then 20 / h else 0) },
 				align = "center",
 				justify = "center",
-				ui.text { shape.label, class = "doodle-label", truncate = true },
+				ui.text { shape.label, class = "draw-it-label", truncate = true },
 			})
 		end
 	end
@@ -203,67 +191,26 @@ local function inked(state: State, w: number, h: number): ({ any }, { any })
 	return paths, marks
 end
 
-return component {
-	title = "Doodle Pad",
-	category = "Simple",
-	icon = "pencil",
-	description = "A pad over the app to draw a window on: its boxes, circles, lines and labels go to the chat's agent, which builds it, or changes the window drawn over. Draws nothing until it hears `open`.",
-	when = "Simple's shell only: it sends its chat the prompt.",
-	props = {
-		["seat"] = "the user's own chat's place in the shell's list: the prompt goes to `shell/agent-chat#talk-<seat>`; without it nothing is built",
-		["mod"] = "the chat's window, once written: the pad shows it, to draw over",
-		["launcher"] = "the app's window is only as high as the field: the pad grows it, and gives the room back if nothing is built",
-	},
-	styles = {
-		-- The overlay brings the padding and the background.
-		[".doodle-pad"] = { gap = 12 },
-		[".doodle-canvas"] = { background = "card", border = "all", border_color = "border", radius = 10, clip = true },
-		[".doodle-under"] = { opacity = 0.45 },
-		[".doodle-label"] = { size = "small", weight = "semibold", padding = { 0, 4 } },
-	},
-	example = { id = "example", seat = 1 },
+return mod<<State>> {
+	region = "activity",
+	title = "Draw It",
+	tab = { title = "Draw It", icon = "pencil" },
 
-	init = function(previous: State?, _: any, restored: boolean?): State
-		local state: State = previous or { open = false, shapes = {}, undo = {} } :: State
-		-- The window may have changed since: it is asked again as the pad opens.
-		state.live, state.sketch = nil, nil
-		-- A relaunch opens the app as it was, but not with the pad over it.
-		state.open = state.open and not restored
+	styles = {
+		[".draw-it"] = { padding = 16, gap = 12 },
+		[".draw-it-canvas"] = { background = "card", border = "all", border_color = "border", radius = 10, clip = true },
+		[".draw-it-label"] = { size = "small", weight = "semibold", padding = { 0, 4 } },
+	},
+
+	init = function(previous: State?): State
+		local state: State = previous or { shapes = {}, undo = {} } :: State
+		state.live, state.labelling, state.error = nil, nil, nil
 		return state
 	end,
 
-	update = function(state: State, msg: any, props: Props): (State?, { any }?)
+	update = function(state: State, msg: any): (State?, { any }?)
 		local kind = if type(msg) == "table" then msg.msg else msg
-		if kind == "open" then
-			if state.open then
-				return nil, nil
-			end
-			state.open = true
-			-- Another chat's drawing, or its window, is not this one's.
-			local here = `{props.seat or ""}:{props.mod or ""}`
-			if state.drawn_for ~= here then
-				state.shapes, state.undo, state.selected, state.labelling = {}, {}, nil, nil
-				state.drawn_for = here
-			end
-			state.sketch = nil
-			local sends: { any } = {}
-			if props.launcher then
-				state.grew = true
-				table.insert(sends, { to = "app:grow", msg = { width = PAD + 220, height = 720 } })
-			end
-			if props.mod then
-				table.insert(sends, { to = "app:window-state", msg = { mod = props.mod, id = "shown", sketch = true, reply = { under = props.mod } } })
-			end
-			return state, sends
-		elseif kind == "close" then
-			state.open, state.live = false, nil
-			if state.grew then
-				state.grew = nil
-				return state, { { to = "app:grow", msg = "back" } }
-			end
-		elseif type(msg) == "table" and msg.under then
-			state.sketch = if msg.under == props.mod then msg.sketch else nil
-		elseif type(msg) == "table" and msg.ink then
+		if type(msg) == "table" and msg.ink then
 			local x, y = msg.x * msg.width, msg.y * msg.height
 			if msg.phase == "down" then
 				state.live = { x, y }
@@ -291,6 +238,12 @@ return component {
 			else
 				return nil, nil
 			end
+		elseif type(msg) == "table" and msg.built then
+			-- In the chat's box: this drawing is done.
+			if msg.ok then
+				state.shapes, state.undo, state.selected = {}, {}, nil
+			end
+			state.error = msg.error
 		elseif kind == "label" and state.selected and state.shapes[state.selected] then
 			-- All the keys typed in one label are one step to undo.
 			if state.labelling ~= state.selected then
@@ -314,15 +267,13 @@ return component {
 		elseif kind == "clear" and #state.shapes > 0 then
 			remember(state)
 			state.shapes, state.selected = {}, nil
-		elseif kind == "build" and #state.shapes > 0 and props.seat then
-			local sketch = state.sketch
-			local width = if sketch then sketch.width else WINDOW.width
-			local height = if sketch then sketch.height else WINDOW.height
-			local prompt = describe(state.shapes, width, height, sketch ~= nil)
-			state.open, state.shapes, state.undo, state.selected, state.grew = false, {}, {}, nil, nil
-			-- By its full name: a component's `agent-chat#…` would look among
-			-- what it drew itself.
-			return state, { { to = `shell/agent-chat#talk-{props.seat}`, msg = { suggest = prompt } } }
+		elseif kind == "build" and #state.shapes > 0 then
+			local text = describe(state)
+			if (utf8.len(text) or #text) > MOST then
+				state.error = "Too much for one message: draw fewer shapes, or shorten their labels."
+				return state, nil
+			end
+			return state, { { to = "app:suggest", msg = { text = text, reply = { built = true } } } }
 		end
 		if kind ~= "label" then
 			state.labelling = nil
@@ -330,17 +281,13 @@ return component {
 		return state, nil
 	end,
 
-	build = function(props: Props, kept: State?)
-		local state: State = kept or { open = false, shapes = {}, undo = {} } :: State
-		if not state.open then
-			return ui.row {}
+	view = function(state: State)
+		local size = state.size
+		local paths: { any }, marks: { any } = {}, {}
+		if size then
+			paths, marks = inked(state, size.w, size.h)
 		end
-		local sketch = state.sketch
-		local aspect = if sketch then sketch.height / sketch.width else WINDOW.height / WINDOW.width
-		local w, h = PAD, math.floor(math.clamp(PAD * aspect, 320, 560))
-		local paths, marks = inked(state, w, h)
 		local selected = state.selected and state.shapes[state.selected]
-		local changing = sketch ~= nil
 		local hint = if selected
 			then ui.input {
 				id = `label-{state.selected}-{#state.shapes}`,
@@ -352,23 +299,28 @@ return component {
 				focus = true,
 				grow = true,
 			}
-			else ui.row { grow = true, ui.text { if changing then "Draw over the part to change, and label it." else "Draw the window. Click a shape to label it.", tone = "muted", size = "small" } }
-		local pad = ui.column {
-			class = "doodle-pad",
+			else ui.row {
+				grow = true,
+				ui.text {
+					state.error or "Draw the window. Click a shape to label it.",
+					tone = if state.error then "danger" else "muted",
+					size = "small",
+				},
+			}
+		return ui.column {
+			class = "draw-it",
+			grow = true,
+			keys = { ["secondary-z"] = "undo" },
 			ui.row {
 				align = "center",
-				ui.row { grow = true, ui.text { if changing then "Change it by drawing" else "Draw a window", weight = "semibold" } },
+				ui.row { grow = true, ui.text { "Draw a window", weight = "semibold" } },
 				icon_button { icon = "undo-2", size = "small", tooltip = "Undo (⌘Z)", disabled = #state.undo == 0, msg = "undo" },
 				icon_button { icon = "trash-2", size = "small", tooltip = "Delete the shape", disabled = selected == nil, msg = "delete" },
-				icon_button { icon = "x", size = "small", tooltip = "Close (Esc)", msg = "close" },
 			},
 			ui.column {
-				class = "doodle-canvas",
-				width = w,
-				height = h,
-				shrink = false,
-				sketch and ui.row { class = "doodle-under", float = "fill", ui_sketch { sketch = sketch, width = w, height = h } },
-				ui.row { float = "fill", ui.paths { width = w, height = h, paths = paths } },
+				class = "draw-it-canvas",
+				grow = true,
+				if size then ui.row { float = "fill", ui.paths { width = size.w, height = size.h, paths = paths } } else nil,
 				ui.column { float = "fill", pointer = { ink = true }, cursor = "crosshair", table.unpack(marks) },
 			},
 			ui.row {
@@ -376,19 +328,14 @@ return component {
 				gap = "small",
 				hint,
 				ui.button { "Clear", small = true, variant = "ghost", disabled = #state.shapes == 0, msg = "clear" },
-				ui.button { if changing then "Change it" else "Build it", small = true, variant = "primary", disabled = #state.shapes == 0 or props.seat == nil, tooltip = if props.seat then nil else "Only a chat of your own builds", msg = "build" },
-			},
-		}
-		return ui.row {
-			ui.overlay {
-				open = true,
-				dismiss = "close",
-				place = "center",
-				backdrop = true,
-				-- The overlay's padding, and its border, on each side.
-				width = w + 34,
-				keys = { escape = "close", ["secondary-z"] = "undo" },
-				content = pad,
+				ui.button {
+					"Build it",
+					small = true,
+					variant = "primary",
+					disabled = #state.shapes == 0,
+					tooltip = "Puts the drawing in the chat's message box, for you to send",
+					msg = "build",
+				},
 			},
 		}
 	end,

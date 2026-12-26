@@ -106,8 +106,6 @@ return component {
 			props.hidden and icon_button { icon = "eye", size = "small", tooltip = "Show the window again (⌘\\)", msg = "alone" },
 			props.places and window_places(props.places),
 			chat and versions and ui_bookmark { id = `versions-{chat.n}`, hidden = props.listed, chat = chat.id, title = chat.title, mod = chat.mod, version = versions.version, busy = versions.busy, icon = versions.icon },
-			-- The pad is drawn with the chat (components/simple-body).
-			not props.listed and icon_button { icon = "pencil", size = "small", tooltip = "Draw it, and the agent builds it", msg = "open", to = "doodle-pad#draw" },
 			star and chat_star { chat = star.id, on = star.on },
 			simple_ideas { id = "ideas", app = app, found = "ideas", topics = props.topics or {} },
 			-- Drawn in Earlier Chats too, to hear an agent open them from there.

@@ -255,8 +255,8 @@ local function add_suggested(state: State, suggested: any)
 	state.seq += 1
 end
 
--- Sends the draft, or with `keep` `text` alone, to the chat or a new chat first.
-local function send_prompt(props: Props, state: State, text: string, keep: boolean?): { any }
+-- Sends the draft: to the chat, or a new chat first.
+local function send_prompt(props: Props, state: State, text: string): { any }
 	local prompt = string.gsub(text, "%s+$", "")
 	if prompt == "" then
 		-- A prompt carries files; it is never only files. They stay.
@@ -266,7 +266,7 @@ local function send_prompt(props: Props, state: State, text: string, keep: boole
 		return {}
 	end
 	local sends: { any } = {}
-	local files = if keep then {} else state.files
+	local files = state.files
 	if state.sent[#state.sent] ~= prompt then
 		table.insert(state.sent, prompt)
 		if #state.sent > HISTORY then
@@ -294,9 +294,9 @@ local function send_prompt(props: Props, state: State, text: string, keep: boole
 		start.id = "agent-chat-start"
 		table.insert(sends, tell(props, start))
 	end
-	if not keep then -- What the user was writing, and its files, stay.
-		state.draft, state.from, state.files = "", nil, {}
-	end
+	state.draft = ""
+	state.from = nil
+	state.files = {}
 	state.open = ""
 	state.error = nil
 	state.seq += 1
@@ -674,7 +674,7 @@ end
 		elseif type(msg) == "table" and msg.suggest then
 			-- Gone at once, so a second click sends nothing.
 			state.put_away = if msg.entry then `{id}/{msg.entry}` else state.put_away
-			sends = send_prompt(props, state, msg.suggest, true)
+			sends = send_prompt(props, state, msg.suggest)
 		elseif type(msg) == "table" and msg.edit_next then
 			state.draft = msg.edit_next
 			state.seq += 1

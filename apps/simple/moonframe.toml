@@ -10,6 +10,7 @@ plugins = [
   "../../examples/plugins/checklist",
   "../../examples/plugins/commonplace",
   "../../examples/plugins/countdown",
+  "../../examples/plugins/draw-it",
   "../../examples/plugins/focus-timer",
   "../../examples/plugins/notes",
   "../../examples/plugins/usage",
