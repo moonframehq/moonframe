@@ -47,7 +47,9 @@ pub use {
     },
     rows::{DiagramRef, FileChange, QuestionView, Row, ToolGroup, ToolItem, ToolView},
     session::{AgentChoice, PullRequestView},
-    subagents::{StepView, SubagentSteps, SubagentView, steps as subagent_steps, stop as stop_subagents},
+    subagents::{
+        StepView, SubagentSteps, SubagentView, steps as subagent_steps, stop as stop_subagents,
+    },
     suggest::{Suggestions, suggestions, without as without_suggestions},
     text::{duration, tokens},
 };

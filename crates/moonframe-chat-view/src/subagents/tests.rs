@@ -130,10 +130,9 @@ fn each_is_listed_under_its_prompt_with_how_it_went() {
 
 #[test]
 fn none_runs_once_its_program_is_gone() {
-    let mut chat = transcript(
-        vec![agent("a", ToolStatus::InProgress, "")],
-        vec![activity("a", ActivityState::Running, None)],
-    );
+    let mut chat = transcript(vec![agent("a", ToolStatus::InProgress, "")], vec![
+        activity("a", ActivityState::Running, None),
+    ]);
     chat.status = Status::Working;
     let mut view = prepare(&chat, &Limits::FULL);
     assert_eq!(view.subagents[0].status, "running");
