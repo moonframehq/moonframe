@@ -101,7 +101,7 @@ for app in "${apps[@]}"; do
     dmg=$out/${dmg// /-}
     [[ ! -e $dmg ]] || { echo "refusing to overwrite $dmg" >&2; exit 1; }
     staged=$tmp/${title// /-}.dmg
-    scripts/release/make-app-dmg.sh "$app" "$staged" >/dev/null
+    scripts/release/make-dmg.sh "$app" "$staged" >/dev/null
     sign "$staged"
     notarize "$staged"
     apple stapler staple "$staged"
