@@ -38,6 +38,10 @@ def main():
         if digest is None or not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise SystemExit(f"no checksum for {archive} {version} in {sums}")
         cask = template
+        binary = ""
+        if app["name"] == "simple":
+            binary = '\n  binary "#{appdir}/@TITLE@.app/Contents/MacOS/moonframe", target: "simple"'
+        cask = cask.replace("@BINARY@", binary)
         for key, value in (("TOKEN", app["cask"]), ("VERSION", version), ("SHA256", digest),
                            ("ARCHIVE", archive), ("TITLE", app["title"]), ("NAME", app["name"]),
                            ("DESCRIPTION", app["description"])):

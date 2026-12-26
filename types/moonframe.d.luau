@@ -4562,6 +4562,8 @@ export type App = {
 	dark: boolean,
 	-- Absent where nothing draws, as in `--check`.
 	renderer: Renderer?,
+	-- Boolean preferences declared by the app and set with the config command.
+	config: { [string]: boolean }?,
 	-- The app's name, as its menu bar shows it ("Moonframe", or the
 	-- title of the app running as a profile or of the host app). Absent
 	-- where nothing draws, as in `--check`.

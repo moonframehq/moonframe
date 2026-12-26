@@ -46,6 +46,7 @@ struct Given {
     profile: Option<String>,
     /// The words after `app`.
     apps: Option<Vec<String>>,
+    config: Option<Vec<String>>,
     check: bool,
     rest: Vec<String>,
 }
@@ -78,6 +79,10 @@ impl Given {
                 },
                 "--check" => {
                     given.check = true;
+                    prev_was_flag = false;
+                },
+                "config" if given.rest.is_empty() && given.builtin.is_none() => {
+                    given.config = Some(arguments.by_ref().collect());
                     prev_was_flag = false;
                 },
                 "app" | "apps" if given.rest.is_empty() && given.builtin.is_none() => {
@@ -429,7 +434,8 @@ impl Moonframe {
                 return ExitCode::from(2);
             },
         };
-        if agent_config.is_some() && (given.check || given.apps.is_some()) {
+        if agent_config.is_some() && (given.check || given.apps.is_some() || given.config.is_some())
+        {
             eprintln!("{name}: --agent requires opening a window");
             return ExitCode::from(2);
         }
@@ -463,6 +469,9 @@ impl Moonframe {
         {
             eprintln!("{name}: no profile `{profile}`; `{name} app link DIR` adds one");
             return ExitCode::from(2);
+        }
+        if let Some(words) = &given.config {
+            return crate::settings::config::run(&folders, words);
         }
         if let Some(profile) = &folders.profile {
             moonframe_providers::set_profile(profile);
@@ -504,6 +513,9 @@ impl Moonframe {
         ui.icon = folders.icon();
         let files = folders.settings();
         ui.settings = files.first().cloned();
+        if let Some(config) = crate::settings::config::read(&folders) {
+            ui.workspace_mut().set_host("config", config);
+        }
         let saved = files
             .iter()
             .find_map(|file| crate::settings::get(file, crate::settings::APPEARANCE));
