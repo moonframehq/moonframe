@@ -548,6 +548,9 @@ mod accounts_bench;
 #[path = "provider_click_latency_tests.rs"]
 mod click_latency_tests;
 #[cfg(test)]
+#[path = "provider_dispatch_bench.rs"]
+mod dispatch_bench;
+#[cfg(test)]
 #[path = "provider_perf_tests.rs"]
 mod perf_tests;
 #[cfg(test)]

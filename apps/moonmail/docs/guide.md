@@ -1717,6 +1717,7 @@ just ci                    # rustfmt/Taplo, Clippy, workspace tests
 just bench-check           # exercise all workloads once; no timing claims
 just bench-reader          # native GPUI vs WebKit, macOS
 just bench-accounts        # mail snapshot with 1, 32 and 100 accounts
+just bench-dispatch        # finding the handler of a mod's message
 just bench                 # Criterion comparisons
 just bench mime-owned
 just bench index-batch
