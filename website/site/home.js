@@ -52,6 +52,10 @@ const setup = {
 };
 const needsFor = id => setup[id] || APPS.find(([name]) => name === id)?.[3] || "";
 const brew = id => `brew install moonframehq/tap/${RELEASED[id].cask}`;
+// The newest release of an app, for each system it runs on (tools/downloads.py).
+const getLinks = id => [["mac","macOS"],["windows","Windows"],["linux","Linux"]]
+  .filter(([system]) => system !== "windows" || RELEASED[id].windows)
+  .map(([system, name]) => `<a href="/download/${id}/${system}">${name} ↓</a>`).join(" · ");
 const appLink = (id, label) => RELEASED[id]?.page ? `<a href="/${id}/">${label}</a>` : label;
 {
   const pick = document.getElementById("app-pick"), what = document.getElementById("app-what"), code = document.getElementById("app-cmd");
@@ -59,7 +63,7 @@ const appLink = (id, label) => RELEASED[id]?.page ? `<a href="/${id}/">${label}<
     const { title, description } = RELEASED[id];
     const needs = needsFor(id);
     for (const b of pick.children) b.setAttribute("aria-pressed", b.dataset.id === id);
-    what.innerHTML = `<b>${appLink(id, title)}</b> · ${description}.${needs ? ` <i>${needs}</i>` : ""}`;
+    what.innerHTML = `<b>${appLink(id, title)}</b> · ${description}.${needs ? ` <i>${needs}</i>` : ""} ${getLinks(id)}`;
     code.textContent = brew(id);
     code.nextElementSibling.textContent = "Copy";
   };
@@ -116,8 +120,8 @@ const PLATES = APPS.map(([id, title, d, needs]) => ({ id, lo:`img/${id}.webp`, f
   // example in place, then open its profile. The link refuses a profile that
   // already exists, so the open runs either way.
   cmd: RELEASED[id] ? brew(id) : `moonframe app link examples/${id} --yes; moonframe --profile ${id}`,
-  how: RELEASED[id]?.page ? `<a href="/${id}/#install">Get ${title} for macOS, Windows or Linux →</a> ${needsFor(id)}`
-    : RELEASED[id] ? `<b>Install ${title}</b> on a Mac; Linux and Windows builds are in the <a href="https://github.com/moonframehq/moonframe/releases?q=apps-v&amp;expanded=true">apps release</a>. ${needsFor(id)}`
+  how: RELEASED[id]?.page ? `<a href="/${id}/#install">Get ${title} →</a> ${getLinks(id)} ${needsFor(id)}`
+    : RELEASED[id] ? `<b>Download ${title}:</b> ${getLinks(id)}, or install it on a Mac with Homebrew. ${needsFor(id)}`
     : `<b>Run ${title}</b> from a clone of the repository, with Moonframe installed.${needs ? ` ${needs}` : ""}` }));
 const SHOTS = [["week-calendar","Week calendar","Day, week and month, with events"],["palette","Command palette","Spotlight, classic, compact or cards"],
   ["table","Table","Sortable, filterable, paged"],["notification-drawer","Notification drawer","Behind a bell, with a badge"]]

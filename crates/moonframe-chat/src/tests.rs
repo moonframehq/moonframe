@@ -6,6 +6,7 @@ use {
     std::path::Path,
 };
 
+mod opened;
 mod senders;
 
 pub(crate) type Seen = Arc<Mutex<Vec<Event>>>;
@@ -590,6 +591,7 @@ fn commands_wait_for_a_starting_chat_and_answer_their_sender() {
         settings: None,
         transcript: None,
         output_revisions: output::Revisions::default(),
+        opened: subagents::Opened::default(),
         cursor: None,
         writer: None,
         held: Vec::new(),
@@ -659,6 +661,7 @@ fn the_start_context_goes_only_with_the_first_prompt_even_one_with_its_own() {
             settings: None,
             transcript: None,
             output_revisions: output::Revisions::default(),
+            opened: subagents::Opened::default(),
             cursor: None,
             writer: None,
             held: Vec::new(),
@@ -942,6 +945,7 @@ fn only_a_live_chat_working_keeps_its_clock_ticking() {
             settings: None,
             transcript: Some(transcript),
             output_revisions: output::Revisions::default(),
+            opened: subagents::Opened::default(),
             cursor: None,
             writer: None,
             held: Vec::new(),

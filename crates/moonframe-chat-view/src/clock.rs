@@ -4,12 +4,17 @@
 
 use crate::{ChatView, text};
 
-/// Fills in `working_for` and each activity's `running_for` at `now_ms`
-/// (Unix ms).
+/// Fills in `working_for`, each activity's `running_for` and each running
+/// sub-agent's `took` at `now_ms` (Unix ms).
 pub fn clock(view: &mut ChatView, now_ms: u64) {
     view.working_for = view.since_ms.map(|since| elapsed(now_ms, since));
     for activity in &mut view.activities {
         activity.running_for = Some(elapsed(now_ms, activity.started_ms));
+    }
+    for one in &mut view.subagents {
+        if one.status == "running" {
+            one.took = one.started_ms.map(|started| elapsed(now_ms, started));
+        }
     }
 }
 

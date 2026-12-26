@@ -5908,7 +5908,8 @@ type UseAgentChatProps = {
 	read chip: { read icon: string?, read label: string, read msg: any }?,
 	read suggested: any,
 	read card: { read key: string, read element: any }?,
-	read above: any,
+	read above: { any }?,
+	read no_agents: boolean?,
 	read title: string?,
 	read started: any,
 	read link: any,
@@ -6438,6 +6439,7 @@ type UseChatStatusProps = {
 	read chat: any,
 	read open: boolean?,
 	read toggle: any,
+	read no_agents: boolean?,
 }
 type UseChatSuggestedProps = {
 	read id: string?,

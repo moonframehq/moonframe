@@ -5,7 +5,7 @@
 
 local icon_button = use "icon-button"
 
-type Props = { chat: string, title: string?, mod: string?, mac: boolean?, hidden: boolean? }
+type Props = { chat: string, title: string?, mod: string?, mac: boolean?, hidden: boolean?, bare: boolean? }
 
 type State = {
 	open: boolean,
@@ -81,6 +81,7 @@ return component {
 		["mod"] = "its window's mod, when it has one",
 		["mac"] = "the system has a share menu",
 		["hidden"] = "draw nothing, and still hear `open`",
+		["bare"] = "no button: the panel alone, once `open` asks for it",
 	},
 	styles = {
 		[".chat-share"] = { padding = 6 },
@@ -151,8 +152,8 @@ return component {
 	end,
 
 	build = function(props: Props, state: State)
-		if props.hidden then
-			return ui.row { width = 0, shrink = false }
+		if props.hidden or (props.bare and not state.open) then
+			return ui.row { float = "top-left", width = 0, shrink = false }
 		end
 		return ui.popover {
 			open = state.open,
@@ -197,7 +198,10 @@ return component {
 					props.mac and ui.button { "Share…", small = true, variant = "primary", disabled = state.busy, msg = "share" },
 				},
 			},
-			icon_button { icon = "share", size = "small", tooltip = "Send a copy", active = state.open, msg = "toggle" },
+			-- With no button yet, nothing is drawn over the bar's own.
+			if props.bare
+				then ui.row { width = 0, height = 24, shrink = false }
+				else icon_button { icon = "share", size = "small", tooltip = "Send a copy", active = state.open, msg = "toggle" },
 		}
 	end,
 }

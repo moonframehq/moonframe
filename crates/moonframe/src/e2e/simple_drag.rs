@@ -22,7 +22,12 @@ return mod {
 }"#;
 
 fn open_simple(cx: &mut TestAppContext) -> Window<'_> {
-    let dir = folder(SHELL);
+    open_simple_with(cx, SHELL)
+}
+
+/// `shell`, with Simple's components and a few mods to draw.
+pub(super) fn open_simple_with<'a>(cx: &'a mut TestAppContext, shell: &str) -> Window<'a> {
+    let dir = folder(shell);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let components = dir.path().join("components");
     std::fs::remove_file(&components).unwrap();
@@ -51,7 +56,7 @@ fn open_simple(cx: &mut TestAppContext) -> Window<'_> {
 }
 
 /// The instance's view, as a string to search.
-fn drawn(window: &mut Window<'_>, key: &str) -> String {
+pub(super) fn drawn(window: &mut Window<'_>, key: &str) -> String {
     let app = window.app.clone();
     window.cx.read_entity(&app, |app, _| {
         format!("{:?}", app.workspace.slot(key).and_then(|slot| slot.view()))

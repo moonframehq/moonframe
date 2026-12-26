@@ -20,6 +20,7 @@ return style {
 		[".simple-bar"] = { padding = { 0, 10, 0, 14 } },
 		[".simple-bar:joined"] = { border = "bottom", border_color = "border" },
 		[".pane-bar"] = { padding = { 0, 6, 0, 14 }, border = "bottom", border_color = "border" },
+		[".bar-pop"] = { transition = "pop 340ms cubic-bezier(0.3, 1.5, 0.6, 1)" },
 		[".simple-refused"] = { padding = { 6, 16 } },
 		-- With an app in the activity bar: the top bar, the bar and the status
 		-- line are one frame around the rest.

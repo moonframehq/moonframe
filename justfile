@@ -478,17 +478,16 @@ package-macos out="target/dist":
     cargo build --locked --release -p moonframe-app
     scripts/release/package-macos.sh {{out}} target/release/moonframe
 
-# Publish main's HEAD as v<version in Cargo.toml> (bump it first) through the
-# Release workflow, which waits for CI on that commit; see docs/releasing.md.
+# Release main's HEAD by hand, as every merge is on its own: for when that
+# merge's Release run failed. See docs/releasing.md.
 release:
     #!/usr/bin/env bash
     set -euo pipefail
     git fetch --quiet origin main
     sha=$(git rev-parse origin/main)
-    version=$(scripts/release/version.sh)
     test "$(git rev-parse HEAD)" = "$sha" || { echo "check out origin/main ($sha) first" >&2; exit 1; }
     test -z "$(git status --porcelain)" || { echo "the working tree is not clean" >&2; exit 1; }
-    echo "Releasing v$version from $sha"
+    echo "Releasing $sha"
     gh workflow run release.yml --ref main -f expected_sha="$sha"
 
 ci: test-ci-plan format-check check-file-size check-sorted check-invariants test-ci-runners lint test test-t3 test-machines rune-check test-sealed-bundles component-types-check provider-types-check commonplace-plugin-check types providers providers-examples check-builtin components-check check-examples patterns-check wasm-guide-check
@@ -540,11 +539,6 @@ check-apps:
 # Compare CI selections with completed checks on recent pull requests.
 ci-replay:
     python3 -B scripts/ci/replay.py
-
-# Release a single product from the checked-out main commit.
-release-product name:
-    python3 -B scripts/ci/product.py {{quote(name)}} matrix --mode package
-    gh workflow run release-product.yml --ref main -f app={{quote(name)}} -f expected_sha="$(git rev-parse HEAD)"
 
 # Inspect the Explorer, record a scenario or verify one offline. No arguments prints the protocol.
 [positional-arguments]

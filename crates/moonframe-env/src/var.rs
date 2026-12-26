@@ -20,26 +20,36 @@ pub(crate) const MAX_VARS: usize = 200;
 /// never the user's to set here, as a pasted `.env` could hide one.
 const RESERVED: &[&str] = &[
     // keep-sorted start
+    "_JAVA_OPTIONS",
     "BASH_ENV",
+    "BASH_LOADABLES_PATH",
     "CDPATH",
+    "DOTNET_STARTUP_HOOKS",
     "ENV",
-    "GIT_ASKPASS",
-    "GIT_EXEC_PATH",
-    "GIT_SSH",
-    "GIT_SSH_COMMAND",
+    "EXINIT",
+    "FPATH",
+    "GCONV_PATH",
+    "GVIMINIT",
     "HOME",
     "IFS",
     "JAVA_TOOL_OPTIONS",
+    "JDK_JAVA_OPTIONS",
+    "KSH_ENV",
+    "LESSCLOSE",
+    "LESSOPEN",
     "LOGNAME",
     "NODE_OPTIONS",
     "NODE_PATH",
+    "NODE_REPL_EXTERNAL_MODULE",
     "PATH",
+    "PERL5DB",
     "PERL5LIB",
     "PERL5OPT",
     "PROMPT_COMMAND",
     "PS1",
     "PS4",
     "PWD",
+    "PYTHONBREAKPOINT",
     "PYTHONHOME",
     "PYTHONPATH",
     "PYTHONSTARTUP",
@@ -48,9 +58,30 @@ const RESERVED: &[&str] = &[
     "SHELL",
     "SHELLOPTS",
     "SSH_ASKPASS",
+    "SUDO_ASKPASS",
     "TERM",
     "USER",
+    "VIMINIT",
     "ZDOTDIR",
+    // keep-sorted end
+];
+/// Git runs what many of its variables say (a pager, an editor, a proxy, any
+/// setting by `GIT_CONFIG_*`) and gains more, so only these of its names are
+/// the user's to set.
+const GIT_PREFIX: &str = "GIT_";
+const GIT_ALLOWED: &[&str] = &[
+    // keep-sorted start
+    "GIT_AUTHOR_DATE",
+    "GIT_AUTHOR_EMAIL",
+    "GIT_AUTHOR_NAME",
+    "GIT_COMMITTER_DATE",
+    "GIT_COMMITTER_EMAIL",
+    "GIT_COMMITTER_NAME",
+    "GIT_PASSWORD",
+    "GIT_TERMINAL_PROMPT",
+    "GIT_TOKEN",
+    "GIT_USER",
+    "GIT_USERNAME",
     // keep-sorted end
 ];
 const RESERVED_PREFIXES: &[&str] = &[
@@ -62,6 +93,50 @@ const RESERVED_PREFIXES: &[&str] = &[
     "LD_",
     "MOONFRAME_",
     "SHEPRD_",
+    // keep-sorted end
+];
+
+/// The last word of a name that only holds a credential or a figure
+/// (`GITHUB_TOKEN`, `DB_PASSWORD`, `PORT`). An import asks about every other
+/// name: which ones make some tool run a command (`EDITOR`, `CC_<target>`,
+/// `ERL_FLAGS`) is a list without an end.
+const PLAIN_WORDS: &[&str] = &[
+    // keep-sorted start
+    "DSN", "EMAIL", "ID", "KEY", "LEVEL", "LIMIT", "PASSWORD", "PORT", "REGION", "SECRET",
+    "TIMEOUT", "TOKEN", "USERNAME",
+    // keep-sorted end
+];
+/// Last words that are plain only for an app's own services
+/// ([`PLAIN_SERVICES`]): elsewhere a tool may fetch code from a place
+/// (`PIP_INDEX_URL`), take orders from it (`ANTHROPIC_BASE_URL`), or run a
+/// file of the user's (`R_PROFILE_USER`).
+const SERVICE_WORDS: &[&str] = &[
+    // keep-sorted start
+    "DEBUG", "DOMAIN", "HOST", "NAME", "URI", "URL", "USER",
+    // keep-sorted end
+];
+const PLAIN_SERVICES: &[&str] = &[
+    // keep-sorted start
+    "API", "APP", "DATABASE", "DB", "MAIL", "MONGO", "MONGODB", "MYSQL", "POSTGRES", "REDIS",
+    "SITE", "SMTP",
+    // keep-sorted end
+];
+const PLAIN_NAMES: &[&str] = &[
+    // keep-sorted start
+    "APP_ENV",
+    "DEBUG",
+    "NODE_ENV",
+    "RACK_ENV",
+    "RAILS_ENV",
+    "RUST_BACKTRACE",
+    "RUST_LOG",
+    // keep-sorted end
+];
+/// Any setting or command of a tool, whatever its last word.
+const TOOL_PREFIXES: &[&str] = &[
+    // keep-sorted start
+    "CARGO_ALIAS_",
+    "NPM_CONFIG_",
     // keep-sorted end
 ];
 
@@ -195,6 +270,9 @@ pub(crate) fn check_name(name: &str) -> Result<(), String> {
     if RESERVED.contains(&upper.as_str()) {
         return Err(format!("{name} is the system's to set"));
     }
+    if upper.starts_with(GIT_PREFIX) && !GIT_ALLOWED.contains(&upper.as_str()) {
+        return Err(format!("{name} could make Git run a command"));
+    }
     if let Some(prefix) = RESERVED_PREFIXES
         .iter()
         .find(|prefix| upper.starts_with(**prefix))
@@ -204,6 +282,24 @@ pub(crate) fn check_name(name: &str) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// Whether an import asks about `name`: it is not one known to only hold a
+/// credential or a figure ([`PLAIN_WORDS`]), so a tool may run what it says.
+pub(crate) fn is_risky(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    if PLAIN_NAMES.contains(&upper.as_str()) {
+        return false;
+    }
+    if TOOL_PREFIXES.iter().any(|prefix| upper.starts_with(prefix)) {
+        return true;
+    }
+    let mut words = upper.split('_');
+    let first = words.next().unwrap_or_default();
+    let last = words.next_back().unwrap_or(first);
+    let plain = PLAIN_WORDS.contains(&last)
+        || (SERVICE_WORDS.contains(&last) && PLAIN_SERVICES.contains(&first));
+    !plain
 }
 
 pub(crate) fn check_value(value: &str) -> Result<(), String> {
@@ -249,16 +345,21 @@ impl Var {
         })
     }
 
-    /// What `app.env` says of it: never a secret's value.
+    /// What `app.env` says of it: never a secret's value. `refused` is why
+    /// no launch gets it: it was kept before its name was refused.
     pub(crate) fn shown(&self) -> Value {
         let value = self.value.expose_secret();
-        json!({
+        let mut shown = json!({
             "id": self.id,
             "name": self.name,
             "secret": self.secret,
             "shown": if self.secret { masked(value) } else { value.to_owned() },
             "scope": self.scope.to_json(),
-        })
+        });
+        if let Err(refused) = check_name(&self.name) {
+            shown["refused"] = json!(refused);
+        }
+        shown
     }
 }
 

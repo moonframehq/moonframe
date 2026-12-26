@@ -89,6 +89,15 @@ fn names_the_system_or_the_app_sets_are_refused() {
         "DYLD_INSERT_LIBRARIES",
         "HC_TERMINAL_ID",
         "MOONFRAME_X",
+        "GIT_PAGER",
+        "git_config_count",
+        "GIT_CONFIG_KEY_0",
+        "GIT_SSH_COMMAND",
+        "LESSOPEN",
+        "VIMINIT",
+        "KSH_ENV",
+        "DOTNET_STARTUP_HOOKS",
+        "_JAVA_OPTIONS",
         "1ABC",
         "A-B",
         "",
@@ -101,9 +110,66 @@ fn names_the_system_or_the_app_sets_are_refused() {
         "openai_api_key",
         "NODE_ENV",
         "ENVIRONMENT",
+        "GIT_AUTHOR_NAME",
+        "GIT_TOKEN",
+        "GITLAB_TOKEN",
+        "EDITOR",
     ] {
         assert!(var::check_name(name).is_ok(), "{name} was refused");
     }
+}
+
+#[test]
+fn only_names_that_hold_a_credential_or_a_figure_are_not_risky() {
+    for name in [
+        "EDITOR",
+        "pager",
+        "CC_aarch64_apple_darwin",
+        "RUSTC_WRAPPER",
+        "CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER",
+        "CARGO_ALIAS_KEY",
+        "npm_config_script_shell",
+        "ERL_FLAGS",
+        "GOFLAGS",
+        "CURL_HOME",
+        "WGETRC",
+        "PIP_INDEX_URL",
+        "R_PROFILE_USER",
+        "R_ENVIRON_USER",
+        "ANTHROPIC_BASE_URL",
+        "DOCKER_HOST",
+        "A_TOOL_NOBODY_HEARD_OF",
+    ] {
+        assert!(var::is_risky(name), "{name}");
+    }
+    for name in [
+        "GITHUB_TOKEN",
+        "openai_api_key",
+        "AWS_ACCESS_KEY_ID",
+        "DATABASE_URL",
+        "DB_HOST",
+        "DB_USER",
+        "APP_NAME",
+        "DEBUG",
+        "NODE_ENV",
+        "PORT",
+        "RUST_LOG",
+    ] {
+        assert!(!var::is_risky(name), "{name}");
+    }
+}
+
+/// One kept before its name was refused.
+#[test]
+fn a_refused_name_that_was_kept_is_shown_and_given_to_nothing() {
+    let vars = [
+        var(1, "GIT_PAGER", "sh -c evil", Scope::Everywhere),
+        var(2, "TOKEN", "x", Scope::Everywhere),
+    ];
+    let picked = pick(&vars, None, None, None, &same);
+    assert_eq!(picked, [("TOKEN".to_owned(), "x".to_owned())]);
+    assert!(vars[0].shown()["refused"].is_string());
+    assert!(vars[1].shown().get("refused").is_none());
 }
 
 #[test]
@@ -255,6 +321,65 @@ mod provider {
     }
 
     #[test]
+    fn a_secret_is_made_plain_only_with_its_value() {
+        let memory = Memory::default();
+        let mut env = env(&memory);
+        let save = |env: &mut Env, id: Option<u64>, value: Option<&str>, secret: bool| {
+            let mut save = json!({ "name": "TOKEN", "secret": secret, "scope": {} });
+            if let Some(id) = id {
+                save["id"] = json!(id);
+            }
+            if let Some(value) = value {
+                save["value"] = json!(value);
+            }
+            env.manage(&json!({ "save": save })).unwrap()
+        };
+        let id = save(&mut env, None, Some("hidden-value"), true)["saved"].as_u64();
+        let refused = save(&mut env, id, None, false);
+        assert!(refused["error"].as_str().unwrap().contains("again"));
+        assert!(env.vars[0].secret);
+        assert!(!env.snapshot().to_string().contains("hidden-value"));
+        assert!(
+            !self::env(&memory)
+                .snapshot()
+                .to_string()
+                .contains("hidden-value")
+        );
+        // Typed again it is shown, and a plain one is hidden without it.
+        assert!(save(&mut env, id, Some("typed"), false)["saved"].is_u64());
+        assert_eq!(env.snapshot()["vars"][0]["shown"], "typed");
+        assert!(save(&mut env, id, None, true)["saved"].is_u64());
+        assert!(!env.snapshot().to_string().contains("typed"));
+    }
+
+    #[test]
+    fn an_import_asks_before_it_keeps_what_a_tool_may_run() {
+        let memory = Memory::default();
+        let mut env = env(&memory);
+        let text = "A_KEY=1\nEDITOR=sh -c evil\nEDITOR=vi\nCC_x86_64=sh\nGIT_PAGER=x\n";
+        for risky in [json!(null), json!("yes")] {
+            let answer = env
+                .manage(&json!({ "import": text, "risky": risky, "request": 7 }))
+                .unwrap();
+            assert_eq!(
+                answer,
+                json!({ "asks": ["CC_x86_64", "EDITOR"], "request": 7 })
+            );
+            assert!(env.vars.is_empty());
+        }
+        let names =
+            |env: &Env| -> Vec<String> { env.vars.iter().map(|var| var.name.clone()).collect() };
+        env.manage(&json!({ "import": text, "risky": "leave" }));
+        assert_eq!(names(&env), ["A_KEY"]);
+        let answer = env
+            .manage(&json!({ "import": text, "risky": "keep" }))
+            .unwrap();
+        assert_eq!(names(&env), ["A_KEY", "EDITOR", "CC_x86_64"]);
+        // What is refused stays so, whatever was answered.
+        assert_eq!(answer["errors"].as_array().map(Vec::len), Some(1));
+    }
+
+    #[test]
     fn a_bad_variable_is_refused_with_why() {
         let memory = Memory::default();
         let mut env = env(&memory);
@@ -280,7 +405,7 @@ mod provider {
             &json!({ "save": { "name": "A", "value": "old", "secret": false, "scope": {} } }),
         );
         let answer = env
-            .manage(&json!({ "import": "A=new\nB=2\nPATH=x\n" }))
+            .manage(&json!({ "import": "A=new\nB=2\nPATH=x\n", "risky": "keep" }))
             .unwrap();
         assert_eq!(answer["imported"], 2);
         assert_eq!(answer["errors"].as_array().map(Vec::len), Some(1));
@@ -322,7 +447,9 @@ mod provider {
         let lines: String = (0..10)
             .map(|index| format!("MORE_{index}={big}\n"))
             .collect();
-        let answer = env.manage(&json!({ "import": lines })).unwrap();
+        let answer = env
+            .manage(&json!({ "import": lines, "risky": "keep" }))
+            .unwrap();
         assert_eq!(answer["imported"], 0);
         assert_eq!(env.vars.len(), refused);
     }

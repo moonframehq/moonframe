@@ -5,23 +5,24 @@
 //! command dispatch. Never blocks the UI thread and runs zero idle polling.
 use {
     super::{Reply, SendReply},
-    moonframe_core::{Data, DesktopRequest, Workspace},
+    moonframe_core::Data,
     moonframe_desktop::{
         ComponentExport, ComponentRegistry, ComponentSpec, Error, MountBinding, MountId,
-        MountedComponent, OperationId, PLAYER_TRANSPORT_ID, PLAYER_TRANSPORT_VERSION, Sequence,
-        TransportCommand, TransportCommandKind, TransportController, TransportSnapshot,
-        TransportState,
+        MountedComponent, OperationId, PLAYER_TRANSPORT_VERSION, Sequence, TransportCommand,
+        TransportCommandKind, TransportController, TransportSnapshot, TransportState,
     },
     std::{
         collections::BTreeMap,
         sync::{
-            Arc, Mutex,
+            Arc, Mutex, MutexGuard,
             atomic::{AtomicBool, Ordering},
-            mpsc::{self, SyncSender, TrySendError},
+            mpsc::{self, SyncSender},
         },
         thread,
     },
 };
+
+mod requests;
 
 const CONTROL_QUEUE_CAP: usize = 16;
 
@@ -98,6 +99,28 @@ struct ActiveMount {
     last_sent_seq: Sequence,
 }
 
+impl ActiveMount {
+    fn reply(&self, id: &str, op: &str, snapshot: &TransportSnapshot) -> Reply {
+        transport_reply(
+            &self.owner,
+            self.generation,
+            id,
+            op,
+            snapshot,
+            self.mounted.allowed_commands(),
+        )
+    }
+
+    /// The reply `snapshot` calls for, unless this view has seen it.
+    fn reply_if_new(&mut self, id: &str, op: &str, snapshot: &TransportSnapshot) -> Option<Reply> {
+        if snapshot.seq <= self.last_sent_seq {
+            return None;
+        }
+        self.last_sent_seq = snapshot.seq;
+        Some(self.reply(id, op, snapshot))
+    }
+}
+
 struct LiveInner {
     registry: ComponentRegistry,
     export: Option<ComponentExport>,
@@ -151,13 +174,16 @@ impl LiveTransport {
         &self.op
     }
 
+    fn inner(&self) -> MutexGuard<'_, LiveInner> {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// Wake the command worker by closing its channel. The backend can be
     /// blocked on a socket, so cancellation must never call it on the UI thread.
     pub(super) fn cancel_backend(&self) {
-        let mut guard = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = self.inner();
         guard.stopping.store(true, Ordering::Release);
         guard.cmd_tx.take();
     }
@@ -177,12 +203,7 @@ impl LiveTransport {
         let (tx, rx) = mpsc::sync_channel::<(String, TransportCommand)>(CONTROL_QUEUE_CAP);
         let worker_control = control.clone();
         let live = Arc::downgrade(self);
-        let stopping = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .stopping
-            .clone();
+        let stopping = self.inner().stopping.clone();
         let worker = thread::Builder::new()
             .name("desktop-transport-ctrl".into())
             .spawn(move || {
@@ -194,12 +215,7 @@ impl LiveTransport {
                     let Some(session) = live.upgrade() else {
                         break;
                     };
-                    let valid = session
-                        .inner
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .mounts
-                        .contains_key(&mount);
+                    let valid = session.inner().mounts.contains_key(&mount);
                     if !valid {
                         continue;
                     }
@@ -226,10 +242,7 @@ impl LiveTransport {
             control.cancel();
             return;
         }
-        let mut guard = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = self.inner();
         if guard.closed || guard.stopping.load(Ordering::Acquire) {
             return;
         }
@@ -277,10 +290,7 @@ impl LiveTransport {
     /// Called on the preview worker whenever the backend emits a new playhead
     /// or pause/resume/seek status. Fans out only to visible mounts.
     pub(super) fn update_status(&self, status: PlaybackStatus) {
-        let mut guard = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = self.inner();
         if guard.closed {
             return;
         }
@@ -317,10 +327,7 @@ impl LiveTransport {
     /// Called on the preview worker when playback finishes, cancels, fails or
     /// disconnects. Notifies visible mounts once, then drops export and worker.
     pub(super) fn finish(&self, state: TransportState, code: Option<Error>) {
-        let mut guard = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = self.inner();
         if guard.closed {
             return;
         }
@@ -374,363 +381,10 @@ impl LiveTransport {
         }
     }
 
-    /// Handle Mount, Unmount, Visibility or Control requests from a window.
-    /// Never blocks the UI thread.
-    pub(super) fn handle_request(
-        &self,
-        ws: &Workspace,
-        from: &str,
-        request: DesktopRequest,
-        send: SendReply,
-    ) {
-        match request {
-            DesktopRequest::Mount {
-                component,
-                op,
-                target,
-                read_only,
-                generation,
-            } => {
-                if ws.desktop_generation(from) != Some(generation) {
-                    return;
-                }
-                let viewer = target.as_deref().unwrap_or(from);
-                if component != PLAYER_TRANSPORT_ID {
-                    send(error_reply(from, generation, &op, None, Error::Unsupported));
-                    return;
-                }
-                if op != self.op {
-                    send(error_reply(from, generation, &op, None, Error::Stale));
-                    return;
-                }
-                // Only the initiating generation can delegate controls. A viewer
-                // may know the operation alias but cannot grant itself more access.
-                let authorized = from == self.owner
-                    && generation == self.owner_generation
-                    && (viewer == from || viewer == "transport");
-                if !authorized {
-                    send(error_reply(from, generation, &op, None, Error::Denied));
-                    return;
-                }
-                let Some(viewer_gen) = ws.desktop_generation(viewer) else {
-                    send(error_reply(from, generation, &op, None, Error::Unavailable));
-                    return;
-                };
-                let mut guard = self
-                    .inner
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if guard.closed {
-                    drop(guard);
-                    send(error_reply(
-                        viewer,
-                        viewer_gen,
-                        &op,
-                        None,
-                        Error::Unavailable,
-                    ));
-                    return;
-                }
-                // Reuse an existing mount for the same viewer generation and
-                // access level so focusing an open controls window never resets
-                // hidden visibility or wakes a hidden view.
-                if let Some((mount_id, active)) = guard
-                    .mounts
-                    .iter_mut()
-                    .find(|(_, active)| active.owner == viewer && active.generation == viewer_gen)
-                    && active.mounted.allowed_commands().is_empty() == read_only
-                {
-                    active.send = send.clone();
-                    if !active.mounted.is_visible() {
-                        return;
-                    }
-                    let snapshot = active.mounted.snapshot().unwrap_or_else(|code| {
-                        TransportSnapshot::unavailable(self.real_op, PLAYER_TRANSPORT_VERSION, code)
-                    });
-                    if snapshot.seq > active.last_sent_seq {
-                        active.last_sent_seq = snapshot.seq;
-                        let reply = transport_reply(
-                            viewer,
-                            viewer_gen,
-                            mount_id,
-                            &self.op,
-                            &snapshot,
-                            active.mounted.allowed_commands(),
-                        );
-                        drop(guard);
-                        send(reply);
-                    }
-                    return;
-                }
-                // Preserve hidden visibility if replacing a mount for the same
-                // viewer generation (e.g. changing read_only or re-granting).
-                let was_hidden = guard.mounts.values().any(|active| {
-                    active.owner == viewer
-                        && active.generation == viewer_gen
-                        && !active.mounted.is_visible()
-                }) || guard
-                    .deferred
-                    .values()
-                    .any(|reply| reply.owner == viewer && reply.generation == viewer_gen);
-                // Replace any prior mount owned by the same viewer on remount.
-                guard.mounts.retain(|_, active| active.owner != viewer);
-                guard.deferred.retain(|_, reply| reply.owner != viewer);
-                let Some(export) = guard.export.as_ref() else {
-                    drop(guard);
-                    send(error_reply(
-                        viewer,
-                        viewer_gen,
-                        &op,
-                        None,
-                        Error::Unavailable,
-                    ));
-                    return;
-                };
-                let binding = if read_only {
-                    MountBinding::read_only(viewer)
-                } else {
-                    MountBinding::controlled(viewer, all_commands())
-                };
-                let Ok(binding) = binding else {
-                    drop(guard);
-                    send(error_reply(viewer, viewer_gen, &op, None, Error::Invalid));
-                    return;
-                };
-                let mounted = match guard.registry.mount(export, binding) {
-                    Ok(m) => m,
-                    Err(code) => {
-                        drop(guard);
-                        send(error_reply(viewer, viewer_gen, &op, None, code));
-                        return;
-                    },
-                };
-                if was_hidden {
-                    mounted.set_visible(false);
-                }
-                let snapshot = mounted.snapshot().unwrap_or_else(|code| {
-                    TransportSnapshot::unavailable(self.real_op, PLAYER_TRANSPORT_VERSION, code)
-                });
-                let mount_id = mounted.id().as_str().to_owned();
-                let reply = transport_reply(
-                    viewer,
-                    viewer_gen,
-                    &mount_id,
-                    &self.op,
-                    &snapshot,
-                    mounted.allowed_commands(),
-                );
-                guard.mounts.insert(mount_id, ActiveMount {
-                    owner: viewer.to_owned(),
-                    generation: viewer_gen,
-                    mounted,
-                    send: send.clone(),
-                    last_sent_seq: snapshot.seq,
-                });
-                drop(guard);
-                send(reply);
-            },
-            DesktopRequest::Unmount { mount, generation } => {
-                if ws.desktop_generation(from) != Some(generation) {
-                    return;
-                }
-                let mut guard = self
-                    .inner
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if guard
-                    .deferred
-                    .get(&mount)
-                    .is_some_and(|r| r.owner == from && r.generation == generation)
-                {
-                    guard.deferred.remove(&mount);
-                }
-                if guard
-                    .mounts
-                    .get(&mount)
-                    .is_some_and(|active| active.owner == from && active.generation == generation)
-                {
-                    guard.mounts.remove(&mount);
-                }
-            },
-            DesktopRequest::Visibility {
-                mount,
-                visible,
-                generation,
-            } => {
-                if ws.desktop_generation(from) != Some(generation) {
-                    return;
-                }
-                let mut guard = self
-                    .inner
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if visible
-                    && guard
-                        .deferred
-                        .get(&mount)
-                        .is_some_and(|r| r.owner == from && r.generation == generation)
-                    && let Some(reply) = guard.deferred.remove(&mount)
-                {
-                    drop(guard);
-                    send(reply);
-                    return;
-                }
-                let snapshot = guard.export.as_ref().map(ComponentExport::snapshot);
-                let delivery = if let Some(active) = guard.mounts.get_mut(&mount)
-                    && active.owner == from
-                    && active.generation == generation
-                {
-                    active.mounted.set_visible(visible);
-                    if visible
-                        && let Some(snap) = snapshot
-                        && snap.seq > active.last_sent_seq
-                    {
-                        active.last_sent_seq = snap.seq;
-                        Some((
-                            active.send.clone(),
-                            transport_reply(
-                                &active.owner,
-                                active.generation,
-                                &mount,
-                                &self.op,
-                                &snap,
-                                active.mounted.allowed_commands(),
-                            ),
-                        ))
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                };
-                drop(guard);
-                if let Some((post, reply)) = delivery {
-                    post(reply);
-                }
-            },
-            DesktopRequest::Control {
-                mount,
-                command,
-                frame,
-                generation,
-            } => {
-                if ws.desktop_generation(from) != Some(generation) {
-                    return;
-                }
-                let cmd = match (command.as_str(), frame) {
-                    ("pause", None) => TransportCommand::Pause,
-                    ("resume", None) => TransportCommand::Resume,
-                    ("seek", Some(frame)) => TransportCommand::Seek { frame },
-                    ("stop", None) => TransportCommand::Stop,
-                    _ => {
-                        send(error_reply(
-                            from,
-                            generation,
-                            &self.op,
-                            Some(&mount),
-                            Error::Invalid,
-                        ));
-                        return;
-                    },
-                };
-                let guard = self
-                    .inner
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                let Some(active) = guard
-                    .mounts
-                    .get(&mount)
-                    .filter(|m| m.owner == from && m.generation == generation)
-                else {
-                    drop(guard);
-                    send(error_reply(
-                        from,
-                        generation,
-                        &self.op,
-                        Some(&mount),
-                        Error::Unavailable,
-                    ));
-                    return;
-                };
-                if !active.mounted.is_compatible() {
-                    drop(guard);
-                    send(error_reply(
-                        from,
-                        generation,
-                        &self.op,
-                        Some(&mount),
-                        Error::Unsupported,
-                    ));
-                    return;
-                }
-                if !active.mounted.allowed_commands().contains(&cmd.kind()) {
-                    drop(guard);
-                    send(error_reply(
-                        from,
-                        generation,
-                        &self.op,
-                        Some(&mount),
-                        Error::Denied,
-                    ));
-                    return;
-                }
-                if guard.closed
-                    || guard.export.as_ref().is_none_or(|export| {
-                        let state = export.snapshot().state;
-                        state.is_terminal() || state == TransportState::Unknown
-                    })
-                {
-                    drop(guard);
-                    send(error_reply(
-                        from,
-                        generation,
-                        &self.op,
-                        Some(&mount),
-                        Error::Unavailable,
-                    ));
-                    return;
-                }
-                let Some(tx) = guard.cmd_tx.clone() else {
-                    drop(guard);
-                    send(error_reply(
-                        from,
-                        generation,
-                        &self.op,
-                        Some(&mount),
-                        Error::Unavailable,
-                    ));
-                    return;
-                };
-                drop(guard);
-                match tx.try_send((mount.clone(), cmd)) {
-                    Ok(()) => {},
-                    Err(TrySendError::Full(_)) => send(error_reply(
-                        from,
-                        generation,
-                        &self.op,
-                        Some(&mount),
-                        Error::Busy,
-                    )),
-                    Err(TrySendError::Disconnected(_)) => send(error_reply(
-                        from,
-                        generation,
-                        &self.op,
-                        Some(&mount),
-                        Error::Unavailable,
-                    )),
-                }
-            },
-            DesktopRequest::Choose { .. } | DesktopRequest::Cancel { .. } => {},
-        }
-    }
-
     /// Unmount every view belonging to `owner` (for example when its mod window closes).
     /// Leaves audio playback and sibling views running uninterrupted.
     pub(super) fn unmount_owner(&self, owner: &str) {
-        let mut guard = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = self.inner();
         guard.mounts.retain(|_, active| active.owner != owner);
         guard.deferred.retain(|_, reply| reply.owner != owner);
     }
@@ -738,10 +392,7 @@ impl LiveTransport {
     /// Explicitly revoke one mount by ID, notifying it if visible without
     /// affecting sibling views or audio playback.
     pub(super) fn revoke_mount(&self, mount_id: &str) -> bool {
-        let mut guard = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = self.inner();
         let Some(active) = guard.mounts.remove(mount_id) else {
             return false;
         };
@@ -779,25 +430,14 @@ fn collect_visible_deliveries(
     op: &str,
     snapshot: &TransportSnapshot,
 ) -> Vec<(SendReply, Reply)> {
-    let mut out = Vec::new();
-    for (mount_id, active) in mounts.iter_mut() {
-        if !active.mounted.is_visible() || snapshot.seq <= active.last_sent_seq {
-            continue;
-        }
-        active.last_sent_seq = snapshot.seq;
-        out.push((
-            active.send.clone(),
-            transport_reply(
-                &active.owner,
-                active.generation,
-                mount_id,
-                op,
-                snapshot,
-                active.mounted.allowed_commands(),
-            ),
-        ));
-    }
-    out
+    mounts
+        .iter_mut()
+        .filter(|(_, active)| active.mounted.is_visible())
+        .filter_map(|(id, active)| {
+            let reply = active.reply_if_new(id, op, snapshot)?;
+            Some((active.send.clone(), reply))
+        })
+        .collect()
 }
 
 // Assign before releasing the mount lock. Delivery races between the UI

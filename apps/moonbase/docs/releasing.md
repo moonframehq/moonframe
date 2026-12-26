@@ -1,8 +1,8 @@
 # Releasing moonbase
 
-Use the [product release guide](../../../docs/monorepo.md#releases) and run
-`just release-product moonbase` from the repository root. The product version
-lives in [Cargo.toml](../crates/moonbase-app/Cargo.toml)
+Each merge to `main` that changes moonbase releases it: see the
+[product release guide](../../../docs/monorepo.md#releases). The first two
+numbers of its version live in [Cargo.toml](../crates/moonbase-app/Cargo.toml)
 and in the app's other crates, which must agree. Existing clients continue to read the
 [product releases](https://github.com/moonframehq/moonframe/releases?q=moonbase-v).
 
