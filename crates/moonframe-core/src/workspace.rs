@@ -314,6 +314,8 @@ pub const TOPIC: &str = "topic:";
 const PROVIDER_TOPIC: &str = "provider/";
 /// Topics only the app itself publishes: `app/inspect`.
 const APP_TOPIC: &str = "app/";
+/// Topics only the shell publishes, so what it says there can be trusted.
+const SHELL_TOPIC: &str = "shell/";
 
 /// Longest a topic name can be.
 const MAX_TOPIC: usize = 128;

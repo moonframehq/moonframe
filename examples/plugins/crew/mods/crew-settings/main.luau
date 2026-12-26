@@ -1,5 +1,5 @@
 -- Crew's page in Settings: how the faces are drawn. The `crew` mod keeps it and
--- says it on a topic; this shows it, and tells it the one picked.
+-- tells this one; it shows it, and tells it the one picked.
 
 local segmented = use "segmented"
 local settings_row = use "settings-row"
@@ -9,7 +9,7 @@ type State = { look: string }
 return mod<<State>> {
 	region = "settings",
 	title = "Crew",
-	subscribe = { "crew/crew" },
+	guarded = "package",
 	styles = { [".crew-settings"] = { padding = { 12, 24 }, gap = 0 } },
 
 	init = function(previous: any)
@@ -19,8 +19,8 @@ return mod<<State>> {
 	update = function(state, msg)
 		if type(msg) ~= "table" then
 			return state
-		elseif msg.topic == "crew/crew" and msg.value then
-			state.look = msg.value.look
+		elseif msg.crew then
+			state.look = msg.crew.look
 		elseif msg.look then
 			return state, { { to = "crew", msg = { msg = "look", value = msg.look } } }
 		end

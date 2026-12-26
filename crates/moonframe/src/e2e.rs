@@ -76,6 +76,7 @@ mod paste;
 mod pick_block;
 mod pictures_frame_bench;
 mod plugins;
+mod press_starts_chat;
 mod project_editor;
 #[cfg(all(target_os = "linux", feature = "alacritty"))]
 mod quit_key;

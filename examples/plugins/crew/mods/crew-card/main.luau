@@ -20,7 +20,8 @@ end
 return mod<<State>> {
 	region = "chat",
 	title = "Crew card",
-	subscribe = { "simple/chats", "crew/crew" },
+	guarded = "package",
+	subscribe = { "simple/chats" },
 
 	styles = {
 		[".crew-card"] = { background = "card", border = "all", border_color = "border", radius = 12, padding = 14, gap = 12 },
@@ -38,8 +39,8 @@ return mod<<State>> {
 			return state
 		elseif msg.topic == "simple/chats" then
 			state.chat = msg.value and msg.value.current
-		elseif msg.topic == "crew/crew" then
-			state.crew = msg.value
+		elseif msg.crew then
+			state.crew = msg.crew
 		elseif msg.look then
 			state.look = msg.look
 		end

@@ -470,6 +470,10 @@ impl Ui {
 
     /// Runs what a control asks for, as `MoonframeApp::dispatch` does.
     pub(crate) fn act(&mut self, from: &str, action: &Action, tx: &mut Tx) {
+        self.act_as(from, action, false, tx);
+    }
+
+    pub(crate) fn act_as(&mut self, from: &str, action: &Action, pressed: bool, tx: &mut Tx) {
         self.shared.acted();
         if let Action::Browser { to, id, command } = action {
             self.browser_command(to.as_deref().unwrap_or(from), id, *command, tx);
@@ -482,7 +486,11 @@ impl Ui {
             return;
         }
         // Bound first: an arm may change the workspace again.
-        let command = self.workspace_mut().dispatch(from, action);
+        let command = if pressed {
+            self.workspace_mut().dispatch_press(from, action)
+        } else {
+            self.workspace_mut().dispatch(from, action)
+        };
         self.forward_ready();
         match command {
             // The rest go to the main window, which keeps the menus and the

@@ -12,6 +12,15 @@ const EDIT: &str = "app:edit";
 /// mod may mount an instance of it, and none may drive it.
 const SELF_DRIVEN: &str = crate::EXPLORER;
 
+/// The module whose control a cascade of messages began in.
+#[derive(Clone, Copy)]
+struct Actor<'a> {
+    name: &'a str,
+    /// The user pressed it: a click, or Enter in a field. Not what typing,
+    /// scrolling, resizing or an agent brings about.
+    pressed: bool,
+}
+
 impl Workspace {
     /// Who a send from `from` to `to` reaches: `parent` is the module that
     /// drew an instance, `luau:<id>` the `ui.luau` it drew, and `tabbed#main` names an instance the sender drew
@@ -64,6 +73,16 @@ impl Workspace {
     /// Runs what a control drawn by the module `from` asks for. Messages go
     /// to modules here; commands are the app's, so they are handed back.
     pub fn dispatch(&mut self, from: &str, action: &Action) -> Option<Command> {
+        self.dispatch_as(from, action, false)
+    }
+
+    /// [`Workspace::dispatch`] for a control the user pressed, with a click
+    /// or Enter in a field: what `app:start-chat` asks for.
+    pub fn dispatch_press(&mut self, from: &str, action: &Action) -> Option<Command> {
+        self.dispatch_as(from, action, true)
+    }
+
+    fn dispatch_as(&mut self, from: &str, action: &Action, pressed: bool) -> Option<Command> {
         if crate::luau_mount::is_key(from) {
             self.luau_control(from, action);
             return None;
@@ -77,7 +96,12 @@ impl Workspace {
             // The app runs these on the browser it keeps, and opens windows.
             Action::Browser { .. } | Action::Window(_) => None,
             Action::Send { to, msg } => {
-                self.dispatch_message(from, to.as_deref().unwrap_or(from), msg.clone(), Some(from));
+                let actor = Actor {
+                    name: from,
+                    pressed,
+                };
+                let to = to.as_deref().unwrap_or(from);
+                self.dispatch_message(from, to, msg.clone(), Some(actor));
                 None
             },
         }
@@ -89,7 +113,7 @@ impl Workspace {
         self.dispatch_message(from, to, msg, None);
     }
 
-    fn dispatch_message(&mut self, from: &str, to: &str, msg: Data, actor: Option<&str>) {
+    fn dispatch_message(&mut self, from: &str, to: &str, msg: Data, actor: Option<Actor<'_>>) {
         if crate::luau_mount::is_key(to) {
             self.luau_message(from, to, msg);
             return;
@@ -138,9 +162,11 @@ impl Workspace {
     fn process_from(
         &mut self,
         mut queue: VecDeque<(String, String, Data)>,
-        actor: Option<&str>,
+        actor: Option<Actor<'_>>,
         publication: Option<&str>,
     ) {
+        let pressed = actor.is_some_and(|actor| actor.pressed);
+        let actor = actor.map(|actor| actor.name);
         let mut causes = (self.trace.strong_count() != 0)
             .then(|| causal::Cascade::new(actor, publication, &self.versions, queue.len()));
         let mut menu_target = None;
@@ -197,7 +223,8 @@ impl Workspace {
                     continue;
                 }
                 if let Ok(Request::Chats(ask)) = request {
-                    let clicked = !started_chat
+                    let clicked = pressed
+                        && !started_chat
                         && actor.is_some_and(|actor| agent_mod(actor) == agent_mod(&from));
                     started_chat |= ask.kind == ChatAskKind::Start;
                     match self.ask_chats(&from, ask, clicked) {
@@ -277,7 +304,7 @@ impl Workspace {
             if let Some(topic) = to.strip_prefix(TOPIC) {
                 // A scratch mod's news is heard, not kept.
                 let kept = !scratch(&from);
-                match self.publish(topic, msg, kept) {
+                match self.publish(&from, topic, msg, kept) {
                     Ok(deliveries) => {
                         if let Some(c) = &mut causes {
                             c.forward(queue.len(), deliveries.len());
@@ -355,12 +382,12 @@ impl Workspace {
                 }
                 continue;
             }
-            // What arrives as `provider/` or `app/` topic news comes from
-            // the host only: a mod cannot pass one off to another.
-            if !from.starts_with(TOPIC) && forged_topic(&msg) {
+            // What arrives as `provider/`, `app/` or `shell/` topic news comes
+            // from the host or the shell only: a mod cannot pass one off to another.
+            if !from.starts_with(TOPIC) && forged_topic(&from, &msg) {
                 if let Some(slot) = self.slot_mut(&from) {
                     slot.update_error = Some(Error::new(format!(
-                        "a message to `{to}` looks like `{PROVIDER_TOPIC}` or `{APP_TOPIC}` topic news, which only the app sends"
+                        "a message to `{to}` looks like `{PROVIDER_TOPIC}`, `{APP_TOPIC}` or `{SHELL_TOPIC}` topic news, which only the app sends"
                     )));
                 }
                 continue;
@@ -456,7 +483,8 @@ impl Workspace {
     /// drive them would borrow the rights. A component may be `guarded`
     /// itself, whatever draws it: only that, and what it draws, reach it
     /// or what it draws, which tells it things as its `parent`. One that is
-    /// `"alone"` doesn't hear what draws it either.
+    /// `"alone"` doesn't hear what draws it either. A `"package"` mod hears
+    /// those that came with it too.
     fn hears_from(&self, to: &str, from: &str) -> bool {
         let top = |key: &str| key.split('/').next().unwrap_or(key).to_owned();
         let host = [PROVIDER, TOPIC, APP];
@@ -476,7 +504,7 @@ impl Workspace {
         while let Some((owner, _)) = key.rsplit_once('/') {
             let refused = match guarded(key) {
                 Guard::Open => false,
-                Guard::Guarded => from != owner,
+                Guard::Guarded | Guard::Package => from != owner,
                 Guard::Alone => true,
             };
             if refused && from != key && !within(from, key) {
@@ -484,13 +512,31 @@ impl Workspace {
             }
             key = owner;
         }
-        top(from) == top(to) || guarded(key) == Guard::Open
+        let (from, to) = (top(from), top(to));
+        if from == to {
+            return true;
+        }
+        match guarded(key) {
+            Guard::Open => true,
+            Guard::Package => self.come_together(&from, &to),
+            Guard::Guarded | Guard::Alone => false,
+        }
+    }
+
+    /// Whether the mods `a` and `b` are of one package, or one app folder.
+    fn come_together(&self, a: &str, b: &str) -> bool {
+        let source = |name| self.slot(name).and_then(Slot::source);
+        let (Some(a), Some(b)) = (source(a), source(b)) else {
+            return false;
+        };
+        self.roots.together(a, b)
     }
 
     /// Delivers `value` to each module that hears the topic `name`, and
     /// keeps and saves it when `kept`.
     fn publish(
         &mut self,
+        from: &str,
         name: &str,
         value: Data,
         kept: bool,
@@ -500,9 +546,9 @@ impl Workspace {
             && name
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | ':'));
-        if !plain || name.starts_with(PROVIDER_TOPIC) || name.starts_with(APP_TOPIC) {
+        if !plain || reserved(from, name) {
             return Err(Error::new(format!(
-                "`topic:{name}`: a topic is 1 to {MAX_TOPIC} of a-z, A-Z, 0-9, - _ . /; provider/ topics are the providers' and app/ ones the app's"
+                "`topic:{name}`: a topic is 1 to {MAX_TOPIC} of a-z, A-Z, 0-9, - _ . /; provider/ topics are the providers', app/ ones the app's and shell/ ones the shell's"
             )));
         }
         let deliveries = self.deliveries(name, &value);
@@ -593,16 +639,23 @@ impl Workspace {
     }
 }
 
-/// What a module hears on a topic: `{ topic = "<name>", value = ... }`.
-/// A message with a `topic` the host alone publishes.
-fn forged_topic(msg: &Data) -> bool {
+/// Whether `from` may not speak on the topic `name`: `provider/` and `app/`
+/// ones are the host's alone, and `shell/` ones the shell's.
+fn reserved(from: &str, name: &str) -> bool {
+    name.starts_with(PROVIDER_TOPIC)
+        || name.starts_with(APP_TOPIC)
+        || (from != SHELL && name.starts_with(SHELL_TOPIC))
+}
+
+/// A message passing for news of a topic `from` may not speak on.
+fn forged_topic(from: &str, msg: &Data) -> bool {
     let Data::Map(fields) = msg else {
         return false;
     };
-    matches!(fields.get("topic"), Some(Data::String(topic))
-        if topic.starts_with(PROVIDER_TOPIC) || topic.starts_with(APP_TOPIC))
+    matches!(fields.get("topic"), Some(Data::String(topic)) if reserved(from, topic))
 }
 
+/// What a module hears on a topic: `{ topic = "<name>", value = ... }`.
 pub(super) fn topic_message(name: &str, value: &Data) -> Data {
     Data::Map(
         [

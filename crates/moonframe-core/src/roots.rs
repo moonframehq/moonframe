@@ -412,6 +412,12 @@ impl Roots {
             .map(|layer| layer.path.as_path())
     }
 
+    /// Whether `a` and `b` came together: in one package, or one app folder.
+    pub(crate) fn together(&self, a: &Path, b: &Path) -> bool {
+        let folder = |source| self.layer_of(source).map(|layer| layer.path.as_path());
+        folder(a).is_some_and(|a| folder(b) == Some(a))
+    }
+
     /// The deepest layer holding `source`.
     fn layer_of(&self, source: &Path) -> Option<&Layer> {
         self.layers

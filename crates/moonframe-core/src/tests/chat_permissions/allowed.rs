@@ -306,13 +306,16 @@ fn starter(grants: Grants) -> (tempfile::TempDir, Workspace) {
     (dir, ws)
 }
 
-/// The user's click in a view of the mod `at`.
-fn click(ws: &mut Workspace, at: &str, msg: &str) {
-    let action = Action::Send {
+fn send(msg: &str) -> Action {
+    Action::Send {
         to: None,
         msg: msg.into(),
-    };
-    ws.dispatch(at, &action);
+    }
+}
+
+/// The user's click in a view of the mod `at`.
+fn click(ws: &mut Workspace, at: &str, msg: &str) {
+    ws.dispatch_press(at, &send(msg));
 }
 
 /// The words of the chats started since the last time.
@@ -340,6 +343,17 @@ fn a_chat_starts_only_on_the_user_s_click_in_the_plugin_itself() {
     assert_eq!(sent.len(), 1);
     // The words wait in the new chat for its agent, and go as it starts.
     assert!(format!("{:?}", talk(&ws).1).contains("Water them"));
+}
+
+/// Typing, scrolling or resizing reaches a mod through its own controls too:
+/// a field's `change` would start a chat for each letter.
+#[test]
+fn what_is_not_a_press_starts_no_chat() {
+    let (_dir, mut ws) = starter(MAY);
+    ws.dispatch("spy", &send("start"));
+    let told = state(&ws, "spy");
+    assert!(told.contains("own click"), "{told}");
+    assert!(started(&mut ws).is_empty());
 }
 
 #[test]

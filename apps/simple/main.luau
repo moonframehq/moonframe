@@ -78,8 +78,6 @@ type State = {
 	agents: { n: number, chat: string, pick: (string | boolean)? }?,
 	-- The chats with an empty tab in it, and the tabs each has beside it.
 	blank: { [string]: { [string]: boolean } }?,
-	-- The chat deleted last, for a package that lists chats of its own.
-	gone: string?,
 	-- How often an agent asked for room, each once acted on by its size.
 	room: number?,
 	-- The window has grown past the launcher, so closing Earlier Chats
@@ -402,7 +400,6 @@ end
 
 -- Takes a chat off the list, and ends it.
 local function forget(state: State, id: string, window: number?): (State, { any })
-	state.gone = id
 	for index, row in state.favorites do
 		if row.chat == id then
 			table.remove(state.favorites, index)
@@ -418,7 +415,7 @@ local function forget(state: State, id: string, window: number?): (State, { any 
 			break
 		end
 	end
-	return state, revoke({ { to = "provider:chat", msg = { close = id } }, { to = PLACES, msg = { forget = id } } }, window)
+	return state, revoke({ { to = "provider:chat", msg = { close = id } }, { to = "topic:shell/closed-chat", msg = id }, { to = PLACES, msg = { forget = id } } }, window)
 end
 
 -- One of `COMMANDS` with a value, as an agent ran it.
@@ -466,8 +463,7 @@ local function asked(state: State, ask: any): { any }?
 end
 
 -- What a sidebar needs to know of the shell: the chat shown, how each of
--- this window's began, the last one deleted, and the `n` to count its next
--- ask from.
+-- this window's began, and the `n` to count its next ask from.
 local function shared(state: State): any
 	local titles = {}
 	local showing = nil
@@ -477,7 +473,7 @@ local function shared(state: State): any
 			showing = chat.chat
 		end
 	end
-	return { to = "topic:simple/chats", msg = { current = showing, titles = titles, heard = state.heard, gone = state.gone } }
+	return { to = "topic:simple/chats", msg = { current = showing, titles = titles, heard = state.heard } }
 end
 
 -- Tells the provider which chat this window shows to a user who is there to see

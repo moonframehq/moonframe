@@ -1076,8 +1076,9 @@ return mod {
 - `provider/<name>` carries a provider's data each time it publishes, for a
   mod that must react (not only redraw); views still read `app.<name>`.
 - Names are 1 to 128 of `a-z A-Z 0-9 - _ . / :`; `provider/` is the
-  providers', and `app/` the app's own (`app/inspect`, `app/notification`,
-  `app/url`, `app/window`). Previews (the Components window) hear nothing.
+  providers', `app/` the app's own (`app/inspect`, `app/notification`,
+  `app/url`, `app/window`), and `shell/` the shell's: it alone publishes
+  them. Previews (the Components window) hear nothing.
 - `app/window` tells each change of the window's state, with what views
   read as `app.window` (`active`, `hidden`, `maximized`, `fullscreen`,
   `display`, `size`, ...): a mod acts as the window comes to the front (marks what it
@@ -1657,7 +1658,8 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
   box, or waits above one the user writes in. It never sends.
 - `app:start-chat`, `msg` `{ text, reply? }`: a new chat whose first message is
   `text`. As `app:suggest`, with the permission `chats.start`, and only in the
-  `update` a user's click in that mod set off, once for each click; the shell
+  `update` a user's click in that mod, or Enter in its field, set off, once for
+  each: never typing, a shortcut or an agent's click; the shell
   hears `app/start-chat` with `{ text, by }`.
 - `app:keep-chat`, `msg` `{ chat, on, reply? }`: the chat is not deleted for its
   age while `on`. As `app:suggest`, with the permission `chats.keep`; the shell
@@ -2011,7 +2013,7 @@ Rules that trip agents up:
 - The keys allowed on the `mod { }` table are only `init`, `update`, `view`,
   `region`, `order`, `title`, `styles`, `subscribe` (see "Topics"), `tab`
   (see "Tabs"), `guarded` (no other mod may message it, nor the
-  components it draws), `agents` (see "Agents that manage the app") and `window`, plus `menus` and `about` in `main.luau` only
+  components it draws; `"package"` lets the mods of its own package), `agents` (see "Agents that manage the app") and `window`, plus `menus` and `about` in `main.luau` only
   (see "Menus and About"). In `main.luau`, `window` is the main window's
   frame (see "Window and title bar"); in another mod it is the size of the
   mod's own window, `window = { size = { width, height }, min_size = {

@@ -153,8 +153,9 @@ user may turn one off:
   `asks` (`"question"` or `"permission"` while it waits, never what) and
   `unread` (its turn ended while no window showed it), and a `view` with
   `title`, `status`, `newest`, `since_ms` and `pull_requests`.
-- With `chats.read`, set `guarded = true` on your mod, so no other mod can ask it
-  for what it read.
+- With any of these permissions, set `guarded = true` on your mod, so no other mod
+  can ask it for what it read or have it act. In a plugin of several mods that
+  message each other, set `guarded = "package"` on each: then only they can.
 
 To suggest a message, send this from `update`:
 
@@ -184,8 +185,9 @@ return state, { { to = "app:start-chat", msg = {
 
 - The app shows a new chat and sends `text` as its first message. The limits of
   `app:suggest` hold.
-- Only a click in your own mod counts, and each starts one chat. A timer, a
-  topic, a provider's answer or another mod's message is refused.
+- Only a click or that Enter in your own mod counts, and each starts one chat.
+  Typing, a shortcut, a timer, a topic, a provider's answer or another mod's
+  message is refused.
 - A mod that lets agents use its view (`agents = true`) can't: a click there may
   be an agent's.
 

@@ -456,8 +456,8 @@ moonframe --profile simple mod link examples/simple-threads
 
 To write another, declare a mod with `region = "sidebar"`. Read the chats from
 `app.chat.chats`, which needs no permission, and hear `simple/chats` for
-`{ current?, titles, heard, gone? }`, `gone` being the chat deleted last. To
-show a chat, publish `{ n = heard + 1, chat = <id>, window = <number>, title? }`
+`{ current?, titles, heard }`, and `shell/closed-chat` for the `id` of the chat
+deleted last, which only the shell can say. To show a chat, publish `{ n = heard + 1, chat = <id>, window = <number>, title? }`
 on `simple/open`, or `{ n = heard + 1, new = true }` for a new one. That is all it
 can ask: only the shell starts, prompts or deletes chats.
 

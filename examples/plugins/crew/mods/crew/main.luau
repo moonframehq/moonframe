@@ -2,9 +2,10 @@
 -- one thing, and New agent, whose words start a chat that proposes one.
 --
 -- This mod keeps the crew. The card over the message box (`crew-card`) and the
--- page in Settings (`crew-settings`) hear it on `crew/crew` and send this one
--- what the user picks. A chat's agent proposes itself with `propose_crew`, and
--- only a click on the card adds it.
+-- page in Settings (`crew-settings`) hear it from this one and send back what
+-- the user picks. All three are `guarded`, so no other plugin adds, changes or
+-- removes one with what the user allowed Crew. A chat's agent proposes itself
+-- with `propose_crew`, and only a click on the card adds it.
 
 local crew_draft: any = use "crew-draft"
 local crew_face = use "crew-face"
@@ -54,11 +55,10 @@ local function remove(list: { Member }, chat: any): boolean
 	return at ~= nil
 end
 
-local function said(state: State): any
-	return {
-		to = "topic:crew/crew",
-		msg = { look = state.look or LOOKS[1], picked = state.look ~= nil, members = state.members, proposed = state.proposed },
-	}
+-- Tells the card and the page in Settings, and does `also`.
+local function said(state: State, also: any?): { any }
+	local crew = { look = state.look or LOOKS[1], picked = state.look ~= nil, members = state.members, proposed = state.proposed }
+	return { { to = "crew-card", msg = { crew = crew } }, { to = "crew-settings", msg = { crew = crew } }, also }
 end
 
 -- A chat of the crew is never deleted for its age.
@@ -69,9 +69,9 @@ end
 local function leave(state: State, chat: any): { any }?
 	local proposed = remove(state.proposed, chat)
 	if remove(state.members, chat) then
-		return { said(state), keep(chat, false) }
+		return said(state, keep(chat, false))
 	end
-	return if proposed then { said(state) } else nil
+	return if proposed then said(state) else nil
 end
 
 local function propose(state: State, value: string): { any }?
@@ -95,7 +95,7 @@ local function propose(state: State, value: string): { any }?
 		table.remove(state.proposed, 1)
 	end
 	table.insert(state.proposed, read.member)
-	return { said(state) }
+	return said(state)
 end
 
 -- The user's yes. One already there is drawn anew, in its place.
@@ -112,7 +112,7 @@ local function join(state: State, chat: any, look: any): { any }?
 		table.insert(state.members, member)
 	end
 	state.look = if table.find(LOOKS, look) then look else state.look
-	return { said(state), keep(chat, true) }
+	return said(state, keep(chat, true))
 end
 
 local function id_of(member: Member): string
@@ -190,7 +190,8 @@ end
 return mod<<State>> {
 	region = "home",
 	title = "Crew",
-	subscribe = { "simple/chats" },
+	guarded = "package",
+	subscribe = { "simple/chats", "shell/closed-chat" },
 
 	agents = {
 		commands = {
@@ -218,7 +219,7 @@ return mod<<State>> {
 		state.proposed = state.proposed or {}
 		state.heard = state.heard or 0
 		state.how, state.adding, state.menu, state.refused = false, false, nil, nil
-		local sends = { said(state) }
+		local sends = said(state)
 		for _, member in state.members do
 			-- Again at each start: turned off, the plugin kept none.
 			table.insert(sends, keep(member.chat, true))
@@ -239,10 +240,10 @@ return mod<<State>> {
 		elseif type(msg) ~= "table" then
 			return state
 		elseif msg.topic == "simple/chats" then
-			local value = msg.value or {}
-			state.heard = value.heard or state.heard
-			-- The user deleted it.
-			return state, if value.gone then leave(state, value.gone) else nil
+			state.heard = msg.value and msg.value.heard or state.heard
+		elseif msg.topic == "shell/closed-chat" then
+			-- The user deleted it. Only the shell can say so.
+			return state, leave(state, msg.value)
 		elseif msg.menu then
 			state.menu = msg.menu
 		elseif msg.pick == "leave" then
@@ -258,21 +259,23 @@ return mod<<State>> {
 		elseif msg.start_from then
 			-- Their words first: the chat is titled by how it starts.
 			local text = `{msg.start_from}: look after this for me from now on, and join my crew.`
-			return state, { { to = "app:start-chat", msg = { text = text, reply = "started" } } }
+			return state, { { to = "app:start-chat", msg = { text = text, reply = { msg = "started", words = msg.start_from } } } }
 		elseif msg.msg == "started" then
 			state.adding = not msg.ok
 			state.refused = if msg.ok then nil else msg.error
+			-- The field let go of their words as it sent them.
+			return state, if msg.ok then nil else { { to = "example-field#add", msg = { msg = "draft", value = msg.words } } }
 		elseif msg.msg == "propose" then
 			return state, propose(state, msg.value or "")
 		elseif msg.msg == "leave" then
 			return state, leave(state, string.match(msg.value or "", "^%d+:(%S+)$"))
 		elseif msg.msg == "look" and table.find(LOOKS, msg.value) then
 			state.look = msg.value
-			return state, { said(state) }
+			return state, said(state)
 		elseif msg.join then
 			return state, join(state, msg.join, msg.look)
 		elseif msg.refuse then
-			return state, if remove(state.proposed, msg.refuse) then { said(state) } else nil
+			return state, if remove(state.proposed, msg.refuse) then said(state) else nil
 		end
 		return state
 	end,

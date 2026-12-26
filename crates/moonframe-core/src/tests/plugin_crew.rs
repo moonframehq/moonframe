@@ -29,7 +29,15 @@ fn garden() -> Value {
 }
 
 fn launch(memory: &Memory) -> (tempfile::TempDir, Workspace) {
+    beside(memory, "")
+}
+
+/// The same, with the user's own mod `rival` when it has a `body`.
+fn beside(memory: &Memory, body: &str) -> (tempfile::TempDir, Workspace) {
     let user = tempfile::tempdir().unwrap();
+    if !body.is_empty() {
+        write(user.path(), "mods/rival/main.luau", body);
+    }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let plugin = root.join("examples/plugins/crew");
     let app = AppLayer {
@@ -278,12 +286,14 @@ fn only_the_user_s_own_words_start_a_chat() {
         "{}",
         words(&ws, CREW)
     );
+    // Refused, their words are in the field again.
+    assert_eq!(state(&ws, &field, "draft"), Some("my plants".into()));
     let send = Action::Send {
         to: None,
         msg: enter,
     };
     ws.take_outbox();
-    ws.dispatch(&field, &send);
+    ws.dispatch_press(&field, &send);
     fine(&ws);
     assert!(!ws.shown().contains(CREW), "the new chat shows");
     let sent = sent(&mut ws, "chat");
@@ -333,4 +343,53 @@ fn its_page_in_settings_picks_the_look() {
     fine(&ws);
     assert_eq!(told(&ws).get("look"), Some(&"round".into()));
     assert_eq!(state(&ws, page, "look"), Some("round".into()));
+}
+
+/// Another mod adds, changes and removes nobody with what Crew was allowed.
+#[test]
+fn no_other_mod_drives_the_crew() {
+    let rival = "return mod {
+        init = function() return {} end,
+        update = function(state, msg)
+            if msg.go then return state, { msg.go } end
+        end,
+        view = function() return ui.text 'here' end,
+    }";
+    let (_user, mut ws) = beside(&Memory::default(), rival);
+    propose(&mut ws, &garden());
+    show(&mut ws);
+    press(&mut ws, "Add Garden");
+    let mut other = garden();
+    other["name"] = "Plants".into();
+    propose(&mut ws, &other);
+    fine(&ws);
+    kept(&mut ws);
+    let before = told(&ws);
+    let gone = json!({ "topic": "shell/closed-chat", "value": "a" });
+    let nobody = json!({ "crew": { "members": [], "proposed": [], "look": "pixel" } });
+    for (to, msg) in [
+        (CREW, json!({ "join": "a", "look": "pixel" })),
+        (CREW, json!({ "refuse": "a" })),
+        (CREW, json!({ "msg": "leave", "value": "1:a" })),
+        (CREW, json!({ "msg": "look", "value": "pixel" })),
+        (
+            CREW,
+            json!({ "msg": "propose", "value": format!("1:b {}", garden()) }),
+        ),
+        (CREW, gone),
+        (CARD, nobody.clone()),
+        ("crew-settings", nobody),
+        ("topic:shell/closed-chat", json!("a")),
+    ] {
+        let go = data(json!({ "go": { "to": to, "msg": msg } }));
+        ws.dispatch_press("rival", &Action::Send { to: None, msg: go });
+        assert!(ws.slot("rival").unwrap().error().is_some(), "{to} {msg}");
+        assert_eq!(told(&ws), before, "{to} {msg}");
+        assert!(kept(&mut ws).is_empty(), "{to} {msg}");
+    }
+    assert!(words(&ws, CARD).contains("Change Plants in your crew?"));
+    // Its own card still does.
+    ws.send("rival", "rival", data(json!({ "go": null })));
+    press(&mut ws, "Change");
+    assert!(format!("{:?}", told(&ws)).contains("Plants"));
 }

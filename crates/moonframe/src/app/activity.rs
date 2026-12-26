@@ -21,6 +21,7 @@ mod tailor;
 pub(super) use tailor::TailorHub;
 use {
     super::*,
+    gpui_kit::base::input::InputEvent,
     moonframe_activity::{Event, Via, miners::SLOW_FRAME_MS, sanitize_name},
     std::time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -29,6 +30,15 @@ use {
 const TAILOR_WRITER: &str = "app:tailor:writer";
 const TAILOR_SUGGESTER: &str = "app:tailor:suggester";
 const TAILOR_PROPOSER: &str = "app:tailor:proposer";
+
+/// Where an action came from.
+struct Source {
+    via: Via,
+    /// The chord that brought it about, if one did.
+    shortcut: Option<String>,
+    /// The user clicked, or pressed Enter in a field.
+    pressed: bool,
+}
 
 impl MoonframeApp {
     /// Dispatches `action` from `from` and records it in Tailor's local
@@ -43,6 +53,44 @@ impl MoonframeApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let source = Source {
+            via,
+            shortcut,
+            pressed: false,
+        };
+        self.dispatch_from(from, action, source, window, cx);
+    }
+
+    /// Dispatches what the user pressed: a click on a control. The rest, from
+    /// a caret that moved to an agent using a view, is not a press.
+    pub(crate) fn press(
+        &mut self,
+        from: &str,
+        action: &Action,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let source = Source {
+            via: Via::Click,
+            shortcut: None,
+            pressed: true,
+        };
+        self.dispatch_from(from, action, source, window, cx);
+    }
+
+    fn dispatch_from(
+        &mut self,
+        from: &str,
+        action: &Action,
+        source: Source,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Source {
+            via,
+            shortcut,
+            pressed,
+        } = source;
         let started = std::time::Instant::now();
         // A `ui.luau` component's controls only message it: the workspace
         // refuses the rest, and no window or page is the component's to drive.
@@ -82,7 +130,12 @@ impl MoonframeApp {
                     if to.is_none() || to.as_deref() == Some(moonframe_core::DEVTOOLS_ACTIVITY)
             );
         self.activity_user_gesture = gesture;
-        if let Some(command) = self.workspace.dispatch(from, action) {
+        let command = if pressed {
+            self.workspace.dispatch_press(from, action)
+        } else {
+            self.workspace.dispatch(from, action)
+        };
+        if let Some(command) = command {
             self.run(from, command, window, cx);
         }
         self.flush(from, cx);
@@ -102,20 +155,26 @@ impl MoonframeApp {
     }
 
     /// Dispatches a text-field action (`Via::Type` for edits, `Via::Key` for submit/blur).
+    /// Enter counts as a press.
     pub(crate) fn dispatch_input(
         &mut self,
         from: &str,
         action: &Action,
-        typed: bool,
+        event: &InputEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let via = if typed {
+        let via = if matches!(event, InputEvent::Change) {
             Via::Type
         } else {
             Via::Key
         };
-        self.dispatch_via(from, action, via, None, window, cx);
+        let source = Source {
+            via,
+            shortcut: None,
+            pressed: matches!(event, InputEvent::PressEnter { .. }),
+        };
+        self.dispatch_from(from, action, source, window, cx);
     }
 
     /// Non-blocking hot-path hook for every dispatched control/key/menu/drag action.
