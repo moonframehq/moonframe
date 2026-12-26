@@ -117,6 +117,8 @@ mod settings;
 mod spamsieve;
 #[path = "provider_sync.rs"]
 mod sync;
+#[path = "provider_tick.rs"]
+mod tick;
 #[path = "provider_toolbar.rs"]
 mod toolbar;
 #[path = "provider_workers.rs"]
