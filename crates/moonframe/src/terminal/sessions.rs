@@ -78,6 +78,8 @@ pub(crate) struct TerminalView {
     /// a mod's): it may be on screen whatever the frames say, so it is
     /// never taken for hidden.
     untracked: Cell<bool>,
+    /// The paint priority of the overlay it was last drawn in; 0 in none.
+    pub(crate) layer: Cell<usize>,
     /// The text chosen with the pointer, in the visible screen's cells.
     pub(crate) selection: RefCell<Option<Selection>>,
     /// The left button went down on the grid and is still held.
@@ -108,6 +110,7 @@ impl TerminalView {
             told: Cell::new(false),
             elsewhere: Cell::new(false),
             untracked: Cell::new(false),
+            layer: Cell::new(0),
             selection: RefCell::new(None),
             selecting: Cell::new(false),
             over_link: Cell::new(false),
@@ -229,7 +232,8 @@ pub(crate) struct Terminals {
     refused: HashSet<String>,
     /// What to type into a terminal as it starts, by its element `id`: a
     /// command line `moonframe pane new` asked for. The app sets it, never
-    /// Luau, so a mod still picks where a terminal starts but not what runs.
+    /// Luau, so a mod still picks where a terminal starts but not what runs
+    /// (a mod's own `draft` waits for the user's Return).
     typed: HashMap<String, Typed>,
     /// Whether shells may outlive the window, kept by herdr-core or tmux
     /// under their names: in the first main window only, as another's
@@ -260,6 +264,12 @@ impl Terminals {
             typed: HashMap::new(),
             kept,
         }
+    }
+
+    /// Test helper: the focus of terminal `key`.
+    #[cfg(all(test, unix, feature = "markdown", feature = "alacritty"))]
+    pub(crate) fn focus_of(&self, key: &str) -> Option<FocusHandle> {
+        self.views.get(key).map(|view| view.focus.clone())
     }
 
     /// Test helper: the backend that opened terminal `key`, its latest screen,
@@ -372,13 +382,14 @@ impl Terminals {
         self.typed.remove(id).map(|typed| typed.bytes)
     }
 
-    /// The terminal at `key`, started now if it is new.
+    /// The terminal at `key`, started now if it is new, in a folder and with
+    /// a line typed for the user to run.
     pub(crate) fn open(
         &mut self,
         key: &str,
         engine: Engine,
         preference: Preference,
-        cwd: Option<&str>,
+        (cwd, draft): (Option<&str>, Option<&str>),
         cx: &App,
     ) -> Rc<TerminalView> {
         if let Some(view) = self.views.get(key) {
@@ -399,7 +410,8 @@ impl Terminals {
         };
         let spawn = Spawn {
             engine,
-            preference: if self.kept {
+            // A kept shell may have something running to type into.
+            preference: if self.kept && draft.is_none() {
                 preference
             } else {
                 Preference::Pty
@@ -429,7 +441,9 @@ impl Terminals {
         }
         self.refused.remove(key);
         self.views.insert(key.to_owned(), view.clone());
-        let typed = self.take_typed(key, view.spawn.open.cwd.as_deref());
+        let typed = self
+            .take_typed(key, view.spawn.open.cwd.as_deref())
+            .or_else(|| draft.map(|line| line.as_bytes().to_vec()));
         self.start(key, &view, typed);
         view
     }
@@ -598,11 +612,13 @@ impl MoonframeApp {
     /// Every keystroke, before any key binding: one for a focused terminal
     /// goes to its shell, Tab, Esc and Ctrl keys included, so completion
     /// and the like work. ⌘ combinations stay the app's, except ⌘V, which
-    /// pastes, and ⌘C while text is selected, which copies it. Returns
-    /// whether the terminal took it.
+    /// pastes, and ⌘C while text is selected, which copies it. One drawn
+    /// under the layer `above` gets none. Returns whether the terminal took
+    /// it.
     pub(crate) fn terminal_keystroke(
         &mut self,
         keystroke: &Keystroke,
+        above: usize,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -616,6 +632,9 @@ impl MoonframeApp {
         let Some((key, view)) = self.terminals.focused(window) else {
             return false;
         };
+        if view.layer.get() < above {
+            return false;
+        }
         let Some(session) = view.session() else {
             // Still opening: nothing to type into yet. Keys stay its, but
             // the app's ⌘ shortcuts still work.

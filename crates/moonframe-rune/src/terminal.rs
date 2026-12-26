@@ -123,13 +123,19 @@ impl Terminals {
         &self,
         key: &str,
         owner: &str,
-        (cwd, preference, engine): (Option<&str>, Preference, Engine),
+        (cwd, draft, preference, engine): (Option<&str>, Option<&str>, Preference, Engine),
         wake: rune::Waker,
     ) {
         let mut views = self.views.borrow_mut();
         if views.contains_key(key) {
             return;
         }
+        // A kept shell may have something running to type into.
+        let preference = if draft.is_some() {
+            Preference::Pty
+        } else {
+            preference
+        };
         let mine = views.values().filter(|view| view.owner == owner).count();
         let open = Open {
             key: key.to_owned(),
@@ -146,6 +152,9 @@ impl Terminals {
         } else {
             self.spawn(&open, (preference, engine), wake)
         };
+        if let (Ok(session), Some(line)) = (&session, draft) {
+            session.type_when_ready(line.as_bytes().to_vec());
+        }
         views.insert(key.to_owned(), View {
             session,
             open,

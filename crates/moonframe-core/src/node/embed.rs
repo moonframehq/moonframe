@@ -29,7 +29,8 @@ tokens! {
 
 /// A shell the host runs. The host keeps it by the mod and `id`, so it
 /// lives across reloads and while its pane is hidden, and with herdr-core
-/// or tmux across launches; a mod picks where it starts, never what runs.
+/// or tmux across launches; a mod picks where it starts, never what runs:
+/// a `draft` it types is for the user to read and run with Return.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Terminal {
     pub look: Look,
@@ -37,6 +38,10 @@ pub struct Terminal {
     pub cwd: Option<String>,
     pub engine: TerminalEngine,
     pub backend: TerminalBackend,
+    /// Typed at the shell's first prompt and not run. One line of plain
+    /// text: nothing in it can press Return or hide what it says. Its shell
+    /// is a new one of its own, never one a backend kept.
+    pub draft: Option<String>,
     /// Sent to the mod once, with `exited = true` added, as the shell
     /// exits (Ctrl-D, `exit`). Without it the terminal says the shell
     /// exited and Enter starts another.
@@ -46,6 +51,22 @@ pub struct Terminal {
     /// its title, a notice. Only this mod hears it: a command line can hold
     /// a secret.
     pub shell: Option<Data>,
+}
+
+/// Longest command a terminal can start with, in characters.
+pub(crate) const MAX_DRAFT: usize = 500;
+
+/// Whether `text` may be typed at a prompt for the user to run: a control
+/// character could run it or edit the line, and one that draws nothing or
+/// turns the text around could have it read as another command.
+pub(crate) fn is_plain_draft(text: &str) -> bool {
+    let unseen = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
+                | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{fe00}'..='\u{fe0f}'
+                | '\u{feff}' | '\u{e0000}'..='\u{e0fff}')
+    };
+    !text.trim().is_empty() && text.chars().count() <= MAX_DRAFT && !text.chars().any(unseen)
 }
 
 /// Longest a terminal or browser `id` can be.

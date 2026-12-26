@@ -8,7 +8,8 @@
 //!   `gain_db`, its own `gain_db`, its `gain` points (clip-relative
 //!   seconds, interpolated in dB) and its fades. Video tracks carry no
 //!   sound: a take's sound is the linked clip on an audio track.
-//! - Titles and captions are not drawn yet.
+//! - Titles go over every picture, with their fades. Captions are not drawn
+//!   yet.
 
 use moonframe_edit::{Clip, Document, TrackKind, model::GainPoint};
 
@@ -23,6 +24,23 @@ pub struct Layer<'a> {
     pub source: f64,
     /// 0 to 1, from the clip's fades.
     pub opacity: f32,
+}
+
+/// The titles over the pictures at `at`, bottom first, each with its opacity.
+pub fn titles(document: &Document, at: f64) -> Vec<(&str, f32)> {
+    document
+        .tracks
+        .iter()
+        .rev()
+        .filter(|track| track.kind == TrackKind::Title && !track.hidden)
+        .flat_map(|track| &track.clips)
+        .filter(|clip| clip.start <= at && at < clip.end())
+        .filter_map(|clip| {
+            let text = clip.text.as_deref()?;
+            let opacity = fade(clip, at - clip.start) as f32;
+            (opacity > 0. && !text.trim().is_empty()).then_some((text, opacity))
+        })
+        .collect()
 }
 
 /// The pictures at `at`, bottom first.
@@ -195,6 +213,22 @@ mod tests {
         assert!(at(6.).is_empty());
         let layer = &layers(&document, 3.)[0];
         assert_eq!((layer.path, layer.source), ("/a.mov", 13.));
+    }
+
+    #[test]
+    fn titles_show_while_they_last_with_their_fades() {
+        let mut document = document();
+        let mut track = Track::new("T1", TrackKind::Title, "Titles");
+        track.clips.push(Clip::text("t1", "Hello", 1., 2.));
+        track.clips.push(Clip::text("t2", " ", 1., 2.));
+        track.clips[0].fade_in = Some(1.);
+        document.tracks.insert(0, track);
+        assert!(titles(&document, 0.5).is_empty());
+        assert_eq!(titles(&document, 1.5), [("Hello", 0.5)]);
+        assert_eq!(titles(&document, 2.5), [("Hello", 1.)]);
+        assert!(titles(&document, 3.).is_empty());
+        document.tracks[0].hidden = true;
+        assert!(titles(&document, 2.5).is_empty());
     }
 
     #[test]

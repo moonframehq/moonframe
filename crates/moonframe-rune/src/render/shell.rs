@@ -66,7 +66,12 @@ impl<'w> Painter<'w> {
             TerminalEngine::Ghostty if Engine::Ghostty.available() => Engine::Ghostty,
             TerminalEngine::Alacritty | TerminalEngine::Ghostty => Engine::Alacritty,
         };
-        let how = (node.cwd.as_deref(), preference, engine);
+        let how = (
+            node.cwd.as_deref(),
+            node.draft.as_deref(),
+            preference,
+            engine,
+        );
         self.ui.terminals.open(&key, place.owner, how, wake);
         self.ui.terminals.shown.borrow_mut().push(key.clone());
         if let Some(view) = self.ui.terminals.views.borrow_mut().get_mut(&key) {

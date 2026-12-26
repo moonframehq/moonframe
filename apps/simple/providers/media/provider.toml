@@ -1,0 +1,17 @@
+# Plays the videos a chat's window shows (app/components/clip-editor): one at a
+# time, with its sound, cut as the user or the agent likes it, and saves it as a
+# movie. A native provider: Rust built into the app (crates/moonframe-media, the
+# `media` feature), which starts a player of its own, linking FFmpeg. See
+# docs/media.md.
+kind = "native"
+# While playing, the playhead moves 20 times a second: only the newest matters.
+publish = "latest"
+
+[settings]
+# Only the editor itself may ask, drawn by a chat's window or a saved one: to
+# play, to look, and to save a new movie in `folder` of the user's Movies. It
+# never says where, and replaces nothing.
+components = ["saved-*/clip-editor", "window-*/clip-editor"]
+folder     = "Simple"
+# The player starts with the first video shown, not with the app.
+wait = true

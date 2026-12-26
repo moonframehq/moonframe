@@ -1,0 +1,444 @@
+//! The clip editor through real instance routing: what it asks the `media`
+//! provider as the user cuts by hand, and as the agent changes its props.
+
+use super::*;
+
+const EDITOR: &str = "shell/clip-editor#one";
+const ONE: &str = r#"clip_editor { id = "one", path = "/a.mp4", title = "A" }"#;
+
+fn map(fields: &[(&str, Data)]) -> Data {
+    Data::map(
+        fields
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), value.clone())),
+    )
+}
+
+fn page(body: &str) -> String {
+    format!(
+        r#"local clip_editor = use "clip-editor"
+return mod {{ view = function() return {body} end }}"#
+    )
+}
+
+/// A window with `body` as its view.
+fn fixture(body: &str) -> (tempfile::TempDir, Workspace) {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "main.luau", &page(body));
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
+    let ws = Workspace::open(crate::Roots::new([root, dir.path().to_owned()]), false);
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    (dir, ws)
+}
+
+/// The same, with what the provider says of its files.
+fn loaded(body: &str) -> (tempfile::TempDir, Workspace) {
+    let (dir, mut ws) = fixture(body);
+    for (path, seconds) in [("/a.mp4", 12.), ("/b.mp4", 6.)] {
+        let still = map(&[
+            ("path", path.into()),
+            ("at", 0.0.into()),
+            ("file", "/still.png".into()),
+            ("width", 1280.0.into()),
+            ("height", 720.0.into()),
+            ("duration", seconds.into()),
+        ]);
+        say(&mut ws, map(&[("still", still)]));
+    }
+    ws.take_outbox();
+    (dir, ws)
+}
+
+/// What the provider is asked for `msg`.
+fn say(ws: &mut Workspace, msg: Data) -> Vec<Data> {
+    ws.send(EDITOR, EDITOR, msg);
+    asked(ws)
+}
+
+fn asked(ws: &mut Workspace) -> Vec<Data> {
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    let mut out = ws.take_outbox();
+    out.retain(|(to, ..)| to == "media");
+    out.into_iter().map(|(_, _, msg)| msg).collect()
+}
+
+/// The cut asked for last: each shot's file and seconds.
+fn shots(sent: &[Data]) -> Vec<(String, f64, Option<f64>)> {
+    let cut = sent.iter().rev().find_map(|msg| msg.get("cut")).unwrap();
+    let Some(Data::List(shots)) = cut.get("shots") else {
+        panic!("{cut:?}");
+    };
+    let number = |shot: &Data, key: &str| shot.get(key).and_then(Data::as_f64);
+    shots
+        .iter()
+        .map(|shot| {
+            let path = shot.get("path").and_then(Data::as_str).unwrap();
+            (
+                path.to_owned(),
+                number(shot, "from").unwrap(),
+                number(shot, "to"),
+            )
+        })
+        .collect()
+}
+
+fn timeline(view: &str) -> bool {
+    view.contains("clip-editor-timeline")
+}
+
+fn shown(ws: &Workspace) -> String {
+    format!("{:?}", ws.slot(EDITOR).unwrap().view().unwrap())
+}
+
+/// The provider plays this editor's cut.
+fn plays(ws: &mut Workspace, playhead: f64) {
+    let me = say(ws, "save".into())[0]
+        .get("cut")
+        .unwrap()
+        .get("id")
+        .cloned();
+    say(ws, "stop".into());
+    ws.set_host(
+        "media",
+        map(&[
+            ("ready", true.into()),
+            ("ring", "mf-media-1-1".into()),
+            ("clip", me.unwrap()),
+            ("playing", true.into()),
+            ("playhead", playhead.into()),
+        ]),
+    );
+}
+
+fn drag(edge: &str, phase: &str, value: f64) -> Data {
+    map(&[
+        ("trim", true.into()),
+        ("edge", edge.into()),
+        ("phase", phase.into()),
+        ("value", value.into()),
+    ])
+}
+
+fn edit(ops: &[&[(&str, Data)]]) -> Data {
+    let ops = Data::List(ops.iter().map(|op| map(op)).collect());
+    map(&[("edit", map(&[("ops", ops), ("label", "Edit".into())]))])
+}
+
+#[test]
+fn a_video_shows_its_poster_until_it_plays() {
+    let (_dir, mut ws) = loaded(ONE);
+    ws.set_host(
+        "media",
+        map(&[("ready", true.into()), ("clip", "other".into())]),
+    );
+    let view = shown(&ws);
+    assert!(
+        view.contains("/still.png") && !view.contains("mf-media"),
+        "{view}"
+    );
+    assert!(!timeline(&view), "one clip has no timeline: {view}");
+    let sent = say(&mut ws, map(&[("toggle", true.into())]));
+    assert_eq!(sent[0].get("cut").unwrap().get("play"), Some(&true.into()));
+    plays(&mut ws, 3.);
+    assert!(shown(&ws).contains("mf-media-1-1"));
+    // While it plays it says it is watched.
+    assert_eq!(say(&mut ws, map(&[("alive", true.into())])), [
+        "watching".into()
+    ]);
+}
+
+#[test]
+fn an_end_of_the_strip_trims_and_undo_puts_it_back() {
+    let (_dir, mut ws) = loaded(ONE);
+    // Meanwhile the whole file is open, at that end.
+    let sent = say(&mut ws, drag("from", "down", 0.));
+    assert_eq!(shots(&sent), [("/a.mp4".into(), 0., None)]);
+    let sent = say(&mut ws, drag("from", "move", 2.));
+    assert_eq!(
+        sent[0].get("cut").unwrap().get("at").and_then(Data::as_f64),
+        Some(2.0)
+    );
+    let sent = say(&mut ws, drag("from", "up", 3.));
+    assert_eq!(shots(&sent), [("/a.mp4".into(), 3., None)]);
+    // The other end never crosses it.
+    say(&mut ws, drag("to", "down", 12.));
+    let sent = say(&mut ws, drag("to", "up", 1.));
+    assert_eq!(shots(&sent), [("/a.mp4".into(), 3., Some(3.2))]);
+    // Each drag is one step.
+    assert_eq!(shots(&say(&mut ws, "undo".into())), [(
+        "/a.mp4".into(),
+        3.,
+        None
+    )]);
+    assert_eq!(shots(&say(&mut ws, "undo".into())), [(
+        "/a.mp4".into(),
+        0.,
+        None
+    )]);
+    assert_eq!(shots(&say(&mut ws, "redo".into())), [(
+        "/a.mp4".into(),
+        3.,
+        None
+    )]);
+}
+
+/// The window follows a drag by the end's place among the strip's pieces, so
+/// one coming or going would hand it to the other end.
+#[test]
+fn a_drag_keeps_every_piece_of_the_strip_in_its_place() {
+    let (_dir, mut ws) = loaded(ONE);
+    let pieces = |ws: &Workspace| -> Vec<String> {
+        let view = shown(ws);
+        view.match_indices("clip-strip-")
+            .map(|(at, name)| {
+                let rest = &view[at + name.len()..];
+                rest.chars().take_while(char::is_ascii_lowercase).collect()
+            })
+            .collect()
+    };
+    let before = pieces(&ws);
+    assert!(before.contains(&"line".to_owned()), "{before:?}");
+    for (phase, at) in [("down", 0.), ("move", 2.), ("up", 3.)] {
+        say(&mut ws, drag("from", phase, at));
+        assert_eq!(pieces(&ws), before, "{phase}");
+    }
+}
+
+#[test]
+fn a_cut_in_two_has_a_timeline_whose_gestures_keep_the_shots_together() {
+    let (_dir, mut ws) = loaded(ONE);
+    let sent = say(&mut ws, map(&[("split", 5.0.into())]));
+    assert_eq!(shots(&sent), [
+        ("/a.mp4".into(), 0., Some(5.)),
+        ("/a.mp4".into(), 5., Some(12.))
+    ]);
+    assert!(timeline(&shown(&ws)));
+    // The second moved before the first, then its end trimmed.
+    let sent = say(
+        &mut ws,
+        edit(&[&[
+            ("op", "move".into()),
+            ("clip", "c1".into()),
+            ("start", 0.0.into()),
+        ]]),
+    );
+    assert_eq!(shots(&sent)[0].1, 5.);
+    let sent = say(
+        &mut ws,
+        edit(&[&[
+            ("op", "trim".into()),
+            ("clip", "c1".into()),
+            ("edge", "end".into()),
+            ("to", 4.0.into()),
+        ]]),
+    );
+    assert_eq!(shots(&sent), [
+        ("/a.mp4".into(), 5., Some(9.)),
+        ("/a.mp4".into(), 0., Some(5.))
+    ]);
+    // What is selected goes, and never the last one.
+    let pick = |id: &str| map(&[("selected", Data::List(vec![id.into()]))]);
+    say(&mut ws, pick("c1"));
+    assert_eq!(shots(&say(&mut ws, "delete".into())).len(), 1);
+    say(&mut ws, pick("s1"));
+    assert!(say(&mut ws, "delete".into()).is_empty());
+    // A gesture that means nothing here changes nothing.
+    assert!(
+        say(
+            &mut ws,
+            edit(&[&[("op", "unmark".into()), ("id", "k".into())]])
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn the_agents_change_replaces_the_users_and_one_undo_takes_it_back() {
+    let (dir, mut ws) = loaded(ONE);
+    say(&mut ws, drag("from", "down", 0.));
+    say(&mut ws, drag("from", "up", 4.));
+    // A reload with the same props keeps what the user did.
+    ws.reload();
+    asked(&mut ws);
+    let kept = [("/a.mp4".to_owned(), 4., None)];
+    assert_eq!(shots(&say(&mut ws, map(&[("toggle", true.into())]))), kept);
+    let cut = r#"clip_editor { id = "one", clips = { { path = "/a.mp4", from = 1, to = 3 }, { path = "/b.mp4" } },
+        titles = { { text = "Rent or buy?", at = 0 } }, music = { path = "/song.m4a" } }"#;
+    write(dir.path(), "main.luau", &page(cut));
+    ws.reload();
+    // Drawn with other props, it is measured again, as the host does.
+    let view = shown(&ws);
+    assert!(
+        view.contains("Rent or buy?"),
+        "the size asks with the new cut"
+    );
+    let measured = map(&[
+        ("measured", true.into()),
+        ("given", "other".into()),
+        ("width", 760.0.into()),
+        ("height", 640.0.into()),
+    ]);
+    let sent = say(&mut ws, measured);
+    assert_eq!(shots(&sent), [
+        ("/a.mp4".into(), 1., Some(3.)),
+        ("/b.mp4".into(), 0., None)
+    ]);
+    let view = shown(&ws);
+    assert!(
+        view.contains("Rent or buy?") && view.contains("Music"),
+        "{view}"
+    );
+    assert_eq!(shots(&say(&mut ws, "undo".into())), kept);
+}
+
+#[test]
+fn a_note_names_the_moment_in_the_file_and_the_place() {
+    let (_dir, mut ws) = loaded(ONE);
+    say(&mut ws, drag("from", "down", 0.));
+    say(&mut ws, drag("from", "up", 2.));
+    let sent = say(&mut ws, map(&[("hold", true.into()), ("at", 5.0.into())]));
+    assert_eq!(sent[0], "pause".into());
+    assert_eq!(
+        sent[1]
+            .get("still")
+            .unwrap()
+            .get("at")
+            .and_then(Data::as_f64),
+        Some(7.0)
+    );
+    for (phase, x, y) in [("down", 0.5, 0.5), ("move", 0.6, 0.6), ("up", 0.7, 0.75)] {
+        let at = [
+            ("draw", true.into()),
+            ("phase", phase.into()),
+            ("x", x.into()),
+            ("y", y.into()),
+        ];
+        say(&mut ws, map(&at));
+    }
+    say(
+        &mut ws,
+        map(&[("typed", true.into()), ("value", "Too fast".into())]),
+    );
+    // As Return sends it.
+    say(
+        &mut ws,
+        map(&[("msg", "add".into()), ("value", "Too fast".into())]),
+    );
+    let view = shown(&ws);
+    assert!(
+        view.contains(
+            "At 0:05 (0:07 in /a.mp4), circled 50% to 70% across and 50% to 75% down: Too fast"
+        ),
+        "{view}"
+    );
+}
+
+#[test]
+fn saving_opens_this_cut_and_names_the_file() {
+    let (_dir, mut ws) = loaded(ONE);
+    let sent = say(&mut ws, "save".into());
+    assert!(sent[0].get("cut").is_some(), "{sent:?}");
+    assert_eq!(sent[1].get("save").unwrap().get("name"), Some(&"A".into()));
+    assert!(shown(&ws).contains("Saving"));
+    let refused = map(&[("media", map(&[("error", "no room".into())]))]);
+    say(&mut ws, refused);
+    let view = shown(&ws);
+    assert!(
+        view.contains("no room") && view.contains("Save video"),
+        "{view}"
+    );
+}
+
+/// The provider says FFmpeg is missing, and what installs it.
+fn lacks(ws: &mut Workspace, command: &str, homebrew: bool) {
+    let install = map(&[("command", command.into()), ("homebrew", homebrew.into())]);
+    ws.set_host(
+        "media",
+        map(&[
+            ("ready", false.into()),
+            ("state", "missing".into()),
+            ("install", install),
+        ]),
+    );
+}
+
+#[test]
+fn a_missing_ffmpeg_is_installed_by_the_user_with_a_typed_command() {
+    let (_dir, mut ws) = fixture(ONE);
+    let shell = |event: &str, status: f64, homebrew: bool| {
+        map(&[
+            ("shell", true.into()),
+            ("event", event.into()),
+            ("status", status.into()),
+            ("homebrew", homebrew.into()),
+        ])
+    };
+    lacks(&mut ws, "install-homebrew", true);
+    ws.take_outbox();
+    let view = shown(&ws);
+    assert!(
+        view.contains("Videos need FFmpeg") && !view.contains("Terminal"),
+        "{view}"
+    );
+    // Opening it only types: nothing is asked of the provider.
+    assert!(say(&mut ws, "install".into()).is_empty());
+    let view = shown(&ws);
+    assert!(
+        view.contains(r#"draft: Some("install-homebrew")"#),
+        "{view}"
+    );
+    assert!(view.contains("Step 1 of 2"), "{view}");
+    assert!(say(&mut ws, shell("started", 0., true)).is_empty());
+    assert_eq!(say(&mut ws, shell("finished", 0., true)), [Data::from(
+        "again"
+    )]);
+    // Then FFmpeg, in a shell of its own.
+    lacks(&mut ws, "brew install ffmpeg@7", false);
+    let view = shown(&ws);
+    assert!(
+        view.contains(r#"draft: Some("brew install ffmpeg@7")"#),
+        "{view}"
+    );
+    assert!(view.contains(r#"id: "ffmpeg-2""#), "{view}");
+    // One that fails says so, and opens with the command typed afresh.
+    say(&mut ws, shell("started", 0., false));
+    assert!(say(&mut ws, shell("finished", 1., false)).is_empty());
+    assert!(shown(&ws).contains("It didn't work"));
+    assert_eq!(say(&mut ws, "installed".into()), [Data::from("again")]);
+    say(&mut ws, "install".into());
+    assert!(shown(&ws).contains(r#"id: "ffmpeg-3""#));
+    say(&mut ws, shell("started", 0., false));
+    assert_eq!(say(&mut ws, shell("finished", 0., false)), [Data::from(
+        "again"
+    )]);
+    plays(&mut ws, 1.);
+    assert!(!shown(&ws).contains("ffmpeg-3"));
+}
+
+#[test]
+fn a_draft_never_presses_return() {
+    let long = "x".repeat(501);
+    for (draft, taken) in [
+        ("brew install ffmpeg@7", true),
+        ("ls\\n", false),
+        ("ls\\r", false),
+        ("ls\\27[A", false),
+        ("ls \\u{202e}fdp", false),
+        ("ls\\u{200b}", false),
+        ("  ", false),
+        (long.as_str(), false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            dir.path(),
+            "main.luau",
+            &format!(
+                r#"return mod {{ view = function() return ui.terminal {{ id = "a", draft = "{draft}" }} end }}"#
+            ),
+        );
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
+        let ws = Workspace::open(crate::Roots::new([root, dir.path().to_owned()]), false);
+        let refused = format!("{:?}", ws.problems()).contains("a draft is one line");
+        assert_eq!(!refused, taken, "{draft}: {:?}", ws.problems());
+    }
+}
