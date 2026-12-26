@@ -117,6 +117,7 @@ TOOLING_GLOBS = (
     "scripts/idlebench.py",
     "scripts/install-app.sh",
     "scripts/matinee-bench.py",
+    "scripts/media-ffmpeg.sh",
     "scripts/moonwave-audio/*",
     "scripts/pattern-shots.py",
     "scripts/patterns-data.py",
