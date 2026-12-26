@@ -126,6 +126,8 @@ return component {
 				suggested = if suggested and suggested.seat == n then suggested else nil,
 				saved = service and service.saved,
 				seed = seed and { id = seed.id, name = seed.name, linked = props.linked == true } or nil,
+				-- A saved UI a link or a window opened starts no agent before the user sends.
+				warm = not (state.opened and state.from and state.from.asked),
 			}
 		end
 		return chat_stage { app = app, n = seat, room = room, mod = props.mod, talk = talk, there = props.there, main = props.main, panes = props.panes, shown = props.shown, place = props.place, taken = props.taken, roomy = props.roomy, chat = props.size }
