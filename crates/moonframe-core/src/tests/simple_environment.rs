@@ -138,3 +138,35 @@ fn a_name_no_longer_taken_says_it_is_not_given() {
     let (_dir, ws) = page();
     assert_eq!(lines(&ws).matches("Not given").count(), 1);
 }
+
+#[test]
+fn a_rows_menu_deletes_it_at_once() {
+    let (_dir, mut ws) = page();
+    tell(&mut ws, Data::map([("edit", Data::Integer(1))]));
+    assert!(!lines(&ws).contains("Delete"));
+    tell(&mut ws, Data::map([("menu", Data::Integer(1))]));
+    assert!(lines(&ws).contains("Delete"));
+    let delete = Data::map([("delete", Data::Integer(1))]);
+    tell(&mut ws, delete.clone());
+    assert_eq!(asked(&mut ws), vec![delete]);
+    // The menu and the editor of what is gone are closed.
+    let shown = lines(&ws);
+    assert!(!shown.contains("Delete") && !shown.contains("Save"));
+}
+
+#[test]
+fn an_empty_page_shows_examples_until_something_is_added() {
+    let (_dir, mut ws) = page();
+    assert!(!lines(&ws).contains("GITHUB_TOKEN"));
+    ws.set_host("env", Data::map([("vars", Data::List(vec![]))]));
+    let shown = lines(&ws);
+    assert!(shown.contains("GITHUB_TOKEN") && shown.contains("Add variable"));
+    assert!(!shown.contains("Secrets 0"));
+    tell(&mut ws, "add".into());
+    assert!(!lines(&ws).contains("GITHUB_TOKEN"));
+    // Some may be kept, so nothing stands in for them.
+    tell(&mut ws, "cancel".into());
+    let unread = Data::map([("vars", Data::List(vec![])), ("unread", "locked".into())]);
+    ws.set_host("env", unread);
+    assert!(!lines(&ws).contains("GITHUB_TOKEN"));
+}

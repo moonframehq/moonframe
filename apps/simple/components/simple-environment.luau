@@ -6,6 +6,8 @@
 
 local checkbox = use "checkbox"
 local chips = use "chips"
+local icon_button = use "icon-button"
+local menu = use "menu"
 local pill = use "pill"
 local segmented = use "segmented"
 
@@ -31,8 +33,8 @@ type State = {
 	draft: Draft?,
 	problem: string?,
 	busy: boolean,
-	-- The id whose Delete was pressed once.
-	removing: number?,
+	-- The id whose menu is open.
+	menu: number?,
 	importing: boolean,
 	-- Names in the pasted text a tool may run: nothing is imported until the
 	-- user says what to do with them.
@@ -130,7 +132,6 @@ local function editor(state: State, props: Props): any
 			table.insert(selected, agent)
 		end
 	end
-	local removing = draft.id ~= nil and state.removing == draft.id
 	return ui.column {
 		key = "editor",
 		class = "env-editor",
@@ -177,7 +178,6 @@ local function editor(state: State, props: Props): any
 		ui.row {
 			gap = "small",
 			align = "center",
-			draft.id and ui.button { if removing then "Delete for good" else "Delete", small = true, variant = if removing then "danger" else "ghost", msg = "delete" },
 			ui.row { grow = true },
 			ui.button { "Cancel", small = true, variant = "ghost", msg = "cancel" },
 			ui.button { "Save", small = true, variant = "primary", disabled = state.busy or draft.name == "", msg = "save" },
@@ -185,13 +185,41 @@ local function editor(state: State, props: Props): any
 	}
 end
 
+-- The row's ⋯: a click opens its menu, as a right-click on the row does.
+local function more(state: State, var: any): any
+	local open = state.menu == var.id
+	local button = icon_button { icon = "ellipsis", size = "small", tooltip = "More", active = open, msg = if open then "close-menu" else { menu = var.id } }
+	if not open then
+		return button
+	end
+	return ui.popover {
+		open = true,
+		dismiss = "close-menu",
+		side = "bottom",
+		align = "end",
+		gap = 4,
+		width = 170,
+		class = "env-menu",
+		content = menu {
+			items = {
+				{ id = "edit", label = "Edit", icon = "pencil", msg = { edit = var.id } },
+				{ id = "copy", label = "Copy name", icon = "copy", copy = var.name, msg = "close-menu" },
+				"separator",
+				{ id = "delete", label = "Delete", icon = "trash-2", danger = true, msg = { delete = var.id } },
+			},
+		},
+		button,
+	}
+end
+
 local function row(state: State, var: any): any
 	return ui.row {
 		key = `var-{var.id}`,
-		class = if state.open == var.id then "env-row env-row-open" else "env-row",
+		class = if state.open == var.id or state.menu == var.id then "env-row env-row-open" else "env-row",
 		align = "center",
 		gap = "normal",
 		msg = { edit = var.id },
+		context = { menu = var.id },
 		ui.row {
 			width = 200,
 			gap = "small",
@@ -201,7 +229,28 @@ local function row(state: State, var: any): any
 		},
 		ui.row { grow = true, ui.text { var.shown, truncate = true, tone = "muted", class = "env-mono" } },
 		ui.row { width = 170, if var.refused then pill { label = "Not given", icon = "ban", tone = "warning", tooltip = `{var.refused}. Delete it, or rename it.` } else scope_pill(var.scope) },
-		ui.button { icon = "ellipsis", small = true, variant = "ghost", tooltip = "Edit", msg = { edit = var.id } },
+		ui.row { width = 28, shrink = false, justify = "end", more(state, var) },
+	}
+end
+
+-- What the table looks like in use, faded, while there is nothing in it.
+local GHOSTS = {
+	{ name = "GITHUB_TOKEN", shown = "••••••••Q7aF", icon = "lock", scope = { label = "Everywhere", icon = "globe" }, opacity = 0.5 },
+	{ name = "OPENAI_API_KEY", shown = "••••••••x2Lm", icon = "lock", scope = { label = "Only codex", icon = "bot" }, opacity = 0.35 },
+	{ name = "RUST_LOG", shown = "debug", icon = "variable", scope = { label = "~/code/project", icon = "folder" }, opacity = 0.2 },
+}
+
+local function ghost(example: any): any
+	return ui.row {
+		key = `ghost-{example.name}`,
+		class = "env-ghost",
+		style = { opacity = example.opacity },
+		align = "center",
+		gap = "normal",
+		ui.row { width = 200, gap = "small", align = "center", ui.icon { name = example.icon, tone = "muted" }, ui.text { example.name, truncate = true, class = "env-mono" } },
+		ui.row { grow = true, ui.text { example.shown, truncate = true, tone = "muted", class = "env-mono" } },
+		ui.row { width = 170, pill(example.scope) },
+		ui.row { width = 28 },
 	}
 end
 
@@ -257,6 +306,9 @@ return component {
 	styles = {
 		[".env-mono"] = { font = "mono" },
 		[".env-head"] = { padding = { 0, 8 } },
+		[".env-ghost"] = { padding = { 6, 8 }, border = "top", border_color = "border" },
+		[".env-start"] = { padding = { 18, 0 } },
+		[".env-menu"] = { padding = 4, radius = 10 },
 		[".env-row"] = { padding = { 6, 8 }, border = "top", border_color = "border" },
 		[".env-row:hover"] = { background = "list-hover" },
 		[".env-row-open"] = { background = "list-hover" },
@@ -285,7 +337,7 @@ return component {
 		elseif msg == "show-import" then
 			state.importing, state.open, state.draft, state.told, state.asks, state.problem, state.waiting = true, nil, nil, nil, nil, nil, nil
 		elseif msg == "cancel" then
-			state.open, state.draft, state.problem, state.removing, state.importing, state.asks, state.waiting = nil, nil, nil, nil, false, nil, nil
+			state.open, state.draft, state.problem, state.importing, state.asks, state.waiting = nil, nil, nil, false, nil, nil
 			typed.value, typed.import = "", ""
 		elseif msg == "secret" and state.draft then
 			state.draft.secret = not state.draft.secret
@@ -304,17 +356,8 @@ return component {
 			end
 			state.busy, state.problem = true, nil
 			return state, { { to = PROVIDER, msg = { save = save } } }
-		elseif msg == "delete" then
-			local id = state.draft and state.draft.id
-			if not id then
-				return nil, nil
-			end
-			if state.removing ~= id then
-				state.removing = id
-				return state, nil
-			end
-			state.open, state.draft, state.removing = nil, nil, nil
-			return state, { { to = PROVIDER, msg = { delete = id } } }
+		elseif msg == "close-menu" then
+			state.menu = nil
 		elseif msg == "import" then
 			return state, import(state, nil)
 		elseif type(msg) ~= "table" then
@@ -329,13 +372,23 @@ return component {
 			state.told = told(msg)
 		elseif msg.asks then
 			state.asks, state.problem, state.waiting = msg.asks, nil, nil
+		elseif msg.menu then
+			state.menu = msg.menu
+		elseif msg.delete then
+			state.menu = nil
+			if state.open == msg.delete then
+				state.open, state.draft, state.problem = nil, nil, nil
+				typed.value = ""
+			end
+			return state, { { to = PROVIDER, msg = { delete = msg.delete } } }
 		elseif msg.edit then
+			state.menu = nil
 			if state.open == msg.edit then
 				state.open, state.draft = nil, nil
 				typed.value = ""
 			else
 				local var = find(props.env, msg.edit)
-				state.open, state.draft, state.problem, state.removing, state.importing = msg.edit, draft_of(var), nil, nil, false
+				state.open, state.draft, state.problem, state.importing = msg.edit, draft_of(var), nil, false
 			end
 		elseif msg.filter then
 			state.filter = msg.filter
@@ -379,6 +432,10 @@ return component {
 				secrets += 1
 			end
 		end
+		local trouble = env.unread or env.unsaved
+		-- Not while the saved ones can't be read: there may be some.
+		local empty = #vars == 0 and not env.unread
+		local idle = empty and state.open ~= "new" and not state.importing
 		local rows: { any } = {
 			ui.row {
 				class = "env-head",
@@ -400,10 +457,11 @@ return component {
 				end
 			end
 		end
-		if #vars == 0 and state.open ~= "new" then
-			table.insert(rows, ui.text { "None yet. Add a token or a setting your tools read from the environment, such as GITHUB_TOKEN.", tone = "muted", size = "small", wrap = true })
+		if idle then
+			for _, example in GHOSTS do
+				table.insert(rows, ghost(example))
+			end
 		end
-		local trouble = env.unread or env.unsaved
 		return ui.column {
 			gap = "normal",
 			ui.text { "Terminals and agents start with these. Anything they run can read a secret, so give each only where it's needed. Secrets stay in the Keychain; a change reaches what starts next.", size = "small", tone = "muted", wrap = true },
@@ -413,7 +471,7 @@ return component {
 				ui.text { if env.unread then `The saved variables can't be read: {env.unread}` else `Your last change is not saved: {env.unsaved}`, tone = "warning", size = "small", wrap = true },
 				ui.button { "Try again", small = true, variant = "outline", to = PROVIDER, msg = { retry = true } },
 			},
-			ui.row {
+			not empty and ui.row {
 				align = "center",
 				gap = "small",
 				segmented {
@@ -428,7 +486,14 @@ return component {
 			},
 			state.importing and importer(state),
 			state.told and ui.text { state.told, size = "small", tone = "muted", wrap = true },
-			ui.column { gap = "none", table.unpack(rows) },
+			not (empty and state.importing) and ui.column { gap = "none", table.unpack(rows) },
+			idle and ui.row {
+				class = "env-start",
+				gap = "small",
+				justify = "center",
+				ui.button { "Add variable", icon = "plus", small = true, variant = "primary", msg = "add" },
+				ui.button { "Import .env", icon = "file-down", small = true, variant = "outline", msg = "show-import" },
+			},
 		}
 	end,
 }
