@@ -3501,7 +3501,8 @@ export type OverlayProps = {
 	content: Element,
 }
 
--- Rows, of one height or each its own, of which only those showing are
+-- Rows, of one height, each its own, or as tall as what they hold, of which
+-- only those showing are
 -- built and drawn, so a list of any length costs a screenful. `row(i)`
 -- builds row `i` (from 1) and is called again as the list scrolls; keep it
 -- cheap and pure.
@@ -3513,8 +3514,10 @@ export type ListProps = {
 	id: string?,
 	count: number,
 	-- Every row's height in pixels, or a function giving row `i`'s own
-	-- (called for every row each time the view runs; up to 100,000 rows).
-	row_height: number | ((index: number) -> number),
+	-- (called for every row each time the view runs; up to 100,000 rows),
+	-- or `{ estimate = n }` for rows as tall as what they hold (wrapped
+	-- text, a chat's messages): one counts as `n` pixels until it is drawn.
+	row_height: number | ((index: number) -> number) | { estimate: number },
 	row: (index: number) -> Child,
 	-- Sent with `first` and `last`, the rows (from 1) any part of which
 	-- shows, and `y`, the pixels it is scrolled down (0 at the top), as
