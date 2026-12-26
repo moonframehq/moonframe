@@ -93,7 +93,8 @@ pub(crate) fn handle(
     let chat = text("keep_chat");
     state.kept.put(chat, text("by"), on)?;
     state.unsaved = true;
-    if !on || state.chat(chat).is_some() {
+    // Without the history there should be, nobody knows that it is gone.
+    if !on || state.chat(chat).is_some() || state.history.is_missing() {
         return Ok(Some(json!({ "chat": chat })));
     }
     if state.history.on() {

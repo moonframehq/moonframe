@@ -603,3 +603,27 @@ fn keeping_a_chat_that_is_gone_says_so() {
     assert_eq!(app.ask(keep(&stays))["gone"], false);
     assert!(lock(&app.chats.state).kept.has(&stays));
 }
+
+/// A database that can't be read says nothing of which chats are deleted.
+#[test]
+fn no_chat_is_gone_because_the_history_did_not_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::open(dir.path(), SETTINGS);
+    let store = app.chats.store.clone().unwrap().with_extension("sqlite");
+    drop(app);
+    for file in std::fs::read_dir(store.parent().unwrap()).unwrap() {
+        let file = file.unwrap().path();
+        if file.to_string_lossy().contains(".sqlite") {
+            std::fs::remove_file(file).unwrap();
+        }
+    }
+    std::fs::create_dir(&store).unwrap();
+    app = App::open(dir.path(), SETTINGS);
+    assert!(!lock(&app.chats.state).history.on());
+    let answer = app.ask(json!({ "keep_chat": "a", "on": true, "by": "crew" }));
+    assert_eq!(
+        (&answer["ok"], &answer["gone"]),
+        (&json!(true), &Value::Null)
+    );
+    assert!(lock(&app.chats.state).kept.has("a"));
+}
