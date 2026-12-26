@@ -24,13 +24,17 @@ const RESERVED: &[&str] = &[
     "BASH_ENV",
     "BASH_LOADABLES_PATH",
     "CDPATH",
+    "DOTNET_STARTUP_HOOKS",
     "ENV",
+    "EXINIT",
     "FPATH",
     "GCONV_PATH",
+    "GVIMINIT",
     "HOME",
     "IFS",
     "JAVA_TOOL_OPTIONS",
     "JDK_JAVA_OPTIONS",
+    "KSH_ENV",
     "LESSCLOSE",
     "LESSOPEN",
     "LOGNAME",
@@ -57,6 +61,7 @@ const RESERVED: &[&str] = &[
     "SUDO_ASKPASS",
     "TERM",
     "USER",
+    "VIMINIT",
     "ZDOTDIR",
     // keep-sorted end
 ];
@@ -91,44 +96,38 @@ const RESERVED_PREFIXES: &[&str] = &[
     // keep-sorted end
 ];
 
-/// Names whose value a common tool runs, or that say what it runs, but that
-/// people do set on purpose: fine typed by hand, asked about in a pasted
-/// `.env`, which could hide one.
-const RISKY: &[&str] = &[
+/// The last word of a name that only holds a credential or a figure
+/// (`GITHUB_TOKEN`, `DB_PASSWORD`, `PORT`). An import asks about every other
+/// name: which ones make some tool run a command (`EDITOR`, `CC_<target>`,
+/// `ERL_FLAGS`) is a list without an end.
+const PLAIN_WORDS: &[&str] = &[
     // keep-sorted start
-    "AR",
-    "BROWSER",
-    "BUNDLE_GEMFILE",
-    "CARGO_HOME",
-    "CC",
-    "CXX",
-    "EDITOR",
-    "GRADLE_OPTS",
-    "LD",
-    "MAKEFLAGS",
-    "MANPAGER",
-    "MAVEN_OPTS",
-    "PAGER",
-    "RUSTC",
-    "RUSTDOC",
-    "RUSTFLAGS",
-    "VISUAL",
+    "DEBUG", "DSN", "EMAIL", "ID", "KEY", "LEVEL", "LIMIT", "NAME", "PASSWORD", "PORT", "REGION",
+    "SECRET", "TIMEOUT", "TOKEN", "USER", "USERNAME",
     // keep-sorted end
 ];
-const RISKY_PREFIXES: &[&str] = &["CARGO_ALIAS_", "CARGO_BUILD_", "NPM_CONFIG_"];
-/// `KUBE_EDITOR`, `GH_PAGER`, `RUSTC_WRAPPER`, `CARGO_TARGET_*_RUNNER`.
-const RISKY_SUFFIXES: &[&str] = &[
+/// Last words that say where something is: plain for an app's own services
+/// ([`PLAIN_SERVICES`]), but elsewhere a tool may fetch code from there
+/// (`PIP_INDEX_URL`) or take orders from it (`ANTHROPIC_BASE_URL`).
+const PLACE_WORDS: &[&str] = &["DOMAIN", "HOST", "URI", "URL"];
+const PLAIN_SERVICES: &[&str] = &[
     // keep-sorted start
-    "_ASKPASS",
-    "_BROWSER",
-    "_EDITOR",
-    "_LINKER",
-    "_PAGER",
-    "_RUNNER",
-    "_RUSTFLAGS",
-    "_WRAPPER",
+    "API", "APP", "DATABASE", "DB", "MAIL", "MONGO", "MONGODB", "MYSQL", "POSTGRES", "REDIS",
+    "SITE", "SMTP",
     // keep-sorted end
 ];
+const PLAIN_NAMES: &[&str] = &[
+    // keep-sorted start
+    "APP_ENV",
+    "NODE_ENV",
+    "RACK_ENV",
+    "RAILS_ENV",
+    "RUST_BACKTRACE",
+    "RUST_LOG",
+    // keep-sorted end
+];
+/// Any setting or command of a tool, whatever its last word.
+const TOOL_PREFIXES: &[&str] = &["CARGO_ALIAS_", "NPM_CONFIG_"];
 
 #[derive(Clone)]
 pub struct Var {
@@ -274,14 +273,22 @@ pub(crate) fn check_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether a tool may run what `name` says ([`RISKY`]).
+/// Whether an import asks about `name`: it is not one known to only hold a
+/// credential or a figure ([`PLAIN_WORDS`]), so a tool may run what it says.
 pub(crate) fn is_risky(name: &str) -> bool {
     let upper = name.to_ascii_uppercase();
-    RISKY.contains(&upper.as_str())
-        || RISKY_PREFIXES
-            .iter()
-            .any(|prefix| upper.starts_with(prefix))
-        || RISKY_SUFFIXES.iter().any(|suffix| upper.ends_with(suffix))
+    if PLAIN_NAMES.contains(&upper.as_str()) {
+        return false;
+    }
+    if TOOL_PREFIXES.iter().any(|prefix| upper.starts_with(prefix)) {
+        return true;
+    }
+    let mut words = upper.split('_');
+    let first = words.next().unwrap_or_default();
+    let last = words.next_back().unwrap_or(first);
+    let plain = PLAIN_WORDS.contains(&last)
+        || (PLACE_WORDS.contains(&last) && PLAIN_SERVICES.contains(&first));
+    !plain
 }
 
 pub(crate) fn check_value(value: &str) -> Result<(), String> {

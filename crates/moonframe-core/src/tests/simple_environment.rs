@@ -54,34 +54,68 @@ fn field(name: &str, value: &str) -> Data {
     Data::map([("field", name.into()), ("value", value.into())])
 }
 
+/// Presses `button` and gives the number of the import it sent.
+fn import(ws: &mut Workspace, button: Data, text: &str, risky: Option<&str>) -> Data {
+    tell(ws, button);
+    let sent = asked(ws);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].get("import"), Some(&text.into()));
+    assert_eq!(sent[0].get("risky"), risky.map(Data::from).as_ref());
+    sent[0].get("request").unwrap().clone()
+}
+
+fn asks(request: &Data) -> Data {
+    let names = Data::List(vec!["EDITOR".into()]);
+    Data::map([("asks", names), ("request", request.clone())])
+}
+
+fn imported(count: i64, request: &Data) -> Data {
+    Data::map([
+        ("imported", Data::Integer(count)),
+        ("errors", Data::List(vec![])),
+        ("request", request.clone()),
+    ])
+}
+
+const ASKING: &str = "A program may run what some of these say: EDITOR";
+
 #[test]
 fn an_import_asks_about_what_a_program_may_run() {
     let (_dir, mut ws) = page();
     let text = "A=1\nEDITOR=vi";
     tell(&mut ws, "show-import".into());
     tell(&mut ws, field("import", text));
-    tell(&mut ws, "import".into());
-    assert_eq!(asked(&mut ws), [Data::map([("import", text.into())])]);
-    let asks = || Data::map([("asks", Data::List(vec!["EDITOR".into()]))]);
-    tell(&mut ws, asks());
-    assert!(lines(&ws).contains("A program may run what these say: EDITOR"));
-    // Another text is asked about anew.
-    tell(&mut ws, field("import", "B=2"));
-    assert!(!lines(&ws).contains("A program may run"));
-    tell(&mut ws, field("import", text));
-    tell(&mut ws, asks());
-    tell(&mut ws, Data::map([("import", "leave".into())]));
-    assert_eq!(asked(&mut ws), [Data::map([
-        ("import", text.into()),
-        ("risky", "leave".into())
-    ])]);
-    let done = [
-        ("imported", Data::Integer(1)),
-        ("errors", Data::List(vec![])),
-    ];
-    tell(&mut ws, Data::map(done));
+    let request = import(&mut ws, "import".into(), text, None);
+    tell(&mut ws, asks(&request));
+    assert!(lines(&ws).contains(ASKING));
+    let leave = Data::map([("import", "leave".into())]);
+    let request = import(&mut ws, leave, text, Some("leave"));
+    tell(&mut ws, imported(1, &request));
     let shown = lines(&ws);
-    assert!(shown.contains("Imported 1.") && !shown.contains("A program may run"));
+    assert!(shown.contains("Imported 1.") && !shown.contains(ASKING));
+    assert!(!shown.contains("Paste a .env file"));
+}
+
+#[test]
+fn an_answer_about_an_earlier_text_leaves_the_new_one_alone() {
+    let (_dir, mut ws) = page();
+    tell(&mut ws, "show-import".into());
+    tell(&mut ws, field("import", "EDITOR=vi"));
+    let old = import(&mut ws, "import".into(), "EDITOR=vi", None);
+    tell(&mut ws, field("import", "B=2"));
+    tell(&mut ws, asks(&old));
+    assert!(!lines(&ws).contains(ASKING));
+    // It was imported all the same, which is said; the new text stays.
+    tell(&mut ws, imported(1, &old));
+    let shown = lines(&ws);
+    assert!(shown.contains("Imported 1.") && shown.contains("Paste a .env file"));
+    let new = import(&mut ws, "import".into(), "B=2", None);
+    assert_ne!(old, new);
+    // Closed before its answer: nothing opens again.
+    tell(&mut ws, "cancel".into());
+    tell(&mut ws, asks(&new));
+    tell(&mut ws, "show-import".into());
+    assert!(!lines(&ws).contains(ASKING));
 }
 
 #[test]

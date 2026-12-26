@@ -37,6 +37,9 @@ type State = {
 	-- Names in the pasted text a tool may run: nothing is imported until the
 	-- user says what to do with them.
 	asks: { string }?,
+	-- The import waited for, by its number: an answer to another one is about
+	-- a text no longer there.
+	waiting: number?,
 	told: string?,
 }
 
@@ -46,6 +49,8 @@ local PROVIDER = "provider:env"
 -- it) and the .env text pasted: in this module's memory, never in state,
 -- which is saved to disk as it changes.
 local typed = { value = "", import = "" }
+-- Counts the imports sent; never starts over, so no two share a number.
+local imports = 0
 local AGENTS = { "claude", "codex" }
 
 local function find(env: any, id: number): any
@@ -200,7 +205,20 @@ local function row(state: State, var: any): any
 	}
 end
 
+local function told(answer: any): string
+	local errors = answer.errors or {}
+	return `Imported {answer.imported}.` .. (if #errors > 0 then ` Left out: {table.concat(errors, "; ")}` else "")
+end
+
+-- Sends the pasted text; it stays until the answer, which may ask about it.
+local function import(state: State, risky: string?): { any }
+	imports += 1
+	state.waiting, state.problem = imports, nil
+	return { { to = PROVIDER, msg = { import = typed.import, risky = risky, request = imports } } }
+end
+
 local function importer(state: State): any
+	local waiting = state.waiting ~= nil
 	return ui.column {
 		key = "import",
 		class = "env-editor",
@@ -209,7 +227,7 @@ local function importer(state: State): any
 		ui.input { id = "env-import", value = typed.import, multiline = true, rows = 6, mono = true, placeholder = "GITHUB_TOKEN=ghp_…", change = { field = "import" } },
 		state.problem and ui.text { state.problem, tone = "danger", size = "small", wrap = true },
 		state.asks and ui.text {
-			`A program may run what these say: {table.concat(state.asks, ", ")}. Keep them only if you know who wrote this file.`,
+			`A program may run what some of these say: {table.concat(state.asks, ", ")}. Keep them only if you know who wrote this file.`,
 			tone = "warning",
 			size = "small",
 			wrap = true,
@@ -218,10 +236,10 @@ local function importer(state: State): any
 			gap = "small",
 			ui.row { grow = true },
 			ui.button { "Cancel", small = true, variant = "ghost", msg = "cancel" },
-			state.asks and ui.button { "Import all", small = true, variant = "outline", msg = { import = "keep" } },
+			state.asks and ui.button { "Import all", small = true, variant = "outline", disabled = waiting, msg = { import = "keep" } },
 			if state.asks
-				then ui.button { "Import without them", small = true, variant = "primary", msg = { import = "leave" } }
-				else ui.button { "Import", small = true, variant = "primary", disabled = typed.import == "", msg = "import" },
+				then ui.button { "Import without them", small = true, variant = "primary", disabled = waiting, msg = { import = "leave" } }
+				else ui.button { "Import", small = true, variant = "primary", disabled = waiting or typed.import == "", msg = "import" },
 		},
 	}
 end
@@ -265,9 +283,9 @@ return component {
 		if msg == "add" then
 			state.open, state.draft, state.problem, state.importing = "new", draft_of(nil), nil, false
 		elseif msg == "show-import" then
-			state.importing, state.open, state.draft, state.told, state.asks, state.problem = true, nil, nil, nil, nil, nil
+			state.importing, state.open, state.draft, state.told, state.asks, state.problem, state.waiting = true, nil, nil, nil, nil, nil, nil
 		elseif msg == "cancel" then
-			state.open, state.draft, state.problem, state.removing, state.importing, state.asks = nil, nil, nil, nil, false, nil
+			state.open, state.draft, state.problem, state.removing, state.importing, state.asks, state.waiting = nil, nil, nil, nil, false, nil, nil
 			typed.value, typed.import = "", ""
 		elseif msg == "secret" and state.draft then
 			state.draft.secret = not state.draft.secret
@@ -298,15 +316,19 @@ return component {
 			state.open, state.draft, state.removing = nil, nil, nil
 			return state, { { to = PROVIDER, msg = { delete = id } } }
 		elseif msg == "import" then
-			-- The text stays until the answer: it may ask about some of it.
-			state.problem = nil
-			return state, { { to = PROVIDER, msg = { import = typed.import } } }
+			return state, import(state, nil)
 		elseif type(msg) ~= "table" then
 			return nil, nil
 		elseif msg.import then
-			return state, { { to = PROVIDER, msg = { import = typed.import, risky = msg.import } } }
+			return state, import(state, msg.import)
+		elseif msg.request and msg.request ~= state.waiting then
+			-- Of a text changed or closed since. What it imported still was.
+			if not msg.imported then
+				return nil, nil
+			end
+			state.told = told(msg)
 		elseif msg.asks then
-			state.asks, state.problem = msg.asks, nil
+			state.asks, state.problem, state.waiting = msg.asks, nil, nil
 		elseif msg.edit then
 			if state.open == msg.edit then
 				state.open, state.draft = nil, nil
@@ -327,7 +349,7 @@ return component {
 			-- Pasted text and a typed value go to `typed`, never to state.
 			typed.import = msg.value or ""
 			-- What was asked was about the text as it was.
-			state.asks = nil
+			state.asks, state.waiting = nil, nil
 		elseif msg.field == "value" then
 			typed.value = msg.value or ""
 		elseif msg.field == "name" and state.draft then
@@ -338,11 +360,10 @@ return component {
 			state.busy, state.open, state.draft = false, nil, nil
 			typed.value = ""
 		elseif msg.error then
-			state.busy, state.problem = false, msg.error
+			state.busy, state.waiting, state.problem = false, nil, msg.error
 		elseif msg.imported then
-			typed.import, state.importing, state.asks = "", false, nil
-			local errors = msg.errors or {}
-			state.told = `Imported {msg.imported}.` .. (if #errors > 0 then ` Left out: {table.concat(errors, "; ")}` else "")
+			typed.import, state.importing, state.asks, state.waiting = "", false, nil, nil
+			state.told = told(msg)
 		else
 			return nil, nil
 		end

@@ -11,8 +11,8 @@
 //! same name. Names the app or the system sets (`PATH`, `HOME`, `HC_*`,
 //! `LD_*`, `DYLD_*`, most of `GIT_*`, ...) are refused, so a variable can't
 //! take over how a program is found or loaded; one kept from before is given
-//! to nothing. Names people set on purpose though a tool runs what they say
-//! (`EDITOR`, `RUSTC_WRAPPER`) are asked about when imported.
+//! to nothing. An import asks about any other name not known to only hold a
+//! credential or a figure, as a tool may run what it says (`EDITOR`).
 //!
 //! No mod reads a secret's value: `app.env` shows its last characters at
 //! most. Only the page's mods (`[settings] env` in provider.toml) change
@@ -32,11 +32,12 @@
 //!   stays; making a secret plain needs it again, as every mod reads a plain
 //!   one). Answered `{ saved = id }` or `{ error }`.
 //! - `{ delete = id }`.
-//! - `{ import = "<.env text>", scope?, risky? }`: each `NAME=value` line, as a
+//! - `{ import = "<.env text>", scope?, risky?, request? }`: each `NAME=value` line, as a
 //!   secret, given everywhere unless `scope` says otherwise; one of a name
 //!   already given there is replaced. Answered `{ imported = count, errors }`,
 //!   or `{ asks = names }` with nothing imported when a tool may run what
 //!   those say: `risky = "keep"` then imports them too, `"leave"` the rest.
+//!   Every answer repeats `request`, to tell which import it is of.
 //! - `{ retry = true }`: saves again what `unsaved` says was not.
 //!
 //! `app.env = { vars = { { id, name, secret, shown, scope, refused? } },

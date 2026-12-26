@@ -186,8 +186,12 @@ impl Env {
         // would write over it once it can.
         if let Some(unread) = &self.unread {
             let error = format!("{unread}; unlock the keyring and press Try again");
-            let asked = message["save"].is_object() || message["import"].is_string();
-            return asked.then(|| json!({ "error": error }));
+            if message["import"].is_string() {
+                return Some(answer_to(message, json!({ "error": error })));
+            }
+            return message["save"]
+                .is_object()
+                .then(|| json!({ "error": error }));
         }
         if message["save"].is_object() {
             let before = self.vars.clone();
@@ -208,7 +212,8 @@ impl Env {
             return None;
         }
         if let Some(text) = message["import"].as_str() {
-            return Some(self.import(text, &message["scope"], message["risky"].as_str()));
+            let answer = self.import(text, &message["scope"], message["risky"].as_str());
+            return Some(answer_to(message, answer));
         }
         None
     }
@@ -350,6 +355,15 @@ impl Env {
         }
         json!({ "imported": imported, "errors": errors })
     }
+}
+
+/// `answer` with the `request` of the message it is for: the page may have
+/// moved on to another import since.
+fn answer_to(message: &Value, mut answer: Value) -> Value {
+    if !message["request"].is_null() {
+        answer["request"] = message["request"].clone();
+    }
+    answer
 }
 
 impl Drop for Env {

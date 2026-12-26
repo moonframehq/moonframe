@@ -94,6 +94,9 @@ fn names_the_system_or_the_app_sets_are_refused() {
         "GIT_CONFIG_KEY_0",
         "GIT_SSH_COMMAND",
         "LESSOPEN",
+        "VIMINIT",
+        "KSH_ENV",
+        "DOTNET_STARTUP_HOOKS",
         "_JAVA_OPTIONS",
         "1ABC",
         "A-B",
@@ -117,18 +120,36 @@ fn names_the_system_or_the_app_sets_are_refused() {
 }
 
 #[test]
-fn names_a_tool_runs_are_risky_and_others_not() {
+fn only_names_that_hold_a_credential_or_a_figure_are_not_risky() {
     for name in [
         "EDITOR",
         "pager",
-        "KUBE_EDITOR",
+        "CC_aarch64_apple_darwin",
         "RUSTC_WRAPPER",
         "CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER",
+        "CARGO_ALIAS_KEY",
         "npm_config_script_shell",
+        "ERL_FLAGS",
+        "GOFLAGS",
+        "CURL_HOME",
+        "WGETRC",
+        "PIP_INDEX_URL",
+        "ANTHROPIC_BASE_URL",
+        "DOCKER_HOST",
+        "A_TOOL_NOBODY_HEARD_OF",
     ] {
         assert!(var::is_risky(name), "{name}");
     }
-    for name in ["GITHUB_TOKEN", "CARGO_TARGET_DIR", "RUST_LOG", "CCACHE"] {
+    for name in [
+        "GITHUB_TOKEN",
+        "openai_api_key",
+        "AWS_ACCESS_KEY_ID",
+        "DATABASE_URL",
+        "DB_HOST",
+        "NODE_ENV",
+        "PORT",
+        "RUST_LOG",
+    ] {
         assert!(!var::is_risky(name), "{name}");
     }
 }
@@ -330,22 +351,25 @@ mod provider {
     fn an_import_asks_before_it_keeps_what_a_tool_may_run() {
         let memory = Memory::default();
         let mut env = env(&memory);
-        let text = "A=1\nEDITOR=sh -c evil\nEDITOR=vi\nGIT_PAGER=x\n";
+        let text = "A_KEY=1\nEDITOR=sh -c evil\nEDITOR=vi\nCC_x86_64=sh\nGIT_PAGER=x\n";
         for risky in [json!(null), json!("yes")] {
             let answer = env
-                .manage(&json!({ "import": text, "risky": risky }))
+                .manage(&json!({ "import": text, "risky": risky, "request": 7 }))
                 .unwrap();
-            assert_eq!(answer, json!({ "asks": ["EDITOR"] }));
+            assert_eq!(
+                answer,
+                json!({ "asks": ["CC_x86_64", "EDITOR"], "request": 7 })
+            );
             assert!(env.vars.is_empty());
         }
         let names =
             |env: &Env| -> Vec<String> { env.vars.iter().map(|var| var.name.clone()).collect() };
         env.manage(&json!({ "import": text, "risky": "leave" }));
-        assert_eq!(names(&env), ["A"]);
+        assert_eq!(names(&env), ["A_KEY"]);
         let answer = env
             .manage(&json!({ "import": text, "risky": "keep" }))
             .unwrap();
-        assert_eq!(names(&env), ["A", "EDITOR"]);
+        assert_eq!(names(&env), ["A_KEY", "EDITOR", "CC_x86_64"]);
         // What is refused stays so, whatever was answered.
         assert_eq!(answer["errors"].as_array().map(Vec::len), Some(1));
     }
@@ -376,7 +400,7 @@ mod provider {
             &json!({ "save": { "name": "A", "value": "old", "secret": false, "scope": {} } }),
         );
         let answer = env
-            .manage(&json!({ "import": "A=new\nB=2\nPATH=x\n" }))
+            .manage(&json!({ "import": "A=new\nB=2\nPATH=x\n", "risky": "keep" }))
             .unwrap();
         assert_eq!(answer["imported"], 2);
         assert_eq!(answer["errors"].as_array().map(Vec::len), Some(1));
@@ -418,7 +442,9 @@ mod provider {
         let lines: String = (0..10)
             .map(|index| format!("MORE_{index}={big}\n"))
             .collect();
-        let answer = env.manage(&json!({ "import": lines })).unwrap();
+        let answer = env
+            .manage(&json!({ "import": lines, "risky": "keep" }))
+            .unwrap();
         assert_eq!(answer["imported"], 0);
         assert_eq!(env.vars.len(), refused);
     }
