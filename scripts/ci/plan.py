@@ -41,6 +41,8 @@ PRODUCT_TESTED = {"moonframe-html", "moonframe-html-view"}
 FLAGS = {"t3", "types", "workflows", "build", "features", "rune", "lint", "providers", "site", "guide",
          "kotlin", "aar", "swift", "planner", "ui", "mail", "moondata", "catalogue", "repository", "pi"}
 PACKAGE = {"macos", "linux", "windows"}
+# The label that has a pull request package on macOS too.
+MACOS_LABEL = "package-macos"
 
 # File globs whose changes never affect compiled code or app bundles.
 DOC_GLOBS = (
@@ -460,6 +462,15 @@ def plan(files=None, *, nightly=False, main=False):
             "examples": sorted(examples), "package": sorted(packages), "audits": sorted(audits)}
 
 
+def without_macos_packages(result):
+    """`result` less its macOS packages. An organization gets five hosted
+    macOS jobs at once, and a pull request's packages kept main's waiting:
+    main, which packages what its changes reach, builds them after the merge
+    and before a release."""
+    return {**result, "package": [family for family in result["package"] if family != "macos"],
+            "products": [row for row in result["products"] if (row["task"], row["runner"]) != ("package", MAC)]}
+
+
 def required_jobs(result, event):
     required = {key for key, value in result.items() if value and key in FLAGS}
     required -= {"aar", "t3", "moondata", "types", "site", "planner", "pi", "providers", "catalogue"}
@@ -498,11 +509,25 @@ def local(base):
                       git("ls-files", "--others", "--exclude-standard", "-z")))
 
 
+def api(path, query="."):
+    return subprocess.check_output(["gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/{path}",
+                                    "--jq", query], text=True)
+
+
+def for_pull_request(result):
+    """What the event's pull request checks of `result`: macOS packages only
+    with the label. It is read now, not from the event, whose labels a re-run
+    would find as they were, and only when there are packages to decide on."""
+    fewer = without_macos_packages(result)
+    if fewer == result or MACOS_LABEL in api(f"issues/{os.environ['NUMBER']}/labels", ".[].name").splitlines():
+        return result
+    print(f"::notice title=No macOS packages::main builds them after the merge. To build them here, "
+          f"add the {MACOS_LABEL} label, then push or re-run all jobs.")
+    return fewer
+
+
 def event_files():
     env = os.environ
-    def api(path, query="."):
-        return subprocess.check_output(["gh", "api", f"repos/{env['GITHUB_REPOSITORY']}/{path}",
-                                        "--jq", query], text=True)
     if env["EVENT"] == "pull_request":
         start, end = env["BASE"], env["HEAD"]
         files = git_diff_files(start, end, symmetric=True)
@@ -543,6 +568,8 @@ if __name__ == "__main__":
     result = plan(paths, nightly=os.getenv("EVENT") == "schedule",
                   main=os.getenv("EVENT") == "push" and os.getenv("GITHUB_REF") == "refs/heads/main")
     if args.github:
+        if os.environ["EVENT"] == "pull_request":
+            result = for_pull_request(result)
         result["required"] = required_jobs(result, os.environ["EVENT"])
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
             for key, value in result.items():

@@ -60,6 +60,7 @@ jobs:
     permissions:
       contents: read # compare commits
       actions: read # find main's commits whose CI passed
+      pull-requests: read # see whether a label asks for macOS packages
     outputs:
       aar: ${{ steps.classify.outputs.aar }}
       audits: ${{ steps.classify.outputs.audits }}
@@ -117,7 +118,7 @@ jobs:
           MACOS: ${{ vars.CI_MACOS_RUNNER }}
           LINUX_ARM: ${{ vars.CI_LINUX_ARM_RUNNER }}
           LINUX: ${{ vars.CI_LINUX_RUNNER }}
-          # Not every Mac that CI_MACOS_RUNNER names has the Xcode `swift` needs.
+          # Apart from MACOS, so that `swift` can leave Macs without its Xcode.
           XCODE: ${{ vars.CI_XCODE_RUNNER }}
         run: |
           set -euo pipefail
@@ -149,6 +150,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
+          NUMBER: ${{ github.event.pull_request.number }}
         run: python3 -B scripts/ci/plan.py --github
 
   # Audits the workflows themselves: template injection, over-broad
@@ -474,7 +476,8 @@ jobs:
       linux_arm: ${{ needs.changes.outputs.linux_arm }}
       linux: ${{ needs.changes.outputs.linux }}
 
-  # A pull request packages when packaging changes; main also whenever a
+  # A pull request packages when packaging changes, for macOS only with the
+  # `package-macos` label; main packages every platform, and also whenever a
   # released app's bundle may have (scripts/ci/plan.py), so every app is
   # built as main changes.
   package:
