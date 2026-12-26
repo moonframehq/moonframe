@@ -33,7 +33,14 @@ windows = false
 # Its chat is handed all of `app`, and reads these. An agent's window uses the
 # reader and the listings, which nothing here does.
 [bundle.dynamic]
-components = ["account-mail", "feed-reader", "folder-window", "listing"]
+components = [
+  "account-mail",
+  "account-work",
+  "feed-reader",
+  "folder-window",
+  "listing",
+  "work-list",
+]
 providers = [
   "acp",
   "boards",

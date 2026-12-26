@@ -691,7 +691,9 @@ end
 			if fits then
 				add_suggested(state, suggested)
 			end
-			state.offer = if fits then nil else suggested
+			-- Asked for again while it is still in the box: it is there already.
+			local there = suggested and string.find(state.draft or "", suggested.text, 1, true)
+			state.offer = if there then nil else suggested
 		elseif type(msg) == "table" and msg.close_output then
 			state.output = nil
 		elseif type(msg) == "table" and msg.inspect then

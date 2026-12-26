@@ -23,6 +23,8 @@ local simple_helpers = use "simple-helpers"
 local simple_panes = use "simple-panes"
 local simple_question = use "simple-question"
 local status_line = use "status-line"
+local work_chats = use "work-chats"
+local work: any = work_chats { data = true }
 
 -- `n` is its place in this window's list, `window` the number of the window
 -- its agent writes: the chat provider gives those out, for every window of
@@ -99,7 +101,9 @@ type State = {
 	-- says.
 	placed: { [string]: { views: { any }, panes: { any }, tabs: { [string]: boolean }?, out: { [string]: boolean } } },
 	-- What a package last suggested sending, for the chat shown then.
-	suggested: { n: number, seat: number, text: string, by: string }?,
+	suggested: { n: number, seat: number, text: string, by: string, key: string? }?,
+	-- Which chat works on which item of a list (components/work-chats).
+	work: { any }?,
 }
 
 -- What the app's window grows to as a chat's window first shows.
@@ -413,7 +417,9 @@ local function forget(state: State, id: string, window: number?): (State, { any 
 			break
 		end
 	end
-	return state, revoke({ { to = "provider:chat", msg = { close = id } }, { to = PLACES, msg = { forget = id } } }, window)
+	local sends: { any } = { { to = "provider:chat", msg = { close = id } }, { to = PLACES, msg = { forget = id } } }
+	if work.forget(state, id) then table.insert(sends, work.told(state) :: any) end
+	return state, revoke(sends, window)
 end
 
 -- One of `COMMANDS` with a value, as an agent ran it.
@@ -653,11 +659,22 @@ local function step(state: State, msg: any): (State?, { any }?)
 		return state, asked(state, msg.value)
 	elseif msg.topic == "simple/go" or msg.go then -- components/app-go checks it; a window's ask is kept, so cleared
 		return state, { { to = "app-go#go", msg = msg.go or msg.value }, msg.value and { to = "topic:simple/go", msg = false } or nil }
+	elseif msg.topic == "work/ask" then
+		local kept, text = work.ask(state, msg.value)
+		if not kept and not text then return state, nil end
+		local sends: { any } = if kept then open(state, { window = kept.window, chat = kept.chat }, true) else { { to = "app:grow", msg = CHAT } }
+		if text then
+			fresh(state)
+			state.history, state.roomy = false, true
+			state.suggested = { n = (if state.suggested then state.suggested.n else 0) + 1, seat = state.last + 1, text = text, by = "your list", key = msg.value.key }
+		end
+		table.insert(sends, { to = "topic:work/ask", msg = false }) -- a topic is kept, so cleared
+		return state, sends
 	elseif msg.topic == "app/suggested" then
 		local last = state.suggested
 		-- For the new chat, if none is shown: a copy or an example may be over it.
 		state.copy, state.example, state.home = nil, nil, nil
-		state.suggested = { n = (if last then last.n else 0) + 1, seat = state.current or state.last + 1, text = msg.value.text, by = msg.value.by }
+		state.suggested = { n = (if last then last.n else 0) + 1, seat = state.current or state.last + 1, text = msg.value.text, by = msg.value.by } :: any
 		return state, close_history(state)
 	elseif msg.sidebar ~= nil then
 		state.sidebar = msg.sidebar == true
@@ -716,6 +733,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 		local sends: { any } = revoke({ { to = "app:grow", msg = CHAT } }, number)
 		state.roomy = true
 		if number then
+			if work.started(state, msg.started, msg.chat, number, msg.prompt or "") then table.insert(sends, work.told(state) :: any) end
 			local name = `window-{number}`
 			if state.opened then
 				table.insert(sends, { to = "app:window-state", msg = { mod = state.opened, id = "shown", reply = { seeded = name } } })
@@ -803,7 +821,7 @@ return mod<<State>> {
 		state.roomy = state.roomy == true or state.home == true
 		-- The panel opens closed.
 		state.tools = false
-		local sends: { any } = { shared(state) }
+		local sends: { any } = { shared(state), work.told(state) }
 		if restored and state.home then table.insert(sends, { to = "app:grow", msg = ROOM }) end
 		local left = restored and current(state)
 		-- One behind Earlier Chats isn't seen, so its agent waits.
@@ -820,7 +838,7 @@ return mod<<State>> {
 		return state, sends
 	end,
 
-	subscribe = { "app/window", "simple/open", "simple/go", "app/suggested" },
+	subscribe = { "app/window", "simple/open", "simple/go", "app/suggested", "work/ask" },
 
 	-- While no text field has the keyboard: a chat's window may have a ⌘F of
 	-- its own.

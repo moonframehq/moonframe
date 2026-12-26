@@ -155,6 +155,7 @@ mod window_panes;
 mod window_size;
 mod windows;
 mod words;
+mod work_list;
 // keep-sorted end
 
 const SHELL_SOURCE: &str = r#"
