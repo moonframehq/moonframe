@@ -62,6 +62,7 @@ pub(crate) fn intercept(cx: &mut Context<MoonframeApp>) -> Subscription {
                 if !app.owns(window.window_handle().window_id()) {
                     return false;
                 }
+                app.agents_yield(window, cx);
                 // The repeats of a key that acted once go nowhere, even
                 // once what took its press has closed.
                 if crate::key_repeat::swallowed(&event.keystroke.key) {
@@ -157,6 +158,7 @@ impl MoonframeApp {
                     to: top.to.clone(),
                     msg: msg.clone(),
                 };
+                self.agents_yield_to(&top.owner, &action, cx);
                 self.dispatch_via(
                     &top.owner,
                     &action,
@@ -211,9 +213,11 @@ impl MoonframeApp {
             );
         match taken {
             Some(Some((owner, to, msg))) => {
+                let action = Action::Send { to, msg };
+                self.agents_yield_to(&owner, &action, cx);
                 self.dispatch_via(
                     &owner,
-                    &Action::Send { to, msg },
+                    &action,
                     moonframe_activity::Via::Key,
                     crate::app::shortcut_chord(keystroke),
                     window,
@@ -300,6 +304,7 @@ impl MoonframeApp {
                 to: None,
                 msg: msg.clone(),
             };
+            self.agents_yield_to(owner, &action, cx);
             self.dispatch_via(
                 owner,
                 &action,
@@ -336,6 +341,7 @@ impl MoonframeApp {
                 to: None,
                 msg: moonframe_core::Data::map([("typed", text.to_owned().into())]),
             };
+            self.agents_yield_to(&owner, &action, cx);
             self.dispatch_via(
                 &owner,
                 &action,

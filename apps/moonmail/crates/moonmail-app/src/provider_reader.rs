@@ -542,14 +542,14 @@ impl Mail {
         crate::reader_resources::external_url(url).context("Unsupported external link")
     }
 
-    pub(super) fn handle_reader(&mut self, action: &str, message: &Data) -> Result<()> {
+    pub(super) fn handle_reader(&mut self, action: Action, message: &Data) -> Result<()> {
         let id = MessageId(
             message
                 .get("message")
                 .and_then(Data::as_i64)
                 .context("Missing message ID")? as u64,
         );
-        if action == "reader_link" {
+        if action == Action::ReaderLink {
             let index = usize::try_from(
                 message
                     .get("index")
@@ -569,7 +569,7 @@ impl Mail {
                 effective.as_ref().unwrap_or(detail).html.is_some(),
                 "This message has no HTML alternative"
             );
-            if action == "reader_remote_images" {
+            if action == Action::ReaderRemoteImages {
                 anyhow::ensure!(!self.demo, "The demo keeps remote images offline");
                 anyhow::ensure!(
                     !self.reader_links.image_urls.is_empty(),

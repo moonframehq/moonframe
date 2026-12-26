@@ -4,7 +4,7 @@
 //! group. The oldest parts go first past the limits.
 
 use {
-    super::Tool,
+    super::{Tool, answers::named},
     serde_json::{Value, json},
 };
 
@@ -129,8 +129,8 @@ impl Transcript {
                         tools.push(Tool {
                             id: field("id"),
                             title: field("title"),
-                            kind: field("kind"),
-                            status: field("status"),
+                            kind: named(call.get("kind")),
+                            status: named(call.get("status")),
                             paths: Vec::new(),
                             command: None,
                             targets: None,
@@ -150,14 +150,14 @@ impl Transcript {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use super::*;
+    use {super::*, acp::v1 as wire};
 
     fn tool(id: &str, title: &str) -> Tool {
         Tool {
             id: id.to_owned(),
             title: title.to_owned(),
-            kind: "read".to_owned(),
-            status: "completed".to_owned(),
+            kind: wire::ToolKind::Read,
+            status: wire::ToolCallStatus::Completed,
             paths: Vec::new(),
             command: None,
             targets: None,

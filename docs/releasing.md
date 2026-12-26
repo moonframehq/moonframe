@@ -5,9 +5,10 @@
 | Workflow | Runs on | Does |
 | --- | --- | --- |
 | `ci.yml` | every pull request, pushes to `main` | only what the changed files can affect (a `Changes` job decides; a website- or docs-only change runs no build): zizmor on the workflows; formatting, `Cargo.lock`, Luau types (the app and the examples) and WebAssembly (WASM) providers; clippy, tests, the headless `--check` of the app and every example app, and the component catalogue on macOS, Linux x86_64/ARM64 and Windows x86_64 |
-| `package.yml` | pull requests touching packaging, each release | optimized builds and the unsigned packages for every platform, each checked headlessly against the app it ships |
+| `package.yml` | pull requests touching packaging (macOS only with the `package-macos` label), each release | optimized builds and the unsigned packages for every platform, each checked headlessly against the app it ships |
 | `supply-chain.yml` | dependency changes, weekly | cargo-deny: advisories, bans, licenses, sources; advisories for the WASM providers' own lockfiles |
-| `release.yml` | `just release` | the release, below |
+| `release.yml` | every merge to `main`, `just release` | the release, below |
+| `release-product.yml` | called by `release.yml` | the same for one product of `apps/` |
 
 Every action is pinned to a commit SHA (Dependabot moves them, after a
 seven-day cooldown), every job declares the permissions it needs and no
@@ -15,37 +16,68 @@ more, checkouts never keep credentials, and no job that feeds a release uses
 a cache. `just audit` runs the same zizmor, actionlint and cargo-deny checks
 locally.
 
-## Making a release
+## How a merge is released
 
-1. Set `version` under `[workspace.package]` in `Cargo.toml` and merge it to
-   `main`. The release is tagged `v<version>` and refuses a version that
-   already has a tag or a release.
-2. On an up-to-date, clean checkout of `main`, run `just release`.
+Every merge to `main` is released, with nothing to run or bump:
 
-The workflow then:
+- **Moonframe** and the apps bundled on it (Simple, Folio and the others, see
+  [Apps](#apps)), when anything in them changed since Moonframe's last release;
+- **each product** of `apps/` whose own files changed since its last release
+  (see [monorepo.md](monorepo.md#releases)).
 
-1. runs zizmor on itself and checks the requested commit is `main`'s HEAD;
-2. builds every package (`package.yml`) and the CycloneDX SBOMs, while it
-   waits for CI to pass on that same commit; nothing below runs until it has.
-   To get macOS runners sooner, it cancels the CI runs of `main`'s other
-   commits, and re-runs its own commit's once if it finds it cancelled;
-3. signs the app with the Developer ID, notarizes and staples it, and builds
+A merge that changes neither, such as one to the docs, releases nothing.
+
+Each goes out as a **beta**, a GitHub prerelease that only apps set to
+**Include Beta Releases** are offered, and is **promoted** to production right
+after: the same files, no longer marked a prerelease. The project is early and
+wants no separate stable releases. To hold betas back later, remove the
+`promote` jobs from `release.yml` and `release-product.yml`; Homebrew follows
+them.
+
+The version is the first two numbers of the one in `Cargo.toml`, and the run
+number of `release.yml` as the third: `1.11.0` there goes out as `1.11.57`.
+`scripts/release/stamp-version.py` writes it into the manifests and
+`Cargo.lock` of each build's checkout, never into a commit. Raise the second
+number for a milestone.
+
+Only merges by the release owner start one; anyone else's ship with the
+owner's next. One release runs at a time and is never cancelled. Of the merges that land
+meanwhile only the newest waits, and its release ships what they all changed.
+
+The workflow:
+
+1. runs zizmor on itself, and compares the commit with the last tags to find
+   what to release;
+2. builds Moonframe's packages (`package.yml`) and the CycloneDX SBOMs, then
+   the apps' packages, on hosted runners only: CI runs on
+   [our own machines](self-hosted-runners.md) too, so nothing it built is
+   shipped;
+3. meanwhile waits for CI to pass on that same commit: nothing is signed or
+   published before. When CI failed, or a newer merge took its place, the run
+   cancels itself, and the next one ships both (CI that passes only when re-run
+   is released by the next merge, or `just release`);
+4. signs the app with the Developer ID, notarizes and staples it, and builds
    the disk image around it, signed, notarized and stapled too; and signs
    the Windows executable with Authenticode (each when its signing is set
    up, see below);
-4. writes `SHA256SUMS`, signs every file with Sigstore (keyless, as this
+5. writes `SHA256SUMS`, signs every file with Sigstore (keyless, as this
    workflow), and records GitHub attestations of SLSA build provenance and
    of the SBOM for every file;
-5. verifies all of that as a user would, creates the tag and a draft release
+6. verifies all of that as a user would, creates the tag and a draft release
    with generated notes, checks the uploaded files against `SHA256SUMS`, and
-   publishes it.
-6. points the Homebrew cask, `Casks/moonframe.rb` in
+   publishes it as a beta;
+7. promotes it, and points the Homebrew cask, `Casks/moonframe.rb` in
    [moonframehq/homebrew-tap](https://github.com/moonframehq/homebrew-tap), at the
-   published disk image (only for a notarized disk image and a version
-   without a pre-release suffix).
+   published disk image (only for a notarized disk image);
+8. once Moonframe is out and the apps are packaged, does the same for them:
+   their own release, `apps-v<version>`, and their casks. The products are packaged once
+   the apps are signed, as they would take every hosted macOS runner, and
+   released each on its own.
 
-7. once Moonframe is out, does the same for the apps (see
-   [Apps](#apps)): their own release, `apps-v<version>`, and their casks.
+When a run fails, re-run its failed jobs, unless a newer release is out: an
+older one refuses to replace it, and stays a beta. The next merge also releases
+whatever is not in production yet. `just release`, on an up-to-date, clean checkout
+of `main`, starts a new run for its HEAD.
 
 Only the signing, attesting and publishing jobs enter the `release`
 environment. Only the `homebrew` and `homebrew-apps` jobs enter the `homebrew`

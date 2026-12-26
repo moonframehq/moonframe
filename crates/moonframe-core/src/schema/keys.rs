@@ -133,7 +133,7 @@ pub(super) fn key_type(element: &str, key: &str) -> KeyType {
 fn by_key(key: &str) -> KeyType {
     use KeyType::*;
     match key {
-        "accessibility_label" => String,
+        "accessibility_label" | "asks" => String,
         "actions" | "overlay" => Elements,
         "align" | "self_align" => Tokens(token_set!(Align)),
         "anchor_clicks" | "backdrop" | "dashed" | "disabled" | "divider" | "drag" | "extended"

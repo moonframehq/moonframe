@@ -2,6 +2,7 @@
 # A small chat for a quick idea, whose agent builds the window it needs: a map
 # for a trip, files and a terminal for a project.
 # `moonframe --profile simple` opens it.
+config = ["show_unread_count"]
 keep = []
 name = "simple"
 plugins = [
@@ -10,6 +11,7 @@ plugins = [
   "../../examples/plugins/checklist",
   "../../examples/plugins/commonplace",
   "../../examples/plugins/countdown",
+  "../../examples/plugins/draw-it",
   "../../examples/plugins/focus-timer",
   "../../examples/plugins/notes",
   "../../examples/plugins/usage",
@@ -35,6 +37,7 @@ windows = false
 components = ["account-mail", "clip-editor", "feed-reader", "folder-window", "listing"]
 providers = [
   "acp",
+  "boards",
   "calendars",
   "chat",
   "connections",

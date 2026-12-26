@@ -8913,6 +8913,7 @@ dependencies = [
  "moonframe-activity",
  "moonframe-agent-map",
  "moonframe-audio",
+ "moonframe-boards",
  "moonframe-calendars",
  "moonframe-chat",
  "moonframe-connections",
@@ -8924,6 +8925,7 @@ dependencies = [
  "moonframe-documents",
  "moonframe-edit",
  "moonframe-edits",
+ "moonframe-env",
  "moonframe-feeds",
  "moonframe-forge",
  "moonframe-frames",
@@ -9073,6 +9075,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonframe-boards"
+version = "1.11.0"
+dependencies = [
+ "moonframe-connections",
+ "moonframe-core",
+ "moonframe-packages",
+ "moonframe-providers",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
 name = "moonframe-calendars"
 version = "1.11.0"
 dependencies = [
@@ -9103,6 +9120,7 @@ dependencies = [
  "libc",
  "moonframe-chat-view",
  "moonframe-core",
+ "moonframe-env",
  "moonframe-packages",
  "moonframe-providers",
  "moonframe-scheduler",
@@ -9254,6 +9272,17 @@ dependencies = [
  "moonframe-providers",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "moonframe-env"
+version = "1.11.0"
+dependencies = [
+ "moonframe-core",
+ "moonframe-providers",
+ "secrecy",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]
@@ -9596,6 +9625,7 @@ dependencies = [
  "chrono",
  "dispatch2",
  "futures",
+ "getrandom 0.4.3",
  "libc",
  "moonframe-core",
  "moonframe-desktop",

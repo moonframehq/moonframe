@@ -285,7 +285,7 @@ return component {
 	end,
 
 	build = function(props: Props, state: State, app: any)
-		local hidden = ui.row { width = 0, shrink = false }
+		local hidden = ui.row { float = "top-left", width = 0, shrink = false }
 		local shared = app or props.app or {}
 		-- The provider publishes after the first view: ask once it is there.
 		if state.asked < state.launch then

@@ -292,6 +292,7 @@ return component {
 		elseif props.accounts.unsaved then
 			button = icon_button { icon = "key-round", size = "small", tooltip = "An account change is not saved", tone = "danger", to = "app:window", msg = { open = "settings-accounts" } }
 		end
-		return ui.row { shrink = false, button, over }
+		-- With no button it takes no place, nor the gap beside one.
+		return ui.row { float = if button then nil else "top-left", shrink = false, button, over }
 	end,
 }

@@ -2,7 +2,10 @@
 -- cards two to a row, and lines between cards that keep to the gutters: a
 -- line never crosses a card. The caller names things and says what talks to
 -- what; where everything goes is worked out here, in world pixels. The
--- instance keeps only how it is viewed (`view`, nil until the user moves it).
+-- instance keeps only how it is viewed (`view`, nil until the user moves it)
+-- and which note is open.
+
+local map_notes = use "map-notes"
 
 type Item = {
 	id: string,
@@ -13,17 +16,22 @@ type Item = {
 	store: boolean?,
 	wide: boolean?,
 	points: { number }?,
+	value: string?,
+	reading: string?,
 	tooltip: string?,
 }
 type Section = { title: string?, items: { Item } }
 type Place = { id: string, title: string, note: string?, column: number?, off: boolean?, sections: { Section }? }
 type Link = { from: string, to: string, kind: string?, note: string? }
+type Note = { id: string, text: string, title: string? }
 type Loop = { id: string, items: { string } }
 type Props = {
 	id: string,
 	places: { Place },
 	links: { Link }?,
 	loops: { Loop }?,
+	notes: { Note }?,
+	open_notes: boolean?,
 	selected: string?,
 	columns: number?,
 	legend: { [string]: string }?,
@@ -49,7 +57,7 @@ type Layout = {
 }
 type Route = { points: { number }, link: Link }
 type View = { x: number, y: number, zoom: number }
-type State = { view: View?, width: number, height: number, drag: { x: number, y: number }? }
+type State = { view: View?, width: number, height: number, drag: { x: number, y: number }?, note: string? }
 
 local MIN_ZOOM, MAX_ZOOM = 0.15, 3
 local CARD, ROW, CHART = 172, 54, 34
@@ -68,6 +76,10 @@ local GRID = 28
 local DASHES: { [string]: { number } } = { dashed = { 8, 5 }, dotted = { 2, 4 } }
 -- What one `ui.paths` takes.
 local MOST_LINES = 500
+-- What a card shows in place of its dot when its figure can't be trusted.
+local READINGS: { [string]: string } = { old = "clock", failed = "unplug" }
+-- The same, for who hears the card.
+local SPOKEN: { [string]: string } = { old = "old reading", failed = "can't be read" }
 local KINDS = { "main", "line", "dashed", "dotted" }
 
 local function lay_out(props: Props, width: number): Layout
@@ -312,11 +324,51 @@ local function lines_layer(lines: { any }): any
 	return ui.column { float = "fill", gap = "none", table.unpack(parts) }
 end
 
+-- The notes, over the cards that are drawn: `cards` has those, by id.
+local function noted(props: Props, state: State, layout: Layout, view: View, cards: { [string]: any }): any
+	local z = view.zoom
+	local function seen(x: number, y: number, w: number, h: number): any
+		return { x = (x - view.x) * z, y = (y - view.y) * z, w = w * z, h = h * z }
+	end
+	local frames: { any }, bottoms: { [number]: number } = {}, {}
+	for index, frame in layout.frames do
+		frames[index] = seen(frame.x, frame.y, frame.w, frame.h)
+		bottoms[frame.x] = math.max(bottoms[frame.x] or 0, frames[index].y + frames[index].h)
+	end
+	local boxes: { any } = {}
+	for id in cards do
+		local box = layout.boxes[id]
+		table.insert(boxes, seen(box.x, box.y, box.w, box.h))
+	end
+	local function card(id: string): any
+		local box = cards[id] and layout.boxes[id]
+		if not box then
+			return nil
+		end
+		local out = seen(box.x, box.y, box.w, box.h)
+		out.frame, out.bottom = frames[box.place], bottoms[layout.frames[box.place].x]
+		out.right, out.title = box.side ~= "left", cards[id].title
+		return out
+	end
+	local open: any = if props.open_notes then true else nil
+	for n, note in props.notes or {} do
+		if not open and note.id == state.note then
+			open = n
+		end
+	end
+	local place: any = map_notes {}
+	return place(props.notes, card, boxes, frames, state.width, state.height, open)
+end
+
 local function draw(props: Props, state: State): { any }
 	local layout = lay_out(props, state.width)
 	local v = view_of(state, layout)
 	local z, W, H = v.zoom, state.width, state.height
 	local near, notes, lit = focus(props)
+	local about: { [string]: boolean }, drawn: { [string]: Item } = {}, {}
+	for _, note in props.notes or {} do
+		about[note.id] = true
+	end
 	local function at(x: number, y: number): any
 		return { left = (x - v.x) * z, top = (y - v.y) * z }
 	end
@@ -357,7 +409,9 @@ local function draw(props: Props, state: State): { any }
 			for _, item in section.items do
 				local box = layout.boxes[item.id]
 				if shows(box.x, box.y, box.w, box.h) then
-					local tone = if item.tone == "warning" or item.tone == "danger" or item.tone == "success" or item.tone == "accent" then item.tone else nil
+					drawn[item.id] = item
+					local old, failed = item.reading == "old", item.reading == "failed"
+					local tone = if failed then "danger" elseif old then nil elseif item.tone == "warning" or item.tone == "danger" or item.tone == "success" or item.tone == "accent" then item.tone else nil
 					local detail = notes[item.id] or item.detail
 					local class = "system-map-card"
 					if item.store then
@@ -365,6 +419,16 @@ local function draw(props: Props, state: State): { any }
 					end
 					if tone == "warning" or tone == "danger" then
 						class ..= ` system-map-{tone}`
+					end
+					if about[item.id] then
+						class ..= " system-map-noted"
+					end
+					local value = if failed then "–" else item.value
+					local icon = READINGS[item.reading or ""] or item.icon
+					local label = if value and not failed then `{item.title} {value}` else item.title
+					local spoken = SPOKEN[item.reading or ""]
+					if spoken then
+						label ..= `, {spoken}`
 					end
 					table.insert(cards, ui.column {
 						class = class,
@@ -378,7 +442,7 @@ local function draw(props: Props, state: State): { any }
 						style = { radius = 9 * z, padding = { 7 * z, 10 * z } },
 						msg = { pick = item.id },
 						tooltip = item.tooltip,
-						accessibility_label = if detail then `{item.title}: {detail}` else item.title,
+						accessibility_label = if detail then `{label}: {detail}` else label,
 						ui.column {
 							grow = true,
 							gap = "none",
@@ -386,8 +450,8 @@ local function draw(props: Props, state: State): { any }
 							ui.row {
 								align = "center",
 								style = { gap = 7 * z },
-								if item.icon or item.store
-									then ui.icon { name = (item.icon or "database") :: any, size = size(13), tone = (tone or "muted") :: any }
+								if icon or item.store
+									then ui.icon { name = (icon or "database") :: any, size = size(13), tone = (tone or "muted") :: any }
 									else ui.row {
 										width = 7 * z,
 										height = 7 * z,
@@ -395,10 +459,12 @@ local function draw(props: Props, state: State): { any }
 										style = { radius = 999, background = tone or "muted-foreground" },
 									},
 								ui.text { item.title, weight = "semibold", size = size(14), truncate = true },
+								value and ui.spacer(),
+								value and ui.text { value, weight = "semibold", size = size(14), wrap = false, tone = (if old then "muted" elseif tone == "warning" or tone == "danger" then tone else nil) :: any },
 							},
 							detail and z >= 0.4 and ui.text { detail, tone = if tone == "danger" then "danger" else "muted", size = size(12.5), truncate = true },
-							item.points and #item.points > 1 and ui.column {
-								style = { padding = { top = 5 * z } },
+							item.points and #item.points > 1 and not failed and ui.column {
+								style = { padding = { top = 5 * z }, opacity = if old then 0.4 else 1 },
 								ui.line { points = item.points, height = (CHART - 8) * z, stroke = 1.25, class = "system-map-line" },
 							},
 						},
@@ -441,6 +507,7 @@ local function draw(props: Props, state: State): { any }
 	local function layer(children: { any }): any
 		return ui.column { float = "fill", gap = "none", table.unpack(children) }
 	end
+	local said = if props.notes and #props.notes > 0 then noted(props, state, layout, v, drawn) else { lines = {}, over = {} }
 	-- Always the same layers, so a press is still followed as the map pans.
 	return {
 		ui.column { float = "fill", gap = "none", #grid > 0 and ui.paths { paths = grid } },
@@ -448,7 +515,10 @@ local function draw(props: Props, state: State): { any }
 		layer(titles),
 		lines_layer(faint),
 		lines_layer(bright),
+		-- Under the cards: a note's line may pass one, never hide it.
+		lines_layer(said.lines),
 		layer(cards),
+		layer(said.over),
 	}
 end
 
@@ -505,13 +575,15 @@ return component {
 	title = "System Map",
 	category = "Data",
 	icon = "waypoints",
-	description = "Where a system runs and what talks to what: places as boxes in columns, their parts as cards with a state and a small chart, and lines that keep clear of the cards. Picking a card or a loop lights what it touches. It pans, zooms and fits.",
+	description = "Where a system runs and what talks to what: places as boxes in columns, their parts as cards with a state and a small chart, and lines that keep clear of the cards. Picking a card or a loop lights what it touches, and notes say something about a card. It pans, zooms and fits.",
 	when = "The parts of a real system by where they live (a laptop, a server, GitHub, outside services), some ten to eighty of them, and the code, data and signals between them. It places and routes everything itself. For up to ten parts on a grid you place, with moving tokens, use `flow-diagram`; for a diagram someone edits use `diagram-board`; for hundreds of like things in groups use `cluster-map`.",
 	props = {
 		["id"] = "the instance's id (its pan and zoom are kept under it)",
-		["places"] = "{ id, title, note? (at its top right), column? (from 0; else the shortest), off? (faded: offline), sections = { { title?, items = { { id, title, detail?, icon?, tone? (success, warning, danger, accent), store? (it holds data: drawn filled), wide? (a row of its own), points? (a small line under it), tooltip? } } } } }: items go two to a row. Ids are unique over all places",
+		["places"] = "{ id, title, note? (at its top right), column? (from 0; else the shortest), off? (faded: offline), sections = { { title?, items = { { id, title, detail?, icon?, tone? (success, warning, danger, accent), store? (it holds data: drawn filled), wide? (a row of its own), points? (a small line under it), value? (its figure, a string, at its top right), reading? = \"old\" | \"failed\" (the figure is not of now, or can't be read: say since when, or what to do, in `detail`), tooltip? } } } } }: items go two to a row. Ids are unique over all places",
 		["links"] = '{ from, to, kind? = "main" | "line" | "dashed" | "dotted", note? }: item ids; `note` is what the card at the other end says while one of them is picked ("written by the agent")',
 		["loops"] = "{ id, items = { ids } }: with a loop's id in `selected`, its cards and the lines between them are lit. The names to click are the window's own, such as `chips`",
+		["notes"] = "{ id, text, title? }: something to say about up to nine cards. Each gets a numbered pin, in order; a click on it opens its words, about ten, beside the card. Say the same in the chat, by number",
+		["open_notes"] = "true has the words of all notes on the map: for when no chat is beside it to say them",
 		["selected"] = "the id of the item or loop picked",
 		["columns"] = "how many columns of places (default: as many as can be read in its width, up to 3)",
 		["legend"] = 'what each kind of line is, { main = "Code", line = "Data", dashed = "Signals", dotted = "Requests" }',
@@ -528,6 +600,7 @@ return component {
 		[".system-map-store"] = { background = "secondary", border_color = "secondary" },
 		[".system-map-warning"] = { border_color = "warning" },
 		[".system-map-danger"] = { border_color = "danger" },
+		[".system-map-noted"] = { border_color = "accent" },
 		[".system-map-card:selected"] = { border_color = "foreground" },
 		[".system-map-line"] = { color = "muted-foreground" },
 		[".system-map-box"] = { background = "background", border = "all", border_color = "border", radius = 8, padding = 2 },
@@ -561,6 +634,7 @@ system_map {
 		{ from = "agent", to = "code", kind = "main", note = "gets code from Agent" },
 		{ from = "agent", to = "files", note = "written by Agent" },
 	},
+	notes = { { id = "agent", text = "Waits for an answer since 10:20." } },
 	loops = { { id = "ship", items = { "agent", "code" } } }, -- selected = "ship" lights it
 }
 -- update: msg.select is the card's id]],
@@ -579,6 +653,10 @@ system_map {
 		end
 		if msg.measured then
 			state.width, state.height = msg.width, msg.height
+			return state
+		elseif msg.note then
+			local note = (props.notes or {})[msg.note]
+			state.note = if note and note.id ~= state.note then note.id else nil
 			return state
 		elseif msg.pick then
 			return state, { { to = "parent", msg = { [props.event or "select"] = msg.pick } } }

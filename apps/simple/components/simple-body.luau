@@ -98,7 +98,7 @@ return component {
 			-- An activity covers Home. Stop watching the archive until it returns.
 			return ui.row {}
 		elseif props.custom then
-			return ui.mount { props.custom.id, id = "shown", props = { shown = true } }
+			return ui.mount { props.custom.id, id = "shown", props = { shown = true, alone = true } }
 		elseif state.home then
 			return simple_home { id = "home", start = state.start, service = service, width = width }
 		end

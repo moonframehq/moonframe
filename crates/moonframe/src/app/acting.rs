@@ -32,7 +32,12 @@ pub(crate) type Chosen = WindowId;
 /// Which main window work is for.
 #[derive(Clone, Debug, Default)]
 pub(crate) enum Which {
+    // keep-sorted start block=yes
     At(Chosen),
+    /// As [`Self::Showing`], of one that shows, whether or not it does so to
+    /// agents, or would if nothing was wrong with it.
+    #[cfg_attr(not(any(feature = "acp", feature = "chat")), allow(dead_code))]
+    Drawing(String),
     #[default]
     Front,
     /// The front one if it shows the mod of this name to agents, else
@@ -42,10 +47,7 @@ pub(crate) enum Which {
         allow(dead_code)
     )]
     Showing(String),
-    /// The same of one that shows, whether or not it does so to agents, or
-    /// would if nothing was wrong with it.
-    #[cfg_attr(not(any(feature = "acp", feature = "chat")), allow(dead_code))]
-    Drawing(String),
+    // keep-sorted end
 }
 
 impl Windows {
@@ -192,7 +194,22 @@ impl MoonframeApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        match self.workspace.view_act(name, reaches, reference, act)? {
+        let target = self.workspace.view_target(name, reaches, reference, act)?;
+        if let Some(question) = target.asks {
+            return Err(format!("the user has to say yes first: {question}"));
+        }
+        let acting = target.acting;
+        self.do_acting(acting, window, cx)
+    }
+
+    /// Does what an act on a view sends.
+    pub(crate) fn do_acting(
+        &mut self,
+        acting: Acting,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        match acting {
             Acting::Send { owner, action } => self.dispatch(&owner, &action, window, cx),
             Acting::Copy { owner, text, then } => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));

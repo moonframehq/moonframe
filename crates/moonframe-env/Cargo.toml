@@ -1,0 +1,25 @@
+[package]
+description            = "Environment variables and secrets the user keeps for the terminals and agents the app starts, and the `env` native provider that edits them"
+edition.workspace      = true
+license.workspace      = true
+name                   = "moonframe-env"
+publish.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[features]
+# The `env` native provider (`app.env`), which keeps the variables in the
+# `secrets` capability and lets the Settings page edit them. Without it, a
+# launch only reads what a provider of this build published.
+provider = ["dep:moonframe-core", "dep:moonframe-providers", "dep:tracing"]
+
+[dependencies]
+moonframe-core       = { optional = true, workspace = true }
+moonframe-providers  = { features = ["secrets"], optional = true, workspace = true }
+secrecy.workspace    = true
+serde_json.workspace = true
+tracing              = { optional = true, workspace = true }

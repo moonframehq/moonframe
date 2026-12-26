@@ -5,32 +5,43 @@
 //! - `look`: what each mod offers and tells, or one mod's view as roles and
 //!   names, each element with a `ref`;
 //! - `act`: a click, typing, a key or a choice in such a view;
+//! - `appear`: the name, color and cursor it shows itself with;
 //! - `run`: a mod's command. One that `asks` waits for the user's yes in a
 //!   dialog of the app's own, which says what it is about, however much the
 //!   agent may do unasked.
 //!
+//! An act shows before it happens: see `presence`. A control may ask the
+//! user first (`asks`), as a command does.
+//!
 //! An agent asks before each tool as its mode says; the chat provider's
-//! `builds` spares the user that. The server is a program of the agent's, so it asks the running app over a
-//! socket. A mod that offers nothing is out of reach, whatever is asked.
+//! `builds` spares the user that. The server is a program of the agent's, so
+//! it asks the running app over a socket. A mod that offers nothing is out of
+//! reach, whatever is asked.
 
 use {
     crate::{
         app::{Chosen, Which, Windows},
-        paths,
+        paths, presence,
     },
     gpui_kit::PromptLevel,
     moonframe_core::{AgentOffer, Data, ViewAct, agent_mod},
     moonframe_providers::mcp::{
+        pass::{pass, secret, write_private},
         socket::{self, Listening},
         stdio::Server,
     },
     serde::Deserialize,
     serde_json::{Value, json},
     std::{
+        collections::BTreeMap,
         fmt::Write as _,
         io::{BufRead, Write},
         path::{Path, PathBuf},
-        sync::{Mutex, mpsc},
+        sync::{
+            Mutex, OnceLock, PoisonError,
+            atomic::{AtomicBool, Ordering},
+            mpsc,
+        },
         time::{Duration, Instant},
     },
 };
@@ -48,6 +59,16 @@ const MAX_QUESTION: usize = 300;
 /// Most bytes of what one mod tells.
 const MAX_TOLD: usize = 32 * 1024;
 
+/// How long a frame may take to draw an element an agent goes to: a hidden
+/// window draws none.
+const DRAWN: Duration = Duration::from_millis(500);
+/// How long an act shows before it is done, and once [`FEW`] came one within
+/// [`IN_A_ROW`] of the other.
+const SHOWS: Duration = Duration::from_millis(420);
+const QUICK: Duration = Duration::from_millis(300);
+const FEW: u32 = 5;
+const IN_A_ROW: Duration = Duration::from_secs(8);
+
 /// Kept for the life of the app; the next launch takes its name over.
 static LISTENING: Mutex<Option<Listening>> = Mutex::new(None);
 
@@ -59,6 +80,45 @@ pub(crate) fn address() -> PathBuf {
     paths::user_folder().or_else(paths::user).hash(&mut hasher);
     moonframe_providers::profile().hash(&mut hasher);
     socket::address(&format!("app-{:016x}.sock", hasher.finish()))
+}
+
+/// The app's secret, which passes are made from: the same at each launch, as
+/// chats outlive the app. Read once, never on the window's thread.
+fn key() -> Result<&'static str, String> {
+    static KEY: OnceLock<String> = OnceLock::new();
+    if let Some(key) = KEY.get() {
+        return Ok(key);
+    }
+    let name = address().with_extension("key");
+    let name = name.file_name().ok_or("no name for the app's key")?;
+    let read = secret(&paths::state_dir().join(name))?;
+    Ok(KEY.get_or_init(|| read))
+}
+
+/// The server, as ACP lists one; `exe` is this program. For the agent of the
+/// chat that writes `window`, it names the file its pass is in, never the
+/// pass, as any process can list the arguments. With no window it speaks for
+/// no chat, and is held while any is.
+pub(crate) fn server(exe: &Path, window: Option<&str>) -> Option<Value> {
+    let path = address();
+    let mut args = vec![json!("mcp"), json!("app"), json!("--socket"), json!(path)];
+    if let Some(window) = window {
+        let file = path.with_extension(format!("{}.pass", pass("file", window)));
+        let written = key().and_then(|key| {
+            write_private(&file, &pass(key, window)).map_err(|error| error.to_string())
+        });
+        if let Err(error) = written {
+            tracing::warn!("{window}'s agent cannot say whose it is: {error}");
+            return None;
+        }
+        args.extend([
+            json!("--window"),
+            json!(window),
+            json!("--pass-file"),
+            json!(file),
+        ]);
+    }
+    Some(json!({ "name": SERVER, "command": exe, "args": args, "env": [] }))
 }
 
 /// Answers agents from now on, on threads of its own. Another run of the
@@ -99,12 +159,15 @@ pub(crate) fn listen(windows: Windows) {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "tool", content = "args", rename_all = "snake_case")]
 enum Asked {
+    // keep-sorted start block=yes
     Act(Act),
+    Appear(Appear),
     Look {
         #[serde(default, rename = "mod")]
         name: Option<String>,
     },
     Run(Run),
+    // keep-sorted end
 }
 
 #[derive(Debug, Deserialize)]
@@ -119,6 +182,16 @@ struct Act {
 }
 
 #[derive(Debug, Deserialize)]
+struct Appear {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    color: Option<String>,
+    #[serde(default)]
+    cursor: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 struct Run {
     /// The mod whose command it is: the app's own when it names none.
     #[serde(default, rename = "mod")]
@@ -128,15 +201,44 @@ struct Run {
     value: Option<String>,
 }
 
+/// The window of the chat whose agent asks, which its pass proves: empty for
+/// one that names none. Pause and Stop go by it.
+fn asker(line: &str, key: impl FnOnce() -> Result<&'static str, String>) -> Result<String, String> {
+    #[derive(Deserialize)]
+    struct By {
+        #[serde(default)]
+        by: String,
+        #[serde(default)]
+        pass: String,
+    }
+    let By { by, pass: shown } = serde_json::from_str(line).map_err(|error| error.to_string())?;
+    if !by.is_empty() && shown != pass(key()?, &by) {
+        return Err("this chat's tools are from another app; start a new chat".to_owned());
+    }
+    Ok(by)
+}
+
 fn answer(windows: &Windows, line: &str) -> Value {
-    let told = serde_json::from_str::<Asked>(line)
-        .map_err(|error| error.to_string())
-        .and_then(|asked| match asked {
-            Asked::Look { name: None } => offers(windows),
-            Asked::Look { name: Some(name) } => look(windows, Which::Showing(name.clone()), name),
-            Asked::Act(asked) => act(windows, asked),
-            Asked::Run(asked) => run(windows, asked),
-        });
+    let asked = asker(line, key).and_then(|who| {
+        let asked = serde_json::from_str::<Asked>(line).map_err(|error| error.to_string())?;
+        Ok((who, asked))
+    });
+    let told = asked.and_then(|(who, asked)| match asked {
+        Asked::Look { name: None } => offers(windows),
+        Asked::Look { name: Some(name) } => look(windows, Which::Showing(name.clone()), name),
+        Asked::Act(asked) => act(windows, &who, asked),
+        Asked::Appear(asked) => presence::pick(
+            &who,
+            asked.name.as_deref(),
+            asked.color.as_deref(),
+            asked.cursor.as_deref(),
+        ),
+        Asked::Run(asked) => {
+            let of = asked.name.clone();
+            let of = of.unwrap_or_else(|| moonframe_core::SHELL.to_owned());
+            may_act(windows, &who, Which::Front, of).and_then(|()| run(windows, &who, asked))
+        },
+    });
     match told {
         Ok(text) => json!({ "text": text }),
         Err(error) => json!({ "error": error }),
@@ -200,23 +302,93 @@ fn look(windows: &Windows, which: Which, asked: String) -> Result<String, String
     Ok(text)
 }
 
-fn act(windows: &Windows, asked: Act) -> Result<String, String> {
-    let act = ViewAct::named(&asked.action, asked.value)?;
-    let name = asked.name.clone();
-    let ((), window) = windows.on(
-        Which::Showing(asked.name.clone()),
-        WAIT,
-        move |app, window, cx| {
-            let (name, may) = app.agent_view(&asked.name)?;
-            let reach = |owner: &str| may.contains(agent_mod(owner));
-            app.act_on_view(&name, &reach, &asked.reference, &act, window, cx)
-        },
-    )?;
+/// Waits until the user lets `who` act, whose pill they do that with.
+fn may_act(windows: &Windows, who: &str, which: Which, of: String) -> Result<(), String> {
+    if presence::is_held(who) {
+        let who = who.to_owned();
+        // Without a window there is nobody to ask, which the hold says.
+        let _ = windows.on(which, WAIT, move |app, _, cx| {
+            app.agent_waits(&who, &of, cx);
+            Ok(())
+        });
+    }
+    presence::may_act(who)
+}
+
+fn act(windows: &Windows, who: &str, asked: Act) -> Result<String, String> {
+    let of = asked.name.clone();
+    may_act(windows, who, Which::Showing(of.clone()), of)?;
+    unasked()?;
+    let act = ViewAct::named(&asked.action, asked.value.clone())?;
+    let Act {
+        name, reference, ..
+    } = asked;
+    let to = (who.to_owned(), name.clone(), reference.clone(), act.clone());
+    let ((plan, seen), window) =
+        windows.on(Which::Showing(name.clone()), WAIT, move |app, _, cx| {
+            app.agent_goes(&to.0, &to.1, &to.2, &to.3, cx)
+        })?;
+    if let Err(error) = agreed(windows, window, who, &plan, asked.value.as_deref(), seen) {
+        // With the window gone, so is the pointer.
+        let _ = windows.on(Which::At(window), WAIT, |app, _, cx| {
+            app.agent_rests(cx);
+            Ok(())
+        });
+        return Err(error);
+    }
+    let (who, of) = (who.to_owned(), name.clone());
+    windows.on(Which::At(window), WAIT, move |app, window, cx| {
+        app.agent_acts(&who, (&of, &reference, &act), &plan, window, cx)
+    })?;
     // In a turn of its own, after what the act set off.
     look(windows, Which::At(window), name)
 }
 
-fn run(windows: &Windows, asked: Run) -> Result<String, String> {
+/// Whether the agent may do what its pointer went to: the user had time to
+/// see it, and said yes where that asks.
+fn agreed(
+    windows: &Windows,
+    window: Chosen,
+    who: &str,
+    plan: &presence::Plan,
+    value: Option<&str>,
+    seen: Option<mpsc::Receiver<bool>>,
+) -> Result<(), String> {
+    // Someone watches: time to see where it goes, and to say no.
+    if seen.is_some_and(|seen| seen.recv_timeout(DRAWN).unwrap_or(false)) {
+        std::thread::sleep(pace(who));
+    }
+    presence::may_act(who)?;
+    if let Some(question) = &plan.asks {
+        let about = "It is about to click this in the window.";
+        let with = plan.shown(value);
+        confirmed(windows, window, question, about, with)?;
+        // They may have pressed Stop since.
+        presence::may_act(who)?;
+    } else {
+        unasked()?;
+    }
+    Ok(())
+}
+
+/// How long an act shows before it is done: less once the user has seen a
+/// few in a row.
+fn pace(who: &str) -> Duration {
+    static LAST: Mutex<BTreeMap<String, (Instant, u32)>> = Mutex::new(BTreeMap::new());
+    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    let now = Instant::now();
+    last.retain(|_, (at, _)| now.saturating_duration_since(*at) < IN_A_ROW);
+    let (at, count) = last.entry(who.to_owned()).or_insert((now, 0));
+    *at = now;
+    *count += 1;
+    if *count > FEW {
+        QUICK
+    } else {
+        SHOWS
+    }
+}
+
+fn run(windows: &Windows, who: &str, asked: Run) -> Result<String, String> {
     let name = asked
         .name
         .unwrap_or_else(|| moonframe_core::SHELL.to_owned());
@@ -227,9 +399,13 @@ fn run(windows: &Windows, asked: Run) -> Result<String, String> {
     })?;
     if let Some((question, about)) = &question {
         confirmed(windows, window, question, about, value.as_deref())?;
+        presence::may_act(who)?;
+    } else {
+        unasked()?;
     }
-    let of = name.clone();
+    let (of, who) = (name.clone(), who.to_owned());
     windows.on(Which::At(window), WAIT, move |app, _, cx| {
+        presence::still_may_act(&who)?;
         // The yes is for what was asked: what it is about may have changed
         // since, or the mod itself.
         if app.agent_question(&name, &command, value.as_deref()) != question {
@@ -243,6 +419,33 @@ fn run(windows: &Windows, asked: Run) -> Result<String, String> {
         || "Done.".to_owned(),
         |offer| format!("Done.\n{}", described(offer)),
     ))
+}
+
+/// The user has a question before them.
+static ASKING: AtomicBool = AtomicBool::new(false);
+
+struct Asking;
+
+impl Asking {
+    fn begin() -> Self {
+        ASKING.store(true, Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        ASKING.store(false, Ordering::SeqCst);
+    }
+}
+
+/// An error while the user answers a question: no other agent changes then
+/// what it is about.
+fn unasked() -> Result<(), String> {
+    if ASKING.load(Ordering::SeqCst) {
+        return Err("the user is being asked something: wait for their answer".to_owned());
+    }
+    Ok(())
 }
 
 /// Asks the user `question` over their window: an error unless they say
@@ -273,6 +476,7 @@ fn confirmed(
     }
     let question = question.to_owned();
     let (tell, told) = mpsc::channel();
+    let _asking = Asking::begin();
     windows.on(Which::At(window), WAIT, move |_, window, cx| {
         let answers = &["Yes", "No"];
         let answer = window.prompt(PromptLevel::Warning, &question, Some(&detail), answers, cx);
@@ -289,8 +493,16 @@ fn confirmed(
     Err("the user said no".to_owned())
 }
 
-/// `moonframe mcp app --socket PATH`: the server, until `input` ends.
-pub(crate) fn serve(path: &Path, input: impl BufRead, output: impl Write) -> std::io::Result<()> {
+/// `moonframe mcp app --socket PATH [--window NAME --pass-file FILE]`: the
+/// server, for the agent of the chat with that window, whose `pass` it shows,
+/// until `input` ends.
+pub(crate) fn serve(
+    path: &Path,
+    window: &str,
+    pass: &str,
+    input: impl BufRead,
+    output: impl Write,
+) -> std::io::Result<()> {
     let server = Server {
         name: SERVER,
         version: env!("CARGO_PKG_VERSION"),
@@ -302,7 +514,7 @@ pub(crate) fn serve(path: &Path, input: impl BufRead, output: impl Write) -> std
         } else {
             args.clone()
         };
-        let line = json!({ "tool": tool, "args": args }).to_string();
+        let line = json!({ "tool": tool, "args": args, "by": window, "pass": pass }).to_string();
         let told = socket::ask(path, &line).map_err(|_| "the app is not open".to_owned())?;
         let told: Value =
             serde_json::from_str(&told).map_err(|_| "the app gave no answer".to_owned())?;
@@ -333,7 +545,7 @@ fn tools() -> Value {
         },
         {
             "name": "act",
-            "description": "Do to an element of the app what the user would: click it, fill a field, press a key on it, or select an option by its name. Answers with how that part then looks.",
+            "description": "Do to an element of the app what the user would: click it, fill a field, press a key on it, or select an option by its name. The user sees your pointer go there first, and can pause you. Answers with how that part then looks.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -345,6 +557,19 @@ fn tools() -> Value {
                 "required": ["mod", "ref", "action"],
             },
             "annotations": { "readOnlyHint": false, "openWorldHint": false },
+        },
+        {
+            "name": "appear",
+            "description": "Choose how the user sees you when you use the app: do it once, before your first `act`, if you like. Without it you are `Agent`.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": text("What your pointer is called, at most 24 letters. Never the user's name"),
+                    "color": { "type": "string", "enum": presence::COLORS.iter().map(|(name, ..)| *name).collect::<Vec<_>>() },
+                    "cursor": { "type": "string", "enum": presence::CURSORS.iter().map(|(name, _)| *name).collect::<Vec<_>>() },
+                },
+            },
+            "annotations": { "readOnlyHint": true, "openWorldHint": false },
         },
         {
             "name": "run",
@@ -370,6 +595,20 @@ mod tests {
         }
         let look = json!({ "tool": "look", "args": {} }).to_string();
         assert!(serde_json::from_str::<Asked>(&look).is_ok());
+    }
+
+    #[test]
+    fn an_agent_speaks_for_a_chat_only_with_its_pass() {
+        let key = || Ok("secret");
+        let line = |by: &str, pass: &str| json!({ "tool": "look", "by": by, "pass": pass });
+        let who = |line: Value| asker(&line.to_string(), key);
+        let own = pass("secret", "window-1");
+        assert_eq!(who(line("window-1", &own)).unwrap(), "window-1");
+        assert!(who(line("window-2", &own)).is_err());
+        assert!(who(json!({ "tool": "look", "by": "window-2" })).is_err());
+        // One that names nobody is nobody, whom any hold holds.
+        assert_eq!(who(json!({ "tool": "look" })).unwrap(), "");
+        assert!(asker("nonsense", key).is_err());
     }
 
     #[test]

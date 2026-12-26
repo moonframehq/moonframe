@@ -4,6 +4,9 @@
 
 use std::{fs, io::ErrorKind, path::Path};
 
+#[path = "settings/config.rs"]
+pub(crate) mod config;
+
 /// The theme picked before light and dark kept one each: read once, to
 /// carry it over.
 pub(crate) const THEME: &str = "theme";
@@ -69,6 +72,18 @@ fn save_values<'a>(
     path: &Path,
     entries: impl IntoIterator<Item = (&'a str, toml::Value)>,
 ) -> Result<(), String> {
+    update(path, |table| {
+        for (key, value) in entries {
+            table.insert(key.to_owned(), value);
+        }
+        Ok(())
+    })
+}
+
+fn update(
+    path: &Path,
+    edit: impl FnOnce(&mut toml::Table) -> Result<(), String>,
+) -> Result<(), String> {
     let mut table = match fs::read_to_string(path) {
         Ok(text) => text
             .parse::<toml::Table>()
@@ -76,9 +91,7 @@ fn save_values<'a>(
         Err(error) if error.kind() == ErrorKind::NotFound => toml::Table::new(),
         Err(error) => return Err(format!("cannot read {}: {error}", path.display())),
     };
-    for (key, value) in entries {
-        table.insert(key.to_owned(), value);
-    }
+    edit(&mut table)?;
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder).map_err(|error| format!("{}: {error}", folder.display()))?;
     }

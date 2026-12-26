@@ -1,5 +1,6 @@
 //! Measures the hot paths added for modifier-gated pane moves (`carry_on`,
-//! `app.modifiers`, and `Pointer` carry/accept message construction):
+//! `app.modifiers`, `Pointer` carry/accept message construction, and the
+//! check that keeps a received window's drags within it):
 //!
 //!   cargo bench --locked -p moonframe-core --bench carry_modifiers_bench
 
@@ -236,11 +237,49 @@ fn bench_pointer_messages() -> BenchResult {
     Ok(())
 }
 
+/// `entries::carries_to`, which each move over an accepting element and each
+/// drop run before anything is sent. Timed per 1,000 calls, as one call is
+/// below the clock's resolution.
+fn bench_carries_to() -> BenchResult {
+    let pairs = [
+        ("shell/panes#main", "shell/panes#side/tabs#top"),
+        (
+            "received:example-move",
+            "received:example-move/kanban-column#todo",
+        ),
+        ("received:example-move/board-card#van", "shell"),
+        ("demo:x/received:trip#1/tabs#top", "demo:x/received:trip#1"),
+    ];
+    let (iterations, batch) = (2_000usize, 1_000usize);
+    let mut samples = Vec::with_capacity(iterations);
+    for _ in 0..iterations {
+        let t0 = Instant::now();
+        for i in 0..batch {
+            let (from, to) = pairs[i % pairs.len()];
+            std::hint::black_box(moonframe_core::entries::carries_to(
+                std::hint::black_box(from),
+                std::hint::black_box(to),
+            ));
+        }
+        samples.push(t0.elapsed());
+    }
+    let stats = summarize(&mut samples);
+    println!(
+        "[4] entries::carries_to x{batch} (n={iterations}): p50={}  p95={}  p99={}  max={}",
+        fmt_dur(stats.p50),
+        fmt_dur(stats.p95),
+        fmt_dur(stats.p99),
+        fmt_dur(stats.max),
+    );
+    Ok(())
+}
+
 fn main() -> BenchResult {
     println!("=== moonframe-core carry & modifiers benchmark ===");
     bench_view_eval("[1a] 4-pane view eval (plain carry)", false)?;
     bench_view_eval("[1b] 4-pane view eval (carry_on + app.modifiers)", true)?;
     bench_modifier_toggle()?;
     bench_pointer_messages()?;
+    bench_carries_to()?;
     Ok(())
 }

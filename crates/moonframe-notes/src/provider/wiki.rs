@@ -43,8 +43,8 @@
 use {
     super::session::VaultSession,
     crate::{
-        Actor, Error, History, Saved, briefing, proposals,
-        wiki::{self, Touched},
+        Actor, ChangeKind, Error, History, Saved, briefing, proposals,
+        wiki::{self, Operation, Touched},
     },
     serde::{Deserialize, Serialize},
     serde_json::{Value, json},
@@ -126,7 +126,7 @@ pub(super) struct Proposed {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(super) struct Run {
     pub id: String,
-    pub op: String,
+    pub op: Operation,
     pub title: String,
     pub day: String,
     pub started_ms: u64,
@@ -195,6 +195,14 @@ fn read(vault: &VaultSession, path: &str) -> Result<Option<String>, Error> {
         Err(Error::NotFound(_)) => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+/// What writing a file whose text was `before` does to it.
+fn written(before: Option<&str>) -> ChangeKind {
+    if before.is_some() {
+        return ChangeKind::Modified;
+    }
+    ChangeKind::Added
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -274,9 +282,9 @@ fn begin(
     title: &str,
     today: &str,
 ) -> Result<Value, Error> {
-    if !matches!(op, "brief" | "ingest" | "lint" | "query") {
+    let Some(op) = Operation::parse(op) else {
         return Err(Error::Invalid(format!("no wiki operation {op:?}")));
-    }
+    };
     if title.is_empty() || title.len() > 400 {
         return Err(Error::Invalid("a run needs a title".to_string()));
     }
@@ -310,7 +318,7 @@ fn begin(
     vault.hold_wiki(true);
     runs.push(Run {
         id: id.clone(),
-        op: op.to_string(),
+        op,
         title: title.to_string(),
         day: today.to_string(),
         started_ms: now,
@@ -434,9 +442,9 @@ fn settle(
             }
         }
         let change = match (&before, &after) {
-            (None, _) => "added",
-            (Some(_), None) => "deleted",
-            (Some(_), Some(_)) => "modified",
+            (None, _) => ChangeKind::Added,
+            (Some(_), None) => ChangeKind::Deleted,
+            (Some(_), Some(_)) => ChangeKind::Modified,
         };
         if let Some(after) = &after {
             warnings.extend(wiki::provenance_problems(&path, after));
@@ -447,10 +455,7 @@ fn settle(
                 }
             }
         }
-        pages.push(Touched {
-            path,
-            change: change.to_string(),
-        });
+        pages.push(Touched { path, change });
     }
     Ok(pages)
 }
@@ -472,7 +477,7 @@ fn finish(
     let head = history(vault)?.head_oid()?;
     let mut warnings = Vec::new();
     let mut pages = settle(vault, id, &head, &mut warnings)?;
-    let message = wiki::commit_message(&runs[at].op, &runs[at].title);
+    let message = wiki::commit_message(runs[at].op, &runs[at].title);
     // A run cut short leaves its drafts unproposed.
     if !abandon {
         let reason = format!("Drafted by the run {message}");
@@ -483,14 +488,14 @@ fn finish(
     let changed = pages.iter().any(|page| page.path != "log.md") || !proposals.is_empty();
     // What it tried and was refused (a page it deleted) is shown too.
     let noted = changed || !warnings.is_empty();
-    if !noted && (abandon || runs[at].op == "query") {
+    if !noted && (abandon || runs[at].op == Operation::Query) {
         runs[at].status = Status::Dropped;
         return Ok(json!({ "dropped": true, "run": id }));
     }
     let mut proposed: Vec<String> = proposals.iter().map(|p| p.path.clone()).collect();
     proposed.sort();
     proposed.dedup();
-    let entry = wiki::log_entry(today, &runs[at].op, &runs[at].title, &pages, &proposed);
+    let entry = wiki::log_entry(today, runs[at].op, &runs[at].title, &pages, &proposed);
     let log = read(vault, "log.md")?;
     vault.write_unrecorded(
         "log.md",
@@ -500,12 +505,7 @@ fn finish(
     if !pages.iter().any(|page| page.path == "log.md") {
         pages.push(Touched {
             path: "log.md".to_string(),
-            change: if log.is_some() {
-                "modified"
-            } else {
-                "added"
-            }
-            .to_string(),
+            change: written(log.as_deref()),
         });
     }
     let run = &mut runs[at];
@@ -574,7 +574,7 @@ fn salvage(vault: &VaultSession, runs: &mut [Run], id: &str, why: &str) -> Resul
     let mut warnings = Vec::new();
     let pages = settle(vault, id, &head, &mut warnings)?;
     let paths: Vec<&str> = pages.iter().map(|page| page.path.as_str()).collect();
-    let message = format!("{} (cut short)", wiki::commit_message(&run.op, &run.title));
+    let message = format!("{} (cut short)", wiki::commit_message(run.op, &run.title));
     run.commit = if paths.is_empty() {
         None
     } else {
@@ -601,7 +601,7 @@ fn salvage(vault: &VaultSession, runs: &mut [Run], id: &str, why: &str) -> Resul
 /// for review. When not, its log entry goes, as a cut-short run leaves none.
 fn finished(vault: &VaultSession, run: &mut Run) -> Result<bool, Error> {
     let history = history(vault)?;
-    let message = wiki::commit_message(&run.op, &run.title);
+    let message = wiki::commit_message(run.op, &run.title);
     let mut meant: Vec<String> = run.pages.iter().map(|page| page.path.clone()).collect();
     meant.sort();
     // Back from the newest commit to the one the run was recorded against:
@@ -727,7 +727,7 @@ fn accept(
     if run.accept_parent.is_none() {
         run.accept_parent = parent.clone();
     }
-    let message = format!("Accept {}", wiki::commit_message(&run.op, &run.title));
+    let message = format!("Accept {}", wiki::commit_message(run.op, &run.title));
     let mut applied: Vec<String> = Vec::new();
     let mut failed = false;
     for (file, proposal) in proposals::proposal_files(vault.root(), Some(id))? {
@@ -849,7 +849,7 @@ fn take_back(
     } else {
         "Undo"
     };
-    let message = format!("{verb} {}", wiki::commit_message(&run.op, &run.title));
+    let message = format!("{verb} {}", wiki::commit_message(run.op, &run.title));
     // The person's pages first, as they were before the proposals they
     // accepted, the newest accept first, each page once per accept; then
     // the run's own pages, as they were before it. Each group is committed

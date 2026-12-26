@@ -274,3 +274,48 @@ fn herdr_core_keeps_the_document() {
     );
     assert_eq!(resaved, Ok(Some(document)));
 }
+
+/// A terminal's variables reach its tmux session as written, through a
+/// private file rather than tmux's command line.
+#[test]
+fn a_tmux_terminal_gets_its_variables_unchanged() {
+    let Some(tmux) = Tmux::find() else {
+        eprintln!("tmux is not installed; skipped");
+        return;
+    };
+    let socket = format!("moonframe-test-env-{}", std::process::id());
+    let tmux = tmux.on_socket(&socket);
+    let value = "it's \"q\" $HOME #{pane_id} ~ a\\b\nline two";
+    let open = Open {
+        key: "test/env".into(),
+        cwd: None,
+        size: Size::default(),
+        env: vec![("SECRET_X".into(), value.into())],
+    };
+    let opened = tmux.open(&open).map(drop);
+    // What the shell itself has: tmux's own `show-environment` escapes
+    // some characters as it prints, differently from one version to another.
+    let out = std::env::temp_dir().join(format!("moonframe-test-env-{}", std::process::id()));
+    let line = format!("printf %s \"$SECRET_X\" > '{}'", out.display());
+    let _ = Command::new("tmux")
+        .args(["-L", &socket, "send-keys", "-t", "test+env", "-l", &line])
+        .status();
+    let _ = Command::new("tmux")
+        .args(["-L", &socket, "send-keys", "-t", "test+env", "Enter"])
+        .status();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut seen = String::new();
+    while Instant::now() < deadline {
+        seen = std::fs::read_to_string(&out).unwrap_or_default();
+        if seen == value {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = Command::new("tmux")
+        .args(["-L", &socket, "kill-server"])
+        .status();
+    let _ = std::fs::remove_file(&out);
+    opened.unwrap();
+    assert_eq!(seen, value);
+}

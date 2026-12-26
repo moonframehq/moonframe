@@ -28,9 +28,16 @@ original_keychains=()
 while IFS= read -r line; do
     [[ $line =~ \"(.*)\" ]] && original_keychains+=("${BASH_REMATCH[1]}")
 done < <(security list-keychains -d user)
+waits=() # the notarizations under way
 cleanup() {
-    local status=$?
+    local status=$? pid
     trap - EXIT
+    # They read files deleted below. Each is a shell and the command it runs.
+    for pid in ${waits[@]+"${waits[@]}"}; do
+        # shellcheck disable=SC2046 # one word for each process
+        kill "$pid" $(pgrep -P "$pid") 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+    done
     security list-keychains -d user -s "${original_keychains[@]}" || status=1
     [[ ! -e $keychain ]] || security delete-keychain "$keychain" || status=1
     rm -rf -- "$tmp"
@@ -85,25 +92,40 @@ apple() {
     return 1
 }
 notarize() {
+    local answer=$1.json
     apple notarytool submit "$1" --key "$tmp/AuthKey.p8" --key-id "$APPLE_API_KEY_ID" \
-        --issuer "$APPLE_API_ISSUER_ID" --wait --output-format json > "$tmp/notary.json"
-    jq -e '.status == "Accepted"' "$tmp/notary.json" >/dev/null \
-        || { cat "$tmp/notary.json" >&2; echo "notarization was not accepted" >&2; exit 1; }
+        --issuer "$APPLE_API_ISSUER_ID" --wait --output-format json > "$answer" || return 1
+    jq -e '.status == "Accepted"' "$answer" >/dev/null \
+        || { cat "$answer" >&2; echo "$(basename "$1"): notarization was not accepted" >&2; return 1; }
 }
 ditto -c -k "$tmp/bundle" "$tmp/apps.zip"
 notarize "$tmp/apps.zip"
 
+# Apple takes over a minute for each disk image, so they all wait at once.
+# Each still starts as soon as it is made, one after the other: hdiutil
+# fails now and then when two run together.
+images=()
 for app in "${apps[@]}"; do
     apple stapler staple "$app"
     spctl --assess --type execute --verbose=2 "$app"
     title=$(basename "$app" .app)
-    dmg="$title-$version-universal-apple-darwin.dmg"
-    dmg=$out/${dmg// /-}
-    [[ ! -e $dmg ]] || { echo "refusing to overwrite $dmg" >&2; exit 1; }
     staged=$tmp/${title// /-}.dmg
     scripts/release/make-app-dmg.sh "$app" "$staged" >/dev/null
     sign "$staged"
-    notarize "$staged"
+    notarize "$staged" &
+    waits+=($!)
+    images+=("$staged")
+done
+failed=0
+for pid in "${waits[@]}"; do
+    wait "$pid" || failed=1
+done
+waits=()
+[[ $failed == 0 ]] || { echo "not every disk image was notarized" >&2; exit 1; }
+
+for staged in "${images[@]}"; do
+    dmg=$out/$(basename "$staged" .dmg)-$version-universal-apple-darwin.dmg
+    [[ ! -e $dmg ]] || { echo "refusing to overwrite $dmg" >&2; exit 1; }
     apple stapler staple "$staged"
     spctl --assess --type open --context context:primary-signature --verbose=2 "$staged"
     chmod 644 "$staged"

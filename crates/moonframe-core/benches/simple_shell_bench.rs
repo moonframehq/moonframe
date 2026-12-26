@@ -3,6 +3,7 @@
 //! the activity bar shown, with its chat panel open or not:
 //!
 //!   cargo bench --locked -p moonframe-core --bench simple_shell_bench
+//!   cargo bench --locked -p moonframe-core --bench simple_shell_bench -- unread
 //!
 //! `MOONFRAME_SIMPLE_REPO=DIR` loads `app` and `examples` of another
 //! checkout, so two versions can be measured back to back with one build.
@@ -102,10 +103,16 @@ enum Scene {
     AppShown,
     Chat,
     Home,
+    Unread,
     // keep-sorted end
 }
 
 fn bench(label: &str, chats: usize, signed_in: Option<usize>, scene: Scene) -> BenchResult {
+    if let Some(filter) = std::env::args().skip(1).find(|arg| !arg.starts_with('-'))
+        && !label.contains(&filter)
+    {
+        return Ok(());
+    }
     let repo = std::env::var_os("MOONFRAME_SIMPLE_REPO").map_or(
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."),
         PathBuf::from,
@@ -172,6 +179,14 @@ fn bench(label: &str, chats: usize, signed_in: Option<usize>, scene: Scene) -> B
     let mut views = 0;
     for step in 0..WARMUP + ITERATIONS {
         let mut value = service(chats, step % 200 + 1);
+        if matches!(scene, Scene::Unread)
+            && let Data::Map(fields) = &mut value
+        {
+            fields.insert(
+                "history".to_owned(),
+                Data::map([("unread", Data::Integer(2))]),
+            );
+        }
         if apps && let Data::Map(fields) = &mut value {
             let kept = (1..=APPS).map(|number| Data::from(format!("window-{number}").as_str()));
             let bar = Data::map([("kept", Data::List(kept.collect()))]);
@@ -225,6 +240,7 @@ fn main() -> BenchResult {
             Scene::Chat,
         )?;
     }
+    bench("50 chats, two unread", 50, None, Scene::Unread)?;
     bench("50 chats, 12 apps in the bar", 50, None, Scene::Apps)?;
     bench("50 chats, an app shown", 50, None, Scene::AppShown)?;
     bench(

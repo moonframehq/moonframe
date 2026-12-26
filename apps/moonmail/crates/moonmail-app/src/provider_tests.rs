@@ -228,19 +228,30 @@ fn assistant_follows_calendar_view_suggestions_and_context() -> Result<()> {
             .is_some_and(|events| events.iter().any(|e| e["title"] == "Drawings review")),
         "Year view app_state still exposes cached events for the assistant"
     );
-    assert!(AGENT_ACTIONS.contains(&"calendar_jump"));
+    assert!(AGENT_ACTIONS.contains(&Action::CalendarJump));
     for user_only in [
-        "calendar_attach",
-        "calendar_connect",
-        "calendar_invite",
-        "calendar_accept",
-        "calendar_mail_accept",
+        Action::CalendarAttach,
+        Action::CalendarConnect,
+        Action::CalendarInvite,
+        Action::CalendarAccept,
+        Action::CalendarMailAccept,
     ] {
         assert!(
             !AGENT_ACTIONS.contains(&user_only),
             "{user_only} must stay user-only"
         );
     }
+    // Each needs a grant of its own, and naming one is not enough to allow it.
+    for action in AGENT_ACTIONS {
+        assert!(
+            crate::agent::access::app_action_capability(*action).is_some(),
+            "{action} has no capability"
+        );
+    }
+    assert!(
+        !AGENT_ACTIONS.contains(&Action::Queue),
+        "sending asks first"
+    );
 
     let mut workspace = ui_workspace()?;
     workspace.set_host("mail", data(mail.snapshot()?));

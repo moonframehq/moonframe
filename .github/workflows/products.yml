@@ -26,10 +26,16 @@ on:
         required: false
         type: string
         default: ''
-      # Prefix of the uploaded artifacts' names. A release runs inside CI's
-      # run of the push, beside CI's own package jobs: its artifacts need
-      # names of their own, or the two would clash and mix.
+      # Prefix of the uploaded artifacts' names. Products are released in
+      # Moonframe's own release run: their artifacts need names of their own,
+      # or the two would clash and mix.
       artifact_prefix:
+        required: false
+        type: string
+        default: ''
+      # The release's number (scripts/release/stamp-version.py). Empty, the
+      # packages have the versions the manifests state.
+      number:
         required: false
         type: string
         default: ''
@@ -80,8 +86,10 @@ jobs:
         include: ${{ fromJSON(inputs.matrix || needs.select.outputs.matrix) }}
     name: ${{ matrix.app }} / ${{ matrix.task }} / ${{ matrix.runner }}
     # Moonmail's macOS test stays hosted: its S/MIME step needs a disposable
-    # Mac (apps/moonmail/scripts/test-smime-vm.sh), and ours are kept.
-    runs-on: ${{ fromJSON(matrix.task == 'test' && matrix.runner == 'macos-15' && matrix.app != 'moonmail' && inputs.macos || matrix.task == 'test' && matrix.runner == 'ubuntu-24.04-arm' && inputs.linux_arm || matrix.task == 'test' && matrix.runner == 'ubuntu-24.04' && inputs.linux || toJSON(matrix.runner)) }}
+    # Mac (apps/moonmail/scripts/test-smime-vm.sh), and ours are kept. So does
+    # its x86 Linux test: writer_latency times synced disk writes, and our VMs
+    # share their host's disk with other builds.
+    runs-on: ${{ fromJSON(matrix.task == 'test' && matrix.runner == 'macos-15' && matrix.app != 'moonmail' && inputs.macos || matrix.task == 'test' && matrix.runner == 'ubuntu-24.04-arm' && inputs.linux_arm || matrix.task == 'test' && matrix.runner == 'ubuntu-24.04' && matrix.app != 'moonmail' && inputs.linux || toJSON(matrix.runner)) }}
     timeout-minutes: 90
     permissions:
       contents: read
@@ -103,6 +111,13 @@ jobs:
       - name: Clean the self-hosted checkout but its build
         if: runner.environment == 'self-hosted'
         run: scripts/ci-clean-self-hosted.sh
+      - name: Give the build its release's version
+        if: inputs.number != ''
+        env:
+          NUMBER: ${{ inputs.number }}
+        run: |
+          python=$(command -v python3 || command -v python)
+          "$python" -B scripts/release/stamp-version.py "$NUMBER"
       # Only for speed: a runner whose Defender service is down still builds.
       - name: Stop Windows Defender scanning the build
         if: runner.os == 'Windows'

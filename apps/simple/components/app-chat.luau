@@ -271,7 +271,7 @@ return component {
 	build = function(props: Props, state: State, app: any)
 		local open = props.open
 		local how = open and state.open[open.id]
-		local shown = open and ui.mount { open.id, id = "shown", props = { shown = true, chat_key = state.key } }
+		local shown = open and ui.mount { open.id, id = "shown", props = { shown = true, alone = not how, chat_key = state.key } }
 		-- The chats still starting that the panel doesn't show.
 		local starting: { any } = {}
 		for id, title in state.pending do
