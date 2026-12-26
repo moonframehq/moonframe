@@ -211,6 +211,7 @@ fn it_draws_nothing_that_reaches_past_it() {
         r#"ui.mount { "listener", id = "a" }"#,
         r#"ui.region "left""#,
         r#"ui.row { carry = { file_drag = true, path = "/etc/hosts" }, ui.text "x" }"#,
+        r#"ui.row { accept = "over", to = "browser", drop = { drop_into = "/etc" }, ui.text "x" }"#,
         r#"ui.terminal { id = "sh" }"#,
         r#"ui.view { name = "diagram" }"#,
     ] {

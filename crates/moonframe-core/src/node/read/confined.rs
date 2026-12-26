@@ -82,6 +82,21 @@ pub(super) fn node(node: &Node, cx: &Cx) -> Result<(), Error> {
                 .key("carry")
                 .fail("nothing can be dragged out of a window someone sent"))
         },
+        // Files hovered over it would have the app's file browser open a
+        // folder and copy them where the window says.
+        Node::Stack(stack)
+            if stack.pointer.as_ref().is_some_and(|pointer| {
+                pointer.to.as_deref() == Some("browser")
+                    && pointer
+                        .drop
+                        .as_ref()
+                        .is_some_and(|drop| drop.get("drop_into").is_some())
+            }) =>
+        {
+            Err(cx
+                .key("drop")
+                .fail("a window someone sent picks no folder for files"))
+        },
         _ => Ok(()),
     }
 }

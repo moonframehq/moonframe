@@ -427,8 +427,11 @@ fn accept(
         owner: place.owner.to_owned(),
         to: pointer.to.clone(),
     };
+    // The app opens folders and picks where files go for this hover, so a
+    // received window, whose sends reach only itself, never drives it.
     #[cfg(all(feature = "fs", target_os = "macos"))]
     let element = if sender.to.as_deref().unwrap_or(&sender.owner) == "browser"
+        && !moonframe_core::entries::is_received(&sender.owner)
         && let Some(folder) = pointer
             .drop
             .as_ref()
