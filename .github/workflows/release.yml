@@ -10,10 +10,10 @@ run-name: Release @ ${{ inputs.expected_sha || github.sha }}
 # The version is the manifests' first two numbers and this workflow's run
 # number (scripts/release/stamp-version.py), so nobody bumps one to release.
 #
-# Nothing is built, signed, attested or published until CI has passed on the
-# exact commit. Credentials live only in the protected `release` environment,
-# and only the jobs that need them enter it. This is a run of its own rather
-# than part of CI's, as CI runs on our own machines too: what a release ships
+# Packages are built while CI runs, but nothing is signed, attested or published
+# until it has passed on the exact commit. Credentials live only in the
+# protected `release` environment, and only the jobs that need them enter it.
+# This is a run of its own rather than part of CI's, as CI runs on our own machines too: what a release ships
 # comes from hosted runners alone.
 on:
   push:
@@ -139,9 +139,9 @@ jobs:
             echo "::warning::WINDOWS_SIGNING_SUBJECT is not set: the Windows zip ships without Authenticode signing"
           fi
 
-  # Packages wait for CI too, though both could go at once: GitHub runs five
-  # macOS jobs at a time for the whole organization, and a commit that fails
-  # or never gets its CI would spend them.
+  # Everything that signs or publishes waits for this. The packages do not: CI
+  # takes about as long as they do. A commit that is not released gives their
+  # runners back, as this run then cancels itself.
   ci-gate:
     name: Wait for CI on this commit
     needs: validate
@@ -150,7 +150,7 @@ jobs:
     timeout-minutes: 350 # behind another commit's run, and then its own
     permissions:
       contents: read
-      actions: write # re-run this commit's CI, for a release by hand
+      actions: write # cancel this run, or re-run CI for a release by hand
     outputs:
       passed: ${{ steps.wait.outputs.passed }}
     steps:
@@ -160,9 +160,9 @@ jobs:
           persist-credentials: false
       # A newer merge replaces CI's waiting run, so this commit may never get
       # its own: then the newer merge's release, already waiting behind this
-      # one, ships both, and this one ends without failing. So does one whose
-      # CI failed, which says so itself. A release by hand is re-run once,
-      # and fails.
+      # one, ships both, and this one cancels itself so that it can start. So
+      # does one whose CI failed, which says so itself. A release by hand is
+      # re-run once, and fails.
       - id: wait
         env:
           GH_TOKEN: ${{ github.token }}
@@ -179,7 +179,9 @@ jobs:
               completed*)
                 if [[ $GITHUB_EVENT_NAME == push ]]; then
                   echo "::notice::Nothing released: CI on $SHA ended $conclusion"
-                  echo "passed=false" >> "$GITHUB_OUTPUT"; exit 0
+                  echo "passed=false" >> "$GITHUB_OUTPUT"
+                  gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+                  exit 0
                 elif [[ $conclusion == cancelled && $rerun == false ]]; then
                   echo "Re-running cancelled CI run $id"
                   gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/rerun" --silent
@@ -193,19 +195,32 @@ jobs:
 
   package:
     name: Package
-    needs: [validate, ci-gate]
-    if: needs.ci-gate.outputs.passed == 'true' && needs.validate.outputs.framework == 'true'
+    needs: validate
+    if: needs.validate.outputs.framework == 'true'
     permissions:
       contents: read
     uses: ./.github/workflows/package.yml # zizmor: ignore[self-repository]
     with:
       ref: ${{ needs.validate.outputs.sha }}
       number: ${{ github.run_number }}
+      part: moonframe
+
+  # On their own, so that Moonframe is signed and published without them.
+  package-apps:
+    name: Package the apps
+    needs: [validate, package]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/package.yml # zizmor: ignore[self-repository]
+    with:
+      ref: ${{ needs.validate.outputs.sha }}
+      number: ${{ github.run_number }}
+      part: apps
 
   sbom:
     name: SBOM
-    needs: [validate, ci-gate]
-    if: needs.ci-gate.outputs.passed == 'true' && needs.validate.outputs.framework == 'true'
+    needs: validate
+    if: needs.validate.outputs.framework == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -239,7 +254,7 @@ jobs:
   sign-macos:
     name: Sign and notarize macOS
     needs: [validate, ci-gate, package]
-    if: needs.validate.outputs.macos_signed == 'true'
+    if: needs.ci-gate.outputs.passed == 'true' && needs.validate.outputs.macos_signed == 'true'
     runs-on: macos-15
     timeout-minutes: 60
     environment: release
@@ -282,7 +297,7 @@ jobs:
   sign-windows:
     name: Sign Windows
     needs: [validate, ci-gate, package]
-    if: needs.validate.outputs.windows_signed == 'true'
+    if: needs.ci-gate.outputs.passed == 'true' && needs.validate.outputs.windows_signed == 'true'
     runs-on: windows-2025
     timeout-minutes: 30
     environment: release
@@ -403,7 +418,7 @@ jobs:
     # results itself.
     if: >-
       !cancelled() &&
-      needs.validate.result == 'success' && needs.ci-gate.result == 'success' &&
+      needs.validate.result == 'success' && needs.ci-gate.outputs.passed == 'true' &&
       needs.package.result == 'success' && needs.sbom.result == 'success' &&
       (needs.sign-macos.result == 'success' ||
        (needs.validate.outputs.macos_signed == 'false' && needs.sign-macos.result == 'skipped')) &&
@@ -632,9 +647,9 @@ jobs:
   # nothing here can hold it up, and a failure is re-run on its own.
   sign-apps:
     name: Sign and notarize the apps
-    needs: [validate, publish]
+    needs: [validate, publish, package-apps]
     if: >-
-      !cancelled() && needs.publish.result == 'success' &&
+      !cancelled() && needs.publish.result == 'success' && needs.package-apps.result == 'success' &&
       needs.validate.outputs.macos_signed == 'true'
     runs-on: macos-15
     timeout-minutes: 60
@@ -676,9 +691,9 @@ jobs:
   # + signs each app's Inno Setup installer (.exe).
   sign-apps-windows:
     name: Sign the apps for Windows
-    needs: [validate, publish]
+    needs: [validate, publish, package-apps]
     if: >-
-      !cancelled() && needs.publish.result == 'success' &&
+      !cancelled() && needs.publish.result == 'success' && needs.package-apps.result == 'success' &&
       needs.validate.outputs.windows_signed == 'true'
     runs-on: windows-2025
     timeout-minutes: 30
@@ -812,11 +827,11 @@ jobs:
 
   attest-apps:
     name: Checksums, signatures, and attestations of the apps
-    needs: [validate, publish, sign-apps, sign-apps-windows]
+    needs: [validate, publish, package-apps, sign-apps, sign-apps-windows]
     # sign-apps and sign-apps-windows are skipped while their signing is not
     # set up.
     if: >-
-      !cancelled() && needs.publish.result == 'success' &&
+      !cancelled() && needs.publish.result == 'success' && needs.package-apps.result == 'success' &&
       (needs.sign-apps.result == 'success' ||
        (needs.validate.outputs.macos_signed == 'false' && needs.sign-apps.result == 'skipped')) &&
       (needs.sign-apps-windows.result == 'success' ||

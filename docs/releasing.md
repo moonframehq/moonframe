@@ -48,12 +48,14 @@ The workflow:
 
 1. runs zizmor on itself, and compares the commit with the last tags to find
    what to release;
-2. waits for CI to pass on that same commit. When CI failed, or a newer merge
-   took its place, the run ends there, and the next one ships both (CI that
-   passes only when re-run is released by the next merge, or `just release`);
-3. builds every package (`package.yml`) and the CycloneDX SBOMs, on hosted
-   runners only: CI runs on [our own machines](self-hosted-runners.md) too, so
-   nothing it built is shipped;
+2. builds Moonframe's packages (`package.yml`) and the CycloneDX SBOMs, then
+   the apps' packages, on hosted runners only: CI runs on
+   [our own machines](self-hosted-runners.md) too, so nothing it built is
+   shipped;
+3. meanwhile waits for CI to pass on that same commit: nothing is signed or
+   published before. When CI failed, or a newer merge took its place, the run
+   cancels itself, and the next one ships both (CI that passes only when re-run
+   is released by the next merge, or `just release`);
 4. signs the app with the Developer ID, notarizes and staples it, and builds
    the disk image around it, signed, notarized and stapled too; and signs
    the Windows executable with Authenticode (each when its signing is set
@@ -67,8 +69,8 @@ The workflow:
 7. promotes it, and points the Homebrew cask, `Casks/moonframe.rb` in
    [moonframehq/homebrew-tap](https://github.com/moonframehq/homebrew-tap), at the
    published disk image (only for a notarized disk image);
-8. once Moonframe is out, does the same for the apps: their own release,
-   `apps-v<version>`, and their casks. The products are packaged once
+8. once Moonframe is out and the apps are packaged, does the same for them:
+   their own release, `apps-v<version>`, and their casks. The products are packaged once
    the apps are signed, as they would take every hosted macOS runner, and
    released each on its own.
 
