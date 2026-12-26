@@ -130,6 +130,8 @@ pub(super) fn defer(
         || crate::zoom::scale() != 1.
         || painter.window.is_none()
         || painter.sink.is_some()
+        // Those are found by the view's own nodes, which this copies.
+        || !painter.spots.is_empty()
         || painter.preview
         || painter.in_drag
         || painter.in_kept

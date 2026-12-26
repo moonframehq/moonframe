@@ -122,6 +122,7 @@ fn folder_icon(name: &str) -> Option<Arc<[u8]>> {
 #[derive(rust_embed::RustEmbed)]
 #[folder = "../../assets"]
 #[include = "icons/*.svg"]
+#[include = "pointers/*.svg"]
 struct Ours;
 
 /// The host's first, then ours, then gpui-kit's.
@@ -348,11 +349,12 @@ mod tests {
         let ours: Vec<String> = Ours::iter().map(|name| name.into_owned()).collect();
         assert!(ours.len() > 50, "{ours:?}");
         for path in &ours {
-            let name = path
-                .strip_prefix("icons/")
-                .and_then(|name| name.strip_suffix(".svg"))
-                .unwrap();
-            assert!(IconName::new(name).is_some(), "{name} is not in ICONS");
+            let name = path.strip_suffix(".svg").unwrap();
+            // An agent's pointer is the app's to draw, not a mod's icon.
+            if !name.starts_with("pointers/") {
+                let name = name.strip_prefix("icons/").unwrap();
+                assert!(IconName::new(name).is_some(), "{name} is not in ICONS");
+            }
             let svg = String::from_utf8(Ours::get(path).unwrap().data.into_owned()).unwrap();
             // A square box, and no color of its own: GPUI draws it as a mask
             // in the text color.

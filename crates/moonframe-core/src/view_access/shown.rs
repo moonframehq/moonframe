@@ -17,7 +17,7 @@ impl Workspace {
             _ => return false,
         }
         depth < 3
-            && self.children(at).into_iter().any(|part| {
+            && self.children(at, false).into_iter().any(|part| {
                 part.owner == at.owner
                     && !is_control(part.node)
                     && matches!(part.node, Node::Stack(_))

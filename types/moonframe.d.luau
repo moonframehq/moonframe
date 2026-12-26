@@ -394,6 +394,8 @@ export type StackProps = {
 	-- With `msg`, `command` or `copy`: what a screen reader calls it, over
 	-- its tooltip, else the words inside it.
 	accessibility_label: string?,
+	-- What the app asks the user before an agent clicks it.
+	asks: string?,
 	semantic: SemanticAction?,
 	-- Attach the same decision that controls the optional content.
 	layout: WidthDecision?,
@@ -661,6 +663,8 @@ export type ButtonProps = {
 	-- What a screen reader calls it, over its label, else its tooltip, else
 	-- its icon's name.
 	accessibility_label: string?,
+	-- What the app asks the user before an agent clicks it.
+	asks: string?,
 	semantic: SemanticAction?,
 	-- Attach the same decision that controls the optional content.
 	layout: WidthDecision?,
@@ -691,6 +695,8 @@ export type ItemProps = {
 	copy: string?,
 	-- What a screen reader calls it, over its label.
 	accessibility_label: string?,
+	-- What the app asks the user before an agent clicks it.
+	asks: string?,
 	semantic: SemanticAction?,
 	-- Attach the same decision that controls the optional content.
 	layout: WidthDecision?,
@@ -3093,7 +3099,7 @@ export type DiagramProps = {
 	-- Nodes and edges drawn in the accent.
 	highlight: { string }?,
 	-- Asked again with each new `seq`.
-	camera: { fit: boolean?, zoom: number?, zoom_by: number?, seq: any }?,
+	camera: { fit: boolean?, keep_fit: boolean?, zoom: number?, zoom_by: number?, seq: any }?,
 	-- "focus": scrolling pans only after a click inside (in a page that
 	-- scrolls, as a chat does).
 	scroll: "focus"?,
@@ -6006,6 +6012,7 @@ type UseBoardCardProps = {
 	read carry: any,
 	read accept: any,
 }
+type UseBoardFollowProps = { read id: string, read board: string }
 type UseBreadcrumbsCrumb = any
 type UseBreadcrumbsProps = {
 	read crumbs: { UseBreadcrumbsCrumb },
@@ -6796,7 +6803,7 @@ type UseDecisionCardProps = {
 type UseDiagramBoardItem = any
 type UseDiagramBoardLayer = any
 type UseDiagramBoardPage = any
-type UseDiagramBoardProps = { read id: string, read pages: { UseDiagramBoardPage }? }
+type UseDiagramBoardProps = { read id: string, read pages: { UseDiagramBoardPage }?, read board: string? }
 type UseDiagramBoardChange = any
 type UseDiagramBoardRecord = any
 type UseDiagramBoardRecords = any
@@ -9534,6 +9541,7 @@ type UseProps = {
 	["banner"]: UseBannerProps,
 	["bar-chart"]: UseBarChartProps,
 	["board-card"]: UseBoardCardProps,
+	["board-follow"]: UseBoardFollowProps,
 	["breadcrumbs"]: UseBreadcrumbsProps,
 	["browser"]: UseBrowserProps,
 	["button-group"]: UseButtonGroupProps,

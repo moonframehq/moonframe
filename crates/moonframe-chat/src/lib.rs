@@ -152,6 +152,8 @@ mod wake;
 mod warm;
 // keep-sorted end
 
+pub use copies::{Fill, set_copy_fill};
+
 use {
     herdr_chat_protocol::{Command, CommandId, Cursor, EndpointId, Transcript},
     link::attach,

@@ -36,6 +36,7 @@ windows = false
 components = ["account-mail", "feed-reader", "folder-window", "listing"]
 providers = [
   "acp",
+  "boards",
   "calendars",
   "chat",
   "connections",
