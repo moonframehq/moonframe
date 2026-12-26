@@ -202,7 +202,8 @@ local function more(state: State, var: any): any
 		class = "env-menu",
 		content = menu {
 			items = {
-				{ id = "edit", label = "Edit", icon = "pencil", msg = { edit = var.id } },
+				-- `edit` closes an open editor, and what is typed in it.
+				{ id = "edit", label = "Edit", icon = "pencil", msg = if state.open == var.id then "close-menu" else { edit = var.id } },
 				{ id = "copy", label = "Copy name", icon = "copy", copy = var.name, msg = "close-menu" },
 				"separator",
 				{ id = "delete", label = "Delete", icon = "trash-2", danger = true, msg = { delete = var.id } },
@@ -332,6 +333,10 @@ return component {
 	end,
 
 	update = function(state: State, msg: any, props: Props): (State?, { any }?)
+		if (msg == "add" or msg == "show-import") and #((props.env and props.env.vars) or {}) == 0 then
+			-- An empty page shows no filter: one left on would hide what is added.
+			state.filter, state.query = "all", ""
+		end
 		if msg == "add" then
 			state.open, state.draft, state.problem, state.importing = "new", draft_of(nil), nil, false
 		elseif msg == "show-import" then

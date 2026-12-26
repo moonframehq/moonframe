@@ -1,7 +1,10 @@
 //! Settings' Environment page in Simple (`components/simple-environment`):
 //! what it asks the `env` provider for, and what it does with the answers.
 //! The provider decides (crates/moonframe-env).
-use super::{simple_plugins::simple, *};
+use {
+    super::{simple_plugins::simple, *},
+    crate::{Acting, ViewAct},
+};
 
 const PAGE: &str = "settings-environment";
 const FORM: &str = "settings-environment/simple-environment#page";
@@ -169,4 +172,47 @@ fn an_empty_page_shows_examples_until_something_is_added() {
     let unread = Data::map([("vars", Data::List(vec![])), ("unread", "locked".into())]);
     ws.set_host("env", unread);
     assert!(!lines(&ws).contains("GITHUB_TOKEN"));
+}
+
+#[test]
+fn a_filter_left_on_does_not_hide_the_first_variable_added() {
+    let (_dir, mut ws) = page();
+    tell(&mut ws, field("query", "nothing"));
+    assert!(!lines(&ws).contains("TOKEN"));
+    ws.set_host("env", Data::map([("vars", Data::List(vec![]))]));
+    tell(&mut ws, "add".into());
+    ws.set_host("env", env());
+    assert!(lines(&ws).contains("TOKEN"));
+}
+
+/// Clicks the row of the open menu called `label`.
+fn pick(ws: &mut Workspace, label: &str) {
+    let tree = ws.view_tree(PAGE, &|_| true, &|_, _| None).unwrap();
+    let node = tree.nodes.iter().find(|node| node.name.trim() == label);
+    let reference = &node
+        .unwrap_or_else(|| panic!("no {label}: {}", tree.lines()))
+        .reference;
+    let acting = ws.view_act(PAGE, &|_| true, reference, &ViewAct::Click);
+    let Ok(Acting::Send { owner, action }) = acting else {
+        panic!("{label} takes no click");
+    };
+    ws.dispatch(&owner, &action);
+}
+
+#[test]
+fn edit_in_a_rows_menu_never_closes_its_editor() {
+    let (_dir, mut ws) = page();
+    let menu = || Data::map([("menu", Data::Integer(1))]);
+    tell(&mut ws, menu());
+    pick(&mut ws, "Edit");
+    assert!(lines(&ws).contains("Save"));
+    tell(&mut ws, field("value", "typed"));
+    tell(&mut ws, menu());
+    pick(&mut ws, "Edit");
+    let shown = lines(&ws);
+    assert!(shown.contains("Save") && !shown.contains("Copy name"));
+    tell(&mut ws, "save".into());
+    let sent = asked(&mut ws);
+    let save = sent[0].get("save").unwrap();
+    assert_eq!(save.get("value"), Some(&"typed".into()));
 }
