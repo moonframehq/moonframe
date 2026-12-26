@@ -478,21 +478,7 @@ pub(crate) fn wheel(key: &str, position: Point<Pixels>, delta: Point<Pixels>) ->
 /// higher and on screen: screens behind an open dialog or scrolled out of
 /// sight hear nothing. Whether one took it.
 pub(crate) fn keystroke(keystroke: &Keystroke, above: usize, window: &Window) -> bool {
-    let id = window.window_handle().window_id();
-    let target = STATE.with_borrow(|state| {
-        state
-            .elements
-            .values()
-            .find(|e| {
-                e.setup.control
-                    && e.visible
-                    && e.setup.window == id
-                    && e.setup.layer >= above
-                    && e.focus.is_focused(window)
-            })
-            .map(|e| e.setup.target.clone())
-    });
-    let Some(target) = target else {
+    let Some(target) = focused(above, window) else {
         return false;
     };
     let modifiers = keystroke.modifiers;
@@ -509,4 +495,30 @@ pub(crate) fn keystroke(keystroke: &Keystroke, above: usize, window: &Window) ->
         None => return false,
     }
     true
+}
+
+/// Whether a screen you control has the keyboard in `window`: the keys
+/// typed there are the guest's, so a layer's printable shortcuts leave
+/// them alone, as they do a text field's.
+pub(crate) fn typing(window: &Window) -> bool {
+    focused(0, window).is_some()
+}
+
+/// The machine a focused, visible screen you control in `window`, drawn
+/// in layer `above` or higher, sends its keys to.
+fn focused(above: usize, window: &Window) -> Option<Target> {
+    let id = window.window_handle().window_id();
+    STATE.with_borrow(|state| {
+        state
+            .elements
+            .values()
+            .find(|e| {
+                e.setup.control
+                    && e.visible
+                    && e.setup.window == id
+                    && e.setup.layer >= above
+                    && e.focus.is_focused(window)
+            })
+            .map(|e| e.setup.target.clone())
+    })
 }

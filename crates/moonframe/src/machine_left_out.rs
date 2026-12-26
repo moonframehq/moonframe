@@ -12,3 +12,7 @@ pub(crate) fn window_closed(_: WindowId) {}
 pub(crate) fn keystroke(_: &Keystroke, _: usize, _: &Window) -> bool {
     false
 }
+
+pub(crate) fn typing(_: &Window) -> bool {
+    false
+}

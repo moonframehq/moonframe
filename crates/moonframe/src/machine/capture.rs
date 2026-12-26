@@ -41,7 +41,9 @@ const LATER_RETRY: Duration = Duration::from_secs(5);
 const MOST_BYTES: u64 = 64 << 20;
 /// The most machines captured at once: one worker, and one `sheprd`
 /// process at a time, each. A view drawing more shows the rest as
-/// unavailable until one stops.
+/// unavailable until one stops; a machine that fails to show gives up its
+/// place to one asked for after it, so names that never answer can't keep
+/// every other screen out.
 const MOST_SHOWN: usize = 8;
 
 /// How the stream of a machine is doing.
@@ -88,6 +90,8 @@ struct Inner {
     /// views to paint it; cleared as one does.
     asked: Option<Instant>,
     running: bool,
+    /// Failing, it gave its place to another machine: its worker ends.
+    evicted: bool,
 }
 
 /// What a worker does next.
@@ -116,11 +120,15 @@ impl Inner {
             painted: now,
             asked: None,
             running: false,
+            evicted: false,
         }
     }
 
     /// What a worker whose next screenshot is `due` does at `now`.
     fn next(&self, now: Instant, due: Instant) -> Next {
+        if self.evicted {
+            return Next::Stop;
+        }
         let Some(fps) = self.shown else {
             let left = self.hidden_since.map_or(Duration::ZERO, |since| {
                 GRACE.saturating_sub(now.saturating_duration_since(since))
@@ -152,6 +160,7 @@ impl Inner {
     /// Lets go of what it showed: its worker ended.
     fn stopped(&mut self) {
         self.running = false;
+        self.evicted = false;
         self.frame = None;
         self.size = (0, 0);
         self.hash = None;
@@ -183,20 +192,14 @@ pub(crate) fn show(target: &Target, fps: Option<f32>, events: &UnboundedSender<E
     let idle = machines
         .get(target)
         .is_none_or(|shared| !lock(&shared.inner).running);
-    if fps.is_some() && idle {
-        let busy = machines
-            .values()
-            .filter(|shared| lock(&shared.inner).running)
-            .count();
-        if busy >= MOST_SHOWN {
-            return Snapshot {
-                frame: None,
-                size: (0, 0),
-                status: Status::Unavailable(format!(
-                    "{MOST_SHOWN} machines are already shown; close one to see this one"
-                )),
-            };
-        }
+    if fps.is_some() && idle && !make_room(&machines, target) {
+        return Snapshot {
+            frame: None,
+            size: (0, 0),
+            status: Status::Unavailable(format!(
+                "{MOST_SHOWN} machines are already shown; close one to see this one"
+            )),
+        };
     }
     let shared = match (machines.get(target), fps) {
         (Some(shared), _) => shared.clone(),
@@ -214,6 +217,37 @@ pub(crate) fn show(target: &Target, fps: Option<f32>, events: &UnboundedSender<E
     shared.show(fps, events);
     drop(machines);
     shared.snapshot()
+}
+
+/// Whether a worker may start for `target`: fewer than [`MOST_SHOWN`] run,
+/// or one of them, failing, gives up its place.
+fn make_room(machines: &HashMap<Target, Arc<Shared>>, target: &Target) -> bool {
+    let mut failing = None;
+    let mut busy = 0;
+    for (shown, shared) in machines {
+        let inner = lock(&shared.inner);
+        if !inner.running || inner.evicted {
+            continue;
+        }
+        busy += 1;
+        if shown != target && matches!(inner.status, Status::Unavailable(_)) {
+            failing = Some(shared);
+        }
+    }
+    if busy < MOST_SHOWN {
+        return true;
+    }
+    let Some(failing) = failing else {
+        return false;
+    };
+    let mut inner = lock(&failing.inner);
+    inner.evicted = true;
+    inner.status = Status::Unavailable(format!(
+        "{MOST_SHOWN} machines are already shown, and this one isn't answering"
+    ));
+    drop(inner);
+    failing.shown.notify_all();
+    true
 }
 
 /// Whether a worker captures `target` now.
@@ -554,6 +588,55 @@ mod tests {
         assert!(!shared.stop(Instant::now()));
         assert!(running(&target));
         lock(&MACHINES).remove(&target);
+    }
+
+    #[test]
+    fn a_failing_machine_gives_its_place_to_another() {
+        let shown = |name: &str, status: Status| {
+            let mut inner = Inner::new(Instant::now());
+            inner.shown = Some(1.);
+            inner.running = true;
+            inner.status = status;
+            let target = Target {
+                name: name.to_owned(),
+                host: None,
+            };
+            let shared = Arc::new(Shared {
+                target: target.clone(),
+                inner: Mutex::new(inner),
+                shown: Condvar::new(),
+            });
+            (target, shared)
+        };
+        let mut machines: HashMap<_, _> = (0..MOST_SHOWN)
+            .map(|n| shown(&format!("live-{n}"), Status::Live))
+            .collect();
+        let new = Target {
+            name: "new".to_owned(),
+            host: None,
+        };
+        // Every place streams: no room.
+        assert!(!make_room(&machines, &new));
+        let (bad, failing) = shown("missing", Status::Unavailable("no such machine".to_owned()));
+        machines.remove(&Target {
+            name: "live-0".to_owned(),
+            host: None,
+        });
+        machines.insert(bad, failing.clone());
+        assert!(make_room(&machines, &new));
+        assert_eq!(
+            lock(&failing.inner).next(Instant::now(), Instant::now()),
+            Next::Stop
+        );
+        // Its place is given once: with the new one in it, the next finds
+        // none.
+        let (new, started) = shown("new", Status::Connecting);
+        machines.insert(new, started);
+        let next = Target {
+            name: "next".to_owned(),
+            host: None,
+        };
+        assert!(!make_room(&machines, &next));
     }
 
     #[test]

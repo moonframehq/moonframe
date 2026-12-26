@@ -232,9 +232,12 @@ impl MoonframeApp {
         }
     }
 
-    /// Whether a text field or terminal has the keyboard: the keys it
-    /// types are the user's, never a layer's.
+    /// Whether a text field, terminal or controlled machine screen has the
+    /// keyboard: the keys it types are the user's, never a layer's.
     fn typing(&self, window: &Window, cx: &mut Context<Self>) -> bool {
+        if crate::machine::typing(window) {
+            return true;
+        }
         #[cfg(feature = "terminal")]
         if self.terminals.any_focused(window) {
             return true;
