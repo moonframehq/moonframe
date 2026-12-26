@@ -158,7 +158,7 @@ dist() {
         archive="${name%.app}-$version-$target.dmg"
         archive=${archive// /-}
         rm -f "$DIST/$archive"
-        scripts/release/make-app-dmg.sh "$bundle" "$DIST/$archive" >/dev/null
+        scripts/release/make-dmg.sh "$bundle" "$DIST/$archive" >/dev/null
         add_sum "$archive"
     elif [ "$windows" = true ]; then
         archive="$name-$version-$(uname -m)-pc-windows-msvc.zip"

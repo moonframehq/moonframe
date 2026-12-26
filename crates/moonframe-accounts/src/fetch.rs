@@ -2,7 +2,7 @@
 //! must not travel to another host), and errors that never carry a token.
 
 use {
-    crate::service::{Call, Sends, Service},
+    crate::service::{Call, Method, Sends, Service},
     secrecy::{ExposeSecret as _, SecretString},
     serde_json::Value,
     std::{sync::Arc, time::Duration},
@@ -37,9 +37,13 @@ pub(crate) fn network() -> Fetch {
             Sends::Bearer => ("Authorization", format!("Bearer {}", token.expose_secret())),
             Sends::XApiKey => ("x-api-key", token.expose_secret().to_owned()),
         };
-        let sent = if call.post {
-            let mut request = agent
-                .post(&url)
+        let sent = if call.method != Method::Get {
+            let request = if call.method == Method::Put {
+                agent.put(&url)
+            } else {
+                agent.post(&url)
+            };
+            let mut request = request
                 .header(header, value)
                 .header("Accept", "application/json")
                 .header("Content-Type", "application/json");

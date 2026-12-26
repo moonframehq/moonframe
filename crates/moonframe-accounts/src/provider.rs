@@ -22,7 +22,7 @@ use {
     crate::{
         fetch::{Answer, Fetch, network},
         keep::{Keep, Record, Secrets, hex},
-        service::{ALL, Call, Need, Service, find},
+        service::{ALL, Call, Method, Need, Service, find},
     },
     moonframe_core::{Data, chat_window},
     moonframe_providers::{
@@ -310,14 +310,14 @@ impl Accounts {
             },
             body => Some(body.clone()),
         };
-        let post = match request["method"].as_str() {
-            Some("GET") => false,
-            Some("POST") => true,
-            None => body.is_some(),
-            Some(other) => return Err(format!("`method` is GET or POST, not `{other}`")),
+        let method = match request["method"].as_str() {
+            Some(name) => Method::named(name)
+                .ok_or_else(|| format!("`method` is GET, POST or PUT, not `{name}`"))?,
+            None if body.is_some() => Method::Post,
+            None => Method::Get,
         };
         let call = Call {
-            post,
+            method,
             path: request["path"].as_str().unwrap_or_default().to_owned(),
             body,
         };

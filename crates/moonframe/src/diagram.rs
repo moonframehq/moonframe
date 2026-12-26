@@ -3,8 +3,9 @@
 //! hears each edit as a message to its `update`, so it keeps the document
 //! and its undo; the view never changes the document by itself.
 //!
-//! The user copies a diagram as Mermaid with ⌘C in it; a mod cannot put
-//! anything on the clipboard by itself.
+//! The user copies a diagram as Mermaid with ⌘C in it, or from a control
+//! given its text (`export` as `mermaid`); a mod cannot put anything on the
+//! clipboard by itself.
 //!
 //! Props ([`read`]): `mermaid` or `dot` text, `shapes` and `links` (an
 //! editor's document, every shape placed) or `document` (nodes, edges,
@@ -25,6 +26,9 @@ mod export_tests;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod fit_tests;
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod host_tests;
 mod read;
 mod tell;
 // keep-sorted end
@@ -105,9 +109,10 @@ impl DiagramHost {
 impl HostView for DiagramHost {
     fn set_props(&mut self, given: &Data, cx: &mut Context<Self>) {
         let props = read::props(given);
-        if props.document != self.document {
+        let changed = props.document != self.document;
+        if changed {
             self.document = props.document.clone();
-            for read::Hand::Export { format, seq } in std::mem::take(&mut self.asked) {
+            for read::Hand::Export { format, seq, .. } in std::mem::take(&mut self.asked) {
                 self.messenger.send(export::told(
                     Err("the diagram changed before it was laid out".to_owned()),
                     &format,
@@ -128,12 +133,22 @@ impl HostView for DiagramHost {
         if let Some((seq, _)) = &camera {
             self.camera_seq = Some(seq.clone());
         }
-        if let Some((seq, format)) = props
-            .export
-            .filter(|(seq, _)| Some(seq) != self.export_seq.as_ref())
-        {
+        if let Some((seq, asked)) = props.export.filter(|(seq, asked)| {
+            // Text asked for is kept up to date for as long as it is.
+            Some(seq) != self.export_seq.as_ref() || (changed && asked.format == "mermaid")
+        }) {
+            if self.export_seq.as_ref() == Some(&seq) {
+                // What it was told before is not the diagram on show.
+                self.messenger.send(export::told(
+                    Err("the diagram changed".to_owned()),
+                    &asked.format,
+                    seq.clone(),
+                ));
+            }
             self.export_seq = Some(seq.clone());
-            self.asked.push(read::Hand::Export { format, seq });
+            let place = export::place(self.messenger.owner(), &self.name, asked.to.as_deref());
+            let format = asked.format;
+            self.asked.push(read::Hand::Export { format, seq, place });
         }
         self.view.update(cx, |view, cx| {
             view.set_mode(props.mode, cx);
@@ -184,13 +199,26 @@ impl Render for DiagramHost {
         // the last one that was.
         if !self.view.read(cx).is_laying_out() {
             for hand in std::mem::take(&mut self.asked) {
-                let read::Hand::Export { format, seq } = hand;
-                if let Some(problem) = &self.problem {
+                let read::Hand::Export { format, seq, place } = hand;
+                let place = match (&self.problem, place) {
+                    (Some(problem), _) => Err(problem.clone()),
+                    (None, place) => place,
+                };
+                let place = match place {
+                    Ok(place) => place,
+                    Err(problem) => {
+                        self.messenger
+                            .send(export::told(Err(problem), &format, seq));
+                        continue;
+                    },
+                };
+                let view = self.view.read(cx);
+                if format == "mermaid" {
+                    let text = moonframe_diagram::write::mermaid(view.diagram());
                     self.messenger
-                        .send(export::told(Err(problem.clone()), &format, seq));
+                        .send(export::told(Ok(export::Made::Text(text)), &format, seq));
                     continue;
                 }
-                let view = self.view.read(cx);
                 let svg = moonframe_diagram::view::export_svg(
                     view.diagram(),
                     view.layout(),
@@ -198,10 +226,10 @@ impl Render for DiagramHost {
                     window,
                     cx,
                 );
-                let name = self.name.clone();
                 let (messenger, renderer) = (self.messenger.clone(), cx.svg_renderer());
                 cx.background_spawn(async move {
-                    let done = export::write(&svg, &format, &name, &renderer);
+                    let done =
+                        export::write(&svg, &format, place, &renderer).map(export::Made::File);
                     messenger.send(export::told(done, &format, seq));
                 })
                 .detach();
