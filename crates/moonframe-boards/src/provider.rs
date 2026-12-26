@@ -76,7 +76,7 @@ pub(crate) struct Boards {
     desk: Arc<Desk>,
     access: Arc<Access>,
     views: Option<Arc<Views>>,
-    answering: Option<Answering>,
+    answering: Option<Arc<Answering>>,
 }
 
 #[derive(Debug, Default, Deserialize)]

@@ -83,6 +83,43 @@ pub(super) fn simultaneous(rig: &Rig, socket: &Path, key: &str) {
 }
 
 #[test]
+fn progress_pass_is_issued_after_number_reuse_and_kept_on_resume() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rig = rig(dir.path(), "warm", false);
+    rig.tell("shell", &json!({"progress":{"show":"window-1"}}));
+    let launch = |numbered| {
+        let answering = rig.boards.answering.as_ref().unwrap();
+        let servers = answering
+            .servers(Path::new("/app"), "window-1", numbered)
+            .unwrap();
+        std::fs::read_to_string(servers[0]["args"][7].as_str().unwrap()).unwrap()
+    };
+    let socket = address(rig.host.dir(), &rig.boards.key);
+    let ask =
+        |key: &str, tool, args: Value| mcp::ask(&socket, ("window-1", key), None, tool, &args);
+    let previous = launch(false);
+    let old = ask(&previous, "progress_open", plan()).unwrap();
+    ask(&previous, "board_open", json!({"title":"Earlier"})).unwrap();
+    rig.sent.lock().unwrap().clear();
+    let warm = launch(true);
+    rig.heard("shell", |msg| {
+        msg["progress_snapshot"]["window"] == "window-1"
+            && msg["progress_snapshot"]["board"].is_null()
+    });
+    assert!(ask(&previous, "progress_open", plan()).is_err());
+    assert!(ask(&warm, "board_read", json!({"board":old})).is_err());
+    assert!(ask(&warm, "board_read", json!({"board":"earlier"})).is_err());
+    let current = ask(&warm, "progress_open", plan()).unwrap();
+    ask(&warm, "board_open", json!({"title":"Current"})).unwrap();
+    let resumed = launch(false);
+    assert_eq!(resumed, warm);
+    ask(&resumed, "board_read", json!({"board":current})).unwrap();
+    ask(&resumed, "board_read", json!({"board":"current"})).unwrap();
+    rig.tell("shell", &json!({"revoke":"window-1"}));
+    assert!(ask(&warm, "board_list", json!({})).is_err());
+}
+
+#[test]
 fn progress_survives_reopen_and_disappears_on_revoke() {
     let dir = tempfile::tempdir().unwrap();
     let first = rig(dir.path(), "save", false);

@@ -337,19 +337,23 @@ fn agents_of_one_chat_are_authors_of_their_own() {
 fn a_pass_speaks_for_its_own_window_only() {
     let dir = tempfile::tempdir().unwrap();
     let rig = rig(dir.path(), "e", true);
-    let servers = agents::servers(Path::new("/app"), "window-1");
-    // Another test's provider may be the one that listens now.
+    let servers = rig
+        .boards
+        .answering
+        .as_ref()
+        .unwrap()
+        .servers(Path::new("/app"), "window-1", false)
+        .unwrap();
     let args = servers[0]["args"].as_array().unwrap();
     let text = |at: usize| args[at].as_str().unwrap().to_owned();
     let pass = std::fs::read_to_string(text(7)).unwrap();
     assert!(!servers[0].to_string().contains(&pass));
     let socket = address(rig.host.dir(), &rig.boards.key);
-    let own = pass::pass(&pass::secret(&rig.boards.key).unwrap(), "window-1");
     let ask = |window: &str, pass: &str| {
         mcp::ask(&socket, (window, pass), None, "board_list", &json!({}))
     };
-    assert!(ask("window-1", &own).is_ok());
-    assert!(ask("window-2", &own).is_err());
+    assert!(ask("window-1", &pass).is_ok());
+    assert!(ask("window-2", &pass).is_err());
     assert!(ask("", &pass::pass("", "")).is_err());
 }
 

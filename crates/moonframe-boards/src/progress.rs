@@ -295,16 +295,29 @@ impl Progress {
 
     pub(crate) fn forget(&self, chat: &str) -> Result<(), String> {
         let mut s = self.inner.lock();
+        let waiting = s.pending.len();
         s.pending.retain(|q| q.chat != chat);
+        if waiting != s.pending.len() {
+            s.broadcast();
+        }
         if let Some((db, _)) = &mut s.store {
             let tx = db.transaction().map_err(error)?;
             tx.execute("INSERT INTO revocations VALUES (?1,1) ON CONFLICT(chat) DO UPDATE SET generation=generation+1",[chat]).map_err(error)?;
-            tx.execute("DELETE FROM progress WHERE chat=?1", [chat])
+            let removed = tx
+                .execute("DELETE FROM progress WHERE chat=?1", [chat])
                 .map_err(error)?;
             tx.commit().map_err(error)?;
+            // A cold start can show the window before the launch worker
+            // has reset its previous occupant's board.
+            if removed != 0 {
+                for (origin, visible) in &s.views {
+                    if visible == chat {
+                        s.show(*origin, chat, None, "shell");
+                    }
+                }
+                self.inner.changed.notify_one();
+            }
         }
-        s.broadcast();
-        self.inner.changed.notify_one();
         Ok(())
     }
 

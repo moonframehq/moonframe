@@ -392,10 +392,10 @@ local function open_shared(state: State, kind: "copy" | "example", id: string): 
 	return { { to = "provider:chat", msg = { [`show_{kind}`] = id } }, { to = "app:grow", msg = CHAT } }
 end
 
--- Takes back what the window of that number may use, and drops the documents
--- it shared: its chat is gone, or a new one has its number.
-local function revoke(sends: { any }, number: number?): { any }
-	for _, name in if number then { "accounts", "boards", "msgvault", "shared" } else {} do table.insert(sends, { to = `provider:{name}`, msg = { [if name == "shared" then "forget" else "revoke"] = `window-{number}` } }) end
+-- Boards reset before launch. By the first prompt a warm chat already has its pass.
+local function revoke(sends: { any }, number: number?, closing: boolean): { any }
+	if number and closing then table.insert(sends, { to = "provider:boards", msg = { revoke = `window-{number}` } }) end
+	for _, name in if number then { "accounts", "msgvault", "shared" } else {} do table.insert(sends, { to = `provider:{name}`, msg = { [if name == "shared" then "forget" else "revoke"] = `window-{number}` } }) end
 	return sends
 end
 
@@ -416,7 +416,7 @@ local function forget(state: State, id: string, window: number?): (State, { any 
 			break
 		end
 	end
-	return state, revoke({ { to = "provider:chat", msg = { close = id } }, { to = PLACES, msg = { forget = id } } }, window)
+	return state, revoke({ { to = "provider:chat", msg = { close = id } }, { to = PLACES, msg = { forget = id } } }, window, true)
 end
 
 -- One of `COMMANDS` with a value, as an agent ran it.
@@ -730,7 +730,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg.started then
 		-- The first prompt of the chat of that number started its session.
 		local number = window_number(msg.cwd)
-		local sends: { any } = revoke({ { to = "app:grow", msg = CHAT } }, number)
+		local sends: { any } = revoke({ { to = "app:grow", msg = CHAT } }, number, false)
 		state.roomy = true
 		if number then
 			local name = `window-{number}`

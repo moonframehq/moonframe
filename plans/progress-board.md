@@ -49,9 +49,13 @@ are 12 jobs and 24 steps per job.
 
 The provider keeps one current board per chat in a private SQLite file
 beside its profile's boards key. Each report reads and writes in an immediate
-transaction. Opening another replaces it. Revoking the chat deletes the board and advances the window pass generation
-in the same transaction. Each write checks the generation captured before
-caller lookup, so a delayed request cannot recreate a board after revoke.
+transaction. Opening another replaces it. Closing a chat or allocating a
+new numbered window deletes the old board and advances the window pass
+generation in the same transaction. The launch worker resets access before
+issuing the pass, even for a chat started ahead. Taking that chat on the
+first prompt and resuming an existing chat both keep the pass valid.
+Each write checks the generation captured before caller lookup, so a
+delayed request cannot recreate a board after revoke.
 `board_read` reads a full snapshot in that chat, without parent ids.
 The distinct id space keeps diagram editing, grants, copying and undo away
 from progress. There is no cross-chat sharing, revision history or custom
@@ -73,8 +77,9 @@ arrive out of order. The socket thread releases the store lock before
 waiting. A shell choice must match a live question id and one of its labels.
 The shell labels helper questions separately on the panel and Home and
 gives them their own navigation alongside other chats’ permission requests.
-Both the card and the reply tell the recipient that no permission is granted. Questions are transient and expire
-after 120 seconds. Cancellation, EOF, revoke and shutdown withdraw them.
+Both the card and the reply tell the recipient that no permission is granted.
+Questions are transient and expire after 120 seconds. Cancellation, EOF,
+revoke and shutdown withdraw them.
 If a client gives up sooner or the helper cannot continue, the brief asks
 it to stop, return the question and let the main agent resume the work.
 There is no automatic agent restart or ownership transfer.
@@ -83,7 +88,7 @@ There is no automatic agent restart or ownership transfer.
 
 - `moonframe-boards` provider tests exercise the real socket, four concurrent
   writers, diagram conflict and undo, ownership, timestamps, persistence,
-  shared stdio, cancellation, timeout, and shell-only answers.
+  window reuse, pass issuance and resumption, shared stdio, cancellation, timeout, and shell-only answers.
 - `moonframe-core` tests in `tests/simple_asks.rs` open Simple with local
   data, check quiet work and question routing, and include an ignored
   four-helper dispatch benchmark.
@@ -91,7 +96,7 @@ There is no automatic agent restart or ownership transfer.
   seeded jobs and a local chat preview. The release frame comparison uses
   the same capture binary and machine, alternating the helper updated every
   250 ms. Each helper updates once a second. The baseline loads the original
-  Luau from HEAD. The comparison changes visible job labels and lines.
+  Luau from `5b4e349b4`. The comparison changes visible job labels and lines.
   With `RUST_LOG=moonframe::perf=debug`, skipping five warmup samples and
   taking the next 30, median frame build was 0.25 ms before and 0.31 ms
   after, p95 0.96 and 0.89 ms. Median provider publication including Luau
