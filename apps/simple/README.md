@@ -218,8 +218,9 @@ not installed, with the first agent that is.
   go back through (`cluster-map`, `activity-timeline`), and where it all runs
   (`system-map`). When the agent explains something there, each card it is
   about gets a number, and its answer says the rest; with no chat beside the
-  map, the words are on it. The example "Run an app with agents" is one. The agent
-  hears an answer when it looks at the window: a window can't write in a chat.
+  map, the words are on it. The example "Run an app with agents" is one,
+  and "See what Simple is made of" maps Simple's own stack, modules and
+  packages, with the code behind each. The agent hears an answer when it looks at the window: a window can't write in a chat.
 - With the [Excalidraw plugin](../../examples/plugins/excalidraw), ask for a sketch and the
   agent draws it in Excalidraw, where you draw too.
 - The map's "Go to My Location" button, under its zoom buttons, asks macOS
