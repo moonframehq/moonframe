@@ -55,7 +55,16 @@ pub(crate) fn share_with_reserved(
     let taken = values(rest) + reserved + shared.iter().map(values).sum::<usize>();
     let mut left = MAX_ENTRIES.saturating_sub(taken);
     let part = |at: usize, limits: &Limits, entries: Option<usize>| {
-        let fields = project::shown(&chats[at], limits, entries.filter(|_| raw), now_ms);
+        let mut fields = project::shown(&chats[at], limits, entries.filter(|_| raw), now_ms);
+        // Only the header of a chat on screen reads these: the room they
+        // would take in every other chat is better left to rows.
+        if shown.rank(&chats[at].id).is_none()
+            && let Some((_, Value::Object(view))) =
+                fields.iter_mut().find(|(key, _)| *key == "view")
+        {
+            view.remove("answered");
+            view.remove("ended");
+        }
         let size = fields.iter().map(|(_, value)| values(value)).sum();
         Part { fields, size }
     };

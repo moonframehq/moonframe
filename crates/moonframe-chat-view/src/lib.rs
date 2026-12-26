@@ -226,8 +226,10 @@ pub struct ChatView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply: Option<String>,
     /// The agent has said something, and a turn has ended, however `rows`
-    /// is cut.
+    /// is cut. Left out while false, as each value takes room in a publish.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub answered: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub ended: bool,
     /// The newest entry, whatever `rows` keeps: another one once the user or
     /// the agent added something, so a list can tell a chat moved on.
