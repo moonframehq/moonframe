@@ -2,7 +2,8 @@
 //! holds its own snapshot, so scrolling never locks the provider.
 use {
     crate::{
-        group,
+        column::{Column, Sort},
+        group::{self, Grouping},
         list::List,
         model::Torrent,
         policies::Index,
@@ -98,7 +99,7 @@ pub(crate) struct Table {
 }
 
 /// The first sort and the second, each with its way.
-type SortKey = (String, bool, Option<(String, bool)>);
+type SortKey = (Sort, Option<Sort>);
 
 #[derive(Default)]
 pub(crate) struct Built {
@@ -115,7 +116,7 @@ pub(crate) struct Built {
     headings: HashMap<String, Arc<Data>>,
     /// Each torrent's group under the grouping named, kept until it
     /// changes: a tick need not format 10,000 days again.
-    group_keys: (String, Vec<Option<Arc<str>>>),
+    group_keys: (Option<Grouping>, Vec<Option<Arc<str>>>),
     previous: Option<(Arc<Rows>, SharedList)>,
     checked: Option<(Arc<Checked>, SharedList)>,
     batch: u64,
@@ -163,8 +164,9 @@ impl Built {
                 let current = &mut self.torrents[i];
                 if current.seeding_time != version.seeded {
                     current.seeding_time = version.seeded;
-                    if self.sort.as_ref().is_some_and(|(key, _, then)| {
-                        key == "seeded" || then.as_ref().is_some_and(|(k, _)| k == "seeded")
+                    if self.sort.as_ref().is_some_and(|((first, _), then)| {
+                        *first == Column::Seeded
+                            || then.is_some_and(|(second, _)| second == Column::Seeded)
                     }) {
                         self.sort = None;
                     }
@@ -189,10 +191,10 @@ impl Built {
             {
                 self.filters = None;
             }
-            if let Some((key, _, then)) = &self.sort
+            if let Some(((first, _), then)) = self.sort
                 && !view::same_order(&self.torrents[i], &t, &[
-                    key.as_str(),
-                    then.as_ref().map_or("", |(k, _)| k.as_str()),
+                    first,
+                    then.map_or(first, |(second, _)| second),
                 ])
             {
                 self.sort = None;
@@ -232,14 +234,10 @@ impl Built {
         checks: &BTreeSet<String>,
         rules: &Index<'_>,
     ) -> Table {
-        let then = list.then.clone().filter(|(key, _)| *key != choice.sort);
-        let wanted = (choice.sort.clone(), choice.descending, then);
+        let then = list.then.filter(|(column, _)| *column != choice.sort);
+        let wanted = ((choice.sort, choice.descending), then);
         if self.sort.as_ref() != Some(&wanted) {
-            self.order = view::order(
-                &self.torrents,
-                (&wanted.0, wanted.1),
-                wanted.2.as_ref().map(|(key, d)| (key.as_str(), *d)),
-            );
+            self.order = view::order(&self.torrents, wanted.0, wanted.1);
             self.sort = Some(wanted);
         }
         let filter = view::Filter::new(data, choice);
@@ -278,10 +276,9 @@ impl Built {
             });
         }
         let shown = rows.len();
-        let rows = if list.group.is_empty() {
-            rows
-        } else {
-            self.grouped(rows, &listed, list)
+        let rows = match list.group {
+            Some(by) => self.grouped(rows, &listed, list, by),
+            None => rows,
         };
         let rows = if let Some((old, list)) = &self.previous
             && old.0.len() == rows.len()
@@ -332,19 +329,17 @@ impl Built {
 
     /// The rows under a heading per group, in the groups' order, each
     /// group's rows in the sort's; a folded group's heading alone.
-    fn grouped(&mut self, rows: Vec<Row>, listed: &[usize], list: &List) -> Vec<Row> {
-        let by = list.group.as_str();
-        if self.group_keys.0 != by || self.group_keys.1.len() != self.torrents.len() {
-            self.group_keys = (by.to_owned(), vec![None; self.torrents.len()]);
+    fn grouped(&mut self, rows: Vec<Row>, listed: &[usize], list: &List, by: Grouping) -> Vec<Row> {
+        if self.group_keys.0 != Some(by) || self.group_keys.1.len() != self.torrents.len() {
+            self.group_keys = (Some(by), vec![None; self.torrents.len()]);
         }
         let mut groups: HashMap<Arc<str>, Vec<(Row, usize)>> = HashMap::new();
         for (row, &i) in rows.into_iter().zip(listed) {
-            let key = self.group_keys.1[i]
-                .get_or_insert_with(|| group::key(&self.torrents[i], by).into());
+            let key = self.group_keys.1[i].get_or_insert_with(|| by.key(&self.torrents[i]).into());
             groups.entry(Arc::clone(key)).or_default().push((row, i));
         }
         let mut keys: Vec<Arc<str>> = groups.keys().cloned().collect();
-        keys.sort_by(|a, b| group::before(by, a, b));
+        keys.sort_by(|a, b| by.before(a, b));
         let now = crate::now();
         let today = crate::format::day(now);
         let yesterday = crate::format::day(now - 86_400);
@@ -356,7 +351,7 @@ impl Built {
             let size = members.iter().map(|(_, i)| self.torrents[*i].size).sum();
             let cells = group::heading(
                 &key,
-                group::title(by, &key, &today, &yesterday),
+                by.title(&key, &today, &yesterday),
                 members.len(),
                 size,
                 collapsed,

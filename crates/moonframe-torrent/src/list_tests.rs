@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use {
-    crate::{Provider, group},
+    crate::{Provider, column::Column, group::Grouping},
     moonframe_providers::to_json,
     serde_json::{Value, json},
 };
@@ -69,7 +69,7 @@ fn groups_come_with_headings_and_fold() {
         send(&mut provider, json!({"group": "nonsense"})),
         Some(true)
     );
-    assert_eq!(provider.list.group, "status");
+    assert_eq!(provider.list.group, Some(Grouping::Status));
 }
 
 #[test]
@@ -102,22 +102,31 @@ fn shift_sorts_second_and_columns_keep_the_name_first() {
     send(&mut provider, json!({"sort": "category"}));
     assert!(!provider.choice.descending, "text from A");
     send(&mut provider, json!({"sort": "size", "shift": true}));
-    assert_eq!(provider.list.then, Some(("size".to_owned(), true)));
+    assert_eq!(provider.list.then, Some((Column::Size, true)));
     let out = published(&provider);
     let rows = ids(&out);
     // Uncategorized first, then the ISOs, then the films biggest first.
     assert_eq!(rows[0], PRELINGER);
     assert_eq!(rows[2], "dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c");
     send(&mut provider, json!({"sort": "size", "shift": true}));
-    assert_eq!(provider.list.then, Some(("size".to_owned(), false)));
+    assert_eq!(provider.list.then, Some((Column::Size, false)));
     send(&mut provider, json!({"sort": "size"}));
     assert_eq!(provider.list.then, None, "a first sort is not also second");
+    for shift in [false, true] {
+        send(&mut provider, json!({"sort": "bogus", "shift": shift}));
+    }
+    assert_eq!(provider.choice.sort, Column::Size, "an unknown column");
+    assert_eq!(provider.list.then, None);
 
     send(
         &mut provider,
         json!({"columns": ["ratio", "bogus", "added", "ratio"]}),
     );
-    assert_eq!(provider.list.columns(), ["name", "ratio", "added"]);
+    assert_eq!(provider.list.columns(), [
+        Column::Name,
+        Column::Ratio,
+        Column::Added
+    ]);
     send(&mut provider, json!({"columns": []}));
     assert_eq!(provider.list.columns().len(), 11, "none: the default");
 }
@@ -200,7 +209,7 @@ fn the_menu_copies_without_passkeys_and_a_query_takes_conditions() {
     provider.receive_json(&json!({"query": "cat:\"open movies\" -sintel size:>200mb"}));
     let out = published(&provider);
     assert_eq!(out["shown"], 2, "Cosmos Laundromat and Big Buck Bunny");
-    assert!(group::known("added"));
+    assert_eq!(Grouping::parse("added"), Some(Grouping::Added));
 }
 
 /// Against a real qBittorrent (see `tests::live_qbittorrent`), on a torrent
