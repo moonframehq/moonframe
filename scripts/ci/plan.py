@@ -293,7 +293,8 @@ def plan(files=None, *, nightly=False, release=False):
                 flags.update(["kotlin", "aar"])
         elif top == "conformance":
             flags.update(["swift", "build"])
-        elif path.startswith(("scripts/ci/test_", "scripts/ci/replay.py", "scripts/test_ci_runners.py",
+        elif path.startswith(("scripts/ci/test_", "scripts/ci/release_plan.py", "scripts/ci/replay.py",
+                              "scripts/test_ci_runners.py",
                               "scripts/ci-clean-self-hosted.sh", "scripts/ci-runner-job-started.sh",
                               "scripts/ci-runner-job-completed.sh", "scripts/ci-sccache-wrap.sh",
                               "scripts/test_ci_sccache_wrap.py")):
