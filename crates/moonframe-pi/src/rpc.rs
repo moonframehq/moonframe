@@ -79,7 +79,7 @@ impl Rpc {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut child = run::spawn(&mut command, BUSY, &AtomicBool::new(false))
+        let mut child = run::spawn(&mut command, Instant::now() + BUSY, &AtomicBool::new(false))
             .map_err(|error| format!("pi did not start: {error}"))?;
         let (stdin, stdout, stderr) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take());

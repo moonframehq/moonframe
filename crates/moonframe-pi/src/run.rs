@@ -99,22 +99,20 @@ impl Collected {
 
 /// Starts `command`, again a little later while its program is busy being
 /// written (`ETXTBSY`): pi being replaced by an update, or, in a process that
-/// starts others, one that forked while the file was open. Gives up after
-/// `patience`, or once `stop` is set.
-pub(crate) fn spawn(
-    command: &mut Command,
-    patience: Duration,
-    stop: &AtomicBool,
-) -> io::Result<Child> {
-    let until = Instant::now() + patience;
+/// starts others, one that forked while the file was open. Gives up at
+/// `until`, or once `stop` is set.
+pub(crate) fn spawn(command: &mut Command, until: Instant, stop: &AtomicBool) -> io::Result<Child> {
     loop {
         match command.spawn() {
             Err(error)
                 if error.kind() == io::ErrorKind::ExecutableFileBusy
-                    && Instant::now() + BUSY_WAIT < until
-                    && !stop.load(Ordering::SeqCst) =>
+                    && Instant::now() + BUSY_WAIT < until =>
             {
                 thread::sleep(BUSY_WAIT);
+                // After the wait: nothing may start once told to stop.
+                if stop.load(Ordering::SeqCst) {
+                    return Err(error);
+                }
             },
             started => return started,
         }
@@ -153,7 +151,10 @@ fn run_within(
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = match spawn(&mut command, timeout.min(BUSY), stop) {
+    // From before it starts: waiting for a busy program is part of its time.
+    let started = Instant::now();
+    let until = started + timeout;
+    let mut child = match spawn(&mut command, until.min(started + BUSY), stop) {
         Ok(child) => child,
         Err(error) => {
             return Ran {
@@ -178,7 +179,6 @@ fn run_within(
             .flatten()
             .any(Collected::over)
     };
-    let until = Instant::now() + timeout;
     let mut poll = Duration::from_millis(1);
     let mut failure = None;
     let ok = loop {
@@ -326,6 +326,26 @@ mod tests {
         let ran = run(Command::new(&path), None, Duration::from_millis(200));
         assert!(started.elapsed() < Duration::from_secs(2));
         assert!(ran.failure.unwrap().contains("busy"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_busy_program_is_not_started_once_told_to_stop() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, file) = busy(dir.path());
+        let stop = Arc::new(AtomicBool::new(false));
+        let later = Arc::clone(&stop);
+        let writer = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            later.store(true, Ordering::SeqCst);
+            // Long enough for the wait under way to end.
+            thread::sleep(Duration::from_millis(200));
+            drop(file);
+        });
+        let ran = run_until(Command::new(&path), None, Duration::from_secs(5), &stop);
+        writer.join().unwrap();
+        assert!(ran.failure.unwrap().contains("busy"));
+        assert!(ran.stdout.is_empty());
     }
 
     #[test]
