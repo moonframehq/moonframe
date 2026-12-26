@@ -19,36 +19,17 @@
 //! that filter, the search aside).
 
 use {
-    crate::{Provider, gate, group, model::Torrent, profiles, storage, view},
+    crate::{
+        Provider,
+        column::{Column, Sort},
+        gate,
+        group::{self, Grouping},
+        model::Torrent,
+        profiles, storage, view,
+    },
     serde_json::{Value, json},
     std::{collections::BTreeSet, path::PathBuf},
 };
-
-/// The columns a row can show, `name` always first.
-pub(crate) const COLUMNS: &[&str] = &[
-    "name",
-    "size",
-    "progress",
-    "status",
-    "tracker",
-    "seeds",
-    "peers",
-    "down",
-    "up",
-    "ratio",
-    "eta",
-    "added",
-    "completed",
-    "seeded",
-    "category",
-    "tags",
-    "save_path",
-    "queue",
-    "availability",
-    "ratio_limit",
-    "uploaded",
-    "downloaded",
-];
 
 /// The columns shown until the user chooses: the first eleven.
 const DEFAULT_COLUMNS: usize = 11;
@@ -59,12 +40,12 @@ const MAX_FOLDED: usize = 256;
 #[derive(Default)]
 pub(crate) struct List {
     file: Option<PathBuf>,
-    pub group: String,
+    pub group: Option<Grouping>,
     /// Folded groups, `<grouping>:<key>`, so each grouping keeps its own.
     collapsed: BTreeSet<String>,
-    columns: Vec<String>,
+    columns: Vec<Column>,
     /// The second sort, and whether it runs the other way.
-    pub then: Option<(String, bool)>,
+    pub then: Option<Sort>,
     /// The row or filter whose menu is open.
     pub menu: Option<String>,
     /// The last `check_filter`'s ticket, until an action: Remove all's
@@ -76,7 +57,7 @@ impl List {
     /// The layout saved in `file`, or the default.
     pub(crate) fn open(file: PathBuf) -> Self {
         let saved = profiles::load(&file, Value::Null).unwrap_or(Value::Null);
-        let text = |key: &str| saved[key].as_str().unwrap_or("").to_owned();
+        let text = |key: &str| saved[key].as_str().unwrap_or("");
         let words = |key: &str| -> Vec<String> {
             saved[key]
                 .as_array()
@@ -87,14 +68,11 @@ impl List {
         };
         let mut list = Self {
             file: Some(file),
-            group: Some(text("group"))
-                .filter(|by| group::known(by))
-                .unwrap_or_default(),
+            group: Grouping::parse(text("group")),
             collapsed: words("collapsed").into_iter().take(MAX_FOLDED).collect(),
             columns: Vec::new(),
-            then: Some(text("then_sort"))
-                .filter(|key| COLUMNS.contains(&key.as_str()))
-                .map(|key| (key, saved["then_descending"] == true)),
+            then: Column::parse(text("then_sort"))
+                .map(|column| (column, saved["then_descending"] == true)),
             menu: None,
             ticket: None,
         };
@@ -107,11 +85,11 @@ impl List {
             return;
         };
         let value = json!({
-            "group": self.group,
+            "group": self.group_word(),
             "collapsed": self.collapsed,
-            "columns": self.columns,
-            "then_sort": self.then.as_ref().map(|(key, _)| key),
-            "then_descending": self.then.as_ref().is_some_and(|(_, d)| *d),
+            "columns": words(&self.columns),
+            "then_sort": self.then.map(|(column, _)| column.word()),
+            "then_descending": self.then.is_some_and(|(_, descending)| descending),
         });
         if let Err(problem) = profiles::save(file, &value) {
             tracing::warn!("torrent list layout: {problem}");
@@ -120,12 +98,12 @@ impl List {
 
     /// Known columns once each, the name first; none chosen is the default.
     fn set_columns(&mut self, keys: &[String]) {
-        let mut seen = BTreeSet::new();
-        let chosen: Vec<String> = std::iter::once("name")
-            .chain(keys.iter().map(String::as_str))
-            .filter(|key| COLUMNS.contains(key) && seen.insert(*key))
-            .map(str::to_owned)
-            .collect();
+        let mut chosen = vec![Column::Name];
+        for column in keys.iter().filter_map(|key| Column::parse(key)) {
+            if !chosen.contains(&column) {
+                chosen.push(column);
+            }
+        }
         self.columns = if chosen.len() > 1 {
             chosen
         } else {
@@ -133,40 +111,45 @@ impl List {
         };
     }
 
-    pub(crate) fn columns(&self) -> Vec<&str> {
+    pub(crate) fn columns(&self) -> &[Column] {
         if self.columns.is_empty() {
-            COLUMNS[..DEFAULT_COLUMNS].to_vec()
-        } else {
-            self.columns.iter().map(String::as_str).collect()
+            return &Column::ALL[..DEFAULT_COLUMNS];
         }
+        &self.columns
+    }
+
+    /// The grouping's word, `""` for none.
+    fn group_word(&self) -> &'static str {
+        self.group.map_or("", Grouping::word)
+    }
+
+    /// How `collapsed` names the group `key` of the current grouping.
+    fn folded(&self, key: &str) -> String {
+        format!("{}:{key}", self.group_word())
     }
 
     pub(crate) fn collapsed(&self, key: &str) -> bool {
-        self.collapsed.contains(&format!("{}:{key}", self.group))
+        self.collapsed.contains(&self.folded(key))
     }
 
     /// `{ group, groups = { { id, label } }, columns, all_columns,
     /// then_sort, then_descending, menu }`.
     pub(crate) fn json(&self) -> Value {
         json!({
-            "group": self.group,
-            "groups": group::KINDS.iter().map(|(id, label)| json!({"id": id, "label": label})).collect::<Vec<_>>(),
-            "columns": self.columns(),
-            "all_columns": COLUMNS,
-            "then_sort": self.then.as_ref().map(|(key, _)| key),
-            "then_descending": self.then.as_ref().is_some_and(|(_, d)| *d),
+            "group": self.group_word(),
+            "groups": Grouping::ALL.iter().map(|by| json!({"id": by.word(), "label": by.label()})).collect::<Vec<_>>(),
+            "columns": words(self.columns()),
+            "all_columns": words(Column::ALL),
+            "then_sort": self.then.map(|(column, _)| column.word()),
+            "then_descending": self.then.is_some_and(|(_, descending)| descending),
             "menu": self.menu,
             "ticket": self.ticket,
         })
     }
 }
 
-/// Text columns read best from A; numbers biggest first.
-pub(crate) fn ascending(key: &str) -> bool {
-    matches!(
-        key,
-        "name" | "status" | "tracker" | "eta" | "category" | "tags" | "save_path" | "queue"
-    )
+fn words(columns: &[Column]) -> Vec<&'static str> {
+    columns.iter().map(|column| column.word()).collect()
 }
 
 impl Provider {
@@ -196,8 +179,9 @@ impl Provider {
             handled = message.as_object().is_some_and(|keys| keys.len() == 1);
         }
         if let Some(by) = message.get("group").and_then(Value::as_str) {
-            if by.is_empty() || group::known(by) {
-                self.list.group = by.to_owned();
+            let grouping = Grouping::parse(by);
+            if by.is_empty() || grouping.is_some() {
+                self.list.group = grouping;
                 save = true;
             }
             handled = true;
@@ -209,11 +193,11 @@ impl Provider {
         {
             // Only a group the list shows folds, and only so many: any mod
             // may send this, and the set is saved.
-            let folded = format!("{}:{key}", self.list.group);
+            let folded = self.list.folded(key);
             if self.list.collapsed.remove(&folded) {
                 save = true;
             } else if self.list.collapsed.len() < MAX_FOLDED
-                && !self.list.group.is_empty()
+                && self.list.group.is_some()
                 && !self.group_members(key).is_empty()
             {
                 self.list.collapsed.insert(folded);
@@ -230,18 +214,21 @@ impl Provider {
             save = true;
             handled = true;
         }
-        if let Some(key) = message.get("sort").and_then(Value::as_str) {
-            let then = self.list.then.as_ref().map(|(k, d)| (k.as_str(), *d));
+        if let Some(column) = message
+            .get("sort")
+            .and_then(Value::as_str)
+            .and_then(Column::parse)
+        {
+            let then = self.list.then.filter(|(own, _)| *own == column);
             if message.get("shift") == Some(&Value::Bool(true)) {
-                if key != self.choice.sort && COLUMNS.contains(&key) {
-                    self.list.then = Some(match then {
-                        Some((own, descending)) if own == key => (key.to_owned(), !descending),
-                        _ => (key.to_owned(), !ascending(key)),
-                    });
+                if column != self.choice.sort {
+                    let descending =
+                        then.map_or(!column.ascending(), |(_, descending)| !descending);
+                    self.list.then = Some((column, descending));
                     save = true;
                 }
                 handled = true;
-            } else if then.is_some_and(|(own, _)| own == key) {
+            } else if then.is_some() {
                 // The second sort becomes the first: it goes.
                 self.list.then = None;
                 save = true;
@@ -329,13 +316,16 @@ impl Provider {
 
     /// The listed torrents in the group `key` of the current grouping.
     fn group_members(&self, key: &str) -> Vec<String> {
+        let Some(by) = self.list.group else {
+            return Vec::new();
+        };
         let mut built = self.built.borrow_mut();
         built.update(&self.data);
         let filter = view::Filter::new(&self.data, &self.choice);
         built
             .torrents()
             .iter()
-            .filter(|t| filter.shows(t) && group::key(t, &self.list.group) == key)
+            .filter(|t| filter.shows(t) && by.key(t) == key)
             .map(|t| t.hash.clone())
             .collect()
     }

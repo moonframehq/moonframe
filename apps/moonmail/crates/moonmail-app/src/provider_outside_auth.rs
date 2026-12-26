@@ -87,6 +87,9 @@ impl Mail {
                     .get("action")
                     .and_then(serde_json::Value::as_str)
                     .context("Name the UI action")?;
+                let Some(action) = Action::parse(action) else {
+                    bail!("Action `{action}` is not permitted for agents");
+                };
                 self.authorize_ui_action(agent, action, &message)?;
             },
             _ => bail!("Moonmail does not know this request"),
@@ -97,7 +100,7 @@ impl Mail {
     fn authorize_ui_action(
         &self,
         agent: &AgentRecord,
-        action: &str,
+        action: Action,
         message: &serde_json::Value,
     ) -> Result<()> {
         let Some(base_cap) = crate::agent::access::app_action_capability(action) else {
@@ -114,7 +117,7 @@ impl Mail {
 
         match action {
             // Read / navigation with explicit target accounts or folders.
-            "account" => {
+            Action::Account => {
                 let account = str_field("account");
                 if account.is_empty() {
                     require_any(agent, Capability::Read)?;
@@ -122,7 +125,7 @@ impl Mail {
                     require_account(agent, account, Capability::Read)?;
                 }
             },
-            "folder" => {
+            Action::Folder => {
                 if let Some(id) = i64_field("id").filter(|id| *id > 0) {
                     let folder = find_mailbox(archive, id)?;
                     require_account(agent, &folder.account, Capability::Read)?;
@@ -130,7 +133,7 @@ impl Mail {
                     require_any(agent, Capability::Read)?;
                 }
             },
-            "select" | "related" | "toggle_selection" | "expand" => {
+            Action::Select | Action::Related | Action::ToggleSelection | Action::Expand => {
                 if let Some(id) = i64_field("id").filter(|id| *id > 0) {
                     let account = archive.message_account(MessageId(id as u64))?;
                     require_account(agent, &account, Capability::Read)?;
@@ -138,7 +141,7 @@ impl Mail {
                     require_any(agent, Capability::Read)?;
                 }
             },
-            "thread_branch" => {
+            Action::ThreadBranch => {
                 for key in ["group", "id"] {
                     if let Some(id) = i64_field(key).filter(|id| *id > 0) {
                         let account = archive.message_account(MessageId(id as u64))?;
@@ -147,7 +150,7 @@ impl Mail {
                 }
                 require_any(agent, Capability::Read)?;
             },
-            "keyword_first" | "keyword_next" => {
+            Action::KeywordFirst | Action::KeywordNext => {
                 let account = str_field("account");
                 if !account.is_empty() {
                     require_account(agent, account, Capability::Read)?;
@@ -155,7 +158,10 @@ impl Mail {
                     require_any(agent, Capability::Read)?;
                 }
             },
-            "calendar_folder" | "calendar_jump" | "calendar_load" | "calendar_open" => {
+            Action::CalendarFolder
+            | Action::CalendarJump
+            | Action::CalendarLoad
+            | Action::CalendarOpen => {
                 let account = str_field("account");
                 if !account.is_empty() {
                     require_account(agent, account, Capability::CalendarRead)?;
@@ -165,7 +171,10 @@ impl Mail {
                     require_any(agent, Capability::CalendarRead)?;
                 }
             },
-            "calendar_invite" | "calendar_accept" | "calendar_attach" | "calendar_connect" => {
+            Action::CalendarInvite
+            | Action::CalendarAccept
+            | Action::CalendarAttach
+            | Action::CalendarConnect => {
                 let account = str_field("account");
                 if !account.is_empty() {
                     require_account(agent, account, Capability::CalendarWrite)?;
@@ -176,17 +185,17 @@ impl Mail {
                 }
             },
             // Flag & keyword mutations on selected messages / threads / accounts.
-            "star" | "unread" => {
+            Action::Star | Action::Unread => {
                 let selected = self.selected.as_ref().context("Select a message first")?;
                 let account = archive.message_account(selected.summary.id)?;
                 require_account(agent, &account, Capability::Flags)?;
             },
-            "selection_flag" => {
+            Action::SelectionFlag => {
                 let ids = self.move_selection();
                 anyhow::ensure!(!ids.is_empty(), "Select a message first");
                 require_messages(archive, agent, &ids, Capability::Flags)?;
             },
-            "thread_read" | "thread_unread" => {
+            Action::ThreadRead | Action::ThreadUnread => {
                 let selected = self.selected.as_ref().context("Select a message first")?;
                 let id = selected.summary.id;
                 let account = archive.message_account(id)?;
@@ -200,7 +209,7 @@ impl Mail {
                     .collect();
                 require_messages(archive, agent, &thread_ids, Capability::Flags)?;
             },
-            "keyword_set" | "gmail_label_set" => {
+            Action::KeywordSet | Action::GmailLabelSet => {
                 let account = str_field("account");
                 anyhow::ensure!(!account.is_empty(), "Choose an existing account");
                 require_account(agent, account, Capability::Flags)?;
@@ -208,12 +217,12 @@ impl Mail {
                 anyhow::ensure!(!ids.is_empty(), "Select a message first");
                 require_messages(archive, agent, &ids, Capability::Flags)?;
             },
-            "keyword_account" | "keyword_label" => {
+            Action::KeywordAccount | Action::KeywordLabel => {
                 let account = str_field("account");
                 anyhow::ensure!(!account.is_empty(), "Choose an existing account");
                 require_account(agent, account, Capability::Flags)?;
             },
-            "keyword_retry" | "keyword_discard" => {
+            Action::KeywordRetry | Action::KeywordDiscard => {
                 let account = str_field("account");
                 anyhow::ensure!(!account.is_empty(), "Choose an existing account");
                 require_account(agent, account, Capability::Flags)?;
@@ -224,18 +233,22 @@ impl Mail {
                 require_account(agent, &op_account, Capability::Flags)?;
             },
             // Move, copy & trash mutations.
-            "archive_messages" | "trash_messages" | "move_messages" | "copy_messages"
-            | "choose_move" | "choose_copy" => {
+            Action::ArchiveMessages
+            | Action::TrashMessages
+            | Action::MoveMessages
+            | Action::CopyMessages
+            | Action::ChooseMove
+            | Action::ChooseCopy => {
                 let ids = self.move_selection();
                 anyhow::ensure!(!ids.is_empty(), "Select a message first");
                 let dest_folder = match action {
-                    "archive_messages" | "trash_messages" => None,
+                    Action::ArchiveMessages | Action::TrashMessages => None,
                     _ => Some(find_mailbox(
                         archive,
                         i64_field("id").context("Choose a destination folder")?,
                     )?),
                 };
-                let cap = if action == "trash_messages"
+                let cap = if action == Action::TrashMessages
                     || dest_folder
                         .as_ref()
                         .is_some_and(|folder| folder.role == Some(MailboxRole::Trash))
@@ -249,7 +262,7 @@ impl Mail {
                     require_account(agent, &dest.account, cap)?;
                 }
             },
-            "cancel_move" | "dismiss_move" | "undo_move" => {
+            Action::CancelMove | Action::DismissMove | Action::UndoMove => {
                 let op_id = i64_field("id").context("Choose a mail operation")?;
                 let op_account = archive
                     .move_operation_account(op_id)?
@@ -257,12 +270,16 @@ impl Mail {
                 require_account(agent, &op_account, Capability::Move)?;
             },
             // Draft creation, editing & outbox management.
-            "compose" => {
+            Action::Compose => {
                 let account = self.compose_account()?;
                 require_account(agent, &account, Capability::Draft)?;
             },
-            "reply" | "reply_all" | "reply_list" | "forward" | "forward_text"
-            | "forward_attachment" => {
+            Action::Reply
+            | Action::ReplyAll
+            | Action::ReplyList
+            | Action::Forward
+            | Action::ForwardText
+            | Action::ForwardAttachment => {
                 let detail = self
                     .selected
                     .as_ref()
@@ -276,25 +293,32 @@ impl Mail {
                 };
                 require_account(agent, &sending_account, Capability::Draft)?;
             },
-            "draft" | "draft_close" | "draft_detach" | "draft_discard" | "draft_identity"
-            | "draft_markdown" | "draft_open" | "draft_signature" | "queue_only" => {
+            Action::Draft
+            | Action::DraftClose
+            | Action::DraftDetach
+            | Action::DraftDiscard
+            | Action::DraftIdentity
+            | Action::DraftMarkdown
+            | Action::DraftOpen
+            | Action::DraftSignature
+            | Action::QueueOnly => {
                 let draft_account = self.resolve_draft_account(str_field("id"))?;
                 require_account(agent, &draft_account, Capability::Draft)?;
             },
-            "draft_account" => {
+            Action::DraftAccount => {
                 let current_account = self.resolve_draft_account(str_field("id"))?;
                 require_account(agent, &current_account, Capability::Draft)?;
                 let target_account = str_field("account");
                 anyhow::ensure!(!target_account.is_empty(), "Choose a sending account");
                 require_account(agent, target_account, Capability::Draft)?;
             },
-            "outbox_cancel" | "outbox_edit" => {
+            Action::OutboxCancel | Action::OutboxEdit => {
                 let id = i64_field("id").context("Missing outbox item")?;
                 let item = archive.outbox_item(id)?;
                 require_account(agent, &item.account, Capability::Draft)?;
             },
             // Rules & saved searches.
-            "rule_save" => {
+            Action::RuleSave => {
                 let mailbox_id = i64_field("mailbox").context("Missing rule folder")?;
                 let folder = find_mailbox(archive, mailbox_id)?;
                 require_account(agent, &folder.account, Capability::Rules)?;
@@ -312,7 +336,7 @@ impl Mail {
                     require_account(agent, &existing_folder.account, Capability::Rules)?;
                 }
             },
-            "rule_delete" => {
+            Action::RuleDelete => {
                 let rule_id = i64_field("id").context("Missing rule identity")?;
                 let existing = archive
                     .keyword_rules()?
@@ -322,7 +346,7 @@ impl Mail {
                 let existing_folder = find_mailbox(archive, existing.mailbox)?;
                 require_account(agent, &existing_folder.account, Capability::Rules)?;
             },
-            "rule_apply" => {
+            Action::RuleApply => {
                 let rule_id = i64_field("id").context("Missing rule identity")?;
                 let existing = archive
                     .keyword_rules()?
@@ -335,16 +359,19 @@ impl Mail {
                 anyhow::ensure!(!ids.is_empty(), "Select a message first");
                 require_messages(archive, agent, &ids, Capability::Rules)?;
             },
-            "search_save" | "search_delete" => {
+            Action::SearchSave | Action::SearchDelete => {
                 self.require_all_accounts(agent, Capability::Rules)?;
             },
             // Folders & sync operations.
-            "folder_create" => {
+            Action::FolderCreate => {
                 let account = str_field("account");
                 anyhow::ensure!(!account.is_empty(), "Choose an account");
                 require_account(agent, account, Capability::Folders)?;
             },
-            "folder_rename" | "folder_delete" | "folder_role" | "folder_sync" => {
+            Action::FolderRename
+            | Action::FolderDelete
+            | Action::FolderRole
+            | Action::FolderSync => {
                 let folder_id = i64_field("id").context("Choose a folder")?;
                 let folder = find_mailbox(archive, folder_id)?;
                 require_account(agent, &folder.account, Capability::Folders)?;
@@ -353,21 +380,21 @@ impl Mail {
                     require_account(agent, account, Capability::Folders)?;
                 }
             },
-            "folder_cancel" | "folder_dismiss" => {
+            Action::FolderCancel | Action::FolderDismiss => {
                 let op_id = i64_field("id").context("Choose a folder operation")?;
                 let op_account = archive
                     .folder_operation_account(op_id)?
                     .context("No folder operation with that ID")?;
                 require_account(agent, &op_account, Capability::Folders)?;
             },
-            "expunge_dismiss" => {
+            Action::ExpungeDismiss => {
                 let op_id = i64_field("id").context("Missing operation")?;
                 let op_account = archive
                     .expunge_operation_account(op_id)?
                     .context("No expunge operation with that ID")?;
                 require_account(agent, &op_account, Capability::Folders)?;
             },
-            "sync" | "cancel_sync" | "reindex" => {
+            Action::Sync | Action::CancelSync | Action::Reindex => {
                 self.require_all_accounts(agent, Capability::Folders)?;
             },
             // Remaining pure read/navigation/view-only actions verified against Read.

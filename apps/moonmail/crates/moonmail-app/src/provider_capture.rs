@@ -266,7 +266,7 @@ impl Mail {
             }
         }
         if view.starts_with("outbox") {
-            mail.handle_outbox("outbox_open", &Data::Nil)?;
+            mail.handle_outbox(Action::OutboxOpen, &Data::Nil)?;
             mail.write_high("capture_reconcile_sent", |archive| {
                 archive.reconcile_sent("you@example.com")
             })?;

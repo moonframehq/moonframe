@@ -48,7 +48,7 @@ impl Mail {
         Ok(())
     }
 
-    pub(super) fn handle_keyword(&mut self, action: &str, message: &Data) -> Result<()> {
+    pub(super) fn handle_keyword(&mut self, action: Action, message: &Data) -> Result<()> {
         let text = |key| message.get(key).and_then(Data::as_str).unwrap_or_default();
         let account = text("account");
         let valid = self
@@ -59,19 +59,19 @@ impl Mail {
             || Account::load_for(&self.root, account)?.is_some()
             || account == "local";
         anyhow::ensure!(valid, "Choose an existing account");
-        if action == "keyword_account" {
+        if action == Action::KeywordAccount {
             self.keyword_account = Some(account.into());
             self.keyword_after = 0;
             return Ok(());
         }
-        if !matches!(action, "keyword_retry" | "keyword_discard") {
+        if !matches!(action, Action::KeywordRetry | Action::KeywordDiscard) {
             anyhow::ensure!(
                 self.tag_account()? == account,
                 "Tag account changed; reopen Tags"
             );
         }
         match action {
-            "gmail_label_set" | "keyword_set" => {
+            Action::GmailLabelSet | Action::KeywordSet => {
                 let ids = self.move_selection();
                 self.validate_move_choice(message, &ids)?;
                 anyhow::ensure!(
@@ -83,7 +83,7 @@ impl Mail {
                     .and_then(Data::as_bool)
                     .context("Choose add or remove")?;
                 let keyword = text("keyword").to_owned();
-                let gmail = action == "gmail_label_set";
+                let gmail = action == Action::GmailLabelSet;
                 let count = self.write_high("set_keywords", move |archive| {
                     if gmail {
                         archive.set_gmail_labels(&ids, &keyword, value)
@@ -95,7 +95,7 @@ impl Mail {
                 self.refresh()?;
                 self.status = format!("Updated keywords on {count} selected message(s)");
             },
-            "keyword_label" => {
+            Action::KeywordLabel => {
                 let account_owned = account.to_owned();
                 let keyword = text("keyword").to_owned();
                 let label = text("label").to_owned();
@@ -105,8 +105,8 @@ impl Mail {
                 self.refresh()?;
                 self.status = "Tag label saved for this account".into();
             },
-            "keyword_first" => self.keyword_after = 0,
-            "keyword_next" => {
+            Action::KeywordFirst => self.keyword_after = 0,
+            Action::KeywordNext => {
                 let id = message
                     .get("id")
                     .and_then(Data::as_i64)
@@ -120,7 +120,7 @@ impl Mail {
                 );
                 self.keyword_after = id;
             },
-            "keyword_retry" | "keyword_discard" => {
+            Action::KeywordRetry | Action::KeywordDiscard => {
                 anyhow::ensure!(
                     self.job.is_none(),
                     "Wait for Sync to finish before resolving keyword operations"
@@ -137,7 +137,7 @@ impl Mail {
                         .is_some_and(|op| op.id == id),
                     "Keyword operation changed or belongs to another account"
                 );
-                if action == "keyword_retry" {
+                if action == Action::KeywordRetry {
                     self.write_high("retry_keyword", move |archive| archive.retry_keyword(id))?;
                     self.workers.flush(account);
                 } else {

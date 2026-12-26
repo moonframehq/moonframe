@@ -108,12 +108,15 @@ local function views_of(props: Props): { View }
 end
 
 local function open(state: State, chat: string, view: View, focus: boolean): any
+	-- No chat is beside it there, whichever view it is.
+	local props = table.clone(view.props)
+	props.alone = true
 	return {
 		to = "app:window",
 		msg = {
 			open = state.mods[chat],
 			id = copy_of(view.key),
-			props = view.props,
+			props = props,
 			title = view.title,
 			size = { width = view.width, height = view.height },
 			focus = focus,

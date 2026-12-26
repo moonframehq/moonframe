@@ -4,67 +4,77 @@
 //! whatever the library's size.
 
 use {
-    crate::{format, model::Torrent},
+    crate::{format, model::Torrent, words::words},
     moonframe_core::Data,
+    std::cmp::Ordering,
 };
 
-/// What rows can be grouped by, in the order the options list them.
-pub(crate) const KINDS: &[(&str, &str)] = &[
-    ("status", "Status"),
-    ("category", "Category"),
-    ("tracker", "Tracker"),
-    ("folder", "Folder"),
-    ("added", "Day added"),
-];
+words! {
+    /// What rows can be grouped by, in the order the options list them.
+    Grouping {
+        Status = "status",
+        Category = "category",
+        Tracker = "tracker",
+        Folder = "folder",
+        Added = "added",
+    }
+}
 
 /// A heading's row id is this and the group's key.
 pub(crate) const PREFIX: &str = "group:";
 
-/// Whether `by` names a grouping.
-pub(crate) fn known(by: &str) -> bool {
-    KINDS.iter().any(|(id, _)| *id == by)
-}
+impl Grouping {
+    /// What the options call it.
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Status => "Status",
+            Self::Category => "Category",
+            Self::Tracker => "Tracker",
+            Self::Folder => "Folder",
+            Self::Added => "Day added",
+        }
+    }
 
-/// The group `torrent` falls in when grouped `by`.
-pub(crate) fn key(torrent: &Torrent, by: &str) -> String {
-    match by {
-        "status" => torrent.look().0.to_owned(),
-        "category" => torrent.category.clone(),
-        "tracker" => format::tracker_name(&torrent.tracker),
-        "folder" => {
-            let path = torrent.save_path.trim_end_matches(['/', '\\']);
-            if path.is_empty() && !torrent.save_path.is_empty() {
-                "/".to_owned()
-            } else {
+    /// The group `torrent` falls in.
+    pub(crate) fn key(self, torrent: &Torrent) -> String {
+        match self {
+            Self::Status => torrent.look().0.to_owned(),
+            Self::Category => torrent.category.clone(),
+            Self::Tracker => format::tracker_name(&torrent.tracker),
+            Self::Folder => {
+                let path = torrent.save_path.trim_end_matches(['/', '\\']);
+                if path.is_empty() && !torrent.save_path.is_empty() {
+                    return "/".to_owned();
+                }
                 path.to_owned()
-            }
-        },
-        "added" => format::day(torrent.added),
-        _ => String::new(),
+            },
+            Self::Added => format::day(torrent.added),
+        }
     }
-}
 
-/// What the heading of the group `key` says.
-pub(crate) fn title(by: &str, key: &str, today: &str, yesterday: &str) -> String {
-    match (by, key) {
-        ("category", "") => "Uncategorized".to_owned(),
-        ("tracker", "") => "Trackerless".to_owned(),
-        ("folder" | "added", "") => "Unknown".to_owned(),
-        ("added", day) if day == today => "Today".to_owned(),
-        ("added", day) if day == yesterday => "Yesterday".to_owned(),
-        (_, key) => key.to_owned(),
+    /// What the heading of the group `key` says.
+    pub(crate) fn title(self, key: &str, today: &str, yesterday: &str) -> String {
+        match (self, key) {
+            (Self::Category, "") => "Uncategorized",
+            (Self::Tracker, "") => "Trackerless",
+            (Self::Folder | Self::Added, "") => "Unknown",
+            (Self::Added, day) if day == today => "Today",
+            (Self::Added, day) if day == yesterday => "Yesterday",
+            (_, key) => key,
+        }
+        .to_owned()
     }
-}
 
-/// Whether the group `a` comes before `b`: the newest day first, else in
-/// order with the empty group (Uncategorized, Trackerless) last.
-pub(crate) fn before(by: &str, a: &str, b: &str) -> std::cmp::Ordering {
-    match by {
-        "added" => b.cmp(a),
+    /// Whether the group `a` comes before `b`: the newest day first, else in
+    /// order with the empty group (Uncategorized, Trackerless) last.
+    pub(crate) fn before(self, a: &str, b: &str) -> Ordering {
+        if self == Self::Added {
+            return b.cmp(a);
+        }
         // The key itself breaks a tie in case, so groups keep their places.
-        _ => (a.is_empty(), a.to_lowercase())
+        (a.is_empty(), a.to_lowercase())
             .cmp(&(b.is_empty(), b.to_lowercase()))
-            .then_with(|| a.cmp(b)),
+            .then_with(|| a.cmp(b))
     }
 }
 
@@ -87,19 +97,19 @@ mod tests {
     #[test]
     fn empty_groups_go_last_and_days_newest_first() {
         let mut keys = vec!["tv", "", "Movies"];
-        keys.sort_by(|a, b| before("category", a, b));
+        keys.sort_by(|a, b| Grouping::Category.before(a, b));
         assert_eq!(keys, ["Movies", "tv", ""]);
         let mut cased = vec!["tv", "TV", "Tv"];
-        cased.sort_by(|a, b| before("category", a, b));
+        cased.sort_by(|a, b| Grouping::Category.before(a, b));
         assert_eq!(cased, ["TV", "Tv", "tv"], "a tie in case keeps one order");
         let mut days = vec!["2026-12-01", "2026-12-20", "2026-11-30"];
-        days.sort_by(|a, b| before("added", a, b));
+        days.sort_by(|a, b| Grouping::Added.before(a, b));
         assert_eq!(days, ["2026-12-20", "2026-12-01", "2026-11-30"]);
         assert_eq!(
-            title("added", "2026-12-20", "2026-12-20", "2026-12-19"),
+            Grouping::Added.title("2026-12-20", "2026-12-20", "2026-12-19"),
             "Today"
         );
-        assert_eq!(title("category", "", "", ""), "Uncategorized");
+        assert_eq!(Grouping::Category.title("", "", ""), "Uncategorized");
     }
 
     #[test]
@@ -108,6 +118,6 @@ mod tests {
             save_path: "/data/tv/".to_owned(),
             ..Torrent::default()
         };
-        assert_eq!(key(&torrent, "folder"), "/data/tv");
+        assert_eq!(Grouping::Folder.key(&torrent), "/data/tv");
     }
 }

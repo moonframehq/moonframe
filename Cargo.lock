@@ -8925,6 +8925,7 @@ dependencies = [
  "moonframe-documents",
  "moonframe-edit",
  "moonframe-edits",
+ "moonframe-env",
  "moonframe-feeds",
  "moonframe-forge",
  "moonframe-frames",
@@ -9119,6 +9120,7 @@ dependencies = [
  "libc",
  "moonframe-chat-view",
  "moonframe-core",
+ "moonframe-env",
  "moonframe-packages",
  "moonframe-providers",
  "moonframe-scheduler",
@@ -9270,6 +9272,17 @@ dependencies = [
  "moonframe-providers",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "moonframe-env"
+version = "1.11.0"
+dependencies = [
+ "moonframe-core",
+ "moonframe-providers",
+ "secrecy",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]

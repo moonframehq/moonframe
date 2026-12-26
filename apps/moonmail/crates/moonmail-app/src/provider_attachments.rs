@@ -5,13 +5,13 @@ impl Mail {
         crate::forward::copy_attachments(&self.root, self.archive()?, draft, id)
     }
 
-    pub(super) fn handle_attachment(&mut self, action: &str, message: &Data) -> Result<()> {
+    pub(super) fn handle_attachment(&mut self, action: Action, message: &Data) -> Result<()> {
         if message.get("cancelled").and_then(Data::as_bool) == Some(true) {
             return Ok(());
         }
         let text = |key| message.get(key).and_then(Data::as_str).unwrap_or_default();
         match action {
-            "attachments" => {
+            Action::Attachments => {
                 let id = MessageId(
                     message
                         .get("message")
@@ -32,7 +32,7 @@ impl Mail {
                 self.attachments = attachments;
                 self.attachment_message = Some(id);
             },
-            "messages_save" => {
+            Action::MessagesSave => {
                 let ids = self.move_selection();
                 self.validate_move_choice(message, &ids)?;
                 let Some(Data::List(paths)) = message.get("paths") else {
@@ -52,7 +52,7 @@ impl Mail {
                     directory.display()
                 );
             },
-            "message_save" => {
+            Action::MessageSave => {
                 let id = MessageId(
                     message
                         .get("message")
@@ -75,7 +75,7 @@ impl Mail {
                 )?;
                 self.status = format!("Saved original message to {}", path.display());
             },
-            "attachment_save" | "attachment_preview" => {
+            Action::AttachmentSave | Action::AttachmentPreview => {
                 let id = MessageId(
                     message
                         .get("message")
@@ -90,7 +90,7 @@ impl Mail {
                 let blob = self.archive()?.message_blob(id)?;
                 let raw = FileBlobs::new(&self.root).get(&blob)?;
                 let bytes = moonmail_mime::MailparseParser.attachment(&raw, text("part"))?;
-                if action == "attachment_preview" {
+                if action == Action::AttachmentPreview {
                     let item = self
                         .attachments
                         .iter()
@@ -112,13 +112,13 @@ impl Mail {
                 crate::file_export::save_new(&path, &bytes)?;
                 self.status = format!("Saved attachment to {}", path.display());
             },
-            "draft_attach" | "draft_detach" => {
+            Action::DraftAttach | Action::DraftDetach => {
                 let mut draft = self.draft.clone().context("Open a draft first")?;
                 anyhow::ensure!(
                     draft.id == text("id"),
                     "The file picker belongs to a different draft; reopen the intended draft"
                 );
-                if action == "draft_attach" {
+                if action == Action::DraftAttach {
                     let Some(Data::List(paths)) = message.get("paths") else {
                         bail!("Choose files to attach");
                     };

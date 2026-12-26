@@ -2,6 +2,8 @@
 //! A row with `carry` dims while a box of its size follows the pointer; the
 //! innermost row with `accept` under the pointer hears it move over, leave,
 //! and drop, as on GPUI. Targets are found where the last frame drew them.
+//! A received window's drag reaches only its own targets, and its targets
+//! hear only its own drags.
 
 #[cfg(target_os = "macos")]
 mod files;
@@ -9,7 +11,9 @@ mod files;
 use {
     super::{Painter, Place},
     crate::Ui,
-    moonframe_core::{CarryEndPhase, CarryPhase, Data, Pointer, Token, Travel},
+    moonframe_core::{
+        CarryEndPhase, CarryPhase, Data, Pointer, Token, Travel, entries::carries_to,
+    },
     rune::{Drag, El, Phase, Tx, el, text},
 };
 
@@ -63,12 +67,14 @@ fn within([x, y, width, height]: [f32; 4], [px, py]: [f32; 2]) -> Travel {
 }
 
 impl Ui {
-    /// The innermost target under `at`: the smallest one holding it.
-    fn target_at(&self, at: [f32; 2]) -> Option<usize> {
+    /// The innermost target under `at` that what `from` drew may reach (see
+    /// [`carries_to`]): the smallest one holding it.
+    fn target_at(&self, at: [f32; 2], from: &str) -> Option<usize> {
         let targets = self.carry_targets.borrow();
         targets
             .iter()
             .enumerate()
+            .filter(|(_, target)| carries_to(from, &target.owner))
             .filter(|(_, target)| {
                 let [x, y, width, height] = target.rect;
                 (x..x + width).contains(&at[0]) && (y..y + height).contains(&at[1])
@@ -90,6 +96,9 @@ impl Ui {
         let said = {
             let targets = self.carry_targets.borrow();
             targets.get(index).and_then(|target| {
+                if !carries_to(from, &target.owner) {
+                    return None;
+                }
                 let to = target
                     .pointer
                     .to
@@ -131,7 +140,7 @@ impl Ui {
             return;
         };
         carrying.at = at;
-        let now = self.target_at(at);
+        let now = self.target_at(at, &carrying.from);
         let now_path = now.and_then(|index| self.target_path(index));
         let was = carrying.over.as_ref().map(|(path, _)| path.clone());
         if was != now_path

@@ -17,6 +17,7 @@ mod agent_presence;
 mod agent_presence_bench;
 mod both_backends;
 mod carry_modifiers;
+mod carry_move_bench;
 mod chat_toolbar;
 mod click_held;
 mod click_held_bench;
@@ -80,6 +81,7 @@ mod project_editor;
 mod quit_key;
 mod reach_end;
 mod reach_end_bench;
+mod received_drag;
 mod received_window;
 mod regressions;
 #[cfg(all(

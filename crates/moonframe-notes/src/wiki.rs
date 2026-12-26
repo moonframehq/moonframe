@@ -6,9 +6,11 @@
 //! Plain text in, plain text out: the provider runs these on a run's files.
 
 use {
-    serde::Serialize,
+    crate::change::ChangeKind,
+    serde::{Deserialize, Deserializer, Serialize},
     serde_json::Value,
     similar::{ChangeTag, TextDiff},
+    std::fmt,
 };
 
 /// Days after which a wiki page's `checked:` date counts as stale.
@@ -131,19 +133,77 @@ fn days(date: &str) -> Option<i64> {
     Some(era * 146_097 + of_era_days - 719_468)
 }
 
+macro_rules! operations {
+    ($($operation:ident = $word:literal,)+) => {
+        /// What a run of the wiki loop does.
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+        pub enum Operation {
+            $(#[serde(rename = $word)] $operation,)+
+            /// A word another version of the app wrote. Without this one
+            /// unknown word would fail the whole runs file, and every run
+            /// would be lost.
+            #[default]
+            #[serde(rename = "unknown", other)]
+            Unknown,
+        }
+
+        impl Operation {
+            /// The operation an agent may begin by this name.
+            pub fn parse(word: &str) -> Option<Self> {
+                match word {
+                    $($word => Some(Self::$operation),)+
+                    _ => None,
+                }
+            }
+
+            pub fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$operation => $word,)+
+                    Self::Unknown => "unknown",
+                }
+            }
+        }
+    };
+}
+
+operations! {
+    // keep-sorted start
+    Brief = "brief",
+    Ingest = "ingest",
+    Lint = "lint",
+    Query = "query",
+    // keep-sorted end
+}
+
+impl fmt::Display for Operation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// One page a run touched, for its log entry.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Touched {
     pub path: String,
-    /// `added`, `modified` or `deleted`.
-    pub change: String,
+    #[serde(deserialize_with = "saved_change")]
+    pub change: ChangeKind,
+}
+
+/// A saved change; a word of another version counts as a change to the
+/// page, for the reason given at [`Operation::Unknown`].
+fn saved_change<'de, D: Deserializer<'de>>(saved: D) -> Result<ChangeKind, D::Error> {
+    Ok(match String::deserialize(saved)?.as_str() {
+        "added" => ChangeKind::Added,
+        "deleted" => ChangeKind::Deleted,
+        _ => ChangeKind::Modified,
+    })
 }
 
 /// A run's `log.md` entry: `## [day] op | title`, then the pages touched
 /// and the commit, as code spans (links would keep orphans from showing).
 pub fn log_entry(
     day: &str,
-    op: &str,
+    op: Operation,
     title: &str,
     pages: &[Touched],
     proposed: &[String],
@@ -158,9 +218,9 @@ pub fn log_entry(
             .join(", ")
     };
     for (change, word) in [
-        ("added", "Created"),
-        ("modified", "Updated"),
-        ("deleted", "Removed"),
+        (ChangeKind::Added, "Created"),
+        (ChangeKind::Modified, "Updated"),
+        (ChangeKind::Deleted, "Removed"),
     ] {
         let paths: Vec<&str> = pages
             .iter()
@@ -183,7 +243,7 @@ pub fn log_entry(
 }
 
 /// A run's commit message (VAULT.md section 9).
-pub fn commit_message(op: &str, title: &str) -> String {
+pub fn commit_message(op: Operation, title: &str) -> String {
     format!("{op}: {}", one_line(title))
 }
 
@@ -444,6 +504,7 @@ pub fn diff_upto(before: &str, after: &str, max: usize) -> Vec<Line> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -490,24 +551,53 @@ mod tests {
     }
 
     #[test]
+    fn a_word_from_another_version_does_not_lose_the_other_runs() {
+        let read: Vec<Operation> = serde_json::from_str(r#"["lint", "prune", "query"]"#).unwrap();
+        assert_eq!(read, [
+            Operation::Lint,
+            Operation::Unknown,
+            Operation::Query
+        ]);
+        assert_eq!(Operation::parse("unknown"), None, "nor can one be begun");
+        for word in ["added", "modified", "deleted", "renamed"] {
+            let page: Touched =
+                serde_json::from_value(serde_json::json!({ "path": "a.md", "change": word }))
+                    .unwrap();
+            let kept = serde_json::json!(page.change);
+            assert_eq!(
+                kept,
+                if word == "renamed" {
+                    "modified"
+                } else {
+                    word
+                }
+            );
+        }
+    }
+
+    #[test]
     fn a_log_entry_follows_the_vault_format_and_comes_out_again() {
         let pages = [
             Touched {
                 path: "wiki/Rollei.md".into(),
-                change: "added".into(),
+                change: ChangeKind::Added,
             },
             Touched {
                 path: "index.md".into(),
-                change: "modified".into(),
+                change: ChangeKind::Modified,
             },
             Touched {
                 path: "log.md".into(),
-                change: "modified".into(),
+                change: ChangeKind::Modified,
             },
         ];
-        let entry = log_entry("2026-12-21", "ingest", "Rollei\nhistory", &pages, &[
-            "notes/Cameras.md".into(),
-        ]);
+        let entry = log_entry(
+            "2026-12-21",
+            Operation::Ingest,
+            "Rollei\nhistory",
+            &pages,
+            &["notes/Cameras.md".into()],
+        );
         assert_eq!(
             entry,
             "## [2026-12-21] ingest | Rollei history\n\n- Created `wiki/Rollei.md`\n- Updated `index.md`\n- Proposed changes to `notes/Cameras.md`\n- Commit `ingest: Rollei history`\n"
@@ -521,7 +611,7 @@ mod tests {
             remove_log_entry(&log, &entry).as_deref(),
             Some("# Log\n\n## [2026-12-20] lint | vault\n\n- Changed nothing\n")
         );
-        let quiet = log_entry("2026-12-21", "lint", "vault", &pages[2..], &[]);
+        let quiet = log_entry("2026-12-21", Operation::Lint, "vault", &pages[2..], &[]);
         assert!(quiet.contains("- Changed nothing\n"));
     }
 

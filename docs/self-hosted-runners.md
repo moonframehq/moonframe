@@ -30,8 +30,9 @@ runners with every label in `CI_MACOS_RUNNER`, the `ubuntu-24.04-arm` legs
 to `CI_LINUX_ARM_RUNNER`, and the `ubuntu-24.04` legs to `CI_LINUX_RUNNER`.
 Everything else stays hosted: `lint` and the small jobs, `mail` (it builds
 a Docker image), Windows, the apps' build and package legs, `package.yml`
-and `release.yml`, which make what a release ships, and Moonmail's macOS
-test, whose S/MIME step needs a disposable Mac.
+and `release.yml`, which make what a release ships, and two of
+Moonmail's tests: the macOS one, whose S/MIME step needs a disposable Mac,
+and the x86 Linux one, which times disk writes that other VMs' builds slow.
 
 | Run | macOS and Linux legs |
 |---|---|

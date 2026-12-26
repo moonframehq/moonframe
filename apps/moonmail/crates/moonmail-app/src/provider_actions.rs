@@ -9,20 +9,24 @@ impl Mail {
                 .unwrap_or_default()
                 .to_owned()
         };
-        let action = text("action");
+        let name = text("action");
+        let Some(action) = Action::parse(&name) else {
+            tracing::warn!("the mail provider has no action `{name}`");
+            return Ok(());
+        };
         if matches!(
-            action.as_str(),
-            "draft"
-                | "draft_close"
-                | "draft_detach"
-                | "draft_attach"
-                | "draft_identity"
-                | "draft_account"
-                | "draft_signature"
-                | "draft_markdown"
-                | "draft_protection"
-                | "queue"
-                | "queue_only"
+            action,
+            Action::Draft
+                | Action::DraftClose
+                | Action::DraftDetach
+                | Action::DraftAttach
+                | Action::DraftIdentity
+                | Action::DraftAccount
+                | Action::DraftSignature
+                | Action::DraftMarkdown
+                | Action::DraftProtection
+                | Action::Queue
+                | Action::QueueOnly
         ) {
             let id = text("id");
             if self.draft.as_ref().is_none_or(|draft| draft.id != id)
@@ -36,88 +40,115 @@ impl Mail {
         }
         let had_checked = !self.checked.is_empty();
         if matches!(
-            action.as_str(),
-            "folder"
-                | "account"
-                | "inbox"
-                | "filter"
-                | "next"
-                | "previous"
-                | "first"
-                | "sort"
-                | "threaded"
-                | "expand"
+            action,
+            Action::Folder
+                | Action::Account
+                | Action::Inbox
+                | Action::Filter
+                | Action::Next
+                | Action::Previous
+                | Action::First
+                | Action::Sort
+                | Action::Threaded
+                | Action::Expand
         ) {
             self.clear_checked();
             self.related_focus = false;
         }
-        self.update_outbox_active(&action);
-        match action.as_str() {
-            "calendar_open" | "calendar_attach" | "calendar_folder" | "calendar_load"
-            | "calendar_connect" | "calendar_invite" | "calendar_accept" => {
-                self.handle_calendar(&action, &message)?;
+        self.update_outbox_active(action);
+        match action {
+            Action::CalendarOpen
+            | Action::CalendarAttach
+            | Action::CalendarFolder
+            | Action::CalendarLoad
+            | Action::CalendarConnect
+            | Action::CalendarInvite
+            | Action::CalendarAccept => {
+                self.handle_calendar(action, &message)?;
             },
-            "calendar_jump" => {
+            Action::CalendarJump => {
                 self.calendar_jump(&message)?;
             },
-            "calendar_mail_accept" => self.accept_mail_invite(&message)?,
-            "toggle_scramble" => self.scrambled = !self.scrambled,
-            "dry_run_clear" => {
+            Action::CalendarMailAccept => self.accept_mail_invite(&message)?,
+            Action::ToggleScramble => self.scrambled = !self.scrambled,
+            Action::DryRunClear => {
                 self.write_high("clear_dry_runs", |archive| archive.clear_dry_runs())?;
                 self.status = "Dry-run log cleared".into();
             },
-            "partition_close" => {
+            Action::PartitionClose => {
                 self.partition_panel = false;
                 self.calendar_slot.with(|cal| cal.active = false);
                 if std::mem::take(&mut self.deferred_mail_refresh) {
                     self.refresh()?;
                 }
             },
-            "people" => self.people = self.archive()?.frequent_correspondents(30)?,
-            "partition_open" | "partition_field" | "partition_first" | "partition_next"
-            | "partition_choose" => self.handle_partition(&action, &message)?,
-            "agent_request" => self.handle_agent_request(&message)?,
-            "agent_access_toggle"
-            | "agent_key_create"
-            | "agent_key_rotate"
-            | "agent_key_revoke"
-            | "agent_key_delete"
-            | "agent_key_dismiss"
-            | "agent_perm_toggle"
-            | "agent_preset_apply"
-            | "agent_undo" => self.handle_agent_settings(&action, &message)?,
-            "rule_preview" | "rule_save" | "rule_delete" | "rule_apply" | "rule_first"
-            | "rule_next" => self.handle_rule(&action, &message)?,
-            "hook_open" | "hook_preview" | "hook_save" | "hook_delete" | "hook_test"
-            | "hook_pause" | "hook_retry" => self.handle_hook(&action, &message)?,
-            "gmail_label_set" | "keyword_set" | "keyword_label" | "keyword_account"
-            | "keyword_next" | "keyword_first" | "keyword_retry" | "keyword_discard" => {
-                self.handle_keyword(&action, &message)?
-            },
-            "mark_mailbox_read"
-            | "confirm_empty_mailbox"
-            | "mailing_lists"
-            | "mailbox_style"
-            | "unread_badges" => self.handle_mailbox(&action, &message)?,
-            "spamsieve_evaluate" | "spamsieve_rescore" => {
+            Action::People => self.people = self.archive()?.frequent_correspondents(30)?,
+            Action::PartitionOpen
+            | Action::PartitionField
+            | Action::PartitionFirst
+            | Action::PartitionNext
+            | Action::PartitionChoose => self.handle_partition(action, &message)?,
+            Action::AgentRequest => self.handle_agent_request(&message)?,
+            Action::AgentAccessToggle
+            | Action::AgentKeyCreate
+            | Action::AgentKeyRotate
+            | Action::AgentKeyRevoke
+            | Action::AgentKeyDelete
+            | Action::AgentKeyDismiss
+            | Action::AgentPermToggle
+            | Action::AgentPresetApply
+            | Action::AgentUndo => self.handle_agent_settings(action, &message)?,
+            Action::RulePreview
+            | Action::RuleSave
+            | Action::RuleDelete
+            | Action::RuleApply
+            | Action::RuleFirst
+            | Action::RuleNext => self.handle_rule(action, &message)?,
+            Action::HookOpen
+            | Action::HookPreview
+            | Action::HookSave
+            | Action::HookDelete
+            | Action::HookTest
+            | Action::HookPause
+            | Action::HookRetry => self.handle_hook(action, &message)?,
+            Action::GmailLabelSet
+            | Action::KeywordSet
+            | Action::KeywordLabel
+            | Action::KeywordAccount
+            | Action::KeywordNext
+            | Action::KeywordFirst
+            | Action::KeywordRetry
+            | Action::KeywordDiscard => self.handle_keyword(action, &message)?,
+            Action::MarkMailboxRead
+            | Action::ConfirmEmptyMailbox
+            | Action::MailingLists
+            | Action::MailboxStyle
+            | Action::UnreadBadges => self.handle_mailbox(action, &message)?,
+            Action::SpamsieveEvaluate | Action::SpamsieveRescore => {
                 anyhow::ensure!(cfg!(target_os = "macos"), "SpamSieve requires macOS");
                 let ids = self.move_selection();
                 let source = self.query.mailbox;
-                let score_only = action == "spamsieve_rescore";
+                let score_only = action == Action::SpamsieveRescore;
                 self.write_high("spamsieve_evaluate", move |a| {
                     a.evaluate_spamsieve(&ids, source, score_only)
                 })?;
                 self.status = "Queued for SpamSieve".into();
             },
-            "spamsieve_settings" => self.configure_spamsieve(&message)?,
-            "junk_report_folder" | "junk_messages" | "not_junk_messages" | "mute_thread"
-            | "unmute_thread" | "mute_archive" => self.handle_junk(&action, &message)?,
-            "history_back" | "history_forward" => return self.go_history(action == "history_back"),
-            "toolbar_edit" => self.edit_toolbar(&message)?,
-            "confirm_empty_folder" | "confirm_delete_message" => {
-                self.confirm_expunge(&action, &message)?
+            Action::SpamsieveSettings => self.configure_spamsieve(&message)?,
+            Action::JunkReportFolder
+            | Action::JunkMessages
+            | Action::NotJunkMessages
+            | Action::MuteThread
+            | Action::UnmuteThread
+            | Action::MuteArchive => self.handle_junk(action, &message)?,
+            Action::HistoryBack | Action::HistoryForward => {
+                return self.go_history(action == Action::HistoryBack);
             },
-            "retry_draft_upload" => {
+            Action::ToolbarEdit => self.edit_toolbar(&message)?,
+            Action::ConfirmEmptyFolder | Action::ConfirmDeleteMessage => {
+                self.confirm_expunge(action, &message)?
+            },
+            Action::RetryDraftUpload => {
                 anyhow::ensure!(
                     self.job.is_none(),
                     "Wait for the current Sync before retrying"
@@ -127,7 +158,7 @@ impl Mail {
                     archive.retry_draft_upload(&message_id)
                 })?;
             },
-            "expunge_dismiss" => {
+            Action::ExpungeDismiss => {
                 let id = message
                     .get("id")
                     .and_then(Data::as_i64)
@@ -136,7 +167,7 @@ impl Mail {
                     archive.finish_expunge(id, moonmail_store::DeletionState::Dismissed)
                 })?;
             },
-            "expunge_retry" => {
+            Action::ExpungeRetry => {
                 let id = message
                     .get("id")
                     .and_then(Data::as_i64)
@@ -145,137 +176,29 @@ impl Mail {
                     archive.finish_expunge(id, moonmail_store::DeletionState::Queued)
                 })?;
             },
-            "folder_create" | "folder_rename" | "folder_delete" | "folder_cancel"
-            | "folder_dismiss" => self.handle_folder_edit(&action, &message)?,
-            "seek_unread" | "seek_thread" => {
-                self.seek_message(text("value") == "up", action == "seek_unread")?;
+            Action::FolderCreate
+            | Action::FolderRename
+            | Action::FolderDelete
+            | Action::FolderCancel
+            | Action::FolderDismiss => self.handle_folder_edit(action, &message)?,
+            Action::SeekUnread | Action::SeekThread => {
+                self.seek_message(text("value") == "up", action == Action::SeekUnread)?;
             },
-            "thread_read" | "thread_unread" => {
-                let id = self
-                    .selected
-                    .as_ref()
-                    .context("Select a message first")?
-                    .summary
-                    .id;
-                if let Some(expected) = message.get("id").and_then(Data::as_i64) {
-                    anyhow::ensure!(expected == id.0 as i64, "Thread selection changed");
-                }
-                let seen = action == "thread_read";
-                let count = self.write_high("set_thread_seen", move |archive| {
-                    archive.set_thread_seen(id, seen)
-                })?;
-                self.flush_messages(&[id])?;
-                let updated = self.archive()?.live_summary(id)?;
-                if let (Some(detail), Some(summary)) = (&mut self.selected, updated)
-                    && detail.summary.id == id
-                {
-                    detail.summary = summary;
-                }
-                self.refresh()?;
-                self.status = format!(
-                    "{count} thread messages marked {} across all folders",
-                    if seen { "read" } else { "unread" }
-                );
-            },
-            "selection_flag" => {
-                let ids = self.move_selection();
-                self.validate_move_choice(&message, &ids)?;
-                let value = message
-                    .get("value")
-                    .and_then(Data::as_bool)
-                    .context("Choose a flag value")?;
-                let kind = text("kind");
-                let ids_for_write = ids.clone();
-                let count = self.write_high("selection_flag", move |archive| {
-                    archive.set_flags(&ids_for_write, &kind, value)
-                })?;
-                self.flush_messages(&ids)?;
-                self.refresh()?;
-                // Refresh displayed flags without turning an explicit unread
-                // command back into a read through reader-selection side effects.
-                if let Some(selected_id) = self.selected.as_ref().map(|d| d.summary.id) {
-                    let updated = self.archive()?.live_summary(selected_id)?;
-                    if let (Some(detail), Some(summary)) = (&mut self.selected, updated) {
-                        detail.summary = summary;
-                    }
-                }
-                self.status = format!("Updated {count} selected message(s)");
-            },
-            "toggle_selection" => {
-                let id = MessageId(
-                    message
-                        .get("id")
-                        .and_then(Data::as_i64)
-                        .filter(|id| *id > 0)
-                        .context("Choose a visible message")? as u64,
-                );
-                if !self.is_visible_message(id)? {
-                    bail!("Choose a visible message");
-                }
-                if self.related_focus {
-                    self.checked.clear();
-                    self.related_focus = false;
-                }
-                if !self.checked.remove(&id) {
-                    if self.checked.len() >= 100 {
-                        bail!("Select at most 100 messages at a time");
-                    }
-                    self.checked.insert(id);
-                    self.selection_anchor = Some(id);
-                }
-                self.mark_selection_dirty();
-            },
-            "clear_selection" => {
+            Action::ThreadRead | Action::ThreadUnread => self.set_thread_read(action, &message)?,
+            Action::SelectionFlag => self.flag_selection(&message)?,
+            Action::ToggleSelection => self.toggle_checked(&message)?,
+            Action::ClearSelection => {
                 self.clear_checked();
                 self.status.clear();
             },
-            "archive_messages" | "trash_messages" | "move_messages" | "choose_move"
-            | "choose_copy" | "copy_messages" => {
-                let ids = self.move_selection();
-                anyhow::ensure!(!ids.is_empty(), "Select a message first");
-                if action == "choose_move" || action == "choose_copy" {
-                    self.validate_move_choice(&message, &ids)?;
-                }
-                let target = match action.as_str() {
-                    "archive_messages" => moonmail_store::MoveTarget::Role(MailboxRole::Archive),
-                    "trash_messages" => moonmail_store::MoveTarget::Role(MailboxRole::Trash),
-                    _ => moonmail_store::MoveTarget::Folder(
-                        message
-                            .get("id")
-                            .and_then(Data::as_i64)
-                            .context("Choose a destination folder")?,
-                    ),
-                };
-                // Correspondence spans folders: each message files from its
-                // own single source folder, not the main list's.
-                let (source, unified_inbox) = if self.related_focus {
-                    (None, false)
-                } else {
-                    (self.query.mailbox, self.query.unified_inbox)
-                };
-                let copying = action == "choose_copy" || action == "copy_messages";
-                let outcome =
-                    self.queue_transfers_in_batches(&ids, source, target, copying, unified_inbox)?;
-                self.flush_messages(&ids)?;
-                self.clear_checked();
-                self.related_dirty = true;
-                self.refresh()?;
-                self.status = format!(
-                    "{} message(s): local {} applied; remote operations queued",
-                    outcome.queued,
-                    if copying { "copies" } else { "moves" }
-                );
-                if outcome.skipped > 0 {
-                    let reason = outcome
-                        .first_error
-                        .map(|error| format!(": {error}"))
-                        .unwrap_or_default();
-                    self.status
-                        .push_str(&format!("; {} skipped{reason}", outcome.skipped));
-                }
-            },
-            "select_all" => self.select_all()?,
-            "folder_sync" => {
+            Action::ArchiveMessages
+            | Action::TrashMessages
+            | Action::MoveMessages
+            | Action::ChooseMove
+            | Action::ChooseCopy
+            | Action::CopyMessages => self.file_selection(action, &message)?,
+            Action::SelectAll => self.select_all()?,
+            Action::FolderSync => {
                 let id = message
                     .get("id")
                     .and_then(Data::as_i64)
@@ -301,7 +224,7 @@ impl Mail {
                 self.workers.flush(&account);
                 self.refresh()?;
             },
-            "folder_role" => {
+            Action::FolderRole => {
                 let id = message
                     .get("id")
                     .and_then(Data::as_i64)
@@ -320,12 +243,12 @@ impl Mail {
                 })?;
                 self.status = "Folder role saved".into();
             },
-            "cancel_move" | "dismiss_move" => {
+            Action::CancelMove | Action::DismissMove => {
                 let id = message
                     .get("id")
                     .and_then(Data::as_i64)
                     .context("Choose a mail operation")?;
-                let cancel = action == "cancel_move";
+                let cancel = action == Action::CancelMove;
                 self.write_high("move_operation_update", move |archive| {
                     if cancel {
                         archive.cancel_move(id)
@@ -335,7 +258,7 @@ impl Mail {
                 })?;
                 self.status = "Mail operation updated".into();
             },
-            "undo_move" => {
+            Action::UndoMove => {
                 let id = message
                     .get("id")
                     .and_then(Data::as_i64)
@@ -346,19 +269,19 @@ impl Mail {
                 self.refresh()?;
                 self.status = format!("Undone: the message goes back to {folder}");
             },
-            "fonts_load" => {
+            Action::FontsLoad => {
                 if self.font_families.is_empty() {
                     self.font_families = crate::fonts::installed();
                 }
             },
-            "font_preview" => {
+            Action::FontPreview => {
                 let font = crate::fonts::ReaderFont {
                     family: text("family"),
                     size: text("size").parse().context("Enter a font size")?,
                 };
                 self.preview_font(&font)?;
             },
-            "account_discover" => {
+            Action::AccountDiscover => {
                 anyhow::ensure!(
                     self.discovery_job.is_none(),
                     "Account discovery is already running"
@@ -379,58 +302,8 @@ impl Mail {
                     })?;
                 self.discovery_job = Some(receiver);
             },
-            "folder" | "account" | "inbox" => {
-                let mailbox = (action == "folder")
-                    .then(|| message.get("id").and_then(Data::as_i64))
-                    .flatten()
-                    .filter(|id| *id > 0);
-                let account = (action == "account").then(|| text("account"));
-                let mut focused_folder = None;
-                if let Some(id) = mailbox {
-                    let folder = self
-                        .archive()?
-                        .mailboxes()?
-                        .into_iter()
-                        .find(|folder| folder.id == id && folder.selectable)
-                        .context("This folder is no longer available")?;
-                    if folder.sync_enabled {
-                        focused_folder = Some((folder.account, folder.name));
-                    }
-                }
-                if let Some(account) = &account {
-                    anyhow::ensure!(
-                        self.archive()?
-                            .mailboxes()?
-                            .iter()
-                            .any(|folder| &folder.account == account),
-                        "This account is no longer available"
-                    );
-                }
-                self.query.unified_inbox = action == "inbox";
-                self.query.mailbox = mailbox;
-                self.query.account = account;
-                self.query.filter = ViewFilter::All;
-                if let Some((account, name)) = focused_folder {
-                    self.workers.focus(&account, &name);
-                } else {
-                    self.workers.clear_focus();
-                }
-                self.set_search(String::new(), None, false)?;
-                self.scroll_to_edge();
-                if self.selected.as_ref().is_some_and(|detail| {
-                    !self.page.rows.iter().any(|row| row.id == detail.summary.id)
-                }) {
-                    self.clear_reader();
-                }
-                if self
-                    .anchor
-                    .is_some_and(|id| !self.page.rows.iter().any(|row| row.id == id))
-                {
-                    self.anchor = None;
-                    self.related_before = None;
-                }
-            },
-            "filter" => {
+            Action::Folder | Action::Account | Action::Inbox => self.show_list(action, &message)?,
+            Action::Filter => {
                 self.collapsed_branches.clear();
                 self.expanded.clear();
                 self.query.before = None;
@@ -443,81 +316,31 @@ impl Mail {
                 self.scroll_to_edge();
                 self.retarget_reader();
             },
-            "search" => {
+            Action::Search => {
                 // A search from a view with no mail list (Outbox, Drafts,
                 // People…) searches All Messages; see docs/guide.md.
                 self.set_search(text("value"), None, text("scope") == "all")?;
                 self.scroll_to_edge();
             },
-            "search_save" | "search_open" | "search_delete" => {
-                self.handle_search(&action, &message)?;
+            Action::SearchSave | Action::SearchOpen | Action::SearchDelete => {
+                self.handle_search(action, &message)?;
                 self.refresh_smart_counts(true)?;
             },
-            "next" => {
+            Action::Next => {
                 self.next_page()?;
             },
-            "previous" => {
+            Action::Previous => {
                 self.previous_page()?;
             },
-            "first" => {
+            Action::First => {
                 self.collapsed_branches.clear();
                 self.expanded.clear();
                 self.query.before = None;
                 self.refresh()?;
                 self.scroll_to_edge();
             },
-            "sort" => {
-                let sort = match text("field").as_str() {
-                    "sender" => SortField::Sender,
-                    "subject" => SortField::Subject,
-                    _ => SortField::Date,
-                };
-                let same_field = sort == self.query.sort;
-                let full_in_memory = self.page.next.is_none() && self.query.before.is_none();
-                self.query.ascending = if same_field {
-                    !self.query.ascending
-                } else {
-                    sort != SortField::Date
-                };
-                self.query.sort = sort;
-                self.query.before = None;
-                self.preferences.sort = self.query.sort;
-                self.preferences.sort_ascending = self.query.ascending;
-                let _ = self.preferences.save(&self.root);
-                if full_in_memory && same_field {
-                    self.page.rows.reverse();
-                    std::mem::swap(&mut self.page.first, &mut self.page.last);
-                    self.list_dirty = true;
-                    self.list_reverse_only = !self.query.threaded && !had_checked;
-                } else if full_in_memory && !self.query.threaded {
-                    let ascending = self.query.ascending;
-                    self.page.rows.sort_by(|a, b| {
-                        let base = match sort {
-                            SortField::Date => a.date.cmp(&b.date),
-                            SortField::Sender => cmp_nocase(&a.sender, &b.sender),
-                            SortField::Subject => cmp_nocase(&a.subject, &b.subject),
-                        }
-                        .then_with(|| a.id.cmp(&b.id));
-                        if ascending { base } else { base.reverse() }
-                    });
-                    let cursor_for = |row: &moonmail_core::MailSummary| PageCursor {
-                        date: row.date,
-                        id: row.id,
-                        text: match sort {
-                            SortField::Date => String::new(),
-                            SortField::Sender => row.sender.clone(),
-                            SortField::Subject => row.subject.clone(),
-                        },
-                    };
-                    self.page.first = self.page.rows.first().map(cursor_for);
-                    self.page.last = self.page.rows.last().map(cursor_for);
-                    self.mark_list_dirty();
-                } else {
-                    self.refresh()?;
-                }
-                self.scroll_to_edge();
-            },
-            "threaded" => {
+            Action::Sort => self.sort_list(&message, had_checked)?,
+            Action::Threaded => {
                 self.query.threaded = !self.query.threaded;
                 self.preferences.threaded = self.query.threaded;
                 self.preferences.save(&self.root)?;
@@ -527,7 +350,7 @@ impl Mail {
                 self.refresh()?;
                 self.scroll_to_edge();
             },
-            "expand" => {
+            Action::Expand => {
                 if let Some(id) = message
                     .get("id")
                     .and_then(Data::as_i64)
@@ -547,7 +370,7 @@ impl Mail {
                     self.mark_list_dirty();
                 }
             },
-            "thread_branch" => {
+            Action::ThreadBranch => {
                 let group = MessageId(
                     message
                         .get("group")
@@ -570,204 +393,17 @@ impl Mail {
                 self.clear_checked();
                 self.mark_list_dirty();
             },
-            "thread_first" | "thread_next" => {
-                self.handle_thread_page(&action, &message)?;
+            Action::ThreadFirst | Action::ThreadNext => {
+                self.handle_thread_page(action, &message)?;
                 self.mark_list_dirty();
             },
-            "columns_edit" => {
-                anyhow::ensure!(
-                    text("base") == serde_json::to_string(&self.preferences.columns)?,
-                    "Column layout changed; use the refreshed controls"
-                );
-                let prev_spam = self
-                    .preferences
-                    .columns
-                    .0
-                    .iter()
-                    .any(|c| c.visible && c.field == crate::columns::Field::SpamsieveScore);
-                let mut settings = self.preferences.clone();
-                settings.columns = settings.columns.edit(
-                    &text("operation"),
-                    &text("field"),
-                    message.get("width").and_then(Data::as_i64),
-                )?;
-                settings.save(&self.root)?;
-                let next_spam = settings
-                    .columns
-                    .0
-                    .iter()
-                    .any(|c| c.visible && c.field == crate::columns::Field::SpamsieveScore);
-                self.preferences = settings;
-                if prev_spam != next_spam {
-                    self.mark_list_dirty();
-                }
-                self.status = "Column layout saved".into();
-            },
-            "folder_spacing" => {
-                let step = match message.get("step").and_then(Data::as_i64) {
-                    Some(-2) => -2,
-                    Some(2) => 2,
-                    _ => anyhow::bail!("Invalid folder spacing step"),
-                };
-                let mut settings = self.preferences.clone();
-                settings.folder_row_height = settings
-                    .folder_row_height
-                    .saturating_add_signed(step)
-                    .clamp(20, 32);
-                settings.save(&self.root)?;
-                self.preferences = settings;
-            },
-            "list_position" => {
-                let mut settings = self.preferences.clone();
-                let value = text("value");
-                let position = if value == "toggle" {
-                    settings.list_position.toggle(settings.layout)
-                } else {
-                    crate::layout::ListPosition::parse(&value)?
-                };
-                settings.list_position = position;
-                settings.save(&self.root)?;
-                self.status = position.status_label(settings.layout);
-                self.preferences = settings;
-            },
-            "layout" => {
-                let layout = crate::layout::Layout::parse(&text("value"))?;
-                let zen_changed = (self.preferences.layout == crate::layout::Layout::Zen)
-                    != (layout == crate::layout::Layout::Zen);
-                let mut settings = self.preferences.clone();
-                settings.layout = layout;
-                settings.save(&self.root)?;
-                self.preferences = settings;
-                self.reader_cache.invalidate_all();
-                if zen_changed {
-                    self.mark_list_dirty();
-                }
-                self.status = format!("{} layout", layout.label());
-            },
-            "settings_save" => {
-                let settings = crate::fonts::Preferences {
-                    security: crate::security_settings::SecuritySettings {
-                        verified_rendering: message
-                            .get("verified_rendering")
-                            .and_then(Data::as_bool)
-                            .unwrap_or(self.preferences.security.verified_rendering),
-                        lookup_keys: message
-                            .get("lookup_keys")
-                            .and_then(Data::as_bool)
-                            .unwrap_or(self.preferences.security.lookup_keys),
-                        collect_certificates: message
-                            .get("collect_certificates")
-                            .and_then(Data::as_bool)
-                            .unwrap_or(self.preferences.security.collect_certificates),
-                        ..self.preferences.security.clone()
-                    },
-                    interface_family: text("interface_family").trim().to_owned(),
-                    list_family: text("list_family").trim().to_owned(),
-                    folder_row_height: match message.get("folder_row_height") {
-                        Some(height) => height
-                            .as_i64()
-                            .and_then(|n| u16::try_from(n).ok())
-                            .context("Invalid folder row height")?,
-                        None => self.preferences.folder_row_height,
-                    },
-                    font_size: text("font_size")
-                        .parse()
-                        .context("Enter an interface font size between 10 and 16")?,
-                    reader: crate::fonts::ReaderFont {
-                        family: text("reader_family").trim().to_owned(),
-                        size: text("reader_size")
-                            .parse()
-                            .context("Enter a reader font size between 8 and 32")?,
-                    },
-                    reader_renderer: match text("reader_renderer").as_str() {
-                        "" => self.preferences.reader_renderer,
-                        name => {
-                            serde_json::from_value::<crate::reader_backend::Renderer>(json!(name))
-                                .context("Unknown reader renderer")?
-                                .available()
-                        },
-                    },
-                    trusted_remote_images: message
-                        .get("trusted_remote_images")
-                        .and_then(Data::as_bool)
-                        .unwrap_or(self.preferences.trusted_remote_images),
-                    load_remote_images: message
-                        .get("load_remote_images")
-                        .and_then(Data::as_bool)
-                        .unwrap_or(self.preferences.load_remote_images),
-                    threaded: message
-                        .get("threaded")
-                        .and_then(Data::as_bool)
-                        .unwrap_or(false),
-                    sort: self.preferences.sort,
-                    sort_ascending: self.preferences.sort_ascending,
-                    related_ascending: self.preferences.related_ascending,
-                    mark_read: message
-                        .get("mark_read")
-                        .and_then(Data::as_bool)
-                        .unwrap_or(true),
-                    sync_paused: self.preferences.sync_paused,
-                    sync_minutes: if text("sync_minutes").is_empty() {
-                        self.preferences.sync_minutes
-                    } else {
-                        text("sync_minutes")
-                            .parse()
-                            .context("Invalid sync interval")?
-                    },
-                    // A client that does not know about icons keeps the saved one.
-                    app_icon: match text("app_icon").as_str() {
-                        "" => self.preferences.app_icon,
-                        name => crate::app_icon::AppIcon::parse(name)?,
-                    },
-                    list_position: match text("list_position").as_str() {
-                        "" => self.preferences.list_position,
-                        name => crate::layout::ListPosition::parse(name)?,
-                    },
-                    layout: match text("layout").as_str() {
-                        "" => self.preferences.layout,
-                        name => crate::layout::Layout::parse(name)?,
-                    },
-                    columns: self.preferences.columns.clone(),
-                    badges: self.preferences.badges,
-                    toolbar: self.preferences.toolbar.clone(),
-                };
-                settings.validate()?;
-                settings.apply_fonts(&self.font_config)?;
-                settings.save(&self.root)?;
-
-                if (self.preferences.load_remote_images && !settings.load_remote_images)
-                    || (self.preferences.trusted_remote_images && !settings.trusted_remote_images)
-                {
-                    self.image_state.clear_remote();
-                }
-                let zen_changed = (self.preferences.layout == crate::layout::Layout::Zen)
-                    != (settings.layout == crate::layout::Layout::Zen);
-                self.query.threaded = settings.threaded;
-                self.query.before = None;
-                self.collapsed_branches.clear();
-                self.expanded.clear();
-                self.preferences = settings;
-                self.reader_cache.invalidate_all();
-                if zen_changed {
-                    self.mark_list_dirty();
-                }
-                self.configure_workers()?;
-                self.refresh()?;
-                // Re-render without treating a preference change as reading mail.
-                if let Some(id) = self.selected.as_ref().map(|detail| detail.summary.id) {
-                    let mark_read = self.preferences.mark_read;
-                    self.preferences.mark_read = false;
-                    let result = self.select(id, false);
-                    self.preferences.mark_read = mark_read;
-                    result?;
-                }
-                if let Some(id) = self.outbox_reader.id {
-                    self.select_outbox(id)?;
-                }
-                self.status = "Settings saved".into();
-            },
-            "select" | "related" => {
-                let related = action == "related";
+            Action::ColumnsEdit => self.edit_columns(&message)?,
+            Action::FolderSpacing => self.set_folder_spacing(&message)?,
+            Action::ListPosition => self.set_list_position(&message)?,
+            Action::Layout => self.set_layout(&message)?,
+            Action::SettingsSave => self.save_settings(&message)?,
+            Action::Select | Action::Related => {
+                let related = action == Action::Related;
                 let shift = message
                     .get("shift")
                     .and_then(Data::as_bool)
@@ -792,22 +428,26 @@ impl Mail {
                     self.related_focus = related;
                 }
             },
-            "move" => {
+            Action::Move => {
                 if self.outbox_active {
-                    self.handle_outbox("outbox_move", &message)?;
+                    self.handle_outbox(Action::OutboxMove, &message)?;
                 } else {
                     self.navigate_message(text("value") == "up")?;
                 }
             },
-            "star" | "unread" => {
+            Action::Star | Action::Unread => {
                 if let Some(detail) = &self.selected {
                     let id = detail.summary.id;
-                    let value = if action == "star" {
+                    let value = if action == Action::Star {
                         !detail.summary.starred
                     } else {
                         false
                     };
-                    let kind = if action == "star" { "flagged" } else { "seen" };
+                    let kind = if action == Action::Star {
+                        "flagged"
+                    } else {
+                        "seen"
+                    };
                     self.write_high("toggle_flag", move |archive| {
                         archive.set_flag(id, kind, value)
                     })?;
@@ -821,49 +461,71 @@ impl Mail {
                     self.refresh()?;
                 }
             },
-            "compose" | "reply" | "reply_all" | "forward" | "forward_text" | "reply_list"
-            | "forward_attachment" | "redirect" | "draft" | "draft_markdown" | "draft_open"
-            | "draft_close" | "draft_discard" | "drafts_next" | "drafts_first" => {
-                self.handle_draft(&action, &message)?
+            Action::Compose
+            | Action::Reply
+            | Action::ReplyAll
+            | Action::Forward
+            | Action::ForwardText
+            | Action::ReplyList
+            | Action::ForwardAttachment
+            | Action::Redirect
+            | Action::Draft
+            | Action::DraftMarkdown
+            | Action::DraftOpen
+            | Action::DraftClose
+            | Action::DraftDiscard
+            | Action::DraftsNext
+            | Action::DraftsFirst => self.handle_draft(action, &message)?,
+            Action::Attachments
+            | Action::AttachmentPreview
+            | Action::AttachmentSave
+            | Action::MessageSave
+            | Action::MessagesSave
+            | Action::DraftAttach
+            | Action::DraftDetach => self.handle_attachment(action, &message)?,
+            Action::ReaderLink | Action::ReaderImages | Action::ReaderRemoteImages => {
+                self.handle_reader(action, &message)?
             },
-            "attachments" | "attachment_preview" | "attachment_save" | "message_save"
-            | "messages_save" | "draft_attach" | "draft_detach" => {
-                self.handle_attachment(&action, &message)?
+            Action::ReaderZoom | Action::ReaderSource | Action::ReaderUnsubscribe => {
+                self.handle_reader_view(action, &message)?
             },
-            "reader_link" | "reader_images" | "reader_remote_images" => {
-                self.handle_reader(&action, &message)?
+            Action::CopySafetyReport => self.safety_report_copied(),
+            Action::SecurityUnlockSearch
+            | Action::SecurityClearSearch
+            | Action::SecurityIndex
+            | Action::ReaderDecrypt
+            | Action::SecurityLookup
+            | Action::SecurityRemember
+            | Action::SecurityDetails
+            | Action::DraftProtection => self.handle_security(action, &message)?,
+            Action::RelatedFirst
+            | Action::RelatedNext
+            | Action::RelatedSort
+            | Action::RelatedMode => self.handle_relationship(action, &message)?,
+            Action::IdentitySave
+            | Action::IdentityDefault
+            | Action::IdentityDelete
+            | Action::IdentityAccount => self.handle_identity(action, &message)?,
+            Action::DraftIdentity | Action::DraftSignature | Action::DraftAccount => {
+                self.handle_draft(action, &message)?
             },
-            "reader_zoom" | "reader_source" | "reader_unsubscribe" => {
-                self.handle_reader_view(&action, &message)?
-            },
-            "copy_safety_report" => self.safety_report_copied(),
-            "security_unlock_search"
-            | "security_clear_search"
-            | "security_index"
-            | "reader_decrypt"
-            | "security_lookup"
-            | "security_remember"
-            | "security_details"
-            | "draft_protection" => self.handle_security(&action, &message)?,
-            "related_first" | "related_next" | "related_sort" | "related_mode" => {
-                self.handle_relationship(&action, &message)?
-            },
-            "identity_save" | "identity_default" | "identity_delete" | "identity_account" => {
-                self.handle_identity(&action, &message)?
-            },
-            "draft_identity" | "draft_signature" | "draft_account" => {
-                self.handle_draft(&action, &message)?
-            },
-            "outbox_open" | "outbox_select" | "outbox_move" | "outbox_first"
-            | "outbox_previous" | "outbox_next" | "outbox_cancel" | "outbox_edit"
-            | "outbox_retry" | "outbox_verify" | "outbox_sent" | "outbox_history" => {
-                self.handle_outbox(&action, &message)?
-            },
-            "queue" | "queue_only" => {
-                if self.demo && action == "queue" {
+            Action::OutboxOpen
+            | Action::OutboxSelect
+            | Action::OutboxMove
+            | Action::OutboxFirst
+            | Action::OutboxPrevious
+            | Action::OutboxNext
+            | Action::OutboxCancel
+            | Action::OutboxEdit
+            | Action::OutboxRetry
+            | Action::OutboxVerify
+            | Action::OutboxSent
+            | Action::OutboxHistory => self.handle_outbox(action, &message)?,
+            Action::Queue | Action::QueueOnly => {
+                if self.demo && action == Action::Queue {
                     bail!("Sending is disabled in the synthetic demo");
                 }
-                if self.job.is_some() && action == "queue" {
+                if self.job.is_some() && action == Action::Queue {
                     bail!("Wait for the current network operation to finish");
                 }
                 let draft = self.draft.clone().context("Compose a message first")?;
@@ -873,11 +535,11 @@ impl Mail {
                 );
                 self.queue_draft(
                     draft,
-                    action == "queue",
+                    action == Action::Queue,
                     QueueSource::SavedDraft { approval: None },
                 )?;
             },
-            "send" => {
+            Action::Send => {
                 let id = message
                     .get("id")
                     .and_then(Data::as_i64)
@@ -889,23 +551,29 @@ impl Mail {
                     )?)
                 })?;
             },
-            "sync" => {
+            Action::Sync => {
                 self.start_sync()?;
                 self.status = "Sync requested".into();
             },
-            "cancel_sync" => {
+            Action::CancelSync => {
                 self.workers.pause();
                 self.preferences.sync_paused = true;
                 self.preferences.save(&self.root)?;
                 self.status = "Automatic sync paused".into();
             },
-            "login" | "account_password" | "account_check" | "oauth_client_import" => {
-                self.handle_account(&action, &message)?
-            },
-            "account_update" | "account_offline" | "account_read_only" | "mailbox_schedule"
-            | "certificate_probe" | "certificate_trust" | "certificate_cancel"
-            | "certificate_forget" => self.handle_account_settings(&action, &message)?,
-            "disconnect" => {
+            Action::Login
+            | Action::AccountPassword
+            | Action::AccountCheck
+            | Action::OauthClientImport => self.handle_account(action, &message)?,
+            Action::AccountUpdate
+            | Action::AccountOffline
+            | Action::AccountReadOnly
+            | Action::MailboxSchedule
+            | Action::CertificateProbe
+            | Action::CertificateTrust
+            | Action::CertificateCancel
+            | Action::CertificateForget => self.handle_account_settings(action, &message)?,
+            Action::Disconnect => {
                 let email = text("account");
                 let account =
                     Account::load_for(&self.root, &email)?.context("Choose a connected account")?;
@@ -923,61 +591,17 @@ impl Mail {
                     Ok(())
                 })?;
             },
-            "maildir_attach" => {
-                let Some(Data::List(paths)) = message.get("paths") else {
-                    bail!("Choose a Maildir folder")
-                };
-                anyhow::ensure!(paths.len() == 1, "Choose one Maildir root");
-                let path = PathBuf::from(paths[0].as_str().context("Invalid Maildir path")?);
-                let writer = self.writer_handle()?;
-                self.launch(move |root, _| {
-                    crate::live_maildir::attach_with_writer(&root, &path, &writer)
-                })?;
-                self.status = "Connecting live Maildir…".into();
-            },
-            "msgvault_remove" => {
-                let account = text("account");
-                let writer = self.writer_handle()?;
-                self.launch(move |_, _| {
-                    writer.write_high_labeled("remove_msgvault", move |archive| {
-                        archive.remove_msgvault(&account)
-                    })?;
-                    Ok(())
-                })?;
-                self.status = "Removing msgvault account…".into();
-            },
-            "msgvault_restore" => {
-                let writer = self.writer_handle()?;
-                self.launch(move |_, _| {
-                    writer.write_high_labeled("forget_removed_msgvault", |archive| {
-                        archive.forget_removed_msgvault()
-                    })?;
-                    let database = crate::msgvault::locate()
-                        .context("No msgvault archive found in $MSGVAULT_HOME or ~/.msgvault")?;
-                    crate::msgvault::detect_with_writer(&database, &writer)?;
-                    Ok(())
-                })?;
-                self.status = "Looking for msgvault accounts…".into();
-            },
-            "mail_import" => {
-                let Some(Data::List(paths)) = message.get("paths") else {
-                    bail!("Choose a mail file or directory");
-                };
-                anyhow::ensure!(paths.len() == 1, "Choose one mail source");
-                let path = PathBuf::from(paths[0].as_str().context("Invalid import path")?);
-                let writer = self.writer_handle()?;
-                self.launch(move |root, _| {
-                    crate::mail_import::from_path_with_writer(&path, &root, writer)?;
-                    Ok(())
-                })?;
-                self.status = "Importing local mail…".into();
-            },
-            "reindex" => {
+            Action::MaildirAttach => self.attach_maildir(&message)?,
+            Action::MsgvaultRemove => self.remove_msgvault(&message)?,
+            Action::MsgvaultRestore => self.restore_msgvault()?,
+            Action::MailImport => self.import_mail(&message)?,
+            Action::Reindex => {
                 self.write_high("reindex", |archive| archive.reset_index())?;
                 self.wake_background_workers();
                 self.status = "Rebuilding search in bounded batches…".into();
             },
-            _ => {},
+            // The calendar provider's own.
+            Action::CalendarLeave => {},
         }
         self.record_history();
         Ok(())

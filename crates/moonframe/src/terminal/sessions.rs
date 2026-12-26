@@ -317,6 +317,8 @@ impl Terminals {
         let started = thread::Builder::new()
             .name("terminal-open".into())
             .spawn(move || {
+                #[cfg(feature = "env")]
+                let spawn = with_users_variables(spawn);
                 let (session, backend) = open(&backends, &spawn, palette, wake.clone());
                 match &session {
                     Ok(session) => {
@@ -728,6 +730,20 @@ fn expand(cwd: &str) -> PathBuf {
         },
         _ => PathBuf::from(cwd),
     }
+}
+
+/// The user's variables (`app.env`) for the folder the shell starts in:
+/// home when none is named, as every backend would. The shell integration's
+/// come after them, so they can't be replaced.
+#[cfg(feature = "env")]
+fn with_users_variables(mut spawn: Spawn) -> Spawn {
+    if spawn.open.cwd.is_none() {
+        spawn.open.cwd = std::env::var_os("HOME").map(PathBuf::from);
+    }
+    let mut env = moonframe_env::for_launch(spawn.open.cwd.as_deref(), None);
+    env.append(&mut spawn.open.env);
+    spawn.open.env = env;
+    spawn
 }
 
 #[cfg(test)]
