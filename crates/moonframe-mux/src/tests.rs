@@ -293,21 +293,29 @@ fn a_tmux_terminal_gets_its_variables_unchanged() {
         env: vec![("SECRET_X".into(), value.into())],
     };
     let opened = tmux.open(&open).map(drop);
-    let shown = Command::new("tmux")
-        .args([
-            "-L",
-            &socket,
-            "show-environment",
-            "-t",
-            "test+env",
-            "SECRET_X",
-        ])
-        .output()
-        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
-        .unwrap_or_default();
+    // What the shell itself has: tmux's own `show-environment` escapes
+    // some characters as it prints, differently from one version to another.
+    let out = std::env::temp_dir().join(format!("moonframe-test-env-{}", std::process::id()));
+    let line = format!("printf %s \"$SECRET_X\" > '{}'", out.display());
+    let _ = Command::new("tmux")
+        .args(["-L", &socket, "send-keys", "-t", "test+env", "-l", &line])
+        .status();
+    let _ = Command::new("tmux")
+        .args(["-L", &socket, "send-keys", "-t", "test+env", "Enter"])
+        .status();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut seen = String::new();
+    while Instant::now() < deadline {
+        seen = std::fs::read_to_string(&out).unwrap_or_default();
+        if seen == value {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
     let _ = Command::new("tmux")
         .args(["-L", &socket, "kill-server"])
         .status();
+    let _ = std::fs::remove_file(&out);
     opened.unwrap();
-    assert_eq!(shown.trim_end(), format!("SECRET_X={value}"));
+    assert_eq!(seen, value);
 }
