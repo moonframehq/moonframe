@@ -951,7 +951,7 @@ return mod<<State>> {
 				hidden = there and state.alone,
 				places = { id = "places", chat = chat and chat.chat, mod = if shown and written and chat then `window-{chat.window}` else nil, title = shown and shown.title, place = place, taken = around, room = ROOM.width, width = app.window.width, hidden = state.history },
 				star = if live and not state.history then { id = live.id, on = live.favorite == true } else nil,
-				chat = if chat then { n = chat.n, id = chat.chat, title = title_of(live, chat), mod = if written then `window-{chat.window}` else nil } else nil,
+				chat = if chat then { n = chat.n, id = chat.chat, title = title_of(live, chat), mod = if written then `window-{chat.window}` else nil, kept = (apps.all[`window-{chat.window}`] or {}).kept } else nil,
 				listed = state.history,
 				shelf = state.shelf,
 				versions = if chat and versions then { version = versions, busy = working == true, icon = shown and shown.icon } else nil,

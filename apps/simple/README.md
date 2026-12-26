@@ -325,9 +325,9 @@ shows once there is one, and the top bar and status line join it as a frame.
 
 - A chat's agent makes one by saying so in its window (`app = true` in
   `tab.props`). It shows under the bar's line, the newest three, until you keep
-  it: right-click its icon, then **Keep in Activity Bar**.
-- For a window that isn't in the bar, ask its chat to keep it there; the app
-  asks you first. A kept app stays after its chat is deleted, as its window was.
+  it: the pin over it, or a right click on its icon.
+- Any chat's window can go there, such as your issues or pull requests: click
+  the pin over it, or ask its chat, and the app asks you first. A kept app stays after its chat is deleted, as its window was.
 - A plugin's mod of `region = "activity"` is above the line from the start.
 - An app can open another: a window publishes `{ app = "<id>" }`, or
   `{ saved = "<id>" }` for a saved UI, on the topic `simple/go`, so an agent
