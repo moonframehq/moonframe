@@ -18,7 +18,7 @@ use {
 /// A release newer than the running version.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Release {
-    /// Its version, without the tag's prefix (`v` or `apps-v`).
+    /// Its version, without the tag's prefix (`v`, `apps-v` or the app's own).
     pub version: String,
     /// Its page on GitHub, with the notes and every download.
     pub page: String,
@@ -130,16 +130,16 @@ fn check_with(
     mut fetch: impl FnMut(&str) -> Result<Option<ureq::Body>, String>,
 ) -> Result<Found, String> {
     let url = format!("https://api.github.com/repos/{}/releases", source.repo);
-    let tag_prefix = source.tag_prefix.as_deref();
+    let tag_prefixes = source.tag_prefixes.as_slice();
     let asset_prefix = source.asset_prefix.as_deref();
-    let release = if beta || tag_prefix.is_some() {
+    let release = if beta || !tag_prefixes.is_empty() {
         // GitHub orders by date. A backport or another tag stream can push
         // a higher version onto a later page, so carry just the best release
         // across pages.
         let mut releases = Releases {
             best: None,
             beta,
-            tag_prefix,
+            tag_prefixes,
             asset_prefix,
         };
         for page in 1..=PAGES {
@@ -166,7 +166,7 @@ fn check_with(
         Some(release)
     };
     Ok(release.map_or(Found::NoRelease, |release| {
-        found(release, &source.version, tag_prefix)
+        found(release, &source.version, tag_prefixes)
     }))
 }
 
@@ -201,7 +201,7 @@ fn ask(client: &ureq::Agent, url: &str) -> Result<Option<ureq::Body>, String> {
 struct Releases<'a> {
     best: Option<GithubRelease>,
     beta: bool,
-    tag_prefix: Option<&'a str>,
+    tag_prefixes: &'a [String],
     asset_prefix: Option<&'a str>,
 }
 
@@ -232,12 +232,12 @@ impl<'de> Visitor<'de> for &mut Releases<'_> {
             if release.draft || (release.prerelease && !self.beta) {
                 continue;
             }
-            let Some(version) = tag_version(&release.tag_name, self.tag_prefix) else {
+            let Some(version) = tag_version(&release.tag_name, self.tag_prefixes) else {
                 continue;
             };
             if parse(version).is_some()
                 && self.best.as_ref().is_none_or(|best| {
-                    tag_version(&best.tag_name, self.tag_prefix)
+                    tag_version(&best.tag_name, self.tag_prefixes)
                         .is_none_or(|best_v| newer(version, best_v))
                 })
             {
@@ -363,8 +363,8 @@ impl<'de> Visitor<'de> for AssetsSeed<'_> {
 }
 
 /// What `release` means for a run of `current`.
-fn found(release: GithubRelease, current: &str, tag_prefix: Option<&str>) -> Found {
-    let version = tag_version(&release.tag_name, tag_prefix)
+fn found(release: GithubRelease, current: &str, tag_prefixes: &[String]) -> Found {
+    let version = tag_version(&release.tag_name, tag_prefixes)
         .unwrap_or_else(|| strip_v(&release.tag_name))
         .to_owned();
     if !newer(&version, current) {
@@ -378,12 +378,14 @@ fn found(release: GithubRelease, current: &str, tag_prefix: Option<&str>) -> Fou
     })
 }
 
-fn tag_version<'a>(tag: &'a str, prefix: Option<&str>) -> Option<&'a str> {
+fn tag_version<'a>(tag: &'a str, prefixes: &[String]) -> Option<&'a str> {
     let tag = tag.trim();
-    match prefix {
-        Some(prefix) => tag.strip_prefix(prefix),
-        None => Some(strip_v(tag)),
+    if prefixes.is_empty() {
+        return Some(strip_v(tag));
     }
+    prefixes
+        .iter()
+        .find_map(|prefix| tag.strip_prefix(prefix.as_str()))
 }
 
 fn strip_v(tag: &str) -> &str {
@@ -672,7 +674,7 @@ mod tests {
             }"#,
             None,
         );
-        let Found::Newer(newer) = found(release, "0.1.0", None) else {
+        let Found::Newer(newer) = found(release, "0.1.0", &[]) else {
             panic!("0.3.0 is newer than 0.1.0");
         };
         assert_eq!(newer.version, "0.3.0");
@@ -681,7 +683,7 @@ mod tests {
             Some("https://github.com/d/SHA256SUMS")
         );
         let release = parse_release(r#"{"tag_name": "0.1.0", "html_url": "u"}"#, None);
-        assert_eq!(found(release, "0.1.0", None), Found::UpToDate {
+        assert_eq!(found(release, "0.1.0", &[]), Found::UpToDate {
             latest: "0.1.0".to_owned()
         });
     }
@@ -690,7 +692,7 @@ mod tests {
         Source {
             repo: "owner/app".to_owned(),
             version: "1.0.0".to_owned(),
-            tag_prefix: None,
+            tag_prefixes: Vec::new(),
             asset_prefix: None,
             target: None,
         }
@@ -717,7 +719,7 @@ mod tests {
         let src = Source {
             repo: "moonframehq/moonframe".to_owned(),
             version: "1.9.0".to_owned(),
-            tag_prefix: Some("apps-v".to_owned()),
+            tag_prefixes: vec!["apps-v".to_owned()],
             asset_prefix: Some("Folio-".to_owned()),
             target: None,
         };
@@ -749,7 +751,7 @@ mod tests {
     #[test]
     fn an_app_sharing_a_repository_reads_only_its_own_tags() {
         let shared = Source {
-            tag_prefix: Some("moonmap-v".to_owned()),
+            tag_prefixes: vec!["moonmap-v".to_owned()],
             version: "1.0.1".to_owned(),
             ..source()
         };
@@ -769,6 +771,40 @@ mod tests {
         assert_eq!(
             (release.version.as_str(), release.page.as_str()),
             ("1.0.2", "own")
+        );
+    }
+
+    #[test]
+    fn a_bundled_app_takes_the_newest_of_the_shared_and_its_own_releases() {
+        let simple = Source {
+            tag_prefixes: vec!["apps-v".to_owned(), "simple-v".to_owned()],
+            asset_prefix: Some("Simple-".to_owned()),
+            ..source()
+        };
+        let newest = |shared: &str, own: &str| {
+            let releases = format!(
+                r#"[
+                    {{"tag_name": "folio-v9.0.0", "html_url": "another app"}},
+                    {{"tag_name": "simple-notes-v8.0.0", "html_url": "a longer name"}},
+                    {{"tag_name": "apps-v{shared}", "html_url": "shared"}},
+                    {{"tag_name": "simple-v{own}", "html_url": "own"}}
+                ]"#
+            );
+            let found = check_with(&simple, false, |_| {
+                Ok(Some(ureq::Body::builder().data(releases.clone())))
+            });
+            match found.expect("scan") {
+                Found::Newer(release) => (release.version, release.page),
+                other => panic!("expected a newer release, not {other:?}"),
+            }
+        };
+        assert_eq!(
+            newest("1.11.58", "1.11.60"),
+            ("1.11.60".to_owned(), "own".to_owned())
+        );
+        assert_eq!(
+            newest("1.11.61", "1.11.60"),
+            ("1.11.61".to_owned(), "shared".to_owned())
         );
     }
 
@@ -847,7 +883,7 @@ mod tests {
         let mut releases = Releases {
             best: None,
             beta: true,
-            tag_prefix: None,
+            tag_prefixes: &[],
             asset_prefix: None,
         };
         releases.read_page(page.as_bytes()).expect("releases");
@@ -865,7 +901,7 @@ mod tests {
         ]"#;
         let release = newest(all).expect("a release");
         assert_eq!(release.html_url, "b2");
-        let Found::Newer(newer) = found(release, "1.1.0", None) else {
+        let Found::Newer(newer) = found(release, "1.1.0", &[]) else {
             panic!("1.2.0-beta.2 is newer than 1.1.0");
         };
         assert_eq!(newer.version, "1.2.0-beta.2");

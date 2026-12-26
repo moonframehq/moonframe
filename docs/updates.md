@@ -75,8 +75,8 @@ updates = "example/notes"
 
 A profile with `[release]` in `moonframe.toml` (all apps shipped in
 Moonframe's `apps-v<version>` releases) automatically checks
-`moonframehq/moonframe`'s `apps-v*` releases and matches only its own
-`<Title>-*` platform asset. A profile with neither `updates` nor `[release]`
+`moonframehq/moonframe`'s `apps-v*` releases and its own, `<name>-v*`, takes
+the newest, and matches only its own `<Title>-*` platform asset. A profile with neither `updates` nor `[release]`
 has no Check for Updates: Moonframe's own updates are the starter's. A profile
 running in the starter's `.app` (not a bundle of its own) never replaces that
 `.app`; it opens the release instead.
