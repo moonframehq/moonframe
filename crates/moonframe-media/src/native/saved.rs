@@ -2,16 +2,46 @@
 //! under a name made from the one it gives. What asks is drawn by code an
 //! agent wrote, so it never says where, and nothing there is replaced.
 
-use std::{
-    path::{Path, PathBuf},
-    process::{Command, Stdio},
-    thread,
+use {
+    moonframe_providers::native::Origin,
+    std::{
+        path::{Path, PathBuf},
+        process::{Command, Stdio},
+        thread,
+    },
 };
 
 /// The longest name kept, in characters.
 const LONGEST: usize = 60;
 /// The most movies of one name.
 const MOST: usize = 999;
+
+/// The most movies remembered, for all components.
+const REMEMBERED: usize = 64;
+
+/// The movies saved so far, with the window and the component of each.
+#[derive(Default)]
+pub struct Saved(Vec<(Origin, String, PathBuf)>);
+
+impl Saved {
+    pub fn add(&mut self, origin: Origin, from: &str, path: PathBuf) {
+        if self.0.len() >= REMEMBERED {
+            self.0.remove(0);
+        }
+        self.0.push((origin, from.to_owned(), path));
+    }
+
+    /// The last movie of `from` in that window that is there: one that
+    /// failed or was cancelled left none.
+    pub fn last(&self, origin: Origin, from: &str) -> Option<&Path> {
+        self.0
+            .iter()
+            .rev()
+            .filter(|(window, owner, _)| *window == origin && owner == from)
+            .map(|(.., path)| path.as_path())
+            .find(|path| path.is_file())
+    }
+}
 
 /// The path for a movie called `name`, in `folder` of the user's Movies,
 /// which is made if it isn't there.
@@ -80,6 +110,24 @@ pub fn show(path: &Path) {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_editor_shows_its_own_last_movie() {
+        let dir = tempfile::tempdir().unwrap();
+        let movie = |name: &str| dir.path().join(name);
+        std::fs::write(movie("a.mp4"), "").unwrap();
+        std::fs::write(movie("b.mp4"), "").unwrap();
+        let (one, two) = (Origin::from(Some(1)), Origin::from(Some(2)));
+        let mut saved = Saved::default();
+        saved.add(one, "window-1/clip-editor#a", movie("a.mp4"));
+        saved.add(two, "window-1/clip-editor#a", movie("b.mp4"));
+        // This one failed.
+        saved.add(one, "window-1/clip-editor#a", movie("gone.mp4"));
+        let last = |origin, from| saved.last(origin, from).map(Path::to_owned);
+        assert_eq!(last(one, "window-1/clip-editor#a"), Some(movie("a.mp4")));
+        assert_eq!(last(two, "window-1/clip-editor#a"), Some(movie("b.mp4")));
+        assert_eq!(last(one, "window-2/clip-editor#a"), None);
+    }
 
     #[test]
     fn a_name_never_leaves_the_folder_nor_replaces_a_movie() {

@@ -292,6 +292,79 @@ fn the_agents_change_replaces_the_users_and_one_undo_takes_it_back() {
 }
 
 #[test]
+fn the_agent_may_change_the_file_or_the_volume_alone() {
+    let editor = |path: &str, volume: &str| {
+        page(&format!(
+            r#"clip_editor {{ id = "one", clips = {{ {{ path = "{path}", from = 1, to = 3 }} }}, music = {{ path = "/song.m4a", volume = {volume} }} }}"#
+        ))
+    };
+    let (dir, mut ws) = loaded(ONE);
+    let mut given = 0;
+    let mut draw = |path: &str, volume: &str| {
+        write(dir.path(), "main.luau", &editor(path, volume));
+        ws.reload();
+        given += 1;
+        let measured = map(&[
+            ("measured", true.into()),
+            ("given", format!("change {given}").as_str().into()),
+            ("width", 760.0.into()),
+            ("height", 640.0.into()),
+        ]);
+        say(&mut ws, measured)
+    };
+    draw("/a.mp4", "0.3");
+    let sent = draw("/b.mp4", "0.3");
+    assert_eq!(shots(&sent), [("/b.mp4".into(), 1., Some(3.))]);
+    let sent = draw("/b.mp4", "0.8");
+    let cut = sent.iter().find_map(|msg| msg.get("cut")).expect("the cut");
+    let volume = cut.get("music").and_then(|music| music.get("volume"));
+    assert_eq!(volume.and_then(Data::as_f64), Some(0.8));
+}
+
+#[test]
+fn a_held_picture_is_the_one_asked_for() {
+    let (_dir, mut ws) = loaded(ONE);
+    say(&mut ws, map(&[("hold", true.into()), ("at", 5.0.into())]));
+    let still = |at: f64, file: &str| {
+        let still = map(&[
+            ("path", "/a.mp4".into()),
+            ("at", at.into()),
+            ("file", file.into()),
+        ]);
+        map(&[("still", still)])
+    };
+    // The poster asked for before it comes late.
+    say(&mut ws, still(0., "/late.png"));
+    assert!(!shown(&ws).contains("/late.png"));
+    say(&mut ws, still(5., "/held.png"));
+    assert!(shown(&ws).contains("/held.png"));
+}
+
+#[test]
+fn another_editors_movie_is_not_taken_for_this_ones() {
+    let (_dir, mut ws) = loaded(ONE);
+    let sent = say(&mut ws, "save".into());
+    let me = sent[1].get("save").unwrap().get("id").unwrap().clone();
+    let mut exporting = |id: Data, state: &str| {
+        let export = map(&[
+            ("id", id),
+            ("state", state.into()),
+            ("progress", 0.4.into()),
+        ]);
+        ws.set_host("media", map(&[("ready", true.into()), ("export", export)]));
+        shown(&ws)
+    };
+    assert!(exporting(me.clone(), "running").contains("Saving… 40%"));
+    assert!(exporting(me, "done").contains("Saved in Movies"));
+    let view = exporting("other".into(), "running");
+    assert!(
+        view.contains("Another video is being saved") && !view.contains("Saving…"),
+        "{view}"
+    );
+    assert!(!exporting("other".into(), "done").contains("Saved in Movies"));
+}
+
+#[test]
 fn a_note_names_the_moment_in_the_file_and_the_place() {
     let (_dir, mut ws) = loaded(ONE);
     say(&mut ws, drag("from", "down", 0.));

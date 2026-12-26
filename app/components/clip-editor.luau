@@ -47,6 +47,8 @@ type State = {
 	trim: Cut?,
 	-- The picture held to draw on, while there is one.
 	held: Still?,
+	-- Which file and second of it that is.
+	wants: { path: string, at: number }?,
 	holding: boolean,
 	from: { number }?,
 	mark: Mark?,
@@ -269,9 +271,9 @@ end
 
 local function same(one: Cut, two: Cut): boolean
 	local function flat(cut: Cut): string
-		local said = { if cut.music then cut.music.path else "" }
+		local said = { if cut.music then `{cut.music.path}|{cut.music.volume}` else "" }
 		for _, shot in cut.shots do
-			table.insert(said, `{shot.id}|{shot.from}|{shot.to}`)
+			table.insert(said, `{shot.id}|{shot.path}|{shot.name}|{shot.from}|{shot.to}`)
 		end
 		for _, title in cut.titles do
 			table.insert(said, `{title.id}|{title.text}|{title.at}|{title.length}`)
@@ -504,7 +506,9 @@ clip_editor { id = "demo", title = "The calculator",
 				return {}
 			end
 			state.at, state.holding, state.mark, state.from, state.held = at, true, nil, nil, nil
-			return { ask(props, "pause"), still(props, shot.path, shot.from + at - start, 1920) }
+			local wants = { path = shot.path, at = math.max(0, shot.from + at - start) }
+			state.wants = wants
+			return { ask(props, "pause"), still(props, wants.path, wants.at, 1920) }
 		end
 		-- The button sends the name, Return a table with the name and the text.
 		if msg == "add" or (type(msg) == "table" and msg.msg == "add") then
@@ -563,7 +567,7 @@ clip_editor { id = "demo", title = "The calculator",
 			return changed(cut)
 		elseif msg == "save" then
 			state.saving, state.refused = true, nil
-			return state, { play(props, state, state.cut), ask(props, { save = { name = props.title or "" } }) }
+			return state, { play(props, state, state.cut), ask(props, { save = { name = props.title or "", id = state.me } }) }
 		elseif msg == "stop" then
 			state.saving = nil
 			return state, { ask(props, { save = false }) }
@@ -583,7 +587,8 @@ clip_editor { id = "demo", title = "The calculator",
 				end
 			end
 			local first = state.cut.shots[1]
-			if state.holding and state.held == nil then
+			local wants = state.wants
+			if state.holding and state.held == nil and wants and got.path == wants.path and math.abs(got.at - wants.at) < 0.001 then
 				state.held = got
 			elseif first and got.path == first.path then
 				state.poster = got
@@ -789,15 +794,18 @@ clip_editor { id = "demo", title = "The calculator",
 					thumbs = file and file.thumbs, change = if ready then { trim = true } else nil,
 				} })
 			end
-			local export = if state.saving and media then media.export else nil
-			local saving = state.saving and (export == nil or export.state == "running")
+			-- The app exports one movie at a time; only this editor's is told of here.
+			local running = media and media.export
+			local export = if state.saving and running and running.id == state.me then running else nil
+			local busy = export == nil and running ~= nil and running.state == "running"
+			local saving = state.saving and (running == nil or (export ~= nil and export.state == "running"))
 			local out: Element
 			if saving then
 				out = ui.row { shrink = false, align = "center", gap = "small", ui.text { `Saving… {percent((export and export.progress) or 0)}`, size = "small", tone = "muted" }, ui.button { "Cancel", small = true, variant = "ghost", msg = "stop" } }
 			elseif export and export.state == "done" then
-				out = ui.row { shrink = false, align = "center", gap = "small", ui.text { "Saved in Movies", size = "small", tone = "muted" }, ui.button { "Show", small = true, variant = "outline", msg = "show" }, ui.button { "Save again", small = true, variant = "ghost", msg = "save", disabled = not ready } }
+				out = ui.row { shrink = false, align = "center", gap = "small", ui.text { "Saved in Movies", size = "small", tone = "muted" }, ui.button { "Show", small = true, variant = "outline", msg = "show" }, ui.button { "Save again", small = true, variant = "ghost", msg = "save", disabled = not ready or busy, tooltip = if busy then "Another video is being saved" else nil } }
 			else
-				out = ui.button { "Save video", icon = "download", small = true, variant = "primary", msg = "save", disabled = not ready }
+				out = ui.button { "Save video", icon = "download", small = true, variant = "primary", msg = "save", disabled = not ready or busy, tooltip = if busy then "Another video is being saved" else nil }
 			end
 			local function tool(icon: string, tooltip: string, msg: any, off: boolean?, on: boolean?): Element
 				return icon_button { icon = icon, tooltip = tooltip, size = "small", msg = msg, disabled = not ready or off == true, active = on }

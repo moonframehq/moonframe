@@ -540,6 +540,22 @@ fn a_cut_plays_with_its_title_and_exports() {
     assert_eq!(state["export"]["state"], json!("done"), "{state}");
     assert!(out.is_file());
 
+    // A fresh one never replaces a file, and says whose it was.
+    std::fs::write(&out, "someone else's").unwrap();
+    engine.send(json!({ "export": { "path": out, "fresh": true, "id": "me" } }));
+    let state = engine.state("the refusal", |state| {
+        state["export"]["id"] == json!("me") && state["export"]["state"] != json!("running")
+    });
+    assert_eq!(state["export"]["state"], json!("failed"), "{state}");
+    assert_eq!(std::fs::read(&out).unwrap(), b"someone else's");
+    let new = dir.join("new.mp4");
+    engine.send(json!({ "export": { "path": new, "fresh": true } }));
+    let state = engine.state("the fresh movie", |state| {
+        state["export"]["path"] == json!(new) && state["export"]["state"] != json!("running")
+    });
+    assert_eq!(state["export"]["state"], json!("done"), "{state}");
+    assert!(new.is_file());
+
     engine.send(json!({ "cut": { "id": "one", "shots": [] } }));
     engine.state("an error", |state| {
         state["open"] == json!(false) && !state["error"].is_null()
