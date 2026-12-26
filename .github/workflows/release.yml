@@ -907,7 +907,7 @@ jobs:
     if: >-
       !cancelled() && needs.validate.result == 'success' && needs.attest-apps.result == 'success'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 60 # about 6 GB to fetch, upload and fetch again
     environment: release
     permissions:
       contents: write # create the tag and the release
@@ -935,11 +935,12 @@ jobs:
               --certificate-oidc-issuer https://token.actions.githubusercontent.com \
               "${bundle%.sigstore.json}"
           done
-          while read -r _ file; do
-            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" \
+          # Eight at a time, as each takes seconds and there are some 75. One
+          # that fails has xargs, and so this step, fail.
+          awk '{print $2}' SHA256SUMS | xargs -P 8 -I '{}' \
+            gh attestation verify '{}' --repo "$GITHUB_REPOSITORY" \
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
               --source-ref refs/heads/main --source-digest "$RELEASE_SHA"
-          done < SHA256SUMS
       # Never the latest: that stays Moonframe's, which its updates read.
       - name: Create the tag and a draft release
         run: |
