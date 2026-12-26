@@ -301,6 +301,79 @@ end }"#,
 }
 
 #[test]
+fn the_user_is_asked_about_a_command_by_the_names_they_know() {
+    let (_user, mut ws) = simple(&[]);
+    let text = |fields: &[(&'static str, &str)]| {
+        Data::map(fields.iter().map(|(key, value)| (*key, (*value).into())))
+    };
+    let chat = Data::map([
+        ("id", "a".into()),
+        ("owner", SHELL.into()),
+        ("cwd", "/mods/window-1".into()),
+        ("status", "live".into()),
+        ("view", text(&[("title", "Runs")])),
+    ]);
+    let versions = vec![text(&[("id", "v1"), ("title", "A map")])];
+    let window = Data::map([("list", Data::List(versions))]);
+    ws.set_host(
+        "chat",
+        Data::map([
+            ("available", true.into()),
+            ("default", "claude".into()),
+            ("cwd", "/mods".into()),
+            ("chats", Data::List(vec![chat])),
+            ("versions", Data::map([("window-1", window)])),
+        ]),
+    );
+    let linear = text(&[("id", "linear"), ("name", "Linear"), ("target", "its URL")]);
+    ws.set_host("mcp", Data::map([("presets", Data::List(vec![linear]))]));
+    let (to, msg) = ws
+        .agent_command(SHELL, "show_chat", Some("1:a"), false)
+        .unwrap();
+    ws.send(&to, &to, msg);
+    for (command, value, question) in [
+        (
+            "add_mcp_server",
+            "linear",
+            "Add the MCP server Linear (its URL) for every chat, here and in Sheprd?",
+        ),
+        (
+            "add_mcp_server",
+            "https://a.test",
+            "Add the MCP server https://a.test for every chat, here and in Sheprd?",
+        ),
+        ("use_version", "v1", "Go back to “A map”?"),
+        ("keep_app", "gone", "Keep “gone” in the activity bar?"),
+        ("remove_app", "gone", "Take “gone” off the activity bar?"),
+        ("delete_chat", "1:a", "Delete the chat “Runs”?"),
+        (
+            "set_model",
+            "1:a opus",
+            "Switch the chat “Runs” to the model “opus”?",
+        ),
+        (
+            "set_effort",
+            "1:a high",
+            "Set how hard the model of “Runs” thinks to “high”?",
+        ),
+        // Of what is no longer there, only what the agent wants to run.
+        (
+            "use_version",
+            "v9",
+            "Let the agent run use_version with “v9”?",
+        ),
+        (
+            "delete_chat",
+            "9:z",
+            "Let the agent run delete_chat with “9:z”?",
+        ),
+    ] {
+        let asked = ws.agent_question(SHELL, command, Some(value));
+        assert_eq!(asked.unwrap().0, question, "{command} {value}");
+    }
+}
+
+#[test]
 fn an_agent_manages_the_chats_but_never_what_it_may_do() {
     let (_user, mut ws) = simple(&[]);
     ws.set_host(

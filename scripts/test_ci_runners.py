@@ -271,7 +271,11 @@ class CleanupNeedsTheHook(unittest.TestCase):
     """Our own jobs fail on a runner whose hook is missing or stale, so one
     cannot quietly take forks' work."""
 
-    def cleans(self, hook, **more):
+    def cleans(self, hook):
+        return self.clean(hook)[0].returncode == 0
+
+    def clean(self, hook, **extra):
+        """The cleanup's result, and what it leaves later steps in GITHUB_ENV."""
         with tempfile.TemporaryDirectory() as checkout:
             checkout = Path(checkout)
             (checkout / "scripts").mkdir()
@@ -282,9 +286,14 @@ class CleanupNeedsTheHook(unittest.TestCase):
             subprocess.run([*git, "init", "-q"], check=True)
             subprocess.run([*git, "add", "."], check=True)
             subprocess.run([*git, "commit", "-q", "--no-gpg-sign", "-m", "checkout"], check=True)
-            env = {**os.environ, "ACTIONS_RUNNER_HOOK_JOB_STARTED": hook(checkout), **more}
-            return subprocess.run([ROOT / "scripts/ci-clean-self-hosted.sh"], cwd=checkout, env=env,
-                                  capture_output=True).returncode == 0
+            later = checkout.parent / f"{checkout.name}-env"
+            later.touch()
+            self.addCleanup(later.unlink)
+            env = {**os.environ, "ACTIONS_RUNNER_HOOK_JOB_STARTED": hook(checkout),
+                   "GITHUB_ENV": str(later), **extra}
+            result = subprocess.run([ROOT / "scripts/ci-clean-self-hosted.sh"], cwd=checkout, env=env,
+                                    capture_output=True, text=True)
+            return result, later.read_text()
 
     def test_a_runner_with_the_current_hook_is_cleaned(self):
         self.assertTrue(self.cleans(lambda checkout: str(checkout / "scripts/ci-runner-job-started.sh")))
@@ -301,75 +310,28 @@ class CleanupNeedsTheHook(unittest.TestCase):
             return str(old)
         self.assertFalse(self.cleans(stale))
 
-    def test_a_runners_compile_cache_goes_through_our_wrapper(self):
-        job_env = Path(self.enterContext(tempfile.TemporaryDirectory())) / "env"
-        for cache in ("/opt/cache", ""):
-            job_env.write_text("")
-            self.assertTrue(self.cleans(lambda checkout: str(checkout / "scripts/ci-runner-job-started.sh"),
-                                        RUSTC_WRAPPER=cache, GITHUB_ENV=str(job_env)))
-            lines = job_env.read_text().splitlines()
-            if not cache:
-                self.assertEqual(lines, [])
-                continue
-            self.assertEqual(lines[0], "CI_COMPILE_CACHE=/opt/cache")
-            self.assertRegex(lines[1], r"^RUSTC_WRAPPER=/.*/scripts/ci-rustc-wrapper\.sh$")
+    def with_wrapper(self, body, **extra):
+        """A cleanup on a runner whose RUSTC_WRAPPER is a script of `body`."""
+        wrapper = Path(self.enterContext(tempfile.TemporaryDirectory())) / "sccache"
+        wrapper.write_text(f"#!/bin/sh\n{body}\n")
+        wrapper.chmod(0o755)
+        result, later = self.clean(lambda checkout: str(checkout / "scripts/ci-runner-job-started.sh"),
+                                   RUSTC_WRAPPER=str(wrapper), **extra)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout, later
 
+    def test_a_compiler_cache_that_is_down_is_left_out_of_the_job(self):
+        said, later = self.with_wrapper('echo "sccache: error: Timed out" >&2; exit 2')
+        self.assertEqual(later, "RUSTC_WRAPPER=\n")
+        self.assertIn("::warning::The compiler cache", said)
+        self.assertIn("sccache: error: Timed out", said)
 
-class CompileCache(unittest.TestCase):
-    """A runner's compile cache saves time while it works, and never fails a
-    build when it does not."""
+    def test_a_working_compiler_cache_is_kept(self):
+        self.assertEqual(self.with_wrapper('exec "$@"'), ("", ""))
 
-    def setUp(self):
-        self.temp = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.summary = self.temp / "summary"
-        self.calls = self.temp / "calls"
-        self.compiler = self.script("rustc", 'echo "compiled $1"; echo warned >&2; exit "$2"')
-
-    def script(self, name, body, shell="/bin/sh"):
-        path = self.temp / name
-        path.write_text(f"#!{shell}\n{body}\n")
-        path.chmod(0o755)
-        return path
-
-    def compile(self, cache, code=0, program=None, **more):
-        env = {**os.environ, "RUNNER_TEMP": str(self.temp), "GITHUB_STEP_SUMMARY": str(self.summary),
-               "CI_COMPILE_CACHE": str(program or self.script("cache", f"echo call >> {self.calls}\n{cache}")), **more}
-        ran = subprocess.run([ROOT / "scripts/ci-rustc-wrapper.sh", self.compiler, "a b", str(code)],
-                             env=env, capture_output=True, text=True)
-        return ran.returncode, ran.stdout, ran.stderr
-
-    def test_the_cache_answers_while_it_works(self):
-        for code in (0, 1, 2):
-            self.assertEqual(self.compile('exec "$@"', code), (code, "compiled a b\n", "warned\n"))
-        self.assertEqual(self.calls.read_text().count("call"), 3)
-        self.assertFalse(self.summary.exists())
-
-    def test_a_job_builds_without_a_cache_out_of_reach(self):
-        fails = "echo 'sccache: error: Server startup failed: no route' >&2; exit 2"
-        for code in (0, 1):
-            self.assertEqual(self.compile(fails, code), (code, "compiled a b\n", "warned\n"))
-        self.assertEqual(self.calls.read_text().count("call"), 1, "asked once a job")
-        self.assertEqual(self.summary.read_text().count("no route"), 1)
-
-    def test_a_variable_no_shell_can_name_reaches_the_compiler(self):
-        # Not sh, which would drop it on Ubuntu.
-        self.script("rustc", "env | grep ^CARGO_BIN_EXE_", shell="/bin/bash")
-        # As sh does on Ubuntu, whichever shell runs this test.
-        drops = 'exec env -u CARGO_BIN_EXE_moonframe-schedulerd "$@"'
-        for name in ("CARGO_BIN_EXE_moonframe-schedulerd", "CARGO_BIN_EXE_moonframe"):
-            self.assertEqual(self.compile(drops, **{name: "/it"}), (0, f"{name}=/it\n", ""))
-        self.assertEqual(self.calls.read_text().count("call"), 1, "the cache serves the rest")
-
-    def test_a_job_builds_without_a_cache_that_cannot_run(self):
-        missing = self.temp / "missing"
-        unrunnable = self.script("unrunnable", "exit 0")
-        unrunnable.chmod(0o644)
-        # The runner's own wrapper runs, and finds no sccache.
-        for cache in (missing, unrunnable, self.script("wrapper", f'exec "{missing}" "$@"')):
-            (self.temp / "compile-cache-off").unlink(missing_ok=True)
-            self.summary.unlink(missing_ok=True)
-            self.assertEqual(self.compile("", 1, cache), (1, "compiled a b\n", "warned\n"))
-            self.assertIn("can't run", self.summary.read_text())
+    def test_a_broken_compiler_is_not_blamed_on_the_cache(self):
+        # The job's own build reports it.
+        self.assertEqual(self.with_wrapper("exit 2", RUSTC="/missing/rustc"), ("", ""))
 
 
 class JobCompletedHook(unittest.TestCase):
