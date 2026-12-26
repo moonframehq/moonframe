@@ -5797,6 +5797,19 @@ type UseAccountRowProps = {
 	read to: string?,
 	read [number]: any,
 }
+type UseAccountWorkProps = {
+	read id: string?,
+	read account: string?,
+	read show: string?,
+	read search: string?,
+	read repos: { string }?,
+	read title: string?,
+	read look: string?,
+	read limit: number?,
+	read to: string?,
+}
+type UseAccountWorkState = any
+type UseAccountWorkWork = any
 type UseActionTilesTile = any
 type UseActionTilesRow = any
 type UseActionTilesProps = {
@@ -9486,6 +9499,40 @@ type UseWeekCalendarProps = {
 	read height: number?,
 	read header: boolean?,
 }
+type UseWorkListItemProps = { read item: any, read chat: any, read back: string, read place: number?, read total: number, read width: number, read works: boolean? }
+type UseWorkListRowsProps = {
+	read lines: { any },
+	read stages: { any },
+	read counts: { [string]: number },
+	read doing: any,
+	read state: any,
+	read title: string?,
+	read note: string?,
+	read refresh: boolean?,
+	read busy: boolean?,
+	read works: boolean?,
+	read empty: string?,
+}
+type UseWorkListWatchProps = {
+	read id: string?,
+	read chats: { [string]: string }?,
+}
+type UseWorkListProps = {
+	read id: string?,
+	read title: string?,
+	read note: string?,
+	read items: { any }?,
+	read stages: { any }?,
+	read opened: any,
+	read words: { read one: string?, read many: string? }?,
+	read look: string?,
+	read empty: { read title: string, read message: string?, read icon: string?, read busy: boolean? }?,
+	read refresh: boolean?,
+	read busy: boolean?,
+	read prompt: string?,
+	read scope: string?,
+}
+type UseWorkListState = any
 type UseWorkspaceRailWorkspaceItem = any
 type UseWorkspaceRailFolder = any
 type UseWorkspaceRailUtility = any
@@ -9530,6 +9577,7 @@ type UseProps = {
 	["accordion"]: UseAccordionProps,
 	["account-mail"]: UseAccountMailProps,
 	["account-row"]: UseAccountRowProps,
+	["account-work"]: UseAccountWorkProps,
 	["action-tiles"]: UseActionTilesProps,
 	["activity-bar"]: UseActivityBarProps,
 	["activity-feed"]: UseActivityFeedProps,
@@ -9811,6 +9859,10 @@ type UseProps = {
 	["waveform-editor"]: UseWaveformEditorProps,
 	["waveform"]: UseWaveformProps,
 	["week-calendar"]: UseWeekCalendarProps,
+	["work-list-item"]: UseWorkListItemProps,
+	["work-list-rows"]: UseWorkListRowsProps,
+	["work-list-watch"]: UseWorkListWatchProps,
+	["work-list"]: UseWorkListProps,
 	["workspace-rail"]: UseWorkspaceRailProps,
 	["writing-stats"]: UseWritingStatsProps,
 	["year-bars"]: UseYearBarsProps,

@@ -422,6 +422,9 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | --- | --- | --- |
 | [`account-mail`](#account-mail) | Accounts | Showing the user's own mail from an account in the `accounts` provider. It asks for it, holds it and draws it: write no requests of your own for that. For mail from anywhere else fill a `listing`. |
 | [`account-row`](#account-row) | Accounts | A settings page or panel listing what the app can connect to (mail, model providers, forges), one row each. The mod keeps which is open and draws that service's `sign-in` as the child. For any other setting use `settings-row`. |
+| [`account-work`](#account-work) | Accounts | Showing the user's pull requests, reviews or issues from the account they signed in to in the `accounts` provider. It asks for them, holds them and draws them: write no requests of your own for that. For things from anywhere else (Linear, a spreadsheet) fill a `work-list`; for the repository the app itself is in use `pr-row` with `app.github`. |
+| [`account-work-rows`](#account-work-rows) | Accounts | Inside `account-work` only. |
+| [`account-work-watch`](#account-work-watch) | Accounts | Inside `account-work` only. |
 | [`sign-in`](#sign-in) | Accounts | Connecting an account: a mail server, a model provider, a forge. Put it in a `dialog`, a settings page, or under an `account-row`. The provider at `to` keeps the sign-in and publishes `auth`; the mod drawing this must be one it takes sign-ins from. For GitHub and GitLab use `forge-sign-in`. |
 | [`agent-run`](#agent-run) | Agents | Show what an agent started through `app.acp` is doing or did, with Stop and the answers to its permission questions. For the Send feedback dialog, which lists runs with this, use `feedback`; for a chat transcript use `chat-message`. |
 | [`connect-card`](#connect-card) | Agents | In a chat of your own that shows `app.connections.asks`; `agent-chat` has it already. The mod that draws it must be in the `connections` provider's `askers`. |
@@ -648,6 +651,12 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`t3-thread`](#t3-thread) | Lists | Use for one thread from app.t3 in a project sidebar or session overview. Set expanded to show its worktree, provider and update time. |
 | [`task-row`](#task-row) | Lists | Rows of tasks, to-dos, habits or events in a planner, an inbox or a day view; stack them in a column under `section` headings. For a plain selectable row use `list`; for pull requests use `pr-row`. |
 | [`tree`](#tree) | Lists | Nested rows: a file tree in a review, worktrees under a repository, agents and their sub-agents. For flat rows use `list`; for a heading over a group of rows use `group-header`; for one foldable block use `collapsible`. |
+| [`work-list`](#work-list) | Lists | Whenever what is listed waits for someone to do something: pull requests, issues, invoices to approve, requests, applications, a queue. For the user's own pull requests and issues on GitHub use `account-work`, which fills one by itself. For things to read or look through by date (mail, receipts) use `listing`; for columns to drag cards between use `kanban-column`; for one decision use `decision-card`. |
+| [`work-list-data`](#work-list-data) | Lists | Inside `work-list` only. |
+| [`work-list-item`](#work-list-item) | Lists | Inside `work-list` only. For a decision by itself use `decision-card`. |
+| [`work-list-rows`](#work-list-rows) | Lists | Inside `work-list` only. |
+| [`work-list-told`](#work-list-told) | Lists | Inside `work-list-watch` only. |
+| [`work-list-watch`](#work-list-watch) | Lists | Inside `work-list` only. |
 | [`year-bars`](#year-bars) | Lists | Over a list that goes back years, or is searched a year at a time; `listing` has it built in. For other quantities use `bar-chart`. |
 | [`call-pip`](#call-pip) | Messaging | Floated in the corner of a 1-to-1 messaging app while a call is active. For multi-participant meeting grids use `call-stage`. Needs the `messaging` Cargo feature (on in the starter app). |
 | [`channel-browser`](#channel-browser) | Messaging | Browsing and joining public or private channels and groups in a team-chat workspace. For the active channel list in the left sidebar use `channel-row`. |
@@ -777,6 +786,63 @@ account_row {
 ```
 
 A whole mod using it, with state: `app/components/demos/account-row.luau`.
+
+#### `account-work`
+
+**Account Work.** The user's own pull requests or issues on GitHub, over all their repositories, as a `work-list`: what needs them, what waits on others, each with its checks, and merging or approving once they say yes.
+
+**When:** Showing the user's pull requests, reviews or issues from the account they signed in to in the `accounts` provider. It asks for them, holds them and draws them: write no requests of your own for that. For things from anywhere else (Linear, a spreadsheet) fill a `work-list`; for the repository the app itself is in use `pr-row` with `app.github`.
+
+| Prop | Meaning |
+| --- | --- |
+| `account` | the account's id in `accounts` (default "github") |
+| `id` | an id of its own |
+| `limit` | how many at most (default and most 200) |
+| `look` | "comfortable" (default) or "compact" |
+| `repos` | only these repositories, "owner/name" each, and everyone's in them |
+| `search` | GitHub's own search words instead of the user's own: "label:bug", "org:acme author:alice", "is:closed" |
+| `show` | "pulls" (default) or "issues" |
+| `title` | what the list is, over it |
+| `to` | where its requests go (default "provider:accounts"; "parent" sends them to the mod, as a demo does) |
+
+```lua
+local account_work = use "account-work"
+account_work { id = "pulls" }
+
+-- The issues assigned to them, or everyone's in a repository:
+account_work { id = "issues", show = "issues" }
+account_work { id = "bugs", show = "issues", repos = { "acme/app" }, search = "label:bug" }
+```
+
+A whole mod using it, with state: `app/components/demos/account-work.luau`.
+
+#### `account-work-rows`
+
+**Account Work Rows.** The queries `account-work` asks GitHub with, and how it reads the answers; it draws nothing.
+
+**When:** Inside `account-work` only.
+
+```lua
+local account_work_rows = use "account-work-rows"
+
+account_work_rows { shows = true }
+```
+
+#### `account-work-watch`
+
+**Account Work Watch.** Tells an `account-work` that what it is asked for changed; it draws nothing.
+
+**When:** Inside `account-work` only.
+
+| Prop | Meaning |
+| --- | --- |
+| `id` | made of what is asked for |
+
+```lua
+local account_work_watch = use "account-work-watch"
+
+account_work_watch { id = "example" }
+```
 
 #### `sign-in`
 
@@ -7798,6 +7864,144 @@ tree { selected = state.selected, guides = true, nodes = {
 ```
 
 A whole mod using it, with state: `app/components/demos/tree.luau`.
+
+#### `work-list`
+
+**Work List.** Things to act on, in groups by who has to act: counts that filter it, rows that say why they are there with their next step, and one opened as a decision with the answers to pick, checks and facts. Comfortable, or compact with a line each.
+
+**When:** Whenever what is listed waits for someone to do something: pull requests, issues, invoices to approve, requests, applications, a queue. For the user's own pull requests and issues on GitHub use `account-work`, which fills one by itself. For things to read or look through by date (mail, receipts) use `listing`; for columns to drag cards between use `kanban-column`; for one decision use `decision-card`.
+
+| Prop | Meaning |
+| --- | --- |
+| `busy` | it is being read again |
+| `empty` | what to say while there are no items: { title, message?, icon?, busy? } |
+| `id` | an id of its own |
+| `items` | { id (kept for good), title, ref? ("#482", "€412"), why? (why it is there, in a few words), stage? (the id of its group), also? (other stages whose count and filter take it too), tone? = success \| danger \| warning \| accent, act? (its next step in a word: it opens the item, and does nothing else), more? (how many others go with it), age? ("3h"), meta?, url?, prompt? (what to ask a chat about it) }, and for the one opened: state?, steps? = { names }, at? (the step it is at), ask? (the question), know? = { sentences }, choices? = { { id, title, text?, act? (its button), best? (recommended), primary? } }, checks? and checks_title? as `checks` takes them, facts? = { { label, value } }, text?, said? (what came of a choice), said_tone?, busy?, loading? |
+| `look` | "comfortable" (default) or "compact", until the user picks one |
+| `note` | a few words after the title: where it is from, how old |
+| `opened` | more of the item that is open, once it is known: { id, ... }, laid over the item |
+| `prompt` | how the message to a chat starts, where an item has no `prompt` |
+| `refresh` | a button, and `r`, that send "refresh" |
+| `scope` | where the items are from, such as "linear", when other lists may show the same ones: an item then has one chat in all of them. Without it, ids are this list's own |
+| `stages` | the groups, in order: { id, title, label? (a shorter name for its count), tone?, filter? = true (only a count that filters, no group), working? = true (where an item goes while a chat works on it) }; without them, one for each `stage` in the items |
+| `title` | what the list is, over it |
+| `words` | what items are called: { one = "invoice", many? } |
+
+```lua
+local work_list = use "work-list"
+work_list {
+	id = "invoices", title = "Invoices", words = { one = "invoice" },
+	stages = { { id = "you", title = "Needs you", tone = "accent" }, { id = "done", title = "Paid", tone = "success" } },
+	items = {
+		{ id = "power-11", ref = "€412", title = "Harbour Power, November", why = "Due Friday", stage = if state.answers["power-11"] then "done" else "you", act = "Pay",
+			ask = "Pay €412 on Friday?", choices = { { id = "plan", title = "Pay on the due date", act = "Schedule", best = true } } },
+	},
+}
+
+-- `update` hears { choose = "plan", item = "power-11" }, and { open = id }
+-- as one opens: answer with `opened` where there is more to read first.
+if type(msg) == "table" and msg.choose then
+	state.answers[msg.item] = msg.choose
+end
+```
+
+A whole mod using it, with state: `app/components/demos/work-list.luau`.
+
+#### `work-list-data`
+
+**Work List Data.** The functions that group, filter and count what a `work-list` shows; it draws nothing.
+
+**When:** Inside `work-list` only.
+
+```lua
+local work_list_data = use "work-list-data"
+
+work_list_data { shows = true }
+```
+
+#### `work-list-item`
+
+**Work List Item.** One item of a `work-list`, opened as a decision: its steps, what to know, the answers to pick, checks and facts.
+
+**When:** Inside `work-list` only. For a decision by itself use `decision-card`.
+
+| Prop | Meaning |
+| --- | --- |
+| `back` | what the list is called |
+| `chat` | what its chat does, { state, title } |
+| `item` | the item, with what `opened` added |
+| `place` | its place among those shown |
+| `total` | how many are shown |
+| `width` | the pixels it has |
+| `works` | it can be handed to a chat |
+
+**Styles:** `.work-list-choice` `.work-list-choice:best` `.work-list-foot` `.work-list-step` `.work-list-step:done` `.work-list-step:now` `.work-list-steps` `.work-list-top`
+
+```lua
+local work_list_item = use "work-list-item"
+
+work_list_item { back = "invoices", item = { ask = "Pay 412.00 on Friday?", choices = { { act = "Schedule", best = true, id = "pay", title = "Pay on the due date" } }, id = 1, title = "Pay the November bill" }, total = 1, width = 640 }
+```
+
+#### `work-list-rows`
+
+**Work List Rows.** The list of a `work-list`, in its comfortable and compact looks: counts that filter it, over rows in groups.
+
+**When:** Inside `work-list` only.
+
+| Prop | Meaning |
+| --- | --- |
+| `busy` | it is being read again |
+| `counts` | how many each has |
+| `doing` | what a chat does for an item, by its id |
+| `empty` | what to say when no row passes the filters |
+| `lines` | headings and items, as `work-list-data` gives them |
+| `note` | a few words after it |
+| `refresh` | it has a refresh button |
+| `stages` | the filters and headings |
+| `state` | the list's own state |
+| `title` | what the list is |
+| `works` | an item can be handed to a chat |
+
+**Styles:** `.work-list-find` `.work-list-head` `.work-list-heading` `.work-list-keys` `.work-list-number` `.work-list-pill` `.work-list-pill:hover` `.work-list-pill:selected` `.work-list-pills` `.work-list-ref` `.work-list-row` `.work-list-row:hover` `.work-list-row:selected` `.work-list-thin` `.work-list-thin:hover` `.work-list-thin:selected` `.work-list-tile` `.work-list-tile:hover` `.work-list-tile:selected` `.work-list-tiles`
+
+```lua
+local work_list_rows = use "work-list-rows"
+
+work_list_rows { counts = {  }, doing = {  }, empty = "Nothing here", lines = {  }, stages = {  }, state = { width = 600 } }
+```
+
+#### `work-list-told`
+
+**Work List Told.** Says once how the chats of a `work-list`'s items are; it draws nothing.
+
+**When:** Inside `work-list-watch` only.
+
+| Prop | Meaning |
+| --- | --- |
+| `doing` | what to tell |
+
+```lua
+local work_list_told = use "work-list-told"
+
+work_list_told { doing = {  }, id = "example" }
+```
+
+#### `work-list-watch`
+
+**Work List Watch.** Tells a `work-list` as the chats of its items start, wait or end; it draws nothing.
+
+**When:** Inside `work-list` only.
+
+| Prop | Meaning |
+| --- | --- |
+| `chats` | the chat of each item, by the item's id |
+
+```lua
+local work_list_watch = use "work-list-watch"
+
+work_list_watch { id = "example" }
+```
 
 #### `year-bars`
 
