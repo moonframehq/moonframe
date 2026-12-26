@@ -113,7 +113,7 @@ impl Mail {
         query
     }
 
-    pub(super) fn handle_thread_page(&mut self, action: &str, message: &Data) -> Result<()> {
+    pub(super) fn handle_thread_page(&mut self, action: Action, message: &Data) -> Result<()> {
         let id = MessageId(
             message
                 .get("id")
@@ -132,7 +132,7 @@ impl Mail {
                 == Some(query.before.as_ref().map_or(0, |cursor| cursor.id.0 as i64)),
             "This expanded-thread page is stale"
         );
-        if action == "thread_first" {
+        if action == Action::ThreadFirst {
             self.expanded.insert(id, None);
         } else {
             self.ensure_prepared_search()?;
@@ -273,7 +273,7 @@ impl Mail {
         }
     }
 
-    pub(super) fn handle_relationship(&mut self, action: &str, message: &Data) -> Result<()> {
+    pub(super) fn handle_relationship(&mut self, action: Action, message: &Data) -> Result<()> {
         let anchor = message
             .get("anchor")
             .and_then(Data::as_i64)
@@ -283,13 +283,13 @@ impl Mail {
             "This related-message view is stale"
         );
         match action {
-            "related_first" => self.related_before = None,
-            "related_next" => {
+            Action::RelatedFirst => self.related_before = None,
+            Action::RelatedNext => {
                 if let Some(next) = self.related_page()?.and_then(|page| page.next) {
                     self.related_before = Some(next);
                 }
             },
-            "related_sort" => {
+            Action::RelatedSort => {
                 let sort = match message.get("field").and_then(Data::as_str) {
                     Some("date") => SortField::Date,
                     Some("sender") => SortField::Sender,
@@ -308,7 +308,7 @@ impl Mail {
                     let _ = self.preferences.save(&self.root);
                 }
             },
-            "related_mode" => {
+            Action::RelatedMode => {
                 self.relationship = if self.relationship == Relationship::Thread {
                     Relationship::Correspondence
                 } else {

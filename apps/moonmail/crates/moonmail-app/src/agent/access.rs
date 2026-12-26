@@ -3,6 +3,7 @@
 
 use {
     super::tools::Tool,
+    crate::action::Action,
     anyhow::{Result, bail},
     moonmail_network::Account,
     moonmail_store::{AgentRecord, Archive, Capability},
@@ -231,7 +232,7 @@ impl AccessContext {
     }
 
     /// Enforce capability for a UI `app_action` command by action name.
-    pub fn check_app_action(&self, action: &str) -> Result<()> {
+    pub(crate) fn check_app_action(&self, action: Action) -> Result<()> {
         let Some(required) = app_action_capability(action) else {
             bail!("Action `{action}` is not permitted for agents");
         };
@@ -258,52 +259,127 @@ pub fn read_key_from_file(path: &Path) -> Result<SecretString> {
 }
 
 /// Map every allowed UI `app_action` name to its required capability.
-pub fn app_action_capability(action: &str) -> Option<Capability> {
+pub(crate) fn app_action_capability(action: Action) -> Option<Capability> {
     match action {
         // Calendar read/navigation
-        "calendar_folder" | "calendar_jump" | "calendar_load" | "calendar_open" => {
-            Some(Capability::CalendarRead)
-        },
+        Action::CalendarFolder
+        | Action::CalendarJump
+        | Action::CalendarLoad
+        | Action::CalendarOpen => Some(Capability::CalendarRead),
         // Calendar writes
-        "calendar_invite" | "calendar_accept" | "calendar_attach" | "calendar_connect" => {
-            Some(Capability::CalendarWrite)
-        },
+        Action::CalendarInvite
+        | Action::CalendarAccept
+        | Action::CalendarAttach
+        | Action::CalendarConnect => Some(Capability::CalendarWrite),
         // Mail navigation & selection
-        "account" | "attachments" | "clear_selection" | "columns_edit" | "drafts_first"
-        | "drafts_next" | "expand" | "filter" | "first" | "folder" | "inbox" | "keyword_first"
-        | "keyword_next" | "layout" | "list_position" | "move" | "next" | "outbox_first"
-        | "outbox_next" | "partition_choose" | "partition_close" | "partition_field"
-        | "partition_first" | "partition_next" | "partition_open" | "people" | "previous"
-        | "related" | "related_first" | "related_mode" | "related_next" | "related_sort"
-        | "rule_first" | "rule_next" | "search" | "search_open" | "seek_thread" | "seek_unread"
-        | "select" | "sort" | "thread_branch" | "thread_first" | "thread_next" | "threaded"
-        | "toggle_selection" => Some(Capability::Read),
+        Action::Account
+        | Action::Attachments
+        | Action::ClearSelection
+        | Action::ColumnsEdit
+        | Action::DraftsFirst
+        | Action::DraftsNext
+        | Action::Expand
+        | Action::Filter
+        | Action::First
+        | Action::Folder
+        | Action::Inbox
+        | Action::KeywordFirst
+        | Action::KeywordNext
+        | Action::Layout
+        | Action::ListPosition
+        | Action::Move
+        | Action::Next
+        | Action::OutboxFirst
+        | Action::OutboxNext
+        | Action::PartitionChoose
+        | Action::PartitionClose
+        | Action::PartitionField
+        | Action::PartitionFirst
+        | Action::PartitionNext
+        | Action::PartitionOpen
+        | Action::People
+        | Action::Previous
+        | Action::Related
+        | Action::RelatedFirst
+        | Action::RelatedMode
+        | Action::RelatedNext
+        | Action::RelatedSort
+        | Action::RuleFirst
+        | Action::RuleNext
+        | Action::Search
+        | Action::SearchOpen
+        | Action::SeekThread
+        | Action::SeekUnread
+        | Action::Select
+        | Action::Sort
+        | Action::ThreadBranch
+        | Action::ThreadFirst
+        | Action::ThreadNext
+        | Action::Threaded
+        | Action::ToggleSelection => Some(Capability::Read),
         // Flags & keywords
-        "gmail_label_set" | "keyword_account" | "keyword_discard" | "keyword_label"
-        | "keyword_retry" | "keyword_set" | "selection_flag" | "star" | "thread_read"
-        | "thread_unread" | "unread" => Some(Capability::Flags),
+        Action::GmailLabelSet
+        | Action::KeywordAccount
+        | Action::KeywordDiscard
+        | Action::KeywordLabel
+        | Action::KeywordRetry
+        | Action::KeywordSet
+        | Action::SelectionFlag
+        | Action::Star
+        | Action::ThreadRead
+        | Action::ThreadUnread
+        | Action::Unread => Some(Capability::Flags),
         // Move & copy
-        "archive_messages" | "cancel_move" | "choose_copy" | "choose_move" | "copy_messages"
-        | "dismiss_move" | "move_messages" | "undo_move" => Some(Capability::Move),
+        Action::ArchiveMessages
+        | Action::CancelMove
+        | Action::ChooseCopy
+        | Action::ChooseMove
+        | Action::CopyMessages
+        | Action::DismissMove
+        | Action::MoveMessages
+        | Action::UndoMove => Some(Capability::Move),
         // Trash
-        "trash_messages" => Some(Capability::Trash),
+        Action::TrashMessages => Some(Capability::Trash),
         // Drafts
-        "compose" | "draft" | "draft_account" | "draft_close" | "draft_detach"
-        | "draft_discard" | "draft_identity" | "draft_markdown" | "draft_open"
-        | "draft_signature" | "forward" | "forward_attachment" | "forward_text"
-        | "outbox_cancel" | "outbox_edit" | "queue_only" | "reply" | "reply_all" | "reply_list" => {
-            Some(Capability::Draft)
-        },
+        Action::Compose
+        | Action::Draft
+        | Action::DraftAccount
+        | Action::DraftClose
+        | Action::DraftDetach
+        | Action::DraftDiscard
+        | Action::DraftIdentity
+        | Action::DraftMarkdown
+        | Action::DraftOpen
+        | Action::DraftSignature
+        | Action::Forward
+        | Action::ForwardAttachment
+        | Action::ForwardText
+        | Action::OutboxCancel
+        | Action::OutboxEdit
+        | Action::QueueOnly
+        | Action::Reply
+        | Action::ReplyAll
+        | Action::ReplyList => Some(Capability::Draft),
         // Send (still gated by human approval card)
-        "queue" => Some(Capability::Send),
+        Action::Queue => Some(Capability::Send),
         // Rules & saved searches
-        "rule_apply" | "rule_delete" | "rule_save" | "search_delete" | "search_save" => {
-            Some(Capability::Rules)
-        },
+        Action::RuleApply
+        | Action::RuleDelete
+        | Action::RuleSave
+        | Action::SearchDelete
+        | Action::SearchSave => Some(Capability::Rules),
         // Folders & sync
-        "cancel_sync" | "expunge_dismiss" | "folder_cancel" | "folder_create" | "folder_delete"
-        | "folder_dismiss" | "folder_rename" | "folder_role" | "folder_sync" | "reindex"
-        | "sync" => Some(Capability::Folders),
+        Action::CancelSync
+        | Action::ExpungeDismiss
+        | Action::FolderCancel
+        | Action::FolderCreate
+        | Action::FolderDelete
+        | Action::FolderDismiss
+        | Action::FolderRename
+        | Action::FolderRole
+        | Action::FolderSync
+        | Action::Reindex
+        | Action::Sync => Some(Capability::Folders),
         _ => None,
     }
 }

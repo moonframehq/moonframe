@@ -1,4 +1,5 @@
 use {
+    crate::action::Action,
     anyhow::{Context, Result, bail},
     moonframe::{Data, Handle, Native},
     moonmail_core::{
@@ -28,6 +29,8 @@ mod accounts;
 mod actions;
 #[path = "provider_agent_settings.rs"]
 mod agent_settings;
+#[path = "provider_archives.rs"]
+mod archives;
 #[path = "provider_attachments.rs"]
 mod attachments;
 #[path = "provider_background.rs"]
@@ -49,6 +52,8 @@ mod drafts;
 #[cfg(test)]
 #[path = "provider_export_tests.rs"]
 mod export_tests;
+#[path = "provider_filing.rs"]
+mod filing;
 #[path = "provider_folders.rs"]
 mod folders;
 #[path = "provider_history.rs"]
@@ -65,6 +70,8 @@ mod keywords;
 mod lifecycle;
 #[path = "provider_listing.rs"]
 mod listing;
+#[path = "provider_lists.rs"]
+mod lists;
 #[path = "provider_mailboxes.rs"]
 mod mailboxes;
 #[path = "provider_navigation.rs"]
@@ -104,6 +111,8 @@ mod search;
 mod security;
 #[path = "session_search.rs"]
 mod session_search;
+#[path = "provider_settings.rs"]
+mod settings;
 #[path = "provider_spamsieve.rs"]
 mod spamsieve;
 #[path = "provider_sync.rs"]

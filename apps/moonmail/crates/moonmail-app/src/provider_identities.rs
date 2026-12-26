@@ -172,7 +172,7 @@ impl Mail {
             }))
     }
 
-    pub(super) fn handle_identity(&mut self, action: &str, message: &Data) -> Result<()> {
+    pub(super) fn handle_identity(&mut self, action: Action, message: &Data) -> Result<()> {
         let text = |key| {
             message
                 .get(key)
@@ -180,7 +180,7 @@ impl Mail {
                 .unwrap_or_default()
                 .to_owned()
         };
-        if action == "identity_account" {
+        if action == Action::IdentityAccount {
             let account = text("account");
             anyhow::ensure!(
                 self.sending_accounts()?
@@ -199,7 +199,7 @@ impl Mail {
         );
         let id = text("id");
         match action {
-            "identity_save" => {
+            Action::IdentitySave => {
                 let existing = if id == self.identity_new_id {
                     None
                 } else {
@@ -226,14 +226,14 @@ impl Mail {
                 self.status =
                     "Identity saved. Existing drafts retain their saved identity and body.".into();
             },
-            "identity_default" => {
+            Action::IdentityDefault => {
                 let mut identity = self.archive()?.identity(&account, &id)?;
                 identity.is_default = true;
                 self.write_high("save_identity", move |archive| {
                     archive.save_identity(&identity)
                 })?;
             },
-            "identity_delete" => {
+            Action::IdentityDelete => {
                 self.write_high("delete_identity", move |archive| {
                     archive.delete_identity(&account, &id)
                 })?;

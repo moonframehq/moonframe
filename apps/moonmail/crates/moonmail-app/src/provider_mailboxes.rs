@@ -386,7 +386,7 @@ impl Mail {
             .collect())
     }
 
-    pub(super) fn handle_mailbox(&mut self, action: &str, message: &Data) -> Result<()> {
+    pub(super) fn handle_mailbox(&mut self, action: Action, message: &Data) -> Result<()> {
         let text = |key| {
             message
                 .get(key)
@@ -395,7 +395,7 @@ impl Mail {
                 .to_owned()
         };
         match action {
-            "mark_mailbox_read" => {
+            Action::MarkMailboxRead => {
                 let folders = self.current_mailbox(message)?;
                 let mut total = moonmail_store::MarkedRead::default();
                 let mailboxes = self.archive()?.mailboxes()?;
@@ -424,7 +424,7 @@ impl Mail {
                     format!("{} message(s) marked read", total.marked)
                 };
             },
-            "confirm_empty_mailbox" => {
+            Action::ConfirmEmptyMailbox => {
                 let account = text("account");
                 let name = text("name");
                 anyhow::ensure!(
@@ -453,8 +453,8 @@ impl Mail {
                 self.workers.flush(&account);
                 self.status = format!("{count} permanent deletions queued for Sync");
             },
-            "mailing_lists" => self.boxes.lists = self.archive()?.mailing_lists(200)?,
-            "mailbox_style" => {
+            Action::MailingLists => self.boxes.lists = self.archive()?.mailing_lists(200)?,
+            Action::MailboxStyle => {
                 let id = message
                     .get("id")
                     .and_then(Data::as_i64)
@@ -471,7 +471,7 @@ impl Mail {
                     .styles
                     .set(&root, id, &text("part"), &text("value"))?;
             },
-            "unread_badges" => {
+            Action::UnreadBadges => {
                 let mut settings = self.preferences.clone();
                 if let Some(dock) = message.get("dock").and_then(Data::as_bool) {
                     settings.badges.dock = dock;

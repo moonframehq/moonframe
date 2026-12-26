@@ -35,9 +35,9 @@ impl Mail {
         Ok(())
     }
 
-    pub(super) fn handle_junk(&mut self, action: &str, message: &Data) -> Result<()> {
+    pub(super) fn handle_junk(&mut self, action: Action, message: &Data) -> Result<()> {
         match action {
-            "junk_report_folder" => {
+            Action::JunkReportFolder => {
                 let account = message
                     .get("account")
                     .and_then(Data::as_str)
@@ -52,10 +52,10 @@ impl Mail {
                 })?;
                 self.status = "Report Junk destination saved".into();
             },
-            "junk_messages" | "not_junk_messages" => {
+            Action::JunkMessages | Action::NotJunkMessages => {
                 let ids = self.move_selection();
                 anyhow::ensure!(!ids.is_empty(), "Select a message first");
-                let junk = action == "junk_messages";
+                let junk = action == Action::JunkMessages;
                 let (source, unified) = (self.query.mailbox, self.query.unified_inbox);
                 let ids_for_write = ids.clone();
                 let outcome = self.write_high("set_junk", move |archive| {
@@ -83,7 +83,7 @@ impl Mail {
                     ),
                 };
             },
-            "mute_thread" | "unmute_thread" => {
+            Action::MuteThread | Action::UnmuteThread => {
                 let id = self
                     .selected
                     .as_ref()
@@ -93,7 +93,7 @@ impl Mail {
                 if let Some(expected) = message.get("id").and_then(Data::as_i64) {
                     anyhow::ensure!(expected == id.0 as i64, "Thread selection changed");
                 }
-                let muted = action == "mute_thread";
+                let muted = action == Action::MuteThread;
                 let outcome = self.write_high("set_thread_muted", move |archive| {
                     archive.set_thread_muted(id, muted)
                 })?;
@@ -109,7 +109,7 @@ impl Mail {
                     format!("Thread unmuted: {} message(s)", outcome.messages)
                 };
             },
-            "mute_archive" => {
+            Action::MuteArchive => {
                 let account = message
                     .get("account")
                     .and_then(Data::as_str)
