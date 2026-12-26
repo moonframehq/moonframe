@@ -13,7 +13,7 @@ use {
     sheprd_client::{agent_manage, login_env},
     std::{
         ffi::OsString,
-        io::{BufRead as _, BufReader, Read},
+        io::{BufRead, BufReader, ErrorKind, Read},
         process::{Command, Stdio},
         sync::{
             Arc,
@@ -31,8 +31,10 @@ const TIMEOUT: Duration = Duration::from_secs(600);
 const POLL: Duration = Duration::from_millis(50);
 /// What a recipe writes before each step it begins.
 const STEP: &str = "SHEPRD_STEP:";
-/// The most of a line of its output that is kept.
-const LINE: usize = 300;
+/// The most of a line of its output that is kept, in bytes.
+const LINE: usize = 1024;
+/// Lines read and not looked at yet: past these its output waits.
+const LINES: usize = 64;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Phase {
@@ -219,7 +221,7 @@ pub(super) fn run(
     let mut child = command
         .spawn()
         .map_err(|error| format!("The installer can't start: {error}"))?;
-    let (lines, heard) = mpsc::channel();
+    let (lines, heard) = mpsc::sync_channel(LINES);
     if let Some(out) = child.stdout.take() {
         read(out, lines.clone(), Line::Out);
     }
@@ -261,20 +263,11 @@ pub(super) fn run(
 }
 
 /// Sends each line of `stream` that says something, until it ends.
-fn read(stream: impl Read + Send + 'static, lines: mpsc::Sender<Line>, of: fn(String) -> Line) {
+fn read(stream: impl Read + Send + 'static, lines: mpsc::SyncSender<Line>, of: fn(String) -> Line) {
     let reader = move || {
         let mut stream = BufReader::new(stream);
-        let mut line = Vec::new();
-        while stream
-            .read_until(b'\n', &mut line)
-            .is_ok_and(|read| read > 0)
-        {
-            let words: String = String::from_utf8_lossy(&line)
-                .trim()
-                .chars()
-                .take(LINE)
-                .collect();
-            line.clear();
+        while let Some(line) = next_line(&mut stream) {
+            let words = String::from_utf8_lossy(&line).trim().to_owned();
             if !words.is_empty() && lines.send(of(words)).is_err() {
                 return;
             }
@@ -285,5 +278,47 @@ fn read(stream: impl Read + Send + 'static, lines: mpsc::Sender<Line>, of: fn(St
         .spawn(reader)
     {
         tracing::warn!("chat: the installer's output is not read: {error}");
+    }
+}
+
+/// The first [`LINE`] bytes of the next line of `stream`, the rest of it read
+/// and let go; none at its end.
+fn next_line(stream: &mut impl BufRead) -> Option<Vec<u8>> {
+    let mut line = Vec::new();
+    let mut read = false;
+    loop {
+        let piece = match stream.fill_buf() {
+            Ok(piece) => piece,
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            Err(_) => return None,
+        };
+        if piece.is_empty() {
+            return read.then_some(line);
+        }
+        read = true;
+        let end = piece.iter().position(|byte| *byte == b'\n');
+        let words = &piece[..end.unwrap_or(piece.len())];
+        line.extend(words.iter().take(LINE - line.len()));
+        let used = end.map_or(piece.len(), |end| end + 1);
+        stream.consume(used);
+        if end.is_some() {
+            return Some(line);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_without_end_takes_no_more_room_than_another() {
+        let long = "x".repeat(100_000);
+        let text = format!("one\n\n{long}\ntwo");
+        let mut stream = BufReader::with_capacity(64, text.as_bytes());
+        let lines: Vec<usize> = std::iter::from_fn(|| next_line(&mut stream))
+            .map(|line| line.len())
+            .collect();
+        assert_eq!(lines, [3, 0, LINE, 3]);
     }
 }

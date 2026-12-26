@@ -22,8 +22,10 @@
 //! the `sign-in` component takes them. A key or code is never shared, saved or
 //! logged.
 
+// keep-sorted start
 mod install;
 mod sign_in;
+// keep-sorted end
 
 pub(crate) use sign_in::{commands, of_chat};
 

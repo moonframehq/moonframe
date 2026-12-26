@@ -502,10 +502,13 @@ local function setup_of(service: any, room: any): any
 	if not (setup.install or setup.sign_in or (none and setup.looked)) then
 		return nil
 	end
-	return {
-		card = agent_setup { id = "setup", service = service, room = room },
-		waits = if none then "Your message is kept: send it once you have an agent." else nil,
-	}
+	local waits: string? = nil
+	if none then
+		waits = "Your message is kept: send it once you have an agent."
+	elseif setup.sign_in then
+		waits = "Your message is kept: sign in first, or press Not now."
+	end
+	return { card = agent_setup { id = "setup", service = service, room = room }, waits = waits }
 end
 
 return component {

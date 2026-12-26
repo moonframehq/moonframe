@@ -167,6 +167,34 @@ fn a_prompt_waits_for_an_agent_and_is_not_lost() {
 }
 
 #[test]
+fn a_prompt_waits_for_the_sign_in_the_card_offers() {
+    let (_user, mut ws) = simple();
+    let signs_in = ready(json!({ "sign_in": signing_in(json!({ "status": "signed_out" })) }));
+    publish(&mut ws, json!(["claude"]), signs_in, json!([]));
+    ws.take_outbox();
+    let send = data(&json!({ "msg": "send", "value": "Plan my week" }));
+    ws.send(TALK, TALK, send);
+    assert!(heard(&mut ws).iter().all(|msg| msg.get("start").is_none()));
+    let shown = drawn(&ws, TALK);
+    assert!(shown.contains("Plan my week") && shown.contains("sign in first"));
+    // "Not now" lets it go.
+    publish(&mut ws, json!(["claude"]), ready(json!({})), json!([]));
+    ws.send(TALK, TALK, data(&json!("send-draft")));
+    assert!(heard(&mut ws).iter().any(|msg| msg.get("start").is_some()));
+}
+
+#[test]
+fn a_packages_words_do_not_hide_the_card() {
+    let (_user, mut ws) = simple();
+    publish(&mut ws, json!([]), ready(json!({})), json!([]));
+    let words =
+        json!({ "suggested": { "n": 1, "text": "Plan a trip", "by": "Trips" }, "add": true });
+    ws.send(TALK, TALK, data(&words));
+    assert!(drawn(&ws, TALK).contains("Plan a trip"));
+    assert!(ws.slot(SETUP).is_some());
+}
+
+#[test]
 fn what_can_be_installed_here_is_and_the_rest_is_a_command() {
     let (_user, mut ws) = simple();
     publish(&mut ws, json!([]), ready(json!({})), json!([]));

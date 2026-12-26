@@ -867,7 +867,7 @@ end
 		local bottom: { any } = {}
 		if chat == nil and state.waiting == nil then
 			-- A suggestion may need all the room there is to show whole.
-			body = if state.from or state.offer then ui.column { grow = true } elseif setup_of(props, state) then setup_of(props, state).card else empty_state(props, service)
+			body = if setup_of(props, state) then setup_of(props, state).card elseif state.from or state.offer then ui.column { grow = true } else empty_state(props, service)
 		else
 			local children: { any } = {}
 			local rows = (view and view.rows) or {}
