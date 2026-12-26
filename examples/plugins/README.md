@@ -11,6 +11,7 @@ package of its own: one mod, and a provider where it needs one.
 | [Caffeine](caffeine) | Simple | A cup that keeps your computer awake, until you say or until your chats finish. |
 | [Commonplace](commonplace) | Simple | Your notes, journal and wiki from your Commonplace vault, as an app in the activity bar. |
 | [Countdown](countdown) | Simple | The days until a trip or a deadline, in the line under the chat. |
+| [Crew](crew) | Simple | Chats you keep to look after one thing each, as faces on Home that say who needs you. |
 | [Review Queue](review-queue) | Starter | The pull requests that wait for you, with how their checks stand. |
 | [Tasks](tasks) | Starter | Your project's own commands as buttons: `just`, npm and `make`. |
 | [Excalidraw](excalidraw) | Starter, Simple | A drawing for each chat or project, which your agent can draw in too. |

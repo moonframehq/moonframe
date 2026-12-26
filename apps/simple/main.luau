@@ -76,6 +76,8 @@ type State = {
 	panel_width: number?, -- as the user dragged it
 	-- The chats with an empty tab in it, and the tabs each has beside it.
 	blank: { [string]: { [string]: boolean } }?,
+	-- The chat deleted last, for a package that lists chats of its own.
+	gone: string?,
 	-- How often an agent asked for room, each once acted on by its size.
 	room: number?,
 	-- The window has grown past the launcher, so closing Earlier Chats
@@ -399,6 +401,7 @@ end
 
 -- Takes a chat off the list, and ends it.
 local function forget(state: State, id: string, window: number?): (State, { any })
+	state.gone = id
 	for index, row in state.favorites do
 		if row.chat == id then
 			table.remove(state.favorites, index)
@@ -462,7 +465,8 @@ local function asked(state: State, ask: any): { any }?
 end
 
 -- What a sidebar needs to know of the shell: the chat shown, how each of
--- this window's began, and the `n` to count its next ask from.
+-- this window's began, the last one deleted, and the `n` to count its next
+-- ask from.
 local function shared(state: State): any
 	local titles = {}
 	local showing = nil
@@ -472,7 +476,7 @@ local function shared(state: State): any
 			showing = chat.chat
 		end
 	end
-	return { to = "topic:simple/chats", msg = { current = showing, titles = titles, heard = state.heard } }
+	return { to = "topic:simple/chats", msg = { current = showing, titles = titles, heard = state.heard, gone = state.gone } }
 end
 
 -- Tells the provider which chat this window shows to a user who is there to see
@@ -660,6 +664,14 @@ local function step(state: State, msg: any): (State?, { any }?)
 		state.copy, state.example, state.home = nil, nil, nil
 		state.suggested = { n = (if last then last.n else 0) + 1, seat = state.current or state.last + 1, text = msg.value.text, by = msg.value.by }
 		return state, close_history(state)
+	elseif msg.topic == "app/start-chat" then
+		-- As Home does: never with what is drafted for a new chat.
+		state.home = true
+		return step(state, { start_from = msg.value.text })
+	elseif msg.topic == "app/keep-chat" then
+		return state, { { to = "provider:chat", msg = { keep_chat = msg.value.chat, on = msg.value.on, by = msg.value.by } } }
+	elseif msg.topic == "app/keepers" then
+		return state, { { to = "provider:chat", msg = { keep_only = msg.value } } }
 	elseif msg.sidebar ~= nil then
 		state.sidebar = msg.sidebar == true
 		if state.sidebar then
@@ -821,7 +833,7 @@ return mod<<State>> {
 		return state, sends
 	end,
 
-	subscribe = { "app/window", "simple/open", "simple/go", "app/suggested" },
+	subscribe = { "app/window", "simple/open", "simple/go", "app/suggested", "app/start-chat", "app/keep-chat", "app/keepers" },
 
 	-- While no text field has the keyboard: a chat's window may have a ⌘F of
 	-- its own.

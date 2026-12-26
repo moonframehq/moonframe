@@ -1,0 +1,5 @@
+[plugin]
+description = "Chats you keep to look after one thing each, with faces on Home"
+miniature   = '{"page":[{"lines":[[{"bar":{"width":0.35,"ink":"muted-foreground/70"}}],[{"icon":{"name":"smile","ink":"foreground"}},{"icon":{"name":"smile","ink":"foreground"}},{"icon":{"name":"plus","ink":"muted-foreground"}}]]}]}'
+permissions = ["chats.keep", "chats.start"]
+title       = "Crew"

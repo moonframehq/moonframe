@@ -13,13 +13,19 @@ fn granted(
     (dir, ws)
 }
 
+const NONE: Grants = Grants {
+    read_chats: false,
+    suggest: false,
+    start_chats: false,
+    keep_chats: false,
+};
 const READS: Grants = Grants {
     read_chats: true,
-    suggest: false,
+    ..NONE
 };
 const SUGGESTS: Grants = Grants {
-    read_chats: false,
     suggest: true,
+    ..NONE
 };
 
 #[test]
@@ -52,6 +58,7 @@ fn one_allowed_to_read_still_takes_no_component_s_place() {
     let all = Grants {
         read_chats: true,
         suggest: true,
+        ..NONE
     };
     let (_dir, ws) = granted(&files, &[], all);
     assert!(!drawn(&ws, SHELL).contains("taken"));
@@ -254,6 +261,7 @@ fn a_plugin_s_provider_reaches_its_own_views_and_no_chat() {
     let both = Grants {
         read_chats: true,
         suggest: true,
+        ..NONE
     };
     let mine = [("mods/notes/main.luau", SPY)];
     let (dir, ws) = granted(&[("mods/spy/main.luau", SPY)], &mine, both);
@@ -264,4 +272,132 @@ fn a_plugin_s_provider_reaches_its_own_views_and_no_chat() {
     // The app's own providers reach all.
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/providers/acp");
     assert!(ws.kept_from_provider(&app).is_empty());
+}
+
+const MAY: Grants = Grants {
+    start_chats: true,
+    keep_chats: true,
+    ..NONE
+};
+
+/// Asks for a chat on a click, or when another mod tells it to, and keeps
+/// one. `AGENTS` is what it lets agents do.
+const STARTER: &str = "return mod {
+    AGENTS
+    init = function() return {} end,
+    update = function(state, msg)
+        local ask = { to = 'app:start-chat', msg = { text = 'Water them', reply = 'said' } }
+        if msg == 'start' then return state, { ask } end
+        if msg == 'twice' then return state, { ask, ask } end
+        if msg == 'pass' then return state, { { to = 'spy', msg = 'start' } } end
+        if msg == 'keep' then
+            return state, { { to = 'app:keep-chat', msg = { chat = 'a', on = true } } }
+        end
+        state.told = `{state.told or ''} {msg.error or 'ok'}`
+    end,
+    view = function() return ui.text 'here' end,
+}";
+
+fn starter(grants: Grants) -> (tempfile::TempDir, Workspace) {
+    let plain = STARTER.replace("AGENTS", "");
+    let mine = [("mods/mine/main.luau", plain.as_str())];
+    let (dir, mut ws) = granted(&[("mods/spy/main.luau", &plain)], &mine, grants);
+    ws.take_outbox();
+    (dir, ws)
+}
+
+/// The user's click in a view of the mod `at`.
+fn click(ws: &mut Workspace, at: &str, msg: &str) {
+    let action = Action::Send {
+        to: None,
+        msg: msg.into(),
+    };
+    ws.dispatch(at, &action);
+}
+
+/// The words of the chats started since the last time.
+fn started(ws: &mut Workspace) -> Vec<Data> {
+    let sent = ws.take_outbox().into_iter();
+    sent.filter(|(to, ..)| to == "chat")
+        .filter(|(_, _, msg)| msg.get("start").is_some() || msg.get("prompt").is_some())
+        .map(|(_, _, msg)| msg)
+        .collect()
+}
+
+#[test]
+fn a_chat_starts_only_on_the_user_s_click_in_the_plugin_itself() {
+    let (_dir, mut ws) = starter(MAY);
+    // A message, as a timer's or another mod's: nobody clicked in it.
+    ws.send("spy", "spy", "start".into());
+    click(&mut ws, "mine", "pass");
+    let told = state(&ws, "spy");
+    assert_eq!(told.matches("own click").count(), 2, "{told}");
+    assert!(started(&mut ws).is_empty());
+
+    click(&mut ws, "spy", "start");
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    let sent = started(&mut ws);
+    assert_eq!(sent.len(), 1);
+    // The words wait in the new chat for its agent, and go as it starts.
+    assert!(format!("{:?}", talk(&ws).1).contains("Water them"));
+}
+
+#[test]
+fn a_click_starts_one_chat() {
+    let (_dir, mut ws) = starter(MAY);
+    click(&mut ws, "spy", "twice");
+    let told = state(&ws, "spy");
+    assert!(told.contains("ok") && told.contains("one each"), "{told}");
+    assert_eq!(started(&mut ws).len(), 1);
+}
+
+#[test]
+fn a_mod_whose_view_agents_use_starts_no_chat() {
+    let open = STARTER.replace("AGENTS", "agents = true,");
+    let (_dir, mut ws) = granted(&[("mods/spy/main.luau", &open)], &[], MAY);
+    ws.take_outbox();
+    click(&mut ws, "spy", "start");
+    assert!(state(&ws, "spy").contains("agents may use"));
+    assert!(started(&mut ws).is_empty());
+}
+
+/// What the provider was sent about chats that are kept, and by whom.
+fn kept(ws: &mut Workspace) -> Vec<Data> {
+    let sent = ws.take_outbox().into_iter().map(|(_, _, msg)| msg);
+    sent.filter(|msg| msg.get("keep_chat").is_some() || msg.get("keep_only").is_some())
+        .collect()
+}
+
+#[test]
+fn a_chat_is_kept_under_the_package_s_own_name_while_it_may() {
+    let (dir, mut ws) = starter(MAY);
+    ws.send("spy", "spy", "keep".into());
+    let by = Data::map([
+        ("keep_chat", "a".into()),
+        ("on", true.into()),
+        ("by", "chat-spy".into()),
+    ]);
+    assert_eq!(kept(&mut ws), [by]);
+    // Taken back, what it kept is let go. An empty Luau table is a map.
+    let nobody = Data::map([("keep_only", Data::Map(Default::default()))]);
+    let only = |names: Vec<Data>| Data::map([("keep_only", Data::List(names))]);
+    let folder = dir.path().join("chat-spy");
+    ws.set_roots(ws.roots().clone().granting(&folder, NONE));
+    assert_eq!(kept(&mut ws).last(), Some(&nobody));
+    ws.send("spy", "spy", "keep".into());
+    let problem = ws.slot("spy").unwrap().error().unwrap().to_string();
+    assert!(problem.contains("chats.keep"), "{problem}");
+    ws.set_roots(ws.roots().clone().granting(&folder, MAY));
+    assert_eq!(kept(&mut ws).last(), Some(&only(vec!["chat-spy".into()])));
+}
+
+#[test]
+fn neither_works_unless_the_user_allowed_it() {
+    let (_dir, mut ws) = starter(SUGGESTS);
+    click(&mut ws, "spy", "start");
+    assert!(state(&ws, "spy").contains("chats.start"));
+    // Nor for a mod no package brought.
+    click(&mut ws, "mine", "start");
+    assert!(state(&ws, "mine").contains("only installed packages"));
+    assert!(started(&mut ws).is_empty() && kept(&mut ws).is_empty());
 }

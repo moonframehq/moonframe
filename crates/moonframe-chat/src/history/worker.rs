@@ -586,10 +586,11 @@ fn replaced(job: &Job, waiting: &VecDeque<Job>) -> bool {
 }
 
 impl crate::State {
-    /// Whether the chat `id` runs, or a window has it open: neither goes for
-    /// being old. Those shared whole for being shown last may.
+    /// Whether the chat `id` runs, a window has it open, or a plugin keeps it:
+    /// none goes for being old. Those shared whole for being shown last may.
     pub(super) fn is_busy(&self, id: &str) -> bool {
         self.history.is_open(id)
+            || self.kept.has(id)
             || self.chats.iter().any(|chat| {
                 chat.id == id && !matches!(chat.phase, Phase::Ended(_) | Phase::Failed(_))
             })
@@ -603,6 +604,7 @@ impl crate::State {
         loaded
             .map(|chat| chat.id.clone())
             .filter(|id| self.is_busy(id))
+            .chain(self.kept.chats().map(str::to_owned))
             .collect()
     }
 }

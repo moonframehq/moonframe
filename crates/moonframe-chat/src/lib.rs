@@ -125,6 +125,7 @@ mod export;
 mod history;
 mod hold;
 mod keep;
+mod kept;
 mod launch;
 mod link;
 mod missing;
@@ -295,6 +296,8 @@ pub(crate) struct State {
     pub(crate) autos: auto::Autos,
     /// The apps kept in the activity bar, and those taken off it.
     pub(crate) bar: bar::Bar,
+    /// Those a plugin keeps however old.
+    pub(crate) kept: kept::Kept,
     /// A new chat from any other app.
     pub(crate) quick: quick::Quick,
 }
@@ -698,6 +701,9 @@ impl Chats {
         if let Some(why) = refused.and_then(|agent| asks::refused(agent, self.asks)) {
             return Some((action, Err(why)));
         }
+        if let Some(chat) = text("close") {
+            lock(&self.state).kept.forget(chat);
+        }
         let result = match action {
             _ if self.asks_history(action, message) => {
                 self.ask_history(host, (from, owner), action, message)
@@ -744,6 +750,7 @@ impl Chats {
             },
             "favorite" => keep::favorite(&self.state, owner, message),
             "keep_app" | "drop_app" => bar::handle(&self.state, action, message),
+            "keep_chat" | "keep_only" => kept::handle(&self.state, action, message),
             action if quick::ACTIONS.contains(&action) => {
                 quick::handle(&self.state, action, message)
             },

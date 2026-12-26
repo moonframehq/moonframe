@@ -44,6 +44,8 @@ A mod says where it goes with `region`. An app offers the places it has:
 | `right` | the right sidebar | a tab of the panel on the right |
 | `left`, `bottom`, `main` | the left sidebar, the bottom panel, the middle | |
 | `sidebar` | | a sidebar on the left |
+| `home` | | the top of Home |
+| `chat` | | right over the message box of the chat shown |
 
 One that uses only `status`, `status-right` and `right` can list both apps:
 `"apps": ["moonframe", "simple"]`. A mod in a region an app lacks does not show
@@ -117,12 +119,14 @@ said in them, unless you allow it as you install it:
 |---|---|---|
 | `chats.read` | Read your chats: what you and your agents write, and what their tools do. It could send them to a website. | `app.chat` whole |
 | `chats.suggest` | Put messages in the chat's box for you to send. It cannot send them. | `app:suggest` |
+| `chats.start` | Start a new chat with its own words when you click something it drew. The agent reads them as if you wrote them. | `app:start-chat` |
+| `chats.keep` | Keep chats from being deleted for their age. | `app:keep-chat` |
 
 An update that asks for one more asks you about that one. To take one back, set
 its `on` to `false` in `capabilities.toml`, in the app's folder in
 `~/.config/moonframe` (`profiles/simple` for Simple). It counts at once.
 
-No plugin can send a message, answer an agent's question, change a chat's mode
+No plugin can send a message in a chat you have, answer an agent's question, change a chat's mode
 or hide text in a message. Its components can't take the place of the app's
 either: one with the name of a component the app has is left out, even if you
 agreed to it as you installed the plugin. Where two
@@ -141,7 +145,7 @@ Put a `moonframe.toml` at the root of the package:
 permissions = ["chats.read", "chats.suggest"]
 ```
 
-Ask for what you use: most plugins need neither. Work without them too, as the
+Ask for what you use: most plugins need none. Work without them too, as the
 user may turn one off:
 
 - `app.chat.list_only` is `true` while the mod gets only the list. Each chat has
@@ -167,6 +171,29 @@ return state, { { to = "app:suggest", msg = {
   one with characters that can't be seen, is refused, not cut.
 - `reply` comes back with `ok`, and `error` when it was refused. Without
   `reply`, a refusal is your mod's error.
+
+To start a chat, send `app:start-chat` from the `update` your control's click, or
+Enter in your field, set off:
+
+```lua
+return state, { { to = "app:start-chat", msg = {
+	text = `Plan {trip} with me`,
+	reply = { msg = "started" }, -- optional, as above
+} } }
+```
+
+- The app shows a new chat and sends `text` as its first message. The limits of
+  `app:suggest` hold.
+- Only a click in your own mod counts, and each starts one chat. A timer, a
+  topic, a provider's answer or another mod's message is refused.
+- A mod that lets agents use its view (`agents = true`) can't: a click there may
+  be an agent's.
+
+To keep a chat, send `app:keep-chat` `{ chat = "<id>", on = true, reply? }`, and
+`on = false` to let it go. The user still deletes it when they want. Say it again
+from `init`: turned off or removed, a plugin keeps none. One keeps 100 at most.
+
+[Crew](../examples/plugins/crew) uses both.
 
 ## The time
 

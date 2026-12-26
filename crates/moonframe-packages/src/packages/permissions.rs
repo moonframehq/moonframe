@@ -41,6 +41,17 @@ const PERMISSIONS: &[Permission] = &[
         what: "Put messages in the chat's box for you to send. It cannot send them.",
         grant: |grants| grants.suggest = true,
     },
+    Permission {
+        name: "chats.start",
+        what: "Start a new chat with its own words when you click something it drew. \
+               The agent reads them as if you wrote them.",
+        grant: |grants| grants.start_chats = true,
+    },
+    Permission {
+        name: "chats.keep",
+        what: "Keep chats from being deleted for their age.",
+        grant: |grants| grants.keep_chats = true,
+    },
 ];
 
 /// What the plugin in `folder` declares, with what each allows; none for an

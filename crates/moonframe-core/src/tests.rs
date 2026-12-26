@@ -90,6 +90,7 @@ mod overlays;
 mod packages;
 mod paint;
 mod persist_idle;
+mod plugin_crew;
 mod plugin_packages;
 mod pointer;
 mod qr_code;

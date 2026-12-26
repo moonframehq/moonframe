@@ -600,6 +600,11 @@ impl Workspace {
         }
         self.roots = roots;
         self.reload_using(prepared, |_| {});
+        // Whoever may keep chats now, a package gone or not.
+        if let Some(keepers) = self.keepers() {
+            self.process([keepers].into());
+            self.settle();
+        }
     }
 
     /// Shares `value` with every view as `app.<key>`, and draws again the

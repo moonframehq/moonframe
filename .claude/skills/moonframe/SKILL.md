@@ -1655,6 +1655,14 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
   package's name as the app knows it, and passes `{ n, text, by }` to its
   `agent-chat` as `suggested` (apps/simple/main.luau): it fills an empty
   box, or waits above one the user writes in. It never sends.
+- `app:start-chat`, `msg` `{ text, reply? }`: a new chat whose first message is
+  `text`. As `app:suggest`, with the permission `chats.start`, and only in the
+  `update` a user's click in that mod set off, once for each click; the shell
+  hears `app/start-chat` with `{ text, by }`.
+- `app:keep-chat`, `msg` `{ chat, on, reply? }`: the chat is not deleted for its
+  age while `on`. As `app:suggest`, with the permission `chats.keep`; the shell
+  hears `app/keep-chat` with `{ chat, on, by }`, and `app/keepers` with the
+  names of the packages that may. `examples/plugins/crew` uses both.
 - `app:window-state`, `msg` `{ mod, id?, sketch?, reply }`, from the shell alone:
   answers with `reply` plus `state`, what that mod and what it draws keep, to
   send with a copy of the window. `id` is its mounted copy, read as last saved
@@ -2161,7 +2169,7 @@ Text-like elements take their main value positionally:
 
 **Extras** (`row`, `column`, `button`, `item`, `text`, `icon`, `image`,
 `badge`): `tooltip = "text"` shows
-under the pointer (styled by the `tooltip` rule, whose `transition` eases
+under the pointer, lines after its first as a quieter note (styled by the `tooltip` rule, whose `transition` eases
 it in and whose delay, `"slide-fade fast ease-out 400ms"`, is how long the
 pointer rests before it shows); `context = <data>` is sent
 on a right-click, to open a context menu (with `to` like `msg`);

@@ -35,6 +35,8 @@ pub(crate) const ACTIONS: &[&str] = &[
     "favorite",
     "keep_app",
     "drop_app",
+    "keep_chat",
+    "keep_only",
     "close",
     "export",
     "send_copy",

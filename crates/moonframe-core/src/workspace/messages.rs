@@ -3,7 +3,7 @@
 
 use {
     super::*,
-    crate::{APP, Action, Command, WindowRequest, module::guard::Guard},
+    crate::{APP, Action, ChatAskKind, Command, WindowRequest, module::guard::Guard},
 };
 
 /// The one app request a preview may make: edits of its own fields.
@@ -144,6 +144,7 @@ impl Workspace {
         let mut causes = (self.trace.strong_count() != 0)
             .then(|| causal::Cascade::new(actor, publication, &self.versions, queue.len()));
         let mut menu_target = None;
+        let mut started_chat = false;
         let (mut delivered, mut sent) = (0, 0);
         while let Some((from, to, msg)) = queue.pop_front() {
             sent += 1;
@@ -185,6 +186,21 @@ impl Workspace {
                 let request = Request::parse(what, &msg);
                 if let Ok(Request::Suggest(suggestion)) = request {
                     match self.suggest(&from, suggestion) {
+                        Ok(sends) => {
+                            if let Some(c) = &mut causes {
+                                c.forward(queue.len(), sends.len());
+                            }
+                            queue.extend(sends);
+                        },
+                        Err(error) => self.refuse(&from, error),
+                    }
+                    continue;
+                }
+                if let Ok(Request::Chats(ask)) = request {
+                    let clicked = !started_chat
+                        && actor.is_some_and(|actor| agent_mod(actor) == agent_mod(&from));
+                    started_chat |= ask.kind == ChatAskKind::Start;
+                    match self.ask_chats(&from, ask, clicked) {
                         Ok(sends) => {
                             if let Some(c) = &mut causes {
                                 c.forward(queue.len(), sends.len());
