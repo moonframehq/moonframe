@@ -173,6 +173,14 @@ impl SettingsWindow {
             this.show(page, window, cx);
         })
         .detach();
+        // What they are can change where no service hears of it, as a server
+        // approved in Sheprd: coming back to the window reads them again.
+        cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() && matches!(this.page, Page::Add | Page::Connections) {
+                this.connections.update(cx, ConnectionsPage::read);
+            }
+        })
+        .detach();
         let mut this = Self {
             page: page.clone(),
             app,
@@ -213,6 +221,7 @@ impl SettingsWindow {
             Page::Add => {
                 self.hide_plugins(cx);
                 self.focus.focus(window, cx);
+                self.connections.update(cx, ConnectionsPage::read);
                 if self.adds(cx) {
                     self.enter(ADD.into(), window, cx);
                 }
@@ -225,6 +234,7 @@ impl SettingsWindow {
             Page::Connections => {
                 self.hide_plugins(cx);
                 self.focus.focus(window, cx);
+                self.connections.update(cx, ConnectionsPage::read);
             },
             Page::Plugins => {
                 let plugins = self.plugins(window, cx);
@@ -340,6 +350,7 @@ impl Render for SettingsWindow {
         {
             self.leave(cx);
             self.page = Page::Connections;
+            self.connections.update(cx, ConnectionsPage::read);
         }
         let mut pages = Vec::new();
         let adds = self.page == Page::Add && self.adds(cx);

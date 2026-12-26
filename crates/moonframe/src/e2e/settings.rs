@@ -14,11 +14,15 @@ use {
 
 /// Two accounts on a server, as an app with a backend of its own has them.
 #[derive(Clone, Default)]
-struct Server(Arc<Mutex<Vec<(String, Act)>>>);
+struct Server {
+    asked: Arc<Mutex<Vec<(String, Act)>>>,
+    /// Connected elsewhere, which it tells no one until it is asked.
+    elsewhere: Arc<Mutex<Vec<&'static str>>>,
+}
 
 impl Server {
     fn asked(&self) -> Vec<(String, Act)> {
-        self.0.lock().unwrap().clone()
+        self.asked.lock().unwrap().clone()
     }
 }
 
@@ -30,11 +34,17 @@ impl Service for Server {
             who: Who::Agents,
             allowed: true,
         }];
-        Ok(vec![work, Connection::new("home", "mail", "Home mail")])
+        let mut all = vec![work, Connection::new("home", "mail", "Home mail")];
+        all.extend(self.elsewhere.lock().unwrap().iter().map(|id| {
+            let mut connection = Connection::new(id, "mail", id);
+            connection.state = State::Connected;
+            connection
+        }));
+        Ok(all)
     }
 
     fn act(&self, id: &str, act: Act) -> Result<(), String> {
-        self.0.lock().unwrap().push((id.to_owned(), act));
+        self.asked.lock().unwrap().push((id.to_owned(), act));
         // Slower than the window draws, as a real one is: its buttons are
         // disabled until this answers.
         std::thread::sleep(Duration::from_millis(50));
@@ -144,10 +154,20 @@ fn an_account_is_switched_off_connected_and_disconnected(cx: &mut TestAppContext
         cx.debug_bounds("connection-problem").is_some()
     });
     assert_eq!(server.asked()[2], ("home".to_owned(), Act::Connect));
-    // Escape goes back to the list, and keeps the window.
+    // Escape goes back to the list, and keeps the window. The list is read
+    // again: what changed meanwhile shows, though the service said nothing.
+    answered(cx);
+    server.elsewhere.lock().unwrap().push("second");
     cx.simulate_keystrokes("escape");
-    until(cx, "the list", |cx| {
-        cx.debug_bounds("connection-0").is_some()
+    until(cx, "what changed under Add", |cx| {
+        cx.debug_bounds("connection-1").is_some()
+    });
+    // So does what changed while another app was in front.
+    cx.deactivate_window();
+    server.elsewhere.lock().unwrap().push("third");
+    cx.update(|window, _| window.activate_window());
+    until(cx, "what changed in another app", |cx| {
+        cx.debug_bounds("connection-2").is_some()
     });
 
     #[cfg(not(feature = "sealed"))]

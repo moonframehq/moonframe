@@ -64,7 +64,7 @@ impl ConnectionsPage {
             }
         })
         .detach();
-        let mut this = Self {
+        Self {
             connections,
             listed: None,
             selected: None,
@@ -73,13 +73,12 @@ impl ConnectionsPage {
             busy: false,
             confirm: false,
             problem: None,
-        };
-        this.read(cx);
-        this
+        }
     }
 
-    /// Asks every service, on a thread, as any may take its time.
-    fn read(&mut self, cx: &mut Context<Self>) {
+    /// Asks every service, on a thread, as any may take its time. The window
+    /// does as the page shows.
+    pub(super) fn read(&mut self, cx: &mut Context<Self>) {
         if self.reading {
             self.again = true;
             return;
