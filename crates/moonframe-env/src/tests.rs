@@ -1,5 +1,5 @@
 use {
-    super::{Scope, Var, pick, var},
+    super::{Scope, Shared, Var, pick, var},
     secrecy::SecretString,
     std::path::{Path, PathBuf},
 };
@@ -172,6 +172,32 @@ fn the_root_folder_stays_itself() {
     let scope = Scope::from_json(&serde_json::json!({ "kind": "folder", "folder": "/" })).unwrap();
     assert_eq!(scope, Scope::Folder("/".to_owned()));
     assert_eq!(Scope::from_json(&scope.to_json()).unwrap(), scope);
+}
+
+/// An instance that stops takes back what it shared, never what a newer one
+/// shared, and launches then wait for a replacement's read.
+#[test]
+fn a_stopped_provider_takes_back_only_its_own_variables() {
+    let mut shared = Shared {
+        vars: std::sync::Arc::from(Vec::new()),
+        generation: 0,
+        owner: 0,
+        pending: true,
+    };
+    let old = [var(1, "TOKEN", "old", Scope::Everywhere)];
+    let new = [var(1, "TOKEN", "new", Scope::Everywhere)];
+    shared.share(1, &old);
+    assert!(!shared.pending);
+    shared.share(2, &new);
+    shared.forget(1);
+    assert_eq!(shared.vars.len(), 1);
+    assert!(!shared.pending);
+
+    let before = shared.generation;
+    shared.forget(2);
+    assert!(shared.vars.is_empty());
+    assert!(shared.pending);
+    assert!(shared.generation > before);
 }
 
 #[cfg(feature = "provider")]

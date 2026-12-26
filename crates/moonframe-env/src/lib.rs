@@ -101,27 +101,40 @@ pub fn expect() {
 /// now on.
 #[cfg_attr(not(feature = "provider"), allow(dead_code))]
 pub(crate) fn share(owner: u64, vars: &[Var]) {
-    let mut shared = shared();
-    shared.vars = vars.into();
-    shared.owner = owner;
-    shared.generation += 1;
-    shared.pending = false;
+    shared().share(owner, vars);
     READ.notify_all();
 }
 
-/// Provider instance `owner` stopped: launches no longer get what it shared,
-/// unless another instance has shared its own since.
+/// Provider instance `owner` stopped ([`Shared::forget`]).
 #[cfg_attr(not(feature = "provider"), allow(dead_code))]
 pub(crate) fn forget(owner: u64) {
-    let mut shared = shared();
-    if shared.owner != owner {
-        return;
+    shared().forget(owner);
+}
+
+#[cfg_attr(not(feature = "provider"), allow(dead_code))]
+impl Shared {
+    fn share(&mut self, owner: u64, vars: &[Var]) {
+        self.vars = vars.into();
+        self.owner = owner;
+        self.generation += 1;
+        self.pending = false;
     }
-    shared.vars = Arc::from(Vec::new());
-    shared.owner = 0;
-    shared.generation += 1;
-    shared.pending = false;
-    READ.notify_all();
+
+    /// Launches no longer get what `owner` shared, unless another instance
+    /// has shared its own since. It may be restarting: launches wait for the
+    /// next instance's read as they do for the first, at most
+    /// [`FIRST_READ`], so one opened in between still gets the variables;
+    /// when it was removed, the first launch that waits gives up for the
+    /// rest.
+    fn forget(&mut self, owner: u64) {
+        if self.owner != owner {
+            return;
+        }
+        self.vars = Arc::from(Vec::new());
+        self.owner = 0;
+        self.generation += 1;
+        self.pending = true;
+    }
 }
 
 /// Counts the changes to the variables in this run: a program started at
