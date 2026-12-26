@@ -2,9 +2,18 @@
 //! running them so tests need no Sheprd.
 
 use std::{
+    io::Read,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
 };
+
+/// The longest one `sheprd` command may take: past it, the command is
+/// stopped, so a stalled guest frees its worker and its capture slot.
+const DEADLINE: Duration = Duration::from_secs(15);
+/// How often a running command is looked at.
+const POLL: Duration = Duration::from_millis(10);
 
 /// What overrides where `sheprd` is looked for.
 const OVERRIDE: &str = "SHEPRD_BIN";
@@ -188,19 +197,69 @@ pub(super) fn binary() -> Result<PathBuf, String> {
         .ok_or_else(|| "Sheprd is not installed (no `sheprd` found)".to_owned())
 }
 
-/// Runs `sheprd` with `args`; on failure, the last line it wrote to stderr.
+/// Runs `sheprd` with `args`, stopping it after [`DEADLINE`]; on failure,
+/// the last line it wrote to stderr.
 pub(super) fn run(binary: &Path, args: &[String]) -> Result<(), String> {
-    let output = Command::new(binary)
+    run_within(binary, args, DEADLINE)
+}
+
+fn run_within(binary: &Path, args: &[String], deadline: Duration) -> Result<(), String> {
+    let mut child = Command::new(binary)
         .args(args)
-        .stdin(std::process::Stdio::null())
-        .output()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|error| format!("cannot run sheprd: {error}"))?;
-    if output.status.success() {
+    // Read as it writes, so a full pipe never holds it up.
+    let drain = |pipe: Option<Box<dyn Read + Send>>| {
+        thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut bytes);
+            }
+            bytes
+        })
+    };
+    let stdout = drain(
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let stderr = drain(
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) if started.elapsed() < deadline => thread::sleep(POLL),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break Err(format!(
+                    "sheprd did not answer within {} s",
+                    deadline.as_secs()
+                ));
+            },
+            Err(error) => break Err(format!("cannot wait for sheprd: {error}")),
+        }
+    };
+    // Past the deadline, what it left running may hold its pipes open:
+    // the readers end on their own.
+    let status = status?;
+    let stdout = stdout.join().unwrap_or_default();
+    let stderr = stderr.join().unwrap_or_default();
+    if status.success() {
         return Ok(());
     }
-    Err(last_line(&output.stderr)
-        .or_else(|| last_line(&output.stdout))
-        .unwrap_or_else(|| format!("sheprd failed ({})", output.status)))
+    Err(last_line(&stderr)
+        .or_else(|| last_line(&stdout))
+        .unwrap_or_else(|| format!("sheprd failed ({status})")))
 }
 
 /// The last line with something on it.
@@ -227,6 +286,20 @@ mod tests {
 
     fn line(args: Vec<String>) -> String {
         args.join(" ")
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_command_past_its_deadline_is_stopped_and_a_failure_says_why() {
+        let shell = Path::new("/bin/sh");
+        let args = |script: &str| vec!["-c".to_owned(), script.to_owned()];
+        let started = Instant::now();
+        let stalled = run_within(shell, &args("sleep 5"), Duration::from_millis(100));
+        assert!(stalled.unwrap_err().contains("did not answer"));
+        assert!(started.elapsed() < Duration::from_secs(4));
+        let failed = run_within(shell, &args("echo no such machine >&2; exit 3"), DEADLINE);
+        assert_eq!(failed, Err("no such machine".to_owned()));
+        assert_eq!(run_within(shell, &args("true"), DEADLINE), Ok(()));
     }
 
     #[test]

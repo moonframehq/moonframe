@@ -355,11 +355,20 @@ pub(crate) fn window_closed(id: WindowId) {
 /// The controlled element `key`, its target and the guest pixel under
 /// `position`, if it is over the guest's screen.
 fn at(key: &str, position: Point<Pixels>) -> Option<(Target, Option<(u32, u32)>)> {
+    locate(key, position, geometry::guest_pixel)
+}
+
+/// The same, with the pixel `pick` finds for where `position` falls.
+fn locate(
+    key: &str,
+    position: Point<Pixels>,
+    pick: fn(MachineFit, (u32, u32), (f32, f32), (f32, f32)) -> Option<(u32, u32)>,
+) -> Option<(Target, Option<(u32, u32)>)> {
     STATE.with_borrow(|state| {
         let element = state.elements.get(key).filter(|e| e.setup.control)?;
         let origin = element.bounds.origin;
         let size = element.bounds.size;
-        let pixel = geometry::guest_pixel(
+        let pixel = pick(
             element.setup.fit,
             element.screen,
             (f32::from(size.width), f32::from(size.height)),
@@ -391,10 +400,12 @@ pub(crate) fn press(key: &str, position: Point<Pixels>, right: bool) -> bool {
 }
 
 /// The press on `key` released at `position`: a click where it went
-/// down, or a drag to where it came up.
+/// down, or a drag to where it came up, the picture's nearest edge when
+/// that is off it.
 pub(crate) fn release(key: &str, position: Point<Pixels>, clicks: usize) {
     let pressed = STATE.with_borrow_mut(|state| state.elements.get_mut(key)?.pressed.take());
-    let (Some(pressed), Some((target, here))) = (pressed, at(key, position)) else {
+    let here = locate(key, position, geometry::nearest_pixel);
+    let (Some(pressed), Some((target, here))) = (pressed, here) else {
         return;
     };
     let moved = f32::from(position.x - pressed.at.x).hypot(f32::from(position.y - pressed.at.y));

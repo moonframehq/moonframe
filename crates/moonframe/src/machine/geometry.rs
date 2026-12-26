@@ -54,6 +54,21 @@ pub(crate) fn guest_pixel(
     Some((pixel(u, screen.0), pixel(v, screen.1)))
 }
 
+/// The guest pixel nearest `point`, on the picture's edge when `point` is
+/// off it: where a drag let go of past the picture ends.
+pub(crate) fn nearest_pixel(
+    fit: MachineFit,
+    screen: (u32, u32),
+    size: (f32, f32),
+    point: (f32, f32),
+) -> Option<(u32, u32)> {
+    let rect = placed(fit, screen, size)?;
+    let u = ((point.0 - rect.x) / rect.width).clamp(0.0, 1.0);
+    let v = ((point.1 - rect.y) / rect.height).clamp(0.0, 1.0);
+    let pixel = |fraction: f32, across: u32| ((fraction * across as f32) as u32).min(across - 1);
+    Some((pixel(u, screen.0), pixel(v, screen.1)))
+}
+
 /// Pixels of scrolling that make one wheel notch.
 pub(crate) const NOTCH: f32 = 40.;
 /// The most notches one command turns, as `sheprd` takes them.
@@ -167,6 +182,25 @@ mod tests {
             height: 400.
         });
         assert_eq!(placed(MachineFit::Contain, (0, 10), (10., 10.)), None);
+    }
+
+    #[test]
+    fn a_point_off_the_picture_is_its_nearest_edge() {
+        let size = (400., 400.);
+        // In the bar above the letterboxed picture, and past its corner.
+        assert_eq!(
+            nearest_pixel(MachineFit::Contain, SCREEN, size, (200., 20.)),
+            Some((1000, 0))
+        );
+        assert_eq!(
+            nearest_pixel(MachineFit::Contain, SCREEN, size, (900., 900.)),
+            Some((1999, 999))
+        );
+        // On it, the same pixel as under it.
+        assert_eq!(
+            nearest_pixel(MachineFit::Contain, SCREEN, size, (100., 150.)),
+            guest_pixel(MachineFit::Contain, SCREEN, size, (100., 150.))
+        );
     }
 
     #[test]
