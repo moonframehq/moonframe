@@ -67,6 +67,8 @@ return component {
 		local app, chat, star, panel, versions = props.app or {}, props.chat, props.star, props.panel, props.versions
 		local service = app.chat
 		local history = service and service.history
+		local unread = history and history.unread or 0
+		local config = unread > 0 and app.config
 		local schedules = service and service.scheduler
 		local mac = app.window ~= nil and app.window.platform == "macos"
 		-- Each with the icon of the window its agent wrote.
@@ -121,7 +123,7 @@ return component {
 				msg = { activity = "schedules" },
 			},
 			mcp_servers { id = "tools", mcp = app.mcp },
-			history_button { open = props.listed, unread = history and history.unread },
+			history_button { open = props.listed, unread = unread, show_count = config and config.show_unread_count },
 			icon_button { icon = "square-pen", size = "small", tooltip = "New chat (⌘N)", msg = "new" },
 			panel and icon_button {
 				icon = "panel-right",

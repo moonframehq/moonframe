@@ -45,7 +45,10 @@ not installed, with the first agent that is.
 - Earlier Chats has every chat by date under Recent, whatever its folder, then
   Favorites, your folders and the examples. Drag a chat onto a folder, or use
   its `⋯` menu. A dot marks a chat whose agent finished while you were not
-  looking, and the button in the bar counts them.
+  looking. The Earlier Chats button shows a dot when any of your own chats
+  are unread. Run `simple config show_unread_count true` to show the number
+  instead, or `simple config show_unread_count false` to restore the dot.
+  For a linked app, use `moonframe --profile simple config show_unread_count true`.
 - Search there looks through every message of every chat, newest first
   (SQLite full text, in `crates/moonframe-chat/src/history`).
 - Simple keeps its own copy of what was said, in `simple.sqlite` beside the
