@@ -47,9 +47,11 @@ const MOST_SHOWN: usize = 8;
 /// How the stream of a machine is doing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Status {
+    // keep-sorted start
     Connecting,
     Live,
     Unavailable(String),
+    // keep-sorted end
 }
 
 /// What the main thread draws of a machine.
@@ -91,13 +93,15 @@ struct Inner {
 /// What a worker does next.
 #[derive(Debug, PartialEq)]
 enum Next {
-    /// Take a screenshot, at most this many a second.
-    Capture(f32),
+    // keep-sorted start
     /// Ask the views showing it to paint it.
     Ask,
+    /// Take a screenshot, at most this many a second.
+    Capture(f32),
+    Stop,
     /// Nothing until then, or until told.
     Wait(Duration),
-    Stop,
+    // keep-sorted end
 }
 
 impl Inner {

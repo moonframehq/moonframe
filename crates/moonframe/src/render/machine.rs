@@ -209,6 +209,7 @@ fn control(frame: Stateful<Div>, key: &str, focus: &FocusHandle) -> Stateful<Div
         key.to_owned(),
     );
     let (right_down, right_up) = (key.to_owned(), key.to_owned());
+    let (up_out, right_up_out) = (key.to_owned(), key.to_owned());
     let focus = focus.clone();
     let right_focus = focus.clone();
     frame
@@ -233,6 +234,14 @@ fn control(frame: Stateful<Div>, key: &str, focus: &FocusHandle) -> Stateful<Div
         })
         .on_mouse_up(MouseButton::Right, move |event, _, _| {
             machine::release(&right_up, event.position, event.click_count);
+        })
+        // A drag let go of outside the screen ends at its nearest edge; a
+        // release with no press on it here does nothing.
+        .on_mouse_up_out(MouseButton::Left, move |event, _, _| {
+            machine::release(&up_out, event.position, event.click_count);
+        })
+        .on_mouse_up_out(MouseButton::Right, move |event, _, _| {
+            machine::release(&right_up_out, event.position, event.click_count);
         })
         .on_mouse_move(move |event: &MouseMoveEvent, _, _| {
             if event.pressed_button.is_none() {

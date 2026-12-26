@@ -34,6 +34,7 @@ pub(crate) struct Target {
 /// One thing to do in the guest, in its screen's pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Act {
+    // keep-sorted start
     Click {
         x: u32,
         y: u32,
@@ -45,6 +46,7 @@ pub(super) enum Act {
         to: (u32, u32),
         right: bool,
     },
+    Key(String),
     Move {
         x: u32,
         y: u32,
@@ -56,7 +58,7 @@ pub(super) enum Act {
         dy: i32,
     },
     Type(String),
-    Key(String),
+    // keep-sorted end
 }
 
 impl Act {

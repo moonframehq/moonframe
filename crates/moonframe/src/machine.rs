@@ -41,11 +41,13 @@ const DRAG: f32 = 4.;
 
 /// What a worker tells the main thread.
 pub(crate) enum Event {
+    // keep-sorted start
     /// A new frame or state: the views showing it draw again.
     Changed(Target),
     /// No element shows it any more and its worker ended, letting go of
     /// its frame: its pictures go, unless a worker runs for it again.
     Stopped(Target),
+    // keep-sorted end
 }
 
 /// What an element is drawn with, as its view says now.

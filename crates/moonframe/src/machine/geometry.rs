@@ -86,10 +86,12 @@ pub(crate) fn notches(pixels: f32) -> (i32, f32) {
 /// What a key press does in the guest.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Press {
-    /// Text to type.
-    Text(String),
+    // keep-sorted start
     /// A key with its modifiers, as `sheprd machine key` spells it.
     Key(String),
+    /// Text to type.
+    Text(String),
+    // keep-sorted end
 }
 
 /// The modifiers held with a key.
