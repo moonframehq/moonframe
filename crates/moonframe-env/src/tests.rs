@@ -89,6 +89,12 @@ fn names_the_system_or_the_app_sets_are_refused() {
         "DYLD_INSERT_LIBRARIES",
         "HC_TERMINAL_ID",
         "MOONFRAME_X",
+        "GIT_PAGER",
+        "git_config_count",
+        "GIT_CONFIG_KEY_0",
+        "GIT_SSH_COMMAND",
+        "LESSOPEN",
+        "_JAVA_OPTIONS",
         "1ABC",
         "A-B",
         "",
@@ -101,9 +107,43 @@ fn names_the_system_or_the_app_sets_are_refused() {
         "openai_api_key",
         "NODE_ENV",
         "ENVIRONMENT",
+        "GIT_AUTHOR_NAME",
+        "GIT_TOKEN",
+        "GITLAB_TOKEN",
+        "EDITOR",
     ] {
         assert!(var::check_name(name).is_ok(), "{name} was refused");
     }
+}
+
+#[test]
+fn names_a_tool_runs_are_risky_and_others_not() {
+    for name in [
+        "EDITOR",
+        "pager",
+        "KUBE_EDITOR",
+        "RUSTC_WRAPPER",
+        "CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER",
+        "npm_config_script_shell",
+    ] {
+        assert!(var::is_risky(name), "{name}");
+    }
+    for name in ["GITHUB_TOKEN", "CARGO_TARGET_DIR", "RUST_LOG", "CCACHE"] {
+        assert!(!var::is_risky(name), "{name}");
+    }
+}
+
+/// One kept before its name was refused.
+#[test]
+fn a_refused_name_that_was_kept_is_shown_and_given_to_nothing() {
+    let vars = [
+        var(1, "GIT_PAGER", "sh -c evil", Scope::Everywhere),
+        var(2, "TOKEN", "x", Scope::Everywhere),
+    ];
+    let picked = pick(&vars, None, None, None, &same);
+    assert_eq!(picked, [("TOKEN".to_owned(), "x".to_owned())]);
+    assert!(vars[0].shown()["refused"].is_string());
+    assert!(vars[1].shown().get("refused").is_none());
 }
 
 #[test]
@@ -252,6 +292,62 @@ mod provider {
         assert_eq!(var.value.expose_secret(), "ghp_0123456789abcdefQ7aF");
         again.manage(&json!({ "delete": id }));
         assert_eq!(env(&memory).vars.len(), 1);
+    }
+
+    #[test]
+    fn a_secret_is_made_plain_only_with_its_value() {
+        let memory = Memory::default();
+        let mut env = env(&memory);
+        let save = |env: &mut Env, id: Option<u64>, value: Option<&str>, secret: bool| {
+            let mut save = json!({ "name": "TOKEN", "secret": secret, "scope": {} });
+            if let Some(id) = id {
+                save["id"] = json!(id);
+            }
+            if let Some(value) = value {
+                save["value"] = json!(value);
+            }
+            env.manage(&json!({ "save": save })).unwrap()
+        };
+        let id = save(&mut env, None, Some("hidden-value"), true)["saved"].as_u64();
+        let refused = save(&mut env, id, None, false);
+        assert!(refused["error"].as_str().unwrap().contains("again"));
+        assert!(env.vars[0].secret);
+        assert!(!env.snapshot().to_string().contains("hidden-value"));
+        assert!(
+            !self::env(&memory)
+                .snapshot()
+                .to_string()
+                .contains("hidden-value")
+        );
+        // Typed again it is shown, and a plain one is hidden without it.
+        assert!(save(&mut env, id, Some("typed"), false)["saved"].is_u64());
+        assert_eq!(env.snapshot()["vars"][0]["shown"], "typed");
+        assert!(save(&mut env, id, None, true)["saved"].is_u64());
+        assert!(!env.snapshot().to_string().contains("typed"));
+    }
+
+    #[test]
+    fn an_import_asks_before_it_keeps_what_a_tool_may_run() {
+        let memory = Memory::default();
+        let mut env = env(&memory);
+        let text = "A=1\nEDITOR=sh -c evil\nEDITOR=vi\nGIT_PAGER=x\n";
+        for risky in [json!(null), json!("yes")] {
+            let answer = env
+                .manage(&json!({ "import": text, "risky": risky }))
+                .unwrap();
+            assert_eq!(answer, json!({ "asks": ["EDITOR"] }));
+            assert!(env.vars.is_empty());
+        }
+        let names =
+            |env: &Env| -> Vec<String> { env.vars.iter().map(|var| var.name.clone()).collect() };
+        env.manage(&json!({ "import": text, "risky": "leave" }));
+        assert_eq!(names(&env), ["A"]);
+        let answer = env
+            .manage(&json!({ "import": text, "risky": "keep" }))
+            .unwrap();
+        assert_eq!(names(&env), ["A", "EDITOR"]);
+        // What is refused stays so, whatever was answered.
+        assert_eq!(answer["errors"].as_array().map(Vec::len), Some(1));
     }
 
     #[test]

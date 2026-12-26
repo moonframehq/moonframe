@@ -9,8 +9,10 @@
 //! each one says where it goes ([`Scope`]): everywhere, to what starts in a
 //! folder, or to some agents only; a closer one wins over a wider one of the
 //! same name. Names the app or the system sets (`PATH`, `HOME`, `HC_*`,
-//! `LD_*`, `DYLD_*`, ...) are refused, so a variable can't take over how a
-//! program is found or loaded.
+//! `LD_*`, `DYLD_*`, most of `GIT_*`, ...) are refused, so a variable can't
+//! take over how a program is found or loaded; one kept from before is given
+//! to nothing. Names people set on purpose though a tool runs what they say
+//! (`EDITOR`, `RUSTC_WRAPPER`) are asked about when imported.
 //!
 //! No mod reads a secret's value: `app.env` shows its last characters at
 //! most. Only the page's mods (`[settings] env` in provider.toml) change
@@ -27,15 +29,18 @@
 //! From the mods in `[settings] env`:
 //! - `{ save = { id?, name, value?, secret, scope = { kind, folder?, agents? } } }`:
 //!   adds one, or changes the one `id` names (without `value`, its value
-//!   stays). Answered `{ saved = id }` or `{ error }`.
+//!   stays; making a secret plain needs it again, as every mod reads a plain
+//!   one). Answered `{ saved = id }` or `{ error }`.
 //! - `{ delete = id }`.
-//! - `{ import = "<.env text>", scope? }`: each `NAME=value` line, as a
+//! - `{ import = "<.env text>", scope?, risky? }`: each `NAME=value` line, as a
 //!   secret, given everywhere unless `scope` says otherwise; one of a name
-//!   already given there is replaced. Answered `{ imported = count, errors }`.
+//!   already given there is replaced. Answered `{ imported = count, errors }`,
+//!   or `{ asks = names }` with nothing imported when a tool may run what
+//!   those say: `risky = "keep"` then imports them too, `"leave"` the rest.
 //! - `{ retry = true }`: saves again what `unsaved` says was not.
 //!
-//! `app.env = { vars = { { id, name, secret, shown, scope } }, unsaved?,
-//! unread? }`.
+//! `app.env = { vars = { { id, name, secret, shown, scope, refused? } },
+//! unsaved?, unread? }`.
 
 // keep-sorted start
 #[cfg(feature = "provider")]
@@ -178,6 +183,10 @@ fn pick(
 ) -> Vec<(String, String)> {
     let mut best: BTreeMap<&str, (usize, &Var)> = BTreeMap::new();
     for var in vars {
+        // Kept before its name was refused: still on the page, to delete.
+        if var::check_name(&var.name).is_err() {
+            continue;
+        }
         let Some(fit) = var.scope.fit(cwd, agent, home, resolve) else {
             continue;
         };

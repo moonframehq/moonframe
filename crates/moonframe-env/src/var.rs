@@ -20,26 +20,32 @@ pub(crate) const MAX_VARS: usize = 200;
 /// never the user's to set here, as a pasted `.env` could hide one.
 const RESERVED: &[&str] = &[
     // keep-sorted start
+    "_JAVA_OPTIONS",
     "BASH_ENV",
+    "BASH_LOADABLES_PATH",
     "CDPATH",
     "ENV",
-    "GIT_ASKPASS",
-    "GIT_EXEC_PATH",
-    "GIT_SSH",
-    "GIT_SSH_COMMAND",
+    "FPATH",
+    "GCONV_PATH",
     "HOME",
     "IFS",
     "JAVA_TOOL_OPTIONS",
+    "JDK_JAVA_OPTIONS",
+    "LESSCLOSE",
+    "LESSOPEN",
     "LOGNAME",
     "NODE_OPTIONS",
     "NODE_PATH",
+    "NODE_REPL_EXTERNAL_MODULE",
     "PATH",
+    "PERL5DB",
     "PERL5LIB",
     "PERL5OPT",
     "PROMPT_COMMAND",
     "PS1",
     "PS4",
     "PWD",
+    "PYTHONBREAKPOINT",
     "PYTHONHOME",
     "PYTHONPATH",
     "PYTHONSTARTUP",
@@ -48,9 +54,29 @@ const RESERVED: &[&str] = &[
     "SHELL",
     "SHELLOPTS",
     "SSH_ASKPASS",
+    "SUDO_ASKPASS",
     "TERM",
     "USER",
     "ZDOTDIR",
+    // keep-sorted end
+];
+/// Git runs what many of its variables say (a pager, an editor, a proxy, any
+/// setting by `GIT_CONFIG_*`) and gains more, so only these of its names are
+/// the user's to set.
+const GIT_PREFIX: &str = "GIT_";
+const GIT_ALLOWED: &[&str] = &[
+    // keep-sorted start
+    "GIT_AUTHOR_DATE",
+    "GIT_AUTHOR_EMAIL",
+    "GIT_AUTHOR_NAME",
+    "GIT_COMMITTER_DATE",
+    "GIT_COMMITTER_EMAIL",
+    "GIT_COMMITTER_NAME",
+    "GIT_PASSWORD",
+    "GIT_TERMINAL_PROMPT",
+    "GIT_TOKEN",
+    "GIT_USER",
+    "GIT_USERNAME",
     // keep-sorted end
 ];
 const RESERVED_PREFIXES: &[&str] = &[
@@ -62,6 +88,45 @@ const RESERVED_PREFIXES: &[&str] = &[
     "LD_",
     "MOONFRAME_",
     "SHEPRD_",
+    // keep-sorted end
+];
+
+/// Names whose value a common tool runs, or that say what it runs, but that
+/// people do set on purpose: fine typed by hand, asked about in a pasted
+/// `.env`, which could hide one.
+const RISKY: &[&str] = &[
+    // keep-sorted start
+    "AR",
+    "BROWSER",
+    "BUNDLE_GEMFILE",
+    "CARGO_HOME",
+    "CC",
+    "CXX",
+    "EDITOR",
+    "GRADLE_OPTS",
+    "LD",
+    "MAKEFLAGS",
+    "MANPAGER",
+    "MAVEN_OPTS",
+    "PAGER",
+    "RUSTC",
+    "RUSTDOC",
+    "RUSTFLAGS",
+    "VISUAL",
+    // keep-sorted end
+];
+const RISKY_PREFIXES: &[&str] = &["CARGO_ALIAS_", "CARGO_BUILD_", "NPM_CONFIG_"];
+/// `KUBE_EDITOR`, `GH_PAGER`, `RUSTC_WRAPPER`, `CARGO_TARGET_*_RUNNER`.
+const RISKY_SUFFIXES: &[&str] = &[
+    // keep-sorted start
+    "_ASKPASS",
+    "_BROWSER",
+    "_EDITOR",
+    "_LINKER",
+    "_PAGER",
+    "_RUNNER",
+    "_RUSTFLAGS",
+    "_WRAPPER",
     // keep-sorted end
 ];
 
@@ -195,6 +260,9 @@ pub(crate) fn check_name(name: &str) -> Result<(), String> {
     if RESERVED.contains(&upper.as_str()) {
         return Err(format!("{name} is the system's to set"));
     }
+    if upper.starts_with(GIT_PREFIX) && !GIT_ALLOWED.contains(&upper.as_str()) {
+        return Err(format!("{name} could make Git run a command"));
+    }
     if let Some(prefix) = RESERVED_PREFIXES
         .iter()
         .find(|prefix| upper.starts_with(**prefix))
@@ -204,6 +272,16 @@ pub(crate) fn check_name(name: &str) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// Whether a tool may run what `name` says ([`RISKY`]).
+pub(crate) fn is_risky(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    RISKY.contains(&upper.as_str())
+        || RISKY_PREFIXES
+            .iter()
+            .any(|prefix| upper.starts_with(prefix))
+        || RISKY_SUFFIXES.iter().any(|suffix| upper.ends_with(suffix))
 }
 
 pub(crate) fn check_value(value: &str) -> Result<(), String> {
@@ -249,16 +327,21 @@ impl Var {
         })
     }
 
-    /// What `app.env` says of it: never a secret's value.
+    /// What `app.env` says of it: never a secret's value. `refused` is why
+    /// no launch gets it: it was kept before its name was refused.
     pub(crate) fn shown(&self) -> Value {
         let value = self.value.expose_secret();
-        json!({
+        let mut shown = json!({
             "id": self.id,
             "name": self.name,
             "secret": self.secret,
             "shown": if self.secret { masked(value) } else { value.to_owned() },
             "scope": self.scope.to_json(),
-        })
+        });
+        if let Err(refused) = check_name(&self.name) {
+            shown["refused"] = json!(refused);
+        }
+        shown
     }
 }
 
