@@ -172,25 +172,18 @@ jobs:
   # above. `rune-package-*` stays out of the release's `package-*` download, so
   # what ships signed is unchanged until a release chooses to carry these.
   rune:
-    # The release's, and a pull request's packaging every platform; not
-    # main's CI run, which packages to build its apps.
-    if: inputs.platforms == '' || github.workflow != 'CI' || github.event_name == 'pull_request' && contains(fromJSON(inputs.platforms), 'windows') && contains(fromJSON(inputs.platforms), 'linux') && contains(fromJSON(inputs.platforms), 'macos')
+    # The release's, and a pull request's packaging every platform (macOS is
+    # its label's to ask for); not main's CI run, which packages to build its
+    # apps.
+    if: inputs.platforms == '' || github.workflow != 'CI' || github.event_name == 'pull_request' && contains(fromJSON(inputs.platforms), 'windows') && contains(fromJSON(inputs.platforms), 'linux')
     name: Rune (${{ matrix.target }})
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # Apple Silicon only so far: the GPUI job's universal app takes a
-          # second target and the Rosetta check.
-          - runner: macos-15
-            target: aarch64-apple-darwin
-          - runner: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-          - runner: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
-          - runner: windows-2025
-            target: x86_64-pc-windows-msvc
-    runs-on: ${{ matrix.runner }}
+        # Apple Silicon only so far: the GPUI job's universal app takes a
+        # second target and the Rosetta check.
+        target: ${{ fromJSON((inputs.platforms == '' || contains(fromJSON(inputs.platforms), 'macos')) && '["aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]' || '["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]') }}
+    runs-on: ${{ fromJSON('{"aarch64-apple-darwin":"macos-15", "x86_64-unknown-linux-gnu":"ubuntu-24.04", "aarch64-unknown-linux-gnu":"ubuntu-24.04-arm", "x86_64-pc-windows-msvc":"windows-2025"}')[matrix.target] }}
     timeout-minutes: 90
     permissions:
       contents: read
