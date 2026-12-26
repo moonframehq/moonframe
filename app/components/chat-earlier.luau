@@ -71,6 +71,17 @@ local function place(key: string): number
 	return tonumber(string.sub(key, 2)) or 0
 end
 
+-- Those of `rows` before the row `first`.
+local function until_row(rows: { any }, first: string): { any }
+	local older: { any } = {}
+	for _, row in rows do
+		if place(row.key) < place(first) then
+			table.insert(older, row)
+		end
+	end
+	return older
+end
+
 -- What was read of the rows before the view's first one. A view may have more
 -- rows again than when they were read: those it has are its own to draw.
 local function clip(state: State, first: string): State
@@ -96,12 +107,7 @@ local function clip(state: State, first: string): State
 	end
 	clipped.pages = {}
 	for _, page in state.pages do
-		local rows: { any } = {}
-		for _, row in page.rows do
-			if place(row.key) < place(first) then
-				table.insert(rows, row)
-			end
-		end
+		local rows = until_row(page.rows, first)
 		if #rows > 0 then
 			local before = if place(page.before) > place(first) then first else page.before
 			table.insert(clipped.pages, { before = before, rows = rows })
@@ -287,7 +293,18 @@ return component {
 				return state
 			end
 			if asked.later then
-				local rest = append(state, asked.before, msg.rows)
+				local missing = gap(state, props)
+				if missing == nil then
+					-- The view has come to have all that was between.
+					return state
+				end
+				local rows = until_row(msg.rows, props.first)
+				if #rows == 0 and #msg.rows > 0 then
+					-- It has these, and not all of those before them.
+					return ask(missing, true)
+				end
+				local before = if place(asked.before) > place(props.first) then props.first else asked.before
+				local rest = append(state, before, rows)
 				if rest then
 					return ask(rest, true)
 				end

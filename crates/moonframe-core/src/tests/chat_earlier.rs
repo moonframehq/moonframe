@@ -251,6 +251,49 @@ fn pages_to_bring_back_end_where_the_view_begins() {
 }
 
 #[test]
+fn a_page_the_view_comes_to_have_leaves_the_others() {
+    // The pages end before 340, and the one on its way is of 340 to 400.
+    // Where the view begins by then, and what shows.
+    for (first, wanted) in [
+        (251, range(100, 251)),
+        (340, range(100, 340)),
+        (371, range(160, 371)),
+        (400, range(160, 400)),
+        (450, range(160, 400)),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = app(dir.path(), 400..600);
+        for _ in 0..5 {
+            click(&mut ws, "earlier");
+        }
+        ws.send(EARLIER, EARLIER, "later".into());
+        ws.set_host("chat", service(first..first + 200));
+        assert_eq!(answer(&mut ws, rows(340..400)), "e400");
+        assert_eq!(read(&ws), wanted, "the view from {first}");
+        assert!(ws.take_outbox().is_empty(), "nothing more is asked");
+        assert_eq!(says(&ws, "messages between"), first == 450);
+        assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    }
+}
+
+#[test]
+fn a_page_all_in_the_view_is_asked_for_again_before_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = app(dir.path(), 400..600);
+    for _ in 0..5 {
+        click(&mut ws, "earlier");
+    }
+    ws.send(EARLIER, EARLIER, "later".into());
+    ws.set_host("chat", service(360..560));
+    // Shorter than what is missing, and all of it in the view.
+    assert_eq!(answer(&mut ws, rows(371..400)), "e400");
+    assert_eq!(read(&ws), range(100, 340));
+    assert_eq!(answer(&mut ws, rows(300..360)), "e360");
+    assert_eq!(read(&ws), range(160, 360));
+    assert!(!says(&ws, "messages between"));
+}
+
+#[test]
 fn a_group_that_spans_where_the_pages_end_takes_the_place_of_its_part() {
     let dir = tempfile::tempdir().unwrap();
     let mut ws = app(dir.path(), 400..600);
