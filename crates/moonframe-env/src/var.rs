@@ -102,14 +102,15 @@ const RESERVED_PREFIXES: &[&str] = &[
 /// `ERL_FLAGS`) is a list without an end.
 const PLAIN_WORDS: &[&str] = &[
     // keep-sorted start
-    "DEBUG", "DSN", "EMAIL", "ID", "KEY", "LEVEL", "LIMIT", "NAME", "PASSWORD", "PORT", "REGION",
-    "SECRET", "TIMEOUT", "TOKEN", "USER", "USERNAME",
+    "DSN", "EMAIL", "ID", "KEY", "LEVEL", "LIMIT", "PASSWORD", "PORT", "REGION", "SECRET",
+    "TIMEOUT", "TOKEN", "USERNAME",
     // keep-sorted end
 ];
-/// Last words that say where something is: plain for an app's own services
-/// ([`PLAIN_SERVICES`]), but elsewhere a tool may fetch code from there
-/// (`PIP_INDEX_URL`) or take orders from it (`ANTHROPIC_BASE_URL`).
-const PLACE_WORDS: &[&str] = &["DOMAIN", "HOST", "URI", "URL"];
+/// Last words that are plain only for an app's own services
+/// ([`PLAIN_SERVICES`]): elsewhere a tool may fetch code from a place
+/// (`PIP_INDEX_URL`), take orders from it (`ANTHROPIC_BASE_URL`), or run a
+/// file of the user's (`R_PROFILE_USER`).
+const SERVICE_WORDS: &[&str] = &["DEBUG", "DOMAIN", "HOST", "NAME", "URI", "URL", "USER"];
 const PLAIN_SERVICES: &[&str] = &[
     // keep-sorted start
     "API", "APP", "DATABASE", "DB", "MAIL", "MONGO", "MONGODB", "MYSQL", "POSTGRES", "REDIS",
@@ -119,6 +120,7 @@ const PLAIN_SERVICES: &[&str] = &[
 const PLAIN_NAMES: &[&str] = &[
     // keep-sorted start
     "APP_ENV",
+    "DEBUG",
     "NODE_ENV",
     "RACK_ENV",
     "RAILS_ENV",
@@ -287,7 +289,7 @@ pub(crate) fn is_risky(name: &str) -> bool {
     let first = words.next().unwrap_or_default();
     let last = words.next_back().unwrap_or(first);
     let plain = PLAIN_WORDS.contains(&last)
-        || (PLACE_WORDS.contains(&last) && PLAIN_SERVICES.contains(&first));
+        || (SERVICE_WORDS.contains(&last) && PLAIN_SERVICES.contains(&first));
     !plain
 }
 
