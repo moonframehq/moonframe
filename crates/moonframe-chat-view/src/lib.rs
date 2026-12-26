@@ -34,7 +34,7 @@ mod tool;
 // keep-sorted end
 
 use {
-    herdr_chat_protocol::{Status, Transcript},
+    herdr_chat_protocol::{EntryKind, Status, Transcript},
     serde::Serialize,
 };
 
@@ -225,6 +225,12 @@ pub struct ChatView {
     /// bytes, for a list of chats to show what it said.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply: Option<String>,
+    /// The agent has said something, and a turn has ended, however `rows`
+    /// is cut. Left out while false, as each value takes room in a publish.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub answered: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ended: bool,
     /// The newest entry, whatever `rows` keeps: another one once the user or
     /// the agent added something, so a list can tell a chat moved on.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -299,6 +305,13 @@ pub fn prepare(transcript: &Transcript, limits: &Limits) -> ChatView {
         continued: session::continued(transcript),
         last,
         reply: rows::reply(transcript),
+        answered: transcript.entries.iter().any(
+            |entry| matches!(&entry.kind, EntryKind::Agent { text } if !text.trim().is_empty()),
+        ),
+        ended: transcript
+            .entries
+            .iter()
+            .any(|entry| matches!(entry.kind, EntryKind::Turn(_))),
         newest: transcript.entries.last().map(rows::key),
     }
 }
