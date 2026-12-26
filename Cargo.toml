@@ -338,7 +338,7 @@ imap                     = "=3.0.0-alpha.15"
 imap-codec               = { default-features = false, features = ["ext_condstore_qresync", "ext_id", "ext_namespace", "starttls"], version = "=2.0.0-alpha.10" }
 imap-proto               = "0.16.7"
 kuchikiki                = "=0.8.8-speedreader"
-linkify                  = "0.10"
+linkify                  = "0.12"
 mail-builder             = "2"
 mail-parser              = "1.0.1"
 mail-send                = { default-features = false, features = ["aws_lc_rs", "tls12"], version = "0.7" }
