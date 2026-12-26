@@ -19,7 +19,12 @@ while :; do
         # Of the run's latest attempt. Missing until the jobs it needs are done.
         answer=$("$here/gh-api.sh" --paginate "$runs/runs/$id/jobs?per_page=100" \
             --jq ".jobs[] | select(.name == \"$job\" and .status == \"completed\") | .conclusion")
-        [[ -z $answer ]] || { status=completed; conclusion=$answer; }
+        # Skipped or cancelled, it says nothing the run does not: a run that was
+        # cancelled can be re-run.
+        case "$answer" in
+            success) status=completed; conclusion=success ;;
+            failure) [[ $status == completed ]] || { status=completed; conclusion=failure; } ;;
+        esac
     fi
     echo "CI${job:+, $job}: $status $conclusion" >&2
     case "$status $conclusion" in
@@ -31,7 +36,9 @@ while :; do
                 exit 0
             elif [[ $conclusion == cancelled && $rerun == false ]]; then
                 echo "Re-running cancelled CI run $id" >&2
-                gh api -X POST "$runs/runs/$id/rerun" --silent
+                # The release's other wait may have just done so, and GitHub
+                # refuses the second. If CI did not start, the next look says so.
+                gh api -X POST "$runs/runs/$id/rerun" --silent || true
                 rerun=true
             else
                 echo "::error::CI on $sha ended $conclusion" >&2

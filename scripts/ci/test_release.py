@@ -243,7 +243,7 @@ esac
 class WaitForCi(unittest.TestCase):
     """wait-for-ci.sh, with GitHub's answers to it one after the other."""
 
-    def wait(self, *answers, job="Moonframe passed", event="push"):
+    def wait(self, *answers, job="Moonframe passed", event="push", refused=False):
         """`answers` are the run's status and conclusion, and the job's
         conclusion if it ended, at each look."""
         with tempfile.TemporaryDirectory() as root:
@@ -261,7 +261,7 @@ class WaitForCi(unittest.TestCase):
                 #!/usr/bin/env bash
                 look=$(<"$ROOT/look")
                 case "$*" in
-                  *rerun*) echo rerun >> "$ROOT/reruns"; exit ;;
+                  *rerun*) echo rerun >> "$ROOT/reruns"; exit "$REFUSED" ;;
                   */runs/2/jobs*) file=jobs$look ;;
                   *ci.yml/runs*) file=run$look ;;
                   *) exit 1 ;;
@@ -275,7 +275,7 @@ class WaitForCi(unittest.TestCase):
             run = subprocess.run(
                 ["bash", ROOT / "scripts/release/wait-for-ci.sh", "abc", *([job] if job else [])],
                 capture_output=True, text=True, timeout=30,
-                env=os.environ | {"ROOT": str(root), "PATH": f"{root}:{os.environ['PATH']}",
+                env=os.environ | {"ROOT": str(root), "REFUSED": str(int(refused)), "PATH": f"{root}:{os.environ['PATH']}",
                                   "GITHUB_REPOSITORY": "o/r", "GITHUB_EVENT_NAME": event})
             return run.returncode, run.stdout.strip(), int((root / "look").read_text()), (root / "reruns").exists()
 
@@ -301,6 +301,14 @@ class WaitForCi(unittest.TestCase):
                          (0, "passed=true", 2, True))
         self.assertEqual(self.wait(cancelled, cancelled, event="workflow_dispatch"), (1, "", 1, True))
         self.assertEqual(self.wait(("completed", "failure", None), event="workflow_dispatch"), (1, "", 0, False))
+        # Cancelled with the run, the job was skipped: still a run to start again.
+        for own in ("skipped", "cancelled"):
+            self.assertEqual(self.wait(("completed", "cancelled", own), passed, event="workflow_dispatch"),
+                             (0, "passed=true", 1, True))
+        # The products' wait was first to re-run it, and GitHub refuses this one.
+        self.assertEqual(self.wait(cancelled, self.RUNNING, passed, event="workflow_dispatch", refused=True),
+                         (0, "passed=true", 2, True))
+        self.assertEqual(self.wait(cancelled, cancelled, event="workflow_dispatch", refused=True), (1, "", 1, True))
 
 
 class SignApps(unittest.TestCase):
