@@ -5,7 +5,7 @@ use {
         provider::{
             Accounts, Asker, LONGEST, MAX_AT_ONCE, MAX_SHOWN, PATIENCE, heard, masked, party,
         },
-        service::{ALL, Call, Need, find},
+        service::{ALL, Call, Method, Need, find},
     },
     moonframe_core::Data,
     moonframe_providers::{Event, Handle, Native, from_json, to_json},
@@ -629,7 +629,11 @@ fn chats_keep_their_tools_once_the_keychain_opens() {
 fn requests_go_only_to_a_services_own_paths() {
     let need = |id: &str, post: bool, path: &str, body: Value| {
         let call = Call {
-            post,
+            method: if post {
+                Method::Post
+            } else {
+                Method::Get
+            },
             path: path.to_owned(),
             body: Some(body),
         };
@@ -657,7 +661,7 @@ fn requests_go_only_to_a_services_own_paths() {
     for service in ALL {
         assert!(service.origin.starts_with("https://"));
         let check = Call {
-            post: false,
+            method: Method::Get,
             path: service.check.to_owned(),
             body: None,
         };
@@ -670,7 +674,7 @@ fn jmap_reads_are_told_from_changes() {
     let need = |names: &[&str]| {
         let calls: Vec<Value> = names.iter().map(|name| json!([name, {}, "a"])).collect();
         find("fastmail").unwrap().need(&Call {
-            post: true,
+            method: Method::Post,
             path: "/jmap/api/".to_owned(),
             body: Some(json!({ "methodCalls": calls })),
         })
@@ -691,6 +695,61 @@ fn jmap_reads_are_told_from_changes() {
         assert!(matches!(need, Ok(Need::Change(_))), "{name}: {need:?}");
     }
     assert!(need(&[]).is_err());
+}
+
+#[test]
+fn github_reads_by_queries_and_names_what_it_changes() {
+    let need = |method: Method, path: &str, body: Value| {
+        find("github").unwrap().need(&Call {
+            method,
+            path: path.to_owned(),
+            body: Some(body),
+        })
+    };
+    let query = |text: &str| need(Method::Post, "/graphql", json!({ "query": text }));
+    assert_eq!(query("query { viewer { login } }"), Ok(Need::Read));
+    for text in [
+        "mutation { x }",
+        "query A { viewer { login } } mutation B { x }",
+        "subscription { x }",
+    ] {
+        assert!(query(text).is_err(), "{text}");
+    }
+    assert!(need(Method::Post, "/graphql", json!({ "id": "stored" })).is_err());
+    let change = |what: &str| Ok(Need::Change(what.to_owned()));
+    let pull = "/repos/harbor/desk.app/pulls/482";
+    assert_eq!(
+        need(Method::Put, &format!("{pull}/merge"), json!({})),
+        change("merge pull request #482 of harbor/desk.app")
+    );
+    assert_eq!(
+        need(
+            Method::Post,
+            &format!("{pull}/reviews"),
+            json!({ "event": "APPROVE" })
+        ),
+        change("approve pull request #482 of harbor/desk.app")
+    );
+    assert_eq!(
+        need(
+            Method::Post,
+            "/repos/harbor/desk/issues/7/comments",
+            json!({ "body": "Thanks" })
+        ),
+        change("comment on #7 of harbor/desk")
+    );
+    for path in [
+        "/repos/harbor/desk/pulls/482/merge?x",
+        "/repos/harbor/desk/pulls/x/merge",
+        "/repos/harbor/../pulls/482/merge",
+        "/repos/harbor/a%2fb/pulls/482/merge",
+        "/repos/harbor//pulls/482/merge",
+        "/repos/harbor/desk/pulls/482/merge/more",
+        "/repos/*/*/pulls/*/merge",
+    ] {
+        assert!(need(Method::Put, path, json!({})).is_err(), "{path}");
+    }
+    assert!(need(Method::Post, &format!("{pull}/merge"), json!({})).is_err());
 }
 
 #[test]
