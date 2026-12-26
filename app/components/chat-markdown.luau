@@ -423,6 +423,21 @@ local function machine_parts(text: string): { Part }?
 	return parts
 end
 
+-- `text` as the host draws it, growing when it is the `last` piece of an
+-- answer still being written.
+local function markdown_of(props: Props, text: string, last: boolean): any
+	text = marked(text)
+	local grows = props.cursor and last
+	return ui.markdown {
+		class = "chat-markdown",
+		text = if grows then growing(text) else text,
+		stream = grows,
+		link = props.link,
+		to = if props.link then props.to else nil,
+		tooltips = props.tooltips,
+	}
+end
+
 local SAMPLE = [[A reply with **bold**, _italic_ and `code` in the line, a :big[larger] word, a [link](https://example.com) and a source chip [Loomwell +1](cite:loomwell).
 
 | Term | Emphasis |
@@ -458,23 +473,12 @@ return component {
 	example = { text = SAMPLE },
 
 	build = function(props: Props)
-		local function markdown(text: string, last: boolean): any
-			text = marked(text)
-			return ui.markdown {
-				class = "chat-markdown",
-				text = if props.cursor and last then growing(text) else text,
-				stream = props.cursor and last,
-				link = props.link,
-				to = if props.link then props.to else nil,
-				tooltips = props.tooltips,
-			}
-		end
 		local text = props.text or ""
 		-- Screens only for an answer with an id of its own: two answers
 		-- sharing one would share a screen and who drives it.
 		local parts = if props.id then machine_parts(text) else nil
 		if not parts then
-			return markdown(text, true)
+			return markdown_of(props, text, true)
 		end
 		local items: { any } = {}
 		for i, part in parts do
@@ -493,7 +497,7 @@ return component {
 					},
 				})
 			else
-				table.insert(items, markdown(part.text or "", i == #parts))
+				table.insert(items, markdown_of(props, part.text or "", i == #parts))
 			end
 		end
 		return ui.column { gap = "normal", table.unpack(items) }

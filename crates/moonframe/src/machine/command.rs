@@ -147,6 +147,10 @@ pub(super) fn act(target: &Target, act: &Act) -> Vec<String> {
             args
         },
         Act::Type(text) => {
+            // `sheprd machine type` takes its text only as an argument, so
+            // what is typed shows in this command line, which other users
+            // of the computer can list while it runs (a fraction of a
+            // second). Moving it to stdin needs sheprd to read it there.
             let mut args = prefix(target, "type");
             args.push(text.chars().take(MOST_TYPED).collect());
             args
