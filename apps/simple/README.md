@@ -202,7 +202,9 @@ not installed, with the first agent that is.
   your decision, with your answers and what came of them (`decision-card`,
   `answer-row`), the goals (`goal-row`), who works on what, with a timeline to
   go back through (`cluster-map`, `activity-timeline`), and where it all runs
-  (`system-map`). The example "Run an app with agents" is one. The agent
+  (`system-map`). When the agent explains something there, each card it is
+  about gets a number, and its answer says the rest; with no chat beside the
+  map, the words are on it. The example "Run an app with agents" is one. The agent
   hears an answer when it looks at the window: a window can't write in a chat.
 - With the [Excalidraw plugin](../../examples/plugins/excalidraw), ask for a sketch and the
   agent draws it in Excalidraw, where you draw too.

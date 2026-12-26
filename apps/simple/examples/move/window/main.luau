@@ -45,8 +45,8 @@ local function dated(at)
 	return ui.column { style = { gap = 0 }, table.unpack(rows) }
 end
 
--- Where a click takes a card, as an example runs confined, where nothing is
--- dragged: the next column, and from the last the first.
+-- Where a click takes a card: the next column, and from the last the first.
+-- Dragging it drops it in any column.
 local function after(at)
 	return if at == "todo" then "doing" elseif at == "doing" then "done" else "todo"
 end
@@ -60,10 +60,20 @@ return mod {
 		return state
 	end,
 	update = function(state, msg)
-		if type(msg) == "table" and msg.tick then
+		if type(msg) ~= "table" then
+			return
+		end
+		if msg.tick then
 			state.at[msg.tick] = if msg.done then "done" else "todo"
-		elseif type(msg) == "table" and msg.on then
+		elseif msg.on then
 			state.at[msg.on] = after(msg.from)
+		elseif msg.into and msg.phase == "drop" then
+			state.at[msg.carry.card] = msg.into
+			state.over = nil
+		elseif msg.into and msg.phase == "over" then
+			state.over = msg.into
+		elseif msg.into and msg.phase == "leave" and state.over == msg.into then
+			state.over = nil
 		end
 	end,
 	view = function(state, app)
@@ -76,6 +86,7 @@ return mod {
 						title = task.title, subtitle = task.subtitle, date = task.date, labels = task.labels,
 						owner = task.owner, owner_color = PEOPLE[task.owner],
 						msg = { on = task.id, from = column.id },
+						carry = { card = task.id },
 					})
 				end
 			end
@@ -84,6 +95,7 @@ return mod {
 			end
 			table.insert(columns, kanban_column {
 				title = column.title, color = column.color, count = #cards, width = 244,
+				accept = { into = column.id }, over = state.over == column.id,
 				table.unpack(cards),
 			})
 		end
@@ -91,7 +103,7 @@ return mod {
 			ui.row { align = "end",
 				ui.column { style = { gap = 4 },
 					ui.text { "Moving on March 13", size = "headline", weight = "semibold" },
-					ui.text { if STEP == 1 then "Click a card to move it on" else "Soonest first", tone = "muted" },
+					ui.text { if STEP == 1 then "Drag a card, or click it to move it on" else "Soonest first", tone = "muted" },
 				},
 				ui.spacer(),
 				ui.text { `{done} of {#TASKS} done`, size = "large", weight = "medium" },

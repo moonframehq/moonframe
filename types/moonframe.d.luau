@@ -9015,12 +9015,15 @@ type UseSystemMapItem = any
 type UseSystemMapSection = any
 type UseSystemMapPlace = any
 type UseSystemMapLink = any
+type UseSystemMapNote = any
 type UseSystemMapLoop = any
 type UseSystemMapProps = {
 	read id: string,
 	read places: { UseSystemMapPlace },
 	read links: { UseSystemMapLink }?,
 	read loops: { UseSystemMapLoop }?,
+	read notes: { UseSystemMapNote }?,
+	read open_notes: boolean?,
 	read selected: string?,
 	read columns: number?,
 	read legend: { [string]: string }?,

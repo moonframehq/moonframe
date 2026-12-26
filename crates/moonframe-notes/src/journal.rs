@@ -104,10 +104,7 @@ pub(crate) use history_journal::build_journal_sync;
 mod history_journal {
     use {
         super::*,
-        crate::{
-            history::{Actor, ChangeKind},
-            parse, text,
-        },
+        crate::{ChangeKind, history::Actor, parse, text},
         chrono::{Local, TimeZone},
         std::collections::BTreeSet,
     };

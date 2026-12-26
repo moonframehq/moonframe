@@ -517,6 +517,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`kpi-cell`](#kpi-cell) | Data | A row of three to five headline figures across the top of a dashboard (readers, signups, churn), set side by side in a bordered strip. For a figure inside a card's text use `metric`; for a standalone tile with a sparkline use `stat-tile`. |
 | [`kpi-meter`](#kpi-meter) | Data | A strip of headline figures where each one is a part of a whole (on time / late, fixed / open, one segment per notice). For a figure with a change pill use `kpi-cell`; for one fraction use `meter`; for a whole split into labelled parts in a card use `share-bar`. |
 | [`line-chart`](#line-chart) | Data | A measure over days or weeks compared with a forecast or a target (actual against predicted, this year against last), where the user picks a day to read its figures. For several readings on one scale with a legend and a crosshair use `series-chart`; for bars against a floor use `forecast-chart`; for stacked counts use `bar-chart`; for a bare trend use `ui.line` or `sparkline`. |
+| [`map-notes`](#map-notes) | Data | Inside `system-map` only, which takes `notes`. |
 | [`media-grid`](#media-grid) | Data | Inline photo or video attachments inside a chat message, opening a `lightbox` on click. For a single zoomed image with pan controls use `image-viewer`; for generic file downloads use `file-card`. |
 | [`mention-chip`](#mention-chip) | Data | Inline references to people, channels, broadcasts, or message links inside a message, thread header, or activity row. For general status or category tags use `pill`; for editable filter chips use `chips`. |
 | [`message-header`](#message-header) | Data | Above the body of an email or a thread's message in a reading pane. For a row in the message list use `mail-row`; for a comment in a review use `comment-card`; for a chat turn use `chat-message`. |
@@ -3760,6 +3761,20 @@ line_chart { bars = { 6, 5, 6, 7, 6, 6, 6, 5 }, height = 160, labels = { "21 Oct
 
 A whole mod using it, with state: `app/components/demos/line-chart.luau`.
 
+#### `map-notes`
+
+**Map Notes.** The function that puts numbered notes on the cards of a `system-map`; it draws nothing by itself.
+
+**When:** Inside `system-map` only, which takes `notes`.
+
+**Styles:** `.map-note` `.map-note-pin`
+
+```lua
+local map_notes = use "map-notes"
+
+map_notes { shows = true }
+```
+
 #### `media-grid`
 
 **Media Grid.** Adaptive inline attachment gallery for 1, 2, 3, or 4+ images and video posters, with +N overflow and spoiler veil toggles.
@@ -4631,7 +4646,7 @@ system_load { cpu = 0.14, history = { 0.1, 0.2, 0.1, 0.3, 0.2, 0.6, 0.4, 0.2, 0.
 
 #### `system-map`
 
-**System Map.** Where a system runs and what talks to what: places as boxes in columns, their parts as cards with a state and a small chart, and lines that keep clear of the cards. Picking a card or a loop lights what it touches. It pans, zooms and fits.
+**System Map.** Where a system runs and what talks to what: places as boxes in columns, their parts as cards with a state and a small chart, and lines that keep clear of the cards. Picking a card or a loop lights what it touches, and notes say something about a card. It pans, zooms and fits.
 
 **When:** The parts of a real system by where they live (a laptop, a server, GitHub, outside services), some ten to eighty of them, and the code, data and signals between them. It places and routes everything itself. For up to ten parts on a grid you place, with moving tokens, use `flow-diagram`; for a diagram someone edits use `diagram-board`; for hundreds of like things in groups use `cluster-map`.
 
@@ -4645,10 +4660,12 @@ system_load { cpu = 0.14, history = { 0.1, 0.2, 0.1, 0.3, 0.2, 0.6, 0.4, 0.2, 0.
 | `legend` | what each kind of line is, { main = "Code", line = "Data", dashed = "Signals", dotted = "Requests" } |
 | `links` | { from, to, kind? = "main" \| "line" \| "dashed" \| "dotted", note? }: item ids; `note` is what the card at the other end says while one of them is picked ("written by the agent") |
 | `loops` | { id, items = { ids } }: with a loop's id in `selected`, its cards and the lines between them are lit. The names to click are the window's own, such as `chips` |
-| `places` | { id, title, note? (at its top right), column? (from 0; else the shortest), off? (faded: offline), sections = { { title?, items = { { id, title, detail?, icon?, tone? (success, warning, danger, accent), store? (it holds data: drawn filled), wide? (a row of its own), points? (a small line under it), tooltip? } } } } }: items go two to a row. Ids are unique over all places |
+| `notes` | { id, text, title? }: something to say about up to nine cards. Each gets a numbered pin, in order; a click on it opens its words, about ten, beside the card. Say the same in the chat, by number |
+| `open_notes` | true has the words of all notes on the map: for when no chat is beside it to say them |
+| `places` | { id, title, note? (at its top right), column? (from 0; else the shortest), off? (faded: offline), sections = { { title?, items = { { id, title, detail?, icon?, tone? (success, warning, danger, accent), store? (it holds data: drawn filled), wide? (a row of its own), points? (a small line under it), value? (its figure, a string, at its top right), reading? = "old" \| "failed" (the figure is not of now, or can't be read: say since when, or what to do, in `detail`), tooltip? } } } } }: items go two to a row. Ids are unique over all places |
 | `selected` | the id of the item or loop picked |
 
-**Styles:** `.system-map` `.system-map-box` `.system-map-card` `.system-map-card:hover` `.system-map-card:selected` `.system-map-danger` `.system-map-key` `.system-map-line` `.system-map-off` `.system-map-place` `.system-map-store` `.system-map-tool` `.system-map-tool:hover` `.system-map-warning`
+**Styles:** `.system-map` `.system-map-box` `.system-map-card` `.system-map-card:hover` `.system-map-card:selected` `.system-map-danger` `.system-map-key` `.system-map-line` `.system-map-noted` `.system-map-off` `.system-map-place` `.system-map-store` `.system-map-tool` `.system-map-tool:hover` `.system-map-warning`
 
 ```lua
 local system_map = use "system-map"
@@ -4669,6 +4686,7 @@ system_map {
 		{ from = "agent", to = "code", kind = "main", note = "gets code from Agent" },
 		{ from = "agent", to = "files", note = "written by Agent" },
 	},
+	notes = { { id = "agent", text = "Waits for an answer since 10:20." } },
 	loops = { { id = "ship", items = { "agent", "code" } } }, -- selected = "ship" lights it
 }
 -- update: msg.select is the card's id

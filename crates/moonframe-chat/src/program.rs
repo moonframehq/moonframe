@@ -297,6 +297,9 @@ pub(crate) fn spawn(
         ));
     }
     command
+        // The user's variables for this agent and folder, first: what the
+        // app sets after them is its own.
+        .envs(moonframe_env::for_launch(Some(spawn.cwd), Some(spawn.agent)))
         .current_dir(spawn.cwd)
         .env("PATH", spawn.path)
         // Its own, also when the app was launched from inside another chat.

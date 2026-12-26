@@ -67,17 +67,36 @@ pub(super) fn node(node: &Node, cx: &Cx) -> Result<(), Error> {
         Node::Input(input) if input.browser.is_some() => Err(cx
             .key("browser")
             .fail("a window someone sent drives no browser")),
-        Node::Stack(stack) => match &stack.pointer {
-            // What is carried is handed to whichever mod it is dropped on.
-            Some(pointer) if pointer.carry.is_some() => Err(cx
+        // A drag stays inside the window (see `entries::carries_to`), but a
+        // file handed to the system would leave it.
+        Node::Stack(stack)
+            if stack.pointer.as_ref().is_some_and(|pointer| {
+                pointer
+                    .carry
+                    .as_ref()
+                    .and_then(|carry| carry.get("file_drag"))
+                    .and_then(Data::as_bool)
+                    == Some(true)
+            }) =>
+        {
+            Err(cx
                 .key("carry")
-                .fail("nothing can be dragged out of a window someone sent")),
-            // It would hear what the app's own mods carry, from the moment
-            // that passes over it.
-            Some(pointer) if pointer.accept.is_some() => Err(cx
-                .key("accept")
-                .fail("a window someone sent hears nothing dragged over it")),
-            _ => Ok(()),
+                .fail("nothing can be dragged out of a window someone sent"))
+        },
+        // Files hovered over it would have the app's file browser open a
+        // folder and copy them where the window says.
+        Node::Stack(stack)
+            if stack.pointer.as_ref().is_some_and(|pointer| {
+                pointer.to.as_deref() == Some("browser")
+                    && pointer
+                        .drop
+                        .as_ref()
+                        .is_some_and(|drop| drop.get("drop_into").is_some())
+            }) =>
+        {
+            Err(cx
+                .key("drop")
+                .fail("a window someone sent picks no folder for files"))
         },
         _ => Ok(()),
     }

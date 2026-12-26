@@ -19,7 +19,7 @@ fn window(props: &str) -> String {
             update = function(state) state.n += 1 end,
             view = function(state, app, props)
                 local what = props and (props.pane or props.tab) or 'main'
-                return ui.text(`{{what}} {{state.n}}`)
+                return ui.text(`{{what}} {{state.n}}{{if props and props.alone then ' alone' else ''}}`)
             end }}"
     )
 }
@@ -124,7 +124,7 @@ fn a_pane_with_no_room_beside_opens_a_window_of_its_own() {
     // It comes by itself: the user goes on typing in the chat.
     assert!(!page.focus);
     assert!(closed.is_empty());
-    assert_eq!(says(&ws, "window-7#pane-page"), "page 0");
+    assert_eq!(says(&ws, "window-7#pane-page"), "page 0 alone");
 }
 
 #[test]
@@ -178,7 +178,8 @@ fn any_view_moves_out_and_back_as_it_is() {
         // The user asked, so it takes the keyboard.
         assert!(opened[0].focus);
         assert_eq!(opened[0].instance.key(PLACES), copy);
-        assert_eq!(says(&ws, copy), words);
+        // It is told that no chat is beside it there, and when one is again.
+        assert_eq!(says(&ws, copy), format!("{words} alone"));
         place(&mut ws, view, "beside");
         assert_eq!(windows(&mut ws).1, [copy]);
         // The window goes, and its message changes nothing.

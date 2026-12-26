@@ -11,7 +11,7 @@ impl Mail {
         Ok(())
     }
 
-    pub(super) fn handle_rule(&mut self, action: &str, message: &Data) -> Result<()> {
+    pub(super) fn handle_rule(&mut self, action: Action, message: &Data) -> Result<()> {
         let text = |key| message.get(key).and_then(Data::as_str).unwrap_or_default();
         let integer = |key| {
             message
@@ -20,7 +20,7 @@ impl Mail {
                 .context("Missing rule identity")
         };
         match action {
-            "rule_preview" => {
+            Action::RulePreview => {
                 self.rule_preview = None;
                 let mailbox = integer("mailbox")?;
                 let source = text("source");
@@ -36,7 +36,7 @@ impl Mail {
                     json!({"mailbox":mailbox,"source":source,"subjects":rows.into_iter().map(|row|row.subject).collect::<Vec<_>>(),"more":more}),
                 );
             },
-            "rule_save" => {
+            Action::RuleSave => {
                 let mailbox = integer("mailbox")?;
                 let folder = self
                     .archive()?
@@ -80,14 +80,14 @@ impl Mail {
                 self.status =
                     "Rule saved for future folder entries; use Edit to reopen this version".into();
             },
-            "rule_delete" => {
+            Action::RuleDelete => {
                 let rule_id = integer("id")?;
                 let revision = integer("revision")?;
                 self.write_high("delete_keyword_rule", move |archive| {
                     archive.delete_keyword_rule(rule_id, revision)
                 })?;
             },
-            "rule_apply" => {
+            Action::RuleApply => {
                 let ids = self.move_selection();
                 self.validate_move_choice(message, &ids)?;
                 let rule_id = integer("id")?;
@@ -102,8 +102,8 @@ impl Mail {
                     "Rule applied to {count} matching selected message(s); inspect rule history for blocked actions"
                 );
             },
-            "rule_first" => self.rule_before = None,
-            "rule_next" => {
+            Action::RuleFirst => self.rule_before = None,
+            Action::RuleNext => {
                 let id = integer("id")?;
                 let rows = self.archive()?.keyword_rule_runs(self.rule_before)?;
                 anyhow::ensure!(

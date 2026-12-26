@@ -182,6 +182,8 @@ class RunnerChoice(unittest.TestCase):
         self.assertEqual(product_runs_on("moonmail", "test", "macos-15", outputs), "macos-15")
         self.assertEqual(product_runs_on("moonmail", "test", "ubuntu-24.04-arm", outputs), json.loads(LINUX_ARM))
         self.assertEqual(product_runs_on("moonmap", "test", "ubuntu-24.04", outputs), json.loads(LINUX))
+        # It times disk writes, which other VMs' builds slow on ours.
+        self.assertEqual(product_runs_on("moonmail", "test", "ubuntu-24.04", outputs), "ubuntu-24.04")
         for task in ("build", "package"):
             for runner in ("macos-15", "ubuntu-24.04-arm", "ubuntu-24.04", "windows-2025"):
                 self.assertEqual(product_runs_on("moonmap", task, runner, outputs), runner, (task, runner))

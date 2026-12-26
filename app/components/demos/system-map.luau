@@ -16,7 +16,7 @@ local PLACES: { any } = {
 		sections = {
 			{
 				items = {
-					{ id = "agent", title = "Agent", detail = "1 thread working", tone = "success", points = { 2, 3, 2, 5, 4, 6, 3, 4 } },
+					{ id = "agent", title = "Agent", value = "1", detail = "thread working", tone = "success", points = { 2, 3, 2, 5, 4, 6, 3, 4 } },
 					{ id = "files", title = "Working files", detail = "Saved just now", store = true },
 					{ id = "checks", title = "Regular checks", detail = "Every hour" },
 				},
@@ -34,7 +34,7 @@ local PLACES: { any } = {
 					{ id = "tests", title = "Full tests", detail = "Last run passed", tone = "success" },
 				},
 			},
-			{ title = "What went wrong", items = { { id = "errors", title = "Errors", detail = "2 this week", store = true } } },
+			{ title = "What went wrong", items = { { id = "errors", title = "Errors", detail = "Last read 6 min ago", value = "2", reading = "old", store = true } } },
 		},
 	},
 	{
@@ -43,8 +43,8 @@ local PLACES: { any } = {
 		sections = {
 			{
 				items = {
-					{ id = "site", title = "Website", detail = "Answers in 80 ms", tone = "success", wide = true, points = { 5, 6, 5, 7, 6, 5, 8, 6, 5 } },
-					{ id = "data", title = "Database", detail = "91% full", tone = "warning", store = true },
+					{ id = "site", title = "Website", value = "80 ms", detail = "Answers fast", tone = "success", wide = true, points = { 5, 6, 5, 7, 6, 5, 8, 6, 5 } },
+					{ id = "data", title = "Database", value = "91%", detail = "Nearly full", tone = "warning", store = true },
 				},
 			},
 		},
@@ -73,6 +73,10 @@ return mod {
 				selected = state.selected,
 				places = PLACES,
 				loops = LOOPS,
+				notes = {
+					{ id = "data", text = "Full in about four days at this rate." },
+					{ id = "checks", text = "These could look at it each hour." },
+				},
 				legend = { main = "Code", line = "Data", dashed = "Signals" },
 				links = {
 					{ from = "agent", to = "code", kind = "main", note = "Gets code from the agent" },

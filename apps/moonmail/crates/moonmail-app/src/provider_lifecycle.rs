@@ -201,37 +201,38 @@ impl Native for Mail {
             );
             return;
         }
-        let action = message
+        let name = message
             .get("action")
             .and_then(Data::as_str)
             .unwrap_or_default()
             .to_owned();
+        let action = Action::parse(&name);
         let _guard = self
             .watchdog
             .as_ref()
             .map(crate::diagnostics::watchdog::WatchdogHandle::enter_action);
         self.mark_watchdog_active();
         let had_error = !self.error.is_empty();
-        if action != "toggle_scramble" {
+        if action != Some(Action::ToggleScramble) {
             self.error.clear();
         }
         // Calendar navigation and view switches do not touch the mail archive, so
         // patch only the calendar slice of the cached snapshot to keep them instant.
-        if matches!(
-            action.as_str(),
-            "calendar_open"
-                | "calendar_jump"
-                | "calendar_attach"
-                | "calendar_folder"
-                | "calendar_load"
-                | "calendar_connect"
-                | "calendar_invite"
-                | "calendar_accept"
-        ) {
-            let result = if action == "calendar_jump" {
+        if let Some(
+            action @ (Action::CalendarOpen
+            | Action::CalendarJump
+            | Action::CalendarAttach
+            | Action::CalendarFolder
+            | Action::CalendarLoad
+            | Action::CalendarConnect
+            | Action::CalendarInvite
+            | Action::CalendarAccept),
+        ) = action
+        {
+            let result = if action == Action::CalendarJump {
                 self.calendar_jump(&message)
             } else {
-                self.handle_calendar(&action, &message)
+                self.handle_calendar(action, &message)
             };
             let changed = match result {
                 Ok(changed) => changed,
@@ -247,8 +248,8 @@ impl Native for Mail {
             }
             return;
         }
-        let action_name = action.clone();
-        let mut laps = crate::perf::Laps::new("action").detail(action);
+        let action_name = name.clone();
+        let mut laps = crate::perf::Laps::new("action").detail(name);
         let window = self.composer_window_event(&message);
         let window_id = message.get("id").and_then(Data::as_str).map(str::to_owned);
         if let Err(error) = self.handle(message) {

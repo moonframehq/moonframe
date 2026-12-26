@@ -3,7 +3,10 @@
 //! Each is answered "allow once", never "always": the agent asks again next
 //! time, and nothing it was allowed outlives the run.
 
-use std::path::{Component, Path, PathBuf};
+use {
+    acp::v1::ToolKind,
+    std::path::{Component, Path, PathBuf},
+};
 
 /// Bound the extra paths kept from patch inputs for each tool call.
 const MAX_TARGET_PATHS: usize = 256;
@@ -56,7 +59,7 @@ pub(crate) struct Scope {
 
 /// One tool call asking permission.
 pub(crate) struct Call<'a> {
-    pub(crate) kind: Option<&'a str>,
+    pub(crate) kind: Option<ToolKind>,
     pub(crate) paths: &'a [PathBuf],
     pub(crate) command: Option<&'a str>,
     /// Other files named in its input, or unknown if it may name others.
@@ -101,10 +104,13 @@ impl Allow {
     /// Whether a tool of `kind` is answered without asking, whatever it
     /// works on. A tool whose kind is unknown counts as one that changes
     /// things.
-    pub(crate) fn covers(self, kind: Option<&str>) -> bool {
+    pub(crate) fn covers(self, kind: Option<ToolKind>) -> bool {
         match self {
             Self::Ask | Self::None | Self::ReadApp | Self::TailorApp | Self::Within => false,
-            Self::Read | Self::App => matches!(kind, Some("read" | "search" | "think")),
+            Self::Read | Self::App => matches!(
+                kind,
+                Some(ToolKind::Read | ToolKind::Search | ToolKind::Think)
+            ),
             Self::All => true,
         }
     }
@@ -119,8 +125,8 @@ impl Allow {
         }
         if matches!(self, Self::ReadApp | Self::TailorApp) {
             match call.kind {
-                Some("think") => return true,
-                Some("read" | "search") => {
+                Some(ToolKind::Think) => return true,
+                Some(ToolKind::Read | ToolKind::Search) => {
                     return !call.paths.is_empty()
                         && call
                             .paths
@@ -137,7 +143,7 @@ impl Allow {
             // Only when every file it touches is known: a move's other
             // end, or a patch naming files under keys not read here, would
             // otherwise go unchecked. A move always asks.
-            Some("edit" | "delete") => call.targets.is_some_and(|named| {
+            Some(ToolKind::Edit | ToolKind::Delete) => call.targets.is_some_and(|named| {
                 let paths: Vec<&Path> = call
                     .paths
                     .iter()
@@ -146,7 +152,7 @@ impl Allow {
                     .collect();
                 !paths.is_empty() && paths.iter().all(|path| scope.holds(&scope.cwd.join(path)))
             }),
-            Some("execute") => call
+            Some(ToolKind::Execute) => call
                 .command
                 .and_then(|command| bare(command, &scope.cwd))
                 .is_some_and(|command| scope.commands.iter().any(|known| known.trim() == command)),
@@ -160,11 +166,11 @@ impl Allow {
 /// unknown, is refused), or an edit whose every file is one it may change.
 fn within_covers(call: &Call<'_>, within: &crate::within::Within) -> bool {
     match call.kind {
-        Some("think") => true,
-        Some("read" | "search") => {
+        Some(ToolKind::Think) => true,
+        Some(ToolKind::Read | ToolKind::Search) => {
             !call.paths.is_empty() && call.paths.iter().all(|path| within.reads(path))
         },
-        Some("edit" | "delete") => call.targets.is_some_and(|named| {
+        Some(ToolKind::Edit | ToolKind::Delete) => call.targets.is_some_and(|named| {
             let mut paths = call.paths.iter().chain(named).peekable();
             paths.peek().is_some() && paths.all(|path| within.writes(path))
         }),
@@ -450,20 +456,20 @@ mod tests {
         let outside = [PathBuf::from("/etc/hosts")];
         let none: [PathBuf; 0] = [];
         let edit = |paths| Call {
-            kind: Some("edit"),
+            kind: Some(ToolKind::Edit),
             paths,
             command: None,
             targets: Some(&[]),
         };
         assert!(allow.covers_call(&edit(&page), &scope));
         assert!(!allow.covers_call(&edit(&mine), &scope));
-        assert!(allow.covers_call(&call("read", &mine, None), &scope));
-        assert!(!allow.covers_call(&call("search", &none, None), &scope));
-        assert!(!allow.covers_call(&call("read", &outside, None), &scope));
-        assert!(!allow.covers_call(&call("execute", &none, Some("rm -rf wiki")), &scope));
+        assert!(allow.covers_call(&call(ToolKind::Read, &mine, None), &scope));
+        assert!(!allow.covers_call(&call(ToolKind::Search, &none, None), &scope));
+        assert!(!allow.covers_call(&call(ToolKind::Read, &outside, None), &scope));
+        assert!(!allow.covers_call(&call(ToolKind::Execute, &none, Some("rm -rf wiki")), &scope));
         // A patch naming a person's note beside a wiki page is refused whole.
         let patch = Call {
-            kind: Some("edit"),
+            kind: Some(ToolKind::Edit),
             paths: &page,
             command: None,
             targets: Some(&mine),
@@ -471,7 +477,7 @@ mod tests {
         assert!(!allow.covers_call(&patch, &scope));
     }
 
-    fn call<'a>(kind: &'a str, paths: &'a [PathBuf], command: Option<&'a str>) -> Call<'a> {
+    fn call<'a>(kind: ToolKind, paths: &'a [PathBuf], command: Option<&'a str>) -> Call<'a> {
         Call {
             kind: Some(kind),
             paths,
@@ -486,7 +492,7 @@ mod tests {
         std::fs::create_dir_all(dir.path().join("app/mods")).unwrap();
         let scope = scope(dir.path());
         let inside = [PathBuf::from("app/style.luau")];
-        let allowed = |kind: &'static str, input: Option<&serde_json::Value>| {
+        let allowed = |kind: ToolKind, input: Option<&serde_json::Value>| {
             let named = input_targets(input);
             let call = Call {
                 kind: Some(kind),
@@ -497,15 +503,15 @@ mod tests {
             Allow::App.covers_call(&call, &scope)
         };
         let edit = json!({ "file_path": "app/style.luau", "old_string": "a", "new_string": "b" });
-        assert!(allowed("edit", Some(&edit)));
+        assert!(allowed(ToolKind::Edit, Some(&edit)));
         let multi = json!({ "file_path": "app/style.luau", "edits": [{ "old_string": "a", "new_string": "b" }] });
-        assert!(allowed("edit", Some(&multi)));
+        assert!(allowed(ToolKind::Edit, Some(&multi)));
         let patch = json!({ "changes": {
             "app/a.luau": { "type": "update", "unified_diff": "@@" },
             "app/b.luau": { "type": "add", "content": "x" },
             "app/c.luau": { "kind": { "type": "update", "move_path": null }, "unified_diff": "@@" },
         } });
-        assert!(allowed("edit", Some(&patch)));
+        assert!(allowed(ToolKind::Edit, Some(&patch)));
         let many = (0..=MAX_TARGET_PATHS)
             .map(|index| {
                 (
@@ -530,10 +536,10 @@ mod tests {
             json!({ "file_path": "app/style.luau", "edits": [{ "file_path": "crates/x" }] }),
             json!("app/style.luau"),
         ] {
-            assert!(!allowed("edit", Some(&input)), "{input}");
+            assert!(!allowed(ToolKind::Edit, Some(&input)), "{input}");
         }
         let moved = json!({ "path": "app/style.luau" });
-        assert!(!allowed("move", Some(&moved)));
+        assert!(!allowed(ToolKind::Move, Some(&moved)));
     }
 
     #[test]
@@ -547,11 +553,11 @@ mod tests {
         let outside = [PathBuf::from("crates/lib.rs")];
         let escaping = [PathBuf::from("app/../crates/lib.rs")];
         let mixed = [inside[0].clone(), outside[0].clone()];
-        assert!(app.covers_call(&call("edit", &inside, None), &scope));
-        assert!(app.covers_call(&call("delete", &absolute, None), &scope));
-        assert!(!app.covers_call(&call("edit", &outside, None), &scope));
-        assert!(!app.covers_call(&call("edit", &escaping, None), &scope));
-        assert!(!app.covers_call(&call("edit", &mixed, None), &scope));
+        assert!(app.covers_call(&call(ToolKind::Edit, &inside, None), &scope));
+        assert!(app.covers_call(&call(ToolKind::Delete, &absolute, None), &scope));
+        assert!(!app.covers_call(&call(ToolKind::Edit, &outside, None), &scope));
+        assert!(!app.covers_call(&call(ToolKind::Edit, &escaping, None), &scope));
+        assert!(!app.covers_call(&call(ToolKind::Edit, &mixed, None), &scope));
         // Nothing that says what runs or what is allowed, nor the folder.
         for guarded in [
             "app/providers/acp/provider.toml",
@@ -564,13 +570,13 @@ mod tests {
         ] {
             let paths = [PathBuf::from(guarded)];
             assert!(
-                !app.covers_call(&call("edit", &paths, None), &scope),
+                !app.covers_call(&call(ToolKind::Edit, &paths, None), &scope),
                 "{guarded}"
             );
         }
         // An edit that names no file could be anywhere.
-        assert!(!app.covers_call(&call("edit", &[], None), &scope));
-        assert!(app.covers_call(&call("read", &outside, None), &scope));
+        assert!(!app.covers_call(&call(ToolKind::Edit, &[], None), &scope));
+        assert!(app.covers_call(&call(ToolKind::Read, &outside, None), &scope));
 
         let check = "/bin/notes --check /repo/app";
         for command in [
@@ -580,7 +586,7 @@ mod tests {
             format!("cd {} && {check}", dir.path().display()),
         ] {
             assert!(
-                app.covers_call(&call("execute", &[], Some(&command)), &scope),
+                app.covers_call(&call(ToolKind::Execute, &[], Some(&command)), &scope),
                 "{command}"
             );
         }
@@ -594,13 +600,13 @@ mod tests {
             "just check".to_owned(),
         ] {
             assert!(
-                !app.covers_call(&call("execute", &[], Some(&command)), &scope),
+                !app.covers_call(&call(ToolKind::Execute, &[], Some(&command)), &scope),
                 "{command}"
             );
         }
         // Other levels are as they were.
-        assert!(!Allow::Read.covers_call(&call("edit", &inside, None), &scope));
-        assert!(Allow::All.covers_call(&call("execute", &[], Some("rm x")), &scope));
+        assert!(!Allow::Read.covers_call(&call(ToolKind::Edit, &inside, None), &scope));
+        assert!(Allow::All.covers_call(&call(ToolKind::Execute, &[], Some("rm x")), &scope));
         for level in [Allow::Ask, Allow::Read, Allow::App, Allow::All] {
             assert_eq!(Allow::parse(level.name()), Some(level));
         }
@@ -616,7 +622,7 @@ mod tests {
         scope.writable.push(entry.canonicalize().unwrap());
 
         let source = [PathBuf::from("user/miniapps/clock/main.luau")];
-        assert!(Allow::App.covers_call(&call("edit", &source, None), &scope));
+        assert!(Allow::App.covers_call(&call(ToolKind::Edit, &source, None), &scope));
 
         for guarded in [
             "user/miniapps/clock/provider/main.rs",
@@ -625,7 +631,7 @@ mod tests {
         ] {
             let paths = [PathBuf::from(guarded)];
             assert!(
-                !Allow::App.covers_call(&call("edit", &paths, None), &scope),
+                !Allow::App.covers_call(&call(ToolKind::Edit, &paths, None), &scope),
                 "{guarded}"
             );
         }
@@ -689,48 +695,48 @@ mod tests {
 
         // Allow::None (writer) refuses every tool call, including reads.
         assert!(Allow::None.auto_rejects());
-        assert!(!Allow::None.covers_call(&call("read", &inside, None), &scope));
-        assert!(!Allow::None.covers_call(&call("search", &inside, None), &scope));
-        assert!(!Allow::None.covers_call(&call("think", &[], None), &scope));
-        assert!(!Allow::None.covers_call(&call("edit", &inside, None), &scope));
+        assert!(!Allow::None.covers_call(&call(ToolKind::Read, &inside, None), &scope));
+        assert!(!Allow::None.covers_call(&call(ToolKind::Search, &inside, None), &scope));
+        assert!(!Allow::None.covers_call(&call(ToolKind::Think, &[], None), &scope));
+        assert!(!Allow::None.covers_call(&call(ToolKind::Edit, &inside, None), &scope));
 
         // Allow::ReadApp (suggester) allows reads/search on non-guarded `.luau` files only:
         // never directories (which could search manifests), providers, `.toml`, outside, or edits.
         assert!(Allow::ReadApp.auto_rejects());
-        assert!(Allow::ReadApp.covers_call(&call("read", &inside, None), &scope));
-        assert!(Allow::ReadApp.covers_call(&call("search", &inside, None), &scope));
-        assert!(Allow::ReadApp.covers_call(&call("think", &[], None), &scope));
-        assert!(!Allow::ReadApp.covers_call(&call("read", &[], None), &scope));
-        assert!(!Allow::ReadApp.covers_call(&call("search", &root_dir, None), &scope));
-        assert!(!Allow::ReadApp.covers_call(&call("search", &sub_dir, None), &scope));
-        assert!(!Allow::ReadApp.covers_call(&call("read", &provider_toml, None), &scope));
-        assert!(!Allow::ReadApp.covers_call(&call("read", &provider_luau, None), &scope));
-        assert!(!Allow::ReadApp.covers_call(&call("read", &packages_toml, None), &scope));
-        assert!(!Allow::ReadApp.covers_call(&call("read", &settings_toml, None), &scope));
-        assert!(!Allow::ReadApp.covers_call(&call("read", &outside, None), &scope));
-        assert!(!Allow::ReadApp.covers_call(&call("read", &escaping, None), &scope));
-        assert!(!Allow::ReadApp.covers_call(&call("edit", &inside, None), &scope));
+        assert!(Allow::ReadApp.covers_call(&call(ToolKind::Read, &inside, None), &scope));
+        assert!(Allow::ReadApp.covers_call(&call(ToolKind::Search, &inside, None), &scope));
+        assert!(Allow::ReadApp.covers_call(&call(ToolKind::Think, &[], None), &scope));
+        assert!(!Allow::ReadApp.covers_call(&call(ToolKind::Read, &[], None), &scope));
+        assert!(!Allow::ReadApp.covers_call(&call(ToolKind::Search, &root_dir, None), &scope));
+        assert!(!Allow::ReadApp.covers_call(&call(ToolKind::Search, &sub_dir, None), &scope));
+        assert!(!Allow::ReadApp.covers_call(&call(ToolKind::Read, &provider_toml, None), &scope));
+        assert!(!Allow::ReadApp.covers_call(&call(ToolKind::Read, &provider_luau, None), &scope));
+        assert!(!Allow::ReadApp.covers_call(&call(ToolKind::Read, &packages_toml, None), &scope));
+        assert!(!Allow::ReadApp.covers_call(&call(ToolKind::Read, &settings_toml, None), &scope));
+        assert!(!Allow::ReadApp.covers_call(&call(ToolKind::Read, &outside, None), &scope));
+        assert!(!Allow::ReadApp.covers_call(&call(ToolKind::Read, &escaping, None), &scope));
+        assert!(!Allow::ReadApp.covers_call(&call(ToolKind::Edit, &inside, None), &scope));
         assert!(!Allow::ReadApp.covers_call(
-            &call("execute", &[], Some("/bin/notes --check /repo/app")),
+            &call(ToolKind::Execute, &[], Some("/bin/notes --check /repo/app")),
             &scope
         ));
 
         // Allow::TailorApp (proposer) scopes reads to non-guarded `.luau` files and edits to writable app folder + check.
         assert!(Allow::TailorApp.auto_rejects());
-        assert!(Allow::TailorApp.covers_call(&call("read", &inside, None), &scope));
-        assert!(!Allow::TailorApp.covers_call(&call("search", &root_dir, None), &scope));
-        assert!(!Allow::TailorApp.covers_call(&call("search", &sub_dir, None), &scope));
-        assert!(!Allow::TailorApp.covers_call(&call("read", &provider_toml, None), &scope));
-        assert!(!Allow::TailorApp.covers_call(&call("read", &provider_luau, None), &scope));
-        assert!(!Allow::TailorApp.covers_call(&call("read", &packages_toml, None), &scope));
-        assert!(!Allow::TailorApp.covers_call(&call("read", &settings_toml, None), &scope));
-        assert!(!Allow::TailorApp.covers_call(&call("read", &outside, None), &scope));
-        assert!(!Allow::TailorApp.covers_call(&call("read", &escaping, None), &scope));
-        assert!(Allow::TailorApp.covers_call(&call("edit", &inside, None), &scope));
+        assert!(Allow::TailorApp.covers_call(&call(ToolKind::Read, &inside, None), &scope));
+        assert!(!Allow::TailorApp.covers_call(&call(ToolKind::Search, &root_dir, None), &scope));
+        assert!(!Allow::TailorApp.covers_call(&call(ToolKind::Search, &sub_dir, None), &scope));
+        assert!(!Allow::TailorApp.covers_call(&call(ToolKind::Read, &provider_toml, None), &scope));
+        assert!(!Allow::TailorApp.covers_call(&call(ToolKind::Read, &provider_luau, None), &scope));
+        assert!(!Allow::TailorApp.covers_call(&call(ToolKind::Read, &packages_toml, None), &scope));
+        assert!(!Allow::TailorApp.covers_call(&call(ToolKind::Read, &settings_toml, None), &scope));
+        assert!(!Allow::TailorApp.covers_call(&call(ToolKind::Read, &outside, None), &scope));
+        assert!(!Allow::TailorApp.covers_call(&call(ToolKind::Read, &escaping, None), &scope));
+        assert!(Allow::TailorApp.covers_call(&call(ToolKind::Edit, &inside, None), &scope));
         assert!(Allow::TailorApp.covers_call(
-            &call("execute", &[], Some("/bin/notes --check /repo/app")),
+            &call(ToolKind::Execute, &[], Some("/bin/notes --check /repo/app")),
             &scope
         ));
-        assert!(!Allow::TailorApp.covers_call(&call("edit", &outside, None), &scope));
+        assert!(!Allow::TailorApp.covers_call(&call(ToolKind::Edit, &outside, None), &scope));
     }
 }

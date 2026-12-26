@@ -96,8 +96,8 @@ impl Status {
 pub(crate) struct Tool {
     id: String,
     title: String,
-    kind: String,
-    status: String,
+    kind: wire::ToolKind,
+    status: wire::ToolCallStatus,
     /// The files it said it works on, for the permission question it asks.
     paths: Vec<PathBuf>,
     /// The shell command it runs, if it said.
@@ -124,7 +124,7 @@ impl Tool {
 pub(crate) struct Question {
     rpc: Value,
     title: String,
-    options: Vec<(String, String, String)>,
+    options: Vec<(String, String, wire::PermissionOptionKind)>,
 }
 
 #[derive(Debug)]
@@ -624,8 +624,8 @@ impl Run {
                 self.tools.push_back(Tool {
                     id: call.tool_call_id.0.to_string(),
                     title: call.title,
-                    kind: enum_name(&call.kind),
-                    status: enum_name(&call.status),
+                    kind: call.kind,
+                    status: call.status,
                     paths: crate::guard::paths(
                         &call.content,
                         &call.locations,
@@ -652,13 +652,16 @@ impl Run {
                             crate::allow::input_targets(update.fields.raw_input.as_ref());
                     }
                     if let Some(status) = update.fields.status {
-                        tool.status = enum_name(&status);
-                        if matches!(tool.status.as_str(), "completed" | "failed") {
+                        tool.status = status;
+                        if matches!(
+                            status,
+                            wire::ToolCallStatus::Completed | wire::ToolCallStatus::Failed
+                        ) {
                             tool.ended.get_or_insert(self.timing.now());
                         }
                     }
                     if let Some(kind) = update.fields.kind {
-                        tool.kind = enum_name(&kind);
+                        tool.kind = kind;
                     }
                 }
             },
@@ -697,18 +700,12 @@ impl Run {
         };
         let call = request.tool_call.tool_call_id.0.to_string();
         // The kind the question says, else the one its tool call said.
-        let kind = request
-            .tool_call
-            .fields
-            .kind
-            .as_ref()
-            .map(enum_name)
-            .or_else(|| {
-                self.tools
-                    .iter()
-                    .find(|tool| tool.id == call && !tool.kind.is_empty())
-                    .map(|tool| tool.kind.clone())
-            });
+        let kind = request.tool_call.fields.kind.or_else(|| {
+            self.tools
+                .iter()
+                .find(|tool| tool.id == call)
+                .map(|tool| tool.kind)
+        });
         let mut paths = fields_paths(&request.tool_call.fields);
         if let Some(tool) = self.tools.iter().find(|tool| tool.id == call) {
             paths.extend(tool.paths.iter().cloned());
@@ -732,9 +729,10 @@ impl Run {
         if let Some(extra) = &targets {
             guard_paths.extend(extra.iter().cloned());
         }
-        let refused = self.installed.as_ref().and_then(|installed| {
-            crate::guard::refused(installed, kind.as_deref(), &guard_paths, &self.cwd)
-        });
+        let refused = self
+            .installed
+            .as_ref()
+            .and_then(|installed| crate::guard::refused(installed, kind, &guard_paths, &self.cwd));
         let refused = refused.cloned();
         let title = request
             .tool_call
@@ -747,16 +745,10 @@ impl Run {
                     .map(|tool| tool.title.clone())
             })
             .unwrap_or_else(|| "Use a tool".to_owned());
-        let options: Vec<(String, String, String)> = request
+        let options: Vec<(String, String, wire::PermissionOptionKind)> = request
             .options
             .into_iter()
-            .map(|option| {
-                (
-                    option.option_id.0.to_string(),
-                    option.name,
-                    enum_name(&option.kind),
-                )
-            })
+            .map(|option| (option.option_id.0.to_string(), option.name, option.kind))
             .collect();
         // Whatever `allow` says, and without asking: no answer makes this
         // safe. The agent's instructions say where to write instead.
@@ -765,7 +757,9 @@ impl Run {
                 "The agent tried to change {}, which ships in the signed app, and was stopped.",
                 path.display()
             ));
-            let rejected = options.iter().find(|option| option.2 == "reject_once");
+            let rejected = options
+                .iter()
+                .find(|option| option.2 == wire::PermissionOptionKind::RejectOnce);
             return self.respond(
                 &id,
                 Ok(rejected.map_or_else(cancelled, |(option, ..)| selected(option))),
@@ -781,18 +775,22 @@ impl Run {
                     .and_then(|tool| tool.command.clone())
             });
         let asked = Call {
-            kind: kind.as_deref(),
+            kind,
             paths: &paths,
             command: command.as_deref(),
             targets: targets.as_deref(),
         };
         if self.allow.covers_call(&asked, &self.scope)
-            && let Some((option, ..)) = options.iter().find(|option| option.2 == "allow_once")
+            && let Some((option, ..)) = options
+                .iter()
+                .find(|option| option.2 == wire::PermissionOptionKind::AllowOnce)
         {
             return self.respond(&id, Ok(selected(option)));
         }
         if self.allow.auto_rejects() {
-            let rejected = options.iter().find(|option| option.2 == "reject_once");
+            let rejected = options
+                .iter()
+                .find(|option| option.2 == wire::PermissionOptionKind::RejectOnce);
             return self.respond(
                 &id,
                 Ok(rejected.map_or_else(cancelled, |(option, ..)| selected(option))),
@@ -826,7 +824,7 @@ impl Run {
         }
         let outcome = match option {
             Some(option) => match question.options.iter().find(|known| known.0 == option) {
-                Some((.., kind)) if kind == "allow_always" => return false,
+                Some((.., wire::PermissionOptionKind::AllowAlways)) => return false,
                 Some(_) => selected(option),
                 None => return false,
             },

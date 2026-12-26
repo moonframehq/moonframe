@@ -118,9 +118,9 @@ impl CalendarState {
     pub(in crate::provider) fn jump(&mut self, msg: &Data) -> Result<bool> {
         let view = self.view.as_ref().context("Open a calendar first")?;
         let action = if view.folder.is_some() {
-            "calendar_folder"
+            Action::CalendarFolder
         } else {
-            "calendar_load"
+            Action::CalendarLoad
         };
         let anchor = if msg.get("today").and_then(Data::as_bool) == Some(true) {
             Local::now().date_naive().to_string()
@@ -158,7 +158,7 @@ impl CalendarState {
     }
 
     /// Returns whether the published snapshot changed and should be pushed to the UI.
-    pub(in crate::provider) fn handle(&mut self, action: &str, msg: &Data) -> Result<bool> {
+    pub(in crate::provider) fn handle(&mut self, action: Action, msg: &Data) -> Result<bool> {
         let text = |key| msg.get(key).and_then(Data::as_str).unwrap_or("");
         let refresh = msg.get("refresh").and_then(Data::as_bool).unwrap_or(false);
         // Drain any completed startup pre-warm before deciding whether we need a new load.
@@ -166,10 +166,10 @@ impl CalendarState {
         if self.local.job.is_some() {
             drained = self.poll_folder()?;
         }
-        if action != "calendar_connect" {
+        if action != Action::CalendarConnect {
             self.active = true;
         }
-        if action == "calendar_open" {
+        if action == Action::CalendarOpen {
             if self.view.is_some() || self.remote.job.is_some() || self.local.job.is_some() {
                 return Ok(drained);
             }
@@ -178,7 +178,7 @@ impl CalendarState {
                     ("account", Data::from(source.account.clone())),
                     ("calendar", Data::from(source.calendar.clone())),
                 ]);
-                return self.handle("calendar_load", &data);
+                return self.handle(Action::CalendarLoad, &data);
             }
         }
         ensure!(!self.remote.writing(), "Calendar operation in progress");
@@ -191,9 +191,9 @@ impl CalendarState {
         layout::window(anchor, mode)?;
         if matches!(
             action,
-            "calendar_folder" | "calendar_open" | "calendar_attach"
+            Action::CalendarFolder | Action::CalendarOpen | Action::CalendarAttach
         ) {
-            let path = if action == "calendar_attach" {
+            let path = if action == Action::CalendarAttach {
                 let Some(Data::List(paths)) = msg.get("paths") else {
                     bail!("Choose a calendar folder")
                 };
@@ -277,7 +277,7 @@ impl CalendarState {
         let id = text("calendar").to_owned();
         // A late folder read must never replace a newly selected remote calendar.
         self.local.job = None;
-        let is_read_only = action == "calendar_load";
+        let is_read_only = action == Action::CalendarLoad;
         if is_read_only && !refresh {
             let range = display_range(anchor, mode)?;
             if let Some((calendars, selected)) = self.remote.resolve(&account.email, &id) {
@@ -325,7 +325,7 @@ impl CalendarState {
             return Ok(true);
         }
         let op = match action {
-            "calendar_invite" | "calendar_accept" => {
+            Action::CalendarInvite | Action::CalendarAccept => {
                 let view = self
                     .view
                     .as_ref()
@@ -339,7 +339,7 @@ impl CalendarState {
                 let access = account
                     .write_access()
                     .context("This account is read-only; calendars are not changed")?;
-                if action == "calendar_accept" {
+                if action == Action::CalendarAccept {
                     Operation::Accept(
                         access,
                         view.events
@@ -370,7 +370,7 @@ impl CalendarState {
                     )
                 }
             },
-            "calendar_connect" => Operation::Connect(text("endpoint").to_owned()),
+            Action::CalendarConnect => Operation::Connect(text("endpoint").to_owned()),
             _ => bail!("Unknown calendar operation"),
         };
         self.start_remote_fetch(account, id, anchor, mode, op, None)?;
