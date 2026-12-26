@@ -4,8 +4,8 @@
 use {
     crate::value::lock,
     std::{
-        io::{Read, Write},
-        process::{Command, Stdio},
+        io::{self, Read, Write},
+        process::{Child, Command, Stdio},
         sync::{
             Arc, Mutex,
             atomic::{AtomicBool, Ordering},
@@ -19,6 +19,10 @@ use {
 /// How long output may stay open once the program has gone: something it
 /// started can hold the pipe for ever.
 const DRAIN: Duration = Duration::from_secs(1);
+/// How long a program may stay busy being written before it is given up on.
+const BUSY: Duration = Duration::from_secs(1);
+/// How long to wait before starting a busy program again.
+const BUSY_WAIT: Duration = Duration::from_millis(10);
 const SLOWEST_POLL: Duration = Duration::from_millis(20);
 /// The most output kept from a program, as the Node providers allowed git:
 /// past it the program is stopped, rather than held in memory whole.
@@ -93,6 +97,28 @@ impl Collected {
     }
 }
 
+/// Starts `command`, again a little later while its program is busy being
+/// written (`ETXTBSY`): pi being replaced by an update, or, in a process that
+/// starts others, one that forked while the file was open. Gives up at
+/// `until`, or once `stop` is set.
+pub(crate) fn spawn(command: &mut Command, until: Instant, stop: &AtomicBool) -> io::Result<Child> {
+    loop {
+        match command.spawn() {
+            Err(error)
+                if error.kind() == io::ErrorKind::ExecutableFileBusy
+                    && Instant::now() + BUSY_WAIT < until =>
+            {
+                thread::sleep(BUSY_WAIT);
+                // After the wait: nothing may start once told to stop.
+                if stop.load(Ordering::SeqCst) {
+                    return Err(error);
+                }
+            },
+            started => return started,
+        }
+    }
+}
+
 /// Runs `command`, with `input` on its stdin, for at most `timeout`.
 pub(crate) fn run(command: Command, input: Option<&str>, timeout: Duration) -> Ran {
     run_until(command, input, timeout, &AtomicBool::new(false))
@@ -125,7 +151,10 @@ fn run_within(
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = match command.spawn() {
+    // From before it starts: waiting for a busy program is part of its time.
+    let started = Instant::now();
+    let until = started + timeout;
+    let mut child = match spawn(&mut command, until.min(started + BUSY), stop) {
         Ok(child) => child,
         Err(error) => {
             return Ran {
@@ -150,7 +179,6 @@ fn run_within(
             .flatten()
             .any(Collected::over)
     };
-    let until = Instant::now() + timeout;
     let mut poll = Duration::from_millis(1);
     let mut failure = None;
     let ok = loop {
@@ -208,6 +236,7 @@ fn run_within(
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -260,6 +289,63 @@ mod tests {
         let ran = run_until(shell("exec sleep 30"), None, Duration::from_secs(30), &stop);
         assert!(started.elapsed() < Duration::from_secs(5));
         assert_eq!(ran.failure.as_deref(), Some("stopped"));
+    }
+
+    /// A script in `dir`, still open for writing: starting it is `ETXTBSY`
+    /// until the file is dropped.
+    #[cfg(target_os = "linux")]
+    fn busy(dir: &std::path::Path) -> (std::path::PathBuf, std::fs::File) {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("pi");
+        let mut file = std::fs::File::create(&path).unwrap();
+        file.write_all(b"#!/bin/sh\nprintf ready\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (path, file)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_program_still_being_written_starts_once_it_is_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, file) = busy(dir.path());
+        let writer = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(100));
+            drop(file);
+        });
+        let ran = run(Command::new(&path), None, Duration::from_secs(5));
+        writer.join().unwrap();
+        assert_eq!(ran.output(), Ok("ready".to_owned()));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_program_that_stays_busy_is_given_up_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, _file) = busy(dir.path());
+        let started = Instant::now();
+        let ran = run(Command::new(&path), None, Duration::from_millis(200));
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(ran.failure.unwrap().contains("busy"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_busy_program_is_not_started_once_told_to_stop() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, file) = busy(dir.path());
+        let stop = Arc::new(AtomicBool::new(false));
+        let later = Arc::clone(&stop);
+        let writer = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            later.store(true, Ordering::SeqCst);
+            // Long enough for the wait under way to end.
+            thread::sleep(Duration::from_millis(200));
+            drop(file);
+        });
+        let ran = run_until(Command::new(&path), None, Duration::from_secs(5), &stop);
+        writer.join().unwrap();
+        assert!(ran.failure.unwrap().contains("busy"));
+        assert!(ran.stdout.is_empty());
     }
 
     #[test]
