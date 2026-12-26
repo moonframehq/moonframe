@@ -36,6 +36,7 @@ type Props = {
 	chip: { icon: string?, label: string, msg: any }?,
 	suggested: any,
 	card: { key: string, element: any }?,
+	setup: { card: any, waits: string? }?,
 	above: { any }?,
 	no_agents: boolean?,
 	title: string?,
@@ -65,6 +66,8 @@ type State = {
 	pick: number,
 	seq: number,
 	error: string?,
+	-- A prompt was not sent, as there is no agent yet.
+	unsent: boolean?,
 	-- The answer whose suggestions were sent or put away, with its chat.
 	put_away: string?,
 	-- The chat whose Auto was told a draft is being written here.
@@ -256,8 +259,19 @@ local function add_suggested(state: State, suggested: any)
 	state.seq += 1
 end
 
+-- What stands in a new chat's way here, which another computer is not in.
+local function setup_of(props: Props, state: State): any
+	return if chat_id(props, state) == nil and host_of(props, state) == nil then props.setup else nil
+end
+
 -- Sends the draft: to the chat, or a new chat first.
 local function send_prompt(props: Props, state: State, text: string): { any }
+	local card = setup_of(props, state)
+	state.unsent = card ~= nil and card.waits ~= nil
+	if state.unsent then
+		state.draft = text
+		return {}
+	end
 	local prompt = string.gsub(text, "%s+$", "")
 	if prompt == "" then
 		-- A prompt carries files; it is never only files. They stay.
@@ -493,7 +507,7 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 	if compact then
 		box = chat_box {
 			field = field,
-			settings = { on or false, picker or false, settings },
+			settings = { on or false, picker or false, if setup_of(props, state) and #choices == 0 then ui.text { "No agent yet", class = "chat-box-quiet" } else settings },
 			typed = string.match(state.draft, "%S") ~= nil,
 			working = working,
 			accepts = accepts,
@@ -560,6 +574,7 @@ return component {
 		["chip"] = "what a new chat starts from, over the field like a file: { icon?, label, msg }, `msg` sent to the mod by its ×",
 		["suggested"] = "what the app's shell heard on `app/suggested`, { n, text, by }: an installed package's words for the box, which the user sends",
 		["card"] = "more under one row of the conversation, { key, element }: `key` is the row's in `app.chat`, such as a card for what a tool found",
+		["setup"] = "{ card, waits? }: an element in place of the empty chat, such as installing the agent it needs; with `waits`, why, nothing is sent meanwhile and the draft stays",
 		["above"] = "elements right over the message box, in a list, such as what another chat asks",
 		["no_agents"] = "leave running sub-agents out of the status line, for an app that shows a chat view's `subagents` itself",
 		["title"] = "the empty chat's heading (default \"Ask the agent\")",
@@ -854,7 +869,7 @@ end
 		local bottom: { any } = {}
 		if chat == nil and state.waiting == nil then
 			-- A suggestion may need all the room there is to show whole.
-			body = if state.from or state.offer then ui.column { grow = true } else empty_state(props, service)
+			body = if setup_of(props, state) then setup_of(props, state).card elseif state.from or state.offer then ui.column { grow = true } else empty_state(props, service)
 		else
 			local children: { any } = {}
 			local rows = (view and view.rows) or {}
@@ -949,6 +964,10 @@ end
 		end
 		if state.error then
 			table.insert(bottom, ui.text { state.error, size = "small", class = "agent-chat-error", wrap = true })
+		end
+		local blocked = setup_of(props, state)
+		if state.unsent and blocked and blocked.waits then
+			table.insert(bottom, ui.text { blocked.waits, size = "small", tone = "muted", wrap = true })
 		end
 		for _, element in props.above or {} do
 			table.insert(bottom, element)

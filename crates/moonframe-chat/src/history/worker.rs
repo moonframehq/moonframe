@@ -488,6 +488,11 @@ impl Worker {
                     |_| Ok(()),
                 )?;
                 there.ok_or("no such chat")?;
+                {
+                    let mut state = lock(&self.shared);
+                    state.kept.forget(named()?);
+                    state.unsaved = true;
+                }
                 self.forget(named()?)?;
                 json!({ "chat": value })
             },

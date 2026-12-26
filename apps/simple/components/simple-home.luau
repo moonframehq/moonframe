@@ -203,6 +203,7 @@ return component {
 			},
 		}
 		local chats = activity(service, state, props.chats)
+		local none = service.available ~= false and service.setup and service.setup.looked and #(service.agents or {}) == 0
 		return ui.column {
 			grow = true,
 			scroll = true,
@@ -218,6 +219,7 @@ return component {
 					ui.spacer(),
 					ui.button { "New chat", icon = "plus", variant = "primary", msg = "new" },
 				},
+				none and link("bot", "Set up an agent to start chatting", "new"),
 				props.extras and ui.region "home",
 				if wide then ui.row { align = "start", style = { gap = 44 }, chats, options } else ui.column { gap = "large", options, chats },
 			},

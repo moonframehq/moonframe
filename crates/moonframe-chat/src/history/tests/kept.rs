@@ -627,3 +627,32 @@ fn no_chat_is_gone_because_the_history_did_not_open() {
     );
     assert!(lock(&app.chats.state).kept.has("a"));
 }
+
+/// Whoever may drive chats closes only its own, loaded or not: another's stays
+/// kept.
+#[test]
+fn a_refused_close_leaves_a_chat_kept() {
+    use moonframe_providers::Native as _;
+    let dir = tempfile::tempdir().unwrap();
+    let settings = SETTINGS.replace(r#"["shell"]"#, r#"["shell", "other"]"#);
+    let mut app = App::open(dir.path(), &settings);
+    let id = app.start();
+    app.hear(&id, vec![user("Hi"), agent("Hello")], Status::Idle);
+    app.ask(json!({ "keep_chat": id, "on": true, "by": "crew" }));
+    for loaded in [true, false] {
+        if !loaded {
+            app.ask(json!({ "history": "recent" }));
+            lock(&app.chats.state).chats.clear();
+        }
+        let reply = format!("other-{loaded}");
+        let close = json!({ "close": id, "id": reply }).to_string();
+        app.chats.receive(&app.host, "other", message(&close));
+        let answer = app.until("the refusal", |app| {
+            (replies(&app.seen).into_iter()).find(|answer| answer["reply"] == reply)
+        });
+        assert_eq!(answer["error"], "no such chat", "{loaded}");
+        assert!(lock(&app.chats.state).kept.has(&id), "{loaded}");
+    }
+    assert_eq!(app.ask(json!({ "close": id }))["ok"], true);
+    assert!(!lock(&app.chats.state).kept.has(&id));
+}
