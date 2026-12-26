@@ -2712,8 +2712,8 @@ No WIT change is needed.
 ## Agents that manage the app
 
 An agent the app runs (`app.acp`, `app.chat`) can do what the user can, where
-a mod says so with `agents`. It gets three tools: `look`, `act` and
-`run`. Give every mod that shows or does something this field, so "hide
+a mod says so with `agents`. It gets four tools: `look`, `act`, `run` and
+`appear`. Give every mod that shows or does something this field, so "hide
 the sidebar" or "tick the first one" works by asking:
 
 ```lua
@@ -2738,7 +2738,14 @@ return mod {
 - `agents = true` alone is `{ view = true }`: enough for a mod whose controls
   have labels. Commands are for what takes several clicks or has no control.
 - `asks = true` for what deletes, sends or spends: the app shows the user a
-  dialog first, whatever the agent may do unasked.
+  dialog first, whatever the agent may do unasked. A control in the view says
+  it with its question, `ui.button { "Delete", msg = "delete", asks = "Delete
+  3 photos?" }`: a key or menu that sends the same message asks the same.
+- The user sees each `act` before it is done: the agent's own pointer goes to
+  the element, which scrolls into view and is outlined. Nothing is needed of
+  the mod. A click or key of theirs in that view pauses the agent, and a pill
+  at its foot has Pause and Stop. In a hidden window an act goes at once.
+  `appear` lets the agent choose its pointer's name, color and cursor.
 - Unset, agents can't touch the mod. Leave it unset for one that shows an
   agent's questions or sets how much it may do, or it would answer itself; such
   a mod is `guarded`, and may offer commands but not its view.
@@ -3619,6 +3626,21 @@ wait, then newest. Only
 text?, every?, pinned? }` (which keeps it too), `{ keep = memory }`, `{ forget = memory }`, `{ restore = memory }`,
 `{ search = "<words>" }` (with `found`, ids) and `{ look = true }`, which reads
 what other apps changed.
+
+`app.boards` (boards, native, the `boards` feature, crates/moonframe-boards):
+diagrams that several chats, and the user's other apps, show and change at
+once. `{ available, error? }`, and nothing of a board. Ship
+`providers/boards/provider.toml` as apps/simple does, and draw
+`use "diagram-board"` with `board = "<id>"` in place of `pages`. Agents get
+`board_list`, `board_open`, `board_read`, `board_change` and `board_undo`. The
+window of a chat may use the boards that chat made, and the user is asked for
+another's; `[settings] managers` may use all. A view of your own sends `{ watch
+= "<id>" }` and hears `{ board = { id, state = "ready", revision, view, items,
+removed } }`, then each change with `since`; it sends `{ change = { id, seen,
+ops } }`, `{ undo = "<new id>" }`, `{ redo = "<new id>" }` and `{ leave = true }`,
+and hears `{ changed = { id, revision | error } }`. `use "board-data"` holds all
+that. A change is refused where it would write over what its writer had not
+seen.
 
 **Listings.** List what has dates, names and titles with `use "listing"`, not
 rows of your own: from its `items`, or from a provider that searches

@@ -14,6 +14,8 @@ use {
 pub(super) enum Camera {
     // keep-sorted start
     Fit,
+    /// Fit again, unless the user panned or zoomed since the last fit.
+    KeepFit,
     ZoomBy(f32),
     ZoomTo(f32),
     // keep-sorted end
@@ -255,6 +257,8 @@ pub(super) fn props(props: &Data) -> Props {
         let seq = c.get("seq").cloned().unwrap_or(Data::Nil);
         let ask = if matches!(c.get("fit"), Some(Data::Bool(true))) {
             Camera::Fit
+        } else if matches!(c.get("keep_fit"), Some(Data::Bool(true))) {
+            Camera::KeepFit
         } else if let Some(by) = number(c, "zoom_by") {
             Camera::ZoomBy(by)
         } else {

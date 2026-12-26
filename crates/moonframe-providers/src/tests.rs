@@ -485,7 +485,12 @@ fn a_reload_restarts_only_providers_that_changed() {
     first.sort();
     assert_eq!(first, ["a", "b"]);
 
-    write(root, "providers/b/p.sh", "echo \"$$\"\nsleep 31\n");
+    // Another size too: written so soon, its time may be the first one's.
+    write(
+        root,
+        "providers/b/p.sh",
+        "echo \"$$\"\n# Changed.\nsleep 30\n",
+    );
     providers.reload();
     assert_eq!(started(), "b");
     let quiet = Instant::now();

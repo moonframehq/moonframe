@@ -1,0 +1,18 @@
+# Boards: diagrams that several chats, and the user's other Moonframe apps,
+# show and change at once. One file holds them all; the app that opened it
+# first keeps it, and the others ask that one.
+#
+# `app.boards = { available, error? }` says whether they work, and nothing
+# more, as every mod reads `app`. A chat's own window shows one with
+# `use "diagram-board"` and `board = "<id>"`, which sends `{ watch = "<id>" }`
+# and hears the board, then each change. Agents get tools to change them. A
+# chat uses the boards it made; for another chat's, the app asks the user. A
+# native provider: Rust built into the app (crates/moonframe-boards, the
+# `boards` feature).
+interval = 60.0
+kind     = "native"
+start    = "always"
+
+[settings]
+# Mods that may show every board and remove one: not the windows agents write.
+managers = ["shell"]

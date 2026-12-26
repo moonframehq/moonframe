@@ -200,7 +200,18 @@ not installed, with the first agent that is.
 - Diagrams are the app's `diagram-board`: ask for another and it opens as a tab
   beside the first, each with layers to show and hide. What you move, rename,
   draw or delete stays as the agent goes on; it sees the diagram as you left
-  it, and what you selected, so "make this one red" works.
+  it, and what you selected, so "make this one red" works. A diagram is on a
+  board, which other chats can open: say "open the order flow" in a new one, and
+  the app asks you, on a card in the chat, before it joins. Both windows then
+  show each change as it is made, by you or by either agent, and nobody writes
+  over what they have not seen: a change to the same thing is refused, and the
+  agent looks again. Undo takes back your own changes only. Two of your
+  Moonframe apps can show one board (`providers/boards`). A copy of a chat you
+  send holds its diagrams as they are then, which its reader can change.
+- When you ask the agent to do something in its window ("tick the first
+  three"), you see it: its own pointer goes to each thing, which scrolls into
+  view, before it clicks. Your mouse stays yours. Click there yourself and it
+  waits; a pill at the foot of the window has Pause and Stop.
 - Ask for an office for what you run and the window has pages: what waits on
   your decision, with your answers and what came of them (`decision-card`,
   `answer-row`), the goals (`goal-row`), who works on what, with a timeline to

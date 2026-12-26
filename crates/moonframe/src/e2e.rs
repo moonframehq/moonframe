@@ -11,6 +11,10 @@ mod activity_dispatch_bench;
 mod agent_chat;
 #[cfg(feature = "agent-map")]
 mod agent_map;
+#[cfg(any(feature = "acp", feature = "chat"))]
+mod agent_presence;
+#[cfg(any(feature = "acp", feature = "chat"))]
+mod agent_presence_bench;
 mod both_backends;
 mod carry_modifiers;
 mod carry_move_bench;

@@ -47,3 +47,28 @@ fn a_zoom_by_hand_stays_when_the_view_is_resized(cx: &mut TestAppContext) {
     cx.run_until_parked();
     view.read_with(cx, |view, _| assert_eq!(view.camera(), zoomed));
 }
+
+#[gpui_kit::test]
+fn a_kept_fit_takes_in_what_others_add_until_the_user_moves(cx: &mut TestAppContext) {
+    let (view, cx) = shown(cx, 500.);
+    let grow = |cx: &mut VisualTestContext, text: &str| {
+        let diagram: Diagram = moonframe_diagram::parse::mermaid::parse(text).expect("a diagram");
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.set_diagram(diagram, window, cx);
+                view.keep_fit(cx);
+            });
+        });
+        cx.run_until_parked();
+    };
+    grow(cx, "flowchart LR\n a --> b --> c --> d --> e --> f");
+    view.read_with(cx, |view, _| assert_eq!(view.camera(), whole(view, 500.)));
+
+    view.update(cx, |view, cx| view.zoom_to(2., cx));
+    let zoomed = view.read_with(cx, |view, _| view.camera());
+    grow(
+        cx,
+        "flowchart LR\n a --> b --> c --> d --> e --> f --> g --> h",
+    );
+    view.read_with(cx, |view, _| assert_eq!(view.camera(), zoomed));
+}

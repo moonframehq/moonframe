@@ -32,7 +32,7 @@ return mod {
 
 impl Window<'_> {
     /// The ref of the first element of the shell's view with `role` and `name`.
-    fn reference(&mut self, role: &str, name: &str) -> String {
+    pub(super) fn reference(&mut self, role: &str, name: &str) -> String {
         let app = self.app.clone();
         self.cx.read_entity(&app, |app, cx| {
             let tree = app.read_view(SHELL, &|_| true, cx).unwrap();
@@ -45,7 +45,7 @@ impl Window<'_> {
         })
     }
 
-    fn act(&mut self, reference: &str, act: ViewAct) {
+    pub(super) fn act(&mut self, reference: &str, act: ViewAct) {
         let app = self.app.clone();
         self.cx
             .update(|window, cx| {
