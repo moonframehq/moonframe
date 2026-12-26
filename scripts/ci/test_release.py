@@ -239,7 +239,7 @@ class SignApps(unittest.TestCase):
         "base64": "cat",
         "codesign": "",
         "ditto": '[[ $1 == -c ]] && touch "${@: -1}"; exit 0',
-        "hdiutil": 'touch "${@: -1}"',
+        "hdiutil": '[[ $3 != "$UNMADE" ]] && touch "${@: -1}"',
         "plutil": "scripts/release/version.sh",
         "security": "",
         "sleep": "",
@@ -255,13 +255,13 @@ class SignApps(unittest.TestCase):
                     [[ ${#images[@]} == 3 ]] && break
                     /bin/sleep 0.1
                 done
-                [[ ${#images[@]} == 3 ]] || { echo '{"status": "Alone"}'; exit 0; }
+                [[ ${#images[@]} == 3 ]] || { echo '{"status": "Alone"}'; echo "$name alone" >> "$LOG/calls"; exit 0; }
             fi
             if [[ $name == "$REJECTED" ]]; then echo '{"status": "Invalid"}'; else echo '{"status": "Accepted"}'; fi
         """,
     }
 
-    def sign(self, rejected=""):
+    def sign(self, rejected="", unmade=""):
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)
             for name in ("tools", "log", "bundle", "tmp"):
@@ -278,6 +278,7 @@ class SignApps(unittest.TestCase):
                 ["bash", "scripts/release/sign-apps.sh", root / "apps.tar", root / "out"], cwd=ROOT,
                 capture_output=True, text=True, timeout=60, env=os.environ | secrets | {
                     "MACOS_SIGNING_IDENTITY": "Developer ID Application: Test", "REJECTED": rejected,
+                    "UNMADE": unmade,
                     "LOG": str(root / "log"), "TMPDIR": str(root / "tmp"),
                     "PATH": f"{root / 'tools'}:{os.environ['PATH']}"})
             calls = (root / "log/calls").read_text() if (root / "log/calls").exists() else ""
@@ -298,6 +299,13 @@ class SignApps(unittest.TestCase):
             self.assertNotEqual(run.returncode, 0, rejected)
             self.assertEqual(made, [], rejected)
             self.assertIn(f"{rejected}: notarization was not accepted", run.stderr)
+
+    def test_one_that_cannot_be_made_stops_the_others(self):
+        run, made, calls = self.sign(unmade="Simple")
+        self.assertNotEqual(run.returncode, 0)
+        self.assertEqual(made, [])
+        # Left running, each would have given up on the third by itself.
+        self.assertNotIn("alone", calls)
 
 
 if __name__ == "__main__":

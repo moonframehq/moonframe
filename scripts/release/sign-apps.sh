@@ -28,9 +28,16 @@ original_keychains=()
 while IFS= read -r line; do
     [[ $line =~ \"(.*)\" ]] && original_keychains+=("${BASH_REMATCH[1]}")
 done < <(security list-keychains -d user)
+waits=() # the notarizations under way
 cleanup() {
-    local status=$?
+    local status=$? pid
     trap - EXIT
+    # They read files deleted below. Each is a shell and the command it runs.
+    for pid in ${waits[@]+"${waits[@]}"}; do
+        # shellcheck disable=SC2046 # one word for each process
+        kill "$pid" $(pgrep -P "$pid") 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+    done
     security list-keychains -d user -s "${original_keychains[@]}" || status=1
     [[ ! -e $keychain ]] || security delete-keychain "$keychain" || status=1
     rm -rf -- "$tmp"
@@ -98,7 +105,6 @@ notarize "$tmp/apps.zip"
 # Each still starts as soon as it is made, one after the other: hdiutil
 # fails now and then when two run together.
 images=()
-waits=()
 for app in "${apps[@]}"; do
     apple stapler staple "$app"
     spctl --assess --type execute --verbose=2 "$app"
@@ -114,6 +120,7 @@ failed=0
 for pid in "${waits[@]}"; do
     wait "$pid" || failed=1
 done
+waits=()
 [[ $failed == 0 ]] || { echo "not every disk image was notarized" >&2; exit 1; }
 
 for staged in "${images[@]}"; do
