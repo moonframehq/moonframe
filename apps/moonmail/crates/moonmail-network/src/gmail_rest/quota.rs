@@ -242,40 +242,51 @@ pub(crate) fn parse_retry_after(header: Option<&str>, attempt: u32) -> Duration 
 mod tests {
     use {
         super::*,
-        std::sync::{Arc, Mutex as StdMutex},
+        std::sync::{Arc, mpsc},
     };
+
+    /// Fill the bucket by hand, so no test outcome depends on elapsed time.
+    fn grant(limiter: &QuotaLimiter) {
+        let mut guard = limiter
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.tokens = guard.capacity;
+        limiter.wakeup.notify_all();
+    }
 
     #[test]
     fn now_lane_preempts_background_under_contention() -> Result<()> {
-        // Capacity 60, refills 600 units/sec (1 unit per 1.67ms) so the test finishes fast.
-        let limiter = Arc::new(QuotaLimiter::with_rate(60.0, 600.0));
-        // Drain initial bucket completely.
+        const TIMEOUT: Duration = Duration::from_secs(30);
+        // The bucket practically never refills by itself: only `grant` lets a request through.
+        let limiter = Arc::new(QuotaLimiter::with_rate(60.0, 0.0));
         limiter.acquire(Lane::Background, 60, &|| false)?;
-        let order = Arc::new(StdMutex::new(Vec::new()));
 
-        let bg_limiter = Arc::clone(&limiter);
-        let bg_order = Arc::clone(&order);
-        let bg = std::thread::spawn(move || {
-            let res = bg_limiter.acquire(Lane::Background, 60, &|| false);
-            if res.is_ok()
-                && let Ok(mut log) = bg_order.lock()
-            {
-                log.push("background");
-            }
-            res
-        });
-
-        // Let background enter wait, then submit an interactive Now request.
-        std::thread::sleep(Duration::from_millis(15));
-        limiter.acquire(Lane::Now, 60, &|| false)?;
-        if let Ok(mut log) = order.lock() {
-            log.push("now");
+        let (acquired, order) = mpsc::channel();
+        for lane in [Lane::Background, Lane::Now] {
+            let limiter = Arc::clone(&limiter);
+            let acquired = acquired.clone();
+            let (polled, waiting) = mpsc::channel();
+            std::thread::spawn(move || {
+                // `acquire` calls `stop` with the state locked and only unlocks it to wait,
+                // so after the first call `grant` always finds this request waiting.
+                let result = limiter.acquire(lane, 60, &|| {
+                    let _ = polled.send(());
+                    false
+                });
+                let _ = acquired.send(result.map(|()| lane));
+            });
+            assert!(waiting.recv_timeout(TIMEOUT).is_ok());
         }
-        let _ = bg.join();
-        let recorded = order
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        assert_eq!(recorded.as_slice(), &["now", "background"]);
+
+        // Each grant covers exactly one request.
+        grant(&limiter);
+        assert!(matches!(order.recv_timeout(TIMEOUT), Ok(Ok(Lane::Now))));
+        grant(&limiter);
+        assert!(matches!(
+            order.recv_timeout(TIMEOUT),
+            Ok(Ok(Lane::Background))
+        ));
         Ok(())
     }
 
