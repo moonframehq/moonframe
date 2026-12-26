@@ -4908,7 +4908,7 @@ A whole mod using it, with state: `app/components/demos/timeline.luau`.
 | `cards` | which group draws each diagram's card, its id to the group's `key`: a chat passes the first group to show it, so a diagram draws once however many groups change it |
 | `chat` | the chat's id, which with the group's `key` names those lines |
 | `diagrams` | `app.diagrams.diagrams`: the diagrams its `diagram_*` calls showed (`group.diagrams`, each drawn while the run that showed it here is its latest writer) draw as cards, open or folded, in place of the calls |
-| `group` | a `ToolGroup` from `app.chat`: { key, title, status ("running" "done" "failed"), count, failed, current?, files = { { path, added?, removed?, new } }, more, diagrams? = { { id, run? } }, items = { { type = "tool", id, kind, title, status, detail?, output_key?, files, steps } or { type = "thought", gist, text } } } |
+| `group` | a `ToolGroup` from `app.chat`: { key, title, status ("running" "done" "failed"), count, failed, current?, files = { { path, added?, removed?, new } }, more, diagrams? = { { id, run? } }, items = { { type = "tool", id, kind, title, status, detail?, output_key?, files, more_files?, steps } or { type = "thought", gist, text } } } |
 | `inspect` | enable clicking a detail to send { inspect, page, fetch } or { close_output = true } |
 | `memories` | `app.memories`: its `memory_*` calls draw as quiet lines (`memory-lines`), in place of the group when it has no others |
 | `msg` | message a click on the header sends (the mod flips `open`) |

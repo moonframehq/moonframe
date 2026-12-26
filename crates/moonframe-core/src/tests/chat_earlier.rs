@@ -168,6 +168,146 @@ fn rows_the_view_lets_go_of_meanwhile_can_be_shown() {
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
 
+/// Answers the one page asked for with `rows`; where it was to end.
+fn answer(ws: &mut Workspace, rows: Data) -> String {
+    let asked = ws.take_outbox();
+    let [(_, _, msg)] = &asked[..] else {
+        panic!("asked once: {asked:?}");
+    };
+    let Some(Data::String(before)) = msg.get("earlier") else {
+        panic!("no row named")
+    };
+    let answer = Data::map([
+        ("reply", msg.get("id").unwrap().clone()),
+        ("ok", true.into()),
+        ("rows", rows),
+        ("more", true.into()),
+    ]);
+    ws.send("provider:chat", EARLIER, answer);
+    before.to_string()
+}
+
+#[test]
+fn a_page_that_comes_back_shorter_is_filled_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = app(dir.path(), 400..600);
+    for _ in 0..5 {
+        click(&mut ws, "earlier");
+    }
+    assert_eq!(read(&ws), range(100, 340));
+    // The chat let go of the rows before 371 since, so its transcript has
+    // only the end of the page that went.
+    ws.send(EARLIER, EARLIER, "later".into());
+    assert_eq!(answer(&mut ws, rows(371..400)), "e400");
+    // The rest is asked for by itself, before anything shows.
+    assert_eq!(read(&ws), range(100, 340));
+    assert_eq!(answer(&mut ws, rows(311..371)), "e371");
+    assert_eq!(read(&ws), range(160, 371));
+    assert!(says(&ws, "messages between"));
+    click(&mut ws, "later");
+    assert_eq!(read(&ws), range(220, 400));
+    assert!(!says(&ws, "messages between"));
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
+fn a_group_that_spans_where_the_pages_end_takes_the_place_of_its_part() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = app(dir.path(), 400..600);
+    for _ in 0..5 {
+        click(&mut ws, "earlier");
+    }
+    // The pages end with e339, and the row e338 now goes on to e344.
+    ws.send(EARLIER, EARLIER, "later".into());
+    let (Data::List(mut back), Data::List(after)) = (rows(330..339), rows(345..400)) else {
+        unreachable!()
+    };
+    back.extend(after);
+    answer(&mut ws, Data::List(back));
+    let mut wanted = range(160, 339);
+    wanted.extend(345..400);
+    assert_eq!(read(&ws), wanted);
+}
+
+#[test]
+fn rows_between_that_were_not_kept_are_said_to_be_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = app(dir.path(), 400..600);
+    for _ in 0..5 {
+        click(&mut ws, "earlier");
+    }
+    ws.send(EARLIER, EARLIER, "later".into());
+    assert_eq!(answer(&mut ws, rows(371..400)), "e400");
+    assert_eq!(answer(&mut ws, rows(0..0)), "e371");
+    assert!(says(&ws, "The messages between were not kept"));
+    // Those after them still come.
+    click(&mut ws, "later");
+    assert!(read(&ws).ends_with(&range(371, 400)));
+    assert!(!says(&ws, "messages between"));
+}
+
+#[test]
+fn the_output_of_an_older_call_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = app(dir.path(), 100..300);
+    ws.send(EARLIER, EARLIER, "earlier".into());
+    let call = |key: &str, output: Option<&str>| {
+        let mut call = vec![
+            ("type", "tool".into()),
+            ("id", key.into()),
+            ("kind", "execute".into()),
+            ("title", "cargo test".into()),
+            ("status", "done".into()),
+            ("detail", "the end of it".into()),
+            ("more_files", Data::Integer(60)),
+        ];
+        call.extend(output.map(|key| ("output_key", key.into())));
+        Data::map(call)
+    };
+    let group = Data::map([
+        ("type", "tools".into()),
+        ("key", "e90".into()),
+        ("title", "Ran 2 commands".into()),
+        ("status", "done".into()),
+        ("count", Data::Integer(2)),
+        (
+            "items",
+            Data::List(vec![call("a", Some("e90")), call("b", None)]),
+        ),
+    ]);
+    answer(&mut ws, Data::List(vec![group]));
+    ws.send(EARLIER, EARLIER, Data::map([("fold", "e90".into())]));
+    assert!(says(&ws, "Expand output"));
+    assert!(says(&ws, "60 more files"));
+    let inspect = |key: &str, fetch: bool| {
+        Data::map([
+            ("inspect", key.into()),
+            ("page", Data::Integer(0)),
+            ("fetch", fetch.into()),
+        ])
+    };
+    ws.send(EARLIER, EARLIER, inspect("e90", true));
+    let asked = ws.take_outbox();
+    let [(_, _, msg)] = &asked[..] else {
+        panic!("asked once: {asked:?}");
+    };
+    assert_eq!(msg.get("tool_output"), Some(&"e90".into()));
+    assert_eq!(msg.get("chat"), Some(&"c".into()));
+    let answer = Data::map([
+        ("reply", msg.get("id").unwrap().clone()),
+        ("ok", true.into()),
+        ("text", "all of the output".into()),
+        ("more", true.into()),
+    ]);
+    ws.send("provider:chat", EARLIER, answer);
+    assert!(says(&ws, "all of the output") && says(&ws, "Collapse output"));
+    // One read from disk has only the end that came with it.
+    ws.send(EARLIER, EARLIER, inspect("b", false));
+    assert!(ws.take_outbox().is_empty());
+    assert!(!says(&ws, "all of the output") && says(&ws, "Collapse output"));
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
 #[test]
 fn a_page_that_fails_says_so_and_may_be_asked_again() {
     let dir = tempfile::tempdir().unwrap();

@@ -19,6 +19,8 @@ type State = {
 	more: boolean?,
 	missing: boolean?,
 	folds: { [string]: boolean },
+	-- The call whose whole output shows, as `tool-group` takes it.
+	output: any,
 	error: string?,
 }
 
@@ -54,7 +56,7 @@ local function row_element(row: any, state: State, props: Props): any
 		local label = if row.gist ~= "" then row.gist else "Thought"
 		return ui.column { key = row.key, thinking { label = label, open = open, text = row.text, msg = { fold = row.key } } }
 	elseif row.type == "tools" then
-		return ui.column { key = row.key, tool_group { group = row, open = open, msg = { fold = row.key } } }
+		return ui.column { key = row.key, tool_group { group = row, open = open, inspect = true, output = state.output, msg = { fold = row.key } } }
 	elseif row.type == "notice" or row.type == "handoff" then
 		local icon = if row.to == nil then nil elseif table.find(AGENTS, row.to) then `agent-{row.to}` else "bot"
 		return chat_notice { key = row.key, row = row, icon = icon, open = open }
@@ -82,36 +84,72 @@ local function gap(state: State, props: Props): string?
 	return state.later[#state.later] or props.first
 end
 
--- Puts the page before `before`, newer than those held, after them.
-local function append(state: State, before: string, rows: { any })
+-- Where in the conversation the row `key` names is.
+local function place(key: string): number
+	return tonumber(string.sub(key, 2)) or 0
+end
+
+-- The first of `rows` that goes after the pages held: the one where they
+-- end, or the group of calls that spans it, which then replaces the part of
+-- it they have. Nil when `rows` do not reach back to them.
+local function joins(state: State, rows: { any }): number?
 	local newest = state.pages[#state.pages]
-	local from = 1
-	if #state.later > 0 then
-		table.remove(state.later)
-	elseif newest then
-		-- Whether it reaches back to what is held.
-		local meets = false
-		for index, row in rows do
-			if row.key == newest.before then
-				from, meets = index, true
-				break
-			end
+	if newest == nil then
+		return 1
+	end
+	local from: number? = nil
+	for index, row in rows do
+		if place(row.key) > place(newest.before) then
+			break
 		end
-		if not meets then
-			-- Too much came between: this page is where to read from now.
-			state.pages, state.more, state.missing = {}, true, nil
+		from = index
+	end
+	while from and newest and place(newest.rows[#newest.rows].key) >= place(rows[from].key) do
+		table.remove(newest.rows)
+		if #newest.rows == 0 then
+			table.remove(state.pages)
+			newest = state.pages[#state.pages]
 		end
 	end
+	return from
+end
+
+-- Puts the page before `before`, newer than those held, after them. Answers
+-- with the row before which to ask for more, when rows between are missing.
+local function append(state: State, before: string, rows: { any }): string?
+	local newest = state.pages[#state.pages]
+	if #rows == 0 then
+		if newest then
+			-- Nothing is left to read there: go on after it.
+			newest.before = before
+			state.error = "The messages between were not kept"
+		end
+		if state.later[#state.later] == before then
+			table.remove(state.later)
+		end
+		return nil
+	end
+	local from = joins(state, rows)
+	if from == nil then
+		if #state.later > 0 then
+			-- A page that went may come back shorter, as the chat let go of
+			-- rows meanwhile: the rest first, then this one again.
+			table.insert(state.later, rows[1].key)
+			return rows[1].key
+		end
+		-- Too much came between: this page is where to read from now.
+		state.pages, state.more, state.missing = {}, true, nil
+		from = 1
+	end
+	table.remove(state.later)
 	local page: Page = { before = before, rows = {} }
-	table.move(rows, from, #rows, 1, page.rows)
-	if #page.rows == 0 then
-		return
-	end
+	table.move(rows, from :: number, #rows, 1, page.rows)
 	table.insert(state.pages, page)
 	if #state.pages > PAGES then
 		table.remove(state.pages, 1)
 		state.more, state.missing = true, nil
 	end
+	return nil
 end
 
 local function prepend(state: State, before: string, rows: { any })
@@ -177,6 +215,22 @@ return component {
 			return nil
 		elseif msg.fold then
 			state.folds[msg.fold] = not state.folds[msg.fold]
+		elseif msg.close_output then
+			state.output = nil
+		elseif msg.inspect then
+			local page = msg.page or 0
+			state.output = { key = msg.inspect, page = page, fetch = msg.fetch == true }
+			if msg.fetch then
+				local request = { tool_output = msg.inspect, page = page, chat = props.chat, id = { output = msg.inspect, page = page } }
+				return state, { { to = props.to or "provider:chat", msg = request } }
+			end
+		elseif type(msg.reply) == "table" and msg.reply.output then
+			local output = state.output
+			-- Refused, as when the chat let go of it since, the end of it
+			-- that came with the row still shows.
+			if msg.ok and output and output.key == msg.reply.output and output.page == msg.reply.page then
+				output.text, output.more = msg.text, msg.more
+			end
 		elseif msg.msg == "link" then
 			return state, { { to = "parent", msg = { msg = "link", url = msg.url } } }
 		elseif type(msg.reply) == "table" and msg.reply.earlier then
@@ -190,7 +244,10 @@ return component {
 				return state
 			end
 			if asked.later then
-				append(state, asked.before, msg.rows)
+				local rest = append(state, asked.before, msg.rows)
+				if rest then
+					return ask(rest, true)
+				end
 			else
 				prepend(state, asked.before, msg.rows)
 				state.more, state.missing = msg.more, msg.missing

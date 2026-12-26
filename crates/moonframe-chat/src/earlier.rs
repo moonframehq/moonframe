@@ -12,7 +12,7 @@
 use {
     crate::{Phase, State, lock, room, send, send_command},
     herdr_chat_protocol::{Command, CommandId, Entry, EntryId},
-    moonframe_chat_view::{Limits, Page, page},
+    moonframe_chat_view::{Limits, Page, Row, ToolItem, page},
     moonframe_providers::Handle,
     serde_json::{Value, json},
     std::sync::Mutex,
@@ -28,6 +28,9 @@ const LIMITS: Limits = Limits {
 };
 /// The values a page's rows may take, of `moonframe_providers::MAX_ENTRIES`.
 const MAX_VALUES: usize = 8_000;
+/// The files one call of a group names, and the diagrams a group does, where
+/// a row alone would take more values than that.
+const MAX_FILES: usize = 40;
 /// The most entries asked of the program at a time.
 const ENTRIES: u32 = 200;
 
@@ -82,7 +85,19 @@ pub(crate) fn arrived(
     let Some(pending) = state.pending.remove(&command) else {
         return;
     };
-    let page = page(entries, EntryId(u64::MAX), has_more, &LIMITS);
+    let mut page = page(entries, EntryId(u64::MAX), has_more, &LIMITS);
+    // The original output of a call is read from the transcript here, which
+    // no longer has these.
+    for row in &mut page.rows {
+        let Row::Tools(group) = row else {
+            continue;
+        };
+        for item in &mut group.items {
+            if let ToolItem::Tool(tool) = item {
+                tool.output_key = None;
+            }
+        }
+    }
     // Asking again with nothing older to name would only answer the same.
     let more = (page.more || has_more) && !page.rows.is_empty();
     let mut answer = answer(&pending.chat, page, more, trimmed && !more);
@@ -97,8 +112,12 @@ fn answer(chat: &str, page: Page, more: bool, missing: bool) -> Value {
     let mut rows: Vec<Value> = Vec::new();
     let count = page.rows.len();
     for row in page.rows.into_iter().rev() {
-        let row = serde_json::to_value(row).unwrap_or_default();
-        let size = room::values(&row);
+        let mut row = serde_json::to_value(row).unwrap_or_default();
+        let mut size = room::values(&row);
+        if size > MAX_VALUES {
+            cut(&mut row);
+            size = room::values(&row);
+        }
         // The rest comes with the next page.
         if size > left && !rows.is_empty() {
             break;
@@ -109,6 +128,26 @@ fn answer(chat: &str, page: Page, more: bool, missing: bool) -> Value {
     rows.reverse();
     let more = more || rows.len() < count;
     json!({ "chat": chat, "rows": rows, "more": more, "missing": missing && !more })
+}
+
+/// Cuts the lists within a group of calls that have no bound of their own; a
+/// call counts the files it no longer names as `more_files`.
+fn cut(row: &mut Value) {
+    if let Some(diagrams) = row.get_mut("diagrams").and_then(Value::as_array_mut) {
+        diagrams.truncate(MAX_FILES);
+    }
+    let items = row.get_mut("items").and_then(Value::as_array_mut);
+    for item in items.into_iter().flatten() {
+        let Some(files) = item.get_mut("files").and_then(Value::as_array_mut) else {
+            continue;
+        };
+        let more = files.len().saturating_sub(MAX_FILES);
+        if more == 0 {
+            continue;
+        }
+        files.truncate(MAX_FILES);
+        item["more_files"] = json!(more);
+    }
 }
 
 #[cfg(test)]

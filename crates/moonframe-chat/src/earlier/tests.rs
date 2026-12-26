@@ -78,39 +78,61 @@ fn only_the_module_whose_chat_it_is_reads_it() {
     assert!(asks(&shared, "nonsense").is_err());
 }
 
+/// The call `id`, which changed `files` files.
+fn call(id: u64, files: usize) -> Entry {
+    use herdr_chat_protocol::{Tool, ToolContent, ToolKind, ToolStatus};
+    let mut content: Vec<_> = (0..files)
+        .map(|file| ToolContent::Diff {
+            new: "one\n".into(),
+            old: None,
+            path: format!("src/{id}/{file}.rs"),
+        })
+        .collect();
+    content.push(ToolContent::Text { text: "ok".into() });
+    Entry {
+        id: EntryId(id),
+        kind: EntryKind::Tool(Tool {
+            call_id: format!("t{id}"),
+            content,
+            kind: ToolKind::Edit,
+            locations: Vec::new(),
+            parent: None,
+            started_ms: Some(1),
+            status: ToolStatus::Completed,
+            title: "Edit".into(),
+        }),
+    }
+}
+
 #[test]
 fn a_page_stays_within_the_values_a_message_holds() {
-    use herdr_chat_protocol::{Tool, ToolContent, ToolKind, ToolStatus};
     // Groups of calls that each changed files, between prompts.
-    let entries = (1..2_000).map(|id| Entry {
-        id: EntryId(id),
-        kind: if id % 26 == 0 {
-            said(id..id + 1).remove(0).kind
-        } else {
-            EntryKind::Tool(Tool {
-                call_id: format!("t{id}"),
-                content: vec![
-                    ToolContent::Diff {
-                        new: "one\n".into(),
-                        old: None,
-                        path: format!("src/{id}.rs"),
-                    },
-                    ToolContent::Text { text: "ok".into() },
-                ],
-                kind: ToolKind::Edit,
-                locations: Vec::new(),
-                parent: None,
-                started_ms: Some(1),
-                status: ToolStatus::Completed,
-                title: "Edit".into(),
-            })
-        },
+    let entries = (1..2_000).map(|id| match id % 26 {
+        0 => said(id..id + 1).remove(0),
+        _ => call(id, 1),
     });
     let shared = state(entries.collect(), false);
     let answer = asks(&shared, "e2000").unwrap().unwrap();
     assert_eq!(answer["more"], true);
     assert!(room::values(&answer) < moonframe_providers::MAX_ENTRIES);
     assert!(moonframe_providers::from_json(&answer).is_ok());
+}
+
+#[test]
+fn a_group_too_large_for_a_message_names_fewer_files() {
+    let mut entries: Vec<_> = (1..25).map(|id| call(id, 100)).collect();
+    entries.extend(said(25..26));
+    let shared = state(entries, false);
+    let answer = asks(&shared, "e25").unwrap().unwrap();
+    assert_eq!(keys(&answer), ["e1"]);
+    assert!(moonframe_providers::from_json(&answer).is_ok());
+    let items = answer["rows"][0]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 24);
+    for item in items {
+        assert_eq!(item["files"].as_array().unwrap().len(), MAX_FILES);
+        assert_eq!(item["more_files"], 100 - MAX_FILES);
+        assert!(item["output_key"].is_string());
+    }
 }
 
 #[test]
@@ -193,7 +215,13 @@ fn rows_the_transcript_let_go_of_come_from_the_program() {
         for message in [
             ServerMessage::History {
                 id,
-                entries: said(page.clone()),
+                entries: page
+                    .clone()
+                    .map(|id| match id {
+                        1 => call(id, 1),
+                        _ => said(id..id + 1).remove(0),
+                    })
+                    .collect(),
                 has_more,
                 trimmed: !has_more,
             },
@@ -206,8 +234,13 @@ fn rows_the_transcript_let_go_of_come_from_the_program() {
         let replies = replies(&seen);
         let mut of = replies.iter().filter(|reply| reply["reply"] == tag);
         let reply = of.next().unwrap();
-        let wanted: Vec<_> = page.map(|id| format!("e{id}")).collect();
+        let wanted: Vec<_> = page.clone().map(|id| format!("e{id}")).collect();
         assert_eq!(keys(reply), wanted);
+        if page.start == 1 {
+            let read = &reply["rows"][0]["items"][0];
+            assert_eq!(read["detail"], "ok");
+            assert!(read.get("output_key").is_none(), "nothing has the rest");
+        }
         assert_eq!(
             (&reply["ok"], &reply["action"]),
             (&json!(true), &json!("earlier"))
