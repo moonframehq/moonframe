@@ -22,6 +22,7 @@ local simple_body = use "simple-body"
 local simple_helpers = use "simple-helpers"
 local simple_panes = use "simple-panes"
 local simple_question = use "simple-question"
+local simple_told = use "simple-told"
 local status_line = use "status-line"
 local work_chats = use "work-chats"
 local work: any = work_chats { data = true }
@@ -210,6 +211,17 @@ end
 local function versions_of(app: any, chat: Chat): any
 	return app.chat and app.chat.versions and app.chat.versions[`window-{chat.window}`]
 end
+
+-- The chat shown, if it has started.
+local function current(state: State): Chat?
+	for _, chat in state.chats do
+		if chat.n == state.current then
+			return chat
+		end
+	end
+	return nil
+end
+
 -- What an agent is told of the app as it shows.
 local function tells(state: State, app: any): any
 	local chats: { any } = {}
@@ -231,54 +243,17 @@ local function tells(state: State, app: any): any
 		table.insert(apps, { id = id, title = found.title, kept = found.kept, shown = id == state.app })
 	end
 	local told: { [string]: any } = { apps = apps, chats = chats, list_open = state.history, window_hidden = state.alone, saved_uis = app.chat and app.chat.saved, opens_with = state.start }
-	local folders: { any } = {}
-	for _, folder in (app.chat and app.chat.history and app.chat.history.folders) or {} do
-		table.insert(folders, { id = folder.id, name = folder.name })
+	local more: any = simple_told { app = app }
+	local shown = current(state)
+	if shown then
+		local placed = state.placed[shown.chat]
+		told.views = if placed then placed.views else {}
+		more = simple_told { app = app, live = record(app, shown.chat), versions = versions_of(app, shown) }
 	end
-	told.folders = folders
-	if app.mcp and app.mcp.available then
-		local servers: { any } = {}
-		for _, server in app.mcp.servers or {} do
-			table.insert(servers, { name = server.name, state = server.state, tools = server.tools })
-		end
-		local presets: { any } = {}
-		for _, preset in app.mcp.presets or {} do
-			if not preset.added then
-				table.insert(presets, { id = preset.id, name = preset.name })
-			end
-		end
-		told.mcp = { servers = servers, presets = presets }
-	end
-	for _, chat in state.chats do
-		if chat.n == state.current then
-			local placed = state.placed[chat.chat]
-			told.views = if placed then placed.views else {}
-			local live = record(app, chat.chat)
-			local versions = versions_of(app, chat)
-			told.versions = versions and versions.list
-			for _, name in { "model", "effort" } do
-				local control = live and live.view and live.view[name]
-				if control then
-					local choices: { any } = {}
-					for _, choice in control.choices or {} do
-						table.insert(choices, { id = choice.id, name = choice.name })
-					end
-					told[name] = { current = control.current, choices = choices }
-				end
-			end
-		end
+	for name, value in more do
+		told[name] = value
 	end
 	return told
-end
-
--- The chat shown, if it has started.
-local function current(state: State): Chat?
-	for _, chat in state.chats do
-		if chat.n == state.current then
-			return chat
-		end
-	end
-	return nil
 end
 
 -- What the user is asked before an agent does one of those that ask.
@@ -662,16 +637,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg.topic == "simple/go" or msg.go then -- components/app-go checks it; a window's ask is kept, so cleared
 		return state, { { to = "app-go#go", msg = msg.go or msg.value }, msg.value and { to = "topic:simple/go", msg = false } or nil }
 	elseif msg.topic == "work/ask" then
-		local kept, text = work.ask(state, msg.value)
-		if not kept and not text then return state, nil end
-		local sends: { any } = if kept then open(state, { window = kept.window, chat = kept.chat }, true) else { { to = "app:grow", msg = CHAT } }
-		if text then
-			fresh(state)
-			state.history, state.roomy = false, true
-			state.suggested = { n = (if state.suggested then state.suggested.n else 0) + 1, seat = state.last + 1, text = text, by = "your list", key = msg.value.key }
-		end
-		table.insert(sends, { to = "topic:work/ask", msg = false }) -- a topic is kept, so cleared
-		return state, sends
+		return state, work.hear(state, msg.value, { open = open, fresh = fresh, size = CHAT })
 	elseif msg.topic == "app/suggested" then
 		local last = state.suggested
 		-- For the new chat, if none is shown: a copy or an example may be over it.

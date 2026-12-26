@@ -56,6 +56,27 @@ local function ask(state: any, value: any): (Kept?, string?)
 	return kept, if kept then nil else readable(value.text)
 end
 
+-- Does what a list asks, with the shell's own ways to show a chat or a new
+-- one: what the shell is to send.
+local function hear(state: any, value: any, shell: { open: any, fresh: any, size: any }): { any }?
+	local kept, text = ask(state, value)
+	if not kept and not text then
+		return nil
+	end
+	local sends: { any }
+	if kept then
+		sends = shell.open(state, { window = kept.window, chat = kept.chat }, true)
+	else
+		sends = { { to = "app:grow", msg = shell.size } }
+		shell.fresh(state)
+		state.history, state.roomy = false, true
+		state.suggested = { n = (if state.suggested then state.suggested.n else 0) + 1, seat = state.last + 1, text = text, by = "your list", key = value.key }
+	end
+	-- A topic is kept, so it is cleared.
+	table.insert(sends, { to = "topic:work/ask", msg = false })
+	return sends
+end
+
 -- What tells the lists which items have a chat.
 local function told(state: any): any
 	local chats: { [string]: string } = {}
@@ -95,7 +116,7 @@ local function forget(state: any, chat: string): boolean
 	return false
 end
 
-local all = { ask = ask, told = told, started = started, forget = forget }
+local all = { hear = hear, told = told, started = started, forget = forget }
 
 return component {
 	title = "Work Chats",
