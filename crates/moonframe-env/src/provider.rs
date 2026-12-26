@@ -4,17 +4,26 @@
 
 use {
     crate::{
-        share,
+        forget, share,
         var::{MAX_VARS, Scope, Var, check_name, check_value, dotenv},
     },
     moonframe_core::Data,
     moonframe_providers::{Handle, Mods, Native, to_json},
     secrecy::{ExposeSecret as _, SecretString},
     serde_json::{Value, json},
+    std::sync::atomic::{AtomicU64, Ordering},
 };
 
 /// The secret the record is kept as.
 const NAME: &str = "env";
+
+/// Most bytes the record takes as the secrets store keeps it, a JSON string
+/// in an object: the store keeps 64 KiB a provider, its name and braces in.
+const MAX_KEPT: usize = 64 * 1024 - 256;
+
+/// Tells provider instances apart, so one stopping never takes back what a
+/// newer one shared.
+static INSTANCES: AtomicU64 = AtomicU64::new(1);
 
 pub fn native() -> Box<dyn Native> {
     Box::new(Env::new(None))
@@ -50,6 +59,8 @@ impl Keep for Secrets {
 }
 
 pub(crate) struct Env {
+    /// This instance, for [`share`] and [`forget`].
+    owner: u64,
     keep: Option<Box<dyn Keep>>,
     pub(crate) vars: Vec<Var>,
     next: u64,
@@ -65,6 +76,7 @@ impl Env {
     /// `keep` stands in for the provider's own secrets.
     pub(crate) fn new(keep: Option<Box<dyn Keep>>) -> Self {
         Self {
+            owner: INSTANCES.fetch_add(1, Ordering::Relaxed),
             keep,
             vars: Vec::new(),
             next: 1,
@@ -106,7 +118,7 @@ impl Env {
 
     /// Shares the change for launches, and keeps it.
     fn changed(&mut self) {
-        share(&self.vars);
+        share(self.owner, &self.vars);
         self.unsaved = self.save().err();
         if let Some(error) = &self.unsaved {
             tracing::warn!("env: not saved: {error}");
@@ -120,9 +132,28 @@ impl Env {
         let Some(keep) = &self.keep else {
             return Ok(());
         };
+        keep.save(&SecretString::from(self.record()))
+    }
+
+    fn record(&self) -> String {
         let vars: Vec<Value> = self.vars.iter().map(Var::to_kept).collect();
-        let record = json!({ "vars": vars, "next": self.next });
-        keep.save(&SecretString::from(record.to_string()))
+        json!({ "vars": vars, "next": self.next }).to_string()
+    }
+
+    /// Takes a change made since `before` when the store can keep it all;
+    /// puts `before` back when it can't, as a saved change it would lose.
+    fn commit(&mut self, before: Vec<Var>) -> Result<(), String> {
+        let kept = Value::String(self.record()).to_string().len();
+        if kept > MAX_KEPT {
+            self.vars = before;
+            return Err(format!(
+                "the variables would take {} KiB, more than the {} KiB kept; remove some first",
+                kept.div_ceil(1024),
+                MAX_KEPT / 1024
+            ));
+        }
+        self.changed();
+        Ok(())
     }
 
     pub(crate) fn snapshot(&self) -> Value {
@@ -159,7 +190,11 @@ impl Env {
             return asked.then(|| json!({ "error": error }));
         }
         if message["save"].is_object() {
-            return Some(match self.save_one(&message["save"]) {
+            let before = self.vars.clone();
+            let saved = self
+                .save_one(&message["save"])
+                .and_then(|id| self.commit(before).map(|()| id));
+            return Some(match saved {
                 Ok(id) => json!({ "saved": id }),
                 Err(error) => json!({ "error": error }),
             });
@@ -183,7 +218,7 @@ impl Env {
     fn retry(&mut self) {
         if self.unread.is_some() {
             self.load();
-            share(&self.vars);
+            share(self.owner, &self.vars);
             return;
         }
         self.changed();
@@ -226,7 +261,6 @@ impl Env {
                 self.add(name, value, secret, scope)?
             },
         };
-        self.changed();
         Ok(id)
     }
 
@@ -261,6 +295,7 @@ impl Env {
                 Err(error) => return json!({ "imported": 0, "errors": [error] }),
             }
         };
+        let before = self.vars.clone();
         let (found, mut errors) = dotenv(text);
         let mut imported = 0;
         for (name, value) in found {
@@ -285,10 +320,19 @@ impl Env {
                 Err(error) => errors.push(format!("{name}: {error}")),
             }
         }
-        if imported > 0 {
-            self.changed();
+        if imported > 0
+            && let Err(error) = self.commit(before)
+        {
+            return json!({ "imported": 0, "errors": [error] });
         }
         json!({ "imported": imported, "errors": errors })
+    }
+}
+
+impl Drop for Env {
+    /// The provider was stopped or removed: what it shared goes with it.
+    fn drop(&mut self) {
+        forget(self.owner);
     }
 }
 
@@ -303,7 +347,7 @@ impl Native for Env {
             tracing::warn!("env: {error}");
         }
         // Read or not, launches waiting for it go on.
-        share(&self.vars);
+        share(self.owner, &self.vars);
         self.publish(host);
         Ok(())
     }

@@ -67,6 +67,9 @@ const FIRST_READ: Duration = Duration::from_secs(3);
 struct Shared {
     vars: Arc<[Var]>,
     generation: u64,
+    /// The provider instance that shared them, which alone may take them
+    /// back.
+    owner: u64,
     /// The provider is to read them and has not yet: launches wait.
     pending: bool,
 }
@@ -75,6 +78,7 @@ static SHARED: LazyLock<Mutex<Shared>> = LazyLock::new(|| {
     Mutex::new(Shared {
         vars: Arc::from(Vec::new()),
         generation: 0,
+        owner: 0,
         pending: false,
     })
 });
@@ -93,11 +97,28 @@ pub fn expect() {
     }
 }
 
-/// Takes `vars` for every launch from now on.
+/// Takes `vars`, shared by provider instance `owner`, for every launch from
+/// now on.
 #[cfg_attr(not(feature = "provider"), allow(dead_code))]
-pub(crate) fn share(vars: &[Var]) {
+pub(crate) fn share(owner: u64, vars: &[Var]) {
     let mut shared = shared();
     shared.vars = vars.into();
+    shared.owner = owner;
+    shared.generation += 1;
+    shared.pending = false;
+    READ.notify_all();
+}
+
+/// Provider instance `owner` stopped: launches no longer get what it shared,
+/// unless another instance has shared its own since.
+#[cfg_attr(not(feature = "provider"), allow(dead_code))]
+pub(crate) fn forget(owner: u64) {
+    let mut shared = shared();
+    if shared.owner != owner {
+        return;
+    }
+    shared.vars = Arc::from(Vec::new());
+    shared.owner = 0;
     shared.generation += 1;
     shared.pending = false;
     READ.notify_all();

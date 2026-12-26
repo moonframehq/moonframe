@@ -268,6 +268,39 @@ mod provider {
         assert_ne!(a["shown"], "new");
     }
 
+    /// Values each within their limit, too many together for the store: the
+    /// change is refused and what was kept stays as it was.
+    #[test]
+    fn a_change_the_store_cannot_keep_is_refused_and_undone() {
+        let memory = Memory::default();
+        let mut env = env(&memory);
+        let big = "x".repeat(8 * 1024);
+        let mut refused = None;
+        for index in 0..10 {
+            let answer = env
+                .manage(&json!({ "save": { "name": format!("BIG_{index}"), "value": big, "scope": {} } }))
+                .unwrap();
+            if answer["error"].is_string() {
+                refused = Some(index);
+                break;
+            }
+        }
+        // Ten 8 KiB values are more than the store keeps.
+        let refused = refused.unwrap();
+        assert_eq!(env.vars.len(), refused);
+        assert!(env.snapshot().get("unsaved").is_none());
+        let kept = memory.0.lock().unwrap().clone().unwrap();
+        assert!(Value::String(kept).to_string().len() < 64 * 1024);
+        assert_eq!(self::env(&memory).vars.len(), refused);
+
+        let lines: String = (0..10)
+            .map(|index| format!("MORE_{index}={big}\n"))
+            .collect();
+        let answer = env.manage(&json!({ "import": lines })).unwrap();
+        assert_eq!(answer["imported"], 0);
+        assert_eq!(env.vars.len(), refused);
+    }
+
     /// A keyring locked as the app starts, unlocked later.
     struct Locked(Memory, Arc<Mutex<bool>>);
 
