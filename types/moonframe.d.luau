@@ -3105,9 +3105,13 @@ export type DiagramProps = {
 	scroll: "focus"?,
 	-- Writes the diagram, in the app's colors, to the share folder as
 	-- `format` ("png" or "svg"), once per new `seq`; the mod hears
-	-- `{ exported = { path, format } | { error, format } }` and may pass
-	-- the path to `app:share`.
-	export: { format: ("png" | "svg")?, seq: any }?,
+	-- `{ exported = { path, format, seq } | { error, format, seq } }` and may
+	-- pass the path to `app:share`. With `to`, the path of a save panel's
+	-- answer (`app:pick`), it is written there instead, once per answer.
+	-- "mermaid" writes no file: the mod hears its `text`, for the `copy` of a
+	-- control the user clicks. While it is asked for, each change of the
+	-- diagram takes that back with an `error`, then tells the new `text`.
+	export: { format: ("png" | "svg" | "mermaid")?, to: string?, seq: any }?,
 	[string]: any,
 }
 
@@ -5796,6 +5800,19 @@ type UseAccountRowProps = {
 	read to: string?,
 	read [number]: any,
 }
+type UseAccountWorkProps = {
+	read id: string?,
+	read account: string?,
+	read show: string?,
+	read search: string?,
+	read repos: { string }?,
+	read title: string?,
+	read look: string?,
+	read limit: number?,
+	read to: string?,
+}
+type UseAccountWorkState = any
+type UseAccountWorkWork = any
 type UseActionTilesTile = any
 type UseActionTilesRow = any
 type UseActionTilesProps = {
@@ -5880,6 +5897,7 @@ type UseAgentChatProps = {
 	read chip: { read icon: string?, read label: string, read msg: any }?,
 	read suggested: any,
 	read card: { read key: string, read element: any }?,
+	read setup: { read card: any, read waits: string? }?,
 	read above: { any }?,
 	read no_agents: boolean?,
 	read title: string?,
@@ -9485,6 +9503,40 @@ type UseWeekCalendarProps = {
 	read height: number?,
 	read header: boolean?,
 }
+type UseWorkListItemProps = { read item: any, read chat: any, read back: string, read place: number?, read total: number, read width: number, read works: boolean? }
+type UseWorkListRowsProps = {
+	read lines: { any },
+	read stages: { any },
+	read counts: { [string]: number },
+	read doing: any,
+	read state: any,
+	read title: string?,
+	read note: string?,
+	read refresh: boolean?,
+	read busy: boolean?,
+	read works: boolean?,
+	read empty: string?,
+}
+type UseWorkListWatchProps = {
+	read id: string?,
+	read chats: { [string]: string }?,
+}
+type UseWorkListProps = {
+	read id: string?,
+	read title: string?,
+	read note: string?,
+	read items: { any }?,
+	read stages: { any }?,
+	read opened: any,
+	read words: { read one: string?, read many: string? }?,
+	read look: string?,
+	read empty: { read title: string, read message: string?, read icon: string?, read busy: boolean? }?,
+	read refresh: boolean?,
+	read busy: boolean?,
+	read prompt: string?,
+	read scope: string?,
+}
+type UseWorkListState = any
 type UseWorkspaceRailWorkspaceItem = any
 type UseWorkspaceRailFolder = any
 type UseWorkspaceRailUtility = any
@@ -9529,6 +9581,7 @@ type UseProps = {
 	["accordion"]: UseAccordionProps,
 	["account-mail"]: UseAccountMailProps,
 	["account-row"]: UseAccountRowProps,
+	["account-work"]: UseAccountWorkProps,
 	["action-tiles"]: UseActionTilesProps,
 	["activity-bar"]: UseActivityBarProps,
 	["activity-feed"]: UseActivityFeedProps,
@@ -9810,6 +9863,10 @@ type UseProps = {
 	["waveform-editor"]: UseWaveformEditorProps,
 	["waveform"]: UseWaveformProps,
 	["week-calendar"]: UseWeekCalendarProps,
+	["work-list-item"]: UseWorkListItemProps,
+	["work-list-rows"]: UseWorkListRowsProps,
+	["work-list-watch"]: UseWorkListWatchProps,
+	["work-list"]: UseWorkListProps,
 	["workspace-rail"]: UseWorkspaceRailProps,
 	["writing-stats"]: UseWritingStatsProps,
 	["year-bars"]: UseYearBarsProps,

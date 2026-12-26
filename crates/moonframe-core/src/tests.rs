@@ -41,6 +41,7 @@ mod conformance;
 mod connect_card;
 mod diagram_board;
 mod diagram_editor;
+mod diagram_export;
 mod dictation;
 mod document;
 mod draw_it_plugin;
@@ -129,6 +130,7 @@ mod simple_plugins;
 mod simple_remote;
 mod simple_reopen;
 mod simple_saved;
+mod simple_setup;
 mod simple_stack;
 mod simple_tabs;
 mod simple_threads;
@@ -158,6 +160,7 @@ mod window_panes;
 mod window_size;
 mod windows;
 mod words;
+mod work_list;
 // keep-sorted end
 
 const SHELL_SOURCE: &str = r#"
