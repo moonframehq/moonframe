@@ -274,14 +274,16 @@ not installed, with the first agent that is.
   provider can't fetch them yet. The agent uses the same `listing` for
   whatever else it lists, such as invoices or issues.
 - **Settings…** (⌘, or the app menu;
-  Ctrl-, on Linux and Windows) has six pages: how a
-  new chat opens from other apps (macOS), the
-  [accounts](#accounts) Simple is signed in to, its tools (the MCP servers the
-  plug button also lists), how long chats are kept, what it is connected to and who may read it, with a
-  switch for the agents and for each window, and Disconnect, and the plugins.
-  The first four are Simple's own (`mods/settings-general`,
-  `mods/settings-accounts`, `mods/settings-tools`, `mods/settings-chats`, with
-  `region = "settings"`), and an agent can change what is on them when you ask.
+  Ctrl-, on Linux and Windows) has five pages: how a
+  new chat opens from other apps (macOS), the environment of its terminals and
+  agents, how long chats are kept, its connections, and the plugins.
+  Connections lists what you added, and only that: [accounts](#accounts), this
+  Mac's calendars, and MCP servers (which the plug button also lists), with who
+  may use each. **Add** shows what else there is, to search, and takes any MCP
+  server by its address or command.
+  The first three and what Add shows are Simple's own (`mods/settings-general`,
+  `mods/settings-environment`, `mods/settings-chats`,
+  `mods/settings-connections`, with `region = "settings"`), and an agent can change what is on them when you ask.
   The app asks you first before what deletes chats, sets the shortcut, or
   changes a server or who may use an account, and you sign in to accounts yourself. The last two are the
   app's, and yours alone to change: who may read what you do here, and what code
@@ -290,7 +292,7 @@ not installed, with the first agent that is.
 
 ## Accounts
 
-Settings, under Accounts, signs in to services, for now Fastmail (an API
+Settings, under Connections, signs in to services, for now Fastmail (an API
 token) and Anthropic (an API key). A chat can then show your inbox, or a window
 can ask Claude.
 

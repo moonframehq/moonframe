@@ -14,7 +14,9 @@
 //! Messages (only from mods in provider.toml's `[settings] managers`), each
 //! answered `{ reply = id, action, ok, error? }` when it carries an `id`:
 //! - `{ add = "<preset id>" }`, or `{ add = { name?, url } }`, `{ add = {
-//!   name?, command, args? } }`; `{ import = "<name>" }` adds one `imports`
+//!   name?, command, args? } }`; one with a `url` may say how it signs in,
+//!   `auth = "none" | "oauth" | "bearer" | "header"`, with `header` or
+//!   `client_id`; `{ import = "<name>" }` adds one `imports`
 //!   lists.
 //! - `{ enable = "<name>" }`, `{ disable = "<name>" }`, `{ remove = "<name>" }`.
 //! - `{ sign_in = "<name>" }`, `{ sign_out = "<name>" }`: Sheprd's.
@@ -26,6 +28,7 @@
 //! `app.mcp` is `{ available, error?, sheprd, active, servers, presets,
 //! imports? }`; see [`view`].
 
+mod connected;
 mod edit;
 mod sheprd;
 #[cfg(test)]
@@ -34,10 +37,17 @@ mod view;
 
 use {
     herdr_mcp::gateway::{Config, Server},
+    moonframe_connections::{Added, shared},
     moonframe_core::Data,
     moonframe_providers::{Handle, Mods, Native, from_json, to_json},
     serde_json::{Value, json},
-    std::path::PathBuf,
+    std::{
+        path::PathBuf,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+    },
 };
 
 pub fn native() -> Box<dyn Native> {
@@ -61,6 +71,10 @@ struct Provider {
     status: Option<sheprd::Status>,
     /// What other agents' settings have, once a view looked.
     imports: Option<Vec<(&'static str, Server)>>,
+    /// In the app's connections while it runs.
+    added: Option<Added>,
+    /// Settings changed the list since it was published.
+    changed: Arc<AtomicBool>,
 }
 
 impl Provider {
@@ -71,6 +85,8 @@ impl Provider {
             managers: Mods::default(),
             status: None,
             imports: None,
+            added: None,
+            changed: Arc::default(),
         }
     }
 
@@ -148,6 +164,15 @@ impl Provider {
 impl Native for Provider {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
         self.managers = Mods::from_settings(host.settings(), "managers");
+        if let Some(config) = self.config.clone() {
+            let servers = connected::Servers {
+                config,
+                sheprd: self.sheprd.clone(),
+                host: host.clone(),
+                changed: Arc::clone(&self.changed),
+            };
+            self.added = Some(shared().add(connected::SERVICE, servers));
+        }
         self.publish(host);
         Ok(())
     }
@@ -156,7 +181,13 @@ impl Native for Provider {
         false
     }
 
-    fn tick(&mut self, _host: &Handle) {}
+    /// Woken by Settings, once it changed the list.
+    fn tick(&mut self, host: &Handle) {
+        if self.changed.swap(false, Ordering::AcqRel) {
+            self.refresh();
+            self.publish(host);
+        }
+    }
 
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
         let message = to_json(&message);
@@ -179,6 +210,7 @@ impl Native for Provider {
         let result = if self.managers.allows(from) {
             let result = self.act(action, &message);
             self.refresh();
+            shared().changed();
             result
         } else {
             Err(format!(

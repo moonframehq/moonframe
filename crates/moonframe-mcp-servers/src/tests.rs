@@ -392,3 +392,48 @@ fn publish_cost() {
     let publish = started.elapsed() / runs;
     println!("app.mcp with 32 servers: view {view:?}, read + publish {publish:?}");
 }
+
+#[test]
+fn settings_lists_turns_off_and_removes_a_server() {
+    use {
+        crate::connected::Servers,
+        moonframe_connections::{Act, Service as _, State},
+    };
+    let mut harness = Harness::new();
+    harness.send("shell", json!({ "add": "playwright" }));
+    let settings = Servers {
+        config: harness.provider.config.clone().unwrap(),
+        sheprd: None,
+        host: harness.host.clone(),
+        changed: Arc::clone(&harness.provider.changed),
+    };
+    let one = settings.connections().unwrap().remove(0);
+    assert!(one.everyone && one.added());
+    assert_eq!((one.state, one.on), (State::Connected, Some(true)));
+    settings.act(&one.id, Act::Turn(false)).unwrap();
+    assert_eq!(settings.connections().unwrap()[0].on, Some(false));
+    // Woken, the provider tells the mods.
+    harness.provider.tick(&harness.host);
+    let view = harness.published.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(server(&view, &one.id)["enabled"], false);
+    settings.act(&one.id, Act::Disconnect).unwrap();
+    assert!(settings.connections().unwrap().is_empty());
+}
+
+#[test]
+fn a_url_by_hand_says_how_it_signs_in() {
+    let mut harness = Harness::new();
+    let url = "https://mcp.example.com/mcp";
+    let add = json!({ "add": { "url": url, "auth": "header" }, "id": 1 });
+    harness.send("shell", add);
+    assert_eq!(harness.answer()["ok"], false, "a header needs its name");
+    let add = json!({ "add": { "url": url, "auth": "header", "header": "X-API-Key" }, "id": 2 });
+    let view = harness.send("shell", add);
+    assert_eq!(harness.answer()["ok"], true);
+    assert_eq!(server(&view, "example")["auth"], "header");
+    let view = harness.send(
+        "shell",
+        json!({ "add": { "name": "open", "url": url, "auth": "none" } }),
+    );
+    assert_eq!(server(&view, "open")["state"], "ready");
+}

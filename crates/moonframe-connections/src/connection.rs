@@ -21,6 +21,13 @@ pub struct Connection {
     pub state: State,
     /// Nothing in the app can change what it holds.
     pub read_only: bool,
+    /// Whether it is on, for one the user can turn off and keep.
+    pub on: Option<bool>,
+    /// Every chat has it, with no question asked: it has no `readers`.
+    pub everyone: bool,
+    /// Signing in takes a form of the app's own, where it adds connections,
+    /// and not [`Act::SignIn`].
+    pub form: bool,
     /// Who asked to read it, allowed or not.
     pub readers: Vec<Reader>,
     /// More to say about it, in order.
@@ -36,6 +43,11 @@ impl Connection {
             icon: "link".to_owned(),
             ..Self::default()
         }
+    }
+
+    /// Whether the user added it, or it only could be.
+    pub fn added(&self) -> bool {
+        self.state != State::Available || !self.readers.is_empty()
     }
 
     /// How many may read it.
@@ -104,6 +116,8 @@ pub enum Act {
     /// Nobody reads it any more, and what the app keeps of it goes.
     Disconnect,
     SignIn,
+    /// Turns one on or off that says whether it is ([`Connection::on`]).
+    Turn(bool),
     // keep-sorted end
 }
 

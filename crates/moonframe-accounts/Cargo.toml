@@ -12,14 +12,15 @@ version.workspace      = true
 workspace = true
 
 [dependencies]
-getrandom.workspace      = true
-moonframe-core.workspace = true
-moonframe-providers      = { features = ["secrets"], workspace = true }
-secrecy.workspace        = true
-serde_json.workspace     = true
-sha2.workspace           = true
-tracing.workspace        = true
-ureq.workspace           = true
+getrandom.workspace             = true
+moonframe-connections.workspace = true
+moonframe-core.workspace        = true
+moonframe-providers             = { features = ["secrets"], workspace = true }
+secrecy.workspace               = true
+serde_json.workspace            = true
+sha2.workspace                  = true
+tracing.workspace               = true
+ureq.workspace                  = true
 
 [dev-dependencies]
 tempfile.workspace = true

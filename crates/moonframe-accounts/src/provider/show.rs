@@ -4,6 +4,7 @@
 use {
     super::Accounts,
     crate::service::{ALL, Call},
+    moonframe_connections::shared,
     moonframe_core::Data,
     moonframe_providers::{Handle, from_json},
     serde_json::{Value, json},
@@ -104,6 +105,7 @@ impl Accounts {
         if snapshot != self.published {
             host.publish_json(&snapshot);
             self.published = snapshot;
+            shared().changed();
         }
     }
 }

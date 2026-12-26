@@ -129,23 +129,36 @@ fn an_account_is_switched_off_connected_and_disconnected(cx: &mut TestAppContext
     assert_eq!(server.asked()[1], ("work".to_owned(), Act::Disconnect));
     answered(cx);
 
+    // What is not connected is only where the user adds one. Add's button
+    // ends where the rows' highlight does.
+    assert!(cx.debug_bounds("connection-1").is_none());
+    let row = cx.debug_bounds("connection-0").unwrap();
+    assert_eq!(
+        cx.debug_bounds("add-connection").unwrap().right(),
+        row.right()
+    );
+    click(cx, "add-connection");
     // What fails says why.
-    click(cx, "connection-1");
-    click(cx, "connect");
+    click(cx, "offered-0");
     until(cx, "the reason", |cx| {
         cx.debug_bounds("connection-problem").is_some()
     });
     assert_eq!(server.asked()[2], ("home".to_owned(), Act::Connect));
+    // Escape goes back to the list, and keeps the window.
+    cx.simulate_keystrokes("escape");
+    until(cx, "the list", |cx| {
+        cx.debug_bounds("connection-0").is_some()
+    });
 
     #[cfg(not(feature = "sealed"))]
     {
         click(cx, "settings-Plugins");
         until(cx, "the plugins", |cx| {
-            cx.debug_bounds("connection-1").is_none()
+            cx.debug_bounds("connection-0").is_none()
         });
         click(cx, "settings-Connections");
         until(cx, "the connections", |cx| {
-            cx.debug_bounds("connection-1").is_some()
+            cx.debug_bounds("connection-0").is_some()
         });
     }
     #[cfg(feature = "sealed")]

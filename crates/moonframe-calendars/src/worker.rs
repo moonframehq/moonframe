@@ -273,7 +273,7 @@ impl Worker {
         let who = match &act {
             Act::Allow { who, .. } => Some(who.clone().into()),
             Act::Connect | Act::SignIn => Some(Who::Agents),
-            Act::Disconnect => None,
+            Act::Disconnect | Act::Turn(_) => None,
         };
         let done = match act {
             Act::Allow { who, allowed } => self.consent.turn(&who.into(), allowed),
@@ -283,6 +283,7 @@ impl Worker {
                 (self.source.access()).and_then(|()| self.consent.turn(&Who::Agents, true))
             },
             Act::Disconnect => self.consent.forget(),
+            Act::Turn(_) => Err("the calendars have no switch".to_owned()),
         };
         self.settle(who.as_ref());
         self.shared();

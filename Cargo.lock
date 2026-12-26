@@ -8994,6 +8994,7 @@ name = "moonframe-accounts"
 version = "1.11.0"
 dependencies = [
  "getrandom 0.4.3",
+ "moonframe-connections",
  "moonframe-core",
  "moonframe-providers",
  "secrecy",
@@ -9425,6 +9426,7 @@ dependencies = [
 name = "moonframe-mcp-servers"
 version = "1.11.0"
 dependencies = [
+ "moonframe-connections",
  "moonframe-core",
  "moonframe-providers",
  "serde_json",

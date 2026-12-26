@@ -43,9 +43,23 @@ fn by_hand(fields: &serde_json::Map<String, Value>) -> Result<Server, String> {
     match (text("url"), text("command")) {
         (Some(url), None) => {
             server.url = Some(url.to_owned());
-            // Most remote servers sign in with OAuth, and Sheprd asks for a
-            // token instead where one says so.
-            server.auth = Auth::Oauth;
+            server.auth = match text("auth") {
+                // Most remote servers sign in with OAuth, and Sheprd asks for
+                // a token instead where one says so.
+                None | Some("oauth") => Auth::Oauth,
+                Some("none") => Auth::None,
+                Some("bearer") => Auth::Bearer,
+                Some("header") => Auth::Header,
+                Some(other) => return Err(format!("no way to sign in `{other}`")),
+            };
+            match server.auth {
+                Auth::Header => {
+                    let header = text("header").ok_or("name the header the key goes in")?;
+                    server.header = Some(header.to_owned());
+                },
+                Auth::Oauth => server.client_id = text("client_id").map(str::to_owned),
+                _ => {},
+            }
         },
         (None, Some(command)) => {
             server.command = Some(command.to_owned());
