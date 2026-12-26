@@ -3,7 +3,7 @@
 
 use {
     super::*,
-    crate::presence::{Plan, may_act},
+    crate::presence::{Plan, Presence, may_act, still_may_act},
     moonframe_core::{SHELL, ViewAct},
     std::{sync::mpsc, time::Duration},
 };
@@ -159,6 +159,38 @@ fn the_user_clicking_there_pauses_the_agent_and_the_pill_lets_it_go_on(cx: &mut 
     assert!(may_act("another").is_ok());
     window.click("agent-Allow");
     assert!(may_act("pausing").is_ok());
+}
+
+#[gpui_kit::test]
+fn one_held_in_a_window_since_closed_is_let_go_on_in_another(cx: &mut TestAppContext) {
+    let mut window = open(cx, CHORES);
+    let app = window.app.clone();
+    let held = [
+        ("agent-Stop", "agent-Allow", "chore-1", "[ ] Chore 1"),
+        ("agent-Pause", "agent-Resume", "chore-2", "[ ] Chore 2"),
+    ];
+    for (hold, button, chore, name) in held {
+        window.ticks("moved", chore, name);
+        window.click(hold);
+        assert!(still_may_act("moved").is_err());
+        // Another window knows nothing of it, until the agent asks there.
+        window.cx.update(|_, cx| {
+            app.update(cx, |app, cx| {
+                app.presence = Presence::default();
+                cx.notify();
+            });
+        });
+        window.settle();
+        assert!(!window.shows(button));
+        for _ in 0..2 {
+            window
+                .cx
+                .update(|_, cx| app.update(cx, |app, cx| app.agent_waits("moved", SHELL, cx)));
+        }
+        window.settle();
+        window.click(button);
+        assert!(still_may_act("moved").is_ok());
+    }
 }
 
 #[gpui_kit::test]

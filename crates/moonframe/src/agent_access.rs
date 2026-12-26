@@ -233,7 +233,11 @@ fn answer(windows: &Windows, line: &str) -> Value {
             asked.color.as_deref(),
             asked.cursor.as_deref(),
         ),
-        Asked::Run(asked) => presence::may_act(&who).and_then(|()| run(windows, &who, asked)),
+        Asked::Run(asked) => {
+            let of = asked.name.clone();
+            let of = of.unwrap_or_else(|| moonframe_core::SHELL.to_owned());
+            may_act(windows, &who, Which::Front, of).and_then(|()| run(windows, &who, asked))
+        },
     });
     match told {
         Ok(text) => json!({ "text": text }),
@@ -298,8 +302,22 @@ fn look(windows: &Windows, which: Which, asked: String) -> Result<String, String
     Ok(text)
 }
 
+/// Waits until the user lets `who` act, whose pill they do that with.
+fn may_act(windows: &Windows, who: &str, which: Which, of: String) -> Result<(), String> {
+    if presence::is_held(who) {
+        let who = who.to_owned();
+        // Without a window there is nobody to ask, which the hold says.
+        let _ = windows.on(which, WAIT, move |app, _, cx| {
+            app.agent_waits(&who, &of, cx);
+            Ok(())
+        });
+    }
+    presence::may_act(who)
+}
+
 fn act(windows: &Windows, who: &str, asked: Act) -> Result<String, String> {
-    presence::may_act(who)?;
+    let of = asked.name.clone();
+    may_act(windows, who, Which::Showing(of.clone()), of)?;
     unasked()?;
     let act = ViewAct::named(&asked.action, asked.value.clone())?;
     let Act {

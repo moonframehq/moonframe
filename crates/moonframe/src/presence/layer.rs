@@ -43,8 +43,10 @@ impl MoonframeApp {
                 moving |= !still && agent.moves(now);
                 drawn.extend(agent.outline(color, now, still, cx));
             }
-            if let Some(area) = agent.area {
-                let size = window.viewport_size();
+            let size = window.viewport_size();
+            // One held before its element was drawn here is let go on here too.
+            let whole = Bounds::new(Point::default(), size);
+            if let Some(area) = agent.area.or(hold.map(|_| whole)) {
                 let at = clear(area, agent.pill_on_top, size, &mut pills);
                 drawn.push(agent.pill(at, area.size.width, &looks, color, hold, cx));
             }

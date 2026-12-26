@@ -36,6 +36,19 @@ pub(super) fn of(who: &str) -> Option<Hold> {
     held().get(who).copied()
 }
 
+/// Those whose hold is one on `who` too: itself, or any for an agent that
+/// can't show which chat is its own.
+pub(super) fn holding(who: &str) -> Vec<String> {
+    let held = held();
+    let of = held.keys().filter(|held| who.is_empty() || *held == who);
+    of.cloned().collect()
+}
+
+/// Whether the user holds `who`.
+pub(crate) fn is_held(who: &str) -> bool {
+    !holding(who).is_empty()
+}
+
 pub(super) fn set(who: &str, hold: Option<Hold>) {
     match hold {
         Some(hold) => held().insert(who.to_owned(), hold),

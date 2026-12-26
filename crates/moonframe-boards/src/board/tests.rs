@@ -466,3 +466,60 @@ fn a_page_holds_no_more_than_a_window_draws() {
     // Another page has room.
     fill(&mut board, "r", 1_100).unwrap();
 }
+
+#[test]
+fn a_full_board_makes_room_by_removing() {
+    let mut board = plan();
+    let before = board.count();
+    // Pages of long labels, until no more fit.
+    let label = "x".repeat(4_000);
+    let page = |page: usize| -> Value {
+        let id = format!("full-{page}");
+        let mut ops =
+            vec![json!({ "op": "put", "id": id, "kind": "page", "fields": { "title": id } })];
+        ops.extend((0..400).map(|n| {
+            let fields = json!({ "page": id, "kind": "box", "x": n, "y": 0, "w": 9, "h": 9, "label": label });
+            json!({ "op": "put", "id": format!("{id}-{n}"), "kind": "shape", "fields": fields })
+        }));
+        ops.into()
+    };
+    let mut pages = 0;
+    let refused = loop {
+        match board.apply(&change("ann", board.revision(), page(pages))) {
+            Ok(_) => pages += 1,
+            Err(refused) => break refused,
+        }
+    };
+    assert!(refused.why.contains("full"), "{refused:?}");
+    // One label fills it to the last byte.
+    let left = MOST_BYTES - board.bytes;
+    let mut last = 0;
+    for n in 0..left / 4_000 {
+        let fields =
+            json!({ "page": "p", "kind": "box", "x": n, "y": 0, "w": 9, "h": 9, "label": label });
+        let ops =
+            json!([{ "op": "put", "id": format!("fill-{n}"), "kind": "shape", "fields": fields }]);
+        if board.apply(&change("ann", board.revision(), ops)).is_err() {
+            break;
+        }
+        last = n + 1;
+    }
+    assert!(last > 0 || left < 8_000);
+    let all = board.count();
+    let gone = json!([{ "op": "remove", "id": "full-0" }]);
+    board.apply(&change("ann", board.revision(), gone)).unwrap();
+    assert_eq!(board.count(), all - 401);
+    // What went can come back, and what took its place is counted.
+    board.draft_undo("ann", false);
+    assert_eq!(board.count(), all);
+    for n in 0..pages {
+        let gone = json!([{ "op": "remove", "id": format!("full-{n}") }]);
+        board.apply(&change("ann", board.revision(), gone)).unwrap();
+    }
+    assert_eq!(board.count(), before + last);
+    // There is room again, and what is kept for undo has an end too.
+    board
+        .apply(&change("ann", board.revision(), page(0)))
+        .unwrap();
+    assert!(board.bytes <= MOST_BYTES);
+}

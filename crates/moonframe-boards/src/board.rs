@@ -32,7 +32,7 @@ use {
 
 /// Items a board may have.
 pub const MOST_ITEMS: usize = 5_000;
-/// Bytes they may take, as JSON.
+/// Bytes they may take, as JSON. Removed ones kept for undo are over these.
 pub const MOST_BYTES: usize = 8 * 1024 * 1024;
 /// Removed items kept for undo: as many as one change can remove.
 const MOST_GONE: usize = MOST_ITEMS;
@@ -388,7 +388,12 @@ impl Board {
         if self.count > MOST_ITEMS {
             return Err(format!("a board has {MOST_ITEMS} items at most").into());
         }
-        if self.bytes > MOST_BYTES {
+        // Only a board with this much, removed items too, may have too much.
+        if self.bytes <= MOST_BYTES {
+            return Ok(());
+        }
+        let size = |(id, _)| self.sizes.get(id).copied().unwrap_or_default();
+        if self.all_there().map(size).sum::<usize>() > MOST_BYTES {
             return Err("the board is full: remove something first"
                 .to_owned()
                 .into());

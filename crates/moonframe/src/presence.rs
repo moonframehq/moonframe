@@ -15,7 +15,7 @@ mod looks;
 // keep-sorted end
 
 pub(crate) use {
-    held::{Hold, may_act, still_may_act},
+    held::{Hold, is_held, may_act, still_may_act},
     looks::{COLORS, CURSORS, pick},
 };
 
@@ -135,18 +135,7 @@ impl Presence {
         let now = Instant::now();
         let at = agents.iter().position(|agent| agent.who == who);
         let at = at.unwrap_or_else(|| {
-            agents.push(Agent {
-                who: who.to_owned(),
-                of: of.to_owned(),
-                target: None,
-                glide: None,
-                outlined: None,
-                area: None,
-                pill: Rc::default(),
-                pill_on_top: false,
-                acted: None,
-                seen: now,
-            });
+            agents.push(Agent::new(who, of));
             agents.len() - 1
         });
         let agent = &mut agents[at];
@@ -257,6 +246,10 @@ impl Presence {
         }
     }
 
+    fn has(&self, who: &str) -> bool {
+        self.agents.borrow().iter().any(|agent| agent.who == who)
+    }
+
     /// Forgets the agents that are done; whether any went.
     fn tidy(&self) -> bool {
         let now = Instant::now();
@@ -340,6 +333,21 @@ impl Presence {
 }
 
 impl Agent {
+    fn new(who: &str, of: &str) -> Self {
+        Self {
+            who: who.to_owned(),
+            of: of.to_owned(),
+            target: None,
+            glide: None,
+            outlined: None,
+            area: None,
+            pill: Rc::default(),
+            pill_on_top: false,
+            acted: None,
+            seen: Instant::now(),
+        }
+    }
+
     fn is_at(&self, position: Point<Pixels>) -> bool {
         self.area.is_some_and(|area| area.contains(&position))
     }
@@ -374,6 +382,23 @@ impl crate::app::MoonframeApp {
         let told = self.presence.go(who, &name, (reference, act), may);
         cx.notify();
         Ok((plan, told))
+    }
+
+    /// The user holds `who`, who asks to act on the mod `of`: this window
+    /// shows the pill that lets it go on, if the one that did was closed.
+    pub(crate) fn agent_waits(&self, who: &str, of: &str, cx: &mut Context<Self>) {
+        let this = cx.entity_id();
+        let others = crate::app::main_windows(cx);
+        for who in held::holding(who) {
+            let shows =
+                |app: &Entity<Self>| app.entity_id() != this && app.read(cx).presence.has(&who);
+            if self.presence.has(&who) || others.iter().any(shows) {
+                continue;
+            }
+            self.presence.agents.borrow_mut().push(Agent::new(&who, of));
+            self.tidy_agents(FORGETS, cx);
+            cx.notify();
+        }
     }
 
     /// What `act` on the element would do now.
