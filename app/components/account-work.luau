@@ -207,7 +207,17 @@ local function found(state: State, props: Props, step: any, data: any): { any }
 		work.total += search.issueCount or 0
 	end
 	local new: { any } = {}
+	-- GitHub knows best whose review is asked for: only the first of those
+	-- asked are read, and the user may be in a team that is.
+	local owed = string.find(step.text, "review-requested:@me", 1, true) ~= nil
 	for _, node in search.nodes or {} do
+		if owed and type(node) == "table" then
+			node.owed = true
+			local known = node.id and work.known[node.id]
+			if known then
+				known.owed = true
+			end
+		end
 		if type(node) == "table" and node.id and not work.known[node.id] then
 			local old = work.before and work.before[node.id]
 			-- As it stood, until it is told anew.
@@ -412,6 +422,8 @@ account_work { id = "bugs", show = "issues", repos = { "acme/app" }, search = "l
 		end
 		local list = work_list {
 			id = "list",
+			-- The same pull request has one chat, whichever window lists it.
+			scope = "github",
 			title = props.title or (if issues(props) then "Issues" else "Pull requests"),
 			note = note,
 			words = { one = noun },

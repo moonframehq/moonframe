@@ -121,17 +121,22 @@ local function why(item: Item, doing: Doing): (string?, string?)
 	return item.why, item.tone
 end
 
+-- A short name for a text, however long.
+local function sum(text: string): string
+	local total = 0
+	for index = 1, #text do
+		total = (total * 31 + string.byte(text, index)) % 4294967296
+	end
+	return string.format("%x", total)
+end
+
 -- A key for an item's row, whatever its id is made of.
 local function key(id: any): string
 	local text = tostring(id)
-	local sum = 0
-	for _, byte in { string.byte(string.sub(text, 1, 200), 1, -1) } do
-		sum = (sum * 31 + byte) % 4294967296
-	end
-	return `{string.gsub(string.sub(text, 1, 40), "[^%w%-_]", "-")}-{string.format("%x", sum)}`
+	return `{string.gsub(string.sub(text, 1, 40), "[^%w%-_]", "-")}-{sum(string.sub(text, 1, 200))}`
 end
 
-local all = { key = key, color = color, stages_of = stages_of, count = count, lines = lines, why = why }
+local all = { key = key, sum = sum, color = color, stages_of = stages_of, count = count, lines = lines, why = why }
 
 return component {
 	title = "Work List Data",

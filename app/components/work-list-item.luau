@@ -8,7 +8,7 @@ local pill = use "pill"
 local work_list_data = use "work-list-data"
 local data: any = work_list_data {}
 
-type Props = { item: any, chat: any, back: string, place: number?, total: number, width: number, works: boolean?, working: { any }? }
+type Props = { item: any, chat: any, back: string, place: number?, total: number, width: number, works: boolean? }
 
 -- Under this the facts go below the decision.
 local BESIDE = 620
@@ -112,7 +112,6 @@ return component {
 		["place"] = "its place among those shown",
 		["total"] = "how many are shown",
 		["width"] = "the pixels it has",
-		["working"] = "the ids of those a chat works on, sent back with a move",
 		["works"] = "it can be handed to a chat",
 	},
 	styles = {
@@ -148,11 +147,11 @@ return component {
 				ui.row {
 					align = "center",
 					gap = "small",
-					ui.button { `All {props.back}`, icon = "arrow-left", small = true, variant = "ghost", msg = { close = true, working = props.working } },
+					ui.button { `All {props.back}`, icon = "arrow-left", small = true, variant = "ghost", msg = "close" },
 					ui.spacer(),
 					props.place and small(`{props.place} of {props.total}`),
-					icon_button { icon = "chevron-up", size = "small", tooltip = "Previous (K)", disabled = props.place == nil or props.place <= 1, msg = { move = -1, working = props.working } },
-					icon_button { icon = "chevron-down", size = "small", tooltip = "Next (J)", disabled = props.place == nil or props.place >= props.total, msg = { move = 1, working = props.working } },
+					icon_button { icon = "chevron-up", size = "small", tooltip = "Previous (K)", disabled = props.place == nil or props.place <= 1, msg = { move = -1 } },
+					icon_button { icon = "chevron-down", size = "small", tooltip = "Next (J)", disabled = props.place == nil or props.place >= props.total, msg = { move = 1 } },
 				},
 				ui.text { item.title, size = 20, weight = "semibold", wrap = true },
 				ui.row {

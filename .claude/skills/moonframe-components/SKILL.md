@@ -654,6 +654,8 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`work-list-data`](#work-list-data) | Lists | Inside `work-list` only. |
 | [`work-list-item`](#work-list-item) | Lists | Inside `work-list` only. For a decision by itself use `decision-card`. |
 | [`work-list-rows`](#work-list-rows) | Lists | Inside `work-list` only. |
+| [`work-list-told`](#work-list-told) | Lists | Inside `work-list-watch` only. |
+| [`work-list-watch`](#work-list-watch) | Lists | Inside `work-list` only. |
 | [`year-bars`](#year-bars) | Lists | Over a list that goes back years, or is searched a year at a time; `listing` has it built in. For other quantities use `bar-chart`. |
 | [`call-pip`](#call-pip) | Messaging | Floated in the corner of a 1-to-1 messaging app while a call is active. For multi-participant meeting grids use `call-stage`. Needs the `messaging` Cargo feature (on in the starter app). |
 | [`channel-browser`](#channel-browser) | Messaging | Browsing and joining public or private channels and groups in a team-chat workspace. For the active channel list in the left sidebar use `channel-row`. |
@@ -7865,6 +7867,7 @@ A whole mod using it, with state: `app/components/demos/tree.luau`.
 | `opened` | more of the item that is open, once it is known: { id, ... }, laid over the item |
 | `prompt` | how the message to a chat starts, where an item has no `prompt` |
 | `refresh` | a button, and `r`, that send "refresh" |
+| `scope` | where the items are from, such as "linear", when other lists may show the same ones: an item then has one chat in all of them. Without it, ids are this list's own |
 | `stages` | the groups, in order: { id, title, label? (a shorter name for its count), tone?, filter? = true (only a count that filters, no group), working? = true (where an item goes while a chat works on it) }; without them, one for each `stage` in the items |
 | `title` | what the list is, over it |
 | `words` | what items are called: { one = "invoice", many? } |
@@ -7915,7 +7918,6 @@ work_list_data { shows = true }
 | `place` | its place among those shown |
 | `total` | how many are shown |
 | `width` | the pixels it has |
-| `working` | the ids of those a chat works on, sent back with a move |
 | `works` | it can be handed to a chat |
 
 **Styles:** `.work-list-choice` `.work-list-choice:best` `.work-list-foot` `.work-list-step` `.work-list-step:done` `.work-list-step:now` `.work-list-steps` `.work-list-top`
@@ -7952,6 +7954,38 @@ work_list_item { back = "invoices", item = { ask = "Pay 412.00 on Friday?", choi
 local work_list_rows = use "work-list-rows"
 
 work_list_rows { counts = {  }, doing = {  }, empty = "Nothing here", lines = {  }, stages = {  }, state = { width = 600 } }
+```
+
+#### `work-list-told`
+
+**Work List Told.** Says once how the chats of a `work-list`'s items are; it draws nothing.
+
+**When:** Inside `work-list-watch` only.
+
+| Prop | Meaning |
+| --- | --- |
+| `doing` | what to tell |
+
+```lua
+local work_list_told = use "work-list-told"
+
+work_list_told { doing = {  }, id = "example" }
+```
+
+#### `work-list-watch`
+
+**Work List Watch.** Tells a `work-list` as the chats of its items start, wait or end; it draws nothing.
+
+**When:** Inside `work-list` only.
+
+| Prop | Meaning |
+| --- | --- |
+| `chats` | the chat of each item, by the item's id |
+
+```lua
+local work_list_watch = use "work-list-watch"
+
+work_list_watch { id = "example" }
 ```
 
 #### `year-bars`

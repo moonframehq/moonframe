@@ -9495,7 +9495,7 @@ type UseWeekCalendarProps = {
 	read height: number?,
 	read header: boolean?,
 }
-type UseWorkListItemProps = { read item: any, read chat: any, read back: string, read place: number?, read total: number, read width: number, read works: boolean?, read working: { any }? }
+type UseWorkListItemProps = { read item: any, read chat: any, read back: string, read place: number?, read total: number, read width: number, read works: boolean? }
 type UseWorkListRowsProps = {
 	read lines: { any },
 	read stages: { any },
@@ -9508,6 +9508,10 @@ type UseWorkListRowsProps = {
 	read busy: boolean?,
 	read works: boolean?,
 	read empty: string?,
+}
+type UseWorkListWatchProps = {
+	read id: string?,
+	read chats: { [string]: string }?,
 }
 type UseWorkListProps = {
 	read id: string?,
@@ -9522,6 +9526,7 @@ type UseWorkListProps = {
 	read refresh: boolean?,
 	read busy: boolean?,
 	read prompt: string?,
+	read scope: string?,
 }
 type UseWorkListState = any
 type UseWorkspaceRailWorkspaceItem = any
@@ -9852,6 +9857,7 @@ type UseProps = {
 	["week-calendar"]: UseWeekCalendarProps,
 	["work-list-item"]: UseWorkListItemProps,
 	["work-list-rows"]: UseWorkListRowsProps,
+	["work-list-watch"]: UseWorkListWatchProps,
 	["work-list"]: UseWorkListProps,
 	["workspace-rail"]: UseWorkspaceRailProps,
 	["writing-stats"]: UseWritingStatsProps,

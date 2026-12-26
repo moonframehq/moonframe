@@ -115,7 +115,7 @@ end
 -- The people and teams a review is asked of, and whether one is the user.
 local function reviewers(node: any, me: string?): (string, boolean)
 	local names: { string } = {}
-	local mine = false
+	local mine = node.owed == true
 	for _, request in (node.reviewRequests and node.reviewRequests.nodes) or {} do
 		local name = login(request.requestedReviewer)
 		mine = mine or name == me

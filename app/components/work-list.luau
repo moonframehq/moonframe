@@ -3,14 +3,16 @@
 -- there, and one opened is a decision with the answers to pick. The rows are
 -- `items` in its props, and all it does is tell what draws it what was picked.
 --
--- An app that starts chats for its items publishes `work/chats`, `{ [item's
--- id] = chat id }`. Where it does, an item can be handed to a chat: the list
--- publishes `work/ask`, `{ key, title, text }`, and shows how that chat is.
+-- An app that starts chats for its items publishes `work/chats`, `{ [key] =
+-- chat id }`. Where it does, an item can be handed to a chat: the list
+-- publishes `work/ask`, `{ key, title, text }`, and shows how that chat is. A
+-- key is the item's id after the list's `scope`, as ids are only a list's own.
 
 local empty_state = use "empty-state"
 local work_list_data = use "work-list-data"
 local work_list_item = use "work-list-item"
 local work_list_rows = use "work-list-rows"
+local work_list_watch = use "work-list-watch"
 local data: any = work_list_data {}
 
 type Props = {
@@ -26,6 +28,7 @@ type Props = {
 	refresh: boolean?,
 	busy: boolean?,
 	prompt: string?,
+	scope: string?,
 }
 
 type State = {
@@ -39,65 +42,68 @@ type State = {
 	width: number,
 	-- Scrolls the list to a line.
 	reveal: any,
-	-- The app's chats by item, once it said it takes them.
+	-- Tells this list's items from another's, where its props don't say.
+	scope: string?,
+	-- The app's chats by key, once it said it takes them.
 	chats: { [string]: string }?,
+	-- What those chats do, by item, as `work-list-watch` says.
+	doing: { [string]: any }?,
 }
 
 local NONE: { any } = {}
 
--- What goes by the order of the list says which items a chat works on: they
--- show in a group of their own, and `update` can't see the chats.
-local function keys(working: { any }): any
-	local down, up = { move = 1, working = working }, { move = -1, working = working }
-	return {
-		j = down,
-		k = up,
-		down = down,
-		up = up,
-		enter = { move = 0, enter = true, working = working },
-		escape = { close = true, working = working },
-		["/"] = "slash",
-		a = "all",
-		c = "look",
-		r = "refresh",
-		w = { work = true, working = working },
-	}
+local KEYS = {
+	j = { move = 1 },
+	k = { move = -1 },
+	down = { move = 1 },
+	up = { move = -1 },
+	enter = { move = 0, enter = true },
+	escape = "close",
+	["/"] = "slash",
+	a = "all",
+	c = "look",
+	r = "refresh",
+	w = "work",
+}
+
+-- What an app remembers an item's chat by.
+local function chat_key(state: State, props: Props, id: any): string
+	return `{props.scope or state.scope}:{id}`
 end
 
-local function doing_by(working: { any }?): any
+-- What the chat of each item does, as `work-list-watch` last said.
+local function doing_of(state: State, props: Props): any
 	local doing: { [any]: any } = {}
-	for _, id in working or {} do
-		doing[id] = { state = "working" }
+	local told = state.doing
+	if not told or next(told) == nil then
+		return doing
+	end
+	for _, item in props.items or NONE do
+		doing[item.id] = told[tostring(item.id)]
 	end
 	return doing
 end
 
--- What the chat of each item does, from the app's own list of its chats.
-local function doing_of(state: State, app: any): any
-	local doing: { [any]: any } = {}
-	local by_id: { [string]: any } = {}
-	for _, chat in (state.chats and app and app.chat and app.chat.chats) or {} do
-		by_id[chat.id] = chat
+-- The items an app has a chat for, for `work-list-watch`.
+local function chats_of(state: State, props: Props): { [string]: string }?
+	local all = state.chats
+	if not all or next(all) == nil then
+		return nil
 	end
-	for key, id in state.chats or {} do
-		local chat = by_id[id]
-		if chat then
-			local view = chat.view
-			doing[key] = {
-				title = view and view.title,
-				state = if chat.waiting then "waiting" elseif view and view.status == "working" then "working" else "there",
-			}
-		end
+	local chats: { [string]: string } = {}
+	for _, item in props.items or NONE do
+		chats[tostring(item.id)] = all[chat_key(state, props, item.id)]
 	end
-	return doing
+	return if next(chats) == nil then nil else chats
 end
 
 -- What shows now: the stages, the lines and the items among them.
-local function shown(state: State, props: Props, doing: any): any
+local function shown(state: State, props: Props): any
+	local doing = doing_of(state, props)
 	local items = props.items or NONE
 	local stages = data.stages_of(props.stages, items)
 	local lines, rows = data.lines(items, stages, doing, state.only, state.text)
-	return { items = items, stages = stages, lines = lines, rows = rows }
+	return { items = items, stages = stages, lines = lines, rows = rows, doing = doing }
 end
 
 local function item_of(props: Props, id: any): any
@@ -163,7 +169,7 @@ local function work(state: State, props: Props, now: any): { any }
 		text = `{props.prompt or "Work on this with me"}: {if item.ref then `{item.ref} ` else ""}{item.title}`
 		text ..= (if item.why then `\n{item.why}` else "") .. (if item.url then `\n{item.url}` else "")
 	end
-	return { { to = "topic:work/ask", msg = { key = tostring(item.id), title = item.title, text = text } } }
+	return { { to = "topic:work/ask", msg = { key = chat_key(state, props, item.id), title = item.title, text = text } } }
 end
 
 return component {
@@ -184,6 +190,7 @@ return component {
 		["empty"] = "what to say while there are no items: { title, message?, icon?, busy? }",
 		["refresh"] = "a button, and `r`, that send \"refresh\"",
 		["busy"] = "it is being read again",
+		["scope"] = "where the items are from, such as \"linear\", when other lists may show the same ones: an item then has one chat in all of them. Without it, ids are this list's own",
 		["prompt"] = "how the message to a chat starts, where an item has no `prompt`",
 	},
 	example = {
@@ -221,8 +228,10 @@ end
 
 	init = function(previous: State?, _: Props, restored: boolean)
 		local state: State = previous or { width = 720 }
+		-- Kept with the state, so it is the same at the next launch.
+		state.scope = state.scope or string.format("%08x%08x", math.random(0, 0x7fffffff), math.random(0, 0x7fffffff))
 		if restored then
-			state.open, state.only, state.text, state.finding, state.reveal = nil, nil, nil, nil, nil
+			state.open, state.only, state.text, state.finding, state.reveal, state.doing = nil, nil, nil, nil, nil, nil
 		end
 		return state
 	end,
@@ -231,12 +240,12 @@ end
 		if type(msg) == "table" and msg.topic then
 			state.chats = if type(msg.value) == "table" then msg.value else nil
 			return state
-		elseif msg == "close" or (type(msg) == "table" and msg.close) then
+		elseif msg == "close" then
 			if state.finding then
 				state.finding, state.text = nil, nil
 			elseif state.open ~= nil then
 				state.open = nil
-				select(state, state.selected, shown(state, props, doing_by(type(msg) == "table" and msg.working or nil)).lines)
+				select(state, state.selected, shown(state, props).lines)
 			else
 				state.only, state.text = nil, nil
 			end
@@ -252,9 +261,11 @@ end
 			return state
 		elseif msg == "refresh" then
 			return state, if props.refresh and not props.busy then { { to = "parent", msg = "refresh" } } else {}
-		elseif msg == "work" or (type(msg) == "table" and msg.work) then
-			local working = if type(msg) == "table" then msg.working else nil
-			return state, work(state, props, shown(state, props, doing_by(working)))
+		elseif msg == "work" then
+			return state, work(state, props, shown(state, props))
+		elseif type(msg) == "table" and msg.doing then
+			state.doing = msg.doing
+			return state
 		elseif type(msg) == "table" and msg.measured then
 			state.width = math.floor(msg.width or state.width)
 			return state
@@ -271,7 +282,7 @@ end
 		if type(msg) ~= "table" then
 			return state
 		end
-		local now = shown(state, props, doing_by(msg.working))
+		local now = shown(state, props)
 		if msg.enter then
 			return state, if state.open == nil and selected(state, now) then open(state, state.selected, now) else move(state, 0, now)
 		elseif msg.msg == "found" then
@@ -285,9 +296,9 @@ end
 		return state
 	end,
 
-	build = function(props: Props, state: State, app: any)
-		local doing = doing_of(state, app)
-		local now = shown(state, props, doing)
+	build = function(props: Props, state: State)
+		local now = shown(state, props)
+		local doing = now.doing
 		local one = props.words and props.words.one or "item"
 		local many = props.words and props.words.many or `{one}s`
 		if #now.items == 0 then
@@ -303,12 +314,6 @@ end
 			}
 		end
 		local works = state.chats ~= nil
-		local working: { any } = {}
-		for _, row in now.items do
-			if doing[row.id] and doing[row.id].state == "working" then
-				table.insert(working, row.id)
-			end
-		end
 		local item = if state.open ~= nil then item_of(props, state.open) else nil
 		local body: any
 		if item then
@@ -323,7 +328,7 @@ end
 			for index, row in now.rows do
 				place = if row.id == item.id then index else place
 			end
-			body = work_list_item { item = item, chat = doing[item.id], back = many, place = place, total = #now.rows, width = state.width, works = works, working = working }
+			body = work_list_item { item = item, chat = doing[item.id], back = many, place = place, total = #now.rows, width = state.width, works = works }
 		else
 			local view = table.clone(state)
 			view.look = state.look or props.look
@@ -348,9 +353,10 @@ end
 		return ui.column {
 			grow = true,
 			gap = "none",
-			keys = keys(working),
+			keys = KEYS,
 			once = { "a", "c", "r", "w" },
 			body,
+			works and work_list_watch { id = "chats", chats = chats_of(state, props) },
 			-- Only says how wide it is; it draws nothing.
 			ui.row { float = { top = 0, left = 0, right = 0 }, height = 1, scroll = "x", scrollbar = false, measure = { measured = true } },
 		}

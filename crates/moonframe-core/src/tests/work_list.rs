@@ -122,7 +122,7 @@ fn the_keys_leave_an_item_the_filter_hides() {
     ws.send(LIST, LIST, map(&json!({ "open": "power" })));
     ws.send(LIST, LIST, "close".into());
     ws.send(LIST, LIST, map(&json!({ "only": "paid" })));
-    ws.send(LIST, LIST, map(&json!({ "work": true })));
+    ws.send(LIST, LIST, "work".into());
     assert!(ws.topic("work/ask").is_none());
     ws.send(LIST, LIST, map(&json!({ "move": 0, "enter": true })));
     ws.send(LIST, LIST, map(&json!({ "move": 0, "enter": true })));
@@ -144,7 +144,24 @@ fn only_an_app_that_takes_items_is_handed_one() {
     assert!(text(&ws, LIST).contains("Work on This"));
     ws.send(LIST, LIST, "work".into());
     let ask = ws.topic("work/ask").cloned().expect("an ask");
-    assert_eq!(ask.get("key").and_then(Data::as_str), Some("power"));
+    // The id is this list's own: another's `power` is something else.
+    let key = ask.get("key").and_then(Data::as_str).unwrap();
+    assert!(key.ends_with(":power") && key.len() > 12, "{key}");
+    let (_other, mut second) = drawn(INVOICES);
+    second.send(SHELL, "topic:work/chats", map(&json!({ "none": "c0" })));
+    second.send(LIST, LIST, map(&json!({ "open": "power" })));
+    second.send(LIST, LIST, "work".into());
+    let theirs = second.topic("work/ask").unwrap().get("key").cloned();
+    assert_ne!(theirs.as_ref().and_then(Data::as_str), Some(key));
+    // The chat it was given shows, and only by that key.
+    let chat = json!({ "available": true, "chats": [{ "id": "c1", "view": { "title": "Pay the harbour" } }] });
+    ws.set_host("chat", map(&chat));
+    ws.send(SHELL, "topic:work/chats", map(&json!({ "power": "c1" })));
+    assert!(!text(&ws, LIST).contains("Pay the harbour"));
+    let mut chats = serde_json::Map::new();
+    chats.insert(key.to_owned(), "c1".into());
+    ws.send(SHELL, "topic:work/chats", map(&Value::Object(chats)));
+    assert!(text(&ws, LIST).contains("Pay the harbour"));
     let words = ask.get("text").and_then(Data::as_str).unwrap();
     assert!(words.contains("Harbour Power") && words.contains("Due Friday"));
 }
@@ -247,6 +264,16 @@ fn pull_requests_say_why_they_need_the_user() {
     // Nothing private is in the state, which is kept on disk.
     let state = format!("{:?}", ws.slot(WORK).unwrap().state().unwrap());
     assert!(!state.contains("Change"), "{state}");
+}
+
+/// GitHub's search says so, however many others are asked before the user.
+#[test]
+fn a_review_owed_is_one_even_when_the_user_is_not_named() {
+    let (_user, mut ws) = drawn(r#"account_work { id = "pulls" }"#);
+    let first = asked(&mut ws);
+    let review = page(&[pull(5, "mina", Some("a-team"))], None);
+    answer(&mut ws, &first[1].0, 200, &review);
+    assert!(text(&ws, INNER).contains("mina asked for your review"));
 }
 
 #[test]
@@ -478,4 +505,24 @@ fn simple_puts_an_item_in_a_new_chats_box_and_remembers_its_chat() {
     assert!(!chats(&ws).contains("desk#2"));
     ws.send(SHELL, SHELL, map(&json!({ "forget": "c1", "window": 5 })));
     assert!(!chats(&ws).contains("desk#1"));
+}
+
+/// A chat's record changes with every word its agent writes.
+#[test]
+fn only_a_change_of_how_a_chat_is_draws_the_list_again() {
+    let (_user, mut ws) =
+        drawn(&INVOICES.replacen("work_list {", r#"work_list { scope = "s","#, 1));
+    ws.send(SHELL, "topic:work/chats", map(&json!({ "s:power": "c1" })));
+    let mut said = |status: &str, words: &str| {
+        let view = json!({ "status": status, "title": "Pay", "text": words });
+        let chat = json!({ "chats": [{ "id": "c1", "view": view }] });
+        let drawn = ws.set_host("chat", map(&chat));
+        (drawn, text(&ws, LIST).contains("An agent is working on it"))
+    };
+    let (first, working) = said("working", "one");
+    assert!(working && first > 2, "{first}");
+    // The watch and what is in it, and not the list.
+    assert_eq!(said("working", "one two"), (2, true));
+    let (last, working) = said("idle", "one two");
+    assert!(!working && last > 2, "{last}");
 }
