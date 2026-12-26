@@ -215,14 +215,16 @@ fn control(frame: Stateful<Div>, key: &str, focus: &FocusHandle) -> Stateful<Div
         .track_focus(&focus)
         .cursor(CursorStyle::Arrow)
         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-            focus.focus(window, cx);
+            // Only a press on the guest's picture takes the keys.
             if machine::press(&down, event.position, false) {
+                focus.focus(window, cx);
                 cx.stop_propagation();
             }
         })
         .on_mouse_down(MouseButton::Right, move |event, window, cx| {
-            right_focus.focus(window, cx);
+            // Only a press on the guest's picture takes the keys.
             if machine::press(&right_down, event.position, true) {
+                right_focus.focus(window, cx);
                 cx.stop_propagation();
             }
         })

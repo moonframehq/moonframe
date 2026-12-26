@@ -6,10 +6,12 @@
 //! and keys go to the guest through [`control`]; what is queued for it is
 //! dropped once no element on screen controls it.
 
+// keep-sorted start
 mod capture;
 mod command;
 mod control;
 mod geometry;
+// keep-sorted end
 
 pub(crate) use {
     capture::{Snapshot, Status},
