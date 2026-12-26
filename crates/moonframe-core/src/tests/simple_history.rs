@@ -684,7 +684,7 @@ fn saved_uis_are_a_tab_of_earlier_chats_and_leave_its_answers_alone() {
 }
 
 #[test]
-fn the_button_counts_unread_chats_or_has_a_dot_for_examples() {
+fn the_button_counts_unread_chats_and_marks_no_example() {
     let marks = |unread, examples| {
         let (_user, mut ws) = simple();
         ws.set_host("chat", service(1, 9, unread, examples));
@@ -692,7 +692,8 @@ fn the_button_counts_unread_chats_or_has_a_dot_for_examples() {
         (says(&ws, SHELL, "2"), dots)
     };
     assert_eq!(marks(2, 1), (true, 0));
-    assert_eq!(marks(0, 1), (false, 1));
+    // Unread examples are marked in Earlier Chats, not on its button.
+    assert_eq!(marks(0, 1), (false, 0));
     assert_eq!(marks(0, 0), (false, 0));
 }
 
