@@ -12,8 +12,8 @@ code.
 
 ## What runs where
 
-`CI_MACOS_RUNNER`, `CI_LINUX_ARM_RUNNER` and `CI_LINUX_RUNNER` are
-repository variables
+`CI_MACOS_RUNNER`, `CI_LINUX_ARM_RUNNER`, `CI_LINUX_RUNNER` and
+`CI_XCODE_RUNNER` are repository variables
 (Settings > Secrets and variables > Actions > Variables), each a JSON list
 of runner labels:
 
@@ -21,6 +21,7 @@ of runner labels:
 ["self-hosted", "macOS", "ARM64", "tart"]
 ["self-hosted", "Linux", "ARM64", "tart-linux"]
 ["self-hosted", "Linux", "X64", "mf-linux"]
+["self-hosted", "macOS", "ARM64", "tart-xcode27"]
 ```
 
 The `changes` job picks the runners once per run, and `checks`, `rune`,
@@ -28,6 +29,10 @@ The `changes` job picks the runners once per run, and `checks`, `rune`,
 the apps' test legs in `products.yml` read them: the `macos-15` legs go to
 runners with every label in `CI_MACOS_RUNNER`, the `ubuntu-24.04-arm` legs
 to `CI_LINUX_ARM_RUNNER`, and the `ubuntu-24.04` legs to `CI_LINUX_RUNNER`.
+`swift` goes to `CI_XCODE_RUNNER`, as it needs Xcode 27 and its iOS simulator
+SDK, which only the M4 Pro minis' VMs have: they carry `tart-xcode27`, and the
+M1 and M2 Max runners, which share `tart`, must not. The label is not
+`xcode-27`, which is GitHub's own runner's and what a fork's job asks for.
 Everything else stays hosted: `lint` and the small jobs, `mail` (it builds
 a Docker image), Windows, the apps' build and package legs, `package.yml`
 and `release.yml`, which make what a release ships, and two of
