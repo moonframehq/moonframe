@@ -427,6 +427,11 @@ As built:
   is drawn and written off the UI thread. ⌘C in the view
   copies it as Mermaid: the user's action, as a mod may not write the
   clipboard by itself.
+- With `export.to`, the path a save panel (`app:pick`) just answered with, the
+  file is written there: the panel's one-time grant (`take_save`) is what
+  allows it, not the path. `format = "mermaid"` answers with the text, for a
+  control's `copy`. `diagram-board`'s Export menu (`diagram-export`) is made of
+  both, so every board has it.
 - Only strict `#rgb`/`#rrggbb` fills are taken (`model::is_hex_color`),
   and every SVG attribute is escaped, so text from an agent can't inject
   markup into an exported SVG.

@@ -3105,9 +3105,12 @@ export type DiagramProps = {
 	scroll: "focus"?,
 	-- Writes the diagram, in the app's colors, to the share folder as
 	-- `format` ("png" or "svg"), once per new `seq`; the mod hears
-	-- `{ exported = { path, format } | { error, format } }` and may pass
-	-- the path to `app:share`.
-	export: { format: ("png" | "svg")?, seq: any }?,
+	-- `{ exported = { path, format, seq } | { error, format, seq } }` and may
+	-- pass the path to `app:share`. With `to`, the path of a save panel's
+	-- answer (`app:pick`), it is written there instead, once per answer.
+	-- "mermaid" writes no file: the mod hears its `text`, for the `copy` of a
+	-- control the user clicks.
+	export: { format: ("png" | "svg" | "mermaid")?, to: string?, seq: any }?,
 	[string]: any,
 }
 

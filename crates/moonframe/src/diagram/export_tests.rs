@@ -34,11 +34,19 @@ fn a_diagram_exports_as_svg_and_png() {
         &mut approx,
     );
     let name = format!("test-{}", std::process::id());
-    let svg = super::export::write(&text, "svg", &name, &renderer).expect("svg written");
-    let png = super::export::write(&text, "png", &name, &renderer).expect("png written");
-    assert!(super::export::write(&text, "gif", &name, &renderer).is_err());
+    let write = |text: &str, format: &str, to: Option<&str>| {
+        super::export::write(
+            text,
+            format,
+            super::export::place("shell/board#1", &name, to)?,
+            &renderer,
+        )
+    };
+    let svg = write(&text, "svg", None).expect("svg written");
+    let png = write(&text, "png", None).expect("png written");
+    assert!(write(&text, "gif", None).is_err());
     // Another export of the same view writes a file of its own.
-    let again = super::export::write(&text, "svg", &name, &renderer).expect("svg written");
+    let again = write(&text, "svg", None).expect("svg written");
     assert_ne!(again, svg);
     assert!(svg.exists());
     let written = std::fs::read_to_string(&svg).expect("svg read");
@@ -50,6 +58,22 @@ fn a_diagram_exports_as_svg_and_png() {
         picture.width(),
         picture.height()
     );
+    // A file the user picked is written once per pick, for its mod only.
+    let dir = tempfile::tempdir().expect("a folder");
+    let picked = dir.path().join("Checkout.png");
+    let to = picked.to_str();
+    assert!(write(&text, "png", to).is_err());
+    moonframe_providers::grant_save("shell/other#1", &picked);
+    assert!(write(&text, "png", to).is_err());
+    assert!(!picked.exists());
+    moonframe_providers::grant_save("shell/board#1", &picked);
+    assert_eq!(write(&text, "png", to).as_ref(), Ok(&picked));
+    assert!(image::open(&picked).is_ok());
+    assert!(write(&text, "png", to).is_err());
+    // One that can't be drawn leaves the file as it was.
+    moonframe_providers::grant_save("shell/board#1", &picked);
+    assert!(write("not a drawing", "png", to).is_err());
+    assert!(image::open(&picked).is_ok());
     // `KEEP_EXPORTS=<folder>` keeps them, to look at.
     if let Some(keep) = std::env::var_os("KEEP_EXPORTS") {
         let keep = std::path::PathBuf::from(keep);
@@ -69,6 +93,7 @@ fn a_diagram_exports_as_svg_and_png() {
             );
         }
     }
+    let _ = std::fs::remove_file(again);
     let _ = std::fs::remove_file(svg);
     let _ = std::fs::remove_file(png);
 }

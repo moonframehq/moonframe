@@ -19,6 +19,7 @@ local board_data = use "board-data"
 local board_follow = use "board-follow"
 local button_group = use "button-group"
 local canvas = use "diagram"
+local diagram_export = use "diagram-export"
 local icon_button = use "icon-button"
 local tabs = use "tabs"
 
@@ -82,6 +83,8 @@ type State = {
 	board: string?,
 	held: string?,
 	problem: string?,
+	-- What is handed out of it: `diagram-export` says.
+	export: any,
 }
 
 -- State is saved only while it holds under 10,000 values, so undo and redo
@@ -90,6 +93,7 @@ type State = {
 local SAVED, STEPS, HISTORY = 9500, 50, 3000
 
 local shared: any = board_data {}
+local exports: any = diagram_export {}
 
 local TOOLS = {
 	{ id = "select", icon = "mouse-pointer-2", tooltip = "Select" },
@@ -691,7 +695,7 @@ local function tab_strip(props: Props, page: Page, state: State): any
 	}
 end
 
-local function toolbar(props: Props, page: Page, state: State, editable: boolean): any
+local function toolbar(props: Props, page: Page, state: State, editable: boolean, export: any): any
 	return ui.row {
 		class = "diagram-board-tools",
 		align = "center",
@@ -709,6 +713,7 @@ local function toolbar(props: Props, page: Page, state: State, editable: boolean
 			ui.button { "Layers", icon = "layers", msg = "layers", variant = "ghost", small = true },
 		},
 		ui.button { "Show all", icon = "maximize", msg = "fit", variant = "ghost", small = true },
+		export,
 	}
 end
 
@@ -726,7 +731,10 @@ local function step(state: State, msg: any, props: Props, held: any?): { any }
 		state.seen[each.id] = true
 	end
 
-	if msg == "undo" or msg == "redo" then
+	local handed = exports.update(state, msg, page.id, page_title(state, page))
+	if handed then
+		return handed
+	elseif msg == "undo" or msg == "redo" then
 		local from, to = if msg == "undo" then state.undo else state.redo, if msg == "undo" then state.redo else state.undo
 		local step = table.remove(from)
 		if step then
@@ -899,6 +907,7 @@ return component {
 		state.tool = "select"
 		state.panel = false
 		state.naming = nil
+		exports.init(state)
 		if props.board then
 			return state, shared.watch(state, props)
 		end
@@ -942,18 +951,22 @@ return component {
 		local fit = state.fits[page.id]
 		local camera: any = if state.keeping[page.id] then { keep_fit = true, seq = `others-{state.others or 0}` } elseif fit then { fit = true, seq = fit } else nil
 
+		local export: any = native and exports.asked(state, page.id)
+		local blank = false
+
 		local body: any
 		if editable then
 			local shapes, links = shown(page, state)
+			blank = #shapes == 0
 			-- A page that just came to the front has none of the selection.
 			local selected = if state.page == nil or state.page == page.id then state.selected else {}
 			if native then
-				body = ui.diagram { id = id, shapes = shapes, links = links, selected = selected, tool = state.tool, camera = camera }
+				body = ui.diagram { id = id, shapes = shapes, links = links, selected = selected, tool = state.tool, camera = camera, export = export or nil }
 			else
 				body = canvas { id = id, shapes = shapes :: any, links = links :: any, selected = selected, tool = state.tool }
 			end
 		elseif native then
-			body = ui.diagram { id = id, mermaid = page.mermaid, dot = page.dot, camera = camera }
+			body = ui.diagram { id = id, mermaid = page.mermaid, dot = page.dot, camera = camera, export = export or nil }
 		else
 			body = ui.column { padding = "large", ui.text { "This build of the app can't lay out this diagram.", tone = "muted" } }
 		end
@@ -966,7 +979,8 @@ return component {
 			-- A copy someone sent was never on a board of this app.
 			follow(props, props.board or (not came and state.board or nil)),
 			tab_strip(props, page, state),
-			toolbar(props, page, state, editable),
+			toolbar(props, page, state, editable, native and exports.button(state, blank)),
+			exports.note(state),
 			props.board and state.problem and ui.row { class = "diagram-board-note", ui.text { state.problem, size = "small", tone = "muted", wrap = true } },
 			ui.column { grow = true, gap = "none", body },
 		}

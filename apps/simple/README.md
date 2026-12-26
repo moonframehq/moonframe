@@ -208,6 +208,8 @@ not installed, with the first agent that is.
   agent looks again. Undo takes back your own changes only. Two of your
   Moonframe apps can show one board (`providers/boards`). A copy of a chat you
   send holds its diagrams as they are then, which its reader can change.
+  Export, above the diagram, saves the tab on show as a PNG or an SVG, or
+  copies it as Mermaid.
 - When you ask the agent to do something in its window ("tick the first
   three"), you see it: its own pointer goes to each thing, which scrolls into
   view, before it clicks. Your mouse stays yours. Click there yourself and it

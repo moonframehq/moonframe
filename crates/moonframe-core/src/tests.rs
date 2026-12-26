@@ -41,6 +41,7 @@ mod conformance;
 mod connect_card;
 mod diagram_board;
 mod diagram_editor;
+mod diagram_export;
 mod dictation;
 mod document;
 mod drawn_text;
