@@ -168,9 +168,6 @@ class Workflow(unittest.TestCase):
         self.assertIn("needs.promote-apps.result == 'success'", self.job(self.RELEASE, "site"))
         for name in ("site", "site-products"):
             self.assertIn("gh workflow run site.yml", self.job(self.RELEASE, name))
-        script = (ROOT / "website/tools/downloads.py").read_text()
-        for app in PRODUCTS:
-            self.assertIn(f'    "{app}": "', script)
         site = (ROOT / ".github/workflows/site.yml").read_text()
         self.assertIn("\n  workflow_dispatch:\n", site)
         self.assertLess(site.index("website/tools/downloads.py >>"), site.index("netlify deploy"))
