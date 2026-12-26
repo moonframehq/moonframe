@@ -1,13 +1,24 @@
 name: Release
-run-name: Release @ ${{ inputs.expected_sha }}
+run-name: Release @ ${{ inputs.expected_sha || github.sha }}
 
-# Publishes main's HEAD as v<workspace version from Cargo.toml>. Start it with
-# `just release`, which bumps nothing: set the version in Cargo.toml first.
+# Releases every merge to main: Moonframe, the apps bundled on it (apps-v*)
+# and each product (<app>-v*), as far as the merge reaches them. Each goes out
+# as a beta, a GitHub prerelease, and is promoted to production right after:
+# the same files, no longer marked a prerelease. To hold betas back, take the
+# `promote` jobs out, here and in release-product.yml.
 #
-# Nothing is signed, attested or published until CI has passed on the exact
-# commit. Credentials live only in the protected `release` environment, and
-# only the jobs that need them enter it.
+# The version is the manifests' first two numbers and this workflow's run
+# number (scripts/release/stamp-version.py), so nobody bumps one to release.
+#
+# Nothing is built, signed, attested or published until CI has passed on the
+# exact commit. Credentials live only in the protected `release` environment,
+# and only the jobs that need them enter it. This is a run of its own rather
+# than part of CI's, as CI runs on our own machines too: what a release ships
+# comes from hosted runners alone.
 on:
+  push:
+    branches: [main]
+  # `just release`: main's HEAD by hand, when its own run failed.
   workflow_dispatch:
     inputs:
       expected_sha:
@@ -17,9 +28,12 @@ on:
 
 permissions: {}
 
-# Serialize releases; never cancel one half-way through publishing.
+# One at a time, never cancelled half-way through publishing. Of the merges
+# that land meanwhile only the newest waits, and releases what they all did.
+# A merge by anyone but the owner releases nothing (`audit`), so its run stays
+# out of the way of the owner's that waits.
 concurrency:
-  group: release
+  group: release${{ github.triggering_actor != 'penso' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: false
 
 defaults:
@@ -57,33 +71,46 @@ jobs:
     outputs:
       sha: ${{ steps.validate.outputs.sha }}
       version: ${{ steps.validate.outputs.version }}
+      framework: ${{ steps.validate.outputs.framework }}
+      products: ${{ steps.validate.outputs.products }}
       macos_signed: ${{ steps.macos-signing.outputs.signed }}
       windows_signed: ${{ steps.windows-signing.outputs.signed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          # Every tag, to see what changed since each release.
+          fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
       - id: validate
-        name: Require main's HEAD and a version not released yet
+        name: Find what to release, at a version not released yet
         env:
           GH_TOKEN: ${{ github.token }}
-          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          EXPECTED_SHA: ${{ inputs.expected_sha || github.sha }}
         run: |
           set -euo pipefail
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$EXPECTED_SHA" == "$GITHUB_SHA" ]]
           [[ "$(git rev-parse HEAD)" == "$EXPECTED_SHA" ]]
-          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$EXPECTED_SHA" ]]
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$(scripts/release/gh-api.sh "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$EXPECTED_SHA" ]]
+          fi
+          python3 -B scripts/ci/release_plan.py | tee -a "$GITHUB_OUTPUT"
+          python3 -B scripts/release/stamp-version.py "$GITHUB_RUN_NUMBER"
           version=$(scripts/release/version.sh)
-          for path in "git/ref/tags/v$version" "releases/tags/v$version"; do
-            if gh api "repos/$GITHUB_REPOSITORY/$path" --silent 2>/dev/null; then
-              echo "::error::v$version already exists ($path); bump the version in Cargo.toml"
-              exit 1
-            fi
-          done
+          if git rev-parse --quiet --verify "refs/tags/v$version" >/dev/null; then
+            echo "::error::v$version already exists: run just release for a new number"
+            exit 1
+          fi
+          # An old run started again has its old number, and older code.
+          newest=$({ git tag --list 'v*'; echo "v$version"; } | grep -xE 'v[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n 1)
+          if [[ "$newest" != "v$version" ]]; then
+            echo "::error::$newest is newer than v$version: run just release instead"
+            exit 1
+          fi
           printf 'sha=%s\nversion=%s\n' "$EXPECTED_SHA" "$version" >> "$GITHUB_OUTPUT"
-          echo "Releasing v$version from $EXPECTED_SHA"
+          echo "Moonframe would be v$version from $EXPECTED_SHA"
       # Developer ID signing is on once MACOS_SIGNING_IDENTITY is set (with
       # the release environment's secrets, see docs/releasing.md). Until then
       # the disk image ships signed ad hoc, and Gatekeeper asks users to
@@ -112,46 +139,31 @@ jobs:
             echo "::warning::WINDOWS_SIGNING_SUBJECT is not set: the Windows zip ships without Authenticode signing"
           fi
 
-  # Packaging overlaps CI so the two do not add up, but nothing is signed or
-  # published until this job has seen CI pass on the commit.
+  # Packages wait for CI too, though both could go at once: GitHub runs five
+  # macOS jobs at a time for the whole organization, and a commit that fails
+  # or never gets its CI would spend them.
   ci-gate:
-    name: Require CI on this commit
+    name: Wait for CI on this commit
     needs: validate
+    if: needs.validate.outputs.framework == 'true' || needs.validate.outputs.products != '[]'
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 350 # behind another commit's run, and then its own
     permissions:
-      actions: write # cancel other commits' CI runs, re-run this one's
+      contents: read
+      actions: write # re-run this commit's CI, for a release by hand
+    outputs:
+      passed: ${{ steps.wait.outputs.passed }}
     steps:
-      # macOS runners are few: CI runs of main's other commits, which this
-      # release does not wait for, would hold them while this release's own
-      # CI run and macOS package queue behind. Only CI runs of pushes to main
-      # are cancelled; pull requests keep theirs.
-      - name: Cancel the CI runs of main's other commits
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SHA: ${{ needs.validate.outputs.sha }}
-        run: |
-          set -euo pipefail
-          for status in requested queued pending waiting in_progress; do
-            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&status=$status&per_page=100" \
-              --jq '.workflow_runs[] | select(.head_sha != env.SHA) | "\(.id) \(.head_sha)"'
-          done | sort -u > others
-          while read -r id sha; do
-            echo "Cancelling CI run $id of $sha"
-            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/cancel" --silent || true
-          done < others
-          # A run with some jobs done and others still queued can ignore a
-          # plain cancel; force those.
-          sleep 30
-          while read -r id _; do
-            if [[ $(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" --jq .status) != completed ]]; then
-              echo "Force-cancelling CI run $id"
-              gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/force-cancel" --silent || true
-            fi
-          done < others
-      # A run cancelled before this release started (by an earlier release,
-      # or by hand) is re-run once rather than failing the release.
-      - name: Wait for the CI run of this commit to succeed
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
+          persist-credentials: false
+      # A newer merge replaces CI's waiting run, so this commit may never get
+      # its own: then the newer merge's release, already waiting behind this
+      # one, ships both, and this one ends without failing. So does one whose
+      # CI failed, which says so itself. A release by hand is re-run once,
+      # and fails.
+      - id: wait
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ needs.validate.outputs.sha }}
@@ -159,36 +171,41 @@ jobs:
           set -euo pipefail
           rerun=false
           while :; do
-            read -r id status conclusion < <(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA&branch=main&event=push" \
+            read -r id status conclusion < <(scripts/release/gh-api.sh "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA&branch=main&event=push" \
               --jq '.workflow_runs | sort_by(.run_number) | last | if . == null then "- missing -" else "\(.id) \(.status) \(.conclusion // "-")" end')
             echo "CI: $status $conclusion"
             case "$status $conclusion" in
-              "completed success") exit 0 ;;
-              "completed cancelled")
-                if [[ $rerun == false ]]; then
+              "completed success") echo "passed=true" >> "$GITHUB_OUTPUT"; exit 0 ;;
+              completed*)
+                if [[ $GITHUB_EVENT_NAME == push ]]; then
+                  echo "::notice::Nothing released: CI on $SHA ended $conclusion"
+                  echo "passed=false" >> "$GITHUB_OUTPUT"; exit 0
+                elif [[ $conclusion == cancelled && $rerun == false ]]; then
                   echo "Re-running cancelled CI run $id"
                   gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/rerun" --silent
                   rerun=true
                 else
-                  echo "::error::CI was cancelled again on $SHA"; exit 1
+                  echo "::error::CI on $SHA ended $conclusion"; exit 1
                 fi ;;
-              completed*) echo "::error::CI did not pass on $SHA"; exit 1 ;;
             esac
             sleep 60
           done
 
   package:
     name: Package
-    needs: validate
+    needs: [validate, ci-gate]
+    if: needs.ci-gate.outputs.passed == 'true' && needs.validate.outputs.framework == 'true'
     permissions:
       contents: read
     uses: ./.github/workflows/package.yml # zizmor: ignore[self-repository]
     with:
       ref: ${{ needs.validate.outputs.sha }}
+      number: ${{ github.run_number }}
 
   sbom:
     name: SBOM
-    needs: validate
+    needs: [validate, ci-gate]
+    if: needs.ci-gate.outputs.passed == 'true' && needs.validate.outputs.framework == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -198,6 +215,10 @@ jobs:
         with:
           ref: ${{ needs.validate.outputs.sha }}
           persist-credentials: false
+      - name: Take the release's version
+        env:
+          NUMBER: ${{ github.run_number }}
+        run: python3 -B scripts/release/stamp-version.py "$NUMBER"
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
@@ -229,6 +250,10 @@ jobs:
         with:
           ref: ${{ needs.validate.outputs.sha }}
           persist-credentials: false
+      - name: Take the release's version
+        env:
+          NUMBER: ${{ github.run_number }}
+        run: python3 -B scripts/release/stamp-version.py "$NUMBER"
       # No token or run-id: artifacts can only come from this workflow run.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -509,9 +534,14 @@ jobs:
       - name: Create the tag and a draft release
         run: |
           set -euo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/git/refs" -X POST \
-            -f "ref=refs/tags/v$VERSION" -f "sha=$RELEASE_SHA"
-          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+          # A failed attempt at this same release leaves its tag and draft.
+          if [[ "$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" == true ]]; then
+            gh release delete "v$VERSION" --repo "$GITHUB_REPOSITORY" --yes
+          fi
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" --jq .object.sha 2>/dev/null)" == "$RELEASE_SHA" ]] ||
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -X POST \
+              -f "ref=refs/tags/v$VERSION" -f "sha=$RELEASE_SHA"
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease \
             --title "Moonframe $VERSION" --generate-notes dist/*
       - name: Check the uploaded draft, then publish it
         run: |
@@ -524,16 +554,44 @@ jobs:
           [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" --jq .object.sha)" == "$RELEASE_SHA" ]]
           gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false
 
+  # The beta is out; make the same files the production release.
+  promote:
+    name: Promote Moonframe to production
+    needs: [validate, publish]
+    if: "!cancelled() && needs.publish.result == 'success'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: release
+    permissions:
+      contents: write # take the prerelease mark off
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease |
+            jq -e '.isDraft == false and .isPrerelease'
+          # Checked here too: re-running a failed job does not run `validate`
+          # again, and a newer release may be in production by then.
+          released=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select((.draft or .prerelease) | not) | .tag_name')
+          newest=$(printf '%s\n' "$released" "$TAG" | grep -xE 'v[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n 1)
+          if [[ "$newest" != "$TAG" ]]; then
+            echo "::error::$newest is already in production: $TAG stays a beta"
+            exit 1
+          fi
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest
+
   # Points moonframehq/homebrew-tap's cask at the published disk image, through
   # that repository's deploy key, which only the homebrew environment holds.
-  # Only for a notarized disk image and a final (not pre-release) version.
+  # Only for a notarized disk image, once it is in production.
   homebrew:
     name: Homebrew
-    needs: [validate, publish]
+    needs: [validate, promote]
     if: >-
-      !cancelled() && needs.publish.result == 'success' &&
-      needs.validate.outputs.macos_signed == 'true' &&
-      !contains(needs.validate.outputs.version, '-')
+      !cancelled() && needs.promote.result == 'success' &&
+      needs.validate.outputs.macos_signed == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: homebrew
@@ -588,6 +646,10 @@ jobs:
         with:
           ref: ${{ needs.validate.outputs.sha }}
           persist-credentials: false
+      - name: Take the release's version
+        env:
+          NUMBER: ${{ github.run_number }}
+        run: python3 -B scripts/release/stamp-version.py "$NUMBER"
       # No token or run-id: artifacts can only come from this workflow run.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -867,9 +929,14 @@ jobs:
       - name: Create the tag and a draft release
         run: |
           set -euo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/git/refs" -X POST \
-            -f "ref=refs/tags/apps-v$VERSION" -f "sha=$RELEASE_SHA"
-          gh release create "apps-v$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+          # A failed attempt at this same release leaves its tag and draft.
+          if [[ "$(gh release view "apps-v$VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" == true ]]; then
+            gh release delete "apps-v$VERSION" --repo "$GITHUB_REPOSITORY" --yes
+          fi
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/apps-v$VERSION" --jq .object.sha 2>/dev/null)" == "$RELEASE_SHA" ]] ||
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -X POST \
+              -f "ref=refs/tags/apps-v$VERSION" -f "sha=$RELEASE_SHA"
+          gh release create "apps-v$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease \
             --latest=false --title "Moonframe apps $VERSION" \
             --notes "The apps built on Moonframe $VERSION, each to install on its own." dist/*
       - name: Check the uploaded draft, then publish it
@@ -882,14 +949,33 @@ jobs:
           (cd uploaded && sha256sum --check --strict SHA256SUMS)
           gh release edit "apps-v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
 
+  # As Moonframe's, but never the latest.
+  promote-apps:
+    name: Promote the apps to production
+    needs: [validate, publish-apps]
+    if: "!cancelled() && needs.publish-apps.result == 'success'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: release
+    permissions:
+      contents: write # take the prerelease mark off
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: apps-v${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease |
+            jq -e '.isDraft == false and .isPrerelease'
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest=false
+
   # After Moonframe's own cask, as both push to the tap.
   homebrew-apps:
     name: Homebrew casks of the apps
-    needs: [validate, publish-apps, homebrew]
+    needs: [validate, promote-apps, homebrew]
     if: >-
-      !cancelled() && needs.publish-apps.result == 'success' &&
-      needs.validate.outputs.macos_signed == 'true' &&
-      !contains(needs.validate.outputs.version, '-')
+      !cancelled() && needs.promote-apps.result == 'success' &&
+      needs.validate.outputs.macos_signed == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: homebrew
@@ -907,8 +993,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release view "apps-v$VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft |
-            jq -e '.isDraft == false'
+          gh release view "apps-v$VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease |
+            jq -e '.isDraft == false and .isPrerelease == false'
           gh release download "apps-v$VERSION" --repo "$GITHUB_REPOSITORY" --dir final --pattern SHA256SUMS
           scripts/release/render-app-casks.py "$VERSION" final/SHA256SUMS casks
           cat casks/*.rb
@@ -917,3 +1003,30 @@ jobs:
           HOMEBREW_TAP_SSH_KEY: ${{ secrets.HOMEBREW_TAP_SSH_KEY }}
           GH_TOKEN: ${{ github.token }}
         run: scripts/release/update-homebrew.sh "$VERSION" casks/*.rb
+
+  # Each product the merge changed, on its own: one that fails holds back
+  # neither the others nor Moonframe. They wait until Moonframe and its apps are
+  # signed, or have failed to be: their macOS packages take every hosted macOS
+  # runner there is for half an hour, and signing takes minutes.
+  products:
+    name: Release ${{ matrix.app }}
+    needs: [validate, ci-gate, package, sign-macos, sign-apps]
+    if: >-
+      !cancelled() && needs.ci-gate.outputs.passed == 'true' &&
+      needs.validate.outputs.products != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJSON(needs.validate.outputs.products) }}
+    permissions:
+      contents: write # publish the release
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/release-product.yml # zizmor: ignore[self-repository]
+    # Without it, the called workflow's jobs find the release environment's
+    # signing secrets empty. The repository has no other secrets to pass on.
+    secrets: inherit # zizmor: ignore[secrets-inherit]
+    with:
+      app: ${{ matrix.app }}
+      expected_sha: ${{ needs.validate.outputs.sha }}
+      number: ${{ github.run_number }}

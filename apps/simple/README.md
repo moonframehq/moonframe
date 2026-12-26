@@ -200,17 +200,31 @@ not installed, with the first agent that is.
 - Diagrams are the app's `diagram-board`: ask for another and it opens as a tab
   beside the first, each with layers to show and hide. What you move, rename,
   draw or delete stays as the agent goes on; it sees the diagram as you left
-  it, and what you selected, so "make this one red" works.
+  it, and what you selected, so "make this one red" works. A diagram is on a
+  board, which other chats can open: say "open the order flow" in a new one, and
+  the app asks you, on a card in the chat, before it joins. Both windows then
+  show each change as it is made, by you or by either agent, and nobody writes
+  over what they have not seen: a change to the same thing is refused, and the
+  agent looks again. Undo takes back your own changes only. Two of your
+  Moonframe apps can show one board (`providers/boards`). A copy of a chat you
+  send holds its diagrams as they are then, which its reader can change.
+- When you ask the agent to do something in its window ("tick the first
+  three"), you see it: its own pointer goes to each thing, which scrolls into
+  view, before it clicks. Your mouse stays yours. Click there yourself and it
+  waits; a pill at the foot of the window has Pause and Stop.
 - Ask for an office for what you run and the window has pages: what waits on
   your decision, with your answers and what came of them (`decision-card`,
   `answer-row`), the goals (`goal-row`), who works on what, with a timeline to
   go back through (`cluster-map`, `activity-timeline`), and where it all runs
   (`system-map`). When the agent explains something there, each card it is
   about gets a number, and its answer says the rest; with no chat beside the
-  map, the words are on it. The example "Run an app with agents" is one. The agent
-  hears an answer when it looks at the window: a window can't write in a chat.
+  map, the words are on it. The example "Run an app with agents" is one,
+  and "See what Simple is made of" maps Simple's own stack, modules and
+  packages, with the code behind each. The agent hears an answer when it looks at the window: a window can't write in a chat.
 - With the [Excalidraw plugin](../../examples/plugins/excalidraw), ask for a sketch and the
   agent draws it in Excalidraw, where you draw too.
+- With the [Draw It plugin](../../examples/plugins/draw-it), draw the window in
+  the activity bar and its chat's agent builds it.
 - The map's "Go to My Location" button, under its zoom buttons, asks macOS
   where you are on each click, and marks it on the map. The position is not
   saved, and only the map of a chat's window hears it (`providers/location`). The button shows
@@ -388,6 +402,12 @@ For the date and timers a plugin has `app.clock`
 [examples/plugins](../../examples/plugins).
 
 ### Tabs from the chat
+
+Once a chat has had sub-agents, a pill over its message box counts them. A
+click lists those running and the last three that ended. The panel's
+**Sub-agents** tab has every one (the last 100), under the message each was
+started for, the newest message first; a click on one shows its steps, as they
+come, and what it answered.
 
 The chat's agent can open tabs in the panel too, after the plugins': ask for one
 ("keep the budget in a tab"), or press `+` in the panel for an empty tab and ask

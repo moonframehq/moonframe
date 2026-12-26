@@ -373,3 +373,125 @@ fn a_shortcut_field_records_the_key_and_a_copy_button_copies() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn a_view_too_large_to_read_whole_asks_rather_than_miss_a_question() {
+    // More than one read visits, in mods that each draw what one may.
+    let page = r#"return mod { view = function()
+        local mounts = {}
+        for i = 1, 60 do mounts[i] = ui.mount { "large", id = `m{i}` } end
+        return ui.column {
+          ui.popover { open = true, content = ui.column {
+              ui.item { "Spend", msg = "spend", asks = "Pay 3?" }, ui.item { "Keep", msg = "keep" } },
+              ui.button { "More", msg = "more" } },
+          ui.column(mounts),
+        }
+    end }"#;
+    let large = r#"return mod { view = function()
+        local cells = {}
+        for i = 1, 1000 do cells[i] = ui.spacer() end
+        return ui.row(cells)
+    end }"#;
+    let dir = app(&[("page", page), ("large", large)]);
+    let workspace = Workspace::open(dir.path(), false);
+    assert!(
+        workspace.problems().is_empty(),
+        "{:?}",
+        workspace.problems()
+    );
+    let popover = find(&workspace, "popover", "");
+    let asks = |option: &str| {
+        let act = ViewAct::Select(option.into());
+        let target = workspace.view_target("page", &anyone, &popover, &act);
+        target.unwrap().asks
+    };
+    assert_eq!(asks("Spend").as_deref(), Some("Pay 3?"));
+    assert_eq!(asks("Keep").as_deref(), Some("Let the agent do this?"));
+}
+
+#[test]
+fn an_acts_target_is_the_drawn_node_and_says_what_to_ask_first() {
+    let page = r#"return mod { view = function()
+        return ui.column {
+          ui.button { "Wipe", msg = "wipe", asks = "Delete everything?" },
+          ui.button { "Wipe named", msg = "wipe", to = "page" },
+          ui.button { "Wipe elsewhere", msg = "wipe", to = "other" },
+          ui.row { msg = "send", asks = "Send it?", ui.text "Send" },
+          ui.overlay { open = true, keys = { x = "wipe", a = "archive" }, content = ui.column {
+              ui.button { "Keep", msg = "keep" } } },
+          ui.input { id = "q", placeholder = "Search", change = "typed" },
+          ui.input { id = "to", placeholder = "To", value = "Ana", submit = { pay = true }, change = "typing" },
+          ui.button { "Pay", msg = { pay = true, value = "Bob" }, asks = "Pay them?" },
+          ui.input { id = "code", placeholder = "Code", submit = "redeem" },
+          ui.button { "Redeem", msg = { msg = "redeem", value = "x" }, asks = "Redeem it?" },
+          ui.button { "Copy key", copy = "secret", asks = "Copy the key?" },
+          ui.button { "Same key", copy = "secret", msg = "copied" },
+          ui.button { "Copy name", copy = "name" },
+          ui.popover { open = false, content = ui.item { "Archive", msg = "archive", asks = "Archive it?" },
+              ui.button { "Menu", msg = "menu" } },
+          ui.popover { open = true, content = ui.column {
+              ui.item { "Spend", msg = "spend", asks = "Pay 3?" } }, ui.button { "More", msg = "more" } },
+        }
+    end }"#;
+    let dir = app(&[("page", page)]);
+    let workspace = Workspace::open(dir.path(), false);
+    let target = |role: &str, name: &str, act: ViewAct| {
+        let reference = find(&workspace, role, name);
+        workspace
+            .view_target("page", &anyone, &reference, &act)
+            .unwrap()
+    };
+    let asks = |role, name, act| target(role, name, act).asks;
+    assert_eq!(
+        asks("button", "Wipe", ViewAct::Click).as_deref(),
+        Some("Delete everything?")
+    );
+    assert_eq!(
+        asks("button", "Send", ViewAct::Click).as_deref(),
+        Some("Send it?")
+    );
+    assert_eq!(asks("button", "Keep", ViewAct::Click), None);
+    // Another way to the same message asks the same.
+    assert_eq!(
+        asks("button", "Keep", ViewAct::Press("x".into())).as_deref(),
+        Some("Delete everything?")
+    );
+    // Also when its control is in a closed menu.
+    assert_eq!(
+        asks("button", "Keep", ViewAct::Press("a".into())).as_deref(),
+        Some("Archive it?")
+    );
+    assert_eq!(
+        asks("popover", "", ViewAct::Select("Spend".into())).as_deref(),
+        Some("Pay 3?")
+    );
+    assert_eq!(asks("textbox", "Search", ViewAct::Fill("a".into())), None);
+    // A field that sends what a control does asks the same, whatever it holds.
+    let enter = |name| asks("textbox", name, ViewAct::Press("enter".into()));
+    assert_eq!(enter("To").as_deref(), Some("Pay them?"));
+    assert_eq!(enter("Code").as_deref(), Some("Redeem it?"));
+    assert_eq!(asks("textbox", "To", ViewAct::Fill("Eve".into())), None);
+    // What only copies asks too, and another control that copies the same.
+    for name in ["Copy key", "Same key"] {
+        assert_eq!(
+            asks("button", name, ViewAct::Click).as_deref(),
+            Some("Copy the key?"),
+            "{name}"
+        );
+    }
+    assert_eq!(asks("button", "Copy name", ViewAct::Click), None);
+
+    // However the mod that hears it is named.
+    assert_eq!(
+        asks("button", "Wipe named", ViewAct::Click).as_deref(),
+        Some("Delete everything?")
+    );
+    assert_eq!(asks("button", "Wipe elsewhere", ViewAct::Click), None);
+
+    let keep = target("button", "Keep", ViewAct::Click);
+    assert!(matches!(keep.node, Node::Button(button) if button.label == "Keep"));
+    let spend = target("popover", "", ViewAct::Select("Spend".into()));
+    assert!(matches!(spend.node, Node::Item(_)));
+    let root = workspace.slot("page").and_then(|slot| slot.view()).unwrap();
+    assert!(std::ptr::eq(keep.root, root));
+}

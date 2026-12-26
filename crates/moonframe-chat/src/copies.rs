@@ -31,7 +31,10 @@ use {
     std::{
         fs,
         path::{Path, PathBuf},
-        sync::atomic::{AtomicU64, Ordering},
+        sync::{
+            OnceLock,
+            atomic::{AtomicU64, Ordering},
+        },
         thread,
     },
 };
@@ -70,6 +73,16 @@ fn clipped(text: &str, max: usize) -> std::borrow::Cow<'_, str> {
     out.push_str(&text[..end]);
     out.push_str(ellipsis);
     std::borrow::Cow::Owned(out)
+}
+
+/// Adds to what a chat's window (its mod's name) saved what it shows from
+/// elsewhere, and says what of that stays behind.
+pub type Fill = fn(&str, &mut Value) -> Vec<String>;
+static FILL: OnceLock<Fill> = OnceLock::new();
+
+/// Sets what completes the windows of copies to send, once for the app.
+pub fn set_copy_fill(fill: Fill) {
+    let _ = FILL.set(fill);
 }
 
 /// The names of what stayed behind that an answer lists.
@@ -434,11 +447,16 @@ impl Sent {
         })
     }
 
-    fn write(self) -> Result<Value, String> {
+    fn write(mut self) -> Result<Value, String> {
         let home = std::env::home_dir();
         // Another chat's folder may be a whole repository.
         let window = (self.there && self.cwd.is_absolute())
             || place::is_window(&self.cwd, moonframe_providers::editable());
+        let unfilled = if window {
+            filled(FILL.get().copied(), &self.cwd, &mut self.state)
+        } else {
+            Vec::new()
+        };
         let source = Source {
             title: &self.title,
             from: self.from.as_deref(),
@@ -453,8 +471,18 @@ impl Sent {
         } else {
             source.write_new(&self.to)?
         };
+        left_out.splice(0..0, unfilled);
         left_out.truncate(MAX_LEFT_OUT);
         Ok(json!({ "path": self.to, "left_out": left_out }))
+    }
+}
+
+/// Has `fill` complete the `state` of the window in `folder`.
+fn filled(fill: Option<Fill>, folder: &Path, state: &mut Option<Value>) -> Vec<String> {
+    let name = folder.file_name().and_then(|name| name.to_str());
+    match (fill, name, state) {
+        (Some(fill), Some(name), Some(state)) => fill(name, state),
+        _ => Vec::new(),
     }
 }
 

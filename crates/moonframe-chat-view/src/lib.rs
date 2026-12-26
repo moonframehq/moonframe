@@ -27,13 +27,14 @@ mod clock;
 mod controls;
 mod rows;
 mod session;
+mod subagents;
 mod suggest;
 mod text;
 mod tool;
 // keep-sorted end
 
 use {
-    herdr_chat_protocol::{Status, Transcript},
+    herdr_chat_protocol::{EntryKind, Status, Transcript},
     serde::Serialize,
 };
 
@@ -46,6 +47,9 @@ pub use {
     },
     rows::{DiagramRef, FileChange, Page, QuestionView, Row, ToolGroup, ToolItem, ToolView, page},
     session::{AgentChoice, PullRequestView},
+    subagents::{
+        StepView, SubagentSteps, SubagentView, steps as subagent_steps, stop as stop_subagents,
+    },
     suggest::{Suggestions, suggestions, without as without_suggestions},
     text::{duration, tokens},
 };
@@ -98,6 +102,8 @@ pub struct Limits {
     pub plan: usize,
     pub queue: usize,
     pub permissions: usize,
+    /// Sub-agents listed, the newest; `subagents_before` counts the others.
+    pub subagents: usize,
 }
 
 impl Limits {
@@ -114,6 +120,7 @@ impl Limits {
         plan: 100,
         queue: 50,
         permissions: 16,
+        subagents: 100,
     };
     /// A chat in a list: its last few rows, small.
     pub const SHORT: Self = Self {
@@ -128,6 +135,7 @@ impl Limits {
         plan: 20,
         queue: 10,
         permissions: 4,
+        subagents: 0,
     };
 }
 
@@ -187,6 +195,16 @@ pub struct ChatView {
     pub commands: Vec<CommandView>,
     /// Sub-agents and background shells still running.
     pub activities: Vec<ActivityView>,
+    /// Every sub-agent of the conversation, ended ones too, oldest first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub subagents: Vec<SubagentView>,
+    /// Sub-agents before the first one listed.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub subagents_before: usize,
+    /// The steps of those a view opened, which whoever prepares the view adds
+    /// with [`subagent_steps`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub opened: Vec<SubagentSteps>,
     /// The agent takes a queued prompt into its running turn, so `send_now`
     /// steers rather than stops the turn.
     pub can_steer: bool,
@@ -208,10 +226,20 @@ pub struct ChatView {
     /// bytes, for a list of chats to show what it said.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply: Option<String>,
+    /// The agent has said something, and a turn has ended, however `rows`
+    /// is cut. Left out while false, as each value takes room in a publish.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub answered: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ended: bool,
     /// The newest entry, whatever `rows` keeps: another one once the user or
     /// the agent added something, so a list can tell a chat moved on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub newest: Option<String>,
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 /// Prepares `transcript` for a view, within `limits`.
@@ -226,6 +254,7 @@ pub fn prepare(transcript: &Transcript, limits: &Limits) -> ChatView {
     let working = transcript.status == Status::Working;
     let kept = rows::kept(transcript, working, limits);
     let session = transcript.session.as_ref();
+    let (subagents, subagents_before) = subagents::subagents(transcript, limits);
     ChatView {
         agent: text::head(&transcript.agent, 200),
         status,
@@ -264,6 +293,9 @@ pub fn prepare(transcript: &Transcript, limits: &Limits) -> ChatView {
         usage: transcript.usage.as_ref().map(controls::usage),
         commands: controls::commands(transcript, limits),
         activities: controls::activities(transcript),
+        subagents,
+        subagents_before,
+        opened: Vec::new(),
         can_steer: session.is_some_and(|session| session.can_steer),
         agents: session::agents(transcript),
         pull_requests: session::pull_requests(transcript),
@@ -271,6 +303,13 @@ pub fn prepare(transcript: &Transcript, limits: &Limits) -> ChatView {
         continued: session::continued(transcript),
         last: kept.last,
         reply: rows::reply(transcript),
+        answered: transcript.entries.iter().any(
+            |entry| matches!(&entry.kind, EntryKind::Agent { text } if !text.trim().is_empty()),
+        ),
+        ended: transcript
+            .entries
+            .iter()
+            .any(|entry| matches!(entry.kind, EntryKind::Turn(_))),
         newest: transcript.entries.last().map(rows::key),
     }
 }

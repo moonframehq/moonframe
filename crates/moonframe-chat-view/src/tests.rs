@@ -338,6 +338,20 @@ fn the_queue_keeps_ids_to_unqueue_without_context_frames() {
 }
 
 #[test]
+fn a_cut_chat_still_says_it_was_answered() {
+    let line = Limits {
+        rows: 0,
+        ..Limits::FULL
+    };
+    let fresh = prepare(&transcript(vec![user("hi")]), &line);
+    assert!(!fresh.answered && !fresh.ended);
+    let kinds = vec![user("hi"), agent("yo"), turn(1, TurnEnd::Done, None)];
+    let cut = prepare(&transcript(kinds), &line);
+    assert!(cut.rows.is_empty());
+    assert!(cut.answered && cut.ended);
+}
+
+#[test]
 fn rows_answers_and_groups_stay_within_their_limits() {
     let mut kinds = Vec::new();
     for index in 0..30 {

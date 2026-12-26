@@ -19,6 +19,8 @@ pub(crate) const ACTIONS: &[&str] = &[
     "tools",
     "tool_output",
     "earlier",
+    "open_subagent",
+    "close_subagent",
     "start",
     "warm",
     "prompt",

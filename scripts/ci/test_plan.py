@@ -5,9 +5,11 @@ import subprocess
 import sys
 import tomllib
 import unittest
+from unittest import mock
 
 from framework import command
-from plan import MAC, PACKAGE, PRODUCTS, ROOT, TYPED, consumers, luau_app, plan, required_jobs
+from plan import (MAC, MACOS_LABEL, PACKAGE, PRODUCTS, ROOT, TYPED, consumers, for_pull_request, luau_app, plan,
+                  required_jobs, without_packages)
 
 
 def selected(*paths):
@@ -129,6 +131,34 @@ class Selection(unittest.TestCase):
                          [{"app": "moonmap", "task": "package", "runner": MAC}])
         self.assertEqual(selected("scripts/release/version.sh"), set(PRODUCTS))
 
+    def pull_request(self, result, *labels):
+        """What a pull request with `labels` checks, and whether it asked."""
+        with mock.patch("plan.api", return_value="".join(f"{label}\n" for label in labels)) as api, \
+                mock.patch.dict("os.environ", NUMBER="7"), mock.patch("builtins.print"):
+            return for_pull_request(result), api.called
+
+    def test_a_pull_request_packages_for_macos_only_with_the_label(self):
+        everything = plan(None)
+        jobs, _ = self.pull_request(everything, "rust")
+        self.assertEqual(jobs["package"], ["linux", "windows"])
+        self.assertEqual([row for row in everything["products"] if row not in jobs["products"]],
+                         [{"app": app, "task": "package", "runner": MAC} for app in sorted(PRODUCTS)])
+        self.assertEqual({key for key in jobs if jobs[key] != everything[key]}, {"package", "products"})
+        self.assertEqual(self.pull_request(everything, "rust", MACOS_LABEL), (everything, True))
+        # The gate does not wait for what was left out.
+        jobs, _ = self.pull_request(plan(["scripts/release/sign-macos.sh"]))
+        self.assertEqual(required_jobs(jobs, "pull_request"), ["repository"])
+        # Nothing to leave out: the labels are not fetched.
+        jobs = plan(["crates/moonframe/src/lib.rs"])
+        self.assertEqual(self.pull_request(jobs), (jobs, False))
+
+    def test_rune_packages_without_macos(self):
+        rune = (ROOT / ".github/workflows/package.yml").read_text().split("\n  rune:\n")[1].split("\n    steps:")[0]
+        self.assertNotIn("'macos'", re.search(r"(?m)^    if: (.*)$", rune)[1])
+        every, fewer = map(json.loads, re.findall(r"'(\[.*?\])'", rune))
+        self.assertEqual([target for target in every if target not in fewer], ["aarch64-apple-darwin"])
+        self.assertEqual(set(json.loads(re.search(r"'(\{.*?\})'", rune)[1])), set(every))
+
     def test_ambiguous_diff_and_nightly(self):
         self.assertEqual(plan(["unknown/new-build-tool"]), plan(None))
         self.assertFalse(any(plan([]).values()))
@@ -170,7 +200,7 @@ class Selection(unittest.TestCase):
         jobs = set(re.findall(r"^  ([\w-]+):$", workflow.split("\njobs:\n")[1], re.M))
         gate = workflow.split("\n  ci-passed:\n")[1]
         required = set(re.search(r"needs: \[(.+)\]", gate)[1].split(", "))
-        self.assertEqual(required, jobs - {"ci-passed", "prune-caches", "release"})
+        self.assertEqual(required, jobs - {"ci-passed", "prune-caches"})
 
     def test_a_replaced_run_lets_go_of_the_queue(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
@@ -185,17 +215,9 @@ class Selection(unittest.TestCase):
             body = workflow.split(f"\n  {job}:\n")[1].split("runs-on:")[0]
             self.assertIn("github.event.action != 'closed'", body)
 
-    def test_release_follows_the_gate_whatever_it_skipped(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        body = workflow.split("\n  release:\n")[1].split("permissions:")[0]
-        self.assertIn("needs: ci-passed", body)
-        # Jobs the gate lets skip must not skip the release.
-        self.assertIn("!cancelled() && needs.ci-passed.result == 'success'", body)
-
     def test_gate_selects_only_required_jobs(self):
         jobs = plan(["scripts/release/sign-macos.sh"])
         self.assertEqual(required_jobs(jobs, "pull_request"), ["package", "repository"])
-        self.assertEqual(required_jobs(jobs, "push"), ["package", "repository"])
         self.assertEqual(required_jobs(plan(["plans/tailor.md"]), "pull_request"), [])
         jobs = plan(["app/providers/system/src/lib.rs"])
         self.assertEqual(jobs["provider_dirs"], ["app"])
@@ -280,19 +302,25 @@ class Selection(unittest.TestCase):
             self.assertFalse(jobs["build"] or jobs["products"] or jobs["smoke"], path)
         self.assertEqual(plan(["apps/folio/moonframe.toml"])["package"], ["linux", "macos", "windows"])
 
-    def test_main_builds_every_released_app_its_changes_reach(self):
+    def test_a_release_holds_every_app_its_changes_reach(self):
         every = ["linux", "macos", "windows"]
         for path in ("apps/simple/main.luau", "apps/folio/mods/editor/main.luau",
                      "crates/moonframe/src/lib.rs", "app/components/button.luau",
                      "app/providers/t3/t3.py"):
-            self.assertEqual(plan([path], main=True)["package"], every, path)
+            self.assertEqual(plan([path], release=True)["package"], every, path)
         # A pull request waits for four release builds only for packaging.
         self.assertEqual(plan(["apps/simple/main.luau"])["package"], [])
         # An app no release ships, or the website, builds no bundle.
         for path in ("examples/demo/main.luau", "website/site/index.html", "plans/tailor.md"):
-            self.assertEqual(plan([path], main=True)["package"], [], path)
-        jobs = plan(["apps/simple/main.luau"], main=True)
-        self.assertIn("package", required_jobs(jobs, "push"))
+            self.assertEqual(plan([path], release=True)["package"], [], path)
+
+    def test_main_leaves_packages_to_the_release(self):
+        everything = plan(None)
+        jobs = without_packages(everything)
+        self.assertEqual(jobs["package"], [])
+        self.assertEqual(jobs["products"], [row for row in everything["products"] if row["task"] == "test"])
+        self.assertEqual({key for key in jobs if jobs[key] != everything[key]}, {"package", "products"})
+        self.assertNotIn("package", required_jobs(jobs, "push"))
 
     def test_every_folder_in_apps_is_a_product_or_a_luau_app(self):
         folders = {p.name for p in (ROOT / "apps").iterdir() if p.is_dir()}

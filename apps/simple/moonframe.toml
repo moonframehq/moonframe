@@ -11,6 +11,7 @@ plugins = [
   "../../examples/plugins/checklist",
   "../../examples/plugins/commonplace",
   "../../examples/plugins/countdown",
+  "../../examples/plugins/draw-it",
   "../../examples/plugins/focus-timer",
   "../../examples/plugins/notes",
   "../../examples/plugins/usage",
@@ -36,6 +37,7 @@ windows = false
 components = ["account-mail", "feed-reader", "folder-window", "listing"]
 providers = [
   "acp",
+  "boards",
   "calendars",
   "chat",
   "connections",

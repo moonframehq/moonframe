@@ -47,6 +47,7 @@ default = [
   "alacritty",
   "audio",
   "awake",
+  "boards",
   "browser",
   "calendars",
   "chat",
@@ -121,6 +122,9 @@ agent-map = ["moonframe/agent-map"]
 alacritty = ["moonframe/alacritty"]
 audio     = ["moonframe/audio"]
 awake     = ["moonframe/awake"]
+# Diagrams that several chats and apps change at once, and the tools
+# `moonframe mcp boards` gives agents.
+boards    = ["moonframe/boards"]
 browser   = ["moonframe/browser"]
 calendars = ["moonframe/calendars"]
 capture   = ["moonframe/capture"]

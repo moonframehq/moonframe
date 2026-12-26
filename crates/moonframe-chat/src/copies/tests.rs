@@ -482,3 +482,21 @@ fn failed_deletion_keeps_the_received_window_registered() {
         assert_eq!(copies.kept.len(), 1);
     }
 }
+
+#[test]
+fn what_the_window_shows_from_elsewhere_is_added_to_its_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let window = dir.path().join("window-9");
+    fs::create_dir_all(&window).unwrap();
+    fs::write(window.join("main.luau"), "return mod {}").unwrap();
+    let mut state = Some(json!({ "#shown": { "wants": "board" } }));
+    let fill: Fill = |window, state| {
+        state["#shown"]["sent"] = json!(window);
+        vec!["the diagram other".to_owned()]
+    };
+    assert_eq!(filled(Some(fill), &window, &mut state), [
+        "the diagram other"
+    ]);
+    assert_eq!(state.unwrap()["#shown"]["sent"], "window-9");
+    assert!(filled(Some(fill), &window, &mut None).is_empty());
+}

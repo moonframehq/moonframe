@@ -7,6 +7,8 @@ use {
 };
 
 const PROTOCOL: &str = "2025-06-18";
+/// Where Claude Code puts the id its chat knows a tool call by.
+const CALL: &str = "claudecode/toolUseId";
 
 /// A server's name and its tools, as `tools/list` lists them.
 pub struct Server<'a> {
@@ -21,8 +23,19 @@ impl Server<'_> {
     pub fn serve(
         &self,
         input: impl BufRead,
-        mut output: impl Write,
+        output: impl Write,
         call: impl Fn(&str, &Value) -> Result<String, String>,
+    ) -> std::io::Result<()> {
+        self.serve_calls(input, output, |tool, args, _| call(tool, args))
+    }
+
+    /// As [`Self::serve`], and `call` is also told the id the agent's chat
+    /// knows the call by, from an agent that says (see [`super::caller`]).
+    pub fn serve_calls(
+        &self,
+        input: impl BufRead,
+        mut output: impl Write,
+        call: impl Fn(&str, &Value, Option<&str>) -> Result<String, String>,
     ) -> std::io::Result<()> {
         for line in input.lines() {
             if let Some(answer) = self.answer(&line?, &call) {
@@ -37,7 +50,7 @@ impl Server<'_> {
     fn answer(
         &self,
         line: &str,
-        call: &impl Fn(&str, &Value) -> Result<String, String>,
+        call: &impl Fn(&str, &Value, Option<&str>) -> Result<String, String>,
     ) -> Option<Value> {
         if line.trim().is_empty() {
             return None;
@@ -59,10 +72,11 @@ impl Server<'_> {
             "ping" => json!({}),
             "tools/list" => json!({ "tools": self.tools }),
             "tools/call" if self.has(tool) => {
-                let (text, failed) = match call(tool, &params["arguments"]) {
-                    Ok(text) => (text, false),
-                    Err(text) => (text, true),
-                };
+                let (text, failed) =
+                    match call(tool, &params["arguments"], params["_meta"][CALL].as_str()) {
+                        Ok(text) => (text, false),
+                        Err(text) => (text, true),
+                    };
                 json!({ "content": [{ "type": "text", "text": text }], "isError": failed })
             },
             other => return Some(error(id, -32601, &format!("no `{other}` of that name"))),
@@ -90,7 +104,7 @@ mod tests {
             tools: json!([{ "name": "say" }]),
         };
         let ask = |line: Value| {
-            server.answer(&line.to_string(), &|tool, args| {
+            server.answer(&line.to_string(), &|tool, args, _| {
                 assert_eq!(tool, "say");
                 args["word"]
                     .as_str()
@@ -111,5 +125,28 @@ mod tests {
         let other = json!({ "id": 3, "method": "tools/call", "params": { "name": "x" } });
         assert!(ask(other).unwrap().get("error").is_some());
         assert!(ask(json!({ "method": "notifications/initialized" })).is_none());
+    }
+
+    #[test]
+    fn a_tool_is_told_which_call_it_is_from_an_agent_that_says() {
+        let server = Server {
+            name: "s",
+            version: "1",
+            tools: json!([{ "name": "say" }]),
+        };
+        let said = |meta: Value| {
+            let params = json!({ "name": "say", "_meta": meta });
+            let line = json!({ "id": 1, "method": "tools/call", "params": params });
+            let mut out = Vec::new();
+            server
+                .serve_calls(line.to_string().as_bytes(), &mut out, |_, _, call| {
+                    Ok(call.unwrap_or("nobody").to_owned())
+                })
+                .unwrap();
+            let answer: Value = serde_json::from_slice(&out).unwrap();
+            answer["result"]["content"][0]["text"].clone()
+        };
+        assert_eq!(said(json!({ CALL: "toolu_1" })), "toolu_1");
+        assert_eq!(said(json!({ "progressToken": 2 })), "nobody");
     }
 }

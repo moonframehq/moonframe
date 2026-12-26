@@ -1,4 +1,4 @@
-use crate::provider::*;
+use {super::tick::Changed, crate::provider::*};
 
 impl Mail {
     pub(super) fn start_maildir(&mut self) -> Result<()> {
@@ -310,352 +310,47 @@ impl Native for Mail {
         };
         // Names the step when a tick stalls the UI thread.
         let mut laps = crate::perf::Laps::new("tick").quiet();
-        let mut mail_changed = false;
-        let mut calendar_changed = false;
-        let mut other_changed = match self.poll_images() {
-            Ok(changed) => changed,
-            Err(error) => {
-                self.error = format!("{error:#}");
-                true
-            },
-        };
-        other_changed |= self.poll_body_fetch().unwrap_or_else(|error| {
-            self.error = format!("{error:#}");
-            true
-        });
-        laps.lap("images");
-        calendar_changed |= self.poll_calendar_folder().unwrap_or_else(|e| {
-            self.error = format!("{e:#}");
-            true
-        });
-        calendar_changed |= self.poll_calendar_remote().unwrap_or_else(|e| {
-            self.error = format!("{e:#}");
-            true
-        });
-        laps.lap("calendar");
-        other_changed |= self.poll_unsubscribe();
-        other_changed |= self.poll_security().unwrap_or_else(|error| {
-            self.error = format!("{error:#}");
-            true
-        });
-        laps.lap("unsubscribe+security");
-        let mut done = false;
-        let mut sync_changed = false;
-        if let Some(receiver) = &self.discovery_job {
-            match receiver.try_recv() {
-                Ok(result) => {
-                    match result {
-                        Ok(discovery) => self.discovery = Some(discovery),
-                        Err(error) => self.discovery_error = error,
-                    }
-                    self.discovery_job = None;
-                    other_changed = true;
-                },
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.discovery_error =
-                        "Provider lookup stopped. Choose from the list or try again.".into();
-                    self.discovery_job = None;
-                    other_changed = true;
-                },
-                Err(mpsc::TryRecvError::Empty) => {},
-            }
-        }
-        if let Some(receiver) = &self.job {
-            loop {
-                let event = match receiver.try_recv() {
-                    Ok(event) => event,
-                    Err(mpsc::TryRecvError::Empty) => break,
-                    Err(mpsc::TryRecvError::Disconnected) => {
-                        if !done {
-                            self.error =
-                                "Network worker stopped unexpectedly; use Sync to retry".into();
-                            other_changed = true;
-                            sync_changed = true;
-                            done = true;
-                        }
-                        break;
-                    },
-                };
-                match event {
-                    Event::Progress(status) => {
-                        self.status = status;
-                        sync_changed = true;
-                        if self.sync_slice.is_none() {
-                            other_changed = true;
-                        }
-                    },
-                    Event::CertificateRefused => {
-                        self.certificates.refused();
-                        other_changed = true;
-                    },
-                    Event::Certificates(email, found) => {
-                        self.certificates.found(email, found);
-                        other_changed = true;
-                    },
-                    Event::Done(result) => {
-                        sync_changed = true;
-                        done = true;
-                        match result {
-                            Ok(()) => self.status = "Operation completed".into(),
-                            Err(error) => {
-                                // The UI error chain can contain private server response text.
-                                tracing::warn!("operation stopped");
-                                self.status = "Operation stopped".into();
-                                self.error = error;
-                            },
-                        }
-                        mail_changed = true;
-                    },
-                }
-            }
-        }
-        if done {
-            self.job = None;
-            sync_changed = true;
-            if let Err(error) = self.configure_workers().and_then(|()| self.start_maildir()) {
-                self.error = format!("{error:#}");
-                other_changed = true;
-            }
-        }
+        let mut changed = Changed::default();
+        self.take_loaded(&mut changed, &mut laps);
+        self.take_discovery(&mut changed);
+        self.take_job(&mut changed);
         laps.lap("jobs");
-        let mut maildir_changed = false;
-        if let Some(worker) = &self.maildir {
-            for event in worker.events.try_iter() {
-                mail_changed = true;
-                maildir_changed = true;
-                sync_changed = true;
-                self.prepared_search = None;
-                match event {
-                    Ok(()) => {
-                        if self.status == "Retrying live Maildir" {
-                            self.error.clear();
-                        }
-                        self.status = "Live Maildir updated".into();
-                    },
-                    Err(error) => {
-                        self.status = "Retrying live Maildir".into();
-                        self.error = error;
-                    },
-                }
-            }
-        }
-        if let Some(worker) = &self.msgvault {
-            for event in worker.events.try_iter() {
-                match event {
-                    crate::msgvault::Event::Progress(status) => {
-                        self.status = status;
-                        sync_changed = true;
-                        if self.sync_slice.is_none() {
-                            other_changed = true;
-                        }
-                    },
-                    crate::msgvault::Event::Updated => {
-                        mail_changed = true;
-                        maildir_changed = true;
-                        sync_changed = true;
-                        self.prepared_search = None;
-                        if self.status == "Retrying msgvault" {
-                            self.error.clear();
-                        }
-                        self.status = "msgvault mirrored".into();
-                    },
-                    crate::msgvault::Event::Failed(error) => {
-                        mail_changed = true;
-                        maildir_changed = true;
-                        sync_changed = true;
-                        self.prepared_search = None;
-                        self.status = "Retrying msgvault".into();
-                        self.error = error;
-                    },
-                }
-            }
-        }
+        self.take_maildir(&mut changed);
+        self.take_msgvault(&mut changed);
         laps.lap("maildir+msgvault");
-        let run_slow = mail_changed
-            || self
-                .last_slow_tick
-                .is_none_or(|at| at.elapsed() >= std::time::Duration::from_millis(250));
-        if run_slow {
-            self.last_slow_tick = Some(std::time::Instant::now());
-            let outside = match self.outside_changes() {
-                Ok(outside) => outside,
-                Err(error) => {
-                    self.error = format!("{error:#}");
-                    other_changed = true;
-                    false
-                },
-            };
-            mail_changed |= outside;
-            maildir_changed |= outside;
+        let slow = self.slow_steps_due(changed);
+        if slow {
+            self.take_outside(&mut changed);
             laps.lap("outside");
         }
-        if maildir_changed {
-            self.reader_cache.invalidate_all();
-            self.wake_background_workers();
-        }
-        if maildir_changed
-            && let Some(selected) = &mut self.selected
-            && let Some(archive) = &self.archive
-        {
-            match archive.live_summary(selected.summary.id) {
-                Ok(Some(summary)) => selected.summary = summary,
-                Ok(None) => {
-                    if self.anchor == Some(selected.summary.id) {
-                        self.anchor = None;
-                    }
-                    if self.selection_anchor == Some(selected.summary.id) {
-                        self.selection_anchor = None;
-                    }
-                    if self.checked.remove(&selected.summary.id) {
-                        self.mark_selection_dirty();
-                    }
-                    self.clear_reader();
-                },
-                Err(error) => self.error = format!("{error:#}"),
-            }
+        if changed.outside {
+            self.follow_selected();
         }
         laps.lap("maildir reader");
-        if run_slow {
-            other_changed |= self.poll_spamsieve().unwrap_or_else(|e| {
-                self.spamsieve.error = Some(format!("{e:#}"));
-                true
-            });
-            other_changed |= self.poll_hooks().unwrap_or_else(|e| {
-                self.hooks.error = Some(format!("{e:#}"));
-                true
-            });
-            laps.lap("spamsieve+hooks");
-            match self.poll_workers() {
-                Ok(true) => {
-                    sync_changed = true;
-                    if self.sync_slice.is_none() {
-                        other_changed = true;
-                    }
-                },
-                Ok(false) => {},
-                Err(error) => {
-                    self.error = format!("{error:#}");
-                    other_changed = true;
-                },
-            }
-            laps.lap("workers");
-            if self.search_indexer.is_some() {
-                mail_changed |= self.poll_search_indexer();
-            } else {
-                match self.index_pending() {
-                    Ok(indexed) => {
-                        // Background FTS5 indexing only affects the UI when a search is active.
-                        if indexed
-                            && (!self.search.trim().is_empty()
-                                || self.active_saved_search.is_some())
-                        {
-                            mail_changed = true;
-                        }
-                    },
-                    Err(error) => {
-                        self.error = format!("{error:#}");
-                        other_changed = true;
-                    },
-                }
-            }
-            laps.lap("indexer");
-            match self.mailbox_tick() {
-                Ok(counted) => mail_changed |= counted,
-                Err(error) => {
-                    self.error = format!("{error:#}");
-                    other_changed = true;
-                },
-            }
+        if slow {
+            self.take_slow(&mut changed, &mut laps);
         }
         laps.lap("mailbox tick");
-        // Completed background reads update published state without scheduling the same reads again.
-        other_changed |= self.poll_background().unwrap_or_else(|error| {
-            self.error = format!("{error:#}");
-            true
-        });
-        other_changed |= self.poll_reader().unwrap_or_else(|error| {
-            self.error = format!("{error:#}");
-            true
-        });
-        other_changed |= self.poll_inspection().unwrap_or_else(|error| {
-            self.error = format!("{error:#}");
-            true
-        });
+        self.take_replies(&mut changed);
         laps.lap("replies");
-        let throttle_interval = std::time::Duration::from_millis(1500);
-        let flush_due = self.deferred_mail_refresh
-            && self
-                .last_calendar_mail_publish
-                .is_none_or(|at| at.elapsed() >= throttle_interval);
-        if (mail_changed || flush_due || other_changed || calendar_changed || sync_changed)
-            && tick_guard.is_none()
-        {
+        let held_due = self.held_mail_due();
+        if (changed.shown() || changed.sync || held_due) && tick_guard.is_none() {
             tick_guard = self.arm_watchdog_for_work();
         }
-        if mail_changed || flush_due {
-            // While the user is viewing the Calendar, throttle background mail
-            // sync redraws so GPUI stays responsive for calendar interactions.
-            let throttled = self.calendar_slot.is_active()
-                && !other_changed
-                && self
-                    .last_calendar_mail_publish
-                    .is_some_and(|at| at.elapsed() < throttle_interval);
-            if throttled {
-                self.deferred_mail_refresh = true;
-            } else {
-                self.deferred_mail_refresh = false;
-                if self.calendar_slot.is_active() {
-                    self.last_calendar_mail_publish = Some(std::time::Instant::now());
-                }
-                let start = std::time::Instant::now();
-                self.related_cache.invalidate();
-                self.related_dirty = true;
-                let refreshed = self.refresh_in_background();
-                crate::perf::ui("tick.refresh", start);
-                match refreshed {
-                    // The page's arrival publishes; nothing else is new yet.
-                    Ok(true) if !other_changed => {},
-                    refreshed => {
-                        if let Err(error) = refreshed.and_then(|_| self.publish(host)) {
-                            host.fail(format!("{error:#}"));
-                        }
-                    },
-                }
-            }
-        } else if other_changed {
-            if let Err(error) = self.publish(host) {
-                host.fail(format!("{error:#}"));
-            }
-        } else if calendar_changed && let Err(error) = self.publish_calendar(host) {
-            host.fail(format!("{error:#}"));
-        }
+        self.publish_changes(host, changed, held_due);
         laps.lap("refresh+publish");
-        if sync_changed {
+        if changed.sync {
             self.push_sync_slice();
         }
-        if run_slow {
-            if let Err(error) = self.publish_badges(host) {
-                host.fail(format!("{error:#}"));
-            }
-            laps.lap("badges");
-            if let Some(event) = self.outside.composer.take() {
-                let id = self.outside.composer_id.take();
-                if let Err(error) = self.composer_event(host, event, id.as_deref()) {
-                    host.fail(error.to_string());
-                }
-            }
-            if let Err(error) = self.refresh_composers(host, maildir_changed) {
-                host.fail(error.to_string());
-            }
-            laps.lap("composers");
+        if slow {
+            self.publish_windows(host, changed, &mut laps);
         }
         // A tick that changed something logs its laps at debug level too.
-        let any_changed = mail_changed || other_changed || calendar_changed;
-        if any_changed {
+        if changed.shown() {
             laps.loud();
         }
         drop(tick_guard);
-        self.park_watchdog_if_idle(any_changed || sync_changed);
+        self.park_watchdog_if_idle(changed.shown() || changed.sync);
     }
 }
 

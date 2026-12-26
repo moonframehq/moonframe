@@ -21,7 +21,7 @@ of runner labels:
 ["self-hosted", "macOS", "ARM64", "tart"]
 ["self-hosted", "Linux", "ARM64", "tart-linux"]
 ["self-hosted", "Linux", "X64", "mf-linux"]
-["self-hosted", "macOS", "ARM64", "tart-xcode27"]
+["self-hosted", "macOS", "ARM64", "tart"]
 ```
 
 The `changes` job picks the runners once per run, and `checks`, `rune`,
@@ -30,9 +30,10 @@ the apps' test legs in `products.yml` read them: the `macos-15` legs go to
 runners with every label in `CI_MACOS_RUNNER`, the `ubuntu-24.04-arm` legs
 to `CI_LINUX_ARM_RUNNER`, and the `ubuntu-24.04` legs to `CI_LINUX_RUNNER`.
 `swift` goes to `CI_XCODE_RUNNER`, as it needs Xcode 27 and its iOS simulator
-SDK, which only the M4 Pro minis' VMs have: they carry `tart-xcode27`, and the
-M1 and M2 Max runners, which share `tart`, must not. The label is not
-`xcode-27`, which is GitHub's own runner's and what a fork's job asks for.
+SDK. Every one of our Macs has them, so it names the same labels as
+`CI_MACOS_RUNNER`; a Mac that joins without them needs the variable pointed at
+a label only the others carry. That label must not be `xcode-27`, which is
+GitHub's own runner's and what a fork's job asks for.
 Everything else stays hosted: `lint` and the small jobs, `mail` (it builds
 a Docker image), Windows, the apps' build and package legs, `package.yml`
 and `release.yml`, which make what a release ships, and two of
@@ -103,8 +104,10 @@ The Mac minis' Tart VMs are managed from herdr-gpui
 (`scripts/ci-runners/runners.sh`, its `docs/self-hosted-runners.md`), whose
 `setup` already installs what these jobs need:
 
-- macOS: the Xcode command line tools, Homebrew, Rust through `rustup`
-  (`rust-toolchain.toml` picks the toolchain), Python 3.11 or later, and `jq`.
+- macOS: Homebrew, Rust through `rustup` (`rust-toolchain.toml` picks the
+  toolchain), Python 3.11 or later, and `jq`. Xcode 27 with its iOS platform
+  comes with the VM's image, or is copied from a Mac that has it: `swift`
+  needs it.
 - Ubuntu 24.04: passwordless `sudo` for `scripts/install-linux-deps.sh`,
   Rust through `rustup` on the runner's `PATH` (`~/actions-runner/.path`),
   Python 3, and swap: one compiler process of the app takes several GB.

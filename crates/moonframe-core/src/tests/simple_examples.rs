@@ -269,6 +269,31 @@ fn a_window_does_what_its_chat_says() {
         assert!(tree(&ws, &office).lines().contains(shows), "{page}");
     }
 
+    // The numbers the chat explains are on the map, until a part is picked.
+    let (_user, mut ws, stack) = open("stack");
+    let measure = |ws: &mut Workspace, tab: &str| {
+        let map = format!("{stack}/system-map#map-{tab}");
+        let size = Data::map([
+            ("measured", true.into()),
+            ("width", Data::Integer(820)),
+            ("height", Data::Integer(760)),
+        ]);
+        ws.send(&map, &map, size);
+        map
+    };
+    let map = measure(&mut ws, "stack");
+    let numbered = tree(&ws, &map).lines();
+    assert!(numbered.contains("1. Message box") && numbered.contains("5. Core"));
+    press(&mut ws, &map, "SQLite");
+    assert!(!tree(&ws, &map).lines().contains("1. Message box"));
+    assert!(tree(&ws, &stack).lines().contains("on your computer"));
+    for (tab, part) in [("Modules", "Trip map"), ("Packages", "chat-view")] {
+        press(&mut ws, &stack, tab);
+        let map = measure(&mut ws, &tab.to_lowercase());
+        press(&mut ws, &map, part);
+        assert!(tree(&ws, &stack).lines().contains(part), "{tab}");
+    }
+
     // Starring wins whatever matters, and the chat's links post its words.
     let (_user, mut ws, star) = open("star");
     let about = fs::read_to_string(folder().join("star/example.json")).unwrap();

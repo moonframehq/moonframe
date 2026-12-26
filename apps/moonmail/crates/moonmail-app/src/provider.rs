@@ -21,6 +21,8 @@ use {
 };
 
 // keep-sorted start
+#[path = "provider_account_actions.rs"]
+mod account_actions;
 #[path = "provider_account_settings.rs"]
 mod account_settings;
 #[path = "provider_accounts.rs"]
@@ -68,10 +70,14 @@ mod junk;
 mod keywords;
 #[path = "provider_lifecycle.rs"]
 mod lifecycle;
+#[path = "provider_list_actions.rs"]
+mod list_actions;
 #[path = "provider_listing.rs"]
 mod listing;
 #[path = "provider_lists.rs"]
 mod lists;
+#[path = "provider_mail_operations.rs"]
+mod mail_operations;
 #[path = "provider_mailboxes.rs"]
 mod mailboxes;
 #[path = "provider_navigation.rs"]
@@ -113,10 +119,14 @@ mod security;
 mod session_search;
 #[path = "provider_settings.rs"]
 mod settings;
+#[path = "provider_snapshot.rs"]
+mod snapshot;
 #[path = "provider_spamsieve.rs"]
 mod spamsieve;
 #[path = "provider_sync.rs"]
 mod sync;
+#[path = "provider_tick.rs"]
+mod tick;
 #[path = "provider_toolbar.rs"]
 mod toolbar;
 #[path = "provider_workers.rs"]
