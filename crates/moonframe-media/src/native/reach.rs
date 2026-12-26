@@ -127,7 +127,7 @@ mod tests {
         let picked = at("picked.mov");
         let clip = json!({ "clip": { "path": picked } });
         let other = "window-2#shown/clip-editor#a";
-        assert_eq!(asks(other, &clip), [picked.clone()]);
+        assert_eq!(asks(other, &clip), std::slice::from_ref(&picked));
         let real = Path::new(&picked).canonicalize().unwrap();
         for to in [
             "folder-browser",

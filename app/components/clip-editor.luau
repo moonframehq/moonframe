@@ -294,7 +294,7 @@ local function apply(state: State, cut: Cut, op: any)
 			local first = if clip.from then math.max(0, clip.at - clip.from) else 0
 			local at = math.clamp(op.to, math.min(first, stop - LEAST), stop - LEAST)
 			clip.from = clip.from and clip.from + at - clip.at
-			clip.length = clip.length and stop - at
+			clip.length = stop - at
 			clip.at = at
 		elseif clip then
 			clip.length = math.max(LEAST, op.to - clip.at)
@@ -309,7 +309,8 @@ local function apply(state: State, cut: Cut, op: any)
 			local after = table.clone(clip)
 			state.next += 1
 			after.id, after.at = `c{state.next}`, op.at
-			after.from, after.length = after.from and after.from + on, after.length and left
+			-- Its own length from here on, wherever it is moved.
+			after.from, after.length = after.from and after.from + on, left
 			clip.length = on
 			table.insert(list, where + 1, after)
 			return
@@ -710,7 +711,10 @@ clip_editor { id = "demo", title = "The calculator",
 			end
 			swap(state, msg.chose, picked)
 			state.ask = nil
-			return state, learn(props, state)
+			-- The cut that was refused for want of it, too.
+			local sends = learn(props, state)
+			table.insert(sends, play(props, state, state.cut, { play = false }))
+			return state, sends
 		elseif type(msg.media) == "table" and type(msg.media.ask) == "table" then
 			state.ask, state.saving = msg.media.ask, nil
 			return state, nil

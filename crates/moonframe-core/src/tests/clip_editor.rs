@@ -597,7 +597,11 @@ fn music_stays_where_it_is_put_and_cut() {
             ("to", to.into()),
         ]])
     };
-    assert_eq!(heard(&say(&mut ws, trim("start", 3.))), [(3., 1., None)]);
+    assert_eq!(heard(&say(&mut ws, trim("start", 3.))), [(
+        3.,
+        1.,
+        Some(9.)
+    )]);
     assert_eq!(heard(&say(&mut ws, trim("end", 9.))), [(3., 1., Some(6.))]);
     // Its file begins there.
     assert_eq!(heard(&say(&mut ws, trim("start", 0.))), [(
@@ -611,6 +615,15 @@ fn music_stays_where_it_is_put_and_cut() {
     let remove = edit(&[&[("op", "remove".into()), song]]);
     assert_eq!(heard(&say(&mut ws, remove)), [(5., 3., Some(4.))]);
     assert_eq!(heard(&say(&mut ws, "undo".into())), two);
+    // Cut in two before it had a length, a piece moved lasts as long.
+    let (_dir, mut ws) = loaded(SONG);
+    let song = ("clip", Data::from("m1"));
+    let split = edit(&[&[("op", "split".into()), song, ("at", 5.0.into())]]);
+    say(&mut ws, split);
+    let rest = ("clip", Data::from("c1"));
+    let moved = edit(&[&[("op", "move".into()), rest, ("start", 2.0.into())]]);
+    let two = [(0., 0., Some(5.)), (2., 5., Some(7.))];
+    assert_eq!(heard(&say(&mut ws, moved)), two);
 }
 
 #[test]
@@ -685,6 +698,8 @@ fn a_file_the_user_never_gave_is_theirs_to_pick() {
     let probed = sent.iter().find_map(|msg| msg.get("probe"));
     let both = Data::List(vec!["/real/a.mp4".into(), "/song.m4a".into()]);
     assert_eq!(probed, Some(&both));
+    // The cut it was missing from is sent again.
+    assert_eq!(shots(&sent), [("/real/a.mp4".to_owned(), 0., None)]);
     assert!(!shown(&ws).contains("Open “"));
     say(&mut ws, ask("/song.m4a"));
     assert!(shown(&ws).contains("Open “song.m4a”?"));
