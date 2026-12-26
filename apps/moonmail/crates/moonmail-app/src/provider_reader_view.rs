@@ -360,12 +360,12 @@ impl Mail {
         ))
     }
 
-    pub(super) fn handle_reader_view(&mut self, action: &str, message: &Data) -> Result<()> {
+    pub(super) fn handle_reader_view(&mut self, action: Action, message: &Data) -> Result<()> {
         let value = message
             .get("value")
             .and_then(Data::as_str)
             .unwrap_or_default();
-        if action == "reader_zoom" {
+        if action == Action::ReaderZoom {
             let index = ZOOM_STEPS
                 .iter()
                 .position(|step| *step >= self.view.zoom)
@@ -384,7 +384,7 @@ impl Mail {
         // Menu commands act on the current selection; reader buttons name it.
         let id = match message.get("message") {
             Some(_) => Self::reader_message_id(message)?,
-            None if action == "reader_source" => {
+            None if action == Action::ReaderSource => {
                 self.selected
                     .as_ref()
                     .context("Select a message")?
@@ -399,7 +399,7 @@ impl Mail {
             "This reader action belongs to a different message"
         );
         match action {
-            "reader_source" => {
+            Action::ReaderSource => {
                 let current = self.view.source.as_ref().map(|(kind, _)| *kind);
                 let value = match (value, current) {
                     ("raw", Some(Source::Raw)) | ("html", Some(Source::Html)) => "off",
@@ -434,7 +434,7 @@ impl Mail {
                 };
                 self.rebuild_reader()?;
             },
-            "reader_unsubscribe" => {
+            Action::ReaderUnsubscribe => {
                 let unsubscribe = self.view.message.unsubscribe.clone();
                 match message.get("method").and_then(Data::as_str) {
                     Some("one_click") => {

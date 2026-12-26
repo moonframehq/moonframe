@@ -32,13 +32,13 @@ impl Mail {
         }
         Ok(())
     }
-    pub(super) fn handle_partition(&mut self, action: &str, message: &Data) -> Result<()> {
+    pub(super) fn handle_partition(&mut self, action: Action, message: &Data) -> Result<()> {
         let text = |key| message.get(key).and_then(Data::as_str).unwrap_or_default();
         let id = message
             .get("id")
             .and_then(Data::as_i64)
             .context("Choose a saved search")?;
-        if action == "partition_open" {
+        if action == Action::PartitionOpen {
             let (saved, predicate) = self.archive()?.resolve_search(id)?;
             self.set_search(saved.source, Some(predicate), true)?;
             self.active_saved_search = Some(id);
@@ -54,7 +54,7 @@ impl Mail {
         );
         self.ensure_prepared_search()?;
         match action {
-            "partition_field" => {
+            Action::PartitionField => {
                 let field = if text("field") == "none" {
                     None
                 } else {
@@ -65,8 +65,8 @@ impl Mail {
                 })?;
                 self.partition_after = None;
             },
-            "partition_first" => self.partition_after = None,
-            "partition_next" | "partition_choose" => {
+            Action::PartitionFirst => self.partition_after = None,
+            Action::PartitionNext | Action::PartitionChoose => {
                 anyhow::ensure!(
                     message.get("after").and_then(Data::as_str) == self.partition_after.as_deref(),
                     "Partition page changed"
@@ -78,7 +78,7 @@ impl Mail {
                 let page =
                     self.archive()?
                         .partition_page(field, self.partition_after.as_deref(), 100)?;
-                if action == "partition_next" {
+                if action == Action::PartitionNext {
                     anyhow::ensure!(
                         page.next.as_deref() == Some(text("value")),
                         "Partition page changed"

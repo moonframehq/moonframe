@@ -65,7 +65,7 @@ impl Mail {
         self.retarget_reader();
         Ok(())
     }
-    pub(super) fn handle_search(&mut self, action: &str, message: &Data) -> Result<()> {
+    pub(super) fn handle_search(&mut self, action: Action, message: &Data) -> Result<()> {
         let id = || {
             message
                 .get("id")
@@ -73,7 +73,7 @@ impl Mail {
                 .context("Choose a saved search")
         };
         match action {
-            "search_save" => {
+            Action::SearchSave => {
                 let name = message
                     .get("name")
                     .and_then(Data::as_str)
@@ -102,13 +102,13 @@ impl Mail {
                 self.refresh()?;
                 self.status="Query saved. Selected sources are combined with OR, then filtered by this query.".into();
             },
-            "search_open" => {
+            Action::SearchOpen => {
                 let id = id()?;
                 let (saved, predicate) = self.archive()?.resolve_search(id)?;
                 self.set_search(saved.source, Some(predicate), true)?;
                 self.active_saved_search = Some(id);
             },
-            "search_delete" => {
+            Action::SearchDelete => {
                 let id = id()?;
                 self.write_high("delete_search", move |archive| archive.delete_search(id))?;
                 if let Some(worker) = &self.background {
