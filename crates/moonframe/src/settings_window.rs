@@ -158,6 +158,13 @@ impl SettingsWindow {
         .detach();
         let listed = app.as_ref().map(|app| app.read(cx).settings_pages());
         let connections = cx.new(|cx| ConnectionsPage::new(connections, cx));
+        // Add draws its rows itself, in this window's own view.
+        cx.observe(&connections, |this, _, cx| {
+            if this.page == Page::Add {
+                cx.notify();
+            }
+        })
+        .detach();
         cx.subscribe_in(&connections, window, |this, _, asked, window, cx| {
             let page = match asked {
                 AddAsked::Open => Page::Add,

@@ -72,8 +72,8 @@ fn connection(server: &Value) -> Connection {
     let http = text("kind") == "http";
     let state = match text("state") {
         "approval" => State::Failed("Approve it in Sheprd's Settings, under MCP.".to_owned()),
-        "sign_in" => State::SignIn,
-        "unknown" => State::Failed("Signing in to it needs Sheprd.".to_owned()),
+        // Sheprd did not say: signing in tries again, or says it is missing.
+        "sign_in" | "unknown" => State::SignIn,
         _ => State::Connected,
     };
     let mut facts = vec![Fact::new(

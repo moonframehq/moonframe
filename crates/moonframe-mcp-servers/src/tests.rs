@@ -418,6 +418,12 @@ fn settings_lists_turns_off_and_removes_a_server() {
     assert_eq!(server(&view, &one.id)["enabled"], false);
     settings.act(&one.id, Act::Disconnect).unwrap();
     assert!(settings.connections().unwrap().is_empty());
+    // Whether it is signed in is Sheprd's to say: unknown, it can be tried.
+    harness.send("shell", json!({ "add": "linear" }));
+    let one = settings.connections().unwrap().remove(0);
+    assert_eq!(one.state, State::SignIn);
+    let refused = settings.act(&one.id, Act::SignIn).unwrap_err();
+    assert!(refused.contains("Sheprd"), "{refused}");
 }
 
 #[test]
