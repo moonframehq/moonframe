@@ -11,7 +11,7 @@ mod trust;
 // keep-sorted end
 
 use {
-    crate::Error,
+    crate::{ChangeKind, Error},
     serde::Serialize,
     std::{
         collections::BTreeMap,
@@ -134,14 +134,6 @@ pub struct HistoryEntry {
     pub parent: Option<String>,
     /// The file's path at this commit (may differ from current path across renames).
     pub path: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ChangeKind {
-    Added,
-    Modified,
-    Deleted,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
