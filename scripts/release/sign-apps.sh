@@ -110,7 +110,7 @@ for app in "${apps[@]}"; do
     spctl --assess --type execute --verbose=2 "$app"
     title=$(basename "$app" .app)
     staged=$tmp/${title// /-}.dmg
-    scripts/release/make-app-dmg.sh "$app" "$staged" >/dev/null
+    scripts/release/make-dmg.sh "$app" "$staged" >/dev/null
     sign "$staged"
     notarize "$staged" &
     waits+=($!)

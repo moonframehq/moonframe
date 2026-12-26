@@ -4,7 +4,7 @@
 
 mod shapes;
 
-pub(crate) use shapes::text_width;
+pub(crate) use shapes::{text_line, text_width};
 use {
     super::{DiagramView, Mode, Tool, camera::Camera, hit, input, scene::Scene, style::Palette},
     crate::{

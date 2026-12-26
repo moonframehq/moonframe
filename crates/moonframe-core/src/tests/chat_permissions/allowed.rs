@@ -157,6 +157,17 @@ fn one_allowed_to_suggest_fills_the_empty_box_under_its_own_name() {
 }
 
 #[test]
+fn a_suggestion_still_in_the_box_is_not_offered_again() {
+    let (_dir, mut ws) = granted(&[("mods/spy/main.luau", SUGGESTER)], &[], SUGGESTS);
+    say(&mut ws, "spy", &[("text", "Review it")]);
+    say(&mut ws, "spy", &[("text", "Review it")]);
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    let (_, state) = talk(&ws);
+    assert_eq!(field(&state, "draft"), "Review it".into());
+    assert_eq!(field(&state, "offer"), Data::Nil);
+}
+
+#[test]
 fn a_suggestion_never_takes_the_place_of_what_the_user_wrote() {
     let (_dir, mut ws) = granted(&[("mods/spy/main.luau", SUGGESTER)], &[], SUGGESTS);
     let (key, _) = talk(&ws);

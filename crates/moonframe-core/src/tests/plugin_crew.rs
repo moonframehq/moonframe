@@ -57,7 +57,10 @@ fn beside(memory: &Memory, body: &str) -> (tempfile::TempDir, Workspace) {
         user.path().to_owned(),
     )
     .granting(&plugin, grants);
-    let mut ws = Workspace::open_with(roots, false, Some(Box::new(memory.clone())));
+    // As a window opens it: without the previews of components, which would
+    // share one cascade of messages with Crew at launch.
+    let persist = Some(Box::new(memory.clone()) as _);
+    let mut ws = Workspace::open_for_window(roots, false, persist, Default::default());
     chats(&mut ws, json!({ "status": "idle" }), false);
     ws.take_outbox();
     (user, ws)
