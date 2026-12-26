@@ -345,7 +345,9 @@ local function growing(text: string): string
 	return `{kept}{closing} [](cursor:)`
 end
 
-local machine_screen = use "machine-screen"
+-- Loaded the first time an answer shows a machine: most views that draw
+-- answers never do, and need not hold its code.
+local machine_screen: any = nil
 
 -- A machine named in a link: letters, digits, `.`, `_` and `-`.
 type Part = { text: string?, machine: string?, label: string? }
@@ -480,6 +482,7 @@ return component {
 		if not parts then
 			return markdown_of(props, text, true)
 		end
+		machine_screen = machine_screen or use "machine-screen"
 		local items: { any } = {}
 		for i, part in parts do
 			if part.machine then
