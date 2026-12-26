@@ -937,7 +937,7 @@ jobs:
           done
           # Eight at a time, as each takes seconds and there are some 75. One
           # that fails has xargs, and so this step, fail.
-          awk '{print $2}' SHA256SUMS | xargs -P 8 -I '{}' \
+          cut -c 67- SHA256SUMS | tr '\n' '\0' | xargs -0 -P 8 -I '{}' \
             gh attestation verify '{}' --repo "$GITHUB_REPOSITORY" \
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
               --source-ref refs/heads/main --source-digest "$RELEASE_SHA"
