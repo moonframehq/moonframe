@@ -477,6 +477,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`chat-message`](#chat-message) | Data | Each turn of a conversation with an agent or a person, stacked in a scrolling column over a `composer`. For a comment on a pull request use `comment-card`; for a notification use `toast`. |
 | [`chat-next`](#chat-next) | Data | A chat of your own on the `chat` provider; `agent-chat` draws it already. For the ideas an empty chat starts with use `chat-empty`. |
 | [`chat-notice`](#chat-notice) | Data | A `notice` or `handoff` row in an agent conversation of your own; `agent-chat` draws it already. For a message of the app itself use `banner`. |
+| [`chat-picks`](#chat-picks) | Data | Inside `agent-chat` only, or a composer of your own that starts chats with `chat-controls`. |
 | [`chat-prompt`](#chat-prompt) | Data | A user's row in an agent conversation of your own; `agent-chat` draws it already. For messages between people use `message-row`. |
 | [`chat-pulls`](#chat-pulls) | Data | A chat of your own on the `chat` provider; `agent-chat` draws it already. |
 | [`chat-question`](#chat-question) | Data | A permission in `app.chat`'s view that carries a `question`; `agent-chat` draws it already. For a yes/no permission use the permission's options as buttons; for a form of your own use `form-grid`. |
@@ -2235,6 +2236,7 @@ activity_timeline {
 
 | Prop | Meaning |
 | --- | --- |
+| `above` | an element right over the message box, such as what another chat asks |
 | `agent` | the agent a new chat starts (default `app.chat.default`); the composer offers the others |
 | `asks` | false where there is no room for a `connect-card`, what the app asks before its agents read an account (default true) |
 | `brief` | text for the agent before the first prompt of a chat it starts, once: what the app is and what it may do; needs no `context`, which goes with every prompt instead |
@@ -2666,6 +2668,18 @@ chat_next { id = "example", suggestions = { entry = "e4", steps = { "Add places 
 local chat_notice = use "chat-notice"
 
 chat_notice { open = true, row = { details = "exit status 1", key = "e1", level = "warning", text = "The agent restarted", type = "notice" } }
+```
+
+#### `chat-picks`
+
+**Chat Picks.** The functions that read a choice made in `chat-controls` and keep it for a chat not started yet; it draws nothing.
+
+**When:** Inside `agent-chat` only, or a composer of your own that starts chats with `chat-controls`.
+
+```lua
+local chat_picks = use "chat-picks"
+
+chat_picks { shows = true }
 ```
 
 #### `chat-prompt`
