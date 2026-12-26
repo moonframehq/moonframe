@@ -763,7 +763,7 @@ window on screen to show. CI packages it beside the GPUI build, as
 | `just install` | builds the app and installs it in `/Applications` |
 | `just ci` | formatting, lints, tests, types, providers and check |
 | `just audit` | zizmor and actionlint on the workflows, cargo-deny on the dependencies |
-| `just release` | publishes `main` as the version in `Cargo.toml` |
+| `just release` | releases `main` by hand; every merge to it is released on its own |
 | `just run-host` | opens the example app on the library, `examples/host` |
 
 `moonframe --help` lists the app's own options, such as `--user DIR`,

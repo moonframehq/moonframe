@@ -180,12 +180,12 @@ def dependencies(root):
     return seen
 
 
-def plan(files=None, *, nightly=False, main=False):
-    """What to check for `files` (everything when None). With `main`, a push
-    to main, `package` also builds every released app's bundle whenever
-    something in one may have changed (`bundles`): pull requests package
-    only for packaging changes, as four release builds are a lot to wait
-    for, but main builds every app its changes reach."""
+def plan(files=None, *, nightly=False, release=False):
+    """What to check for `files` (everything when None). With `release`,
+    `package` also holds every platform whenever something in a released
+    app's bundle may have changed (`bundles`), as release_plan.py asks: pull
+    requests package only for packaging changes, as four release builds are
+    a lot to wait for."""
     flags, packages, examples, audits = set(), set(), set(), set()
     bundles = set()
     apps, packaging, provider_dirs = {}, set(), set()
@@ -437,7 +437,7 @@ def plan(files=None, *, nightly=False, main=False):
     # stages (scripts/bundle-app.sh), whatever in it changed.
     if flags & {"build", "providers"} or "*" in examples or any(path.startswith("app/") for path in files or []):
         bundles.update(PACKAGE)
-    if main:
+    if release:
         packages |= bundles
     if nightly:
         packages.clear()
@@ -457,13 +457,14 @@ def plan(files=None, *, nightly=False, main=False):
             "examples": sorted(examples), "package": sorted(packages), "audits": sorted(audits)}
 
 
-def without_macos_packages(result):
-    """`result` less its macOS packages. An organization gets five hosted
-    macOS jobs at once, and a pull request's packages kept main's waiting:
-    main, which packages what its changes reach, builds them after the merge
-    and before a release."""
-    return {**result, "package": [family for family in result["package"] if family != "macos"],
-            "products": [row for row in result["products"] if (row["task"], row["runner"]) != ("package", MAC)]}
+def without_packages(result, runners=DESKTOP):
+    """`result` less its packages for `runners`: every one on main, where
+    release.yml builds what it ships, and macOS's on a pull request. An
+    organization gets five hosted macOS jobs at once, and packages kept
+    whole runs waiting for them."""
+    return {**result, "package": [] if runners == DESKTOP else [family for family in result["package"] if family != "macos"],
+            "products": [row for row in result["products"]
+                         if row["task"] != "package" or row["runner"] not in runners]}
 
 
 def required_jobs(result, event):
@@ -477,7 +478,7 @@ def required_jobs(result, event):
         required.add("products")
     if result["audits"]:
         required.add("audits")
-    if result["package"] and event in {"pull_request", "push"}:
+    if result["package"] and event == "pull_request":
         required.add("package")
     names = {"guide": "wasm-guide", "build": "checks", "workflows": "zizmor"}
     return sorted(names.get(job, job) for job in required)
@@ -513,10 +514,10 @@ def for_pull_request(result):
     """What the event's pull request checks of `result`: macOS packages only
     with the label. It is read now, not from the event, whose labels a re-run
     would find as they were, and only when there are packages to decide on."""
-    fewer = without_macos_packages(result)
+    fewer = without_packages(result, (MAC,))
     if fewer == result or MACOS_LABEL in api(f"issues/{os.environ['NUMBER']}/labels", ".[].name").splitlines():
         return result
-    print(f"::notice title=No macOS packages::main builds them after the merge. To build them here, "
+    print(f"::notice title=No macOS packages::The release after the merge builds them. To build them here, "
           f"add the {MACOS_LABEL} label, then push or re-run all jobs.")
     return fewer
 
@@ -560,11 +561,12 @@ if __name__ == "__main__":
     parser.add_argument("files", nargs="*")
     args = parser.parse_args()
     paths = event_files() if args.github else None if args.all else args.files or local(args.base)
-    result = plan(paths, nightly=os.getenv("EVENT") == "schedule",
-                  main=os.getenv("EVENT") == "push" and os.getenv("GITHUB_REF") == "refs/heads/main")
+    result = plan(paths, nightly=os.getenv("EVENT") == "schedule")
     if args.github:
         if os.environ["EVENT"] == "pull_request":
             result = for_pull_request(result)
+        else:
+            result = without_packages(result)
         result["required"] = required_jobs(result, os.environ["EVENT"])
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
             for key, value in result.items():

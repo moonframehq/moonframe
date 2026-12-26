@@ -282,7 +282,7 @@ just ci       # what CI runs (`just setup-ci` installs its tools)
 just bundle   # target/bundle/Moonmux.app
 ```
 
-Releases are cut with `just release-product moonmux` from the repository root; see [docs/releasing.md](docs/releasing.md).
+Each merge to `main` that changes Moonmux releases it; see [docs/releasing.md](docs/releasing.md).
 
 ## License
 

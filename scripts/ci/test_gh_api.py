@@ -44,7 +44,7 @@ class GhApi(unittest.TestCase):
         self.assertEqual(self.run_api(9, error="Not Found (HTTP 404)"), (1, "", 1))
 
     def test_workflow_reads_go_through_it(self):
-        for name in ("ci", "release-products", "release-product"):
+        for name in ("ci", "release-product"):
             # `publish` checks nothing out, so it has no script to call.
             text = (ROOT / f".github/workflows/{name}.yml").read_text().split("\n  publish:\n")[0]
             self.assertNotIn("gh api ", text, name)

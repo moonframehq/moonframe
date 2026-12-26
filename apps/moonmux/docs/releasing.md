@@ -1,8 +1,8 @@
 # Releasing moonmux
 
-Use the [product release guide](../../../docs/monorepo.md#releases) and run
-`just release-product moonmux` from the repository root. The product version
-lives in [Cargo.toml](../Cargo.toml). Existing clients continue to read the
+Each merge to `main` that changes moonmux releases it: see the
+[product release guide](../../../docs/monorepo.md#releases). The first two
+numbers of its version live in [Cargo.toml](../Cargo.toml). Existing clients continue to read the
 [product releases](https://github.com/moonframehq/moonframe/releases?q=moonmux-v).
 
 ## Verifying a download
