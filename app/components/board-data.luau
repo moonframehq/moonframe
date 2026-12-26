@@ -22,6 +22,8 @@ export type Held = {
 	-- What `pages` answered last, until anything changes.
 	pages: { any }?,
 	there: { [string]: Item }?,
+	-- A page has more than can be drawn, so `pages` left some out.
+	full: boolean?,
 	-- Operations of the gesture under way.
 	queue: { Op },
 }
@@ -42,7 +44,8 @@ export type View = {
 }
 
 -- Operations the provider takes as one change (crates/moonframe-boards), and
--- values one message holds, with some room for the rest of it.
+-- values one message holds, with some room for the rest of it: the most a
+-- page may have, too, to be drawn.
 local MOST_OPS = 900
 local MOST_VALUES = 9500
 
@@ -174,6 +177,8 @@ local function pages(held: Held): { any }
 	end)
 	local out: { any } = {}
 	local by_id: { [string]: any } = {}
+	local values: { [string]: number } = {}
+	held.full = false
 	for _, item in items do
 		if item.kind == "page" then
 			local page = { id = item.id, title = item.fields.title, shapes = {}, links = {}, layers = {}, base = base_of(all, item.id) }
@@ -185,7 +190,21 @@ local function pages(held: Held): { any }
 	for _, item in items do
 		local page = by_id[item.fields.page]
 		local list = lists[item.kind]
-		if page and list then
+		local fits = true
+		if page and item.kind ~= "layer" then
+			-- As the provider counts them (crates/moonframe-boards/src/diagram.rs).
+			local count = (values[page.id] or 0) + 2
+			for _ in item.fields do
+				count += 1
+			end
+			fits = count <= MOST_VALUES
+			if fits then
+				values[page.id] = count
+			else
+				held.full = true
+			end
+		end
+		if page and list and fits then
 			local drawn = table.clone(item.fields)
 			drawn.page = nil
 			drawn.id = item.id
@@ -510,10 +529,20 @@ local function update(state: any, msg: any, props: any, step: (any, any, any, He
 		return { ask { [msg] = fresh(held) } }
 	end
 	local sends = step(state, msg, drawn, held)
+	if #held.queue == 0 then
+		return sends
+	end
+	local problem: string? = nil
 	if too_much(held.queue) then
+		problem = "That changes too much at once. Select fewer shapes."
+	else
+		pages(held)
+		problem = if held.full then "This page is full. Put more on another page." else nil
+	end
+	if problem then
 		held.queue = {}
 		changed(held)
-		state.problem = "That changes too much at once. Select fewer shapes."
+		state.problem = problem
 		return sends
 	end
 	for _, send in flush(held) do

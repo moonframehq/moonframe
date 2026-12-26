@@ -138,10 +138,11 @@ one writer at a time, but for a part and not for the whole:
 - A claim is taken whole or not at all, and a wait for one lasts at most 30 s,
   refused at once where two agents would wait for each other.
 - Undo is per author: it puts back what a change set, unless it was set again
-  since. Removed items are kept for that, the newest 1,000 of a board.
+  since. Removed items are kept for that, the newest 5,000 or so of a board.
 - A change's `id` makes sending it twice harmless.
 - Pointers, drafts and who is here are sent live and never saved.
-- Limits: 5,000 items and 8 MiB a board, 900 operations a change.
+- Limits: 5,000 items and 8 MiB a board, about 1,000 shapes and links a page (what a
+  window draws), 900 operations a change.
 
 **The code** of a window still has one writer: its own chat, unless you hand it
 over. Agents of other chats change the board.

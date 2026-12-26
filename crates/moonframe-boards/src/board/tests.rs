@@ -271,7 +271,7 @@ fn what_no_window_could_draw_is_refused() {
 #[test]
 fn a_reader_who_saw_too_little_reads_all_of_it() {
     let mut board = plan();
-    for round in 0..3 {
+    for round in 0..6 {
         let names: Vec<String> = (0..MOST_OPS).map(|n| format!("s{round}-{n}")).collect();
         let put: Vec<Value> = names.iter().map(|id| shape(id, 0)).collect();
         let remove: Vec<Value> = names
@@ -377,7 +377,7 @@ fn the_largest_change_can_be_undone_whole() {
     let mut board = plan();
     let before = board.count();
     // As much is gone already as may be kept.
-    for round in 0..3 {
+    for round in 0..6 {
         let ids: Vec<String> = (0..MOST_OPS).map(|n| format!("s{round}-{n}")).collect();
         let put: Vec<Value> = ids.iter().map(|id| shape(id, 0)).collect();
         let remove: Vec<Value> = ids
@@ -396,11 +396,73 @@ fn the_largest_change_can_be_undone_whole() {
     };
     board.keep(draft);
     assert_eq!(board.count(), before + MOST_OPS);
-    assert_eq!(field(&board, "s2-0", "page"), "p");
+    assert_eq!(field(&board, "s5-0", "page"), "p");
 }
 
 #[test]
 fn a_view_refuses_a_gesture_of_more_than_a_change_takes() {
     let view = include_str!("../../../../app/components/board-data.luau");
     assert!(view.contains(&format!("MOST_OPS = {MOST_OPS}\n")));
+    let values = crate::diagram::MOST_VALUES;
+    assert!(view.contains(&format!("MOST_VALUES = {values}\n")));
+}
+
+/// `count` shapes put on the page `page` of `board`.
+fn fill(board: &mut Board, page: &str, count: usize) -> Result<Made, Refused> {
+    let mut ops =
+        vec![json!({ "op": "put", "id": page, "kind": "page", "fields": { "title": page } })];
+    ops.extend((0..count).map(|n| {
+        let fields = json!({ "page": page, "kind": "box", "x": n, "y": 0, "w": 90, "h": 40 });
+        json!({ "op": "put", "id": format!("{page}-{n}"), "kind": "shape", "fields": fields })
+    }));
+    let mut made = Err("nothing to do".to_owned().into());
+    for (at, ops) in ops.chunks(MOST_OPS).enumerate() {
+        let ops = json!(ops);
+        let mut change = change("ann", board.revision(), ops);
+        change.id = format!("{page}-{at}");
+        made = Ok(board.apply(&change)?);
+    }
+    made
+}
+
+#[test]
+fn a_page_of_more_than_one_change_takes_comes_back_whole() {
+    let mut board = plan();
+    let before = board.count();
+    for page in ["one", "two", "three", "four"] {
+        fill(&mut board, page, 1_100).unwrap();
+    }
+    let all = board.count();
+    // More is gone after the last than is kept for good.
+    for page in ["one", "two", "three", "four"] {
+        let gone = json!([{ "op": "remove", "id": page }]);
+        board.apply(&change("ann", board.revision(), gone)).unwrap();
+    }
+    fill(&mut board, "five", 1_100).unwrap();
+    let gone = json!([{ "op": "remove", "id": "five" }]);
+    board.apply(&change("ann", board.revision(), gone)).unwrap();
+    assert_eq!(board.count(), before);
+    // The oldest was forgotten, as a whole.
+    assert!(!board.items.contains_key("one") && !board.items.contains_key("one-7"));
+    for back in ["five", "four", "three", "two"] {
+        if back == "four" {
+            // The changes that drew the fifth.
+            board.draft_undo("ann", false);
+            board.draft_undo("ann", false);
+        }
+        board.draft_undo("ann", false);
+        let shapes = (0..1_100).all(|n| board.there(&format!("{back}-{n}")).is_some());
+        assert!(board.there(back).is_some() && shapes, "{back}");
+    }
+    assert_eq!(board.count(), all - 1_101);
+}
+
+#[test]
+fn a_page_holds_no_more_than_a_window_draws() {
+    let mut board = plan();
+    let refused = fill(&mut board, "q", 1_300).unwrap_err();
+    assert!(refused.why.contains("`q` is full"), "{refused:?}");
+    assert!(board.there("q-0").is_some() && board.there("q-1000").is_none());
+    // Another page has room.
+    fill(&mut board, "r", 1_100).unwrap();
 }

@@ -159,6 +159,7 @@ pub(crate) fn listen(windows: Windows) {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "tool", content = "args", rename_all = "snake_case")]
 enum Asked {
+    // keep-sorted start block=yes
     Act(Act),
     Appear(Appear),
     Look {
@@ -166,6 +167,7 @@ enum Asked {
         name: Option<String>,
     },
     Run(Run),
+    // keep-sorted end
 }
 
 #[derive(Debug, Deserialize)]
@@ -308,19 +310,13 @@ fn act(windows: &Windows, who: &str, asked: Act) -> Result<String, String> {
         windows.on(Which::Showing(name.clone()), WAIT, move |app, _, cx| {
             app.agent_goes(&to.0, &to.1, &to.2, &to.3, cx)
         })?;
-    // Someone watches: time to see where it goes, and to say no.
-    if seen.is_some_and(|seen| seen.recv_timeout(DRAWN).unwrap_or(false)) {
-        std::thread::sleep(pace(who));
-    }
-    presence::may_act(who)?;
-    if let Some(question) = &plan.asks {
-        let about = "It is about to click this in the window.";
-        let with = plan.shown(asked.value.as_deref());
-        confirmed(windows, window, question, about, with)?;
-        // They may have pressed Stop since.
-        presence::may_act(who)?;
-    } else {
-        unasked()?;
+    if let Err(error) = agreed(windows, window, who, &plan, asked.value.as_deref(), seen) {
+        // With the window gone, so is the pointer.
+        let _ = windows.on(Which::At(window), WAIT, |app, _, cx| {
+            app.agent_rests(cx);
+            Ok(())
+        });
+        return Err(error);
     }
     let (who, of) = (who.to_owned(), name.clone());
     windows.on(Which::At(window), WAIT, move |app, window, cx| {
@@ -328,6 +324,33 @@ fn act(windows: &Windows, who: &str, asked: Act) -> Result<String, String> {
     })?;
     // In a turn of its own, after what the act set off.
     look(windows, Which::At(window), name)
+}
+
+/// Whether the agent may do what its pointer went to: the user had time to
+/// see it, and said yes where that asks.
+fn agreed(
+    windows: &Windows,
+    window: Chosen,
+    who: &str,
+    plan: &presence::Plan,
+    value: Option<&str>,
+    seen: Option<mpsc::Receiver<bool>>,
+) -> Result<(), String> {
+    // Someone watches: time to see where it goes, and to say no.
+    if seen.is_some_and(|seen| seen.recv_timeout(DRAWN).unwrap_or(false)) {
+        std::thread::sleep(pace(who));
+    }
+    presence::may_act(who)?;
+    if let Some(question) = &plan.asks {
+        let about = "It is about to click this in the window.";
+        let with = plan.shown(value);
+        confirmed(windows, window, question, about, with)?;
+        // They may have pressed Stop since.
+        presence::may_act(who)?;
+    } else {
+        unasked()?;
+    }
+    Ok(())
 }
 
 /// How long an act shows before it is done: less once the user has seen a

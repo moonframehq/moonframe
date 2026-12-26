@@ -94,6 +94,15 @@ impl Store {
         make().map_err(told)
     }
 
+    /// The revision a board is at, if there is one.
+    pub(crate) fn revision(&self, id: &str) -> Told<Option<u64>> {
+        self.db
+            .prepare_cached("SELECT revision FROM boards WHERE id = ?1")
+            .and_then(|mut ask| ask.query_row([id], |row| row.get::<_, i64>(0)).optional())
+            .map(|revision| revision.map(i64::cast_unsigned))
+            .map_err(told)
+    }
+
     pub(crate) fn read(&self, id: &str) -> Told<Option<Board>> {
         let head = self
             .db

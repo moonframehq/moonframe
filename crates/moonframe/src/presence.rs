@@ -326,6 +326,14 @@ impl Presence {
         agents.iter().filter_map(|agent| agent.pill.get()).collect()
     }
 
+    /// As if that long had passed since the agents did anything.
+    #[cfg(all(test, unix, feature = "markdown"))]
+    pub(crate) fn wait(&self, long: Duration) {
+        for agent in self.agents.borrow_mut().iter_mut() {
+            agent.seen = agent.seen.checked_sub(long).unwrap_or(agent.seen);
+        }
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.agents.borrow().is_empty()
     }
@@ -408,17 +416,36 @@ impl crate::app::MoonframeApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        let done = self.agent_does(who, (asked, reference, act), plan, window, cx);
+        if done.is_ok() {
+            self.presence.acted(who);
+        }
+        self.agent_rests(cx);
+        done
+    }
+
+    /// An agent set out, and did it or not: its pointer goes unless it goes
+    /// on soon.
+    pub(crate) fn agent_rests(&self, cx: &mut Context<Self>) {
+        self.tidy_agents(LINGERS, cx);
+        cx.notify();
+    }
+
+    fn agent_does(
+        &mut self,
+        who: &str,
+        (asked, reference, act): (&str, &str, &ViewAct),
+        plan: &Plan,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
         still_may_act(who)?;
         if self.agent_plan(asked, reference, act, cx).as_ref() != Ok(plan) {
             return Err(
                 "the view changed on the way there, and nothing was done: look again".to_owned(),
             );
         }
-        self.do_acting(plan.acting.clone(), window, cx)?;
-        self.presence.acted(who);
-        self.tidy_agents(LINGERS, cx);
-        cx.notify();
-        Ok(())
+        self.do_acting(plan.acting.clone(), window, cx)
     }
 
     /// Lets an agent go on, or not, as the pill says.

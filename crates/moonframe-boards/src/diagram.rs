@@ -9,7 +9,7 @@
 use {
     crate::board::{Board, Item, Refused},
     serde_json::Value,
-    std::collections::BTreeSet,
+    std::collections::{BTreeMap, BTreeSet},
 };
 
 pub(crate) const KIND: &str = "diagram";
@@ -17,6 +17,9 @@ pub(crate) const KIND: &str = "diagram";
 const SHAPES: &[&str] = &["box", "diamond", "ellipse", "pill", "sticky", "text"];
 /// The longest text a field may hold.
 const LONGEST: usize = 4_000;
+/// Values a window draws a page of, as `ui.diagram` takes them: its shapes
+/// and links, their fields, and which are selected.
+pub(crate) const MOST_VALUES: usize = 9_500;
 /// How far out a shape may be, in pixels.
 const FARTHEST: f64 = 1_000_000.0;
 
@@ -147,6 +150,26 @@ impl Holds {
             ),
         }
     }
+}
+
+/// Whether each page is one a window can draw.
+pub(crate) fn draws(board: &Board) -> Result<(), Refused> {
+    let mut pages: BTreeMap<&str, usize> = BTreeMap::new();
+    for (_, item) in board.all_there() {
+        if !matches!(item.kind(), "link" | "shape") {
+            continue;
+        }
+        let page = item.text("page");
+        let values = pages.entry(page).or_default();
+        *values += 2 + item.fields().count();
+        if *values > MOST_VALUES {
+            return Err(format!(
+                "the page `{page}` is full, at about 1,000 shapes and links: put more on another page"
+            )
+            .into());
+        }
+    }
+    Ok(())
 }
 
 /// The items `item` is on, or between.

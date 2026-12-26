@@ -70,7 +70,7 @@ fn tools() -> Value {
         },
         {
             "name": "board_change",
-            "description": "Changes a board, which the user sees at once. All operations are done, or none. The user and other agents change it too: `seen` is the revision you last read or were given, and what someone else changed after it is never written over; the answer then shows what is there, and nothing was done. Set only the fields you mean to change.\nA diagram's items, by `kind`, with their `fields`:\n- page { title }: a tab\n- layer { page, title, hidden? }: bottom first\n- shape { page, kind: box|pill|diamond|ellipse|text|sticky, x, y, w, h, label?, fill? (\"#c7d2fe\"), layer? }\n- link { page, from, to, label?, dashed? }, between two shapes\nPut a page first, then its shapes, then their links; one change can hold them all.",
+            "description": "Changes a board, which the user sees at once. All operations are done, or none. The user and other agents change it too: `seen` is the revision you last read or were given, and what someone else changed after it is never written over; the answer then shows what is there, and nothing was done. Set only the fields you mean to change.\nA diagram's items, by `kind`, with their `fields`:\n- page { title }: a tab\n- layer { page, title, hidden? }: bottom first\n- shape { page, kind: box|pill|diamond|ellipse|text|sticky, x, y, w, h, label?, fill? (\"#c7d2fe\"), layer? }\n- link { page, from, to, label?, dashed? }, between two shapes\nPut a page first, then its shapes, then their links; one change can hold them all. A page holds about 1,000 shapes and links: put more on another.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

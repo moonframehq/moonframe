@@ -19,6 +19,9 @@ use {
 const NEWS: usize = 40;
 /// Boards kept.
 const MOST: usize = 1_000;
+/// Bytes the boards in memory may take, as JSON: past them those used
+/// longest ago are in the file alone.
+const MOST_HELD: usize = 32 * 1024 * 1024;
 /// Waits told to end that did not hear it yet.
 const WAKES: usize = 256;
 /// The longest title.
@@ -102,7 +105,10 @@ pub(crate) struct Host {
 struct Kept {
     /// None once it is over.
     store: Option<Store>,
-    boards: BTreeMap<String, Board>,
+    /// Those used lately, and when.
+    boards: BTreeMap<String, (u64, Board)>,
+    /// Counts the uses.
+    uses: u64,
     /// Another number once anything changed.
     told: u64,
     /// Waits to end: one may be told so before it began.
@@ -149,14 +155,15 @@ impl Host {
                     kept.store.is_some()
                         && !kept.woken(token.as_deref())
                         && kept
-                            .board(board)
-                            .is_ok_and(|board| board.revision() == *since)
+                            .revision(board)
+                            .is_ok_and(|revision| revision == Some(*since))
                 })
                 .unwrap_or_else(PoisonError::into_inner);
         }
         kept.store.as_ref()?;
         let before = kept.told;
         let answer = kept.answer(asked).unwrap_or_else(|refused| refused.json());
+        kept.let_go(MOST_HELD);
         if kept.told != before {
             self.moved.notify_all();
         }
@@ -184,11 +191,37 @@ impl Kept {
         if !self.boards.contains_key(id)
             && let Some(board) = self.store()?.read(id)?
         {
-            self.boards.insert(id.to_owned(), board);
+            self.boards.insert(id.to_owned(), (0, board));
         }
-        self.boards
-            .get_mut(id)
-            .ok_or_else(|| format!("there is no board `{id}`").into())
+        self.uses += 1;
+        let Some((used, board)) = self.boards.get_mut(id) else {
+            return Err(format!("there is no board `{id}`").into());
+        };
+        *used = self.uses;
+        Ok(board)
+    }
+
+    /// The board's revision, for those who wait: it is not read for that.
+    fn revision(&mut self, id: &str) -> Result<Option<u64>, Refused> {
+        if let Some((_, board)) = self.boards.get(id) {
+            return Ok(Some(board.revision()));
+        }
+        Ok(self.store()?.revision(id)?)
+    }
+
+    /// Drops the boards used longest ago past `most` bytes, but not the last
+    /// one used: each is read again when it is asked for.
+    fn let_go(&mut self, most: usize) {
+        let mut held: usize = self.boards.values().map(|(_, board)| board.size()).sum();
+        while held > most && self.boards.len() > 1 {
+            let oldest = self.boards.iter().min_by_key(|(_, (used, _))| *used);
+            let Some(id) = oldest.map(|(id, _)| id.clone()) else {
+                return;
+            };
+            if let Some((_, board)) = self.boards.remove(&id) {
+                held -= board.size();
+            }
+        }
     }
 
     fn answer(&mut self, asked: Asked) -> Result<Value, Refused> {
@@ -282,7 +315,7 @@ impl Kept {
         draft: impl FnOnce(&mut Board) -> Result<Drafted, Refused>,
     ) -> Result<Made, Refused> {
         self.board(id)?;
-        let (Some(board), Some(store)) = (self.boards.get_mut(id), self.store.as_mut()) else {
+        let (Some((_, board)), Some(store)) = (self.boards.get_mut(id), self.store.as_mut()) else {
             return Err("the app is closing".to_owned().into());
         };
         let draft = match draft(board)? {
@@ -321,3 +354,7 @@ fn slug(title: &str) -> String {
         "board".to_owned()
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests;

@@ -414,6 +414,8 @@ fn an_acts_target_is_the_drawn_node_and_says_what_to_ask_first() {
     let page = r#"return mod { view = function()
         return ui.column {
           ui.button { "Wipe", msg = "wipe", asks = "Delete everything?" },
+          ui.button { "Wipe named", msg = "wipe", to = "page" },
+          ui.button { "Wipe elsewhere", msg = "wipe", to = "other" },
           ui.row { msg = "send", asks = "Send it?", ui.text "Send" },
           ui.overlay { open = true, keys = { x = "wipe", a = "archive" }, content = ui.column {
               ui.button { "Keep", msg = "keep" } } },
@@ -478,6 +480,13 @@ fn an_acts_target_is_the_drawn_node_and_says_what_to_ask_first() {
         );
     }
     assert_eq!(asks("button", "Copy name", ViewAct::Click), None);
+
+    // However the mod that hears it is named.
+    assert_eq!(
+        asks("button", "Wipe named", ViewAct::Click).as_deref(),
+        Some("Delete everything?")
+    );
+    assert_eq!(asks("button", "Wipe elsewhere", ViewAct::Click), None);
 
     let keep = target("button", "Keep", ViewAct::Click);
     assert!(matches!(keep.node, Node::Button(button) if button.label == "Keep"));

@@ -5,7 +5,7 @@ use {
     super::*,
     crate::presence::{Plan, may_act},
     moonframe_core::{SHELL, ViewAct},
-    std::sync::mpsc,
+    std::{sync::mpsc, time::Duration},
 };
 
 /// Boxes to tick in a box that shows the first few.
@@ -184,6 +184,19 @@ return mod {
     let error = window.acts("changed", &archive, &plan).unwrap_err();
     assert!(error.contains("the view changed"), "{error}");
     assert_eq!(window.log(), "|swap");
+    // It does not look at work for good.
+    let app = window.app.clone();
+    let long = Duration::from_secs(5);
+    window.cx.read_entity(&app, |app, _| {
+        assert!(!app.presence.is_empty());
+        app.presence.wait(long);
+    });
+    window.cx.executor().advance_clock(long);
+    window.settle();
+    let gone = window
+        .cx
+        .read_entity(&app, |app, _| app.presence.is_empty());
+    assert!(gone, "its pointer stays");
 }
 
 /// Rows with a key of their own, a page key and a dialog's.

@@ -155,20 +155,12 @@ impl Workspace {
             },
             _ => return None,
         };
-        let same = |node: &Node| {
-            let does = action(node);
-            (sends.is_some() && does == sends.as_ref())
-                || (field
-                    && does
-                        .zip(sends.as_ref())
-                        .is_some_and(|(does, sends)| says(does, sends)))
-                || (copies.is_some() && copied(node) == copies)
+        let same = |at: &Visited<'_>| {
+            let does = action(at.node).zip(sends.as_ref());
+            does.is_some_and(|(does, sends)| self.does_same((at.owner, does), (from, sends), field))
+                || (copies.is_some() && copied(at.node) == copies)
         };
-        let asked = |at: &Visited<'_>| {
-            asks(at.node)
-                .filter(|_| at.owner == from && same(at.node))
-                .cloned()
-        };
+        let asked = |at: &Visited<'_>| asks(at.node).filter(|_| same(at)).cloned();
         // The element itself first: the rest of a huge view is not all read.
         if let Some(question) = chain.iter().find_map(asked) {
             return Some(question);
@@ -197,21 +189,47 @@ impl Workspace {
             })
         })
     }
+
+    /// Whether what a control `does` and what an act `sends`, each from the
+    /// mod that drew it, come to the same: a mod may be named, or be the
+    /// `parent`, or go without saying.
+    fn does_same(
+        &self,
+        (owner, does): (&str, &Action),
+        (from, sends): (&str, &Action),
+        field: bool,
+    ) -> bool {
+        let reached = |from: &str, to: &Option<String>| {
+            to.as_deref()
+                .map_or_else(|| from.to_owned(), |to| self.resolve(from, to))
+        };
+        match (does, sends) {
+            (
+                Action::Send { to, msg },
+                Action::Send {
+                    to: other,
+                    msg: sent,
+                },
+            ) => {
+                (msg == sent || (field && says(msg, sent)))
+                    && reached(owner, to) == reached(from, other)
+            },
+            (
+                Action::Browser { to, id, command },
+                Action::Browser {
+                    to: other,
+                    id: at,
+                    command: sent,
+                },
+            ) => (id, command) == (at, sent) && reached(owner, to) == reached(from, other),
+            _ => does == sends,
+        }
+    }
 }
 
-/// Whether the control that `does` sends what a field makes of `sends`,
+/// Whether the control that sends `msg` sends what a field makes of `sent`,
 /// whatever it holds: only the host knows that, and it may change by then.
-fn says(does: &Action, sends: &Action) -> bool {
-    let (
-        Action::Send { to, msg },
-        Action::Send {
-            to: field,
-            msg: sent,
-        },
-    ) = (does, sends)
-    else {
-        return false;
-    };
+fn says(msg: &Data, sent: &Data) -> bool {
     let bare = |msg: &Data| match msg {
         Data::Map(entries) => {
             let mut entries = entries.clone();
@@ -221,7 +239,7 @@ fn says(does: &Action, sends: &Action) -> bool {
         },
         _ => None,
     };
-    to == field && bare(msg).is_some_and(|msg| Some(msg) == bare(&Input::message(sent, "")))
+    bare(msg).is_some_and(|msg| Some(msg) == bare(&Input::message(sent, "")))
 }
 
 fn asks(node: &Node) -> Option<&String> {

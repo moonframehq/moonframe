@@ -34,8 +34,8 @@ use {
 pub const MOST_ITEMS: usize = 5_000;
 /// Bytes they may take, as JSON.
 pub const MOST_BYTES: usize = 8 * 1024 * 1024;
-/// Removed items kept for undo.
-const MOST_GONE: usize = 1_000;
+/// Removed items kept for undo: as many as one change can remove.
+const MOST_GONE: usize = MOST_ITEMS;
 
 /// A board as it is, and how it came to be so.
 #[derive(Clone, Debug, Default)]
@@ -130,6 +130,11 @@ impl Board {
 
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// The bytes it takes, about.
+    pub(crate) fn size(&self) -> usize {
+        self.bytes + self.log.size()
     }
 
     /// Items that are there.
@@ -391,27 +396,37 @@ impl Board {
         Ok(())
     }
 
-    /// Forgets the removed items past those kept, the oldest first.
+    /// Forgets the removed items there is no room for, the oldest first. All
+    /// a change removed goes at once, as undo brings it back whole or not at
+    /// all, and what the last one removed stays.
     fn forget(&mut self) -> Vec<String> {
-        let gone = self.items.len() - self.count;
-        if gone <= MOST_GONE {
+        // A board nearly full needs the room for what is there.
+        let full = |board: &Self| board.bytes > MOST_BYTES / 4 * 3;
+        let mut left = self.items.len() - self.count;
+        if left == 0 || (left <= MOST_GONE && !full(self)) {
             return Vec::new();
         }
-        let mut all: Vec<(u64, String)> = self
-            .items
-            .iter()
-            .filter(|(_, item)| !item.there())
-            .map(|(id, item)| (item.revision, id.clone()))
-            .collect();
-        all.sort_unstable();
-        // Some more than needed, so that it is not looked for at each change.
-        all.truncate(gone - MOST_GONE * 9 / 10);
-        for (revision, id) in &all {
-            self.floor = self.floor.max(*revision);
-            self.items.remove(id);
-            self.resize(id, 0);
+        let mut gone: BTreeMap<u64, Vec<String>> = BTreeMap::new();
+        for (id, item) in &self.items {
+            if !item.there() && item.revision < self.revision {
+                gone.entry(item.revision).or_default().push(id.clone());
+            }
         }
-        all.into_iter().map(|(_, id)| id).collect()
+        let mut forgotten = Vec::new();
+        for (revision, ids) in gone {
+            // Some more than needed, so that it is not looked for at each change.
+            if left <= MOST_GONE / 10 * 9 && !full(self) {
+                break;
+            }
+            self.floor = self.floor.max(revision);
+            left -= ids.len();
+            for id in ids {
+                self.items.remove(&id);
+                self.resize(&id, 0);
+                forgotten.push(id);
+            }
+        }
+        forgotten
     }
 
     // One operation ----------------------------------------------------------
@@ -669,6 +684,7 @@ impl Board {
                 crate::diagram::check(self, id, item)?;
             }
         }
+        crate::diagram::draws(self)?;
         Ok(())
     }
 }

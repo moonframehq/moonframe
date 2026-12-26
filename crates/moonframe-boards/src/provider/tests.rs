@@ -228,10 +228,12 @@ fn a_large_board_comes_in_parts() {
     rig.tool("window-1", "board_open", &json!({ "title": "Large" }))
         .unwrap();
     for round in 0..4 {
-        let mut ops = vec![draw(0)[0].clone()];
+        let page = format!("p{}", round / 2);
+        let mut ops =
+            vec![json!({ "op": "put", "id": page, "kind": "page", "fields": { "title": "Plan" } })];
         ops.extend((0..400).map(|n| {
             json!({ "op": "put", "id": format!("s{round}-{n}"), "kind": "shape", "fields":
-                { "page": "p", "kind": "box", "x": n, "y": 0, "w": 90, "h": 40, "label": "A", "fill": "#ffffff" } })
+                { "page": page, "kind": "box", "x": n, "y": 0, "w": 90, "h": 40, "label": "A", "fill": "#ffffff" } })
         }));
         let args = json!({ "board": "large", "seen": 9, "ops": ops });
         rig.tool("window-1", "board_change", &args).unwrap();
@@ -240,11 +242,11 @@ fn a_large_board_comes_in_parts() {
     rig.heard(ONE, |msg| {
         msg["board"]["items"]
             .as_array()
-            .is_some_and(|items| items.len() == 1)
+            .is_some_and(|items| items.len() == 2)
     });
     let sent = rig.sent.lock().unwrap();
     let count = |msg: &Value| msg["board"]["items"].as_array().map_or(0, Vec::len);
-    assert_eq!(sent.iter().map(|(_, msg)| count(msg)).sum::<usize>(), 1_601);
+    assert_eq!(sent.iter().map(|(_, msg)| count(msg)).sum::<usize>(), 1_602);
 }
 
 #[test]

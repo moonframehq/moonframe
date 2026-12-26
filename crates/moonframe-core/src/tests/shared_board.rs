@@ -519,3 +519,35 @@ fn a_gesture_of_too_much_is_refused_before_it_shows() {
     assert!(!now.contains("too much") && now.contains("s900"), "{now}");
     assert_eq!(sent(&mut ws).len(), 1);
 }
+
+#[test]
+fn a_full_page_still_draws_and_takes_no_more() {
+    let (_dir, mut ws) = shown();
+    let many = |ws: &mut Workspace, revision, some: std::ops::Range<i64>| {
+        let shapes: String = some
+            .map(|n| shape(&format!("s{n}"), n, "Many") + ",")
+            .collect();
+        hear(ws, ONE, &news(revision, &shapes, ""));
+    };
+    // Nine values each, with the two there were: the most a page may have.
+    let most = 9_500 / 9 - 2;
+    many(&mut ws, 4, 0..500);
+    many(&mut ws, 5, 500..most);
+    let full = format!("{} shapes", most + 2);
+    assert!(look(&ws, "window-1").contains(&full));
+    let select: String = (0..most).map(|n| format!("\"s{n}\",")).collect();
+    tell(&mut ws, ONE, &format!("{{ selected = {{ {select} }} }}"));
+    assert!(look(&ws, "window-1").contains(&full));
+    // The user draws one more: it is said, not sent, and all still draws.
+    tell(
+        &mut ws,
+        ONE,
+        r#"{ created = { id = "new", kind = "box", x = 1, y = 1, w = 90, h = 40, label = "" } }"#,
+    );
+    let now = look(&ws, "window-1");
+    assert!(now.contains("page is full") && now.contains(&full), "{now}");
+    assert!(sent(&mut ws).is_empty());
+    // Were there more, those that fit would show.
+    many(&mut ws, 6, most..most + 300);
+    assert!(look(&ws, "window-1").contains(&full));
+}

@@ -11,6 +11,8 @@ use {
 const MOST: usize = 1_000;
 /// Values all of those may hold.
 const MOST_PARTS: usize = 40_000;
+/// Bytes those may take, about.
+const MOST_BYTES: usize = 8 * 1024 * 1024;
 
 /// A value and the revision it is from.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -63,6 +65,19 @@ pub(crate) struct Entry {
 }
 
 impl Entry {
+    /// The bytes it takes, about.
+    fn size(&self) -> usize {
+        let text = |was: &Was| was.value.as_str().map_or(0, str::len);
+        let part = |part: &Part| {
+            size_of::<Part>()
+                + part.item.len()
+                + part.slot.len()
+                + text(&part.was)
+                + text(&part.now)
+        };
+        size_of::<Self>() + self.parts.iter().map(part).sum::<usize>()
+    }
+
     pub(crate) fn made(&self) -> Made {
         Made {
             revision: self.revision,
@@ -75,9 +90,15 @@ impl Entry {
 pub(crate) struct Log {
     entries: VecDeque<Entry>,
     parts: usize,
+    bytes: usize,
 }
 
 impl Log {
+    /// The bytes it takes, about.
+    pub(crate) fn size(&self) -> usize {
+        self.bytes
+    }
+
     pub(crate) fn find(&self, by: &str, id: &str) -> Option<&Entry> {
         self.entries
             .iter()
@@ -128,6 +149,7 @@ impl Log {
 
     pub(crate) fn push(&mut self, entry: Entry) {
         self.parts += entry.parts.len();
+        self.bytes += entry.size();
         self.entries.push_back(entry);
     }
 
@@ -135,9 +157,12 @@ impl Log {
     /// any went.
     pub(crate) fn trim(&mut self) -> Option<u64> {
         let mut went = false;
-        while self.entries.len() > MOST || (self.parts > MOST_PARTS && self.entries.len() > 1) {
+        while self.entries.len() > MOST
+            || (self.entries.len() > 1 && (self.parts > MOST_PARTS || self.bytes > MOST_BYTES))
+        {
             if let Some(entry) = self.entries.pop_front() {
                 self.parts -= entry.parts.len();
+                self.bytes -= entry.size();
                 went = true;
             }
         }
