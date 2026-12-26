@@ -9,9 +9,10 @@ import tempfile
 import textwrap
 import tomllib
 import unittest
+from unittest import mock
 
 from plan import PRODUCTS, ROOT, plan
-from release_plan import last_release, releases
+from release_plan import last_release, published, releases
 
 spec = spec_from_file_location("stamp_version", ROOT / "scripts/release/stamp-version.py")
 stamp_version = module_from_spec(spec)
@@ -19,7 +20,7 @@ spec.loader.exec_module(stamp_version)
 
 
 class ReleasePlan(unittest.TestCase):
-    tags = ["v1.9.0", "v1.11.7", "v1.11.43", "v2.0.0-beta.1", "apps-v1.12.0", "vnext",
+    tags = ["v1.9.0", "v1.11.7", "v1.11.43", "v2.0.0-beta.1", "apps-v1.11.43", "vnext",
             *(f"{app}-v0.1.{number}" for app in PRODUCTS for number in (9, 10))]
 
     def plan(self, *files, tags=None):
@@ -34,7 +35,7 @@ class ReleasePlan(unittest.TestCase):
 
     def test_each_is_compared_with_its_own_last_release(self):
         _, asked = self.plan()
-        self.assertEqual(sorted(asked), sorted(["v1.11.43", *(f"{app}-v0.1.10" for app in PRODUCTS)]))
+        self.assertEqual(sorted(asked), sorted(["v1.11.43", "apps-v1.11.43", *(f"{app}-v0.1.10" for app in PRODUCTS)]))
 
     def test_a_change_releases_what_it_reaches(self):
         for files, framework, products in (
@@ -48,6 +49,23 @@ class ReleasePlan(unittest.TestCase):
         ):
             with self.subTest(files):
                 self.assertEqual(self.plan(*files)[0], (framework, products))
+
+    def test_bundled_apps_that_failed_are_released_again(self):
+        tags = ["apps-v1.11.42" if tag.startswith("apps-v") else tag for tag in self.tags]
+        changed = {"apps-v1.11.42": ["apps/simple/main.luau"]}
+        self.assertEqual(releases(tags, lambda tag: changed.get(tag, [])), (True, []))
+
+    def test_only_a_published_release_counts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            gh = Path(directory, "gh")
+            gh.write_text("""#!/bin/bash
+jq -r "${!#}" <<<'[{"tag_name": "v1.11.44", "draft": true, "prerelease": true},
+    {"tag_name": "v1.11.43", "draft": false, "prerelease": true},
+    {"tag_name": "v1.10.0", "draft": false, "prerelease": false}]'
+""")
+            gh.chmod(0o755)
+            with mock.patch.dict(os.environ, PATH=f"{directory}:{os.environ['PATH']}", GITHUB_REPOSITORY="o/r"):
+                self.assertEqual(published(), ["v1.11.43", "v1.10.0"])
 
     def test_what_was_never_released_is(self):
         self.assertEqual(self.plan(tags=[])[0], (True, sorted(PRODUCTS)))
@@ -117,6 +135,8 @@ class Workflow(unittest.TestCase):
                                            (self.RELEASE, "publish-apps", "promote-apps"),
                                            (self.PRODUCT, "publish", "promote")):
             self.assertRegex(self.job(workflow, publish), r"gh release create .*--draft --prerelease")
+            # Run again, it starts over from what the failed one left.
+            self.assertIn("gh release delete", self.job(workflow, publish))
             job = self.job(workflow, promote)
             self.assertIn(f"needs.{publish}.result == 'success'", job)
             self.assertIn("--prerelease=false", job)

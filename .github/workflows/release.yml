@@ -532,8 +532,13 @@ jobs:
       - name: Create the tag and a draft release
         run: |
           set -euo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/git/refs" -X POST \
-            -f "ref=refs/tags/v$VERSION" -f "sha=$RELEASE_SHA"
+          # A failed attempt at this same release leaves its tag and draft.
+          if [[ "$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" == true ]]; then
+            gh release delete "v$VERSION" --repo "$GITHUB_REPOSITORY" --yes
+          fi
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" --jq .object.sha 2>/dev/null)" == "$RELEASE_SHA" ]] ||
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -X POST \
+              -f "ref=refs/tags/v$VERSION" -f "sha=$RELEASE_SHA"
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease \
             --title "Moonframe $VERSION" --generate-notes dist/*
       - name: Check the uploaded draft, then publish it
@@ -922,8 +927,13 @@ jobs:
       - name: Create the tag and a draft release
         run: |
           set -euo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/git/refs" -X POST \
-            -f "ref=refs/tags/apps-v$VERSION" -f "sha=$RELEASE_SHA"
+          # A failed attempt at this same release leaves its tag and draft.
+          if [[ "$(gh release view "apps-v$VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" == true ]]; then
+            gh release delete "apps-v$VERSION" --repo "$GITHUB_REPOSITORY" --yes
+          fi
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/apps-v$VERSION" --jq .object.sha 2>/dev/null)" == "$RELEASE_SHA" ]] ||
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -X POST \
+              -f "ref=refs/tags/apps-v$VERSION" -f "sha=$RELEASE_SHA"
           gh release create "apps-v$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease \
             --latest=false --title "Moonframe apps $VERSION" \
             --notes "The apps built on Moonframe $VERSION, each to install on its own." dist/*

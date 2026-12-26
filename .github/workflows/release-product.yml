@@ -409,6 +409,10 @@ jobs:
           tag="$APP-v$VERSION"
           tags=$(gh api "repos/$repo/git/matching-refs/tags/$tag")
           jq -e --arg tag "refs/tags/$tag" 'all(.[]; .ref != $tag)' <<<"$tags"
+          # A failed attempt at this same release leaves its draft.
+          if [[ "$(gh release view "$tag" --repo "$repo" --json isDraft --jq .isDraft 2>/dev/null)" == true ]]; then
+            gh release delete "$tag" --repo "$repo" --yes
+          fi
           gh release create "$tag" --repo "$repo" --draft --prerelease --latest=false --target "$RELEASE_SHA" \
             --title "$APP $VERSION" --notes "Source: https://github.com/$GITHUB_REPOSITORY/commit/$RELEASE_SHA" dist/*
           gh release download "$tag" --repo "$repo" --dir uploaded

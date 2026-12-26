@@ -71,7 +71,7 @@ The workflow:
 
 When a run fails, re-run its failed jobs, unless a newer release is out: an
 older one refuses to replace it, and stays a beta. The next merge also releases
-whatever has no release yet. `just release`, on an up-to-date, clean checkout
+whatever has no published release yet. `just release`, on an up-to-date, clean checkout
 of `main`, starts a new run for its HEAD.
 
 Only the signing, attesting and publishing jobs enter the `release`
