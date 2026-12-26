@@ -21,6 +21,7 @@ local simple_frame = use "simple-frame"
 local simple_body = use "simple-body"
 local simple_helpers = use "simple-helpers"
 local simple_panes = use "simple-panes"
+local simple_question = use "simple-question"
 local status_line = use "status-line"
 
 -- `n` is its place in this window's list, `window` the number of the window
@@ -264,49 +265,6 @@ local function tells(state: State, app: any): any
 	return told
 end
 
--- What the user is asked before an agent does one of those that ask.
-local function question(state: State, app: any, command: string, value: string?): string?
-	if command == "add_mcp_server" then
-		local target = value or ""
-		for _, preset in (app.mcp and app.mcp.presets) or {} do
-			if preset.id == target then
-				target = `{preset.name} ({preset.target})`
-			end
-		end
-		return `Add the MCP server {target} for every chat, here and in Sheprd?`
-	end
-	if command == "use_version" then
-		for _, chat in state.chats do
-			local versions = chat.n == state.current and versions_of(app, chat)
-			for _, version in (versions and versions.list) or {} do
-				if version.id == value then
-					return `Go back to “{version.title}”?`
-				end
-			end
-		end
-		return nil
-	end
-	if command == "keep_app" or command == "remove_app" then
-		local kind = kind_of(app, value or "")
-		local name = if kind then kind.title else value or ""
-		return if command == "keep_app" then `Keep “{name}” in the activity bar?` else `Take “{name}” off the activity bar?`
-	end
-	local id, choice = string.match(value or "", "^(%S+)%s*(.*)$")
-	for _, chat in all_chats(state, app) do
-		if `{chat.window}:{chat.chat}` == id then
-			local title = title_of(record(app, chat.chat), chat)
-			if command == "delete_chat" then
-				return `Delete the chat “{title}”?`
-			elseif command == "set_model" then
-				return `Switch the chat “{title}” to the model “{choice}”?`
-			elseif command == "set_effort" then
-				return `Set how hard the model of “{title}” thinks to “{choice}”?`
-			end
-		end
-	end
-	return nil
-end
-
 -- The chat shown, if it has started.
 local function current(state: State): Chat?
 	for _, chat in state.chats do
@@ -315,6 +273,22 @@ local function current(state: State): Chat?
 		end
 	end
 	return nil
+end
+
+-- What the user is asked before an agent does one of those that ask.
+local function question(state: State, app: any, command: string, value: string?): string?
+	local chat, titles = current(state), {}
+	for _, one in all_chats(state, app) do
+		titles[`{one.window}:{one.chat}`] = title_of(record(app, one.chat), one)
+	end
+	return (simple_question {
+		command = command,
+		value = value,
+		presets = app.mcp and app.mcp.presets,
+		versions = ((chat and versions_of(app, chat)) or {}).list,
+		kind = kind_of(app, value or ""),
+		titles = titles,
+	} :: any).text
 end
 
 -- The launcher gives back the room Earlier Chats or Tools grew it by, once
