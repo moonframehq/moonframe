@@ -39,8 +39,10 @@ fn frames_of_a_mods_window(cx: &mut TestAppContext) {
         std::fs::create_dir_all(&card).unwrap();
         std::fs::write(card.join("main.luau"), CARD).unwrap();
         let mut window = open_in(cx, dir);
-        window.click("open");
         let app = window.app.clone();
+        // Not a click: a release build finds nothing by its selector.
+        app.update(window.cx, |app, cx| app.deliver("shell", "open".into(), cx));
+        window.settle();
         let handle = app.read_with(window.cx, |app, _| app.mod_window_handle("card"));
         let handle = handle.unwrap();
         let mut card = VisualTestContext::from_window(handle.into(), window.cx);
