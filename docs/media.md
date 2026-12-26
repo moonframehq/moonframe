@@ -45,8 +45,9 @@ ui.video { source = app.media.ring } ◄──────── frame ring ─�
   writes a new file in `folder` (a setting) of the user's Movies, and replaces
   nothing. Simple lists its editor this way.
 - What they name may have been written by an agent, so they open only the
-  app's own files, the movies saved in that `folder`, and what the user handed
-  the app this run (picked, dropped or pasted: `moonframe_providers::given`).
+  app's own files, the movies saved in that `folder`, and what the user gave
+  (picked, dropped or pasted, this run: `moonframe_providers::given`) to the
+  window they are in, or to a component in `givers` (the chat's box).
   Any other file, there or not, is answered `{ media = { ask = PATHS } }`, and
   `clip-editor` asks the user to pick it in the system's panel.
 - With `wait = true` the engine starts at the first message, not with the app:

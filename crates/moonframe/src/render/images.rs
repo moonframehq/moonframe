@@ -87,7 +87,7 @@ pub(crate) fn grant_resolved(owner: &str, reals: Vec<Real>) {
         return;
     }
     for real in &reals {
-        moonframe_providers::given::give(&real.path);
+        moonframe_providers::given::give(owner, &real.path);
     }
     let owner = grantee(owner).to_owned();
     GRANTED.with_borrow_mut(|granted| {

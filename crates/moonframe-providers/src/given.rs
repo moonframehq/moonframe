@@ -1,29 +1,36 @@
-//! The files and folders the user handed the app this run: picked in the
-//! system's panel, dropped on a window or pasted. A native provider that
+//! The files and folders the user handed each mod this run: picked in the
+//! system's panel for it, dropped on it or pasted. A native provider that
 //! opens what code an agent wrote names ([`given`]) keeps to these and to
 //! the app's own, as `ui.image` does.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::{Mutex, PoisonError},
 };
 
-static GIVEN: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+/// To whom each path was given.
+static GIVEN: Mutex<BTreeMap<PathBuf, BTreeSet<String>>> = Mutex::new(BTreeMap::new());
 
-/// The user handed the app `real`, a file or a folder, links followed.
-pub fn give(real: &Path) {
+/// The user handed `to`, a mod or a component, the file or folder `real`,
+/// links followed.
+pub fn give(to: &str, real: &Path) {
     GIVEN
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .insert(real.to_owned());
+        .entry(real.to_owned())
+        .or_default()
+        .insert(to.to_owned());
 }
 
-/// Whether the user handed the app `real` (links followed), or a folder
-/// that holds it.
-pub fn given(real: &Path) -> bool {
+/// Whether the user handed `real` (links followed), or a folder that holds
+/// it, to one that `counts`.
+pub fn given(real: &Path, counts: impl Fn(&str) -> bool) -> bool {
     let given = GIVEN.lock().unwrap_or_else(PoisonError::into_inner);
-    real.ancestors().any(|path| given.contains(path))
+    real.ancestors()
+        .filter_map(|path| given.get(path))
+        .flatten()
+        .any(|to| counts(to))
 }
 
 #[cfg(test)]
@@ -32,8 +39,8 @@ mod tests {
 
     #[test]
     fn a_folder_gives_what_it_holds_and_a_file_only_itself() {
-        give(Path::new("/given-test/folder"));
-        give(Path::new("/given-test/one.mov"));
+        give("notes", Path::new("/given-test/folder"));
+        give("notes", Path::new("/given-test/one.mov"));
         for (path, is) in [
             ("/given-test/folder/deep/a.mov", true),
             ("/given-test/one.mov", true),
@@ -41,7 +48,8 @@ mod tests {
             ("/given-test/folder-2/a.mov", false),
             ("/given-test", false),
         ] {
-            assert_eq!(given(Path::new(path)), is, "{path}");
+            assert_eq!(given(Path::new(path), |to| to == "notes"), is, "{path}");
+            assert!(!given(Path::new(path), |to| to == "mail"), "{path}");
         }
     }
 }

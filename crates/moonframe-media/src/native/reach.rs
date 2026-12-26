@@ -1,17 +1,38 @@
 //! Which files a component may have opened. Code an agent wrote names them,
 //! so they are only those of the app itself, the movies saved here, and what
-//! the user handed the app (`moonframe_providers::given`).
+//! the user gave the window that draws it, or a mod in `[settings] givers`
+//! (the chat): never what another window or mod was given.
 
 use {
-    moonframe_providers::given,
+    moonframe_providers::{Components, given, owner},
     serde_json::Value,
     std::path::{Path, PathBuf},
 };
 
+/// Who asks, and whose files are theirs too.
+pub struct Who<'a> {
+    pub from: &'a str,
+    pub givers: &'a Components,
+}
+
+impl Who<'_> {
+    /// Whether what was given `to` is this one's to open.
+    fn has(&self, to: &str) -> bool {
+        window(to) == window(self.from) || self.givers.allows(to)
+    }
+}
+
+/// The mod `key` belongs to, whichever of its views: `window-1#shown/a#b` is
+/// `window-1`.
+fn window(key: &str) -> &str {
+    let owner = owner(key);
+    owner.split('#').next().unwrap_or(owner)
+}
+
 /// The files `message` names that a component may not open: outside
-/// `folders`, and not handed over. One that isn't there is told alike, so
+/// `folders`, and not given to `who`. One that isn't there is told alike, so
 /// that asking says nothing of it.
-pub fn refused(message: &Value, folders: &[PathBuf]) -> Vec<String> {
+pub fn refused(message: &Value, folders: &[PathBuf], who: &Who) -> Vec<String> {
     let folders: Vec<PathBuf> = folders
         .iter()
         .filter_map(|folder| folder.canonicalize().ok())
@@ -20,18 +41,18 @@ pub fn refused(message: &Value, folders: &[PathBuf]) -> Vec<String> {
     named(message, &mut paths);
     paths.sort_unstable();
     paths.dedup();
-    paths.retain(|path| !may_open(Path::new(path), &folders));
+    paths.retain(|path| !may_open(Path::new(path), &folders, who));
     paths.into_iter().map(str::to_owned).collect()
 }
 
-fn may_open(path: &Path, folders: &[PathBuf]) -> bool {
+fn may_open(path: &Path, folders: &[PathBuf], who: &Who) -> bool {
     if !path.is_absolute() {
         return false;
     }
     let Ok(real) = path.canonicalize() else {
         return false;
     };
-    folders.iter().any(|folder| real.starts_with(folder)) || given::given(&real)
+    folders.iter().any(|folder| real.starts_with(folder)) || given::given(&real, |to| who.has(to))
 }
 
 /// Every file in `message`: each `path` at any depth, and what `probe` lists.
@@ -75,9 +96,15 @@ mod tests {
         for name in ["own/a.mp4", "private.mov", "picked.mov"] {
             std::fs::write(at(name), "").unwrap();
         }
-        given::give(&Path::new(&at("picked.mov")).canonicalize().unwrap());
+        let picked = Path::new(&at("picked.mov")).canonicalize().unwrap();
+        given::give("window-1#shown/clip-editor#a", &picked);
         let folders = [dir.path().join("own")];
-        let refused = |message: Value| refused(&message, &folders);
+        let givers: Components = ["shell/agent-chat"].into_iter().collect();
+        let asks = |from: &str, message: &Value| {
+            let givers = &givers;
+            refused(message, &folders, &Who { from, givers })
+        };
+        let refused = |message: Value| asks("window-1/clip-editor#b", &message);
         assert!(refused(json!({ "clip": { "path": at("own/a.mp4") } })).is_empty());
         assert!(refused(json!({ "still": { "path": at("picked.mov"), "at": 1 } })).is_empty());
         assert!(refused(json!({ "play": true })).is_empty());
@@ -90,8 +117,28 @@ mod tests {
             json!({ "cut": { "shots": [{ "path": at("own/a.mp4") }, { "path": private }] } }),
             json!({ "cut": { "shots": [], "music": { "path": private } } }),
         ] {
-            assert_eq!(refused(message.clone()), [private.clone()], "{message}");
+            assert_eq!(
+                refused(message.clone()),
+                std::slice::from_ref(&private),
+                "{message}"
+            );
         }
+        // Another window's, or another mod's, is not this one's; the chat's is.
+        let picked = at("picked.mov");
+        let clip = json!({ "clip": { "path": picked } });
+        let other = "window-2#shown/clip-editor#a";
+        assert_eq!(asks(other, &clip), [picked.clone()]);
+        let real = Path::new(&picked).canonicalize().unwrap();
+        for to in [
+            "folder-browser",
+            "shell/open-copy#a",
+            "acme:shell/agent-chat#a",
+        ] {
+            given::give(to, &real);
+        }
+        assert_eq!(asks(other, &clip), [picked]);
+        given::give("shell/agent-chat#talk-1", &real);
+        assert!(asks(other, &clip).is_empty());
         // Neither a way round nor whether a file is there.
         for path in [at("own/../private.mov"), at("gone.mov"), "a.mp4".into()] {
             assert_eq!(refused(json!({ "clip": { "path": path } })), [path]);

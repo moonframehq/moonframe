@@ -11,7 +11,7 @@
 //! The components in `[settings] components` (`window-*/clip-editor`) may
 //! only play a clip or a small cut, look at it, and save it as a new movie
 //! among the user's ([`WATCHES`], `saved.rs`). They open the app's own files,
-//! the movies saved here and what the user handed the app (`reach.rs`); for
+//! the movies saved here and what the user gave their window or the chat (`reach.rs`); for
 //! any other, the answer is `{ media = { ask = PATHS } }`: the user has to
 //! pick them.
 //!
@@ -111,6 +111,8 @@ struct Relay {
     askers: Mods,
     /// The components that may play a clip.
     components: Components,
+    /// Whose files, given by the user, those may play as well as their own.
+    givers: Components,
     /// Nothing starts before the first message.
     asleep: bool,
     /// FFmpeg isn't installed: nothing starts before `"again"`.
@@ -378,6 +380,7 @@ impl Native for Relay {
         let settings = host.settings();
         self.askers = Mods::from_settings(settings, "askers");
         self.components = Components::from_settings(settings, "components");
+        self.givers = Components::from_settings(settings, "givers");
         self.asleep = settings.get("wait") == Some(&Data::Bool(true));
         if self.asleep {
             host.publish_json(&json!({ "ready": false, "state": "waiting" }));
@@ -418,7 +421,14 @@ impl Native for Relay {
         }
         let folder = host.settings().get("folder").and_then(Data::as_str);
         if !trusted {
-            let ask = reach::refused(&message, &reach::folders(saved::movies(folder)));
+            let ask = reach::refused(
+                &message,
+                &reach::folders(saved::movies(folder)),
+                &reach::Who {
+                    from,
+                    givers: &self.givers,
+                },
+            );
             if !ask.is_empty() {
                 tracing::warn!(
                     provider = "media",

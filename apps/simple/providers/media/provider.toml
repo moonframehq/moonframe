@@ -11,8 +11,10 @@ publish = "latest"
 # Only the editor itself may ask, drawn by a chat's window or a saved one: to
 # play, to look, and to save a new movie in `folder` of the user's Movies. It
 # never says where, and replaces nothing. It opens the app's own files, that
-# folder's, and what the user gave the app; for any other it asks them.
+# folder's, and what the user gave its window or a chat (`givers`), never what
+# another window was given; for any other it asks them.
 components = ["saved-*/clip-editor", "window-*/clip-editor"]
 folder     = "Simple"
+givers     = ["shell/agent-chat"]
 # The player starts with the first video shown, not with the app.
 wait = true

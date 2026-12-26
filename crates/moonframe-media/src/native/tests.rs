@@ -105,7 +105,7 @@ fn a_listed_component_only_plays_a_clip() {
     let dir = tempfile::tempdir().unwrap();
     let real = dir.path().canonicalize().unwrap();
     std::fs::write(real.join("a.mp4"), "").unwrap();
-    moonframe_providers::given::give(&real.join("a.mp4"));
+    moonframe_providers::given::give("window-3", &real.join("a.mp4"));
     let path = real.join("a.mp4");
     let seen = Arc::new(Mutex::new(Vec::new()));
     let events: moonframe_providers::Events = {
