@@ -4,6 +4,7 @@
 //! launch, read as each session starts.
 
 // keep-sorted start
+pub mod caller;
 #[cfg(feature = "passes")]
 pub mod pass;
 pub mod socket;

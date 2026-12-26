@@ -29,8 +29,8 @@ pub fn serve(
         version: env!("CARGO_PKG_VERSION"),
         tools: tools(),
     };
-    server.serve(input, output, |tool, args| {
-        ask(socket, window, pass, tool, args)
+    server.serve_calls(input, output, |tool, args, call| {
+        ask(socket, (window, pass), call, tool, args)
     })
 }
 
@@ -57,7 +57,7 @@ fn tools() -> Value {
         },
         {
             "name": "board_read",
-            "description": "Reads a board: its revision, and its items in order, one a line. With `since`, a revision you read, only what changed after it. `by` says who changed an item last: `you` is the user, others are chats.",
+            "description": "Reads a board: its revision, and its items in order, one a line. With `since`, a revision you read, only what changed after it. `by` says who changed an item last: `you` is the user, others are chats, and `~` after a chat names a sub-agent of it.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -101,7 +101,7 @@ fn tools() -> Value {
         },
         {
             "name": "board_undo",
-            "description": "Takes back this chat's last change to a board, except what someone changed after it. It never takes back what the user or another chat did.",
+            "description": "Takes back your own last change to a board, except what someone changed after it. It never takes back what the user, another chat or another agent of this chat did.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "board": board },
@@ -121,15 +121,16 @@ pub(crate) fn fresh() -> String {
     format!("{time:x}-{:x}-{count:x}", std::process::id())
 }
 
-/// Asks the app at `path` to run `tool`: what it says, for the agent.
+/// Asks the app at `path` to run `tool` for the chat of a window that shows
+/// its pass, whose agents know this by the id `call`: what it says, for them.
 pub(crate) fn ask(
     path: &Path,
-    window: &str,
-    pass: &str,
+    (window, pass): (&str, &str),
+    call: Option<&str>,
     tool: &str,
     args: &Value,
 ) -> Result<String, String> {
-    let line = json!({ "window": window, "pass": pass, "tool": tool, "args": args });
+    let line = json!({ "window": window, "pass": pass, "call": call, "tool": tool, "args": args });
     let line = socket::ask(path, &line.to_string())
         .map_err(|_| "the app is not open, so its boards can't be reached".to_owned())?;
     let answer: Value =
