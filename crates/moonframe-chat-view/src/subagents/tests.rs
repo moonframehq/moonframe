@@ -124,6 +124,8 @@ fn each_is_listed_under_its_prompt_with_how_it_went() {
         // The turn is over, so nothing runs it.
         ("dessert", "stopped", None, None, None),
     ]);
+    let ended = |at: usize| view.subagents[at].ended_ms;
+    assert_eq!((ended(0), ended(2)), (Some(81_000), None));
     assert_eq!(view.subagents[0].turn, view.subagents[1].turn);
     assert_ne!(view.subagents[1].turn, view.subagents[2].turn);
 }

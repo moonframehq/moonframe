@@ -14,7 +14,7 @@ local agents = {}
 for index = 1, 24 do
 	local turn = (index - 1) // 6
 	table.insert(agents, {
-		call_id = `c{index}`, label = `Look into {index}`, took = "12s",
+		call_id = `c{index}`, label = `Look into {index}`, took = "12s", ended_ms = if index == 5 then 9 else nil,
 		status = if index == 24 then "running" elseif index == 3 then "failed" else "done",
 		turn = `e{turn}`, prompt = if index % 6 == 1 then `Question {turn}` else nil,
 	})
@@ -49,8 +49,9 @@ fn the_pill_lists_the_recent_ones_and_opens_any_in_the_panel(cx: &mut TestAppCon
     const SIDE: &str = "shell/side-panel#side";
     assert!(drawn(&mut window, PILL).contains("24 sub-agents · 1 running"));
     window.click("subagents-pill");
+    // One running, and the last three to end: the fifth took longest.
     let list = drawn(&mut window, PILL);
-    for (label, listed) in [(24, true), (23, true), (21, true), (20, false), (3, false)] {
+    for (label, listed) in [(24, true), (23, true), (22, true), (21, false), (5, true)] {
         let name = format!("\"Look into {label}\"");
         assert_eq!(list.contains(&name), listed, "{label}");
     }
@@ -66,12 +67,12 @@ fn the_pill_lists_the_recent_ones_and_opens_any_in_the_panel(cx: &mut TestAppCon
     // tab.
     let all = window.bounds("subagents-all");
     window.click_at(point(all.center().x, all.top() - px(16.)));
-    assert!(window.log().contains("open:c21"), "{}", window.log());
+    assert!(window.log().contains("open:c22"), "{}", window.log());
     assert!(drawn(&mut window, SIDE).contains("subagents-panel"));
     assert!(!drawn(&mut window, PILL).contains("See all 24"), "closed");
 
     // Asked for all of them, none is open any more.
     window.click("subagents-pill");
     window.click("subagents-all");
-    assert!(window.log().contains("close:c21"), "{}", window.log());
+    assert!(window.log().contains("close:c22"), "{}", window.log());
 }

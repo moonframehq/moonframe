@@ -429,7 +429,7 @@ local function above(props: Props, service: any): { any }
 	for _, chat in (service and service.chats) or {} do
 		local agents = if chat.id == props.chat and chat.view then chat.view.subagents or {} else {}
 		if #agents > 0 then
-			table.insert(rows, subagents_pill { id = `subagents-{chat.id}`, chat = chat.id, agents = agents, before = chat.view.subagents_before })
+			table.insert(rows, subagents_pill { id = `subagents-{chat.id}`, chat = chat.id, window = props.window, agents = agents, before = chat.view.subagents_before })
 		end
 	end
 	return rows

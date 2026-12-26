@@ -4,13 +4,34 @@
 
 local subagent_row = use "subagent-row"
 
-type Props = { id: string?, chat: string, agents: { any }, before: number?, to: string? }
+type Props = { id: string?, chat: string, window: number?, agents: { any }, before: number?, to: string? }
 type State = { open: boolean }
 
 -- Ended ones listed, and how high the list grows before it scrolls: a new
 -- chat's window is 480 high.
 local RECENT = 3
 local HEIGHT = 280
+
+-- The last to end first. When one ended may not be known, but it was after it
+-- started.
+local function last_ended(ended: { any }): { any }
+	local order: { { agent: any, at: number, index: number } } = {}
+	for index, agent in ended do
+		table.insert(order, { agent = agent, at = agent.ended_ms or agent.started_ms or 0, index = index })
+	end
+	table.sort(order, function(a: any, b: any): boolean
+		return if a.at == b.at then a.index > b.index else a.at > b.at
+	end)
+	local out: { any } = {}
+	for index = 1, math.min(#order, RECENT) do
+		table.insert(out, order[index].agent)
+	end
+	return out
+end
+
+local function row(agent: any): any
+	return subagent_row { agent = agent, detail = true, msg = { show = agent.call_id } }
+end
 
 local function heading(text: string): Element
 	return ui.text { text, size = "small", tone = "muted", class = "subagents-heading" }
@@ -21,10 +42,11 @@ return component {
 	category = "Simple",
 	icon = "bot",
 	description = "How many sub-agents a chat has had, over its message box; a click lists those running and the last few that ended.",
-	when = "Simple's chat only: the shell hears `{ subagents = chat, pick }` and shows them in the panel.",
+	when = "Simple's chat only: the shell hears `{ subagents = chat, window, pick }` and shows them in the panel.",
 	props = {
 		["id"] = "one per chat",
 		["chat"] = "the chat's id",
+		["window"] = "the number of its window, for the shell to open it",
 		["agents"] = "its view's `subagents`",
 		["before"] = "its view's `subagents_before`",
 		["to"] = "who shows them all (default the shell)",
@@ -59,7 +81,7 @@ return component {
 			return state, nil
 		elseif type(msg) == "table" and msg.show ~= nil then
 			state.open = false
-			return state, { { to = props.to or "shell", msg = { subagents = props.chat, pick = msg.show } } }
+			return state, { { to = props.to or "shell", msg = { subagents = props.chat, window = props.window, pick = msg.show } } }
 		end
 		return nil, nil
 	end,
@@ -74,13 +96,16 @@ return component {
 		-- Built only while open: the pill draws again each second as one runs.
 		local content: any = ui.column {}
 		if state.open then
-			local now: { any }, ended: { any } = {}, {}
-			for index = #agents, 1, -1 do
-				local agent = agents[index]
-				local list = if agent.status == "running" then now else ended
-				if list == now or #ended < RECENT then
-					table.insert(list, subagent_row { agent = agent, detail = true, msg = { show = agent.call_id } })
+			local now: { any }, over: { any }, ended: { any } = {}, {}, {}
+			for _, agent in agents do
+				if agent.status == "running" then
+					table.insert(now, 1, row(agent))
+				else
+					table.insert(over, agent)
 				end
+			end
+			for _, agent in last_ended(over) do
+				table.insert(ended, row(agent))
 			end
 			content = ui.column {
 				gap = "none",

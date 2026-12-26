@@ -37,6 +37,9 @@ pub struct SubagentView {
     pub detail: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub started_ms: Option<u64>,
+    /// When it ended, where that is known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ended_ms: Option<u64>,
     /// How long it took, or has run once [`crate::clock`] filled it in;
     /// `None` when that is not known.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -172,6 +175,7 @@ fn view(tool: &Tool, activity: Option<&Activity>, working: bool) -> SubagentView
         started_ms: activity
             .map(|activity| activity.started_ms)
             .or(tool.started_ms),
+        ended_ms: activity.and_then(|activity| activity.finished_ms),
         took,
         turn: None,
         prompt: None,

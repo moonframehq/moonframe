@@ -679,8 +679,16 @@ local function step(state: State, msg: any): (State?, { any }?)
 		end
 	elseif msg.subagents then
 		state.agents = { n = (if state.agents then state.agents.n else 0) + 1, chat = msg.subagents, pick = msg.pick }
+		local shown = current(state)
+		local sends: { any } = {}
+		-- A chat beside an app has no panel of its own: it shows as itself.
+		if state.app or not shown or shown.chat ~= msg.subagents then
+			state.app = nil
+			sends = open(state, { chat = msg.subagents, window = msg.window }, false)
+		end
 		state.panel, state.roomy = true, true
-		return state, { { to = "app:grow", msg = { width = RAIL + (if state.sidebar then SIDEBAR else 0) + CHAT.width + PANEL, height = CHAT.height } } }
+		table.insert(sends, { to = "app:grow", msg = { width = RAIL + (if state.sidebar then SIDEBAR else 0) + CHAT.width + PANEL, height = CHAT.height } })
+		return state, sends
 	elseif msg.example then
 		return state, open_shared(state, "example", msg.example)
 	elseif msg.start_from then
