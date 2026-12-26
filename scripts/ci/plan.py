@@ -223,6 +223,8 @@ def plan(files=None, *, nightly=False, release=False):
         if top == ".github":
             flags.add("workflows")
             if name == "workflows":
+                if sub in {"package.yml", "release.yml", "release-product.yml"}:
+                    flags.add("planner")  # scripts/ci/test_release.py reads them.
                 if sub == "release-product.yml":
                     package(PRODUCTS)
                 elif sub == "ci.yml":
@@ -336,7 +338,11 @@ def plan(files=None, *, nightly=False, release=False):
             packages.add("macos")
         elif top == "homebrew" or path.startswith("assets/macos/"):
             packages.add("macos")
+        elif path == "scripts/release/gh-api.sh":
+            flags.add("planner")
         elif path.startswith("scripts/release/"):
+            if base == "stamp-version.py":
+                flags.add("planner")
             if base == "version.sh":
                 package(PRODUCTS)
             if "macos" in base or "dmg" in base or "homebrew" in base:

@@ -7,7 +7,7 @@ import tempfile
 import tomllib
 import unittest
 
-from plan import PRODUCTS, ROOT
+from plan import PRODUCTS, ROOT, plan
 from release_plan import last_release, releases
 
 spec = spec_from_file_location("stamp_version", ROOT / "scripts/release/stamp-version.py")
@@ -88,6 +88,12 @@ class Workflow(unittest.TestCase):
 
     def job(self, workflow, name):
         return re.split(r"(?m)^  [\w-]+:\n", workflow.split(f"\n  {name}:\n")[1])[0]
+
+    def test_a_change_to_the_release_runs_these_tests(self):
+        for path in (".github/workflows/package.yml", ".github/workflows/release.yml",
+                     ".github/workflows/release-product.yml", "scripts/release/gh-api.sh",
+                     "scripts/release/stamp-version.py", "scripts/ci/release_plan.py"):
+            self.assertTrue(plan([path])["planner"], path)
 
     def test_nothing_is_built_before_ci_has_passed(self):
         for name in ("package", "sbom", "products"):
