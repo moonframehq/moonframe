@@ -60,10 +60,29 @@ local function completions(draft: string, view: any): { any }
 	return found
 end
 
+-- The kinds of rows that `agent-chat` draws; another draws nothing.
+local DRAWN: { [string]: boolean } = {
+	-- keep-sorted start
+	answer = true,
+	handoff = true,
+	image = true,
+	notice = true,
+	thought = true,
+	tools = true,
+	turn = true,
+	user = true,
+	-- keep-sorted end
+}
+
+local function draws(kind: string): boolean
+	return DRAWN[kind] == true
+end
+
 local all = {
 	card_owners = card_owners,
 	completions = completions,
 	continued = continued,
+	draws = draws,
 }
 
 return component {

@@ -116,7 +116,7 @@ pub(super) fn key_type(element: &str, key: &str) -> KeyType {
         ("list", "range") => Data,
         ("input", "caret") => OneOf(vec![String, number(0.0, 1_048_576.0)]),
         ("list", "row") => Function,
-        ("list", "row_height") => OneOf(vec![number(1.0, 10_000.0), Function]),
+        ("list", "row_height") => OneOf(vec![number(1.0, 10_000.0), Function, Data]),
         ("list", "count") => number(0.0, 10_000_000.0),
         ("document", "html" | "src") => String,
         ("document", "link" | "scroll" | "select" | "change" | "done") => Data,
