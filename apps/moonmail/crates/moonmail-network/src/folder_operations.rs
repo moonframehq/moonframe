@@ -1,7 +1,7 @@
 use {
     crate::{FolderOutcome, RemoteChanges, RemoteFolder, SyncError, WriteAccess, store::SyncStore},
     moonmail_core::FolderChange,
-    moonmail_store::FolderOperation,
+    moonmail_store::{FolderOperation, OperationState},
     std::collections::BTreeSet,
 };
 
@@ -122,7 +122,7 @@ pub(crate) fn apply<I: RemoteChanges>(
             store.write_low("finish_folder_edit", move |archive| {
                 archive.finish_folder_edit(
                     &operation,
-                    "done",
+                    OperationState::Done,
                     "Server acknowledged folder change; folder refresh follows",
                 )
             })?;
@@ -132,7 +132,7 @@ pub(crate) fn apply<I: RemoteChanges>(
             store.write_low("finish_folder_edit", move |archive| {
                 archive.finish_folder_edit(
                     &operation,
-                    "failed",
+                    OperationState::Failed,
                     "Adapter does not support folder changes; no command was sent",
                 )
             })?;
@@ -140,7 +140,7 @@ pub(crate) fn apply<I: RemoteChanges>(
         },
         Err(error) => {
             store.write_low("finish_folder_edit", move |archive| {
-                archive.finish_folder_edit(&operation, "unknown", "Folder command failed or its response was lost. Sync and inspect names and contents before dismissing; no automatic retry.")
+                archive.finish_folder_edit(&operation, OperationState::Unknown, "Folder command failed or its response was lost. Sync and inspect names and contents before dismissing; no automatic retry.")
             })?;
             Err(SyncError::Incoming(error))
         },

@@ -187,9 +187,8 @@ pub(crate) fn session(
         }
     }
     loop {
-        let message = match read_frame::<_, ServerMessage>(&mut reader) {
-            Ok(Some(message)) => message,
-            Ok(None) | Err(_) => return false,
+        let Ok(Some(message)) = read_frame::<_, ServerMessage>(&mut reader) else {
+            return false;
         };
         let told = history::Told::by(&message);
         let mut state = lock(shared);

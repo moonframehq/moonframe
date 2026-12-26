@@ -1,6 +1,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use crate::{format, model::Torrent, qbit::sid_from_cookie, *};
+use crate::{
+    format,
+    model::{Status, Torrent},
+    qbit::sid_from_cookie,
+    *,
+};
 
 /// The live tests share one qBittorrent: one at a time, or one re-adds a
 /// torrent while another checks that everything is stopped.
@@ -275,16 +280,16 @@ fn qbittorrent_states_fall_in_the_right_filters() {
         progress,
         ..Torrent::default()
     };
-    assert!(torrent("stalledUP", 1.0).in_status("seeding"));
-    assert!(torrent("stalledUP", 1.0).in_status("stalled"));
-    assert!(torrent("queuedUP", 1.0).in_status("seeding"));
-    assert!(torrent("queuedDL", 0.2).in_status("downloading"));
+    assert!(torrent("stalledUP", 1.0).in_status(Status::Seeding));
+    assert!(torrent("stalledUP", 1.0).in_status(Status::Stalled));
+    assert!(torrent("queuedUP", 1.0).in_status(Status::Seeding));
+    assert!(torrent("queuedDL", 0.2).in_status(Status::Downloading));
     assert!(
-        torrent("pausedUP", 1.0).in_status("stopped"),
+        torrent("pausedUP", 1.0).in_status(Status::Stopped),
         "qBittorrent 4 calls it paused"
     );
-    assert!(torrent("missingFiles", 0.5).in_status("errored"));
-    assert!(!torrent("uploading", 1.0).in_status("downloading"));
+    assert!(torrent("missingFiles", 0.5).in_status(Status::Errored));
+    assert!(!torrent("uploading", 1.0).in_status(Status::Downloading));
     assert_eq!(torrent("missingFiles", 0.5).look().0, "Missing files");
 }
 

@@ -1,5 +1,5 @@
 use {
-    crate::{Archive, Error, Result},
+    crate::{Archive, Error, OperationState, Result, TransferKind},
     moonmail_core::{MailboxRole, MessageId},
     rusqlite::{OptionalExtension, params},
     serde::Serialize,
@@ -19,8 +19,7 @@ enum TransferSource {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct MoveOperation {
-    /// "move" removes the source after acknowledgment; "copy" always retains it.
-    pub kind: String,
+    pub kind: TransferKind,
     pub id: i64,
     pub message_id: MessageId,
     pub subject: String,
@@ -31,7 +30,7 @@ pub struct MoveOperation {
     pub destination: String,
     pub epoch: u32,
     pub uid: u32,
-    pub state: String,
+    pub state: OperationState,
     pub detail: String,
     /// When it was queued, in Unix seconds.
     pub created: i64,
@@ -299,14 +298,17 @@ impl Archive {
 
     /// Acknowledged remote moves retire only the exact original occurrence.
     /// Destination mail is downloaded during normal sync; immutable bytes remain.
-    pub fn finish_move(&mut self, id: i64, state: &str, detail: &str) -> Result<()> {
-        if !matches!(state, "done" | "unknown" | "failed") {
+    pub fn finish_move(&mut self, id: i64, state: OperationState, detail: &str) -> Result<()> {
+        if !matches!(
+            state,
+            OperationState::Done | OperationState::Unknown | OperationState::Failed
+        ) {
             return Err(Error::Invalid("invalid move result"));
         }
         let transaction = self.connection.transaction()?;
-        let operation = transaction.query_row("SELECT source_id,epoch,uid,message_id,kind FROM move_operations WHERE id=?1 AND state='running'", [id], |row| Ok((row.get::<_,i64>(0)?,row.get::<_,u32>(1)?,row.get::<_,u32>(2)?,row.get::<_,i64>(3)?,row.get::<_,String>(4)?))).optional()?;
+        let operation = transaction.query_row("SELECT source_id,epoch,uid,message_id,kind FROM move_operations WHERE id=?1 AND state='running'", [id], |row| Ok((row.get::<_,i64>(0)?,row.get::<_,u32>(1)?,row.get::<_,u32>(2)?,row.get::<_,i64>(3)?,row.get::<_,TransferKind>(4)?))).optional()?;
         if let Some((source, epoch, uid, message, kind)) = operation {
-            if state == "done" && kind == "move" {
+            if state == OperationState::Done && kind == TransferKind::Move {
                 transaction.execute("DELETE FROM occurrences WHERE mailbox_id=?1 AND epoch=?2 AND uid=?3 AND message_id=?4", params![source,epoch,uid,message])?;
                 transaction.execute(
                     "DELETE FROM flag_operations WHERE mailbox_id=?1 AND epoch=?2 AND uid=?3",
@@ -382,8 +384,13 @@ impl Archive {
     /// `failed`. Nothing was sent. The server's answer is authoritative, so the
     /// stale source occurrence and its pending flags go now rather than at the
     /// next folder scan, and a failed move does not reappear in its source.
-    pub fn settle_vanished_move(&mut self, id: i64, state: &str, detail: &str) -> Result<()> {
-        if !matches!(state, "done" | "failed") {
+    pub fn settle_vanished_move(
+        &mut self,
+        id: i64,
+        state: OperationState,
+        detail: &str,
+    ) -> Result<()> {
+        if !matches!(state, OperationState::Done | OperationState::Failed) {
             return Err(Error::Invalid("invalid move result"));
         }
         let transaction = self.connection.transaction()?;
@@ -477,8 +484,8 @@ pub(crate) fn undo_move_in_tx(transaction: &rusqlite::Connection, id: i64) -> Re
                     row.get::<_, i64>(1)?,
                     row.get::<_, i64>(2)?,
                     row.get::<_, String>(3)?,
-                    row.get::<_, String>(4)?,
-                    row.get::<_, String>(5)?,
+                    row.get::<_, TransferKind>(4)?,
+                    row.get::<_, OperationState>(5)?,
                     row.get::<_, bool>(6)?,
                     row.get::<_, Option<u32>>(7)?,
                     row.get::<_, Option<u32>>(8)?,
@@ -488,22 +495,22 @@ pub(crate) fn undo_move_in_tx(transaction: &rusqlite::Connection, id: i64) -> Re
         .optional()?
         .ok_or(Error::NotFound)?;
     let (message, source, destination, source_name, kind, state, undone, epoch, uid) = operation;
-    if state == "queued" {
+    if state == OperationState::Queued {
         transaction.execute(
             "UPDATE move_operations SET state='cancelled',detail='Undone before dispatch',finished=unixepoch() WHERE id=?1 AND state='queued'",
             [id],
         )?;
         return Ok(source_name);
     }
-    if state == "cancelled" {
+    if state == OperationState::Cancelled {
         return Ok(source_name);
     }
-    if kind != "move" {
+    if kind != TransferKind::Move {
         return Err(Error::Invalid(
             "A copy left the original in place; move or delete the copy instead",
         ));
     }
-    if state != "done" {
+    if state != OperationState::Done {
         return Err(Error::Invalid(
             "Only queued or finished moves can be undone; the message never left a failed move's folder",
         ));
@@ -591,7 +598,7 @@ pub(crate) fn transfer_one_detailed(
         ));
     }
     let (operation_id, destination_existed) = if let Some(uid) = uid {
-        transaction.execute("INSERT INTO move_operations(message_id,source_id,destination_id,epoch,uid,state,kind) VALUES (?1,?2,?3,?4,?5,'queued',?6)", params![id.0 as i64,source,destination,epoch,uid,if copy {"copy"}else{"move"}])?;
+        transaction.execute("INSERT INTO move_operations(message_id,source_id,destination_id,epoch,uid,state,kind) VALUES (?1,?2,?3,?4,?5,'queued',?6)", params![id.0 as i64,source,destination,epoch,uid,if copy { TransferKind::Copy } else { TransferKind::Move }])?;
         (Some(transaction.last_insert_rowid()), false)
     } else {
         let present: bool = transaction.query_row(

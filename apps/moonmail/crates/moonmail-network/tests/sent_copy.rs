@@ -4,7 +4,7 @@ use {
         Account, IncomingMail, RemoteChanges, RemoteFolder, RemoteSnapshot, WriteAccess,
         save_sent_copy,
     },
-    moonmail_store::{Archive, Draft, FileBlobs, IncomingMessage},
+    moonmail_store::{Archive, Draft, FileBlobs, IncomingMessage, OutboxState},
 };
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -63,7 +63,7 @@ fn accepted(archive: &mut Archive, blobs: &FileBlobs, draft_id: &str) -> Result<
     let id = archive.queue_with_message_id(&draft, &draft.account, &blobs.put(b"From: me@example.org\r\nTo: peer@example.org\r\nMessage-ID: <copy@example.org>\r\nSubject: Synthetic sent copy\r\n\r\nFrozen bytes")?, &["peer@example.org".into()], Some("copy@example.org"))?;
     archive.prepare_sent_copy(id, true)?;
     assert!(archive.claim_send(id)?);
-    archive.send_result(id, "sent", "Accepted by SMTP")?;
+    archive.send_result(id, OutboxState::Sent, "Accepted by SMTP")?;
     Ok(id)
 }
 
@@ -101,8 +101,8 @@ fn accepted_copy_is_exact_account_bound_and_never_repeated() -> Result {
     );
     assert!(save_sent_copy(&mut remote, &write()?, &account, &archive, &blobs, id).is_err());
     assert_eq!(remote.copies.len(), 1);
-    assert_eq!(archive.outbox_item(id)?.state, "sent");
-    assert_eq!(archive.outbox_item(id)?.sent_copy_state, "saved");
+    assert_eq!(archive.outbox_item(id)?.state.as_str(), "sent");
+    assert_eq!(archive.outbox_item(id)?.sent_copy_state.as_str(), "saved");
     assert!(archive.pending_sent_copies(&account.email)?.is_empty());
     Ok(())
 }
@@ -121,13 +121,16 @@ fn lost_append_and_restart_require_observation_never_smtp_or_append_retry() -> R
         copies: Vec::new(),
     };
     assert!(save_sent_copy(&mut remote, &write()?, &account, &archive, &blobs, id).is_err());
-    assert_eq!(archive.outbox_item(id)?.sent_copy_state, "unknown");
+    assert_eq!(archive.outbox_item(id)?.sent_copy_state.as_str(), "unknown");
     let interrupted = accepted(&mut archive, &blobs, "interrupted")?;
     assert!(archive.claim_sent_copy(interrupted, "Sent")?);
     drop(archive);
     let mut archive = Archive::open(dir.path())?;
     archive.recover_interrupted_sent_copies()?;
-    assert_eq!(archive.outbox_item(interrupted)?.sent_copy_state, "unknown");
+    assert_eq!(
+        archive.outbox_item(interrupted)?.sent_copy_state.as_str(),
+        "unknown"
+    );
     assert!(archive.pending_sent_copies(&account.email)?.is_empty());
     assert!(archive.retry_outbox(id).is_err());
     assert!(save_sent_copy(&mut remote, &write()?, &account, &archive, &blobs, id).is_err());
@@ -149,7 +152,10 @@ fn lost_append_and_restart_require_observation_never_smtp_or_append_retry() -> R
         },
     )?;
     archive.reconcile_sent(&account.email)?;
-    assert_eq!(archive.outbox_item(id)?.sent_copy_state, "verified");
-    assert_eq!(archive.outbox_item(id)?.state, "sent");
+    assert_eq!(
+        archive.outbox_item(id)?.sent_copy_state.as_str(),
+        "verified"
+    );
+    assert_eq!(archive.outbox_item(id)?.state.as_str(), "sent");
     Ok(())
 }

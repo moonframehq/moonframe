@@ -1000,7 +1000,12 @@ end
 - Add `id` to hear `{ reply = id, ok, error? }`; a row someone removed
   answers `ok = false`.
 - A mod writes only its own documents (its components' messages count as
-  the mod's); every mod reads all of them.
+  the mod's); every mod reads all of them. An instance another mod mounted
+  (`notes#2`) keeps its own, but a chat's window the shell shows
+  (`window-3#shown`) writes its chat's, at `app.shared["window-3"]`.
+- A mod named in the provider's `[settings] managers` may send
+  `{ forget = "<mod>" }` to remove that mod's documents, from disk too;
+  Simple's shell does as a chat is deleted, for its `window-N`.
 
 ## Instances: mods and components with state of their own
 
@@ -3340,7 +3345,7 @@ machine with its own sign-ins, one listed in `[settings] hosts`. Only the mods i
 The rest of `[settings]` is herdr's `[usage]` table
 (`show_providers`, `hide_providers`, `browser_cookies`,
 `providers.<id>.<name>`); keys are better left in their environment
-variables. `mods/usage` is the whole example.
+variables. The Usage plugin (`examples/plugins/usage`) is the whole example.
 
 | field | shape |
 |---|---|
@@ -3687,7 +3692,7 @@ against the sender, and answer every request, refused ones too.
 **Progress bars and sparklines** are plain stacks: a fixed-`width` track
 row holding a fill row of `width * fraction`, with `.track` and `.fill`
 classes in the stylesheet. Sparkline bars are thin rows of varying `height`
-in a row with `align = "end"`. See `mods/system` and `mods/usage`.
+in a row with `align = "end"`. See `mods/system` and the Usage plugin.
 
 **Sheets and menus from a widget.** Wrap the widget in `ui.popover` and keep
 `open` in the mod's state:

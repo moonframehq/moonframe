@@ -1,5 +1,5 @@
 use {
-    crate::{Archive, Error, Result},
+    crate::{Archive, Error, RequestState, Result},
     rusqlite::{OptionalExtension, params},
     serde::Serialize,
 };
@@ -9,9 +9,7 @@ const KEEP: i64 = 500;
 
 /// Something an outside client asked the open app to do.
 ///
-/// States: `pending` until the app acts (a `send` until the user answers);
-/// then `done`, `denied` (by the user), `failed`, or `expired` (superseded, or
-/// left from an earlier session). `detail` holds an answer or the error.
+/// `detail` holds an answer or the error.
 #[derive(Clone, Debug, Serialize)]
 pub struct AgentRequest {
     pub id: i64,
@@ -27,7 +25,7 @@ pub struct AgentRequest {
     /// A draft ID, message ID, query or action JSON, by kind.
     pub target: String,
     pub summary: String,
-    pub state: String,
+    pub state: RequestState,
     pub detail: String,
 }
 
@@ -105,8 +103,8 @@ impl Archive {
     }
 
     /// Settle a pending request; false when it was no longer pending.
-    pub fn settle_request(&self, id: i64, state: &str, detail: &str) -> Result<bool> {
-        if !matches!(state, "done" | "denied" | "failed" | "expired") || detail.len() > 256 * 1024 {
+    pub fn settle_request(&self, id: i64, state: RequestState, detail: &str) -> Result<bool> {
+        if state == RequestState::Pending || detail.len() > 256 * 1024 {
             return Err(Error::Invalid("Invalid agent request outcome"));
         }
         Ok(self.connection.execute(
@@ -136,9 +134,9 @@ mod tests {
         let open = archive.add_request("mcp", "open_draft", "draft-1", "Open a draft")?;
         let show = archive.add_request("cli", "show_message", "4", "Show a message")?;
         assert_eq!(archive.pending_requests()?.len(), 2);
-        assert!(archive.settle_request(show, "done", "")?);
+        assert!(archive.settle_request(show, RequestState::Done, "")?);
         assert!(
-            !archive.settle_request(show, "failed", "late")?,
+            !archive.settle_request(show, RequestState::Failed, "late")?,
             "settled once"
         );
         assert_eq!(
@@ -147,11 +145,15 @@ mod tests {
         );
         let request = archive.agent_request(open)?.ok_or(Error::NotFound)?;
         assert_eq!(
-            (request.state.as_str(), request.detail.as_str()),
-            ("expired", "Draft discarded")
+            (request.state, request.detail.as_str()),
+            (RequestState::Expired, "Draft discarded")
         );
         assert!(archive.pending_requests()?.is_empty());
-        assert!(archive.settle_request(open, "approved", "").is_err());
+        assert!(
+            archive
+                .settle_request(open, RequestState::Pending, "")
+                .is_err()
+        );
         Ok(())
     }
 }

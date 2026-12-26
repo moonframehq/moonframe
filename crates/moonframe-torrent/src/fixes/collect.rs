@@ -12,6 +12,7 @@ use {
         format,
         model::{Activity, Torrent},
         sync::Maindata,
+        vpn::State,
     },
     serde_json::{Map, Value, json},
     std::{
@@ -301,15 +302,15 @@ pub(super) fn disk(server: &Map<String, Value>, local: bool) -> Option<Issue> {
 }
 
 /// The VPN guard holding torrents stopped.
-pub(super) fn vpn(state: &str) -> Issue {
+pub(super) fn vpn(state: State) -> Issue {
     let detail = match state {
-        "leak" => "A leak was found: torrents stay stopped",
-        "binding" => "Binding to the VPN: torrents start once it is up",
+        State::Leak => "A leak was found: torrents stay stopped",
+        State::Binding => "Binding to the VPN: torrents start once it is up",
         _ => "The VPN is down: torrents stay stopped until it is back",
     };
     Issue {
         id: "vpn".to_owned(),
-        signature: state.to_owned(),
+        signature: state.as_str().to_owned(),
         level: "error",
         icon: "shield",
         title: "The VPN guard holds the torrents".to_owned(),

@@ -61,14 +61,25 @@ impl Chats {
                 missing.display()
             ));
         }
-        let chats = room::share_with_reserved(
+        // An unread chat says so in one more value, which the room keeps a
+        // place for: a publish over the cap is refused whole.
+        let unread: Vec<bool> = (state.chats.iter())
+            .map(|chat| state.history.unread(&chat.id))
+            .collect();
+        let marks = unread.iter().filter(|unread| **unread).count();
+        let mut chats = room::share_with_reserved(
             &state.chats,
             &state.shown,
             self.raw,
             now,
             &published,
-            copies_entries + hosts_entries,
+            copies_entries + hosts_entries + marks,
         );
+        for (chat, unread) in chats.iter_mut().zip(unread) {
+            if unread {
+                chat["unread"] = json!(true);
+            }
+        }
         published["chats"] = json!(chats);
         let controls = state.controls.clone();
         drop(state);
