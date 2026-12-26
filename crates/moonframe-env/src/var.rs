@@ -110,7 +110,11 @@ const PLAIN_WORDS: &[&str] = &[
 /// ([`PLAIN_SERVICES`]): elsewhere a tool may fetch code from a place
 /// (`PIP_INDEX_URL`), take orders from it (`ANTHROPIC_BASE_URL`), or run a
 /// file of the user's (`R_PROFILE_USER`).
-const SERVICE_WORDS: &[&str] = &["DEBUG", "DOMAIN", "HOST", "NAME", "URI", "URL", "USER"];
+const SERVICE_WORDS: &[&str] = &[
+    // keep-sorted start
+    "DEBUG", "DOMAIN", "HOST", "NAME", "URI", "URL", "USER",
+    // keep-sorted end
+];
 const PLAIN_SERVICES: &[&str] = &[
     // keep-sorted start
     "API", "APP", "DATABASE", "DB", "MAIL", "MONGO", "MONGODB", "MYSQL", "POSTGRES", "REDIS",
@@ -129,7 +133,12 @@ const PLAIN_NAMES: &[&str] = &[
     // keep-sorted end
 ];
 /// Any setting or command of a tool, whatever its last word.
-const TOOL_PREFIXES: &[&str] = &["CARGO_ALIAS_", "NPM_CONFIG_"];
+const TOOL_PREFIXES: &[&str] = &[
+    // keep-sorted start
+    "CARGO_ALIAS_",
+    "NPM_CONFIG_",
+    // keep-sorted end
+];
 
 #[derive(Clone)]
 pub struct Var {
