@@ -13,6 +13,13 @@ inside it; a linked one uses the one Sheprd installed. It needs an agent,
 such as Claude Code, signed in. New chats start with Claude, or while that is
 not installed, with the first agent that is.
 
+On a computer with none, a new chat lists every agent Simple can use
+(`components/agent-setup`). **Install** gets one in a click, in your user folder
+and never as an administrator, then offers its sign-in, in the browser or with
+an API key. Where one can't be installed in a click, **Copy command** gives its
+maker's own. What you typed meanwhile stays in the box for you to send. A chat
+whose agent is signed out offers the same sign-in over its message box.
+
 - Choose **View → Schedules → Enable schedules** on macOS or Linux. In a
   new chat, try “Every day at 9 AM Pacific, check my followed feeds. Wake
   this chat only when the headlines change and summarize new releases.”
