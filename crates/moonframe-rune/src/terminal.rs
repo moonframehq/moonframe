@@ -152,6 +152,8 @@ impl Terminals {
             Err(format!("`{owner}` already has {PER_MOD} terminals"))
         } else if views.len() >= TOTAL {
             Err(format!("the app already has {TOTAL} terminals"))
+        } else if draft.is_some_and(|line| !moonframe_providers::offers::offered(line)) {
+            Err("its draft is not a command a native provider offers".to_owned())
         } else {
             self.spawn(&open, (preference, engine), wake)
         };

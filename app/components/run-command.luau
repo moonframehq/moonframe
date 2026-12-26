@@ -1,6 +1,7 @@
 -- A command for the user to run themselves: an overlay with a shell where it
 -- is already typed, waiting for Return. For what the app needs installed and
--- must not install behind their back. The parent keeps `open` and hears how
+-- must not install behind their back. The host types only commands that a
+-- native provider offers. The parent keeps `open` and hears how
 -- it went.
 
 local dialog = use "dialog"
@@ -25,13 +26,13 @@ return component {
 	category = "Overlays",
 	icon = "square-terminal",
 	description = "An overlay with a terminal in which a command is already typed. Nothing runs until the user presses Return, and they see all it does.",
-	when = "Have the user install or set up something with one command (`brew install …`, a sign-in) instead of asking them to copy it. For a yes or no use `confirm`; for a shell to work in use `terminal`.",
+	when = "Have the user install what a native provider needs with the command it offers (`app.media.install.command`), instead of asking them to copy it. A command of your own is refused: show it as text to copy. For a yes or no use `confirm`; for a shell to work in use `terminal`.",
 	props = {
 		["id"] = "the shell's own id: another id is another shell, with the command typed again",
 		["open"] = "show it; closed, what runs goes on",
 		["title"] = "what it does",
 		["why"] = "what to expect: how long, whether it asks for a password",
-		["command"] = "the command, one line of up to 500 visible characters",
+		["command"] = "the command, exactly as a native provider offers it (`app.media.install.command`); the host types no other",
 		["verb"] = "what Return does, after \"Press Return to\" (default \"run it\")",
 		["step"] = "muted text at the end, such as \"Step 1 of 2\"",
 		["state"] = "`running`, `done` or `failed`, from what `shell` told; nothing before Return",
@@ -56,7 +57,7 @@ return component {
 
 run_command {
 	id = "ffmpeg", open = state.installing, title = "Install FFmpeg",
-	command = "brew install ffmpeg@7", verb = "install",
+	command = app.media.install.command, verb = "install",
 	state = state.ran, dismiss = "close", shell = { ran = true },
 }]],
 

@@ -38,6 +38,8 @@ use {
 /// drawing ids in a loop must not start them without end.
 const PER_MOD: usize = 8;
 const TOTAL: usize = 32;
+/// Why a terminal with a `draft` of the mod's own did not start.
+const NOT_OFFERED: &str = "its draft is not a command a native provider offers";
 
 /// What a terminal was opened with, to open it again after it exits.
 #[derive(Clone)]
@@ -410,6 +412,8 @@ impl Terminals {
             Some(format!("`{owner}` already has {PER_MOD} terminals"))
         } else if self.views.len() >= TOTAL {
             Some(format!("the app already has {TOTAL} terminals"))
+        } else if draft.is_some_and(|line| !moonframe_providers::offers::offered(line)) {
+            Some(NOT_OFFERED.to_owned())
         } else {
             None
         };

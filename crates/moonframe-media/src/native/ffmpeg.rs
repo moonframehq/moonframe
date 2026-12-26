@@ -55,6 +55,10 @@ impl Install {
         }
     }
 
+    pub(super) fn command(&self) -> &str {
+        &self.command
+    }
+
     /// As `app.media` tells it.
     pub(super) fn state(&self) -> Value {
         json!({

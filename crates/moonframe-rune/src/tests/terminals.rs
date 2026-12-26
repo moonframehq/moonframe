@@ -97,17 +97,18 @@ fn type_line(window: &mut Runtime<Ui>, line: &str) {
     window.frame(FRAME);
 }
 
+fn shows(window: &Runtime<Ui>, wanted: &str) -> bool {
+    window.elements().iter().any(|element| {
+        let text = element.text.as_deref();
+        text.is_some_and(|text| text.contains(wanted))
+    })
+}
+
 /// Waits for a row reading `wanted`, trimmed, or containing it.
 fn wait_for(window: &mut Runtime<Ui>, wanted: &str) -> bool {
     for _ in 0..120 {
         wait(window, 1);
-        let found = window.elements().iter().any(|element| {
-            element
-                .text
-                .as_deref()
-                .is_some_and(|text| text.contains(wanted))
-        });
-        if found {
+        if shows(window, wanted) {
             return true;
         }
     }
@@ -191,6 +192,39 @@ fn the_shown_terminal_takes_keys_without_a_click() {
         assert!(ui.key(&enter, tx));
     });
     assert!(wait_for(&mut window, "typed-42"));
+}
+
+#[test]
+fn a_typed_command_waits_until_it_was_seen() {
+    moonframe_providers::offers::offer("echo ran-$((6*7))");
+    let dir = folder(
+        "return mod { view = function() return ui.terminal { id = 'shell', draft = 'echo ran-$((6*7))' } end }",
+    );
+    let mut ui = Ui::open(dir.path().to_owned(), None);
+    ui.waker = Some(Arc::new(|| {}));
+    let mut window = Runtime::new(ui, view, (800., 400.), Env::new(true, 2.));
+    settle(&mut window);
+    assert!(wait_for(&mut window, "echo ran-$((6*7))"));
+    // A Return meant for elsewhere, Control's disguised one too.
+    let press = |window: &mut Runtime<Ui>, key: Key, ctrl: bool| {
+        let mods = Mods {
+            ctrl,
+            ..Mods::default()
+        };
+        window.update(|ui, tx| {
+            ui.key(&KeyEvent { key, mods }, tx);
+        });
+        window.frame(FRAME);
+    };
+    press(&mut window, Key::Text("z".to_owned()), false);
+    press(&mut window, Key::Command('j'), true);
+    press(&mut window, Key::Text("\r".to_owned()), true);
+    press(&mut window, Key::Enter, false);
+    wait(&mut window, 5);
+    assert!(!shows(&window, "ran-42"));
+    std::thread::sleep(Duration::from_secs(1));
+    press(&mut window, Key::Enter, false);
+    assert!(wait_for(&mut window, "ran-42"));
 }
 
 #[test]

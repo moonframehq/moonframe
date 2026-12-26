@@ -66,6 +66,7 @@ fn screen(window: &mut Window<'_>, id: &str) -> String {
 #[gpui_kit::test]
 fn a_typed_command_runs_as_the_user_presses_return(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
+    moonframe_providers::offers::offer("echo ran-$((40 + 2))");
     let mut window = open(cx, PAGE);
     wait(&mut window, "behind", |text| !text.trim().is_empty());
     window.click("open");
@@ -107,6 +108,24 @@ fn gone(window: &mut Window<'_>) {
     }
 }
 
+/// Only what a native provider offers is typed: a mod's own words start no
+/// shell at all.
+#[gpui_kit::test]
+fn a_command_nobody_offers_starts_no_shell(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let page = PAGE.replace("40 + 2", "40 + 3");
+    let mut window = open(cx, &page);
+    window.click("open");
+    std::thread::sleep(Duration::from_millis(500));
+    window.settle();
+    assert!(window.shows("run-command-close"));
+    let app = window.app.clone();
+    let there = window.cx.read_entity(&app, |app, _| {
+        app.terminals.inspect("shell/typed").is_some()
+    });
+    assert!(!there);
+}
+
 const CLIP: &str = r##"
 local clip_editor = use "clip-editor"
 return mod {
@@ -130,6 +149,7 @@ fn media(window: &mut Window<'_>, state: &str) {
 #[gpui_kit::test]
 fn a_failed_install_closes_while_the_player_is_tried_again(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
+    moonframe_providers::offers::offer("false");
     let mut window = open(cx, CLIP);
     media(&mut window, "missing");
     let app = window.app.clone();

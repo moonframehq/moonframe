@@ -32,7 +32,8 @@ ui.video { source = app.media.ring } ◄──────── frame ring ─�
   `install` is `{ command, homebrew }`: a command for the user to run, which
   installs Homebrew first when `homebrew` is true. Nothing is tried until
   `"again"`. `clip-editor` offers it with `run-command`, a terminal in which it
-  is typed and waits for Return. The app never runs it.
+  is typed and waits for Return. The app never runs it, and types no command
+  but the ones its own providers offer (`moonframe_providers::offers`).
 - Only the mods named in `askers` may send it anything: it reads the files
   they name and writes the movies they export. Any other mod is refused
   with `{ media = { error = ... } }`.
@@ -78,7 +79,7 @@ ui.video { source = app.media and app.media.ring or "", color = "rec709" }
 | `{ open = document }` | Plays this document from where the playhead is; send it again after each edit. Learns about its files. |
 | `{ clip = { path, at, play } }` | One file, without a document of your own: from `at` seconds in (0), playing if `play`. `app.media.clip` is its path. It pauses by itself unless its player says `"watching"` every few seconds, so one in a tab that closed stops. |
 | `{ cut = { id, shots, titles, music, hidden, from, at, play } }` | A small edit for a player that keeps no document: `shots = { { path, from, to } }` follow each other with their sound, `titles = { { text, at, length } }` go over them and `music = { path, volume }` under them (0.3); `hidden = { video, titles, music }` leaves some out. `app.media.clip` is its `id`. Sent again it keeps its place, unless `at` is said, and plays or not as `play` says; another cut starts at `from`. Pauses unwatched, as `clip` does. |
-| `{ save = { name } }`, `{ save = false }`, `"show"` | For `components`: exports what is open to a new file named after `name`, cancels that, and shows the last one saved in the Finder. What went wrong comes as `{ media = { error } }`. |
+| `{ save = { name, id } }`, `{ save = false }`, `"show"` | For `components`: exports what is open to a new file named after `name`, cancels that, and shows the last one this component saved in the Finder. What went wrong comes as `{ media = { error } }`. |
 | `{ still = { path, at, width } }` | Replies to the mod that asked, in the window that asked, with `{ still = { path, at, file, width, height, duration } }`, or its `error`: a PNG of the picture at `at`, 1280 wide unless asked, never wider than the file. |
 | `"close"` | No document. |
 | `"again"` | Looks for the engine, and the FFmpeg it needs, now: the user installed something. |
@@ -90,7 +91,7 @@ ui.video { source = app.media and app.media.ring or "", color = "rec709" }
 | `{ probe = path }` or `{ probe = { path, ... } }` | Learns about files not in the document, for an import. |
 | `{ refresh = path }` | Learns about a file again: it changed. |
 | `{ peaks = { path, rate, from, to } }` | Replies to the mod that asked, in the window that asked, with `{ peaks = { path, rate, from, values } }`: the waveform over `from .. to` seconds, at most `rate` a second (100), at most 8,000 values. |
-| `{ export = { path, codec, width, height, bitrate } }` | Writes a movie: `path` is absolute, ends in `.mp4` or `.mov`, has no `..` and its folder is there; `codec` is `"h264"` (default) or `"hevc"`; the size, 16 to 7680 a side, the document's unless given. It is written in a private folder beside `path` and moved there whole; a file missing or damaged fails it. |
+| `{ export = { path, codec, width, height, bitrate } }` | Writes a movie: `path` is absolute, ends in `.mp4` or `.mov`, has no `..` and its folder is there; `codec` is `"h264"` (default) or `"hevc"`; the size, 16 to 7680 a side, the document's unless given. It is written in a private folder beside `path` and moved there whole; a file missing or damaged fails it. With `fresh` it never replaces a file, and `id` comes back in `app.media.export`. |
 | `{ export = false }` | Cancels the export; nothing is left. |
 
 ## `app.media`

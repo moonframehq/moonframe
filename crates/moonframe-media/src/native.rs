@@ -66,8 +66,10 @@ const SLOWEST: Duration = Duration::from_secs(30);
 /// An engine up this long has settled: the next failure waits the least.
 const SETTLED: Duration = Duration::from_secs(60);
 
-/// Requests for a still kept while the engine builds or starts again.
-const MOST_WAITING: usize = 32;
+/// Requests for a still kept while the engine builds or starts again: as
+/// many as replies are told apart ([`Relay::origins`]), and more than a cut
+/// has shots, whose lengths come with them.
+const MOST_WAITING: usize = 256;
 /// What a listed component may ask: to play a clip or a small cut, look at
 /// it, and save it as a new movie in a folder of the provider's choosing.
 /// Never to say where a movie goes, nor to open a document.
@@ -118,8 +120,8 @@ struct Relay {
     /// than a command, so an engine that starts (after a build, or again
     /// after a crash) is handed it.
     document: Option<String>,
-    /// The movie last saved for a component, which `"show"` shows.
-    saved: Option<std::path::PathBuf>,
+    /// The movies saved for components, which `"show"` shows.
+    saved: saved::Saved,
 }
 
 struct Engine {
@@ -293,6 +295,7 @@ impl Relay {
     /// Tells what to install, and waits for `"again"`.
     fn lacks(&mut self, host: &Handle, install: &ffmpeg::Install) {
         self.missing = true;
+        moonframe_providers::offers::offer(install.command());
         host.publish_json(&install.state());
     }
 
@@ -416,7 +419,7 @@ impl Native for Relay {
             return;
         }
         if message == json!("show") {
-            if let Some(path) = &self.saved {
+            if let Some(path) = self.saved.last(host.origin(), from) {
                 saved::show(path);
             }
             return;
@@ -429,8 +432,8 @@ impl Native for Relay {
                 let name = asked["name"].as_str().unwrap_or_default();
                 match saved::path(folder, name) {
                     Ok(path) => {
-                        self.saved = Some(path.clone());
-                        json!({ "export": { "path": path } })
+                        self.saved.add(host.origin(), from, path.clone());
+                        json!({ "export": { "path": path, "fresh": true, "id": asked["id"] } })
                     },
                     Err(error) => {
                         if let Ok(reply) = from_json(&json!({ "media": { "error": error } })) {
@@ -448,8 +451,8 @@ impl Native for Relay {
             self.token += 1;
             let mut origins = self.origins.lock().unwrap_or_else(PoisonError::into_inner);
             // A reply that never came is forgotten, not kept forever: the
-            // oldest go, the latest 256 stay.
-            let oldest = self.token.saturating_sub(256);
+            // oldest go, the latest stay.
+            let oldest = self.token.saturating_sub(MOST_WAITING as u64);
             origins.retain(|token, _| *token > oldest);
             origins.insert(self.token, host.origin());
             line["token"] = json!(self.token);
