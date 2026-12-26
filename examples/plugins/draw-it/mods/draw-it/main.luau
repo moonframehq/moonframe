@@ -23,6 +23,9 @@ type State = {
 	labelling: number?,
 	-- Why the last Build was refused.
 	error: string?,
+	-- The drawing sent, until the app takes it: a suggestion shows the chat,
+	-- and this app's view with it, so only a refusal is heard back.
+	sent: { Shape }?,
 }
 
 -- How wide the window drawn is said to be; its height follows the pad's.
@@ -204,7 +207,7 @@ return mod<<State>> {
 
 	init = function(previous: State?): State
 		local state: State = previous or { shapes = {}, undo = {} } :: State
-		state.live, state.labelling, state.error = nil, nil, nil
+		state.live, state.labelling, state.error, state.sent = nil, nil, nil, nil
 		return state
 	end,
 
@@ -239,11 +242,11 @@ return mod<<State>> {
 				return nil, nil
 			end
 		elseif type(msg) == "table" and msg.built then
-			-- In the chat's box: this drawing is done.
-			if msg.ok then
-				state.shapes, state.undo, state.selected = {}, {}, nil
+			-- Refused: the drawing comes back, with why.
+			if not msg.ok and state.sent then
+				state.shapes = state.sent
 			end
-			state.error = msg.error
+			state.sent, state.error = nil, msg.error
 		elseif kind == "label" and state.selected and state.shapes[state.selected] then
 			-- All the keys typed in one label are one step to undo.
 			if state.labelling ~= state.selected then
@@ -273,6 +276,8 @@ return mod<<State>> {
 				state.error = "Too much for one message: draw fewer shapes, or shorten their labels."
 				return state, nil
 			end
+			-- In the chat's box, this drawing is done.
+			state.sent, state.shapes, state.undo, state.selected, state.error = state.shapes, {}, {}, nil, nil
 			return state, { { to = "app:suggest", msg = { text = text, reply = { built = true } } } }
 		end
 		if kind ~= "label" then

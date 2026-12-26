@@ -5,7 +5,7 @@ use {
     crate::{AppLayer, Grants, Roots, SHELL},
 };
 
-const PAD: &str = "draw-it";
+const PAD: &str = "draw-it#shown";
 const ALLOWED: Grants = Grants {
     read_chats: false,
     suggest: true,
@@ -36,10 +36,10 @@ fn opened(grants: Grants) -> (tempfile::TempDir, Workspace) {
         ("chats", Data::List(Vec::new())),
     ]);
     ws.set_host("chat", service);
-    ws.send(SHELL, SHELL, Data::map([("activity", PAD.into())]));
+    ws.send(SHELL, SHELL, Data::map([("activity", "draw-it".into())]));
     ws.take_outbox();
     fine(&ws);
-    assert_eq!(shell(&ws).get("app"), Some(&PAD.into()));
+    assert_eq!(shell(&ws).get("app"), Some(&"draw-it".into()));
     (user, ws)
 }
 
@@ -162,9 +162,12 @@ fn what_is_drawn_goes_in_the_chats_box_and_the_chat_shows() {
     for (provider, _, msg) in ws.take_outbox() {
         assert!(provider != "chat" || msg.get("prompt").is_none(), "{msg:?}");
     }
-    // The chat shows, and the drawing is done.
+    // The chat shows, and the app with it: opened again, its pad is empty.
     assert_eq!(shell(&ws).get("app"), None);
-    assert!(kinds(&ws).is_empty());
+    assert!(ws.slot(PAD).is_none());
+    ws.send(SHELL, SHELL, Data::map([("activity", "draw-it".into())]));
+    fine(&ws);
+    assert!(kinds(&ws).is_empty(), "{:?}", kinds(&ws));
 }
 
 #[test]
