@@ -265,6 +265,8 @@ fn agents_of_one_chat_are_authors_of_their_own() {
             "own" => return Some(Caller::Chat),
             "a1" | "a2" => "toolu_started_a",
             "b1" => "different_started_a",
+            "c1" => "c",
+            "d1" => "d",
             _ => return None,
         };
         (window == "window-1").then(|| Caller::Helper(started.to_owned()))
@@ -279,6 +281,8 @@ fn agents_of_one_chat_are_authors_of_their_own() {
     ask("own", "board_open", json!({ "title": "Plan" })).unwrap();
     let args = json!({ "board": "plan", "seen": 0, "ops": draw(5) });
     ask("own", "board_change", args).unwrap();
+
+    progress::simultaneous(&rig, &socket, &own);
 
     // Dropping the call ID cannot impersonate the main agent.
     let without_id =
@@ -547,3 +551,5 @@ fn chats_of_two_apps_with_a_profile_of_one_name_are_two() {
         .map(|access| access.allowed(&desk, &access.chat("window-1"), "plan"));
     assert_eq!(may, [Ok(true), Ok(false), Ok(false), Ok(false)]);
 }
+
+mod progress;

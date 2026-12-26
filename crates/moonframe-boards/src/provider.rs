@@ -82,6 +82,7 @@ pub(crate) struct Boards {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Heard {
+    progress: Option<crate::progress::Shell>,
     change: Option<Did>,
     leave: bool,
     redo: Option<String>,
@@ -114,6 +115,13 @@ impl Boards {
 
     fn open(&mut self, host: &Handle) -> Result<(), String> {
         self.desk.done(&json!({ "ask": "list", "chat": "" }))?;
+        if let Err(error) = self
+            .access
+            .progress
+            .start(&self.key.with_extension("progress.sqlite"), host.clone())
+        {
+            tracing::warn!("boards: progress unavailable: {error}");
+        }
         crate::copied::opened(&self.desk, &self.access);
         self.views = Some(Arc::new(Views::new(host.clone(), Arc::clone(&self.desk))));
         let tools = moonframe_providers::mcp::pass::secret(&self.key).and_then(|secret| {
@@ -149,6 +157,15 @@ impl Boards {
             .as_ref()
             .ok_or("the boards could not be opened")?;
         let origin = host.origin();
+        if let Some(command) = heard.progress {
+            if agent_mod(from) != SHELL {
+                return Err("only the shell manages progress".into());
+            }
+            return self
+                .access
+                .progress
+                .shell(&self.access, command, host.origin(), from);
+        }
         if let Some(window) = heard.revoke {
             if agent_mod(from).split('#').next() == Some(SHELL) {
                 let chat = self.access.chat(&window);

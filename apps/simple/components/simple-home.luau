@@ -2,9 +2,10 @@
 -- for the archive. Ask for just the first page while this view is on screen.
 local example_field = use "example-field"
 local history_watch = use "history-watch"
+local progress_question = use "progress-question"
 local start_picker = use "start-picker"
 
-type Props = { start: string, service: any, width: number? }
+type Props = { questions: any?, start: string, service: any, width: number? }
 type State = { choosing: boolean, recent: { any }?, problem: string? }
 
 local RECENT = 5
@@ -33,8 +34,9 @@ local function link(icon: string, title: string, msg: any): Element
 	}
 end
 
-local function activity(service: any, state: State): Element
+local function activity(service: any, state: State, questions: any): Element
 	local working: { any }, waiting: { any }, recent: { any } = {}, {}, {}
+	for _, q in questions or {} do table.insert(waiting, progress_question { question = q }) end
 	local live: { [string]: boolean } = {}
 	for _, chat in service.chats or {} do
 		if chat.owner ~= "shell" or chat.status ~= "live" or not string.match(chat.cwd or "", "window%-%d+$") then
@@ -95,6 +97,7 @@ return component {
 	description = "Chat activity, a way to build a custom home, and what to show at launch.",
 	when = "Simple's shell shows it on Home unless a saved UI takes its place.",
 	props = {
+		["questions"] = "waiting progress decisions",
 		["start"] = "the launch choice, as in start-picker",
 		["service"] = "the shell's app.chat, only when Home is visible",
 		["width"] = "space available for the dashboard",
@@ -162,7 +165,7 @@ return component {
 				link("settings", "Chat settings", "settings"),
 			},
 		}
-		local chats = activity(service, state)
+		local chats = activity(service, state, props.questions)
 		return ui.column {
 			grow = true,
 			scroll = true,

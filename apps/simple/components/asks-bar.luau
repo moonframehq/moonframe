@@ -10,7 +10,10 @@
 -- shell reads of `app.chat`, and answers the `chat` provider as the chat's
 -- own view does: `{ answer = chat, permission, option | answers }`.
 
+local progress_question = use "progress-question"
+
 type Props = {
+	questions: any?,
 	id: string?,
 	app: any,
 	-- The chat shown, whose questions are in its own view.
@@ -86,6 +89,7 @@ return component {
 	props = {
 		["id"] = "an id for this bar",
 		["app"] = "the shell's `app`: the chats and what each asks",
+		["questions"] = "decisions in other chats",
 		["current"] = "the chat shown, left out",
 	},
 	example = {
@@ -127,11 +131,19 @@ return component {
 
 	build = function(props: Props, state: State)
 		local found = waiting(props)
-		if #found == 0 then
+		local total = #found + #(props.questions or {})
+		if total == 0 then
 			-- Its chat's view may not have come yet: a line to keep its place.
 			return ui.text { "", size = "small" }
 		end
-		local at = ((state.at - 1) % #found) + 1
+		local at = ((state.at - 1) % total) + 1
+		if at > #found then
+			return ui.row {
+				align = "center", gap = "small",
+				ui.column { grow = true, width = 0, progress_question { question = props.questions[at - #found] } },
+				total > 1 and ui.button { icon = "chevron-right", small = true, variant = "ghost", tooltip = "The next one", msg = "next" },
+			}
+		end
 		local asked = found[at]
 		local chat, permission = asked.chat, asked.permission
 		local title = (chat.view and chat.view.title) or "A chat"
@@ -157,8 +169,8 @@ return component {
 			to = "shell",
 			msg = { open = { chat = chat.id, cwd = chat.cwd, title = title } },
 		})
-		if #found > 1 then
-			table.insert(children, ui.text { `{at} of {#found}`, size = "small", tone = "muted" })
+		if total > 1 then
+			table.insert(children, ui.text { `{at} of {total}`, size = "small", tone = "muted" })
 			table.insert(children, ui.button { icon = "chevron-right", small = true, variant = "ghost", tooltip = "The next one", msg = "next" })
 		end
 		return ui.row {

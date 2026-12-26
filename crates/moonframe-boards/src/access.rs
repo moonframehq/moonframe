@@ -22,6 +22,7 @@ pub(crate) type Ask =
     Box<dyn Fn(&Question, &Arc<AtomicBool>) -> Result<bool, String> + Send + Sync>;
 
 pub(crate) struct Access {
+    pub(crate) progress: crate::progress::Progress,
     ask: Ask,
     /// The app and its profile: chats of two apps may have one name.
     app: String,
@@ -45,6 +46,7 @@ struct Asking {
 impl Access {
     pub(crate) fn new(app: &str, ask: Ask) -> Self {
         Self {
+            progress: Default::default(),
             ask,
             app: app.to_owned(),
             asking: Mutex::default(),
@@ -62,6 +64,7 @@ impl Access {
 
     /// Takes back what is asked.
     pub(crate) fn close(&self) {
+        self.progress.close();
         self.over.store(true, Ordering::SeqCst);
         shared().withdraw();
     }
@@ -70,6 +73,7 @@ impl Access {
     pub(crate) fn revoke(&self, desk: &Desk, chat: &str) -> Result<(), String> {
         let mut gone = self.gone.lock().unwrap_or_else(PoisonError::into_inner);
         *gone.entry(chat.to_owned()).or_default() += 1;
+        self.progress.forget(chat)?;
         self.owed().insert(chat.to_owned());
         self.settle(desk, chat)
     }

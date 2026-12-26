@@ -193,7 +193,7 @@ fn boards(words: &[&str]) -> ExitCode {
     };
     let (input, output) = (std::io::stdin(), std::io::stdout());
     let served = std::fs::read_to_string(file).and_then(|pass| {
-        moonframe_boards::mcp::serve(socket.as_ref(), window, &pass, input.lock(), output.lock())
+        moonframe_boards::mcp::serve(socket.as_ref(), window, &pass, input.lock(), output)
     });
     match served {
         Ok(()) => ExitCode::SUCCESS,

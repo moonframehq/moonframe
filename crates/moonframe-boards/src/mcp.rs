@@ -22,21 +22,121 @@ pub fn serve(
     window: &str,
     pass: &str,
     input: impl BufRead,
-    output: impl Write,
+    output: impl Write + Send,
 ) -> std::io::Result<()> {
     let server = Server {
         name: SERVER,
         version: env!("CARGO_PKG_VERSION"),
         tools: tools(),
     };
-    server.serve_calls(input, output, |tool, args, call| {
-        ask(socket, (window, pass), call, tool, args)
+    // Process questions separately. Do not hold
+    // stdout while waiting, or make the next helper queue behind them.
+    let output = std::sync::Mutex::new(output);
+    let pending = std::sync::Mutex::new(std::collections::BTreeMap::<String, String>::new());
+    let write = |answer: Option<Value>| -> std::io::Result<()> {
+        if let Some(answer) = answer {
+            let mut out = output
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            writeln!(out, "{answer}")?;
+            out.flush()?;
+        }
+        Ok(())
+    };
+    let cancel = |token: String| {
+        let _ = request(
+            socket,
+            (window, pass),
+            None,
+            "cancel",
+            &Value::Null,
+            Some(&token),
+        );
+    };
+    let answer = |line: &str, token: Option<&str>| {
+        server.answer(line, &|tool, args, call| {
+            request(socket, (window, pass), call, tool, args, token)
+        })
+    };
+    std::thread::scope(|scope| {
+        let calls = || {
+            pending
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        let result = (|| {
+            for line in input.lines() {
+                let line = line?;
+                let msg: Value = serde_json::from_str(&line).unwrap_or_default();
+                if msg["method"] == "notifications/cancelled" {
+                    let token = calls().remove(&msg["params"]["requestId"].to_string());
+                    if let Some(token) = token {
+                        cancel(token)
+                    }
+                    continue;
+                }
+                let p = &msg["params"];
+                if msg["method"] != "tools/call"
+                    || msg.get("id").is_none()
+                    || p["name"] != "progress_report"
+                    || !p["arguments"]["question"].is_string()
+                {
+                    write(answer(&line, None))?;
+                    continue;
+                }
+                let id = msg["id"].to_string();
+                let token = fresh();
+                {
+                    let mut active = calls();
+                    if active.len() >= 32 || active.contains_key(&id) {
+                        write(Some(
+                            json!({"id":msg["id"],"jsonrpc":"2.0","error":{"code":-32600,"message":"duplicate or too many waiting calls"}}),
+                        ))?;
+                        continue;
+                    }
+                    active.insert(id.clone(), token.clone());
+                }
+                let pending = &pending;
+                let answer = &answer;
+                let write = &write;
+                std::thread::Builder::new()
+                    .name("boards-wait".into())
+                    .spawn_scoped(scope, move || {
+                        let result = answer(&line, Some(&token));
+                        if pending
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .remove(&id)
+                            .is_some()
+                        {
+                            let _ = write(result);
+                        }
+                    })?;
+            }
+            Ok(())
+        })();
+        for token in std::mem::take(&mut *calls()).into_values() {
+            cancel(token)
+        }
+        result
     })
 }
 
 fn tools() -> Value {
     let board = json!({ "type": "string", "description": "The board's id" });
+    let string = json!({"type":"string"});
+    let steps = json!({"type":"array","items":{"type":"object","required":["id","text"],"properties":{"id":string,"text":string}}});
     json!([
+        {
+            "name":"progress_open",
+            "description":"Start this chat's progress board before delegating parallel jobs. Returns the board id. Use short unique ids per job and per step within its job. Replaces the current board.",
+            "inputSchema":{"type":"object","required":["title","jobs"],"properties":{"title":string,"jobs":{"type":"array","maxItems":12,"items":{"type":"object","required":["id","title","steps"],"properties":{"id":string,"title":string,"steps":steps}}}}}
+        },
+        {
+            "name":"progress_report",
+            "description":"Report your job. Use now when starting a step, said when done. Only the identified main agent can verify a said step with checked. A question with 2-4 short choices waits up to two minutes. If unanswered, stop and return the question to the main agent.",
+            "inputSchema":{"type":"object","required":["board","job"],"properties":{"board":board,"job":string,"line":string,"step":string,"state":{"type":"string","enum":["now","said","checked"]},"add_steps":steps,"question":string,"choices":{"type":"array","items":string}}}
+        },
         {
             "name": "board_list",
             "description": "Lists the user's boards: diagrams that several chats can show and change at once. `yours` are those this chat may use already.",
@@ -123,6 +223,7 @@ pub(crate) fn fresh() -> String {
 
 /// Asks the app at `path` to run `tool` for the chat of a window that shows
 /// its pass, whose agents know this by the id `call`: what it says, for them.
+#[cfg(test)]
 pub(crate) fn ask(
     path: &Path,
     (window, pass): (&str, &str),
@@ -130,7 +231,18 @@ pub(crate) fn ask(
     tool: &str,
     args: &Value,
 ) -> Result<String, String> {
-    let line = json!({ "window": window, "pass": pass, "call": call, "tool": tool, "args": args });
+    request(path, (window, pass), call, tool, args, None)
+}
+
+fn request(
+    path: &Path,
+    (window, pass): (&str, &str),
+    call: Option<&str>,
+    tool: &str,
+    args: &Value,
+    token: Option<&str>,
+) -> Result<String, String> {
+    let line = json!({ "token": token,"window": window, "pass": pass, "call": call, "tool": tool, "args": args });
     let line = socket::ask(path, &line.to_string())
         .map_err(|_| "the app is not open, so its boards can't be reached".to_owned())?;
     let answer: Value =

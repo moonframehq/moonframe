@@ -15,6 +15,7 @@ pub(crate) struct Author {
     chat: String,
     by: String,
     known: bool,
+    pub(crate) role: Option<Caller>,
 }
 
 impl Author {
@@ -28,19 +29,26 @@ impl Author {
                 by: chat.clone(),
                 chat,
                 known: true,
+                role: None,
             };
         };
-        let (by, known) = match caller(window, call) {
+        let role = caller(window, call);
+        let (by, known) = match &role {
             Some(Caller::Chat) => (format!("{chat}~main-agent"), true),
             Some(Caller::Helper(started)) => {
                 // Use the full parent ID without exposing it as a reusable call ID.
-                let id = pass("board-helper", &started);
+                let id = pass("board-helper", started);
                 (format!("{chat}~helper-{id}"), true)
             },
             // Never let an unrecognized call choose or repeat an author.
             None => (format!("{chat}~unknown-{}", fresh()), false),
         };
-        Self { chat, by, known }
+        Self {
+            chat,
+            by,
+            known,
+            role,
+        }
     }
 
     /// The chat, which is what may use a board.

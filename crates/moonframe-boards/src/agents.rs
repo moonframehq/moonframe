@@ -67,6 +67,7 @@ struct Asked {
     /// The id its chat knows the call by, from an agent that says.
     #[serde(default)]
     call: Option<String>,
+    token: Option<String>,
     tool: String,
     #[serde(default)]
     args: Value,
@@ -91,7 +92,18 @@ pub(crate) fn listen(
                     );
                 }
                 let chat = access.chat(&asked.window);
+                if asked.tool == "cancel" {
+                    access
+                        .progress
+                        .cancel(&chat, asked.token.ok_or("missing token")?);
+                    return Ok(String::new());
+                }
                 let author = Author::of(chat, &asked.window, asked.call.as_deref());
+                if asked.tool == "progress_report" && asked.token.is_some() {
+                    return access
+                        .progress
+                        .run(&author, &asked.tool, &asked.args, asked.token);
+                }
                 run(&desk, &access, &author, &asked.tool, &asked.args)
             });
         match answer {
@@ -145,6 +157,10 @@ pub(crate) fn run(
         Ok::<_, String>(board)
     };
     match tool {
+        "progress_open" | "progress_report" => access.progress.run(author, tool, args, None),
+        "board_read" if given.is_some_and(|id| id.starts_with("progress:")) => {
+            access.progress.read(author, args)
+        },
         "board_list" => {
             let list = desk.done(&json!({ "ask": "list", "chat": chat }))?;
             let lines = lines(&list["boards"]);
