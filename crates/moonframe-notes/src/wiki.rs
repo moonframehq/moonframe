@@ -133,38 +133,46 @@ fn days(date: &str) -> Option<i64> {
     Some(era * 146_097 + of_era_days - 719_468)
 }
 
-/// What a run of the wiki loop does.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Operation {
-    Brief,
-    Ingest,
-    Lint,
-    Query,
-    /// A word another version of the app wrote. Without this one unknown
-    /// word would fail the whole runs file, and every run would be lost.
-    #[default]
-    #[serde(other)]
-    Unknown,
+macro_rules! operations {
+    ($($operation:ident = $word:literal,)+) => {
+        /// What a run of the wiki loop does.
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+        pub enum Operation {
+            $(#[serde(rename = $word)] $operation,)+
+            /// A word another version of the app wrote. Without this one
+            /// unknown word would fail the whole runs file, and every run
+            /// would be lost.
+            #[default]
+            #[serde(rename = "unknown", other)]
+            Unknown,
+        }
+
+        impl Operation {
+            /// The operation an agent may begin by this name.
+            pub fn parse(word: &str) -> Option<Self> {
+                match word {
+                    $($word => Some(Self::$operation),)+
+                    _ => None,
+                }
+            }
+
+            pub fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$operation => $word,)+
+                    Self::Unknown => "unknown",
+                }
+            }
+        }
+    };
 }
 
-impl Operation {
-    /// The operation an agent may begin by this name.
-    pub fn parse(word: &str) -> Option<Self> {
-        [Self::Brief, Self::Ingest, Self::Lint, Self::Query]
-            .into_iter()
-            .find(|operation| operation.as_str() == word)
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Brief => "brief",
-            Self::Ingest => "ingest",
-            Self::Lint => "lint",
-            Self::Query => "query",
-            Self::Unknown => "unknown",
-        }
-    }
+operations! {
+    // keep-sorted start
+    Brief = "brief",
+    Ingest = "ingest",
+    Lint = "lint",
+    Query = "query",
+    // keep-sorted end
 }
 
 impl fmt::Display for Operation {
