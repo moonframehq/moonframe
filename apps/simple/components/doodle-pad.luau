@@ -187,8 +187,10 @@ local function inked(state: State, w: number, h: number): ({ any }, { any })
 			table.insert(paths, { points = points, stroke = 2.5, color = color, arrow = if shape.kind == "line" then "end" else nil })
 		end
 		if shape.label and shape.label ~= "" then
+			-- A line's label sits over it, not across it.
+			local over = shape.kind == "line" and 28 / h or 0
 			table.insert(marks, ui.row {
-				area = { left = shape.x, top = shape.y, width = shape.w, height = shape.h },
+				area = { left = shape.x, top = shape.y - over, width = shape.w, height = shape.h + (if over > 0 then 20 / h else 0) },
 				align = "center",
 				justify = "center",
 				ui.text { shape.label, class = "doodle-label", truncate = true },
@@ -213,17 +215,20 @@ return component {
 		["launcher"] = "the app's window is only as high as the field: the pad grows it, and gives the room back if nothing is built",
 	},
 	styles = {
-		[".doodle-pad"] = { background = "background", radius = 12, padding = 16, gap = 12 },
+		-- The overlay brings the padding and the background.
+		[".doodle-pad"] = { gap = 12 },
 		[".doodle-canvas"] = { background = "card", border = "all", border_color = "border", radius = 10, clip = true },
 		[".doodle-under"] = { opacity = 0.45 },
 		[".doodle-label"] = { size = "small", weight = "semibold", padding = { 0, 4 } },
 	},
 	example = { id = "example", seat = 1 },
 
-	init = function(previous: State?): State
+	init = function(previous: State?, _: any, restored: boolean?): State
 		local state: State = previous or { open = false, shapes = {}, undo = {} } :: State
 		-- The window may have changed since: it is asked again as the pad opens.
 		state.live, state.sketch = nil, nil
+		-- A relaunch opens the app as it was, but not with the pad over it.
+		state.open = state.open and not restored
 		return state
 	end,
 
@@ -380,7 +385,8 @@ return component {
 				dismiss = "close",
 				place = "center",
 				backdrop = true,
-				width = w + 32,
+				-- The overlay's padding, and its border, on each side.
+				width = w + 34,
 				keys = { escape = "close", ["secondary-z"] = "undo" },
 				content = pad,
 			},
