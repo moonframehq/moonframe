@@ -45,12 +45,7 @@ end
 -- A chat at work, drawn again only when what it says changes: Home hears of
 -- each word any chat streams, and a row's time moves once a second.
 local function at_work(item: any, agent: string?, view: any): Element
-	local agents = 0
-	for _, activity in view.activities or {} do
-		if activity.kind == "subagent" then
-			agents += 1
-		end
-	end
+	local agents = view.running_subagents or 0
 	local time = view.working_for
 	return ui.memo(`work-{item.chat}`, { item.title, item.cwd, agent, agents, time }, function()
 		return row(item, "circle-dot", agent, true, progress(agents, time))

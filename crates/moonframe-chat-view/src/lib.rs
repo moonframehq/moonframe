@@ -193,7 +193,11 @@ pub struct ChatView {
     /// Slash commands, for completing `/`.
     pub commands: Vec<CommandView>,
     /// Sub-agents and background shells still running.
+    /// The first 16.
     pub activities: Vec<ActivityView>,
+    /// Every sub-agent running, those `activities` leaves out too.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub running_subagents: usize,
     /// Every sub-agent of the conversation, ended ones too, oldest first.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub subagents: Vec<SubagentView>,
@@ -292,6 +296,7 @@ pub fn prepare(transcript: &Transcript, limits: &Limits) -> ChatView {
         usage: transcript.usage.as_ref().map(controls::usage),
         commands: controls::commands(transcript, limits),
         activities: controls::activities(transcript),
+        running_subagents: controls::running_subagents(transcript),
         subagents,
         subagents_before,
         opened: Vec::new(),

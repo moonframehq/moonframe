@@ -3559,7 +3559,8 @@ something, `view` what a view draws (`ChatView` in
 crates/moonframe-chat-view: `rows` (`user`, `answer`, `thought`, `tools`,
 `image`, `notice`, `handoff`, `turn`), `permissions` (with `question` or
 `guest`), `queue` (`held`, `steered`), `plan`, `mode`, `model`, `effort`,
-`settings`, `usage`, `commands`, `activities` (`stoppable`), `agents`,
+`settings`, `usage`, `commands`, `activities` (`stoppable`, the first 16),
+`running_subagents` (all of them, unset for none), `agents`,
 `pull_requests`, `clients`, `continued`, `can_steer`, `title`, `last`).
 A mod of an installed package gets less unless it declares `chats.read` in its
 moonframe.toml (`[plugin] permissions = ["chats.read"]`) and the user allowed

@@ -37,6 +37,7 @@ fn chat(number: usize, words: usize) -> Data {
             format!("{}m 05s", words % 60).as_str().into(),
         ),
         ("activities", Data::List(vec![agent.clone(), agent])),
+        ("running_subagents", 2.0.into()),
         ("rows", Data::List(vec![row])),
         ("permissions", Data::List(vec![])),
     ]);

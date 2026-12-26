@@ -343,13 +343,12 @@ fn home_says_how_long_a_chat_has_worked_and_with_how_many_sub_agents() {
     let user = folder();
     let mut ws = launch(user.path(), &Memory::default());
     ws.send(SHELL, SHELL, "home".into());
-    let at_work = |kinds: &[&'static str]| {
-        let running = kinds.iter().map(|kind| map([("kind", (*kind).into())]));
+    let at_work = |agents: f64| {
         let view = map([
             ("title", "Runs".into()),
             ("status", "working".into()),
             ("working_for", "2m 05s".into()),
-            ("activities", Data::List(running.collect())),
+            ("running_subagents", agents.into()),
         ]);
         let chat = map([
             ("id", "a".into()),
@@ -364,13 +363,12 @@ fn home_says_how_long_a_chat_has_worked_and_with_how_many_sub_agents() {
         ])
     };
 
-    ws.set_host("chat", at_work(&["subagent", "shell", "subagent"]));
+    ws.set_host("chat", at_work(2.0));
     let home = text(&ws, HOME);
     assert!(home.contains("2m 05s"), "{home}");
     assert!(home.contains("2 sub-agents running"), "{home}");
 
-    // A shell is not a sub-agent.
-    ws.set_host("chat", at_work(&["shell"]));
+    ws.set_host("chat", at_work(0.0));
     let home = text(&ws, HOME);
     assert!(home.contains("2m 05s"), "{home}");
     assert!(!home.contains("running"), "{home}");
