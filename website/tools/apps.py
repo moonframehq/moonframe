@@ -134,6 +134,17 @@ def published(repo, tag):
     return {asset["url"] for asset in json.loads(result)["assets"]}
 
 
+# Every bundled app's downloads keep one address, /download/<id>/<name>, that
+# downloads.py points at the newest release each time the site is deployed.
+LATEST = {
+    # keep-sorted start
+    "arm": "linux-arm",
+    "exe": "windows",
+    "linux": "linux",
+    "mac": "mac",
+    "zip": "windows-zip",
+    # keep-sorted end
+}
 TARGETS = {
     # keep-sorted start
     "arm": "aarch64-unknown-linux-gnu.tar.gz",
@@ -163,17 +174,19 @@ def systems(app):
 
 
 def downloads(app, verify):
-    """Each release asset's URL, or None before the app's first release."""
-    if app.get("pending"):
-        return None
-    repo, tag, version = app["repo"], app["tag"], app["version"]
+    """Where each kind of download is."""
+    repo = app["repo"]
+    if repo == PROJECT:
+        return {key: f"/download/{app['id']}/{path}" for key, path in LATEST.items()
+                if app["windows"] or key not in ("exe", "zip")}
+    tag, version = app["tag"], app["version"]
     name = app["title"].replace(" ", "-")
     urls = {}
     missing = set(app["missing"])
     # A release without disk images has the app zipped instead.
     missing.add("mac" if "mac" in missing else "macz")
     for key, target in TARGETS.items():
-        if key in missing or (key in ("exe", "zip") and not app["windows"]):
+        if key in missing:
             continue
         url = f"https://github.com/{repo}/releases/download/{tag}/{name}-{version}-{target}"
         if verify and url not in published(repo, tag):
@@ -184,7 +197,7 @@ def downloads(app, verify):
 
 def quick(app):
     urls = app.get("downloads")
-    if not urls:
+    if not urls:  # A custom page has its own.
         return ""
     links = " ".join(f'<a href="{url}" data-os="{os}">{system} <span>{kind} ↓</span></a>'
                      for os, system, kind, url in offered(urls))
@@ -193,37 +206,16 @@ def quick(app):
 
 def hero_downloads(app):
     urls = app["downloads"]
-    if not urls:
-        return f'<p class="get"><span class="button pending">Downloads arrive with apps {app["since"]}</span></p>'
     links = "".join(f'<a class="button" href="{url}" data-os="{os}">{system} <span>{kind} ↓</span></a>'
                     for os, system, kind, url in offered(urls))
     return f'<p class="get">{links}</p>'
 
 
-def pending(app):
-    return f"""<section id="install">
-  <div>
-    <h2>Get {app['title']}</h2>
-    <p>{escape(app['note'])}</p>
-    <p>{escape(app['data'])}</p>
-  </div>
-  <div class="systems">
-    <section>
-      <h3>Coming with apps {app['since']}</h3>
-      <p>Downloads for {systems(app)} arrive with the next apps release. Until then, run it from a Moonframe checkout.</p>
-      <code>just app {app['id']}</code>
-    </section>
-  </div>
-</section>"""
-
-
 def installation(app):
-    if not app["downloads"]:
-        return pending(app)
-    repo, tag = app["repo"], app["tag"]
+    repo = app["repo"]
     name = app["title"].replace(" ", "-")
-    release = f"https://github.com/{repo}/releases"
     bundle = repo == PROJECT
+    notes = "/download/notes" if bundle else f"https://github.com/{repo}/releases/tag/{app['tag']}"
     urls = app["downloads"]
     if "mac" in urls:
         mac = f'<a href="{urls["mac"]}">Download .dmg ↓</a>'
@@ -247,7 +239,7 @@ def installation(app):
     <h2>Get {app['title']}</h2>
     <p>{escape(app['note'])}</p>
     <p>{escape(app['data'])}</p>
-    <a href="{release}/tag/{tag}">Release notes &amp; checksums ↗</a>
+    <a href="{notes}">Release notes &amp; checksums ↗</a>
   </div>
   <div class="systems">
     <section>
@@ -326,11 +318,9 @@ def product(app):
         f'  <div><span class="label">§ {number}</span><h3>{escape(name)}</h3><p>{escape(copy)}</p></div>'
         for number, (name, copy) in zip(("I", "II", "III"), app["features"], strict=True)
     )
-    more, version = "More downloads &amp; Homebrew", f"Version {app['version']}"
-    if not app["downloads"]:
-        more, version = "How to run it", f"Arrives in apps {app['since']}"
-    elif app["repo"] != PROJECT:
-        more = "More downloads"
+    more, version = "More downloads &amp; Homebrew", "Latest release"
+    if app["repo"] != PROJECT:
+        more, version = "More downloads", f"Version {app['version']}"
     figure = f"""  <figure>
     <a class="frame" href="{app['image']}"><img src="{app['image']}" alt="{app['alt']}" fetchpriority="high"></a>
     <img class="seal" src="/apps/seal.svg" alt="">
@@ -413,19 +403,13 @@ def build(verify):
                 or (path.exists() and MARK not in path.read_text())):
             raise SystemExit(f"Invalid, reserved or repeated app path: {slug}")
         app["repo"] = app.get("repository", PROJECT)
-        # Assets the release lacks: the app's own, or the apps release's.
-        app.setdefault("missing", catalog.get("missing", []) if app["repo"] == PROJECT else [])
+        # Assets a separate repository's release lacks.
+        app.setdefault("missing", [])
         app["windows"] = app["repo"] != PROJECT or slug not in unix_only
         app["source"] = f'https://github.com/{app["repo"]}'
         if app["repo"] == PROJECT:
             app.update(releases[slug])
             app["source"] += f"/tree/main/{folders[slug]}"
-            app["version"] = catalog["release"]
-            app["tag"] = "apps-v" + app["version"]
-            # An app added since the last apps release has no assets yet.
-            since = app.get("since", app["version"])
-            app["since"] = since
-            app["pending"] = tuple(map(int, since.split("."))) > tuple(map(int, app["version"].split(".")))
         else:
             app["title"] = escape(app["title"])
             app["tag"] = "v" + app["version"]
@@ -447,10 +431,6 @@ def build(verify):
                 raise SystemExit(f"Missing media: {file}")
         app["downloads"] = downloads(app, verify)
         pages[path] = product(app)
-    # The home page offers a cask only once the release has published it.
-    for app in entries:
-        if app.get("pending"):
-            releases.pop(app["id"], None)
     for slug, release in releases.items():
         release["page"] = SITE / slug / "index.html" in pages
     pages[SITE / "apps/index.html"] = directory(entries, releases)

@@ -1,6 +1,4 @@
 {
-  "release": "1.10.0",
-  "missing": ["exe", "mac"],
   "collection": [
     {
       "id": "moonmap",
@@ -91,7 +89,6 @@
     {
       "id": "cabinet",
       "category": "File browser",
-      "since": "1.11.0",
       "intro": "Browse your files in icons, a list, columns or a gallery. Press Space to preview a file.",
       "headline": "File manager for your desktop",
       "summary": "A file manager with icon, list, column and gallery views, Space to preview a file, and a map of what takes space.",
@@ -113,7 +110,6 @@
     {
       "id": "simple",
       "category": "Chat that builds",
-      "since": "1.11.0",
       "intro": "One small chat that becomes the app you need. Say what you’re doing, and your agent builds the window for it.",
       "headline": "A chat that builds the app you need",
       "summary": "A desktop chat app that becomes what you need: say what you’re doing, and your agent builds the window for it.",

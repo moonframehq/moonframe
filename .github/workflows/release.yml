@@ -969,6 +969,20 @@ jobs:
             jq -e '.isDraft == false and .isPrerelease'
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest=false
 
+  # moonframe.dev/download/... leads to the newest apps in production.
+  site:
+    name: Point the site's downloads at the apps
+    needs: promote-apps
+    if: "!cancelled() && needs.promote-apps.result == 'success'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write # start the site's own deploy
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run site.yml --repo "$GITHUB_REPOSITORY" --ref main
+
   # After Moonframe's own cask, as both push to the tap.
   homebrew-apps:
     name: Homebrew casks of the apps

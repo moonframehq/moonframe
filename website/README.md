@@ -20,6 +20,7 @@ site/                 what Netlify publishes (netlify.toml at the repo root)
   img/components/     each component's preview, cut from the app's Components window
   film/               the tour film, its muted preview loop, posters and chapters
 mockups/              the ten design directions the site was picked from, for reference
+tools/downloads.py   the /download/ redirects to the newest release, written as the site is deployed
 tools/components-data.py   regenerates data/components.js from app/components/*.luau
 tools/component-shots.py   screenshots each component's preview into img/components/
 tools/og-images.py   renders the social cards from og/card.html and writes the Open Graph and X tags
@@ -65,12 +66,17 @@ python3 website/tools/apps.py --check --verify-releases
 
 The generator writes the directory, product HTML and `site/data/releases.js`.
 CI runs the offline `--check` to catch stale output and missing media.
-The optional `--verify-releases` checks every download against published
-assets using `gh`. Update the catalog's `release` after an `apps-v` release. Its `missing`
-lists the assets that release lacks: `apps-v1.10.0` predates the apps' disk
-images and Windows installers, so `["exe", "mac"]` links the macOS and
-Windows zips instead. Empty it once a release has them, and
-`--verify-releases` confirms every link.
+The optional `--verify-releases` checks a separate repository's downloads
+against its published assets using `gh`.
+
+A bundled app's links never change, so no release needs an edit here:
+`/download/<id>/mac`, `windows`, `windows-zip`, `linux` and `linux-arm` go to
+its files in the newest `apps-v` release in production, and `/download/notes`
+to that release's page. `tools/downloads.py` writes those redirects into
+`site/_redirects` whenever the site is deployed (`site.yml`), and
+`release.yml` deploys it again after each release of the apps. They are not
+committed, so a local server does not have them.
+
 The homepage picker takes its names and casks from the same manifests as
 the release workflow.
 
@@ -78,10 +84,8 @@ the release workflow.
   repository following Moonmap's packaging convention, also set `repository`,
   `title` and `version`, and list in `missing` any asset its release lacks
   (`["exe"]` for no Windows installer). Check the filenames and installation steps.
-- An app added to the release manifests since the last apps release sets
-  `since` to the apps version that first ships it. Until `release` reaches
-  it, its page says so and points at `just app <id>` instead of downloads,
-  and the home page doesn't offer its cask.
+- Until an app added to the release manifests is first released, its download
+  links go to the list of releases.
 - Supply `site/img/<id>.webp` for the directory. A screen lists its label,
   image path and alt text. Paths start at the app folder or at the site
   root. The first screen is the default unless `cover` names another.

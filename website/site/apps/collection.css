@@ -41,7 +41,6 @@ footer { justify-content:space-between; font:500 15px var(--sans); color:var(--m
 .hero .get .button { padding:13px 18px; border:2px solid var(--rust) }
 .hero .get[data-detected] .button:not(.primary) { background:none; color:var(--rust) }
 .hero .get[data-detected] .button:not(.primary):hover { background:#a6371d14 }
-.hero .get .pending { background:none; color:var(--muted); border-color:var(--rule); cursor:default }
 .hero .get + .actions { margin-top:18px }
 .others { border-bottom:1px solid }
 .others p { margin:12px 0 20px }
