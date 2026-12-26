@@ -304,7 +304,7 @@ fn a_chat_that_failed_or_ended_stops_it() {
 }
 
 /// The provider with the chat `c1` of `shell`, live.
-fn provider() -> Chats {
+pub(crate) fn provider() -> Chats {
     let mut chats = Chats::default();
     chats.starters = crate::Mods::from_settings(
         &Data::map([("starters", Data::List(vec!["shell".into()]))]),

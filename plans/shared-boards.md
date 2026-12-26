@@ -206,7 +206,8 @@ own under yours, with its own pointer, that you can open, steer or stop.
   not your conversation.
 - Only the shell starts chats today (`starters`), and it stays so: the agent's
   command goes to the shell.
-- An agent's own sub-agents share its connection, so they show as one agent.
+- An agent's own sub-agents share its connection, so their pointers show as one
+  agent. On a board each is an author of its own ("Built in step 3").
 
 **Another chat.** "Open the order flow" in a new chat finds the board by name.
 You opening it is the permission. An agent that wants one you did not name has
@@ -282,6 +283,13 @@ draws one with its `board` prop, and Simple's chats draw on them.
   leaves what others changed since.
 - **Claims, notes and threads** are step 4. Until then two agents can work on
   the same shape, and the later one is refused and reads it again.
+- **A chat's sub-agents are authors of their own**, `<chat>~<id>`: none writes
+  over what another did unseen, or takes it back. They ask with the chat's pass,
+  so the app finds who asks by the call's id, which Claude Code sends and the
+  chat's transcript knows. Agents that send none count as their chat, as before.
+  Sheprd's chat program lists only a sub-agent's first 64 steps. A call after
+  those is by nobody known: it writes only over what it saw, even its own, waits
+  up to half a second to be found, and can't undo.
 - **A copy of a chat holds its boards as they were when it was sent**, as
   far as they fit in the 1 MiB of saved state a copy has. Its reader can change them, for themselves only. One that
   does not fit is listed with what the copy leaves out.

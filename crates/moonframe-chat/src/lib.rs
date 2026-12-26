@@ -116,6 +116,7 @@
 mod asks;
 mod auto;
 mod bar;
+mod caller;
 mod commands;
 mod connection;
 mod copies;
@@ -431,6 +432,7 @@ pub struct Chats {
 
 impl Native for Chats {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
+        caller::offer(&self.state);
         let settings = to_json(host.settings());
         self.starters = Mods::from_settings(host.settings(), "starters");
         self.keepers = Mods::from_settings(host.settings(), "keepers");

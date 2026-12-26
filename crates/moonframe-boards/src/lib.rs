@@ -17,6 +17,7 @@
 // keep-sorted start
 mod access;
 mod agents;
+mod author;
 pub mod board;
 mod copied;
 pub mod desk;

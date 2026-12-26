@@ -2,8 +2,14 @@
 
 use {
     super::*,
-    crate::mcp,
-    moonframe_providers::{Editable, Event, from_json, mcp::pass},
+    crate::{author::Author, mcp},
+    moonframe_providers::{
+        Editable, Event, from_json,
+        mcp::{
+            caller::{Caller, offer_callers},
+            pass,
+        },
+    },
     std::{sync::Mutex, thread, time::Instant},
 };
 
@@ -78,7 +84,8 @@ impl Rig {
 
     fn tool(&self, window: &str, tool: &str, args: &Value) -> Result<String, String> {
         let access = &self.boards.access;
-        agents::run(&self.boards.desk, access, &access.chat(window), tool, args)
+        let author = Author::of(access.chat(window), window, None);
+        agents::run(&self.boards.desk, access, &author, tool, args)
     }
 }
 
@@ -250,6 +257,67 @@ fn a_large_board_comes_in_parts() {
 }
 
 #[test]
+fn agents_of_one_chat_are_authors_of_their_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let rig = rig(dir.path(), "helpers", true);
+    offer_callers(|window, call| {
+        let started = match call {
+            "own" => return Some(Caller::Chat),
+            "a1" | "a2" => "toolu_started_a",
+            "b1" => "toolu_started_b",
+            _ => return None,
+        };
+        (window == "window-1").then(|| Caller::Helper(started.to_owned()))
+    });
+    // As an agent asks: through the socket, with the pass of its chat.
+    let socket = address(rig.host.dir(), &rig.boards.key);
+    let own = pass::pass(&pass::secret(&rig.boards.key).unwrap(), "window-1");
+    let ask = |call: &str, tool: &str, args: Value| {
+        mcp::ask(&socket, ("window-1", &own), Some(call), tool, &args)
+    };
+    let set = |seen: u64, fields: Value| json!({ "board": "plan", "seen": seen, "ops": [{ "op": "set", "id": "cart", "fields": fields }] });
+    ask("own", "board_open", json!({ "title": "Plan" })).unwrap();
+    let args = json!({ "board": "plan", "seen": 0, "ops": draw(5) });
+    ask("own", "board_change", args).unwrap();
+
+    // Its helpers may use its board at once, and set different fields.
+    ask("a1", "board_change", set(1, json!({ "x": 10 }))).unwrap();
+    let told = ask("b1", "board_change", set(1, json!({ "y": 20 }))).unwrap();
+    assert!(
+        told.contains("\"by\":\"helpers/window-1~startedb\""),
+        "{told}"
+    );
+    // The same one, unseen, is refused: between helpers, and to the chat.
+    for call in ["b1", "own", "unlisted-1"] {
+        let refused = ask(call, "board_change", set(1, json!({ "x": 30 }))).unwrap_err();
+        assert!(refused.contains("\"x\":10"), "{call}: {refused}");
+    }
+    // A helper is the same one at its next call.
+    ask("a2", "board_change", set(1, json!({ "x": 11 }))).unwrap();
+
+    // Nobody takes back what another did.
+    let board = || json!({ "board": "plan" });
+    ask("b1", "board_undo", board()).unwrap();
+    assert!(ask("b1", "board_undo", board()).is_err());
+    let read = ask("own", "board_read", board()).unwrap();
+    assert!(
+        read.contains("\"x\":11") && read.contains("\"y\":0"),
+        "{read}"
+    );
+    assert!(read.contains("you are `helpers/window-1`"), "{read}");
+
+    // One the chat does not know writes only over what it saw, its own too.
+    ask("unlisted-1", "board_change", set(4, json!({ "x": 40 }))).unwrap();
+    assert!(ask("unlisted-2", "board_change", set(4, json!({ "x": 50 }))).is_err());
+    ask("unlisted-2", "board_change", set(6, json!({ "x": 50 }))).unwrap();
+    assert!(
+        ask("unlisted-3", "board_undo", board())
+            .unwrap_err()
+            .contains("can't tell")
+    );
+}
+
+#[test]
 fn a_pass_speaks_for_its_own_window_only() {
     let dir = tempfile::tempdir().unwrap();
     let rig = rig(dir.path(), "e", true);
@@ -261,7 +329,9 @@ fn a_pass_speaks_for_its_own_window_only() {
     assert!(!servers[0].to_string().contains(&pass));
     let socket = address(rig.host.dir(), &rig.boards.key);
     let own = pass::pass(&pass::secret(&rig.boards.key).unwrap(), "window-1");
-    let ask = |window: &str, pass: &str| mcp::ask(&socket, window, pass, "board_list", &json!({}));
+    let ask = |window: &str, pass: &str| {
+        mcp::ask(&socket, (window, pass), None, "board_list", &json!({}))
+    };
     assert!(ask("window-1", &own).is_ok());
     assert!(ask("window-2", &own).is_err());
     assert!(ask("", &pass::pass("", "")).is_err());
