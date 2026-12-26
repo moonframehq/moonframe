@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import textwrap
 import tomllib
@@ -113,7 +114,8 @@ class Workflow(unittest.TestCase):
     def test_a_change_to_the_release_runs_these_tests(self):
         for path in (".github/workflows/package.yml", ".github/workflows/release.yml",
                      ".github/workflows/release-product.yml", "scripts/release/gh-api.sh",
-                     "scripts/release/stamp-version.py", "scripts/ci/release_plan.py"):
+                     "scripts/release/split-symbols.sh", "scripts/release/stamp-version.py",
+                     "scripts/release/symbolicate.py", "scripts/ci/release_plan.py"):
             self.assertTrue(plan([path])["planner"], path)
 
     def test_a_run_that_releases_nothing_replaces_no_other(self):
@@ -230,6 +232,37 @@ esac
                                (self.PRODUCT, ("validate", "sign-macos"))):
             for name in jobs:
                 self.assertIn("scripts/release/stamp-version.py", self.job(workflow, name), name)
+
+
+@unittest.skipUnless(sys.platform in ("darwin", "linux") and shutil.which("rustc"), "needs rustc")
+class Symbols(unittest.TestCase):
+    """A stripped build's crash report, read with the symbols split off it."""
+    APP = """
+        pub mod crash {{ pub mod trace {{ include!("{trace}"); }} }}
+        #[inline(never)]
+        fn fails() -> String {{ std::hint::black_box(crash::trace::trace()) }}
+        fn main() {{ println!("{{}}", fails()); }}
+    """
+
+    def test_a_stripped_builds_report_can_be_read(self):
+        trace = (ROOT / "crates/moonframe/src/crash/trace.rs").read_text()
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            # An included file cannot start with module docs.
+            (folder / "trace.rs").write_text(re.sub(r"(?m)^//!.*\n", "", trace))
+            (folder / "app.rs").write_text(textwrap.dedent(self.APP.format(trace=folder / "trace.rs")))
+            subprocess.run(["rustc", "--edition=2024", "-O", "--crate-name=moonframe", "app.rs", "-o", "app"],
+                           cwd=folder, check=True)
+            target = "test-apple-darwin" if sys.platform == "darwin" else "test-unknown-linux-gnu"
+            split = subprocess.run(["bash", ROOT / "scripts/release/split-symbols.sh", "app", target, "symbols"],
+                                   cwd=folder, check=True, capture_output=True, text=True)
+            report = subprocess.check_output([folder / "app"], text=True)
+            self.assertNotIn("fails", report)
+            (folder / "report.txt").write_text(report)
+            read = subprocess.check_output([sys.executable, "-B", ROOT / "scripts/release/symbolicate.py",
+                                            "report.txt", split.stdout.strip()], cwd=folder, text=True)
+        self.assertRegex(read, r"- moonframe(\[\w+\])?::fails")
+        self.assertRegex(read, r"- moonframe(\[\w+\])?::main")
 
 
 class SignApps(unittest.TestCase):

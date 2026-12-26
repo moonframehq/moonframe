@@ -167,6 +167,9 @@ mod zoom;
 ))]
 use studio_window::{edit, journey, review};
 
+/// A backtrace for a crash report that a stripped release can still be read
+/// from (`scripts/release/symbolicate.py`).
+pub use crash::trace as crash_trace;
 /// What an app is connected to, for Settings and its chat's card
 /// ([`Moonframe::connections`]).
 #[cfg(feature = "connections")]

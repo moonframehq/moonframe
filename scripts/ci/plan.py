@@ -344,9 +344,9 @@ def plan(files=None, *, nightly=False, release=False):
         elif path == "scripts/release/gh-api.sh":
             flags.add("planner")
         elif path.startswith("scripts/release/"):
-            if base == "stamp-version.py":
+            if base in {"stamp-version.py", "split-symbols.sh", "symbolicate.py"}:
                 flags.add("planner")
-            if base == "version.sh":
+            if base in {"version.sh", "split-symbols.sh"}:
                 package(PRODUCTS)
             if "macos" in base or "dmg" in base or "homebrew" in base:
                 packages.add("macos")

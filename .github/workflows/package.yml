@@ -88,6 +88,15 @@ jobs:
         uses: ./.github/actions/prefetch-aro # zizmor: ignore[self-repository]
       - name: Build the optimized executable
         run: cargo build --locked --release -p moonframe-app --target "$TARGET"
+      - name: Split off the symbols
+        run: scripts/release/split-symbols.sh "target/$TARGET/release/moonframe" "$TARGET" symbols
+      # Kept for reading crash reports (docs/releasing.md), never shipped.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: symbols-${{ matrix.target }}
+          path: symbols
+          if-no-files-found: error
+          retention-days: 90
       # Not `package-*`: the release collects those.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -182,6 +191,15 @@ jobs:
         uses: ./.github/actions/prefetch-aro # zizmor: ignore[self-repository]
       - name: Build the optimized executable
         run: cargo build --locked --release -p moonframe-app --target "$TARGET"
+      - name: Split off the symbols
+        run: scripts/release/split-symbols.sh "target/$TARGET/release/moonframe" "$TARGET" symbols
+      # Kept for reading crash reports (docs/releasing.md), never shipped.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: symbols-${{ matrix.target }}
+          path: symbols
+          if-no-files-found: error
+          retention-days: 90
       - name: Package the tarball
         run: scripts/release/package-archive.sh "$TARGET" "target/$TARGET/release/moonframe" dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -230,6 +248,15 @@ jobs:
         uses: ./.github/actions/prefetch-aro # zizmor: ignore[self-repository]
       - name: Build the optimized executable
         run: cargo build --locked --release -p moonframe-app --target "$TARGET"
+      - name: Split off the symbols
+        run: scripts/release/split-symbols.sh "target/$TARGET/release/moonframe.exe" "$TARGET" symbols
+      # Kept for reading crash reports (docs/releasing.md), never shipped.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: symbols-${{ matrix.target }}
+          path: symbols
+          if-no-files-found: error
+          retention-days: 90
       - name: Package the zip
         run: scripts/release/package-archive.sh "$TARGET" "target/$TARGET/release/moonframe.exe" dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

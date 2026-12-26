@@ -151,6 +151,14 @@ jobs:
       - run: |
           python=$(command -v python3 || command -v python)
           "$python" -B scripts/ci/product.py "$APP" "$TASK"
+      # Kept for reading crash reports (docs/releasing.md), never shipped.
+      - if: matrix.task == 'package'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: symbols-${{ matrix.app }}-${{ matrix.runner }}
+          path: apps/${{ matrix.app }}/symbols
+          if-no-files-found: error
+          retention-days: 90
       - if: matrix.task == 'test' && matrix.app == 'moonmail' && runner.os == 'macOS'
         working-directory: apps/moonmail
         run: scripts/test-smime-vm.sh

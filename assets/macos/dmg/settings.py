@@ -7,8 +7,8 @@
 import os.path
 
 app = defines["app"]
-format = "UDZO"
-compression_level = 9
+# LZMA, about a quarter smaller than zlib; needs macOS 10.15.
+format = "ULMO"
 filesystem = "HFS+"
 files = [app]
 symlinks = {"Applications": "/Applications"}
