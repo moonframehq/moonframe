@@ -367,7 +367,7 @@ fn a_picked_card_or_loop_lights_its_lines() {
 const NOTED: &str = r#"places = { { id = "p", title = "P", sections = { { items = {
       { id = "a", title = "A", value = "36", tone = "warning", points = { 1, 2 } },
       { id = "b", title = "B", value = "2", reading = "failed", points = { 1, 2 } },
-      { id = "c", title = "C" }, { id = "d", title = "D" } } } } } },
+      { id = "c", title = "C", value = "9", reading = "old" }, { id = "d", title = "D" } } } } } },
     notes = { { id = "b", text = "Two of three stopped at 10:20." }, { id = "a", text = "Usually under 3." }, { id = "gone", text = "No such card." } },"#;
 
 /// What says something to who can't see the map, by class.
@@ -416,7 +416,10 @@ fn a_pin_opens_the_words_of_its_note() {
         "2. A: Usually under 3."
     ]);
     assert_eq!(labels(&ws, &key, "system-map-card"), [
-        "A 36", "B", "C", "D"
+        "A 36",
+        "B, can't be read",
+        "C 9, old reading",
+        "D"
     ]);
     assert!(open_notes(&ws, &key).is_empty());
     let click = |ws: &mut Workspace, n| tell(ws, &key, &[("note", Data::Integer(n))]);

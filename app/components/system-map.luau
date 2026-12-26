@@ -78,6 +78,8 @@ local DASHES: { [string]: { number } } = { dashed = { 8, 5 }, dotted = { 2, 4 } 
 local MOST_LINES = 500
 -- What a card shows in place of its dot when its figure can't be trusted.
 local READINGS: { [string]: string } = { old = "clock", failed = "unplug" }
+-- The same, for who hears the card.
+local SPOKEN: { [string]: string } = { old = "old reading", failed = "can't be read" }
 local KINDS = { "main", "line", "dashed", "dotted" }
 
 local function lay_out(props: Props, width: number): Layout
@@ -424,6 +426,10 @@ local function draw(props: Props, state: State): { any }
 					local value = if failed then "–" else item.value
 					local icon = READINGS[item.reading or ""] or item.icon
 					local label = if value and not failed then `{item.title} {value}` else item.title
+					local spoken = SPOKEN[item.reading or ""]
+					if spoken then
+						label ..= `, {spoken}`
+					end
 					table.insert(cards, ui.column {
 						class = class,
 						selected = props.selected == item.id,
