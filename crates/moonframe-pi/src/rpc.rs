@@ -6,7 +6,7 @@
 //! a full pipe never holds up whoever wrote.
 
 use {
-    crate::{runtime::Runtime, value::lock},
+    crate::{run, runtime::Runtime, value::lock},
     serde_json::{Map, Value, json},
     std::{
         collections::HashMap,
@@ -25,6 +25,9 @@ use {
 
 /// How long pi has for most commands.
 pub(crate) const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long pi may stay busy being written: short, as a caller may hold the
+/// engine's lock.
+const BUSY: Duration = Duration::from_millis(100);
 /// How long pi has to leave once its stdin closes, before it gets a signal.
 const STOP_GRACE: Duration = Duration::from_millis(1500);
 /// What is kept of what pi says on stderr.
@@ -76,8 +79,7 @@ impl Rpc {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut child = command
-            .spawn()
+        let mut child = run::spawn(&mut command, BUSY, &AtomicBool::new(false))
             .map_err(|error| format!("pi did not start: {error}"))?;
         let (stdin, stdout, stderr) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take());
