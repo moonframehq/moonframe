@@ -127,6 +127,14 @@ class Workflow(unittest.TestCase):
             self.assertIn("ci-gate", re.search(r"needs: \[(.*)\]", job)[1])
             self.assertIn("needs.ci-gate.outputs.passed == 'true'", job)
 
+    def test_products_leave_the_macos_runners_to_signing(self):
+        job = self.job(self.RELEASE, "products")
+        needs = re.search(r"needs: \[(.*)\]", job)[1].split(", ")
+        self.assertLessEqual({"package", "sign-macos", "sign-apps"}, set(needs))
+        # Signing that failed, or is not set up, holds back no product.
+        self.assertIn("!cancelled()", job)
+        self.assertNotIn("needs.sign", job)
+
     def test_what_ships_never_touches_our_own_machines(self):
         names = ("release", "release-product", "package")
         for name in names:

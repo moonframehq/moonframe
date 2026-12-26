@@ -68,8 +68,9 @@ The workflow:
    [moonframehq/homebrew-tap](https://github.com/moonframehq/homebrew-tap), at the
    published disk image (only for a notarized disk image);
 8. once Moonframe is out, does the same for the apps: their own release,
-   `apps-v<version>`, and their casks. The products are packaged after
-   Moonframe and released each on its own.
+   `apps-v<version>`, and their casks. The products are packaged once
+   the apps are signed, as they would take every hosted macOS runner, and
+   released each on its own.
 
 When a run fails, re-run its failed jobs, unless a newer release is out: an
 older one refuses to replace it, and stays a beta. The next merge also releases

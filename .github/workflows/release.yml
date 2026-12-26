@@ -1005,11 +1005,12 @@ jobs:
         run: scripts/release/update-homebrew.sh "$VERSION" casks/*.rb
 
   # Each product the merge changed, on its own: one that fails holds back
-  # neither the others nor Moonframe. Their packages wait for Moonframe's, for
-  # the same few macOS runners.
+  # neither the others nor Moonframe. They wait until Moonframe and its apps are
+  # signed, or have failed to be: their macOS packages take every hosted macOS
+  # runner there is for half an hour, and signing takes minutes.
   products:
     name: Release ${{ matrix.app }}
-    needs: [validate, ci-gate, package]
+    needs: [validate, ci-gate, package, sign-macos, sign-apps]
     if: >-
       !cancelled() && needs.ci-gate.outputs.passed == 'true' &&
       needs.validate.outputs.products != '[]'
