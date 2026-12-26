@@ -120,7 +120,10 @@ pub use {
     saved_searches::SavedSearch,
     spamsieve::{SpamSieveJob, SpamSieveSettings},
     spamsieve_scope::SpamSieveScope,
-    states::{DeletionState, KeywordState, OperationState, TransferKind},
+    states::{
+        DeletionState, HookRunState, KeywordState, OperationState, OutboxState, RequestState,
+        RuleRunState, SentCopyState, SentStatus, TransferKind,
+    },
     sync_inventory::{GmailMetadata, InventoryKind, SyncCheckpoint, SyncFlags, SyncMessage},
     writer::{ArchiveWriter, ArchiveWriterHandle},
 };

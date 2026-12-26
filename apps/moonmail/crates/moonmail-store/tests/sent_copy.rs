@@ -1,6 +1,6 @@
 use {
     moonmail_core::BlobStore,
-    moonmail_store::{Archive, Draft, FileBlobs},
+    moonmail_store::{Archive, Draft, FileBlobs, OutboxState, SentCopyState},
 };
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -21,14 +21,14 @@ fn version_nineteen_migration_preserves_outbox_without_inventing_append_intent()
     db.execute_batch("PRAGMA user_version=19;")?;
     let archive = Archive::open(dir.path())?;
     let item = archive.outbox_item(id)?;
-    assert_eq!(item.state, "queued");
+    assert_eq!(item.state.as_str(), "queued");
     assert_eq!(item.blob, blob);
-    assert_eq!(item.sent_copy_state, "server");
+    assert_eq!(item.sent_copy_state.as_str(), "server");
     assert!(archive.pending_sent_copies(&draft.account)?.is_empty());
     archive.prepare_sent_copy(id, true)?;
     assert!(!archive.claim_sent_copy(id, "Sent")?);
     assert!(archive.claim_send(id)?);
-    archive.send_result(id, "sent", "Accepted")?;
+    archive.send_result(id, OutboxState::Sent, "Accepted")?;
     assert_eq!(archive.pending_sent_copies(&draft.account)?, vec![id]);
     assert!(archive.claim_sent_copy(id, "Sent")?);
     assert!(!archive.claim_sent_copy(id, "Other")?);
@@ -60,9 +60,13 @@ fn verified_sent_copy_leaves_the_default_outbox_but_stays_in_history() -> Result
     for id in [verified, filed] {
         archive.prepare_sent_copy(id, true)?;
         assert!(archive.claim_send(id)?);
-        archive.send_result(id, "sent", "Accepted")?;
+        archive.send_result(id, OutboxState::Sent, "Accepted")?;
         assert!(archive.claim_sent_copy(id, "Sent")?);
-        archive.sent_copy_result(id, "confirm", "Filed on server; awaiting read-back")?;
+        archive.sent_copy_result(
+            id,
+            SentCopyState::Confirm,
+            "Filed on server; awaiting read-back",
+        )?;
     }
     archive.observed_sent_copy(verified, "Sent")?;
     let ids = |history| -> Result<Vec<i64>> {

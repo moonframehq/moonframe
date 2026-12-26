@@ -155,7 +155,10 @@ fn disabled_manual_rules_revision_guards_blocked_transfers_and_history_paging() 
         archive.apply_keyword_rule(id, saved.revision, &[message])?,
         0
     );
-    assert_eq!(archive.keyword_rule_runs(None)?[0].state, "blocked");
+    assert_eq!(
+        archive.keyword_rule_runs(None)?[0].state.as_str(),
+        "blocked"
+    );
     archive.cancel_move(archive.move_operations()?[0].id)?;
     for _ in 0..101 {
         archive.apply_keyword_rule(id, saved.revision, &[message])?;

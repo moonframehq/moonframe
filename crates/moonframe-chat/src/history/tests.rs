@@ -434,11 +434,16 @@ fn a_chat_is_unread_until_a_window_shows_it() {
     assert_eq!(app.row(&seen)["unread"], false);
     assert_eq!(app.history()["unread"], 1);
     assert!(app.history()["revision"].as_u64().unwrap() > revision);
+    // The list of chats says so too, for a sidebar that may not read them.
+    let listed = |app: &App, id: &str| lock(&app.chats.state).history.unread(id);
+    assert!(listed(&app, &other) && !listed(&app, &seen));
     // Shown, it is read; unread again if the user says so; and so on.
     app.ask(json!({ "viewing": other }));
     assert_eq!(app.row(&other)["unread"], false);
+    assert!(!listed(&app, &other));
     app.ask(json!({ "read": other, "on": false }));
     assert_eq!(app.row(&other)["unread"], true);
+    assert!(listed(&app, &other));
     app.ask(json!({ "viewing": false }));
     app.turn(&seen, "Again", "Done");
     app.rows("recent");
@@ -447,6 +452,7 @@ fn a_chat_is_unread_until_a_window_shows_it() {
     assert_eq!(app.history()["unread"], 1);
     assert_eq!(app.ask(json!({ "read": true }))["ok"], true);
     assert_eq!(app.history()["unread"], 0);
+    assert!(!listed(&app, &other) && !listed(&app, &seen));
 }
 
 /// Such as the one that thinks of what to ask next, in `user:ideas`.

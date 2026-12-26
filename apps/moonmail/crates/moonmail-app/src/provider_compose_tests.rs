@@ -131,7 +131,7 @@ fn redirect_queues_the_original_with_resent_headers_from_the_account() -> Result
         "the envelope sender is the account"
     );
     assert_eq!(item.recipients, ["bea@example.net", "hidden@example.net"]);
-    assert_eq!(item.sent_status, "untracked");
+    assert_eq!(item.sent_status.as_str(), "untracked");
     let raw = FileBlobs::new(dir.path()).get(&item.blob)?;
     let text = String::from_utf8_lossy(&raw);
     assert!(text.starts_with("Resent-Date: "), "{text}");

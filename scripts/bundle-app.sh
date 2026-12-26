@@ -4,9 +4,10 @@
 # prebuilt, no sources), and the icon. On macOS it is NAME.app, with an
 # Info.plist, signed ad hoc so it runs on this Mac; on Linux a folder laid
 # out like a prefix (bin/, share/moonframe/, share/applications/ with a
-# .desktop file, share/icons/) to copy under /usr/local or ~/.local; on
-# Windows (Git Bash) one folder, TITLE, with TITLE.exe and the app's files
-# beside it (app/, bundle/), where the executable looks for them.
+# .desktop file claiming its URL schemes, share/icons/) to copy under
+# /usr/local or ~/.local; on Windows (Git Bash) one folder, TITLE, with
+# TITLE.exe and the app's files beside it (app/, bundle/), where the
+# executable looks for them.
 #
 # With no PROFILE it is Moonframe.app, the starter: the user's mods,
 # providers and stylesheet live in ~/.config/moonframe, never here.
@@ -264,14 +265,21 @@ if [ "$(uname)" != Darwin ]; then
     if [ -n "${MOONFRAME_STAGED_RESOURCES:-}" ]; then
         "$bundle/bin/$bin" --no-user --check
     fi
+    # Its URL schemes (the manifest checked them), which the desktop then
+    # opens as `$bin <link>`.
+    handlers=
+    for scheme in ${schemes[@]+"${schemes[@]}"}; do
+        handlers="${handlers}x-scheme-handler/$scheme;"
+    done
     cat > "$bundle/share/applications/$id.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Name=$title
-Exec=$bin
+Exec=$bin${handlers:+ %u}
 Icon=$id
 StartupWMClass=$id
 Categories=Development;
+${handlers:+MimeType=$handlers}
 DESKTOP
     dist "$bundle"
     echo "$bundle"

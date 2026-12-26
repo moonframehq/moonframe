@@ -149,3 +149,19 @@ fn each_chat_shown_is_whole_even_where_the_others_lose_their_rows() {
     assert!(rows(&shared[198]) >= 4 && rows(&shared[199]) >= 4);
     assert!(shared.iter().all(|chat| chat["view"]["status"] == "idle"));
 }
+
+/// What is kept a place for, such as a mark on each unread chat, still fits
+/// once added: the room counts it before sharing the rest.
+#[test]
+fn what_is_reserved_still_fits_once_added() {
+    let chats: Vec<Chat> = (0..200).map(|id| busy(id, 400, Phase::Live)).collect();
+    let shown = Shown::default();
+    let mut whole = json!({ "agents": ["claude"], "chats": [] });
+    let shared = share_with_reserved(&chats, &shown, false, 0, &whole, chats.len());
+    whole["chats"] = json!(shared);
+    for chat in whole["chats"].as_array_mut().unwrap() {
+        chat["unread"] = json!(true);
+    }
+    assert!(values(&whole) <= MAX_ENTRIES, "{}", values(&whole));
+    moonframe_providers::from_json(&whole).unwrap();
+}

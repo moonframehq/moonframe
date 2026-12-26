@@ -604,7 +604,7 @@ fn smtp_535_5_7_139_falls_back_to_graph_without_double_send() -> TestResult {
     )?;
     assert_eq!(server.sent_mimes(), vec![raw1]);
     assert_eq!(imap_called.load(Ordering::Acquire), 0);
-    assert_eq!(archive.outbox_item(id1)?.state, "sent");
+    assert_eq!(archive.outbox_item(id1)?.state.as_str(), "sent");
 
     // 2. Post-DATA uncertain SMTP error (SubmitError::Unknown) MUST NEVER fall back to Graph.
     let raw2 = sample_mime("fb-2", "No Double Send", "Never resend");
@@ -637,7 +637,7 @@ fn smtp_535_5_7_139_falls_back_to_graph_without_double_send() -> TestResult {
     );
     assert!(res.is_err());
     assert_eq!(server.sent_mimes().len(), 1);
-    assert_eq!(archive.outbox_item(id2)?.state, "unknown");
+    assert_eq!(archive.outbox_item(id2)?.state.as_str(), "unknown");
     Ok(())
 }
 

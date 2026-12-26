@@ -244,7 +244,7 @@ impl Session {
                     vec![json!({"name":"Changes","uri":uri,"mimeType":"application/json"})];
                 if self.role == Role::Agent {
                     for j in s.rows("job")? {
-                        if j["state"] == "deleted" {
+                        if j["state"] == JobState::Deleted {
                             continue;
                         }
                         items.push(json!({"name":j["plan"]["title"],"uri":format!("schedule://jobs/{}",text(&j,"job_id")),"mimeType":"application/json"}));
@@ -265,7 +265,7 @@ impl Session {
                 } else if let Some(key) = target.strip_prefix("schedule://jobs/")
                     && self.role == Role::Agent
                     && let Ok(detail) = s.detail(key)
-                    && detail["job"]["state"] != "deleted"
+                    && detail["job"]["state"] != JobState::Deleted
                 {
                     detail
                 } else {

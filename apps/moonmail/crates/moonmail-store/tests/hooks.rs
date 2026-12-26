@@ -1,7 +1,9 @@
 use {
     moonmail_core::MailboxRole,
     moonmail_mime::StalwartParser,
-    moonmail_store::{AiHook, Archive, FileBlobs, HookMailScope, HookProfile, IncomingMessage},
+    moonmail_store::{
+        AiHook, Archive, FileBlobs, HookMailScope, HookProfile, HookRunState, IncomingMessage,
+    },
     std::time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -168,14 +170,14 @@ fn hook_run_tokens_verify_while_running_and_revoke_on_finish_or_recovery() -> Te
 
     archive.record_hook_summary(run_id, "Tagged invoice and verified sender.")?;
     archive.append_hook_action(run_id, "set_keyword invoice")?;
-    archive.finish_ai_hook_run(run_id, "done", None, "", Some("sess-1"))?;
+    archive.finish_ai_hook_run(run_id, HookRunState::Done, None, "", Some("sess-1"))?;
 
     // Token is immediately revoked once finished.
     assert!(archive.verify_hook_token(run_id, secret)?.is_none());
 
     let runs = archive.message_hook_runs(msg, 10)?;
     assert_eq!(runs.len(), 1);
-    assert_eq!(runs[0].state, "done");
+    assert_eq!(runs[0].state.as_str(), "done");
     assert_eq!(runs[0].summary, "Tagged invoice and verified sender.");
     assert_eq!(runs[0].actions, vec!["set_keyword invoice"]);
     assert_eq!(runs[0].session_id.as_deref(), Some("sess-1"));
@@ -189,7 +191,7 @@ fn hook_run_tokens_verify_while_running_and_revoke_on_finish_or_recovery() -> Te
     assert_eq!(archive.recover_interrupted_hook_runs()?, 1);
     assert!(archive.verify_hook_token(run2, "secret-2")?.is_none());
     let runs = archive.message_hook_runs(msg, 10)?;
-    assert_eq!(runs[0].state, "failed");
+    assert_eq!(runs[0].state.as_str(), "failed");
     Ok(())
 }
 

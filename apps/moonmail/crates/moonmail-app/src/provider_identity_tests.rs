@@ -201,7 +201,7 @@ fn identity_events_are_account_and_draft_bound_and_signatures_do_not_rewrite_edi
     mail.handle(data(json!({"action":"queue_only","id":draft.id})))?;
     let item = mail.archive()?.outbox()?.remove(0);
     assert_eq!(item.sender, "work@example.org");
-    assert_eq!(item.sent_status, "pending");
+    assert_eq!(item.sent_status.as_str(), "pending");
     Ok(())
 }
 

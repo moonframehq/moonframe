@@ -702,7 +702,7 @@ mod tests {
 
         // Once the run finishes, the token is dead.
         let mut archive = Archive::open(dir.path())?;
-        archive.finish_ai_hook_run(run_id, "done", None, "", None)?;
+        archive.finish_ai_hook_run(run_id, moonmail_store::HookRunState::Done, None, "", None)?;
         let runs = archive.message_hook_runs(target, 5)?;
         assert_eq!(runs[0].summary, "Drafted a brief reply.");
         assert_eq!(runs[0].draft_id.as_deref(), Some(created_id.as_str()));
