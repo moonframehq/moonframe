@@ -1,5 +1,5 @@
 use {
-    crate::{Archive, Error, Result},
+    crate::{Archive, Error, Result, SentCopyState},
     rusqlite::params,
 };
 
@@ -7,11 +7,18 @@ impl Archive {
     /// Freeze copy intent before SMTP. SMTP acceptance and this intent then
     /// survive a crash between submission and the separate IMAP operation.
     pub fn prepare_sent_copy(&self, id: i64, append: bool) -> Result<()> {
-        self.prepare_copy_policy(id, if append { "pending" } else { "server" })
+        self.prepare_copy_policy(
+            id,
+            if append {
+                SentCopyState::Pending
+            } else {
+                SentCopyState::Server
+            },
+        )
     }
 
     pub fn prepare_verified_sent_copy(&self, id: i64) -> Result<()> {
-        self.prepare_copy_policy(id, "verify")
+        self.prepare_copy_policy(id, SentCopyState::Verify)
     }
 
     /// Record that delivery fell back to a transport that files Sent server-side
@@ -25,7 +32,7 @@ impl Archive {
         Ok(())
     }
 
-    fn prepare_copy_policy(&self, id: i64, state: &str) -> Result<()> {
+    fn prepare_copy_policy(&self, id: i64, state: SentCopyState) -> Result<()> {
         let changed = self.connection.execute(
             "UPDATE outbox SET sent_copy_state=?2,sent_copy_detail='',sent_copy_mailbox=''
              WHERE id=?1 AND state='queued' AND sent_copy_state IN ('server','pending','verify')",
@@ -57,8 +64,14 @@ impl Archive {
         )? == 1)
     }
 
-    pub fn sent_copy_result(&self, id: i64, state: &str, detail: &str) -> Result<()> {
-        if !matches!(state, "saved" | "unknown" | "pending" | "confirm") {
+    pub fn sent_copy_result(&self, id: i64, state: SentCopyState, detail: &str) -> Result<()> {
+        if !matches!(
+            state,
+            SentCopyState::Saved
+                | SentCopyState::Unknown
+                | SentCopyState::Pending
+                | SentCopyState::Confirm
+        ) {
             return Err(Error::Invalid("Invalid Sent copy result"));
         }
         self.connection.execute("UPDATE outbox SET sent_copy_state=?2,sent_copy_detail=?3 WHERE id=?1 AND sent_copy_state='copying'", params![id,state,detail])?;

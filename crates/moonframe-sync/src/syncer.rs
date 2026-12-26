@@ -17,9 +17,9 @@ use {
 /// What the sync thread tells its owner. Called on the sync thread.
 pub trait Events: Send + 'static {
     /// The documents a burst of commands changed, each once, after they were
-    /// saved, to read what a view shows. This is where the window is woken,
-    /// once per burst.
-    fn changed(&mut self, docs: &[(&DocId, &Document)]);
+    /// saved, to read what a view shows, and those it removed. This is where
+    /// the window is woken, once per burst.
+    fn changed(&mut self, docs: &[(&DocId, &Document)], removed: &[DocId]);
 
     /// A local edit's update, to send to the other copies.
     fn outgoing(&mut self, doc: &DocId, update: Vec<u8>);
@@ -35,12 +35,19 @@ pub trait Events: Send + 'static {
 /// Work on a document, or what kept it from being read.
 type Job = Box<dyn FnOnce(Result<&Document, &Error>) + Send>;
 
+/// Which documents to remove, and what to tell of how many went.
+type Removal = (
+    Box<dyn Fn(&DocId) -> bool + Send>,
+    Box<dyn FnOnce(Result<usize, Error>) + Send>,
+);
+
 enum Command {
     // keep-sorted start
     Apply(DocId, Vec<u8>),
     Edit(DocId, Job),
     Open(DocId),
     Read(DocId, Job),
+    Remove(Removal),
     Stop,
     // keep-sorted end
 }
@@ -118,6 +125,19 @@ impl Syncer {
         self.send(Command::Edit(doc, Box::new(edit)))
     }
 
+    /// Removes the documents `which` picks, open or saved, from memory and
+    /// from disk, after the commands sent before, and announces them with the
+    /// burst's [`Events::changed`]. `done` hears how many, on the sync thread,
+    /// or the first that could not be removed; one whose file stays is kept,
+    /// so it shows as long as it would come back at launch.
+    pub fn remove(
+        &self,
+        which: impl Fn(&DocId) -> bool + Send + 'static,
+        done: impl FnOnce(Result<usize, Error>) + Send + 'static,
+    ) -> Result<(), Error> {
+        self.send(Command::Remove((Box::new(which), Box::new(done))))
+    }
+
     /// Merges another copy's update into a document.
     pub fn apply(&self, doc: DocId, update: Vec<u8>) -> Result<(), Error> {
         self.send(Command::Apply(doc, update))
@@ -160,6 +180,7 @@ impl Drop for Syncer {
 struct Burst {
     changed: BTreeSet<DocId>,
     opened: BTreeSet<DocId>,
+    removed: BTreeSet<DocId>,
 }
 
 struct Worker<E> {
@@ -188,8 +209,9 @@ impl<E: Events> Worker<E> {
                 .union(&burst.opened)
                 .filter_map(|id| Some((id, self.docs.get(id)?)))
                 .collect();
-            if !changed.is_empty() {
-                self.events.changed(&changed);
+            let removed: Vec<DocId> = burst.removed.into_iter().collect();
+            if !changed.is_empty() || !removed.is_empty() {
+                self.events.changed(&changed, &removed);
             }
             if stop {
                 break;
@@ -245,6 +267,37 @@ impl<E: Events> Worker<E> {
             Command::Read(id, read) => match self.document(&id) {
                 Ok(document) => read(Ok(document)),
                 Err(error) => read(Err(&error)),
+            },
+            Command::Remove((which, done)) => {
+                // Those open, which may not be saved yet, and those saved.
+                let saved = match Syncer::saved(&self.dir) {
+                    Ok(saved) => saved,
+                    Err(error) => {
+                        done(Err(error));
+                        return false;
+                    },
+                };
+                let mut ids: BTreeSet<DocId> = self.docs.keys().cloned().collect();
+                ids.extend(saved);
+                ids.retain(|id| which(id));
+                let (mut removed, mut first) = (0, None);
+                for id in ids {
+                    let path = self.path(&id);
+                    match fs::remove_file(&path) {
+                        Ok(()) => {},
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => {},
+                        Err(source) => {
+                            first.get_or_insert(Error::Io { path, source });
+                            continue;
+                        },
+                    }
+                    self.docs.remove(&id);
+                    changed.remove(&id);
+                    burst.opened.remove(&id);
+                    burst.removed.insert(id);
+                    removed += 1;
+                }
+                done(first.map_or(Ok(removed), Err));
             },
             Command::Stop => return true,
         }

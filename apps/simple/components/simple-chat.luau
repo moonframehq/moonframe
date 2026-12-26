@@ -9,7 +9,7 @@ local listing_card = use "listing-card"
 local simple_remote: any = use "simple-remote"
 local REMOTE: string = simple_remote {}
 
-type Props = { app: any, seat: number, window: number?, locates: boolean?, chat: string?, started: any, link: any, launcher: boolean?, loading: boolean?, room: any?, ideas: { any }?, saved: { any }?, seed: any, suggested: any, blank: boolean? }
+type Props = { app: any, seat: number | string, window: number?, locates: boolean?, chat: string?, started: any, link: any, launcher: boolean?, loading: boolean?, room: any?, ideas: { any }?, saved: { any }?, seed: any, suggested: any, blank: boolean?, inside: string?, warm: boolean?, sending: any }
 
 -- Goes with each prompt while the panel has an empty tab. An earlier chat may
 -- have started before its brief told of tabs, so this says how.
@@ -28,6 +28,11 @@ return mod {
 }
 ```
 Keep the window and the tabs already there. With no window yet, add `window = false` to `props`: only the tabs show. A tab is about 320 wide, and each keeps a `state` of its own. An id is letters, digits and `-`; the title is one or two words.]==]
+
+-- Goes with each prompt of a chat in an app's panel (components/app-chat).
+local function inside(app: string): string
+	return `The user is talking to you from a chat panel inside the app "{app}" of the activity bar, which shows beside this chat. What they paste may come from it.`
+end
 
 -- What the agent is told. {dir} is its working folder, {name} its window's
 -- mod, {check} the command that checks the app, {parts} where the
@@ -161,6 +166,9 @@ The bar on the left of the app holds apps: views that are for the whole app and 
 tab = { title = "Habits", icon = "list-checks", props = { app = true, chat = "right" } },
 ```
 Its `title` and `icon` name it there. The bar draws your window's main view over the whole app window, with no chat beside it, so make it work on its own (`app.window.width` is what it has). It is the same window: what they tick in one place shows in the other, and your later edits reach it. It starts under the bar's line, temporary, until they keep it (or `keep_app`, when they ask). Declare one only for what they would come back to; a view about this chat's subject stays a window or a tab. Never say it is in the bar before the check passes.
+A window can open another app of the bar or a saved UI, say for a hub whose cards open the others: from `update`, `return state, { { to = "topic:simple/go", msg = { app = "<id>" } } }`, or `{ saved = "<id>" }`, with the ids of `apps` and `saved_uis` you are told. The app it opens gets a "← <title>" button back; `{ back = true }` goes back too. Only one that is there opens, and nothing starts a chat or sends anything.
+An app can have a chat panel of the shell's beside it, like a desk's "Coding" panel: send `{ to = "topic:simple/app-chat", msg = { n = heard + 1, app = "<its mod>", key = <the key>, show = "side", context = { title = "Scenario", text = "..." } } }`. The key is `props.chat_key` in `build`, which `update` doesn't get: put it in the button's `msg` and send that one; it changes after each ask. `heard` comes from the topic `simple/app-chat-shown` (`{ heard, app, show, refused? }`, which says why an ask was not done). `show` is "side", "full" (over the app, with a way back) or false to close it; `context` puts words in its message box, for the user to read and send: it never sends them, nor starts an agent. Only the app shown is heard. Use it for a button such as "Ask about this" or "Copy scenario".
+For a link to it, the link button of its top bar copies `simple://app/<id>`, and a saved UI's menu `simple://saved/<id>`: opened anywhere, it brings Simple there. A link only opens what is there; it never starts a chat or sends anything.
 
 # Virtual machines
 When they ask you to try, install or test something in a clean system, on another OS, or in a virtual machine, or to show one, use Sheprd's: `sheprd machine list` names them; `sheprd machine start NAME`, `exec NAME -- COMMAND`, `screenshot NAME PATH`, `click`, `type` and `key` drive one (`sheprd machine --help` says how). Show its screen live, so they watch you work, where they say:
@@ -475,6 +483,9 @@ return component {
 		["seed"] = "the one a new chat starts from, { id, name, linked }: `linked` when it shows beside the chat already",
 		["ideas"] = "prompts to start from, { label, prompt }; simple starters without them",
 		["blank"] = "the panel shows an empty tab, which the agent is told it may fill",
+		["sending"] = "sent as a first prompt asks for a new chat, as `agent-chat` takes it",
+		["warm"] = "false: no agent starts before the first prompt (an app's panel)",
+		["inside"] = "the title of the app whose panel shows the chat (components/app-chat): the agent is told so",
 		["suggested"] = "a package's words for the message box, as `agent-chat` takes them",
 	},
 	example = { seat = 1 },
@@ -496,7 +507,7 @@ return component {
 			chat = props.chat,
 			compact = true,
 			asks = not props.launcher,
-			warm = true,
+			warm = props.warm ~= false,
 			-- Its own window's folder and no other: once the user lets an
 			-- agent write without asking, that covers its folder, and a mod
 			-- under another name could get the rights a provider grants it.
@@ -506,16 +517,19 @@ return component {
 			room = props.room,
 			-- One whose agent was started again is still the same chat.
 			continued = true,
-			brief = brief(app, window, props.locates, props.seed),
+			-- A first prompt's `context` takes the brief's place, so a new chat in an
+			-- app's panel has its note in the brief, and later prompts in `context`.
+			brief = brief(app, window, props.locates, props.seed) .. if props.inside and not props.chat then `\n\n{inside(props.inside)}` else "",
 			-- A saved UI, or a tab here to fill, is changed where it is kept.
 			machines = props.seed == nil and not props.blank,
 			remote_brief = REMOTE,
-			context = if props.blank and not elsewhere(service, props.chat) then BLANK else nil,
+			context = if props.blank and not elsewhere(service, props.chat) then BLANK elseif props.inside and props.chat then inside(props.inside) else nil,
 			start = props.seed and { seed = props.seed.id, linked = props.seed.linked },
 			chip = props.seed and not props.seed.linked and { icon = "bookmark", label = props.seed.name, msg = { seed = false } } or nil,
 			agent = service and service.default,
 			modes = modes_of(app),
 			started = props.started,
+			sending = props.sending,
 			link = props.link,
 			suggested = props.suggested,
 			card = card_of(app, props.chat, window),

@@ -1,5 +1,5 @@
 use {
-    moonmail_store::{Archive, Draft, DraftAttachment},
+    moonmail_store::{Archive, Draft, DraftAttachment, OutboxState},
     std::collections::HashSet,
 };
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -48,14 +48,14 @@ fn restore_is_atomic_preserves_full_snapshot_and_cannot_duplicate_or_resend_orig
     let connection = rusqlite::Connection::open(dir.path().join("archive.sqlite3"))?;
     connection.execute_batch("CREATE TRIGGER reject_restore BEFORE INSERT ON drafts BEGIN SELECT RAISE(ABORT,'synthetic disk failure'); END;")?;
     assert!(archive.restore_outbox_draft(id, "restored").is_err());
-    assert_eq!(archive.outbox_item(id)?.state, "queued");
+    assert_eq!(archive.outbox_item(id)?.state.as_str(), "queued");
     assert!(archive.draft("restored")?.is_none());
     connection.execute_batch("DROP TRIGGER reject_restore;")?;
     let restored = archive.restore_outbox_draft(id, "restored")?;
     let mut expected = serde_json::to_value(&original)?;
     expected["id"] = "restored".into();
     assert_eq!(serde_json::to_value(&restored)?, expected);
-    assert_eq!(archive.outbox_item(id)?.state, "cancelled");
+    assert_eq!(archive.outbox_item(id)?.state.as_str(), "cancelled");
     assert!(!archive.claim_send(id)?);
     assert!(archive.save_draft(&original).is_err());
     assert!(archive.restore_outbox_draft(id, "duplicate").is_err());
@@ -71,25 +71,31 @@ fn restore_is_atomic_preserves_full_snapshot_and_cannot_duplicate_or_resend_orig
 fn only_proven_unsent_states_allow_recovery_and_legacy_snapshots_are_not_invented() -> Result {
     let dir = tempfile::tempdir()?;
     let mut archive = Archive::open(dir.path())?;
-    for state in ["sending", "sent", "unknown", "cancelled", "failed"] {
-        let draft = draft(state);
+    for state in [
+        OutboxState::Sending,
+        OutboxState::Sent,
+        OutboxState::Unknown,
+        OutboxState::Cancelled,
+        OutboxState::Failed,
+    ] {
+        let draft = draft(state.as_str());
         let id = archive.queue(
             &draft,
             &draft.account,
             "frozen",
             &["peer@example.org".into()],
         )?;
-        if state == "cancelled" {
+        if state == OutboxState::Cancelled {
             archive.cancel_outbox(id)?;
         } else {
             assert!(archive.claim_send(id)?);
-            if state != "sending" {
+            if state != OutboxState::Sending {
                 archive.send_result(id, state, "synthetic")?;
             }
         }
-        if state == "failed" {
+        if state == OutboxState::Failed {
             archive.retry_outbox(id)?;
-            assert_eq!(archive.outbox_item(id)?.state, "queued");
+            assert_eq!(archive.outbox_item(id)?.state.as_str(), "queued");
             assert!(archive.retry_outbox(id).is_err());
             archive.cancel_outbox(id)?;
         } else {
@@ -118,7 +124,7 @@ fn only_proven_unsent_states_allow_recovery_and_legacy_snapshots_are_not_invente
             .restore_outbox_draft(legacy, "legacy-recovery")
             .is_err()
     );
-    assert_eq!(archive.outbox_item(legacy)?.state, "queued");
+    assert_eq!(archive.outbox_item(legacy)?.state.as_str(), "queued");
     Ok(())
 }
 
@@ -171,8 +177,8 @@ fn cancelled_calendar_acceptance_gets_one_fresh_successor() -> Result {
     let successor = archive.queue(&next, &next.account, "successor", &[])?;
     assert_eq!(archive.calendar_reply_draft_id(message)?, next.id);
     assert!(archive.claim_send(successor)?);
-    archive.send_result(successor, "sent", "sent")?;
+    archive.send_result(successor, OutboxState::Sent, "sent")?;
     assert!(archive.calendar_reply_draft_id(message).is_err());
-    assert_eq!(archive.outbox_item(id)?.state, "cancelled");
+    assert_eq!(archive.outbox_item(id)?.state.as_str(), "cancelled");
     Ok(())
 }

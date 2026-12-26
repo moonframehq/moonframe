@@ -787,7 +787,7 @@ fn outbox_browses_frozen_messages_without_touching_the_inbox_selection() -> Resu
         mail.archive()?
             .outbox()?
             .iter()
-            .all(|row| row.state == "queued")
+            .all(|row| row.state.as_str() == "queued")
     );
 
     let mut workspace = bundled_workspace()?;

@@ -323,6 +323,31 @@ shows once there is one, and the top bar and status line join it as a frame.
 - For a window that isn't in the bar, ask its chat to keep it there; the app
   asks you first. A kept app stays after its chat is deleted, as its window was.
 - A plugin's mod of `region = "activity"` is above the line from the start.
+- An app can open another: a window publishes `{ app = "<id>" }`, or
+  `{ saved = "<id>" }` for a saved UI, on the topic `simple/go`, so an agent
+  can build a hub whose cards open the others. The app opened has a **←**
+  button back to where it came from (`{ back = true }` does the same). Only an
+  app or saved UI that is there opens; it never starts a chat
+  (components/app-go).
+- An app can have a chat beside it, the shell's own: a window publishes
+  `{ n = heard + 1, app = "<its mod>", key, show = "side" | "full" | false,
+  context? = { title?, text } }` on `simple/app-chat`, and hears
+  `{ heard, app, show, refused? }` on `simple/app-chat-shown`. The panel opens
+  beside the app, or over it with a **Back to …** button, and closes from its
+  ✕ too. `context` puts words in its box, marked with the app's name, as
+  **Copy scenario** would: you read them, change them and send them. The
+  window never sends a prompt or starts an agent: the panel's chat is the
+  app's own chat, or one the first message you send starts
+  (components/app-chat). `key` is the app's `props.chat_key`, which no other
+  window sees, so none can pass its words off as the app's; it changes after
+  each ask, and as another app is shown.
+- Simple claims `simple:` links. The link button of an app's top bar copies
+  `simple://app/<id>`, and **Copy Link** in a saved UI's menu
+  `simple://saved/<id>`; opened in a browser, a note or a terminal
+  (`open simple://app/…`, `xdg-open` on Linux), it brings Simple forward on
+  that app or saved UI. Anyone can make a link, so a link only opens what is
+  there: it never starts a chat, sends a prompt or changes a setting, and an
+  id that isn't there does nothing.
 
 What is kept, and what you took off, is the same in every window of Simple.
 

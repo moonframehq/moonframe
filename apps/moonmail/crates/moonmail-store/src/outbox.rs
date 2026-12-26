@@ -1,5 +1,5 @@
 use {
-    crate::{Archive, Draft, Error, Result},
+    crate::{Archive, Draft, Error, OutboxState, Result, SentCopyState, SentStatus},
     rusqlite::{OptionalExtension, TransactionBehavior, params},
     serde::Serialize,
 };
@@ -13,13 +13,13 @@ pub struct OutboxItem {
     pub sender: String,
     pub recipients: Vec<String>,
     pub subject: String,
-    pub state: String,
+    pub state: OutboxState,
     pub detail: String,
     pub editable: bool,
-    pub sent_status: String,
+    pub sent_status: SentStatus,
     pub sent_message: Option<moonmail_core::MessageId>,
     pub rfc_id: Option<String>,
-    pub sent_copy_state: String,
+    pub sent_copy_state: SentCopyState,
     pub sent_copy_detail: String,
 }
 
@@ -61,7 +61,7 @@ fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(OutboxItem, String)> {
 
 fn decode((mut item, recipients): (OutboxItem, String)) -> Result<OutboxItem> {
     item.recipients = serde_json::from_str(&recipients)?;
-    item.editable &= matches!(item.state.as_str(), "queued" | "failed");
+    item.editable &= matches!(item.state, OutboxState::Queued | OutboxState::Failed);
     Ok(item)
 }
 
@@ -238,18 +238,16 @@ impl Archive {
                 .query_row([&draft], |r| {
                     Ok((
                         r.get::<_, i64>(0)?,
-                        r.get::<_, String>(1)?,
+                        r.get::<_, OutboxState>(1)?,
                         r.get::<_, Option<String>>(2)?,
                     ))
                 })
                 .optional()?;
             match existing {
                 None => return Ok(draft),
-                Some((id, state, None)) if state == "cancelled" => {
-                    draft = format!("{base}-after-{id}")
-                },
-                Some((_, state, _)) if state == "queued" => return Ok(draft),
-                Some((_, state, _)) if state == "sent" => {
+                Some((id, OutboxState::Cancelled, None)) => draft = format!("{base}-after-{id}"),
+                Some((_, OutboxState::Queued, _)) => return Ok(draft),
+                Some((_, OutboxState::Sent, _)) => {
                     return Err(Error::Invalid("Acceptance was already sent"));
                 },
                 Some(_) => {
@@ -374,8 +372,11 @@ impl Archive {
 
     /// `failed` means the adapter proved the server did not accept the message. Any ambiguity
     /// must be recorded as `unknown`; neither state is retried automatically.
-    pub fn send_result(&self, id: i64, state: &str, detail: &str) -> Result<()> {
-        if !matches!(state, "sent" | "failed" | "unknown") {
+    pub fn send_result(&self, id: i64, state: OutboxState, detail: &str) -> Result<()> {
+        if !matches!(
+            state,
+            OutboxState::Sent | OutboxState::Failed | OutboxState::Unknown
+        ) {
             return Err(Error::Invalid("invalid outbox result"));
         }
         if self.connection.execute(
@@ -420,7 +421,7 @@ impl Archive {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let (state, snapshot): (String, Option<String>) = transaction
+        let (state, snapshot): (OutboxState, Option<String>) = transaction
             .query_row(
                 "SELECT state,draft_json FROM outbox WHERE id=?1",
                 [id],
@@ -428,7 +429,7 @@ impl Archive {
             )
             .optional()?
             .ok_or(Error::NotFound)?;
-        if !matches!(state.as_str(), "queued" | "failed") {
+        if !matches!(state, OutboxState::Queued | OutboxState::Failed) {
             return Err(Error::Invalid("This message cannot return to drafts"));
         }
         let snapshot = snapshot.ok_or(Error::Invalid(

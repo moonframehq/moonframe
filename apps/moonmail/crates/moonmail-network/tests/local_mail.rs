@@ -7,7 +7,7 @@ use {
         SmtpSubmission, Submission, SubmissionFailure, SubmitError, TlsMode, WriteAccess,
         compose_reply, prepare_message_with_attachments, synchronize_cancellable,
     },
-    moonmail_store::{Archive, Draft, DraftAttachment, FileBlobs},
+    moonmail_store::{Archive, Draft, DraftAttachment, FileBlobs, SentCopyState},
     moonmail_test_maild::{ACCOUNTS, Config, Endpoints, PASSWORD, Server},
     std::{path::PathBuf, sync::Arc},
 };
@@ -393,10 +393,10 @@ fn round_trip(fixture: &Fixture, mode: TlsMode, server_sent: bool) -> Result {
     b.observe(&response, MailboxRole::Sent)?;
     for (peer, id) in [(&a, a_outbox), (&b, b_outbox)] {
         let item = Archive::open(peer.root.path())?.outbox_item(id)?;
-        assert_eq!(item.state, "sent");
-        assert_eq!(item.sent_status, "visible");
+        assert_eq!(item.state.as_str(), "sent");
+        assert_eq!(item.sent_status.as_str(), "visible");
         assert_eq!(
-            item.sent_copy_state,
+            item.sent_copy_state.as_str(),
             if server_sent { "server" } else { "verified" }
         );
     }
@@ -449,7 +449,10 @@ fn fastmail_verifies_sent_with_and_without_server_filing() -> Result {
         };
         let (id, raw) = sender.send(&fixture, &draft, true)?;
         let archive = Archive::open(sender.root.path())?;
-        assert_eq!(archive.outbox_item(id)?.sent_copy_state, "verified");
+        assert_eq!(
+            archive.outbox_item(id)?.sent_copy_state.as_str(),
+            "verified"
+        );
         assert_eq!(
             archive.outbox_item(id)?.sent_copy_detail,
             if server_files {
@@ -471,7 +474,7 @@ fn fastmail_verifies_sent_with_and_without_server_filing() -> Result {
         fixture.sync(&sender)?;
         recipient.observe(&raw, MailboxRole::Inbox)?;
         sender.observe(&raw, MailboxRole::Sent)?;
-        assert_eq!(archive.outbox_item(id)?.sent_status, "visible");
+        assert_eq!(archive.outbox_item(id)?.sent_status.as_str(), "visible");
     }
     Ok(())
 }
@@ -512,7 +515,7 @@ fn sent_copy_is_verified_when_header_search_finds_nothing() -> Result {
         );
         let archive = Archive::open(sender.root.path())?;
         let item = archive.outbox_item(id)?;
-        assert_eq!(item.sent_copy_state, "verified");
+        assert_eq!(item.sent_copy_state.as_str(), "verified");
         assert_eq!(
             item.sent_copy_detail,
             if server_files {
@@ -533,7 +536,11 @@ fn check_sent_copy_finds_an_earlier_filing_without_header_search() -> Result {
     let fixture = Fixture::header_search_misses(false)?;
     let sender = fixture.peer(0, TlsMode::Implicit)?;
     let recipient = fixture.peer(1, TlsMode::Implicit)?;
-    for state in ["saved", "confirm", "unknown"] {
+    for state in [
+        SentCopyState::Saved,
+        SentCopyState::Confirm,
+        SentCopyState::Unknown,
+    ] {
         let draft = Draft {
             id: format!("earlier-{state}"),
             account: sender.account.email.clone(),
@@ -563,7 +570,7 @@ fn check_sent_copy_finds_an_earlier_filing_without_header_search() -> Result {
             id,
         )?;
         let item = archive.outbox_item(id)?;
-        assert_eq!(item.sent_copy_state, "verified");
+        assert_eq!(item.sent_copy_state.as_str(), "verified");
         assert_eq!(item.sent_copy_detail, "Filed and verified in IMAP Sent");
         assert_eq!(fixture.session(&sender)?.examine("Sent")?.exists, before);
         assert_eq!(archive.outbox_pending_count()?, 0);
@@ -659,7 +666,7 @@ fn rejected_recipient_allows_draft_recovery_before_any_delivery() -> Result {
     assert!(sender.send(&fixture, &draft, true).is_err());
     let mut archive = Archive::open(sender.root.path())?;
     let item = archive.outbox()?.pop().ok_or("missing rejected entry")?;
-    assert_eq!(item.state, "failed");
+    assert_eq!(item.state.as_str(), "failed");
     assert!(item.detail.contains("550"));
     let recovered = archive.restore_outbox_draft(item.id, "corrected")?;
     assert_eq!(recovered.body, draft.body);
@@ -683,7 +690,7 @@ fn legacy_accepted_copy_can_be_repaired_once_after_reopening() -> Result {
     };
     let (id, raw) = sender.send(&fixture, &draft, true)?;
     let archive = Archive::open(sender.root.path())?;
-    assert_eq!(archive.outbox_item(id)?.sent_copy_state, "server");
+    assert_eq!(archive.outbox_item(id)?.sent_copy_state.as_str(), "server");
     let mut session = fixture.session(&sender)?;
     assert_eq!(session.examine("Sent")?.exists, 0);
     assert_eq!(archive.outbox_pending_count()?, 1);
@@ -699,7 +706,10 @@ fn legacy_accepted_copy_can_be_repaired_once_after_reopening() -> Result {
             &FileBlobs::new(sender.root.path()),
             id,
         )?;
-        assert_eq!(archive.outbox_item(id)?.sent_copy_state, "verified");
+        assert_eq!(
+            archive.outbox_item(id)?.sent_copy_state.as_str(),
+            "verified"
+        );
         assert!(archive.retry_outbox(id).is_err());
         assert_eq!(archive.outbox_pending_count()?, 0);
     }
@@ -746,7 +756,7 @@ fn interrupted_filing_only_observes_remote_state() -> Result {
         );
         assert_eq!(check.is_ok(), server_committed);
         assert_eq!(
-            archive.outbox_item(id)?.sent_copy_state,
+            archive.outbox_item(id)?.sent_copy_state.as_str(),
             if server_committed {
                 "verified"
             } else {
