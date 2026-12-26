@@ -1,8 +1,8 @@
 """What a release of HEAD ships: Moonframe with the apps bundled on it, when
 something in them changed since the last release of either, and each product
-whose own files changed since that product's. Only a published release counts:
-one that failed halfway leaves a tag or a draft, and what it held is still to
-ship.
+whose own files changed since that product's. Only a release in production
+counts: one that failed halfway leaves a tag, a draft or a beta, and what it
+held is still to ship.
 
 Prints `framework=true|false` and `products=[...]` for GITHUB_OUTPUT. A
 product also builds on the framework's crates, but does not follow their
@@ -24,12 +24,12 @@ def last_release(prefix, tags):
     return max(versions, key=versions.get, default=None)
 
 
-def published():
-    """The tags of the releases on GitHub, betas too but not drafts."""
+def in_production():
+    """The tags of GitHub's releases, less its drafts and betas."""
     return subprocess.check_output(
         [ROOT / "scripts/release/gh-api.sh", "--paginate",
          f"repos/{os.environ['GITHUB_REPOSITORY']}/releases?per_page=100",
-         "--jq", ".[] | select(.draft | not) | .tag_name"], text=True).split()
+         "--jq", ".[] | select((.draft or .prerelease) | not) | .tag_name"], text=True).split()
 
 
 def releases(tags, changed):
@@ -51,6 +51,6 @@ def releases(tags, changed):
 
 
 if __name__ == "__main__":
-    framework, products = releases(published(), lambda tag: git_diff_files(tag, "HEAD"))
+    framework, products = releases(in_production(), lambda tag: git_diff_files(tag, "HEAD"))
     print(f"framework={json.dumps(framework)}")
     print(f"products={json.dumps(products, separators=(',', ':'))}")

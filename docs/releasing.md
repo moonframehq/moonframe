@@ -40,7 +40,8 @@ number of `release.yml` as the third: `1.11.0` there goes out as `1.11.57`.
 `Cargo.lock` of each build's checkout, never into a commit. Raise the second
 number for a milestone.
 
-One release runs at a time and is never cancelled. Of the merges that land
+Only merges by the release owner start one; anyone else's ship with the
+owner's next. One release runs at a time and is never cancelled. Of the merges that land
 meanwhile only the newest waits, and its release ships what they all changed.
 
 The workflow:
@@ -48,7 +49,8 @@ The workflow:
 1. runs zizmor on itself, and compares the commit with the last tags to find
    what to release;
 2. waits for CI to pass on that same commit. When CI failed, or a newer merge
-   took its place, the run ends there, and the next one ships both;
+   took its place, the run ends there, and the next one ships both (CI that
+   passes only when re-run is released by the next merge, or `just release`);
 3. builds every package (`package.yml`) and the CycloneDX SBOMs, on hosted
    runners only: CI runs on [our own machines](self-hosted-runners.md) too, so
    nothing it built is shipped;
@@ -71,7 +73,7 @@ The workflow:
 
 When a run fails, re-run its failed jobs, unless a newer release is out: an
 older one refuses to replace it, and stays a beta. The next merge also releases
-whatever has no published release yet. `just release`, on an up-to-date, clean checkout
+whatever is not in production yet. `just release`, on an up-to-date, clean checkout
 of `main`, starts a new run for its HEAD.
 
 Only the signing, attesting and publishing jobs enter the `release`

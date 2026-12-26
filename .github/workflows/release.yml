@@ -30,8 +30,10 @@ permissions: {}
 
 # One at a time, never cancelled half-way through publishing. Of the merges
 # that land meanwhile only the newest waits, and releases what they all did.
+# A merge by anyone but the owner releases nothing (`audit`), so its run stays
+# out of the way of the owner's that waits.
 concurrency:
-  group: release
+  group: release${{ github.triggering_actor != 'penso' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: false
 
 defaults:

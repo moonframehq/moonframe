@@ -12,7 +12,7 @@ import unittest
 from unittest import mock
 
 from plan import PRODUCTS, ROOT, plan
-from release_plan import last_release, published, releases
+from release_plan import in_production, last_release, releases
 
 spec = spec_from_file_location("stamp_version", ROOT / "scripts/release/stamp-version.py")
 stamp_version = module_from_spec(spec)
@@ -55,7 +55,7 @@ class ReleasePlan(unittest.TestCase):
         changed = {"apps-v1.11.42": ["apps/simple/main.luau"]}
         self.assertEqual(releases(tags, lambda tag: changed.get(tag, [])), (True, []))
 
-    def test_only_a_published_release_counts(self):
+    def test_only_a_release_in_production_counts(self):
         with tempfile.TemporaryDirectory() as directory:
             gh = Path(directory, "gh")
             gh.write_text("""#!/bin/bash
@@ -65,7 +65,7 @@ jq -r "${!#}" <<<'[{"tag_name": "v1.11.44", "draft": true, "prerelease": true},
 """)
             gh.chmod(0o755)
             with mock.patch.dict(os.environ, PATH=f"{directory}:{os.environ['PATH']}", GITHUB_REPOSITORY="o/r"):
-                self.assertEqual(published(), ["v1.11.43", "v1.10.0"])
+                self.assertEqual(in_production(), ["v1.10.0"])
 
     def test_what_was_never_released_is(self):
         self.assertEqual(self.plan(tags=[])[0], (True, sorted(PRODUCTS)))
@@ -115,6 +115,11 @@ class Workflow(unittest.TestCase):
                      ".github/workflows/release-product.yml", "scripts/release/gh-api.sh",
                      "scripts/release/stamp-version.py", "scripts/ci/release_plan.py"):
             self.assertTrue(plan([path])["planner"], path)
+
+    def test_a_run_that_releases_nothing_replaces_no_other(self):
+        self.assertIn("github.triggering_actor == 'penso'", self.job(self.RELEASE, "audit"))
+        group = re.search(r"(?m)^  group: (.*)$", self.RELEASE)[1]
+        self.assertEqual(group, "release${{ github.triggering_actor != 'penso' && format('-{0}', github.run_id) || '' }}")
 
     def test_nothing_is_built_before_ci_has_passed(self):
         for name in ("package", "sbom", "products"):
