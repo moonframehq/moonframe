@@ -152,8 +152,9 @@ pub(crate) fn listen(cx: &Context<MoonframeApp>) {
                     {
                         cx.drop_image(picture, None);
                     }
-                    // A slot opened: screens in sight that were refused
-                    // one (see `capture::MOST_SHOWN`) ask again as they draw.
+                    // A slot opened, or a machine that gave its up has
+                    // rested: screens in sight that were refused one (see
+                    // `capture::MOST_SHOWN`) ask again as they draw.
                     let waiting: HashSet<EntityId> = STATE.with_borrow(|state| {
                         state
                             .elements

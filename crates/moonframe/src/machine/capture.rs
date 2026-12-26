@@ -200,7 +200,7 @@ pub(crate) fn show(target: &Target, fps: Option<f32>, events: &UnboundedSender<E
         .is_none_or(|shared| !lock(&shared.inner).running);
     if fps.is_some() && idle {
         let mut resting = lock(&RESTING);
-        if let Err(reason) = make_room(&machines, &mut resting, target, Instant::now()) {
+        if let Err(reason) = make_room(&machines, &mut resting, target, Instant::now(), events) {
             return Snapshot {
                 frame: None,
                 size: (0, 0),
@@ -229,12 +229,14 @@ pub(crate) fn show(target: &Target, fps: Option<f32>, events: &UnboundedSender<E
 /// Whether a worker may start for `target` at `now`, or why not: fewer
 /// than [`MOST_SHOWN`] run, counting those yet to exit. When all run, one
 /// failing gives up its place: it ends, and the screens refused one ask
-/// again as it does (see `Event::Stopped`), while it rests for [`REST`].
+/// again as it does (see `Event::Stopped`), while it rests for [`REST`]; its
+/// own screens ask again once that is over.
 fn make_room(
     machines: &HashMap<Target, Arc<Shared>>,
     resting: &mut HashMap<Target, Instant>,
     target: &Target,
     now: Instant,
+    events: &UnboundedSender<Event>,
 ) -> Result<(), String> {
     resting.retain(|_, until| *until > now);
     let full = format!("{MOST_SHOWN} machines are already shown; close one to see this one");
@@ -263,6 +265,14 @@ fn make_room(
         return Err(full);
     };
     resting.insert(shown.clone(), now + REST);
+    let (rested, events) = (shown.clone(), events.clone());
+    // One wake per machine pushed out, never a poll.
+    let _ = thread::Builder::new()
+        .name("machine-rest".to_owned())
+        .spawn(move || {
+            thread::sleep(REST);
+            let _ = events.unbounded_send(Event::Stopped(rested));
+        });
     let mut inner = lock(&failing.inner);
     inner.evicted = true;
     inner.status = Status::Unavailable(format!("{full}, as this one isn't answering"));
@@ -630,6 +640,7 @@ mod tests {
             (named(name), shared)
         };
         let now = Instant::now();
+        let (events, _heard) = futures::channel::mpsc::unbounded();
         let mut resting = HashMap::new();
         let mut machines: HashMap<_, _> = (1..MOST_SHOWN)
             .map(|n| shown(&format!("live-{n}"), Status::Live))
@@ -639,10 +650,10 @@ mod tests {
         let new = named("new");
         // All places taken: the failing one is told to end, and the new one
         // waits for it.
-        assert!(make_room(&machines, &mut resting, &new, now).is_err());
+        assert!(make_room(&machines, &mut resting, &new, now, &events).is_err());
         assert_eq!(lock(&failing.inner).next(now, now), Next::Stop);
         // Still counted until it ends; nothing else is pushed out meanwhile.
-        assert!(make_room(&machines, &mut resting, &new, now).is_err());
+        assert!(make_room(&machines, &mut resting, &new, now, &events).is_err());
         assert!(
             machines
                 .values()
@@ -652,10 +663,10 @@ mod tests {
         );
         lock(&failing.inner).stopped();
         machines.remove(&bad);
-        assert!(make_room(&machines, &mut resting, &new, now).is_ok());
+        assert!(make_room(&machines, &mut resting, &new, now, &events).is_ok());
         // The one that left can't take a place back until it has rested.
-        assert!(make_room(&machines, &mut resting, &bad, now).is_err());
-        assert!(make_room(&machines, &mut resting, &bad, now + REST).is_ok());
+        assert!(make_room(&machines, &mut resting, &bad, now, &events).is_err());
+        assert!(make_room(&machines, &mut resting, &bad, now + REST, &events).is_ok());
     }
 
     #[test]
