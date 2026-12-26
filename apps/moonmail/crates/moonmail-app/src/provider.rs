@@ -113,10 +113,14 @@ mod security;
 mod session_search;
 #[path = "provider_settings.rs"]
 mod settings;
+#[path = "provider_snapshot.rs"]
+mod snapshot;
 #[path = "provider_spamsieve.rs"]
 mod spamsieve;
 #[path = "provider_sync.rs"]
 mod sync;
+#[path = "provider_tick.rs"]
+mod tick;
 #[path = "provider_toolbar.rs"]
 mod toolbar;
 #[path = "provider_workers.rs"]

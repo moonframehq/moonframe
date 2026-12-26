@@ -392,8 +392,7 @@ end
 -- Takes back what the window of that number may use, and drops the documents
 -- it shared: its chat is gone, or a new one has its number.
 local function revoke(sends: { any }, number: number?): { any }
-	for _, name in if number then { "accounts", "msgvault" } else {} do table.insert(sends, { to = `provider:{name}`, msg = { revoke = `window-{number}` } }) end
-	if number then table.insert(sends, { to = "provider:shared", msg = { forget = `window-{number}` } }) end
+	for _, name in if number then { "accounts", "boards", "msgvault", "shared" } else {} do table.insert(sends, { to = `provider:{name}`, msg = { [if name == "shared" then "forget" else "revoke"] = `window-{number}` } }) end
 	return sends
 end
 

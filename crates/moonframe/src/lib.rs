@@ -109,6 +109,11 @@ mod persist;
 mod placement;
 mod plugin_icon;
 mod plugins_window;
+#[cfg_attr(
+    not(any(feature = "acp", feature = "chat")),
+    path = "presence_left_out.rs"
+)]
+mod presence;
 mod privacy;
 mod profiles;
 mod project;

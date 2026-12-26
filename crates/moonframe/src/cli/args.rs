@@ -21,6 +21,8 @@ Usage: moonframe [OPTIONS] [DIR]
                                          install and share mods; see `mod help`
        moonframe [--user DIR] app <COMMAND>
                                          install whole apps as profiles; see `app help`
+       moonframe [--user DIR] [--profile NAME] config KEY true|false
+                                         set a flag declared by this app
        moonframe [--user DIR] [--profile NAME] history [COMMAND]
                                          undo and redo changes to your folder;
                                          see `history help`
@@ -105,6 +107,8 @@ pub(super) enum Command {
     Apps(Vec<String>),
     /// `bundle`, to bundle an app on the library.
     Bundle(Vec<String>),
+    /// `config`, to set an app preference.
+    Config(Vec<String>),
     /// `doctor`, to find broken files in the folder.
     Doctor(Vec<String>),
     /// `history`, to undo changes to the folder.
@@ -134,7 +138,7 @@ impl Command {
             | Self::Mockup(_)
             | Self::Variants(_)
             | Self::Init(_) => true,
-            Self::Bundle(_) | Self::Panes(_) => false,
+            Self::Bundle(_) | Self::Config(_) | Self::Panes(_) => false,
         }
     }
 }
@@ -210,6 +214,9 @@ pub(super) fn parse_args(
             },
             "mod" | "mods" if builtin.is_none() => {
                 command = Some(Command::Packages(args.by_ref().collect()));
+            },
+            "config" if builtin.is_none() => {
+                command = Some(Command::Config(args.by_ref().collect()));
             },
             "history" if builtin.is_none() => {
                 command = Some(Command::History(args.by_ref().collect()));
@@ -371,5 +378,6 @@ mod tests {
         assert!(opens(&["--background"]));
         assert!(!opens(&["--check"]));
         assert!(!opens(&["pane", "list"]));
+        assert!(!opens(&["config", "show_unread_count", "true"]));
     }
 }

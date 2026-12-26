@@ -588,7 +588,7 @@ impl Terminals {
         self.focused(window).is_some()
     }
 
-    fn focused(&self, window: &Window) -> Option<(String, Rc<TerminalView>)> {
+    pub(crate) fn focused(&self, window: &Window) -> Option<(String, Rc<TerminalView>)> {
         self.views
             .iter()
             .find(|(_, view)| view.focus.is_focused(window))

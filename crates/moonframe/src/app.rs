@@ -147,6 +147,8 @@ pub(crate) struct MoonframeApp {
     pub(crate) drag: bool,
     /// Picking an element for an agent, and what was picked.
     pub(crate) inspector: Inspector,
+    /// The agents at work in this window, which it shows.
+    pub(crate) presence: crate::presence::Presence,
     /// The stylesheet's and providers' problems: open, or dismissed.
     problem_state: problems::Problems,
     /// What the window hits, written for `--check` (see `crate::live`).
@@ -405,6 +407,7 @@ impl MoonframeApp {
             asked: chrome,
             drag: false,
             inspector: Inspector::default(),
+            presence: crate::presence::Presence::default(),
             problem_state: problems::Problems::default(),
             live: crate::live::Live::new(folders.user.is_some(), joined.id, watcher.is_some()),
             chosen: String::new(),

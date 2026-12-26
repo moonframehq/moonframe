@@ -107,6 +107,7 @@ mod scrollbar;
 mod scrolled_children;
 mod semantic;
 mod sent_window;
+mod shared_board;
 mod shell;
 mod sign_in;
 mod simple;

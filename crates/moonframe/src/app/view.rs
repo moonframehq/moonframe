@@ -61,11 +61,14 @@ impl Render for MoonframeApp {
             .then(|| self.inspector.sink())
             .flatten();
         let inspecting = sink.is_some();
+        let spots = self.presence.wanted(&self.workspace);
         let layers = self.views.layers().clone();
         layers.begin();
         // Drawn as a cached view, everything in it is drawn again with it.
-        self.cached
-            .begin(window.viewport_size(), inspecting || layers.replayed());
+        self.cached.begin(
+            window.viewport_size(),
+            inspecting || !spots.is_empty() || layers.replayed(),
+        );
         self.inputs.begin_frame(window.window_handle().window_id());
         self.browsers.draw_in(window.window_handle().window_id());
         let docked = self.devtools_docked();
@@ -92,6 +95,7 @@ impl Render for MoonframeApp {
         )
         .with_browsers(&mut self.browsers)
         .with_views(&mut self.views)
+        .with_spots(spots)
         .layering()
         .with_keyed(&last_keyed)
         .with_cached(&mut self.cached)
@@ -167,6 +171,7 @@ impl Render for MoonframeApp {
         } else {
             self.inspector_catcher(None, cx).into_iter().collect()
         };
+        let presence = self.presence_layer(window, cx);
         let toast = self.toast.as_ref().map(|(id, message)| {
             let notice = self
                 .toast_notice
@@ -216,11 +221,17 @@ impl Render for MoonframeApp {
             .font_family(theme.font_family.clone())
             .text_size(theme.font_size)
             .relative()
+            .capture_any_mouse_down(cx.listener(|app, event: &MouseDownEvent, _, cx| {
+                if app.presence.pressed(event.position) {
+                    app.user_took_over(cx);
+                }
+            }))
             // The shell takes what the branch bar leaves.
             .child(div().flex_1().min_h_0().child(body))
             .children(crate::branch_bar::label().map(crate::branch_bar::render))
             .children(problems)
             .children(layers)
+            .children(presence)
             .children(toast)
             .child(crate::browser::presenter(pages))
             .child(crate::video::sweep())
