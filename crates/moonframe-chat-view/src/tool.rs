@@ -38,22 +38,16 @@ pub(crate) fn running(status: ToolStatus) -> bool {
     matches!(status, ToolStatus::Pending | ToolStatus::InProgress)
 }
 
-/// `tool` as its line shows it; `steps` are the calls a sub-agent made
-/// under it, oldest first.
-pub(crate) fn view(tool: &Tool, steps: &[&Tool], limits: &Limits, key: String) -> ToolView {
-    let mut files = Vec::new();
-    let mut output = None;
-    for item in &tool.content {
-        match item {
-            ToolContent::Diff { new, old, path } => {
-                files.push(change(path, old.as_deref(), new, limits));
-            },
-            ToolContent::Text { text } if !text.trim().is_empty() => output = Some(text.as_str()),
-            ToolContent::Text { .. } => {},
-            ToolContent::Image { .. } | ToolContent::Terminal { .. } => {},
-        }
-    }
-    // Files a call names but whose change it does not carry.
+/// The files `tool` changed, or names without carrying their change.
+pub(crate) fn files(tool: &Tool, limits: &Limits) -> Vec<FileChange> {
+    let mut files: Vec<FileChange> = tool
+        .content
+        .iter()
+        .filter_map(|item| match item {
+            ToolContent::Diff { new, old, path } => Some(change(path, old.as_deref(), new, limits)),
+            _ => None,
+        })
+        .collect();
     if files.is_empty()
         && matches!(
             tool.kind,
@@ -67,6 +61,22 @@ pub(crate) fn view(tool: &Tool, steps: &[&Tool], limits: &Limits, key: String) -
             new: false,
         }));
     }
+    files
+}
+
+/// `tool` as its line shows it, with the `files` it changed; `steps` are
+/// the calls a sub-agent made under it, oldest first.
+pub(crate) fn view(
+    tool: &Tool,
+    steps: &[&Tool],
+    files: Vec<FileChange>,
+    limits: &Limits,
+    key: String,
+) -> ToolView {
+    let output = tool.content.iter().rev().find_map(|item| match item {
+        ToolContent::Text { text } if !text.trim().is_empty() => Some(text.as_str()),
+        _ => None,
+    });
     let running_step = steps
         .iter()
         .rev()

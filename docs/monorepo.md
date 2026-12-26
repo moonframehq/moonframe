@@ -101,9 +101,9 @@ workflows. An unexpected skip fails the gate.
 | Packaging | Relevant product or framework packages and platform families; on a pull request, macOS only with the `package-macos` label |
 | Dependency manifests or locks | Relevant advisory checks alongside applicable builds |
 
-A pull request leaves macOS packages to `main`, which builds them after the
-merge and before a release: an organization gets five hosted macOS jobs at
-once, and pull requests' packages kept `main`'s waiting. To build them before
+`main` packages nothing in CI: the release each merge gets does. A pull request
+leaves macOS packages to that release too: an organization gets five hosted
+macOS jobs at once, and packages kept whole runs waiting. To build them before
 merging, add the `package-macos` label, then push or re-run all jobs; adding
 the label alone starts nothing. `just ci-plan` lists them either way.
 
@@ -144,23 +144,20 @@ before shipping. Without the corresponding signing variables the macOS
 and Windows packages lack platform signing. Moonmail uses an ad hoc Mac
 signature, and its hosted package omits the optional Google desktop client.
 
-Releases are automatic: when CI passes on a main commit that changed
-files under `apps/<name>/`, its own run calls
-[release-products.yml](../.github/workflows/release-products.yml), which
-releases each such app whose version has no `<name>-v<version>` tag yet.
-A merge while that run is going does not stop it, and a commit whose run
-was replaced or failed is released by the next passing run.
-Bump the version in the same pull request to ship a
-change; without a bump the run only leaves a notice. Each app goes through
-[release-product.yml](../.github/workflows/release-product.yml): a macOS
-`.dmg`, a Windows `.zip` and setup `.exe`, and Linux `.tar.gz` archives.
+Each merge to `main` that changes a product's own files under `apps/<name>/`
+releases it, once CI has passed on that commit:
+[release.yml](../.github/workflows/release.yml) compares the commit with the
+product's last tag and calls
+[release-product.yml](../.github/workflows/release-product.yml), which builds
+a macOS `.dmg`, a Windows `.zip` and setup `.exe`, and Linux `.tar.gz`
+archives, publishes them as a beta, and promotes it to production. A change to
+the framework alone releases Moonframe and its bundled apps, not the products:
+it reaches a product with that product's next change.
 
-To release by hand, for example after a push the automatic run missed,
-the release owner can run `just release-product moonmap` from a checkout of
-main's HEAD. This dispatches the same **publishing** workflow. It checks the
-revision, packages one product, creates checksums, Sigstore bundles and
-provenance, verifies the draft downloads, then publishes the product's own
-version tag.
+Nobody bumps a version to release. The crates state its first two numbers, and
+the last is the Release workflow's run number: `0.1.0` in the manifests goes
+out as `0.1.57`. Raise the second number for a milestone. See
+[releasing.md](releasing.md) for the whole order and what to do when one fails.
 
 ## Verification
 

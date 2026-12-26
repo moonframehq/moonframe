@@ -21,6 +21,8 @@ use {
 };
 
 // keep-sorted start
+#[path = "provider_account_actions.rs"]
+mod account_actions;
 #[path = "provider_account_settings.rs"]
 mod account_settings;
 #[path = "provider_accounts.rs"]
@@ -68,10 +70,14 @@ mod junk;
 mod keywords;
 #[path = "provider_lifecycle.rs"]
 mod lifecycle;
+#[path = "provider_list_actions.rs"]
+mod list_actions;
 #[path = "provider_listing.rs"]
 mod listing;
 #[path = "provider_lists.rs"]
 mod lists;
+#[path = "provider_mail_operations.rs"]
+mod mail_operations;
 #[path = "provider_mailboxes.rs"]
 mod mailboxes;
 #[path = "provider_navigation.rs"]

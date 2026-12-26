@@ -43,6 +43,7 @@ mod diagram_board;
 mod diagram_editor;
 mod dictation;
 mod document;
+mod draw_it_plugin;
 mod drawn_text;
 mod elements;
 mod entries;

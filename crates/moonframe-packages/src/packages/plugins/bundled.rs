@@ -676,6 +676,7 @@ access = "Web requests to Open-Meteo"
             "Commonplace",
             "Countdown",
             "Crew",
+            "Draw It",
             "Focus Timer",
             "Notes",
             "Simple Threads",

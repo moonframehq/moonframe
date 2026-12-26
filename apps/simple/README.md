@@ -224,6 +224,8 @@ not installed, with the first agent that is.
   packages, with the code behind each. The agent hears an answer when it looks at the window: a window can't write in a chat.
 - With the [Excalidraw plugin](../../examples/plugins/excalidraw), ask for a sketch and the
   agent draws it in Excalidraw, where you draw too.
+- With the [Draw It plugin](../../examples/plugins/draw-it), draw the window in
+  the activity bar and its chat's agent builds it.
 - The map's "Go to My Location" button, under its zoom buttons, asks macOS
   where you are on each click, and marks it on the map. The position is not
   saved, and only the map of a chat's window hears it (`providers/location`). The button shows

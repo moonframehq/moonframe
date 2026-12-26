@@ -1,0 +1,78 @@
+"""Which files moonframe.dev/download/ leads to: website/tools/downloads.py."""
+from pathlib import Path
+import sys
+import unittest
+
+from plan import PRODUCTS, ROOT, plan
+
+sys.path.insert(0, str(ROOT / "website/tools"))
+import downloads  # noqa: E402
+
+GITHUB = "https://github.com/moonframehq/moonframe/releases"
+APPS = [{"name": "simple", "title": "Simple", "windows": False},
+        {"name": "t3-overview", "title": "T3 Overview", "windows": True}]
+
+
+def release(tag, *stems, live=True, targets=downloads.TARGETS.values()):
+    version = tag.rsplit("v", 1)[1]
+    return {"tag": tag, "live": live, "assets": [f"{stem}-{version}-{target}" for stem in stems for target in targets]}
+
+
+class Downloads(unittest.TestCase):
+    def links(self, *releases):
+        rows = [line.split() for line in downloads.redirects(APPS, releases)]
+        self.assertEqual({code for _, _, code in rows}, {"302"})
+        return {source: target for source, target, _ in rows}
+
+    def test_the_highest_version_wins(self):
+        links = self.links(release("apps-v1.9.0", "Simple"), release("apps-v1.11.43", "Simple"),
+                           release("apps-v1.11.5", "Simple"), release("v2.0.0", "Simple"))
+        self.assertEqual(links["/download/simple/mac"],
+                         f"{GITHUB}/download/apps-v1.11.43/Simple-1.11.43-universal-apple-darwin.dmg")
+        self.assertEqual(links["/download/simple/notes"], f"{GITHUB}/tag/apps-v1.11.43")
+
+    def test_drafts_and_betas_are_not_offered(self):
+        links = self.links(release("apps-v1.11.43", "Simple"), release("apps-v1.11.51", "Simple", live=False))
+        self.assertIn("/apps-v1.11.43/", links["/download/simple/mac"])
+        with self.assertRaises(SystemExit):
+            self.links(release("apps-v1.11.51", "Simple", live=False))
+
+    def test_a_missing_file_comes_from_the_last_release_that_has_it(self):
+        mac = [downloads.TARGETS["mac"]]
+        links = self.links(release("apps-v1.11.43", "Simple"), release("apps-v1.11.51", "Simple", targets=mac))
+        self.assertIn("/apps-v1.11.51/", links["/download/simple/mac"])
+        self.assertIn("/apps-v1.11.43/", links["/download/simple/linux"])
+        # Never released: the newest release's page, not a missing file.
+        self.assertEqual(links["/download/t3-overview/mac"], f"{GITHUB}/tag/apps-v1.11.51")
+
+    def test_windows_only_for_apps_that_run_on_it(self):
+        links = self.links(release("apps-v1.11.43", "Simple", "T3-Overview"))
+        self.assertNotIn("/download/simple/windows", links)
+        self.assertTrue(links["/download/t3-overview/windows"].endswith("/T3-Overview-1.11.43-x86_64-pc-windows-msvc-setup.exe"))
+
+    def test_products_follow_their_own_releases(self):
+        self.assertEqual(set(downloads.PRODUCTS), set(PRODUCTS))
+        apps = release("apps-v1.11.43", "Simple")
+        links = self.links(apps)
+        self.assertEqual(links["/download/moonmail/mac"], GITHUB)
+        self.assertIn("/moonmap/releases/download/v1.0.1/", links["/download/moonmap/mac"])
+        links = self.links(apps, release("moonmail-v0.1.51", "Moonmail"), release("moonmap-v1.0.51", "Moonmap"))
+        for name, version in (("moonmail", "0.1.51"), ("moonmap", "1.0.51")):
+            self.assertEqual(links[f"/download/{name}/mac"], f"{GITHUB}/download/{name}-v{version}/"
+                             f"{name.capitalize()}-{version}-universal-apple-darwin.dmg")
+
+    def test_every_link_on_the_pages_has_a_redirect(self):
+        # The pages are generated from the same names; these are written by hand.
+        links = self.links(release("apps-v1.11.43", "Simple"))
+        page = (Path(ROOT) / "website/site/moonmail/index.html").read_text()
+        used = {part.split('"')[0] for part in page.split('href="')[1:] if part.startswith("/download/")}
+        self.assertEqual(len(used), 6)
+        self.assertLessEqual(used, set(links))
+
+    def test_a_change_to_the_links_runs_these_tests(self):
+        for name in ("apps", "downloads"):
+            self.assertTrue(plan([f"website/tools/{name}.py"])["planner"], name)
+
+
+if __name__ == "__main__":
+    unittest.main()

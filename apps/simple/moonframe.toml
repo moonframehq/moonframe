@@ -12,6 +12,7 @@ plugins = [
   "../../examples/plugins/commonplace",
   "../../examples/plugins/countdown",
   "../../examples/plugins/crew",
+  "../../examples/plugins/draw-it",
   "../../examples/plugins/focus-timer",
   "../../examples/plugins/notes",
   "../../examples/plugins/usage",

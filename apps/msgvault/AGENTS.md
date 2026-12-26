@@ -45,7 +45,7 @@ archive.
 
 ## Releases
 
-Run `just release-product msgvault` from the root. See `../../docs/monorepo.md`. A release binary runs the app compiled
+Each merge to `main` that changes msgvault releases it. See `../../docs/monorepo.md`. A release binary runs the app compiled
 into it (`AppFiles`); only one running from this checkout's `target/` reads
 `app/` live. Keep workflow actions pinned by SHA and check them with
 `just audit`.
