@@ -468,6 +468,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`chat-actions`](#chat-actions) | Data | `agent-chat` draws it; use it under the field of a chat of your own. In a small window `chat-box` has its own. |
 | [`chat-box`](#chat-box) | Data | `agent-chat { compact = true }` draws it; use it for a chat of your own in a small window. For a box with the agent's name and larger controls use `composer`. |
 | [`chat-controls`](#chat-controls) | Data | Under the composer of an agent conversation from `app.chat`, or where a mod starts one with a model the user picks; `agent-chat` draws it already. For one choice of your own use `dropdown`; for a page of settings use `settings-row`. |
+| [`chat-earlier`](#chat-earlier) | Data | The top of a chat of your own on the `chat` provider, above its view's first row; `agent-chat` draws it already. |
 | [`chat-empty`](#chat-empty) | Data | `agent-chat` draws it; use it over a composer of your own. |
 | [`chat-files`](#chat-files) | Data | Over a chat's box; `agent-chat` draws it already. Its messages go to the module that draws it. |
 | [`chat-machine`](#chat-machine) | Data | In a composer of your own that starts chats on the `chat` provider; `agent-chat` draws it with `machines = true`. |
@@ -2487,6 +2488,30 @@ chat_box { typed = true, usage = { cost = "$0.10", percent = 7, text = "14.1k / 
 local chat_controls = use "chat-controls"
 
 chat_controls { controls = { effort = { choices = { { id = "auto", name = "Auto" }, { id = "high", name = "High" } }, current = "auto", current_name = "Auto", id = "effort", kind = "select", name = "Effort", send = "setting" }, mode = { choices = { { id = "default", name = "Ask first" }, { id = "plan", name = "Plan" } }, current = "default", current_name = "Ask first", id = "mode", kind = "select", name = "Mode", send = "mode" }, model = { choices = { { id = "opus", name = "Opus 5.5" }, { id = "haiku", name = "Haiku 5.5" } }, current = "opus", current_name = "Opus 5.5", id = "model", kind = "select", name = "Model", send = "setting" }, settings = {  } } }
+```
+
+#### `chat-earlier`
+
+**Chat Earlier.** The messages of a long chat from before those its view keeps, read back a page at a time with Show earlier; only the last pages read stay drawn.
+
+**When:** The top of a chat of your own on the `chat` provider, above its view's first row; `agent-chat` draws it already.
+
+| Prop | Meaning |
+| --- | --- |
+| `chat` | the chat's id |
+| `first` | the key of the first row the chat's view has: those before it are asked for |
+| `hidden` | the view's `hidden`: how many rows it left out |
+| `id` | the instance's id, made from the chat's |
+| `link` | a link clicked sends `{ msg = "link", url }` to the module that draws it, instead of opening |
+| `to` | who is asked, `provider:chat` unless set |
+| `truncated` | the view's `truncated`: the chat itself let go of older ones |
+
+**Styles:** `.chat-earlier`
+
+```lua
+local chat_earlier = use "chat-earlier"
+
+chat_earlier { chat = "demo", first = "e61", hidden = 60, id = "example" }
 ```
 
 #### `chat-empty`

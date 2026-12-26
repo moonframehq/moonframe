@@ -6329,6 +6329,17 @@ type UseChatControlsProps = {
 	read open: string?,
 	read compact: boolean?,
 }
+type UseChatEarlierPage = any
+type UseChatEarlierState = any
+type UseChatEarlierProps = {
+	read id: string?,
+	read chat: string,
+	read first: string,
+	read hidden: number?,
+	read truncated: boolean?,
+	read link: boolean?,
+	read to: string?,
+}
 type UseChatEmptySuggestion = any
 type UseChatEmptyProps = {
 	read title: string?,
@@ -9548,6 +9559,7 @@ type UseProps = {
 	["chat-box"]: UseChatBoxProps,
 	["chat-composer"]: UseChatComposerProps,
 	["chat-controls"]: UseChatControlsProps,
+	["chat-earlier"]: UseChatEarlierProps,
 	["chat-empty"]: UseChatEmptyProps,
 	["chat-files"]: UseChatFilesProps,
 	["chat-machine"]: UseChatMachineProps,

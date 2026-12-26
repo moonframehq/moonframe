@@ -1,0 +1,116 @@
+//! The rows before those a chat's view keeps, a page at a time, for a reader
+//! who scrolls back: `{ earlier = key, chat }` answers with those before the
+//! row `key` names, oldest first, as `{ chat, rows, more, missing }`. `more`
+//! says whether to ask again, before the first of them, and `missing` that
+//! what came before was not kept.
+//!
+//! The transcript here has the latest entries. What it let go of the chat's
+//! program still has on disk, so past its first entry that is asked, and its
+//! answer comes to the one who asked. No page goes through `app.chat`, which
+//! holds only so many values and is shared again as an answer streams.
+
+use {
+    crate::{Phase, State, lock, room, send, send_command},
+    herdr_chat_protocol::{Command, CommandId, Entry, EntryId},
+    moonframe_chat_view::{Limits, Page, page},
+    moonframe_providers::Handle,
+    serde_json::{Value, json},
+    std::sync::Mutex,
+};
+
+/// What a page has of each row. A message holds only so many values, and a
+/// group of calls takes the most.
+const LIMITS: Limits = Limits {
+    rows: 60,
+    answer: 64 * 1024,
+    group: 24,
+    ..Limits::FULL
+};
+/// The values a page's rows may take, of `moonframe_providers::MAX_ENTRIES`.
+const MAX_VALUES: usize = 8_000;
+/// The most entries asked of the program at a time.
+const ENTRIES: u32 = 200;
+
+/// Answers with the rows before `message`'s, or asks the chat's program for
+/// them, which [`arrived`] then answers with.
+pub(crate) fn ask(
+    shared: &Mutex<State>,
+    (from, owner): (&str, &str),
+    message: &Value,
+) -> Result<Option<Value>, String> {
+    let text = |key: &str| message.get(key).and_then(Value::as_str);
+    let id = text("chat").unwrap_or_default();
+    let before = text("earlier")
+        .and_then(|key| key.strip_prefix('e')?.parse().ok())
+        .map(EntryId)
+        .ok_or("which row?")?;
+    let mut state = lock(shared);
+    let chat = state
+        .chat(id)
+        .filter(|chat| chat.owner == owner)
+        .ok_or("no such chat")?;
+    let told = chat.told().ok_or("the chat is not ready yet")?;
+    let page = page(&told.entries, before, told.truncated, &LIMITS);
+    let truncated = told.truncated;
+    if !page.rows.is_empty() {
+        let more = page.more || truncated;
+        return Ok(Some(answer(id, page, more, false)));
+    }
+    if !truncated || chat.phase != Phase::Live {
+        return Ok(Some(answer(id, page, false, truncated)));
+    }
+    let command = Command::LoadHistory {
+        before,
+        limit: ENTRIES,
+    };
+    let reply = message
+        .get("id")
+        .cloned()
+        .unwrap_or_else(|| json!("earlier"));
+    send_command(&mut state, from, id, command, (reply, "earlier"))
+}
+
+/// Answers whoever asked for the page of older `entries` that came.
+pub(crate) fn arrived(
+    state: &mut State,
+    host: &Handle,
+    command: CommandId,
+    entries: &[Entry],
+    has_more: bool,
+    trimmed: bool,
+) {
+    let Some(pending) = state.pending.remove(&command) else {
+        return;
+    };
+    let page = page(entries, EntryId(u64::MAX), has_more, &LIMITS);
+    // Asking again with nothing older to name would only answer the same.
+    let more = (page.more || has_more) && !page.rows.is_empty();
+    let mut answer = answer(&pending.chat, page, more, trimmed && !more);
+    answer["reply"] = pending.reply;
+    answer["action"] = json!(pending.action);
+    answer["ok"] = json!(true);
+    send(host, &pending.to, &answer);
+}
+
+fn answer(chat: &str, page: Page, more: bool, missing: bool) -> Value {
+    let mut left = MAX_VALUES;
+    let mut rows: Vec<Value> = Vec::new();
+    let count = page.rows.len();
+    for row in page.rows.into_iter().rev() {
+        let row = serde_json::to_value(row).unwrap_or_default();
+        let size = room::values(&row);
+        // The rest comes with the next page.
+        if size > left && !rows.is_empty() {
+            break;
+        }
+        left = left.saturating_sub(size);
+        rows.push(row);
+    }
+    rows.reverse();
+    let more = more || rows.len() < count;
+    json!({ "chat": chat, "rows": rows, "more": more, "missing": missing && !more })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

@@ -18,6 +18,7 @@ pub(crate) const ACTIONS: &[&str] = &[
     // Before `answer`, which one of its messages carries too.
     "tools",
     "tool_output",
+    "earlier",
     "start",
     "warm",
     "prompt",

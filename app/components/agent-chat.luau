@@ -87,6 +87,7 @@ local AGENTS = { "amp", "antigravity", "claude", "codex", "copilot", "cursor", "
 local chat_actions = use "chat-actions"
 local chat_box = use "chat-box"
 local chat_controls = use "chat-controls"
+local chat_earlier = use "chat-earlier"
 local chat_empty = use "chat-empty"
 local chat_files = use "chat-files"
 local chat_machine = use "chat-machine"
@@ -876,11 +877,12 @@ end
 					justify = "center",
 					ui.button { `Show earlier ({earlier})`, small = true, variant = "ghost", msg = "show-earlier" },
 				})
+			elseif chat and rows[1] and not props.view and (earlier > 0 or view.truncated) then
+				local id = `earlier-{chat.id}`
+				-- The rows its view no longer has.
+				table.insert(children, chat_earlier { id = id, chat = chat.id, first = rows[1].key, hidden = earlier, truncated = view.truncated, link = props.link ~= nil, to = props.to })
 			elseif earlier > 0 then
-				table.insert(children, ui.row {
-					justify = "center",
-					ui.text { `{earlier} earlier rows are not kept`, size = "small", tone = "muted" },
-				})
+				table.insert(children, ui.row { justify = "center", ui.text { `{earlier} earlier rows are not kept`, size = "small", tone = "muted" } })
 			end
 			local diagrams = app.diagrams and app.diagrams.diagrams
 			local owners = chat_rows.card_owners(rows, first, diagrams)

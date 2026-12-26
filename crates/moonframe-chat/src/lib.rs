@@ -111,6 +111,8 @@
 //! A starter can read a page of its own chat’s tool result with
 //! `{ tool_output = output_key, chat, page = 0 }`. The reply carries
 //! `text` and `more`. Each page holds up to 4096 Unicode characters.
+//! `{ earlier = key, chat }` reads the rows before the first one it has (see
+//! `earlier`).
 
 // keep-sorted start
 mod asks;
@@ -120,6 +122,7 @@ mod commands;
 mod connection;
 mod copies;
 pub mod copy;
+mod earlier;
 mod examples;
 mod export;
 mod history;
@@ -600,7 +603,8 @@ impl Native for Chats {
                 answer["ok"] = json!(true);
             }
             send(host, from, &answer);
-            if action == "tool_output" {
+            // What it answers with is no part of `app.chat`.
+            if matches!(action, "earlier" | "tool_output") {
                 return;
             }
         }
@@ -714,6 +718,7 @@ impl Chats {
                 )
                 .map(Some)
             },
+            "earlier" => earlier::ask(&self.state, (from, owner), message),
             "look_host" => self.look_host(message),
             "tools" => self.set_tools(host, (from, owner), message),
             "start" => self.start_chat(host, owner, message).map(Some),
