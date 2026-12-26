@@ -92,6 +92,16 @@ pub fn without(text: &str, streaming: bool) -> Cow<'_, str> {
     }
 }
 
+/// Whether [`without`] leaves anything of `text`, mostly read off its first
+/// line: a long chat asks this of each answer it does not show.
+pub(crate) fn speaks(text: &str, streaming: bool) -> bool {
+    let first = text.split('\n').next().unwrap_or_default();
+    if !streaming && !first.trim().is_empty() && !first.contains(MARK) {
+        return true;
+    }
+    !without(text, streaming).is_empty()
+}
+
 fn steps(text: &str) -> Vec<String> {
     let mut steps: Vec<String> = Vec::new();
     if !text.contains(MARK) {

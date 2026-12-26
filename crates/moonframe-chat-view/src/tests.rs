@@ -338,6 +338,20 @@ fn the_queue_keeps_ids_to_unqueue_without_context_frames() {
 }
 
 #[test]
+fn a_cut_chat_still_says_it_was_answered() {
+    let line = Limits {
+        rows: 0,
+        ..Limits::FULL
+    };
+    let fresh = prepare(&transcript(vec![user("hi")]), &line);
+    assert!(!fresh.answered && !fresh.ended);
+    let kinds = vec![user("hi"), agent("yo"), turn(1, TurnEnd::Done, None)];
+    let cut = prepare(&transcript(kinds), &line);
+    assert!(cut.rows.is_empty());
+    assert!(cut.answered && cut.ended);
+}
+
+#[test]
 fn rows_answers_and_groups_stay_within_their_limits() {
     let mut kinds = Vec::new();
     for index in 0..30 {
@@ -601,7 +615,10 @@ fn output_key_is_exposed_only_after_a_tool_finishes() {
     assert_eq!(keys, [None, None, Some("e3"), Some("e4")]);
 }
 
+// keep-sorted start
+mod long;
 mod session;
+// keep-sorted end
 
 #[test]
 fn a_chat_list_reads_the_opening_of_the_last_answer() {
@@ -650,37 +667,6 @@ fn a_chat_list_reads_the_opening_of_the_last_answer() {
     );
     let reply = long.reply.unwrap();
     assert!(reply.ends_with('…') && reply.len() <= 300 + '…'.len_utf8());
-}
-
-/// What preparing a long chat's view costs, the list's preview included:
-/// `cargo test --release -p moonframe-chat-view prepare_cost -- --ignored --nocapture`
-#[test]
-#[ignore = "a timing, run by hand"]
-fn prepare_cost() {
-    const ROUNDS: usize = 300;
-    let answer = "Some **bold** words, a [link](https://example.com), and `code`.\n".repeat(60);
-    for turns in [10, 200] {
-        let mut kinds = Vec::new();
-        for turn in 0..turns {
-            kinds.push(user(&format!("prompt {turn}")));
-            kinds.push(agent(&answer));
-        }
-        let transcript = transcript(kinds);
-        let mut took = Vec::new();
-        for round in 0..ROUNDS + 50 {
-            let started = std::time::Instant::now();
-            std::hint::black_box(prepare(&transcript, &Limits::FULL));
-            if round >= 50 {
-                took.push(started.elapsed());
-            }
-        }
-        took.sort();
-        println!(
-            "{turns} turns: p50 {:?}, p95 {:?}",
-            took[ROUNDS / 2],
-            took[ROUNDS * 95 / 100]
-        );
-    }
 }
 
 #[test]

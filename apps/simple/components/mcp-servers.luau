@@ -303,7 +303,7 @@ return component {
 		local mcp = props.mcp
 		if mcp == nil then
 			-- A build without the `mcp` provider.
-			return ui.row { width = 0, shrink = false }
+			return ui.row { float = "top-left", width = 0, shrink = false }
 		end
 		local rows: { any } = {}
 		for _, server in mcp.servers or {} do

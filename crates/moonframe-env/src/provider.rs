@@ -5,7 +5,7 @@
 use {
     crate::{
         forget, share,
-        var::{MAX_VARS, Scope, Var, check_name, check_value, dotenv},
+        var::{MAX_VARS, Scope, Var, check_name, check_value, dotenv, is_risky},
     },
     moonframe_core::Data,
     moonframe_providers::{Handle, Mods, Native, to_json},
@@ -186,8 +186,12 @@ impl Env {
         // would write over it once it can.
         if let Some(unread) = &self.unread {
             let error = format!("{unread}; unlock the keyring and press Try again");
-            let asked = message["save"].is_object() || message["import"].is_string();
-            return asked.then(|| json!({ "error": error }));
+            if message["import"].is_string() {
+                return Some(answer_to(message, json!({ "error": error })));
+            }
+            return message["save"]
+                .is_object()
+                .then(|| json!({ "error": error }));
         }
         if message["save"].is_object() {
             let before = self.vars.clone();
@@ -208,7 +212,8 @@ impl Env {
             return None;
         }
         if let Some(text) = message["import"].as_str() {
-            return Some(self.import(text, &message["scope"]));
+            let answer = self.import(text, &message["scope"], message["risky"].as_str());
+            return Some(answer_to(message, answer));
         }
         None
     }
@@ -248,6 +253,10 @@ impl Env {
                     .iter_mut()
                     .find(|var| var.id == id)
                     .ok_or_else(|| "that variable is gone".to_owned())?;
+                // Plain, every mod reads it: only who knows it may show it.
+                if var.secret && !secret && value.is_none() {
+                    return Err("type its value again to make it plain".to_owned());
+                }
                 var.name = name;
                 var.secret = secret;
                 var.scope = scope;
@@ -286,7 +295,10 @@ impl Env {
         Ok(id)
     }
 
-    fn import(&mut self, text: &str, scope: &Value) -> Value {
+    /// `risky` says what to do with names a tool may run: `keep` or `leave`
+    /// them; else nothing is imported while there are some, and they are
+    /// named.
+    fn import(&mut self, text: &str, scope: &Value, risky: Option<&str>) -> Value {
         let scope = if scope.is_null() {
             Scope::Everywhere
         } else {
@@ -296,7 +308,23 @@ impl Env {
             }
         };
         let before = self.vars.clone();
-        let (found, mut errors) = dotenv(text);
+        let (mut found, mut errors) = dotenv(text);
+        match risky {
+            Some("keep") => {},
+            Some("leave") => found.retain(|(name, _)| !is_risky(name)),
+            _ => {
+                let mut asks: Vec<&str> = found
+                    .iter()
+                    .map(|(name, _)| name.as_str())
+                    .filter(|name| is_risky(name))
+                    .collect();
+                asks.sort_unstable();
+                asks.dedup();
+                if !asks.is_empty() {
+                    return json!({ "asks": asks });
+                }
+            },
+        }
         let mut imported = 0;
         for (name, value) in found {
             if let Err(error) = check_value(&value) {
@@ -327,6 +355,15 @@ impl Env {
         }
         json!({ "imported": imported, "errors": errors })
     }
+}
+
+/// `answer` with the `request` of the message it is for: the page may have
+/// moved on to another import since.
+fn answer_to(message: &Value, mut answer: Value) -> Value {
+    if !message["request"].is_null() {
+        answer["request"] = message["request"].clone();
+    }
+    answer
 }
 
 impl Drop for Env {

@@ -6,6 +6,7 @@
 local agent_chat = use "agent-chat"
 local asks_bar = use "asks-bar"
 local listing_card = use "listing-card"
+local subagents_pill = use "subagents-pill"
 local simple_remote: any = use "simple-remote"
 local REMOTE: string = simple_remote {}
 
@@ -415,6 +416,25 @@ local function others_ask(service: any, current: string?): boolean
 	return false
 end
 
+-- What is right over the message box: what other chats ask, answered without
+-- leaving this one, and the chat's sub-agents, once it has had any.
+local function above(props: Props, service: any): { any }
+	local rows: { any } = {}
+	if props.launcher then
+		return rows
+	end
+	if others_ask(service, props.chat) then
+		table.insert(rows, asks_bar { id = `asks-{props.seat}`, app = props.app, current = props.chat })
+	end
+	for _, chat in (service and service.chats) or {} do
+		local agents = if chat.id == props.chat and chat.view then chat.view.subagents or {} else {}
+		if #agents > 0 then
+			table.insert(rows, subagents_pill { id = `subagents-{chat.id}`, chat = chat.id, window = props.window, agents = agents, before = chat.view.subagents_before })
+		end
+	end
+	return rows
+end
+
 local function card_of(app: any, id: string?, window: string): any
 	if not (id and app.msgvault and app.msgvault.available) then
 		return nil
@@ -535,8 +555,8 @@ return component {
 			link = props.link,
 			suggested = props.suggested,
 			card = card_of(app, props.chat, window),
-			-- What other chats ask, answered without leaving this one.
-			above = if not props.launcher and others_ask(service, props.chat) then asks_bar { id = `asks-{props.seat}`, app = app, current = props.chat } else nil,
+			above = above(props, service),
+			no_agents = true,
 			suggestions = fitting(offered(props, service), ((app.window and app.window.width) or 680) - 40),
 		}
 	end,

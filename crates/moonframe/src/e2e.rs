@@ -105,6 +105,7 @@ mod settings_pages;
 #[cfg(feature = "shared")]
 mod shared_documents;
 mod simple_drag;
+mod simple_subagents;
 mod spinner;
 mod split_resize;
 mod stack_anchor;

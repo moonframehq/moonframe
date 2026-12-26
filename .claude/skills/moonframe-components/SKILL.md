@@ -2213,7 +2213,7 @@ activity_timeline {
 
 | Prop | Meaning |
 | --- | --- |
-| `above` | an element right over the message box, such as what another chat asks |
+| `above` | elements right over the message box, in a list, such as what another chat asks |
 | `agent` | the agent a new chat starts (default `app.chat.default`); the composer offers the others |
 | `asks` | false where there is no room for a `connect-card`, what the app asks before its agents read an account (default true) |
 | `brief` | text for the agent before the first prompt of a chat it starts, once: what the app is and what it may do; needs no `context`, which goes with every prompt instead |
@@ -2228,6 +2228,7 @@ activity_timeline {
 | `link` | sent to the mod with `url` when a link in an answer is clicked |
 | `machines` | a new chat may start on another of the user's computers (`app.chat.hosts`), picked beside the agent |
 | `modes` | by agent, the mode a new chat starts in unless the user picks another (ids from `app.chat.controls`) |
+| `no_agents` | leave running sub-agents out of the status line, for an app that shows a chat view's `subagents` itself |
 | `placeholder` | the composer's grey text |
 | `remote_brief` | the `brief` of an agent there, as what is said of this computer is not true of it; `{machine}` in it becomes that one's name |
 | `room` | sent when more shows than the empty field on its line (a menu, files, a longer prompt, the chat starting), for a window that opens only as high as that |
@@ -2768,6 +2769,7 @@ chat_rows { shows = true }
 | Prop | Meaning |
 | --- | --- |
 | `chat` | the `app.chat` chat |
+| `no_agents` | sub-agents are neither: the app shows them elsewhere |
 | `open` | sub-agents and shells are listed rather than counted |
 | `toggle` | message sent when their count is clicked; Resume sends `"resume"`, and Try now, under a chat whose computer is away, `"try-now"` |
 
