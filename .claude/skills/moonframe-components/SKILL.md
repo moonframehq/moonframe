@@ -787,7 +787,7 @@ A whole mod using it, with state: `app/components/demos/account-row.luau`.
 | --- | --- |
 | `about` | what signing in is for, in a sentence |
 | `account` | which service this is, for a provider that signs in to several: goes with each message to `to` |
-| `auth` | where it stands: { status = checking \| signed_out \| pending \| verifying \| signed_in \| expired, login?, detail?, picture?, error?, code?, url?, complete_url?, fixed? }; nil reads as checking. `detail` says how it is signed in, `fixed` that it can't sign out here |
+| `auth` | where it stands: { status = checking \| signed_out \| pending \| verifying \| signed_in \| expired, login?, detail?, picture?, error?, code?, url?, complete_url?, manual?, paste?, fixed? }; nil reads as checking. While pending, `manual` says the page is the user's to open, and `paste` that it may give a code to paste here. `detail` says how it is signed in, `fixed` that it can't sign out here |
 | `dismiss` | sent to the drawing mod by a "Not now" button; without it there is none |
 | `done` | sent to the drawing mod, with `login`, once signed in |
 | `icon` | icon name shown while signed out and once signed in without a picture |
@@ -819,6 +819,7 @@ sign_in {
 --   { sign_in = true, method = "browser" }                      a browser or device sign-in
 --   { token = "..." }                                           a pasted token or key
 --   { sign_in = true, method = "fields", fields = { ... } }     a form
+--   { code = "..." }                                            the code its page gave, with `auth.paste`
 --   { use_cli = true }   { cancel = true }   { sign_out = true }
 ```
 
@@ -2231,6 +2232,7 @@ activity_timeline {
 | `remote_brief` | the `brief` of an agent there, as what is said of this computer is not true of it; `{machine}` in it becomes that one's name |
 | `room` | sent when more shows than the empty field on its line (a menu, files, a longer prompt, the chat starting), for a window that opens only as high as that |
 | `sending` | sent to the mod as a first prompt asks for a new chat, before `started` says it did |
+| `setup` | { card, waits? }: an element in place of the empty chat, such as installing the agent it needs; with `waits`, why, nothing is sent meanwhile and the draft stays |
 | `start` | more for the `start` a first prompt sends (such as `seed`), but not for `warm` |
 | `started` | sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, `prompt` to its first words and `state` to what a `seed` keeps |
 | `suggested` | what the app's shell heard on `app/suggested`, { n, text, by }: an installed package's words for the box, which the user sends |

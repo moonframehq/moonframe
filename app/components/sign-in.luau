@@ -132,7 +132,7 @@ return component {
 		["name"] = "the service, as the user knows it",
 		["icon"] = "icon name shown while signed out and once signed in without a picture",
 		["about"] = "what signing in is for, in a sentence",
-		["auth"] = "where it stands: { status = checking | signed_out | pending | verifying | signed_in | expired, login?, detail?, picture?, error?, code?, url?, complete_url?, fixed? }; nil reads as checking. `detail` says how it is signed in, `fixed` that it can't sign out here",
+		["auth"] = "where it stands: { status = checking | signed_out | pending | verifying | signed_in | expired, login?, detail?, picture?, error?, code?, url?, complete_url?, manual?, paste?, fixed? }; nil reads as checking. While pending, `manual` says the page is the user's to open, and `paste` that it may give a code to paste here. `detail` says how it is signed in, `fixed` that it can't sign out here",
 		["methods"] = "the ways in, the best first: { kind = browser | device | token | fields | cli, id?, label?, icon?, about?, help = { label, url }?, placeholder?, fields = { { id, label, placeholder?, secret?, optional? } }? }",
 		["to"] = "the provider that signs in (`provider:<name>`); without it the drawing mod hears the messages, with `account = id`",
 		["account"] = "which service this is, for a provider that signs in to several: goes with each message to `to`",
@@ -178,6 +178,7 @@ sign_in {
 --   { sign_in = true, method = "browser" }                      a browser or device sign-in
 --   { token = "..." }                                           a pasted token or key
 --   { sign_in = true, method = "fields", fields = { ... } }     a form
+--   { code = "..." }                                            the code its page gave, with `auth.paste`
 --   { use_cli = true }   { cancel = true }   { sign_out = true }]],
 
 	init = function(previous: State?)
@@ -234,6 +235,14 @@ sign_in {
 				return tell({ token = values.token })
 			end
 			return tell({ sign_in = true, method = method_id(method), fields = values })
+		elseif msg.paste then
+			local code = secrets.code or ""
+			state.error = nil
+			clear(state)
+			if not string.match(code, "%S") then
+				return state
+			end
+			return tell({ code = code })
 		elseif msg.start then
 			local method = find(props, msg.start)
 			state.error = nil
@@ -321,7 +330,28 @@ sign_in {
 							ui.button { "Copy", icon = "copy", variant = "ghost", small = true, copy = auth.code },
 						},
 					}
-					else ui.text { `Finish signing in to {name} in your browser, then come back here.`, wrap = true },
+					else ui.text {
+						if auth.manual then `Open the page, sign in to {name}, then come back here.` else `Finish signing in to {name} in your browser, then come back here.`,
+						wrap = true,
+					},
+				auth.paste and ui.column {
+					gap = "small",
+					ui.text { "If the page gives you a code, paste it here:", class = "sign-in-label" },
+					ui.row {
+						gap = "small",
+						align = "center",
+						ui.input {
+							id = `code-{state.form}`,
+							value = "",
+							placeholder = "Code",
+							secret = true,
+							grow = true,
+							change = { field = "code", secret = true },
+							submit = { paste = true },
+						},
+						ui.button { "Continue", disabled = not state.typed.code, msg = { paste = true } },
+					},
+				},
 				loading { text = "Waiting for you to approve it…" },
 				error_text,
 				ui.row {
@@ -329,9 +359,9 @@ sign_in {
 					ui.button { "Cancel", variant = "ghost", msg = { stop = true } },
 					ui.spacer(),
 					page and ui.button {
-						if auth.code then `Open {auth.host or name}` else "Open the page again",
+						if auth.code then `Open {auth.host or name}` elseif auth.manual then "Open the page" else "Open the page again",
 						icon = "external-link",
-						variant = if auth.code then "primary" else "outline",
+						variant = if auth.code or auth.manual then "primary" else "outline",
 						to = "app:open",
 						msg = page,
 					},

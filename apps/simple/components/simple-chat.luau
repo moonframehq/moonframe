@@ -4,6 +4,7 @@
 -- the first prompt, what this app is and how to write its window (`brief`).
 
 local agent_chat = use "agent-chat"
+local agent_setup = use "agent-setup"
 local asks_bar = use "asks-bar"
 local listing_card = use "listing-card"
 local simple_remote: any = use "simple-remote"
@@ -464,6 +465,36 @@ local function elsewhere(service: any, id: string?): boolean
 	return false
 end
 
+-- What shows in place of a new chat while this computer has no agent, or one
+-- is being installed or signed in to. Nothing until the provider has looked.
+local function setup_of(service: any, room: any): any
+	local setup = service and service.available ~= false and service.setup
+	if not setup then
+		return nil
+	end
+	local none = #(service.agents or {}) == 0
+	if not (setup.install or setup.sign_in or (none and setup.looked)) then
+		return nil
+	end
+	return {
+		card = agent_setup { id = "setup", service = service, room = room },
+		waits = if none then "Your message is kept: send it once you have an agent." else nil,
+	}
+end
+
+-- What shows right over the message box: the sign-in its agent asks for, and
+-- what other chats ask, answered without leaving this one.
+local function above(props: Props, service: any): any
+	local asks = not props.launcher and others_ask(service, props.chat) and asks_bar { id = `asks-{props.seat}`, app = props.app, current = props.chat }
+	for _, chat in if props.chat and service then service.chats or {} else {} do
+		if chat.id == props.chat and chat.sign_in then
+			local form = agent_setup { id = `sign-in-{props.seat}`, service = service, chat = chat.id, room = props.room }
+			return if asks then ui.column { gap = "small", asks, form } else form
+		end
+	end
+	return asks or nil
+end
+
 return component {
 	title = "Simple Chat",
 	category = "Simple",
@@ -504,12 +535,14 @@ return component {
 			-- the app's windows may have deleted this one.
 			title = if service and not props.loading then "This chat was deleted" else ""
 		end
+		local setup = if props.chat then nil else setup_of(service, props.room)
 		return agent_chat {
 			id = `talk-{props.seat}`,
 			chat = props.chat,
 			compact = true,
 			asks = not props.launcher,
-			warm = props.warm ~= false,
+			-- One started before the user signed in would ask for that again.
+			warm = props.warm ~= false and setup == nil,
 			-- Its own window's folder and no other: once the user lets an
 			-- agent write without asking, that covers its folder, and a mod
 			-- under another name could get the rights a provider grants it.
@@ -535,8 +568,8 @@ return component {
 			link = props.link,
 			suggested = props.suggested,
 			card = card_of(app, props.chat, window),
-			-- What other chats ask, answered without leaving this one.
-			above = if not props.launcher and others_ask(service, props.chat) then asks_bar { id = `asks-{props.seat}`, app = app, current = props.chat } else nil,
+			above = above(props, service),
+			setup = setup,
 			suggestions = fitting(offered(props, service), ((app.window and app.window.width) or 680) - 40),
 		}
 	end,

@@ -5878,6 +5878,7 @@ type UseAgentChatProps = {
 	read suggested: any,
 	read card: { read key: string, read element: any }?,
 	read above: any,
+	read setup: { read card: any, read waits: string? }?,
 	read title: string?,
 	read started: any,
 	read link: any,

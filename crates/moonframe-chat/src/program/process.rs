@@ -5,7 +5,7 @@ use std::process::{Child, Command};
 
 /// Has `command` start in a process group of its own, so it outlives the app
 /// and ends whole, and with no console window on Windows.
-pub(super) fn apart(command: &mut Command) {
+pub(crate) fn apart(command: &mut Command) {
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(command, 0);
     #[cfg(windows)]
@@ -106,7 +106,7 @@ pub(crate) fn end(pid: u32) {
 }
 
 /// Forcefully ends a spawned child, with all it started, and reaps it.
-pub(super) fn kill_and_reap(child: &mut Child) {
+pub(crate) fn kill_and_reap(child: &mut Child) {
     #[cfg(unix)]
     {
         use rustix::process::{Pid, Signal, kill_process_group};
