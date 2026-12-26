@@ -1,5 +1,5 @@
 //! The steps of a tick: what the workers finished is taken in, and what it
-//! changed is published. [`Provider::tick`] says their order.
+//! changed is published. [`Mail::tick`] says their order.
 
 use crate::provider::*;
 
