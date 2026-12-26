@@ -125,11 +125,11 @@ fn gmail_round_trip() -> Result {
             archive.outbox_item(sent.outbox_id),
         )?;
         check(
-            item.state == "sent" && item.sent_status == "visible",
+            item.state.as_str() == "sent" && item.sent_status.as_str() == "visible",
             "Outbox did not reconcile its unique Sent copy",
         )?;
         check(
-            item.sent_copy_state == "server",
+            item.sent_copy_state.as_str() == "server",
             "Gmail unexpectedly requested an IMAP Sent append",
         )?;
     }

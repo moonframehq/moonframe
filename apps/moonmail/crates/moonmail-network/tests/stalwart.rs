@@ -149,7 +149,7 @@ fn two_account_round_trip() -> Result {
         archive.queue_with_message_id(&draft, ALICE, &blobs.put(&raw)?, &envelope, Some(&rfc))?;
     archive.prepare_sent_copy(outbox, false)?;
     transmit_queued(&archive, &write()?, ALICE, outbox, &blobs, &mut a)?;
-    assert_eq!(archive.outbox_item(outbox)?.state, "sent");
+    assert_eq!(archive.outbox_item(outbox)?.state.as_str(), "sent");
     wait_for_sync(&worker, 1)?;
     drop(worker);
     println!("Recipient push verified after frozen outbox submission");
@@ -442,7 +442,7 @@ fn app_account_round_trip() -> Result {
     )?;
     send_queued_with(root, outbox, &auth)?;
     let archive = Archive::open(root)?;
-    assert_eq!(archive.outbox_item(outbox)?.state, "sent");
+    assert_eq!(archive.outbox_item(outbox)?.state.as_str(), "sent");
     drop(archive);
 
     let deadline = Instant::now() + Duration::from_secs(60);
