@@ -447,9 +447,11 @@ impl Folders {
                 // A profile with no app of its own runs the host's.
                 let app = app.or_else(|| self.host.clone());
                 let running = app.as_ref().map(|app| app.path.clone());
-                // Under all of those, what it ships turned on.
+                // What it ships turned on is part of the app: over the user's
+                // packages, so that none takes the place of a mod of it, and
+                // with that what the app's providers let it do.
                 let on = packages::plugins::layers(Some(&own), self.plugins_on());
-                packages.splice(0..0, on.iter().cloned());
+                packages.extend(on.iter().cloned());
                 let roots = Roots::profile(
                     self.builtin.clone(),
                     packages.clone(),
@@ -469,7 +471,7 @@ impl Folders {
                     .map(|user| packages::enabled_layers(user, false).0)
                     .unwrap_or_default();
                 let on = packages::plugins::layers(user.as_deref(), self.plugins_on());
-                packages.splice(0..0, on.iter().cloned());
+                packages.extend(on.iter().cloned());
                 let (builtin, over) = (self.builtin.clone(), packages.clone());
                 let roots = match &self.host {
                     Some(host) => Roots::hosted(builtin, host.clone(), over, user.clone()),

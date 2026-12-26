@@ -131,6 +131,23 @@ class PlanTests(unittest.TestCase):
         self.assertIn("own-chats", plan.entries["mods"])
         self.assertLessEqual({"chats-window", "chats-reader", "chats-table"}, plan.chosen["components"])
 
+    def test_simple_can_be_sealed_with_its_memories_turned_off(self):
+        repo = Path(__file__).resolve().parent.parent
+        folder = self.root / "user/profiles/simple"
+        self.write(folder / "packages.toml", f'''[package."local/simple"]
+url = {json.dumps(str(repo / "apps/simple"))}
+link = true
+[package."local/projects"]
+url = {json.dumps(str(repo / "examples/projects"))}
+link = true
+[package."bundled/memories"]
+url = "memories"
+bundled = true
+enabled = false
+''')
+        plan = Plan(repo / "app", *profile_paths(self.root / "user", "simple"))
+        self.assertNotIn("memories", plan.chosen["providers"] | plan.chosen["features"])
+
     def test_document_capabilities_can_be_requested_explicitly(self):
         for feature in ("math", "syntax"):
             with self.subTest(feature=feature):

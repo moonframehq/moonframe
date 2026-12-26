@@ -1,6 +1,7 @@
 //! Plugins an app ships turned on (`[app] plugins_on`): they run where they
-//! ship, under the user's own packages, so they change with the app and
-//! nothing is copied, installed or asked. Only that the user turned one off
+//! ship, so they change with the app and nothing is copied, installed or
+//! asked: they are reviewed with the app that names them. They go over the
+//! user's packages, so none takes the place of a mod of theirs. Only that the user turned one off
 //! is kept, as an entry of `packages.toml` without a copy.
 
 use {
@@ -151,6 +152,9 @@ mod tests {
         assert!(packages::installed(&own).unwrap().is_empty());
         let updated = packages::update(&own, None, &shipped, &|_| Ok(())).unwrap();
         assert!(updated.is_empty(), "off, it is not copied: {updated:?}");
+        let named = packages::update(&own, Some("brain"), &shipped, &|_| Ok(()));
+        assert!(named.unwrap_err().contains("comes with the app"));
+        assert!(!own.join("packages/bundled/brain").exists());
         assert!(packages::enabled_layers(&own, true).0.is_empty());
 
         set_enabled_with(&own, &shipped, "brain", true).unwrap();
@@ -186,5 +190,71 @@ mod tests {
         fs::create_dir_all(&own).unwrap();
         fs::write(own.join(packages::FILE), "not toml [").unwrap();
         assert!(layers(Some(&own), shipped).is_empty());
+    }
+
+    fn write(dir: &Path, file: &str, text: &str) {
+        let path = dir.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    /// An app with two plugins, one of them on.
+    fn app(dir: &Path) -> PathBuf {
+        let app = dir.join("app");
+        let manifest = "[app]\nname = 'mine'\nplugins = ['./plugins/brain', './plugins/extra']\n\
+                        plugins_on = ['brain']\n";
+        write(&app, "moonframe.toml", manifest);
+        write(&app, "main.luau", "return mod {}");
+        for name in ["brain", "extra"] {
+            let provider = format!("plugins/{name}/providers/{name}/provider.toml");
+            let command = format!("kind = 'process'\ncommand = ['{name}-runs']\n");
+            write(&app, &provider, &command);
+        }
+        app
+    }
+
+    #[test]
+    fn what_an_app_turns_on_is_reviewed_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let contents = Contents::read(&app(dir.path()), "mine").unwrap();
+        let (runs, _) = contents.privileged(&[]);
+        assert_eq!(
+            runs.len(),
+            1,
+            "one still off is asked about later: {runs:?}"
+        );
+        assert!(runs[0].contains("brain-runs"), "{runs:?}");
+    }
+
+    #[test]
+    fn no_package_takes_the_place_of_a_mod_that_ships_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(dir.path());
+        let says =
+            |who: &str| format!("return mod {{ view = function() return ui.text '{who}' end }}");
+        write(&app, "plugins/brain/mods/brain/main.luau", &says("shipped"));
+        let user = dir.path().join("user");
+        let own = crate::paths::profile(&user, "mine");
+        let theirs = dir.path().join("theirs");
+        write(&theirs, "mods/brain/main.luau", &says("installed"));
+        for folder in [&app, &theirs] {
+            packages::link(&own, folder.to_str().unwrap(), &|_| Ok(())).unwrap();
+        }
+        let folders = crate::paths::Folders {
+            builtin: dir.path().join("toolbox"),
+            host: None,
+            user: Some(user),
+            profile: Some("mine".into()),
+            bundled: None,
+        };
+        let shown = || {
+            let workspace = moonframe_core::Workspace::open(folders.roots(), false);
+            let problems = workspace.problems();
+            format!("{:?} {problems:?}", workspace.slot("brain").unwrap().view())
+        };
+        assert!(shown().contains("shipped"), "{}", shown());
+        // Turned off, it leaves the name to the one the user installed.
+        turn(&own, "bundled/brain", false).unwrap();
+        assert!(shown().contains("installed"), "{}", shown());
     }
 }

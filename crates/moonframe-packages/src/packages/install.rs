@@ -168,7 +168,13 @@ pub(crate) fn update(
 ) -> Result<Vec<(String, Result<Updated, String>)>, String> {
     let list = List::read(user)?;
     let ids = match query {
-        Some(query) => vec![list.find(query)?],
+        Some(query) => {
+            let id = list.find(query)?;
+            if list.package[&id].only_off(user, &id) {
+                return Err(format!("{id} comes with the app, and is updated with it"));
+            }
+            vec![id]
+        },
         None => (list.package.iter())
             .filter(|(id, entry)| !entry.only_off(user, id))
             .map(|(id, _)| id.clone())

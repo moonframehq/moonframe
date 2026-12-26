@@ -241,6 +241,10 @@ class Plan:
         for name, folder in self.entries["providers"].items():
             if manifest(folder / "provider.toml").get("start") == "always":
                 self.chosen["providers"].add(name)
+        # What only a plugin that is off brings: the app runs without it.
+        optional = {path.parent.name for source in self.metadata.get("plugins", [])
+                    for path in (self.app / source / "providers").glob("*/provider.toml")}
+        self.chosen["providers"] -= optional - self.entries["providers"].keys()
         for name in sorted(self.chosen["providers"]):
             folder = self.require("providers", name)
             provider = manifest(folder / "provider.toml")

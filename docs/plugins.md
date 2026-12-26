@@ -141,7 +141,7 @@ return mod {
   new number as `close` closes the panel.
 
 [Memories](../examples/plugins/memories) is one. To replace it, turn it off and
-install yours.
+install yours: while it is on, no plugin takes the place of its mod.
 
 ## Your chats
 

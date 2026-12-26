@@ -23,19 +23,39 @@ struct StarterPlugins {
 impl Folders {
     /// Those of [`Folders::bundled_plugins`] that are on until the user turns
     /// them off (`[app] plugins_on`).
+    ///
+    /// From an app's own folder, these are the ones its install reviewed
+    /// ([`packages::App::plugins_that_are_on`]), never others.
     pub fn plugins_on(&self) -> Vec<PathBuf> {
-        let on = self
-            .manifest()
-            .map(|app| app.plugins_on)
-            .unwrap_or_default();
-        if on.is_empty() {
+        let Some(folder) = self.app() else {
+            return Vec::new();
+        };
+        let Ok(Some(app)) = packages::App::read(&folder) else {
+            return Vec::new();
+        };
+        if app.plugins_on.is_empty() {
             return Vec::new();
         }
-        let mut folders = self.bundled_plugins();
+        let Some(staged) = self.staged_plugins() else {
+            return resolve_beside(&folder, app.plugins_that_are_on());
+        };
+        let mut folders = subdirs(&staged);
         folders.retain(|folder| {
-            (folder.file_name()).is_some_and(|name| on.iter().any(|one| name == one.as_str()))
+            (folder.file_name())
+                .is_some_and(|name| app.plugins_on.iter().any(|one| name == one.as_str()))
         });
         folders
+    }
+
+    /// The folder of the bundle this runs from that holds its plugins.
+    fn staged_plugins(&self) -> Option<PathBuf> {
+        let res = resources()?;
+        if self.bundled.is_some() {
+            return Some(res.join("bundle/plugins"));
+        }
+        let builtin = self.builtin.canonicalize().ok()?;
+        let starter = self.profile.is_none() && builtin.starts_with(res.canonicalize().ok()?);
+        starter.then(|| res.join("plugins"))
     }
 
     /// Optional plugins shipped with this app, off by default in Plugins….
@@ -46,24 +66,8 @@ impl Folders {
     /// checkout), resolves the relative paths declared in the app's
     /// `moonframe.toml` (`[app] plugins`) or `app/plugins.toml`.
     pub fn bundled_plugins(&self) -> Vec<PathBuf> {
-        if let Some(res) = resources() {
-            let bundled_dir = if self.bundled.is_some() {
-                Some(res.join("bundle/plugins"))
-            } else if self.profile.is_none()
-                && self
-                    .builtin
-                    .canonicalize()
-                    .ok()
-                    .zip(res.canonicalize().ok())
-                    .is_some_and(|(builtin, res)| builtin.starts_with(&res))
-            {
-                Some(res.join("plugins"))
-            } else {
-                None
-            };
-            if let Some(dir) = bundled_dir {
-                return subdirs(&dir);
-            }
+        if let Some(staged) = self.staged_plugins() {
+            return subdirs(&staged);
         }
         if let Some(app) = self.app() {
             let paths = packages::App::read(&app)
@@ -71,14 +75,14 @@ impl Folders {
                 .flatten()
                 .map(|manifest| manifest.plugins)
                 .unwrap_or_default();
-            return resolve_beside(&app, &paths);
+            return resolve_beside(&app, paths.iter());
         }
         if self.profile.is_none() {
             let list = self.builtin.join("plugins.toml");
             if let Ok(text) = fs::read_to_string(&list)
                 && let Ok(parsed) = toml::from_str::<StarterPlugins>(&text)
             {
-                return resolve_beside(&self.builtin, &parsed.plugins);
+                return resolve_beside(&self.builtin, parsed.plugins.iter());
             }
         }
         Vec::new()
@@ -133,9 +137,8 @@ fn subdirs(dir: &Path) -> Vec<PathBuf> {
     dirs
 }
 
-fn resolve_beside(base: &Path, sources: &[String]) -> Vec<PathBuf> {
+fn resolve_beside<'a>(base: &Path, sources: impl Iterator<Item = &'a String>) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = sources
-        .iter()
         .filter_map(|source| packages::beside(Some(base), source).ok().flatten())
         .filter(|path| path.is_dir())
         .collect();

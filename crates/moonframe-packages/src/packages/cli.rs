@@ -114,6 +114,10 @@ pub fn run(
         }),
         ["list"] => list(user, on),
         ["update"] => update(user, None, bundled, &approve_any),
+        ["update", name] if shipped_on(name).is_some() => {
+            println!("{name} comes with the app, and is updated with it.");
+            Ok(())
+        },
         ["update", name] => update(user, Some(name), bundled, &approve_any),
         ["remove" | "uninstall", name] if shipped_on(name).is_some() => Err(format!(
             "{name} comes with the app; `moonframe mod disable {name}` turns it off"

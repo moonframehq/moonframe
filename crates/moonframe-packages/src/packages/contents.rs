@@ -31,8 +31,8 @@ pub struct Contents {
     pub(super) at: PathBuf,
     components: Vec<String>,
     style: bool,
-    /// What an app ships beside it and requires (`./shared`), by the
-    /// requirement: approved with the app, since a new version of the app
+    /// What an app ships beside it and requires (`./shared`), or turns on
+    /// (`plugins_on`), by the path that names it: approved with the app, since a new version of the app
     /// brings a new version of them.
     beside: Vec<(String, Contents)>,
 }
@@ -90,7 +90,11 @@ impl Contents {
         let requires = contents
             .app
             .as_ref()
-            .map(|app| app.requires.clone())
+            .map(|app| {
+                // What it turns on by itself runs as much as what it requires.
+                let on = app.plugins_that_are_on();
+                app.requires.iter().chain(on).cloned().collect::<Vec<_>>()
+            })
             .unwrap_or_default();
         for source in requires {
             if let Some(path) = beside(Some(folder), &source)?
