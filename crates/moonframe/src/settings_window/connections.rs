@@ -24,6 +24,8 @@ type Key = (String, String);
 
 pub(super) struct ConnectionsPage {
     connections: Connections,
+    /// Names itself over its list, where no bar of the window's does.
+    named: bool,
     /// Nothing until each service answered once.
     listed: Option<Vec<Listed>>,
     selected: Option<Key>,
@@ -39,7 +41,7 @@ pub(super) struct ConnectionsPage {
 }
 
 impl ConnectionsPage {
-    pub(super) fn new(connections: Connections, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(connections: Connections, named: bool, cx: &mut Context<Self>) -> Self {
         let (wake, mut woken) = unbounded();
         let watching = connections.watch(move || {
             let _ = wake.unbounded_send(());
@@ -55,6 +57,7 @@ impl ConnectionsPage {
         .detach();
         let mut this = Self {
             connections,
+            named,
             listed: None,
             selected: None,
             reading: false,
@@ -219,16 +222,18 @@ impl ConnectionsPage {
             .flex_col()
             .border_r_1()
             .border_color(theme.border)
-            .child(
-                div()
-                    .flex_none()
-                    .px(px(18.))
-                    .pt_4()
-                    .pb_2()
-                    .text_lg()
-                    .font_weight(FontWeight::BOLD)
-                    .child("Connections"),
-            )
+            .when(self.named, |list| {
+                list.child(
+                    div()
+                        .flex_none()
+                        .px(px(18.))
+                        .pt_4()
+                        .pb_2()
+                        .text_lg()
+                        .font_weight(FontWeight::BOLD)
+                        .child("Connections"),
+                )
+            })
             .child(
                 div()
                     .id("connections-rows")

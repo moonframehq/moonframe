@@ -46,13 +46,15 @@ impl PluginsWindow {
             .flex()
             .items_center()
             .gap_3()
-            .child(
-                div()
-                    .flex_none()
-                    .text_xl()
-                    .font_weight(FontWeight::BOLD)
-                    .child("Plugins"),
-            )
+            .when(!self.barred, |header| {
+                header.child(
+                    div()
+                        .flex_none()
+                        .text_xl()
+                        .font_weight(FontWeight::BOLD)
+                        .child("Plugins"),
+                )
+            })
             .child(div().flex_1())
             .child(
                 div().min_w(px(120.)).w(px(220.)).child(
@@ -706,6 +708,9 @@ impl Render for PluginsWindow {
             .text_color(theme.foreground)
             .font_family(theme.font_family.clone())
             .text_size(theme.font_size)
+            .when(self.barred && !self.within, |view| {
+                view.child(WindowBar::new("Plugins"))
+            })
             .when(!paged, |view| view.child(self.header(cx)))
             .when_some(self.problem.clone(), |view, problem| {
                 view.child(

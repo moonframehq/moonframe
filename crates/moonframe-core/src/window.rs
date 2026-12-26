@@ -205,7 +205,9 @@ pub struct ModWindowSize {
     pub size: Option<(f32, f32)>,
     pub min_size: Option<(f32, f32)>,
     pub place: WindowPlace,
-    pub titlebar: Titlebar,
+    /// Who draws its title bar; when unset the host does, as it likes: the
+    /// system's, or a bar like the main window's where that hides its own.
+    pub titlebar: Option<Titlebar>,
     /// Where macOS puts its traffic lights under a hidden title bar: the
     /// first button's offset from the window's top left, in pixels.
     pub traffic_lights: Option<(f32, f32)>,
@@ -371,7 +373,7 @@ impl Read for ModWindowSize {
                 on_top: false,
                 private: false,
             },
-            titlebar: fields.get("titlebar")?.unwrap_or_default(),
+            titlebar: fields.get("titlebar")?,
             traffic_lights: traffic_lights(&fields, cx)?,
             material: fields.get("material")?,
         })

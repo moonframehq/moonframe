@@ -35,7 +35,7 @@ impl MoonframeApp {
     /// The inspector's layers, if it is picking or has a selection.
     pub(crate) fn inspector_layers(
         &self,
-        viewport: Size<Pixels>,
+        area: Bounds<Pixels>,
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
         let inspector = &self.inspector;
@@ -80,7 +80,7 @@ impl MoonframeApp {
             );
             layers.push(banner(theme, self.measure_switch(cx)));
             if let Some(hovered) = &inspector.hovered {
-                layers.push(label(hovered, viewport, theme));
+                layers.push(label(hovered, area, theme));
             }
         } else if let Some(selected) = &inspector.selected
             // The Developer tools show the pick instead, unless a mod asked.
@@ -402,12 +402,11 @@ fn banner(theme: &component::Theme, measure: AnyElement) -> AnyElement {
 
 /// The hovered node's name, under it, or over it near the window's
 /// bottom; from its right edge in the window's right half.
-fn label(
-    hovered: &inspect::Target,
-    viewport: Size<Pixels>,
-    theme: &component::Theme,
-) -> AnyElement {
-    let bounds = hovered.placed.visible;
+fn label(hovered: &inspect::Target, area: Bounds<Pixels>, theme: &component::Theme) -> AnyElement {
+    // Where it is in the part of the window these layers cover.
+    let mut bounds = hovered.placed.visible;
+    bounds.origin -= area.origin;
+    let viewport = area.size;
     let gap = px(4. + 2.);
     let element = div().absolute();
     let element = if bounds.bottom() + px(LABEL_ROOM) > viewport.height {

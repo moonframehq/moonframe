@@ -4,7 +4,13 @@
 //! yes in the terminal (`moonframe mod install`) needs one here too.
 
 use {
-    crate::{actions::Dismiss, app::MoonframeApp, packages::plugins, paths::Folders},
+    crate::{
+        actions::Dismiss,
+        app::MoonframeApp,
+        packages::plugins,
+        paths::Folders,
+        window_bar::{self, WindowBar},
+    },
     futures::{
         StreamExt as _,
         channel::{mpsc, oneshot},
@@ -98,6 +104,10 @@ pub(crate) struct PluginsWindow {
     app: Option<WeakEntity<MoonframeApp>>,
     /// The plugin whose settings show instead of the list.
     page: page::Page,
+    /// The app's windows have a bar that names them.
+    barred: bool,
+    /// Settings holds this, with a bar of its own.
+    within: bool,
     focus: FocusHandle,
     _heard: [Subscription; 4],
 }
@@ -128,13 +138,11 @@ impl PluginsWindow {
             focus: !crate::background(),
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(480.), px(360.))),
-            titlebar: Some(TitlebarOptions {
-                title: Some("Plugins".into()),
-                ..Default::default()
-            }),
             app_id: Some(crate::app_id()),
             ..Default::default()
         };
+        let barred = app.as_ref().is_some_and(|app| app.read(cx).bars_windows());
+        let options = window_bar::framed("Plugins", barred, options);
         crate::opening::window(
             options,
             |window, cx| {
@@ -157,6 +165,7 @@ impl PluginsWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let barred = app.as_ref().is_some_and(|app| app.read(cx).bars_windows());
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search plugins"));
         search.update(cx, |search, cx| search.focus(window, cx));
         let changes = cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
@@ -214,6 +223,8 @@ impl PluginsWindow {
             refused: None,
             app: app.map(|app| app.downgrade()),
             page: page::Page::default(),
+            barred,
+            within: false,
             focus: cx.focus_handle(),
             _heard: [changes, entered, raised, sized],
         };
@@ -221,6 +232,13 @@ impl PluginsWindow {
         this.load(cx);
         this.read_installed(cx);
         this
+    }
+
+    /// As a page of Settings, which draws the bar.
+    #[cfg(feature = "connections")]
+    pub(crate) fn within(mut self) -> Self {
+        self.within = true;
+        self
     }
 
     /// Reads optional plugins shipped with this app, off the main thread.

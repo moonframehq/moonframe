@@ -10,6 +10,7 @@ use {
         actions::Dismiss,
         app::MoonframeApp,
         themes::{self, Scheme},
+        window_bar::{self, WindowBar},
     },
     gpui_kit::{
         component::{
@@ -52,13 +53,10 @@ impl ThemePicker {
             focus: !crate::background(),
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(320.), px(300.))),
-            titlebar: Some(TitlebarOptions {
-                title: Some("Themes".into()),
-                ..Default::default()
-            }),
             app_id: Some(crate::app_id()),
             ..Default::default()
         };
+        let options = window_bar::framed("Themes", app.read(cx).bars_windows(), options);
         crate::opening::window(
             options,
             |window, cx| {
@@ -260,6 +258,7 @@ impl Render for ThemePicker {
             .enumerate()
             .map(|(index, &name)| self.row(index, name, name == current, cx))
             .collect();
+        let barred = self.app.read(cx).bars_windows();
         let theme = cx.theme();
         div()
             .key_context("ThemePicker")
@@ -282,6 +281,7 @@ impl Render for ThemePicker {
             .text_color(theme.foreground)
             .font_family(theme.font_family.clone())
             .text_size(theme.font_size)
+            .when(barred, |this| this.child(WindowBar::new("Themes")))
             .child(
                 div()
                     .flex_none()

@@ -120,6 +120,7 @@ mod text_sizes_bench;
 mod view_access;
 #[cfg(feature = "messaging")]
 mod window_agent;
+mod window_bar;
 mod window_closed;
 mod window_panes;
 mod window_size;

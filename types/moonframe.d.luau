@@ -5504,6 +5504,8 @@ export type ModWindow = {
 	display: ("primary" | "external" | number)?,
 	-- Opens filling its screen.
 	fullscreen: boolean?,
+	-- Unset, the host draws it: like the shell's own on macOS where the shell
+	-- hides the system's, else the system's.
 	titlebar: Titlebar?,
 	traffic_lights: { x: number?, y: number? }?,
 	-- What shows wherever the layout paints no background: "sidebar" is

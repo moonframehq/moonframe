@@ -186,8 +186,13 @@ impl MoonframeApp {
                         .filter(|pane| !pane.focus)
                         .and_then(|_| cx.active_window())
                         .filter(|active| active.window_id() != handle.window_id());
+                    let barred = crate::mod_window::is_barred(&sizing, &app, cx);
                     let _ = handle.update(cx, |_, window, _| {
-                        if let Some(size) = size {
+                        if let Some((width, mut height)) = size {
+                            if barred {
+                                height += crate::window_bar::HEIGHT;
+                            }
+                            let size = (width, height);
                             grow(window, size);
                         }
                         window.activate_window();
@@ -369,7 +374,7 @@ impl MoonframeApp {
         self.terminals.end_window_frame();
         let animating = self.after_frame(frame, window, cx);
         let inspector = if inspected {
-            self.inspector_layers(window.viewport_size(), cx)
+            self.inspector_layers(crate::render::area(window), cx)
         } else {
             self.inspector_catcher(id, cx).into_iter().collect()
         };

@@ -7,12 +7,14 @@ use {
     crate::{
         actions::{Dismiss, ShowComponent},
         app::MoonframeApp,
+        window_bar::{self, WindowBar},
     },
     gpui_kit::{
         component::{
             ActiveTheme as _, Icon, Root,
             input::{Input, InputEvent, InputState},
         },
+        prelude::FluentBuilder as _,
         *,
     },
 };
@@ -41,13 +43,10 @@ impl Gallery {
             focus: !crate::background(),
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(560.), px(360.))),
-            titlebar: Some(TitlebarOptions {
-                title: Some("Components".into()),
-                ..Default::default()
-            }),
             app_id: Some(crate::app_id()),
             ..Default::default()
         };
+        let options = window_bar::framed("Components", app.read(cx).bars_windows(), options);
         crate::opening::window(
             options,
             |window, cx| {
@@ -107,6 +106,7 @@ impl Render for Gallery {
         if animating {
             window.request_animation_frame();
         }
+        let barred = self.app.read(cx).bars_windows();
         let theme = cx.theme();
         div()
             .key_context("Gallery")
@@ -117,10 +117,13 @@ impl Render for Gallery {
                     .update(cx, |app, cx| app.show_component(&action.name, cx));
             }))
             .size_full()
+            .flex()
+            .flex_col()
             .bg(theme.background)
             .text_color(theme.foreground)
             .font_family(theme.font_family.clone())
             .text_size(theme.font_size)
-            .child(content)
+            .when(barred, |this| this.child(WindowBar::new("Components")))
+            .child(div().flex_1().min_h_0().child(content))
     }
 }
