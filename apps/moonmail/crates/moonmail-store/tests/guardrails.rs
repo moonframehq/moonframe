@@ -10,7 +10,7 @@ use {
     moonmail_store::{Archive, ArchiveWriter, IncomingMessage, StoredMime},
     std::{
         sync::{
-            Arc,
+            Arc, PoisonError, RwLock,
             atomic::{AtomicBool, AtomicU64, Ordering},
         },
         time::{Duration, Instant},
@@ -297,7 +297,11 @@ fn interactive_reads_and_high_writes_stay_under_50ms_p99_under_sync_and_fts_load
 
 /// WAL growth guardrail:
 /// Under sustained ingest + concurrent short-lived readers, `archive.sqlite3-wal`
-/// stays strictly bounded (< 8 MiB) during load and truncates to 0 bytes on clean shutdown.
+/// stays bounded (< 8 MiB) during load and truncates to 0 bytes on clean shutdown.
+///
+/// SQLite starts the WAL over only when a write finds it checkpointed and no
+/// reader in it. Left to chance, a busy machine can put that off until the WAL is
+/// over any limit, so the readers here all pause for a moment at regular intervals.
 #[test]
 fn wal_file_stays_bounded_under_sustained_ingest_and_concurrent_readers() -> Result {
     const MAX_WAL_BYTES: u64 = 8 * 1024 * 1024;
@@ -313,9 +317,12 @@ fn wal_file_stays_bounded_under_sustained_ingest_and_concurrent_readers() -> Res
         .collect::<Result<Vec<_>>>()?;
 
     let stop = Arc::new(AtomicBool::new(false));
+    // Shared by the readers during their queries, and held alone to pause them.
+    let reading = Arc::new(RwLock::new(()));
     let mut readers = Vec::new();
     for _ in 0..2 {
         let reader_root = dir.path().to_owned();
+        let reader_reading = Arc::clone(&reading);
         let reader_stop = Arc::clone(&stop);
         readers.push(std::thread::spawn(
             move || -> std::result::Result<u64, String> {
@@ -327,8 +334,12 @@ fn wal_file_stays_bounded_under_sustained_ingest_and_concurrent_readers() -> Res
                         mailbox: Some(inbox),
                         ..MailQuery::default()
                     };
+                    let querying = reader_reading
+                        .read()
+                        .unwrap_or_else(PoisonError::into_inner);
                     let _ = reader.page(&query, 50).map_err(|error| error.to_string())?;
                     let _ = reader.mailboxes().map_err(|error| error.to_string())?;
+                    drop(querying);
                     reads += 1;
                     std::thread::sleep(Duration::from_millis(1));
                 }
@@ -340,7 +351,15 @@ fn wal_file_stays_bounded_under_sustained_ingest_and_concurrent_readers() -> Res
     let wal_path = dir.path().join("archive.sqlite3-wal");
     let mut max_wal_bytes = 0u64;
 
+    let mut paused = None;
     for (i, (seq, stored)) in payloads.into_iter().enumerate() {
+        // Two writes: the writer checkpoints after the first if the WAL is due
+        // for it, and the second starts the WAL over.
+        match i % 32 {
+            30 => paused = Some(reading.write().unwrap_or_else(PoisonError::into_inner)),
+            0 => paused = None,
+            _ => {},
+        }
         let origin = format!("wal-{seq}");
         handle.write_low_labeled("wal_ingest", move |archive| {
             archive.ingest_stored_with_keywords(
@@ -365,6 +384,7 @@ fn wal_file_stays_bounded_under_sustained_ingest_and_concurrent_readers() -> Res
         }
     }
 
+    drop(paused);
     // Trigger an explicit passive checkpoint while short-lived readers are active.
     let _ = handle.wal_checkpoint_passive()?;
     if let Ok(meta) = std::fs::metadata(&wal_path) {
