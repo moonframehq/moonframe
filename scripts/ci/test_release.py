@@ -1,5 +1,6 @@
 """What a merge to main releases, at which version, and in what order."""
 from importlib.util import module_from_spec, spec_from_file_location
+import json
 import os
 from pathlib import Path
 import re
@@ -124,10 +125,15 @@ class Workflow(unittest.TestCase):
         self.assertEqual(group, "release${{ github.triggering_actor != 'penso' && format('-{0}', github.run_id) || '' }}")
 
     def test_nothing_is_signed_before_ci_has_passed(self):
-        for name in ("sign-macos", "sign-windows", "attest", "products"):
+        for name, gate in (("sign-macos", "ci-gate"), ("sign-windows", "ci-gate"), ("attest", "ci-gate"),
+                           ("products", "products-gate")):
             job = self.job(self.RELEASE, name)
-            self.assertIn("ci-gate", re.search(r"needs: \[(.*)\]", job)[1])
-            self.assertIn("needs.ci-gate.outputs.passed == 'true'", job)
+            self.assertIn(gate, re.search(r"needs: \[(.*)\]", job)[1].split(", "))
+            self.assertIn(f"needs.{gate}.outputs.passed == 'true'", job)
+        # Moonframe is released on its own checks, a product on all of them.
+        job = re.search(r'wait-for-ci\.sh "\$SHA" "(.*)" \|', self.job(self.RELEASE, "ci-gate"))[1]
+        self.assertIn(f"\n    name: {job}\n", (ROOT / ".github/workflows/ci.yml").read_text())
+        self.assertIn('wait-for-ci.sh "$SHA" |', self.job(self.RELEASE, "products-gate"))
         # Every other job with the credentials comes after one of those.
         for name, before in (("publish", "attest"), ("promote", "publish"), ("sign-apps", "publish"),
                              ("sign-apps-windows", "publish"), ("attest-apps", "publish"),
@@ -143,7 +149,9 @@ class Workflow(unittest.TestCase):
 
     def test_a_commit_that_is_not_released_gives_its_runners_back(self):
         gate = self.job(self.RELEASE, "ci-gate")
-        self.assertRegex(gate, r'passed=false" >> "\$GITHUB_OUTPUT"\n +gh run cancel "\$GITHUB_RUN_ID"')
+        self.assertRegex(gate, r"if: steps\.wait\.outputs\.passed == 'false'\n(.*\n){2} +run: gh run cancel \"\$GITHUB_RUN_ID\"")
+        # A product's failure stops none of Moonframe's release.
+        self.assertNotIn("run cancel", self.job(self.RELEASE, "products-gate"))
         self.assertIn("actions: write", gate)
 
     def test_moonframe_ships_without_waiting_for_the_apps(self):
@@ -265,6 +273,77 @@ class Symbols(unittest.TestCase):
                                             "report.txt", split.stdout.strip()], cwd=folder, text=True)
         self.assertRegex(read, r"- moonframe(\[\w+\])?::fails")
         self.assertRegex(read, r"- moonframe(\[\w+\])?::main")
+
+
+class WaitForCi(unittest.TestCase):
+    """wait-for-ci.sh, with GitHub's answers to it one after the other."""
+
+    def wait(self, *answers, job="Moonframe passed", event="push", refused=False):
+        """`answers` are the run's status and conclusion, and the job's
+        conclusion if it ended, at each look."""
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            for look, (status, conclusion, own) in enumerate(answers):
+                (root / f"run{look}").write_text(json.dumps({"workflow_runs": [
+                    {"id": 1, "run_number": 1, "status": "completed", "conclusion": "failure"},
+                    {"id": 2, "run_number": 2, "status": status, "conclusion": conclusion}]}))
+                jobs = [{"name": "Lint", "status": "completed", "conclusion": "failure"}]
+                if own:
+                    jobs.append({"name": "Moonframe passed", "status": "completed", "conclusion": own})
+                (root / f"jobs{look}").write_text(json.dumps({"jobs": jobs}))
+            (root / "look").write_text("0")
+            (root / "gh").write_text(textwrap.dedent("""\
+                #!/usr/bin/env bash
+                look=$(<"$ROOT/look")
+                case "$*" in
+                  *rerun*) echo rerun >> "$ROOT/reruns"; exit "$REFUSED" ;;
+                  */runs/2/jobs*) file=jobs$look ;;
+                  *ci.yml/runs*) file=run$look ;;
+                  *) exit 1 ;;
+                esac
+                while [[ $1 != --jq ]]; do shift; done
+                jq -r "$2" "$ROOT/$file"
+                """))
+            (root / "sleep").write_text('#!/usr/bin/env bash\necho $(($(<"$ROOT/look") + 1)) > "$ROOT/look"\n')
+            for name in ("gh", "sleep"):
+                (root / name).chmod(0o755)
+            run = subprocess.run(
+                ["bash", ROOT / "scripts/release/wait-for-ci.sh", "abc", *([job] if job else [])],
+                capture_output=True, text=True, timeout=30,
+                env=os.environ | {"ROOT": str(root), "REFUSED": str(int(refused)), "PATH": f"{root}:{os.environ['PATH']}",
+                                  "GITHUB_REPOSITORY": "o/r", "GITHUB_EVENT_NAME": event})
+            return run.returncode, run.stdout.strip(), int((root / "look").read_text()), (root / "reruns").exists()
+
+    RUNNING = ("in_progress", None, None)
+
+    def test_moonframe_goes_once_its_own_checks_pass(self):
+        self.assertEqual(self.wait(self.RUNNING, ("in_progress", None, "success")), (0, "passed=true", 1, False))
+        # The products' tests failed since: not Moonframe's to wait for.
+        self.assertEqual(self.wait(("completed", "failure", "success")), (0, "passed=true", 0, False))
+        self.assertEqual(self.wait(("in_progress", None, "failure")), (0, "passed=false", 0, False))
+
+    def test_a_product_waits_for_everything(self):
+        self.assertEqual(self.wait(("in_progress", None, "success"), ("completed", "success", "success"), job=""),
+                         (0, "passed=true", 1, False))
+        self.assertEqual(self.wait(("completed", "failure", "success"), job=""), (0, "passed=false", 0, False))
+
+    def test_a_replaced_run_ends_the_wait(self):
+        self.assertEqual(self.wait(self.RUNNING, ("completed", "cancelled", None)), (0, "passed=false", 1, False))
+
+    def test_by_hand_a_cancelled_run_is_rerun_once(self):
+        cancelled, passed = ("completed", "cancelled", None), ("in_progress", None, "success")
+        self.assertEqual(self.wait(cancelled, self.RUNNING, passed, event="workflow_dispatch"),
+                         (0, "passed=true", 2, True))
+        self.assertEqual(self.wait(cancelled, cancelled, event="workflow_dispatch"), (1, "", 1, True))
+        self.assertEqual(self.wait(("completed", "failure", None), event="workflow_dispatch"), (1, "", 0, False))
+        # Cancelled with the run, the job was skipped: still a run to start again.
+        for own in ("skipped", "cancelled"):
+            self.assertEqual(self.wait(("completed", "cancelled", own), passed, event="workflow_dispatch"),
+                             (0, "passed=true", 1, True))
+        # The products' wait was first to re-run it, and GitHub refuses this one.
+        self.assertEqual(self.wait(cancelled, self.RUNNING, passed, event="workflow_dispatch", refused=True),
+                         (0, "passed=true", 2, True))
+        self.assertEqual(self.wait(cancelled, cancelled, event="workflow_dispatch", refused=True), (1, "", 1, True))
 
 
 class SignApps(unittest.TestCase):

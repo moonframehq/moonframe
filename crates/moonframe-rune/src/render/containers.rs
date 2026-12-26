@@ -540,6 +540,7 @@ impl<'w> Painter<'w> {
             id: list.id.clone(),
             row_height: list.row_height.clone(),
             count: list.count,
+            follow: list.frame.follow,
             window,
             padding_top: 0.,
             seen: Rc::new(Cell::default()),
@@ -559,6 +560,7 @@ impl<'w> Painter<'w> {
         let recycled = watched.window.start != window.start
             || (watched.count != list.count && list.count > window.len);
         watched.count = list.count;
+        watched.follow = list.frame.follow;
         watched.padding_top = list
             .frame
             .padding
@@ -573,9 +575,23 @@ impl<'w> Painter<'w> {
         // below stands for those not built.
         let heights = &list.row_height;
         let end = list.start + list.rows.len();
-        let above = heights.top(list.start);
-        let below = heights.total(list.count) - heights.top(end);
-        let rows = self.list_rows(list, place);
+        // Rows as tall as what they hold are laid out as in a column: Rune
+        // does not measure those not built (see `refill_lists`).
+        let (above, below) = if heights.measured() {
+            (0., 0.)
+        } else {
+            (
+                heights.top(list.start),
+                heights.total(list.count) - heights.top(end),
+            )
+        };
+        let mut rows = self.list_rows(list, place);
+        let gap = list.frame.gap.map(Space::pixels).or(look.base.gap);
+        if heights.measured()
+            && let Some(gap) = gap
+        {
+            rows = vec![col().w_full().gap(gap).children(rows)];
+        }
         let report_end = self.list_ends(list.ends.as_deref(), place);
         let element = col()
             .key(place.path.clone())
