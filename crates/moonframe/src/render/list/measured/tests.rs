@@ -1,6 +1,6 @@
 use {
-    super::{Sized, keys, reading},
-    moonframe_core::{List, RowHeights, SHELL, Workspace},
+    super::{Sized, capped, keys, reading},
+    moonframe_core::{List, ListWindow, RowHeights, SHELL, Workspace},
     std::fs,
 };
 
@@ -61,4 +61,13 @@ fn a_row_first_drawn_as_it_shows_is_not_the_one_kept_in_place() {
     assert_eq!(kept(3), Some(3));
     assert_eq!(kept(0), Some(2));
     assert_eq!(kept(9), Some(2), "none was: the first");
+}
+
+#[test]
+fn very_short_rows_build_those_showing_first() {
+    // 1 pixel each, 800 showing, three quarters of a box past each edge.
+    let rows = capped(4400..6400, &(5000..5801));
+    assert!(rows.start <= 5000 && rows.end >= 5801, "{rows:?}");
+    assert_eq!(rows.len(), ListWindow::MAX);
+    assert_eq!(capped(0..90, &(20..50)), 0..90);
 }

@@ -182,6 +182,17 @@ pub(super) fn fill(
     }
 }
 
+/// The rows `ahead`, no more than a list builds: `shown` ones first, and as
+/// many on each side of them.
+fn capped(ahead: Range<usize>, shown: &Range<usize>) -> Range<usize> {
+    if ahead.len() <= ListWindow::MAX {
+        return ahead;
+    }
+    let spare = ListWindow::MAX.saturating_sub(shown.len()) / 2;
+    let start = shown.start.saturating_sub(spare).max(ahead.start);
+    start..(start + ListWindow::MAX).min(ahead.end)
+}
+
 /// The rows to build for `list`, scrolled `scrolled` down in a box `height`
 /// tall, if those built are too few, or many more than it needs.
 pub(super) fn wanted(
@@ -196,7 +207,9 @@ pub(super) fn wanted(
         list.row_height.shown(top, bottom - top, list.count)
     };
     let built = list.start..list.start + list.rows.len();
-    let (near, ahead) = (around(NEAR), around(AHEAD));
+    let ahead = capped(around(AHEAD), &around(0.0));
+    let near = around(NEAR);
+    let near = near.start.max(ahead.start)..near.end.min(ahead.end);
     let holds = near.start >= built.start && near.end <= built.end;
     let selecting =
         window.is_some_and(|window| SELECTING.with_borrow(|selecting| selecting.contains(&window)));
@@ -504,7 +517,10 @@ impl Element for Keeper {
         let scrolled = crate::zoom::unscaled(-handle.offset().y) - drawn.pad.top;
         let height = crate::zoom::unscaled(handle.bounds().size.height);
         let shown = heights.shown(scrolled.max(0.0), height, drawn.count);
-        let missing = height > 0.0 && (shown.start < built.start || shown.end > built.end);
+        // More show than a list builds: another frame has no more of them.
+        let missing = height > 0.0
+            && shown.len() < ListWindow::MAX
+            && (shown.start < built.start || shown.end > built.end);
         if missing || ((changed || moved) && drawn.tells) {
             let app = drawn.app.clone();
             window.on_next_frame(move |_, cx| {

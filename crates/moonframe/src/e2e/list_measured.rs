@@ -221,9 +221,9 @@ fn a_document_scrolled_back_to_is_as_it_was(cx: &mut TestAppContext) {
     assert_eq!(before, after);
 }
 
-/// How often the app is told to draw again over idle frames of `source`,
-/// scrolled down.
-fn redraws(cx: &mut TestAppContext, source: &str) -> usize {
+/// Whether `source`, scrolled down, comes to rest: its scrollbar fades, and
+/// from then on nothing asks for a frame.
+fn rests(cx: &mut TestAppContext, source: &str) -> bool {
     let mut window = open(cx, source);
     window.wheel("feed", heights(59));
     let app = window.app.clone();
@@ -232,18 +232,31 @@ fn redraws(cx: &mut TestAppContext, source: &str) -> usize {
         let told = told.clone();
         cx.observe(&app, move |_, _| told.set(told.get() + 1))
     });
-    for _ in 0..4 {
+    (0..100).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        told.set(0);
         window.settle();
-    }
-    told.get()
+        told.get() == 0
+    })
 }
 
-/// Measuring rows asks for no frame once they are measured: no more than a
-/// list of rows of one height, which the test's window redraws too.
 #[gpui_kit::test]
 fn a_window_with_measured_rows_is_idle(cx: &mut TestAppContext) {
-    let source = rows("");
-    let fixed = source.replace("row_height = { estimate = 45 }", "row_height = 45");
-    let (measured, fixed) = (redraws(cx, &source), redraws(cx, &fixed));
-    assert_eq!(measured, fixed);
+    assert!(rests(cx, &rows("")));
+}
+
+/// Rows so short that a list cannot build all it would like to around the
+/// screen: those showing are there, and it does not keep asking for more.
+#[gpui_kit::test]
+fn very_short_rows_fill_the_list_and_leave_it_idle(cx: &mut TestAppContext) {
+    let measured = r#"return mod { init = function() return { log = "" } end, view = function(state)
+	return shell(state, ui.column { class = "feed", height = 700, gap = "none", ui.list { grow = true, count = 20000, row_height = { estimate = 1 },
+		row = function(i) return ui.row { key = `r{i}`, class = if i == 5600 then "mark" else nil, height = 1 } end } })
+end }"#;
+    let mut window = open(cx, measured);
+    window.wheel("feed", 5000.);
+    let (feed, mark) = (window.bounds("feed"), window.bounds("mark"));
+    assert!(near(mark.top() - feed.top(), 599.), "{mark:?} {feed:?}");
+    drop(window);
+    assert!(rests(cx, measured));
 }
