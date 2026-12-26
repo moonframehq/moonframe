@@ -732,20 +732,6 @@ fn expand(cwd: &str) -> PathBuf {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::owner_of;
-
-    #[test]
-    fn a_terminal_belongs_to_the_whole_mod_name() {
-        assert_eq!(owner_of("notes/main"), "notes");
-        // Two tab sets of the shell do not share one count.
-        assert_eq!(owner_of("shell/tabs#one/t1"), "shell/tabs#one");
-        assert_ne!(owner_of("shell/tabs#one/t1"), owner_of("shell/tabs#two/t1"));
-        assert_eq!(owner_of("bare"), "bare");
-    }
-}
-
 /// The user's variables (`app.env`) for the folder the shell starts in:
 /// home when none is named, as every backend would. The shell integration's
 /// come after them, so they can't be replaced.
@@ -758,4 +744,18 @@ fn with_users_variables(mut spawn: Spawn) -> Spawn {
     env.append(&mut spawn.open.env);
     spawn.open.env = env;
     spawn
+}
+
+#[cfg(test)]
+mod tests {
+    use super::owner_of;
+
+    #[test]
+    fn a_terminal_belongs_to_the_whole_mod_name() {
+        assert_eq!(owner_of("notes/main"), "notes");
+        // Two tab sets of the shell do not share one count.
+        assert_eq!(owner_of("shell/tabs#one/t1"), "shell/tabs#one");
+        assert_ne!(owner_of("shell/tabs#one/t1"), owner_of("shell/tabs#two/t1"));
+        assert_eq!(owner_of("bare"), "bare");
+    }
 }
