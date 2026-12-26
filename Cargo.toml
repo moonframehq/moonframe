@@ -327,7 +327,7 @@ ammonia                  = "4"
 anyhow                   = "1"
 cc                       = "1"
 chrono-tz                = "0.10"
-core-text                = "21"
+core-text                = "22"
 criterion                = "0.8"
 css-inline               = { default-features = false, version = "0.25" }
 flate2                   = "1"
