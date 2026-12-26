@@ -25,6 +25,14 @@ use {
     },
 };
 
+/// The guarded mod, and where the shell shows it: the same code as an
+/// instance of its own, with a state of its own. Nothing within it counts.
+const PAGES: [&str; 2] = ["schedules", "schedules#shown"];
+
+pub(super) fn is_page(from: &str) -> bool {
+    PAGES.contains(&from)
+}
+
 fn request() -> String {
     herdr_chat_protocol::CommandId::random().0.to_string()
 }
@@ -174,7 +182,9 @@ impl Worker {
                 self.host.wake();
             }
             drop(state);
-            send(&self.host, "schedules", &json!({"schedules":data}));
+            for page in PAGES {
+                send(&self.host, page, &json!({"schedules":data}));
+            }
             previous = data;
         }
     }
