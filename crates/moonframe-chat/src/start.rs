@@ -173,7 +173,8 @@ impl Chats {
         if ask.host.is_some() {
             self.launch_there(host, &id, ask.load);
         } else {
-            self.launch(host, &id, &ask.agent, Path::new(&cwd), ask.load);
+            let numbered = ask.cwd.as_deref().and_then(place::numbered).is_some();
+            self.launch(host, &id, &ask.agent, Path::new(&cwd), ask.load, numbered);
         }
         Ok((id, cwd))
     }
