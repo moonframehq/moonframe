@@ -66,6 +66,53 @@ local function row_element(row: any, state: State, props: Props): any
 	return nil
 end
 
+-- Where in the conversation the row `key` names is.
+local function place(key: string): number
+	return tonumber(string.sub(key, 2)) or 0
+end
+
+-- What was read of the rows before the view's first one. A view may have more
+-- rows again than when they were read: those it has are its own to draw.
+local function clip(state: State, first: string): State
+	local newest = state.pages[#state.pages]
+	local over = newest ~= nil and place(newest.before) > place(first)
+	-- The first of these is the newest.
+	if not over and (state.later[1] == nil or place(state.later[1]) <= place(first)) then
+		return state
+	end
+	local clipped = table.clone(state)
+	clipped.later = {}
+	if newest and newest.before == first then
+		return clipped
+	elseif not over then
+		-- What went ends where the view begins now.
+		table.insert(clipped.later, first)
+		for _, before in state.later do
+			if place(before) < place(first) then
+				table.insert(clipped.later, before)
+			end
+		end
+		return clipped
+	end
+	clipped.pages = {}
+	for _, page in state.pages do
+		local rows: { any } = {}
+		for _, row in page.rows do
+			if place(row.key) < place(first) then
+				table.insert(rows, row)
+			end
+		end
+		if #rows > 0 then
+			local before = if place(page.before) > place(first) then first else page.before
+			table.insert(clipped.pages, { before = before, rows = rows })
+		end
+	end
+	if #clipped.pages == 0 then
+		clipped.more, clipped.missing = nil, nil
+	end
+	return clipped
+end
+
 -- Where the page of rows before the first one held ends.
 local function oldest(state: State, props: Props): string
 	local page = state.pages[1]
@@ -82,11 +129,6 @@ local function gap(state: State, props: Props): string?
 	-- Pages that went come back one by one; past them, the conversation went
 	-- on and let go of rows of its own.
 	return state.later[#state.later] or props.first
-end
-
--- Where in the conversation the row `key` names is.
-local function place(key: string): number
-	return tonumber(string.sub(key, 2)) or 0
 end
 
 -- The first of `rows` that goes after the pages held: the one where they
@@ -195,6 +237,7 @@ return component {
 	end,
 
 	update = function(state: State, msg: any, props: Props): (any, any)
+		state = clip(state, props.first)
 		local function ask(before: string, later: boolean): (any, any)
 			if state.asked then
 				return state, nil
@@ -252,6 +295,8 @@ return component {
 				prepend(state, asked.before, msg.rows)
 				state.more, state.missing = msg.more, msg.missing
 			end
+			-- The view may have come to have them since they were asked for.
+			state = clip(state, props.first)
 		else
 			return nil
 		end
@@ -259,6 +304,7 @@ return component {
 	end,
 
 	build = function(props: Props, state: State): any
+		state = clip(state, props.first)
 		local children: { any } = {}
 		local more = state.more
 		if more == nil then

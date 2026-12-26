@@ -211,6 +211,46 @@ fn a_page_that_comes_back_shorter_is_filled_in() {
 }
 
 #[test]
+fn rows_the_view_has_again_are_drawn_once() {
+    let dir = tempfile::tempdir().unwrap();
+    // A chat shown small, for want of room, then whole again.
+    let mut ws = app(dir.path(), 396..400);
+    click(&mut ws, "earlier");
+    click(&mut ws, "earlier");
+    assert_eq!(read(&ws), range(276, 396));
+    ws.set_host("chat", service(300..400));
+    assert_eq!(read(&ws), range(276, 300));
+    assert!(!says(&ws, "messages between"));
+    click(&mut ws, "earlier");
+    assert_eq!(read(&ws), range(216, 300));
+    // All of them, with a page on its way.
+    ws.send(EARLIER, EARLIER, "earlier".into());
+    ws.set_host("chat", service(100..300));
+    assert!(read(&ws).is_empty());
+    assert_eq!(answer(&mut ws, rows(156..216)), "e216");
+    assert!(read(&ws).is_empty());
+    click(&mut ws, "earlier");
+    assert_eq!(read(&ws), range(40, 100));
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
+fn pages_to_bring_back_end_where_the_view_begins() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = app(dir.path(), 400..600);
+    for _ in 0..6 {
+        click(&mut ws, "earlier");
+    }
+    assert_eq!(read(&ws), range(40, 280));
+    // The view has some of those that went: 280 to 300 are left between.
+    ws.set_host("chat", service(300..500));
+    click(&mut ws, "later");
+    assert_eq!(read(&ws), range(100, 300));
+    assert!(!says(&ws, "messages between"));
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
 fn a_group_that_spans_where_the_pages_end_takes_the_place_of_its_part() {
     let dir = tempfile::tempdir().unwrap();
     let mut ws = app(dir.path(), 400..600);
