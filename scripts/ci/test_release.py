@@ -5,7 +5,6 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 import textwrap
 import tomllib
@@ -234,28 +233,18 @@ esac
 
 
 class SignApps(unittest.TestCase):
-    """sign-apps.sh itself, with every macOS tool a stand-in."""
+    """sign-apps.sh itself, with every macOS tool, and the repository's
+    scripts it calls, a stand-in."""
+    SCRIPTS = {"version.sh": "echo 1.2.3", "make-dmg.sh": '[[ $1 != */"$UNMADE".app ]] && touch "$2"'}
     TOOLS = {
         "uname": "echo Darwin",
         "base64": "cat",
         "codesign": "",
         "ditto": '[[ $1 == -c ]] && touch "${@: -1}"; exit 0',
-        "hdiutil": "",
         "plutil": "scripts/release/version.sh",
-        # The environment make-dmg.sh installs dmgbuild in, which is given
-        # the volume's name and then the image.
-        "python3": """
-            [[ $1 == -m && $2 == venv ]] || exec "$PYTHON" "$@"
-            mkdir -p "$3/bin"
-            printf '#!/usr/bin/env bash\\n' | tee "$3/bin/python" > "$3/bin/dmgbuild"
-            echo '[[ ${@: -2:1} != "$UNMADE" ]] && touch "${@: -1}"' >> "$3/bin/dmgbuild"
-            chmod +x "$3/bin/python" "$3/bin/dmgbuild"
-        """,
         "security": "",
         "sleep": "",
         "spctl": "",
-        "swift": "",
-        "tiffutil": "",
         # A disk image is accepted only once all three are submitted.
         "xcrun": """
             [[ $1 == notarytool ]] || { echo "$1 $2 ${@: -1}" >> "$LOG/calls"; exit 0; }
@@ -276,24 +265,23 @@ class SignApps(unittest.TestCase):
     def sign(self, rejected="", unmade=""):
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)
-            for name in ("tools", "log", "bundle", "tmp"):
-                (root / name).mkdir()
-            for name, script in self.TOOLS.items():
-                (root / "tools" / name).write_text("#!/usr/bin/env bash\n" + textwrap.dedent(script) + "\n")
-                (root / "tools" / name).chmod(0o755)
+            for name in ("tools", "log", "bundle", "tmp", "scripts/release"):
+                (root / name).mkdir(parents=True)
+            shutil.copy(ROOT / "scripts/release/sign-apps.sh", root / "scripts/release")
+            for folder, scripts in (("tools", self.TOOLS), ("scripts/release", self.SCRIPTS)):
+                for name, script in scripts.items():
+                    (root / folder / name).write_text("#!/usr/bin/env bash\n" + textwrap.dedent(script) + "\n")
+                    (root / folder / name).chmod(0o755)
             for name in ("Folio", "Lemon Grove", "Simple"):
-                contents = root / "bundle" / f"{name}.app/Contents"
-                (contents / "MacOS").mkdir(parents=True)
-                (contents / "Resources").mkdir()
-                (contents / "Resources/AppIcon.icns").touch()
+                (root / "bundle" / f"{name}.app/Contents/MacOS").mkdir(parents=True)
             subprocess.run(["tar", "-cf", root / "apps.tar", "-C", root / "bundle", "."], check=True)
             secrets = dict.fromkeys(("MACOS_CERTIFICATE_P12_BASE64", "MACOS_CERTIFICATE_PASSWORD",
                                      "APPLE_API_PRIVATE_KEY", "APPLE_API_KEY_ID", "APPLE_API_ISSUER_ID"), "x")
             run = subprocess.run(
-                ["bash", "scripts/release/sign-apps.sh", root / "apps.tar", root / "out"], cwd=ROOT,
+                ["bash", "scripts/release/sign-apps.sh", root / "apps.tar", root / "out"], cwd=root,
                 capture_output=True, text=True, timeout=60, env=os.environ | secrets | {
                     "MACOS_SIGNING_IDENTITY": "Developer ID Application: Test", "REJECTED": rejected,
-                    "UNMADE": unmade, "PYTHON": sys.executable,
+                    "UNMADE": unmade,
                     "LOG": str(root / "log"), "TMPDIR": str(root / "tmp"),
                     "PATH": f"{root / 'tools'}:{os.environ['PATH']}"})
             calls = (root / "log/calls").read_text() if (root / "log/calls").exists() else ""
@@ -302,8 +290,7 @@ class SignApps(unittest.TestCase):
     def test_the_disk_images_are_notarized_together(self):
         run, made, calls = self.sign()
         self.assertEqual(run.returncode, 0, run.stderr)
-        version = subprocess.check_output(["scripts/release/version.sh"], cwd=ROOT, text=True).strip()
-        self.assertEqual(made, [f"{name}-{version}-universal-apple-darwin.dmg"
+        self.assertEqual(made, [f"{name}-1.2.3-universal-apple-darwin.dmg"
                                 for name in ("Folio", "Lemon-Grove", "Simple")])
         self.assertEqual(calls.count(".dmg"), 3)
 
