@@ -103,6 +103,30 @@ fn an_app_picked_shows_and_is_dropped_by_taking_it_off() {
 }
 
 #[test]
+fn the_sub_agents_of_a_chat_beside_an_app_show_in_that_chat() {
+    let (dir, mut ws) = simple(&[]);
+    chats(&mut ws, &[], &[]);
+    window(&dir, &mut ws, "app = true");
+    ws.send(SHELL, SHELL, Data::map([("activity", "window-7".into())]));
+    let asked = Data::map([
+        ("subagents", "a".into()),
+        ("window", Data::Integer(7)),
+        ("pick", "c3".into()),
+    ]);
+    ws.send(SHELL, SHELL, asked.clone());
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    let state = |ws: &Workspace| ws.slot(SHELL).unwrap().state().unwrap().unwrap();
+    let opened = state(&ws);
+    assert!(matches!(opened.get("app"), None | Some(Data::Nil)));
+    assert_eq!(opened.get("panel"), Some(&Data::Bool(true)));
+    let current = opened.get("current").cloned();
+    assert!(current.is_some());
+    // Asked again in the chat shown, it stays the same one.
+    ws.send(SHELL, SHELL, asked);
+    assert_eq!(state(&ws).get("current").cloned(), current);
+}
+
+#[test]
 fn a_plugin_s_app_taken_off_leaves_the_bar_to_add_it_back_from() {
     let (_dir, mut ws) = simple(&["activity"]);
     chats(&mut ws, &[], &["in-activity"]);

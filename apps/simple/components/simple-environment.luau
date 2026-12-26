@@ -34,6 +34,12 @@ type State = {
 	-- The id whose Delete was pressed once.
 	removing: number?,
 	importing: boolean,
+	-- Names in the pasted text a tool may run: nothing is imported until the
+	-- user says what to do with them.
+	asks: { string }?,
+	-- The import waited for, by its number: an answer to another one is about
+	-- a text no longer there.
+	waiting: number?,
 	told: string?,
 }
 
@@ -43,6 +49,8 @@ local PROVIDER = "provider:env"
 -- it) and the .env text pasted: in this module's memory, never in state,
 -- which is saved to disk as it changes.
 local typed = { value = "", import = "" }
+-- Counts the imports sent; never starts over, so no two share a number.
+local imports = 0
 local AGENTS = { "claude", "codex" }
 
 local function find(env: any, id: number): any
@@ -134,7 +142,7 @@ local function editor(state: State, props: Props): any
 			ui.input {
 				id = if draft.secret then "env-secret" else "env-value",
 				value = typed.value,
-				placeholder = if kept then "Leave empty to keep the current value" else "Value",
+				placeholder = if kept and draft.secret then "Leave empty to keep the current value" elseif kept then "Type the value again to show it" else "Value",
 				secret = draft.secret,
 				mono = true,
 				grow = true,
@@ -192,23 +200,46 @@ local function row(state: State, var: any): any
 			ui.text { var.name, truncate = true, class = "env-mono" },
 		},
 		ui.row { grow = true, ui.text { var.shown, truncate = true, tone = "muted", class = "env-mono" } },
-		ui.row { width = 170, scope_pill(var.scope) },
+		ui.row { width = 170, if var.refused then pill { label = "Not given", icon = "ban", tone = "warning", tooltip = `{var.refused}. Delete it, or rename it.` } else scope_pill(var.scope) },
 		ui.button { icon = "ellipsis", small = true, variant = "ghost", tooltip = "Edit", msg = { edit = var.id } },
 	}
 end
 
+local function told(answer: any): string
+	local errors = answer.errors or {}
+	return `Imported {answer.imported}.` .. (if #errors > 0 then ` Left out: {table.concat(errors, "; ")}` else "")
+end
+
+-- Sends the pasted text; it stays until the answer, which may ask about it.
+local function import(state: State, risky: string?): { any }
+	imports += 1
+	state.waiting, state.problem = imports, nil
+	return { { to = PROVIDER, msg = { import = typed.import, risky = risky, request = imports } } }
+end
+
 local function importer(state: State): any
+	local waiting = state.waiting ~= nil
 	return ui.column {
 		key = "import",
 		class = "env-editor",
 		gap = "small",
 		ui.text { "Paste a .env file. Each NAME=value line is kept as a secret, given everywhere; one of a name already there is replaced.", size = "small", tone = "muted", wrap = true },
 		ui.input { id = "env-import", value = typed.import, multiline = true, rows = 6, mono = true, placeholder = "GITHUB_TOKEN=ghp_…", change = { field = "import" } },
+		state.problem and ui.text { state.problem, tone = "danger", size = "small", wrap = true },
+		state.asks and ui.text {
+			`A program may run what some of these say: {table.concat(state.asks, ", ")}. Keep them only if you know who wrote this file.`,
+			tone = "warning",
+			size = "small",
+			wrap = true,
+		},
 		ui.row {
 			gap = "small",
 			ui.row { grow = true },
 			ui.button { "Cancel", small = true, variant = "ghost", msg = "cancel" },
-			ui.button { "Import", small = true, variant = "primary", disabled = typed.import == "", msg = "import" },
+			state.asks and ui.button { "Import all", small = true, variant = "outline", disabled = waiting, msg = { import = "keep" } },
+			if state.asks
+				then ui.button { "Import without them", small = true, variant = "primary", disabled = waiting, msg = { import = "leave" } }
+				else ui.button { "Import", small = true, variant = "primary", disabled = waiting or typed.import == "", msg = "import" },
 		},
 	}
 end
@@ -252,9 +283,9 @@ return component {
 		if msg == "add" then
 			state.open, state.draft, state.problem, state.importing = "new", draft_of(nil), nil, false
 		elseif msg == "show-import" then
-			state.importing, state.open, state.draft, state.told = true, nil, nil, nil
+			state.importing, state.open, state.draft, state.told, state.asks, state.problem, state.waiting = true, nil, nil, nil, nil, nil, nil
 		elseif msg == "cancel" then
-			state.open, state.draft, state.problem, state.removing, state.importing = nil, nil, nil, nil, false
+			state.open, state.draft, state.problem, state.removing, state.importing, state.asks, state.waiting = nil, nil, nil, nil, false, nil, nil
 			typed.value, typed.import = "", ""
 		elseif msg == "secret" and state.draft then
 			state.draft.secret = not state.draft.secret
@@ -285,11 +316,19 @@ return component {
 			state.open, state.draft, state.removing = nil, nil, nil
 			return state, { { to = PROVIDER, msg = { delete = id } } }
 		elseif msg == "import" then
-			local text = typed.import
-			typed.import, state.importing = "", false
-			return state, { { to = PROVIDER, msg = { import = text } } }
+			return state, import(state, nil)
 		elseif type(msg) ~= "table" then
 			return nil, nil
+		elseif msg.import then
+			return state, import(state, msg.import)
+		elseif msg.request and msg.request ~= state.waiting then
+			-- Of a text changed or closed since. What it imported still was.
+			if not msg.imported then
+				return nil, nil
+			end
+			state.told = told(msg)
+		elseif msg.asks then
+			state.asks, state.problem, state.waiting = msg.asks, nil, nil
 		elseif msg.edit then
 			if state.open == msg.edit then
 				state.open, state.draft = nil, nil
@@ -309,6 +348,8 @@ return component {
 		elseif msg.field == "import" then
 			-- Pasted text and a typed value go to `typed`, never to state.
 			typed.import = msg.value or ""
+			-- What was asked was about the text as it was.
+			state.asks, state.waiting = nil, nil
 		elseif msg.field == "value" then
 			typed.value = msg.value or ""
 		elseif msg.field == "name" and state.draft then
@@ -319,10 +360,10 @@ return component {
 			state.busy, state.open, state.draft = false, nil, nil
 			typed.value = ""
 		elseif msg.error then
-			state.busy, state.problem = false, msg.error
+			state.busy, state.waiting, state.problem = false, nil, msg.error
 		elseif msg.imported then
-			local errors = msg.errors or {}
-			state.told = `Imported {msg.imported}.` .. (if #errors > 0 then ` Left out: {table.concat(errors, "; ")}` else "")
+			typed.import, state.importing, state.asks, state.waiting = "", false, nil, nil
+			state.told = told(msg)
 		else
 			return nil, nil
 		end

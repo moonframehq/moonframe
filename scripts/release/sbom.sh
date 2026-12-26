@@ -9,6 +9,10 @@ version=$(scripts/release/version.sh)
 mkdir -p "$out"
 name=moonframe-release-sbom
 trap 'rm -f crates/*/"$name".json app/providers/*/"$name".json' EXIT
+# Compared with now, not with the commit: a release has stamped its version
+# into Cargo.lock (stamp-version.py).
+locks() { git hash-object -- Cargo.lock app/providers/*/Cargo.lock; }
+before=$(locks)
 
 cargo cyclonedx -q --manifest-path crates/moonframe-app/Cargo.toml --format json \
     --all-features --target all --spec-version 1.5 --override-filename "$name"
@@ -22,5 +26,5 @@ for manifest in app/providers/*/Cargo.toml; do
     mv "$dir/$name.json" "$out/Moonframe-$version-provider-$(basename "$dir").cdx.json"
 done
 # The lockfiles must not have moved: the SBOM describes what was built.
-git diff --exit-code -- Cargo.lock app/providers/*/Cargo.lock
+[[ $(locks) == "$before" ]] || { echo "sbom.sh: a lockfile changed" >&2; exit 1; }
 ls "$out"

@@ -179,7 +179,7 @@ just ci           # format, file-size, sorted-list, clippy, tests, check, types
 ```
 
 Releases are published for macOS (universal DMG), Linux (`x86_64` and `aarch64`
-tarballs), and Windows (`x86_64` zip) with `just release-product moonbase` from the repository root; see
+tarballs), and Windows (`x86_64` zip) by each merge to `main` that changes Moonbase; see
 [docs/releasing.md](docs/releasing.md).
 
 ## How it is built

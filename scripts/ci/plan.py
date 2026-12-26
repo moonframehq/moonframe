@@ -41,6 +41,8 @@ PRODUCT_TESTED = {"moonframe-html", "moonframe-html-view"}
 FLAGS = {"t3", "types", "workflows", "build", "features", "rune", "lint", "providers", "site", "guide",
          "kotlin", "aar", "swift", "planner", "ui", "mail", "moondata", "catalogue", "repository", "pi"}
 PACKAGE = {"macos", "linux", "windows"}
+# The label that has a pull request package on macOS too.
+MACOS_LABEL = "package-macos"
 
 # File globs whose changes never affect compiled code or app bundles.
 DOC_GLOBS = (
@@ -178,12 +180,12 @@ def dependencies(root):
     return seen
 
 
-def plan(files=None, *, nightly=False, main=False):
-    """What to check for `files` (everything when None). With `main`, a push
-    to main, `package` also builds every released app's bundle whenever
-    something in one may have changed (`bundles`): pull requests package
-    only for packaging changes, as four release builds are a lot to wait
-    for, but main builds every app its changes reach."""
+def plan(files=None, *, nightly=False, release=False):
+    """What to check for `files` (everything when None). With `release`,
+    `package` also holds every platform whenever something in a released
+    app's bundle may have changed (`bundles`), as release_plan.py asks: pull
+    requests package only for packaging changes, as four release builds are
+    a lot to wait for."""
     flags, packages, examples, audits = set(), set(), set(), set()
     bundles = set()
     apps, packaging, provider_dirs = {}, set(), set()
@@ -221,6 +223,8 @@ def plan(files=None, *, nightly=False, main=False):
         if top == ".github":
             flags.add("workflows")
             if name == "workflows":
+                if sub in {"package.yml", "release.yml", "release-product.yml"}:
+                    flags.add("planner")  # scripts/ci/test_release.py reads them.
                 if sub == "release-product.yml":
                     package(PRODUCTS)
                 elif sub == "ci.yml":
@@ -289,7 +293,8 @@ def plan(files=None, *, nightly=False, main=False):
                 flags.update(["kotlin", "aar"])
         elif top == "conformance":
             flags.update(["swift", "build"])
-        elif path.startswith(("scripts/ci/test_", "scripts/ci/replay.py", "scripts/test_ci_runners.py",
+        elif path.startswith(("scripts/ci/test_", "scripts/ci/release_plan.py", "scripts/ci/replay.py",
+                              "scripts/test_ci_runners.py",
                               "scripts/ci-clean-self-hosted.sh", "scripts/ci-runner-job-started.sh",
                               "scripts/ci-runner-job-completed.sh", "scripts/ci-sccache-wrap.sh",
                               "scripts/test_ci_sccache_wrap.py")):
@@ -334,7 +339,11 @@ def plan(files=None, *, nightly=False, main=False):
             packages.add("macos")
         elif top == "homebrew" or path.startswith("assets/macos/"):
             packages.add("macos")
+        elif path == "scripts/release/gh-api.sh":
+            flags.add("planner")
         elif path.startswith("scripts/release/"):
+            if base == "stamp-version.py":
+                flags.add("planner")
             if base == "version.sh":
                 package(PRODUCTS)
             if "macos" in base or "dmg" in base or "homebrew" in base:
@@ -435,7 +444,7 @@ def plan(files=None, *, nightly=False, main=False):
     # stages (scripts/bundle-app.sh), whatever in it changed.
     if flags & {"build", "providers"} or "*" in examples or any(path.startswith("app/") for path in files or []):
         bundles.update(PACKAGE)
-    if main:
+    if release:
         packages |= bundles
     if nightly:
         packages.clear()
@@ -455,6 +464,16 @@ def plan(files=None, *, nightly=False, main=False):
             "examples": sorted(examples), "package": sorted(packages), "audits": sorted(audits)}
 
 
+def without_packages(result, runners=DESKTOP):
+    """`result` less its packages for `runners`: every one on main, where
+    release.yml builds what it ships, and macOS's on a pull request. An
+    organization gets five hosted macOS jobs at once, and packages kept
+    whole runs waiting for them."""
+    return {**result, "package": [] if runners == DESKTOP else [family for family in result["package"] if family != "macos"],
+            "products": [row for row in result["products"]
+                         if row["task"] != "package" or row["runner"] not in runners]}
+
+
 def required_jobs(result, event):
     required = {key for key, value in result.items() if value and key in FLAGS}
     required -= {"aar", "t3", "moondata", "types", "site", "planner", "pi", "providers", "catalogue"}
@@ -466,7 +485,7 @@ def required_jobs(result, event):
         required.add("products")
     if result["audits"]:
         required.add("audits")
-    if result["package"] and event in {"pull_request", "push"}:
+    if result["package"] and event == "pull_request":
         required.add("package")
     names = {"guide": "wasm-guide", "build": "checks", "workflows": "zizmor"}
     return sorted(names.get(job, job) for job in required)
@@ -493,11 +512,25 @@ def local(base):
                       git("ls-files", "--others", "--exclude-standard", "-z")))
 
 
+def api(path, query="."):
+    return subprocess.check_output([ROOT / "scripts/release/gh-api.sh",
+                                    f"repos/{os.environ['GITHUB_REPOSITORY']}/{path}", "--jq", query], text=True)
+
+
+def for_pull_request(result):
+    """What the event's pull request checks of `result`: macOS packages only
+    with the label. It is read now, not from the event, whose labels a re-run
+    would find as they were, and only when there are packages to decide on."""
+    fewer = without_packages(result, (MAC,))
+    if fewer == result or MACOS_LABEL in api(f"issues/{os.environ['NUMBER']}/labels", ".[].name").splitlines():
+        return result
+    print(f"::notice title=No macOS packages::The release after the merge builds them. To build them here, "
+          f"add the {MACOS_LABEL} label, then push or re-run all jobs.")
+    return fewer
+
+
 def event_files():
     env = os.environ
-    def api(path, query="."):
-        return subprocess.check_output(["gh", "api", f"repos/{env['GITHUB_REPOSITORY']}/{path}",
-                                        "--jq", query], text=True)
     if env["EVENT"] == "pull_request":
         start, end = env["BASE"], env["HEAD"]
         files = git_diff_files(start, end, symmetric=True)
@@ -535,9 +568,12 @@ if __name__ == "__main__":
     parser.add_argument("files", nargs="*")
     args = parser.parse_args()
     paths = event_files() if args.github else None if args.all else args.files or local(args.base)
-    result = plan(paths, nightly=os.getenv("EVENT") == "schedule",
-                  main=os.getenv("EVENT") == "push" and os.getenv("GITHUB_REF") == "refs/heads/main")
+    result = plan(paths, nightly=os.getenv("EVENT") == "schedule")
     if args.github:
+        if os.environ["EVENT"] == "pull_request":
+            result = for_pull_request(result)
+        else:
+            result = without_packages(result)
         result["required"] = required_jobs(result, os.environ["EVENT"])
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
             for key, value in result.items():

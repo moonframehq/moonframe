@@ -218,8 +218,9 @@ not installed, with the first agent that is.
   go back through (`cluster-map`, `activity-timeline`), and where it all runs
   (`system-map`). When the agent explains something there, each card it is
   about gets a number, and its answer says the rest; with no chat beside the
-  map, the words are on it. The example "Run an app with agents" is one. The agent
-  hears an answer when it looks at the window: a window can't write in a chat.
+  map, the words are on it. The example "Run an app with agents" is one,
+  and "See what Simple is made of" maps Simple's own stack, modules and
+  packages, with the code behind each. The agent hears an answer when it looks at the window: a window can't write in a chat.
 - With the [Excalidraw plugin](../../examples/plugins/excalidraw), ask for a sketch and the
   agent draws it in Excalidraw, where you draw too.
 - The map's "Go to My Location" button, under its zoom buttons, asks macOS
@@ -409,6 +410,12 @@ For the date and timers a plugin has `app.clock`
 [examples/plugins](../../examples/plugins).
 
 ### Tabs from the chat
+
+Once a chat has had sub-agents, a pill over its message box counts them. A
+click lists those running and the last three that ended. The panel's
+**Sub-agents** tab has every one (the last 100), under the message each was
+started for, the newest message first; a click on one shows its steps, as they
+come, and what it answered.
 
 The chat's agent can open tabs in the panel too, after the plugins': ask for one
 ("keep the budget in a tab"), or press `+` in the panel for an empty tab and ask

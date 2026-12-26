@@ -27,7 +27,8 @@ PRODUCT = (ROOT / ".github/workflows/products.yml").read_text().split("\n  produ
 MACOS = '["self-hosted", "macOS", "ARM64", "tart"]'
 LINUX_ARM = '["self-hosted", "Linux", "ARM64", "tart-linux"]'
 LINUX = '["self-hosted", "Linux", "X64", "mf-linux"]'
-XCODE = '["self-hosted", "macOS", "ARM64", "tart-xcode27"]'
+# A list of its own, to tell which variable a leg followed.
+XCODE = '["self-hosted", "macOS", "ARM64", "tart", "xcode"]'
 REPO = "moonframehq/moonframe"
 
 
