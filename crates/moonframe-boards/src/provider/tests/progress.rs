@@ -246,6 +246,10 @@ fn progress_questions_do_not_hold_stdio_and_only_shell_answers() {
         json!({"method":"notifications/cancelled","params":{"requestId":3}})
     )
     .unwrap();
+    // Reuse the cancelled id immediately, before sending any other request.
+    writeln!(client, "{}", call(3, question("j2"))).unwrap();
+    let replacement = rig.heard("shell", |msg| msg["progress_questions"][0]["job"] == "j2");
+    let replacement_id = &replacement["progress_questions"][0]["id"];
     writeln!(
         client,
         "{}",
@@ -255,6 +259,18 @@ fn progress_questions_do_not_hold_stdio_and_only_shell_answers() {
     let result = receive();
     assert_eq!(result["id"], 4);
     assert_eq!(result["result"]["isError"], false);
+    rig.tell(
+        "shell",
+        &json!({"progress":{"answer":{"id":replacement_id,"choice":"Yes"}}}),
+    );
+    let result = receive();
+    assert_eq!(result["id"], 3);
+    assert!(
+        result
+            .to_string()
+            .contains("Helper reply (no permission granted): Yes")
+    );
+    rig.sent.lock().unwrap().clear();
     writeln!(client, "{}", call(6, question("j2"))).unwrap();
     rig.heard("shell", |msg| msg["progress_questions"][0]["job"] == "j2");
     client.shutdown(std::net::Shutdown::Write).unwrap();

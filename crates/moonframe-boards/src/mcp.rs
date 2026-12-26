@@ -7,14 +7,43 @@ use {
     moonframe_providers::mcp::{socket, stdio::Server},
     serde_json::{Value, json},
     std::{
+        collections::BTreeMap,
         io::{BufRead, Write},
         path::Path,
-        sync::atomic::{AtomicU64, Ordering},
+        sync::{
+            Mutex, PoisonError,
+            atomic::{AtomicU64, Ordering},
+        },
         time::{SystemTime, UNIX_EPOCH},
     },
 };
 
 pub(crate) const SERVER: &str = "moonframe-boards";
+
+/// Serialize completion with cancellation and reuse of the same request id.
+/// Never hold this lock while a tool runs or waits for the user.
+struct Replies<W> {
+    output: W,
+    pending: BTreeMap<String, String>,
+}
+
+impl<W: Write> Replies<W> {
+    fn write(&mut self, answer: Option<Value>) -> std::io::Result<()> {
+        if let Some(answer) = answer {
+            writeln!(self.output, "{answer}")?;
+            self.output.flush()?;
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self, id: &str, token: &str, answer: Option<Value>) -> std::io::Result<()> {
+        if self.pending.get(id).is_some_and(|current| current == token) {
+            self.pending.remove(id);
+            self.write(answer)?;
+        }
+        Ok(())
+    }
+}
 
 /// Serves requests from `input` until it ends, asking the app at `socket`.
 pub fn serve(
@@ -29,20 +58,11 @@ pub fn serve(
         version: env!("CARGO_PKG_VERSION"),
         tools: tools(),
     };
-    // Process questions separately. Do not hold
-    // stdout while waiting, or make the next helper queue behind them.
-    let output = std::sync::Mutex::new(output);
-    let pending = std::sync::Mutex::new(std::collections::BTreeMap::<String, String>::new());
-    let write = |answer: Option<Value>| -> std::io::Result<()> {
-        if let Some(answer) = answer {
-            let mut out = output
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            writeln!(out, "{answer}")?;
-            out.flush()?;
-        }
-        Ok(())
-    };
+    let replies = Mutex::new(Replies {
+        output,
+        pending: BTreeMap::new(),
+    });
+    let replies = || replies.lock().unwrap_or_else(PoisonError::into_inner);
     let cancel = |token: String| {
         let _ = request(
             socket,
@@ -59,17 +79,14 @@ pub fn serve(
         })
     };
     std::thread::scope(|scope| {
-        let calls = || {
-            pending
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-        };
         let result = (|| {
             for line in input.lines() {
                 let line = line?;
                 let msg: Value = serde_json::from_str(&line).unwrap_or_default();
                 if msg["method"] == "notifications/cancelled" {
-                    let token = calls().remove(&msg["params"]["requestId"].to_string());
+                    let token = replies()
+                        .pending
+                        .remove(&msg["params"]["requestId"].to_string());
                     if let Some(token) = token {
                         cancel(token)
                     }
@@ -81,41 +98,34 @@ pub fn serve(
                     || p["name"] != "progress_report"
                     || !p["arguments"]["question"].is_string()
                 {
-                    write(answer(&line, None))?;
+                    let result = answer(&line, None);
+                    replies().write(result)?;
                     continue;
                 }
                 let id = msg["id"].to_string();
                 let token = fresh();
                 {
-                    let mut active = calls();
-                    if active.len() >= 32 || active.contains_key(&id) {
-                        write(Some(
+                    let mut active = replies();
+                    if active.pending.len() >= 32 || active.pending.contains_key(&id) {
+                        active.write(Some(
                             json!({"id":msg["id"],"jsonrpc":"2.0","error":{"code":-32600,"message":"duplicate or too many waiting calls"}}),
                         ))?;
                         continue;
                     }
-                    active.insert(id.clone(), token.clone());
+                    active.pending.insert(id.clone(), token.clone());
                 }
-                let pending = &pending;
                 let answer = &answer;
-                let write = &write;
                 std::thread::Builder::new()
                     .name("boards-wait".into())
                     .spawn_scoped(scope, move || {
                         let result = answer(&line, Some(&token));
-                        if pending
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .remove(&id)
-                            .is_some()
-                        {
-                            let _ = write(result);
-                        }
+                        let _ = replies().finish(&id, &token, result);
                     })?;
             }
             Ok(())
         })();
-        for token in std::mem::take(&mut *calls()).into_values() {
+        let remaining = std::mem::take(&mut replies().pending);
+        for token in remaining.into_values() {
             cancel(token)
         }
         result
@@ -255,9 +265,31 @@ fn request(
 
 #[cfg(test)]
 mod tests {
+    use {
+        crate::mcp::{Replies, tools},
+        serde_json::json,
+    };
+
+    #[test]
+    fn a_cancelled_worker_cannot_complete_a_reused_id() -> std::io::Result<()> {
+        // Cancellation removed the old token. A second request now owns id 3.
+        let mut replies = Replies {
+            output: Vec::new(),
+            pending: [("3".to_owned(), "new".to_owned())].into(),
+        };
+        replies.finish("3", "old", Some(json!({"id":3,"error":"cancelled"})))?;
+        assert!(replies.output.is_empty());
+        assert_eq!(replies.pending.get("3").map(String::as_str), Some("new"));
+        let answer = json!({"id":3,"result":"Yes"});
+        replies.finish("3", "new", Some(answer.clone()))?;
+        assert_eq!(replies.output, format!("{answer}\n").as_bytes());
+        assert!(replies.pending.is_empty());
+        Ok(())
+    }
+
     #[test]
     fn every_list_names_its_items() {
-        let bare = moonframe_providers::mcp::bare_lists(&super::tools());
+        let bare = moonframe_providers::mcp::bare_lists(&tools());
         assert!(bare.is_empty(), "{bare:?}");
     }
 }
