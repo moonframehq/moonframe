@@ -251,10 +251,7 @@ pub fn prepare(transcript: &Transcript, limits: &Limits) -> ChatView {
         Status::Exited { message, .. } => ("exited", Some(text::head(message, limits.text))),
     };
     let working = transcript.status == Status::Working;
-    let mut all = rows::rows(transcript, working, limits);
-    let last = rows::last_line(&all);
-    let hidden = all.len().saturating_sub(limits.rows);
-    all.drain(..hidden);
+    let kept = rows::kept(transcript, working, limits);
     let session = transcript.session.as_ref();
     let (subagents, subagents_before) = subagents::subagents(transcript, limits);
     ChatView {
@@ -273,9 +270,9 @@ pub fn prepare(transcript: &Transcript, limits: &Limits) -> ChatView {
         session: session.map(|session| session.id.clone()),
         read_only: transcript.read_only,
         auto_accept: transcript.auto_accept,
-        hidden,
+        hidden: kept.hidden,
         truncated: transcript.truncated,
-        rows: all,
+        rows: kept.rows,
         permissions: controls::permissions(transcript, limits),
         suggestions: suggestions(transcript),
         queue: controls::queue(transcript, limits),
@@ -303,7 +300,7 @@ pub fn prepare(transcript: &Transcript, limits: &Limits) -> ChatView {
         pull_requests: session::pull_requests(transcript),
         clients: transcript.clients,
         continued: session::continued(transcript),
-        last,
+        last: kept.last,
         reply: rows::reply(transcript),
         answered: transcript.entries.iter().any(
             |entry| matches!(&entry.kind, EntryKind::Agent { text } if !text.trim().is_empty()),
