@@ -169,7 +169,7 @@ const GITHUB: Service = Service {
     check: "/user",
     login: |user| user["login"].as_str().map(str::to_owned),
     need: github,
-    guide: "GitHub. To read, POST /graphql with body { query, variables }: queries only, with every value in `variables`. `search(type: ISSUE, query: $q, first: 50)` finds pull requests and issues (`is:open is:pr review-requested:@me`). Ask for at most 50, and for `statusCheckRollup`, `mergeable` or `mergeStateStatus` of those found in a second request, by `nodes(ids:)`: together they time out. Each of these asks the user first: PUT /repos/OWNER/NAME/pulls/NUMBER/merge with { sha, merge_method }, POST /repos/OWNER/NAME/pulls/NUMBER/reviews with { event, body }, POST /repos/OWNER/NAME/issues/NUMBER/comments with { body }.",
+    guide: "GitHub. To read, POST /graphql with body { query, variables }: queries only, with every value in `variables`. `search(type: ISSUE, query: $q, first: 50)` finds pull requests and issues (`is:open is:pr review-requested:@me`). Ask for at most 50, and for `statusCheckRollup`, `mergeable` or `mergeStateStatus` of those found in a second request, by `nodes(ids:)`: together they time out. Each of these asks the user first: PUT /repos/OWNER/NAME/pulls/NUMBER/merge with { sha, merge_method }, where `sha` is the `headRefOid` you read, POST /repos/OWNER/NAME/pulls/NUMBER/reviews with { event, body, commit_id }, where an APPROVE needs that same `headRefOid` as `commit_id`, POST /repos/OWNER/NAME/issues/NUMBER/comments with { body }.",
 };
 
 /// What a request to GitHub does. A GraphQL mutation names what it changes by
@@ -197,9 +197,23 @@ fn github(call: &Call) -> Result<Need, String> {
         return Err(format!("`{number}` is not a number"));
     }
     let on = format!("#{number} of {owner}/{name}");
+    // The commit that was read: without it, a yes would also cover what was
+    // pushed since.
+    let commit = |key: &str| {
+        body[key]
+            .as_str()
+            .filter(|sha| sha.len() == 40 && sha.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .and_then(|sha| sha.get(..7))
+            .ok_or_else(|| format!("needs `body.{key}`, the whole `headRefOid` you read"))
+    };
     Ok(Need::Change(match (action, body["event"].as_str()) {
-        ("merge", _) => format!("merge pull request {on}"),
-        ("reviews", Some("APPROVE")) => format!("approve pull request {on}"),
+        ("merge", _) => format!("merge pull request {on} at commit {}", commit("sha")?),
+        ("reviews", Some("APPROVE")) => {
+            format!(
+                "approve pull request {on} at commit {}",
+                commit("commit_id")?
+            )
+        },
         ("reviews", Some("REQUEST_CHANGES")) => format!("ask for changes on pull request {on}"),
         ("reviews", _) => format!("review pull request {on}"),
         _ => format!("comment on {on}"),

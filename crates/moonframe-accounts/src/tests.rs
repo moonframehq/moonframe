@@ -718,17 +718,33 @@ fn github_reads_by_queries_and_names_what_it_changes() {
     assert!(need(Method::Post, "/graphql", json!({ "id": "stored" })).is_err());
     let change = |what: &str| Ok(Need::Change(what.to_owned()));
     let pull = "/repos/harbor/desk.app/pulls/482";
+    let sha = "0123456789abcdef0123456789abcdef01234567";
     assert_eq!(
-        need(Method::Put, &format!("{pull}/merge"), json!({})),
-        change("merge pull request #482 of harbor/desk.app")
+        need(Method::Put, &format!("{pull}/merge"), json!({ "sha": sha })),
+        change("merge pull request #482 of harbor/desk.app at commit 0123456")
     );
+    // A yes is for the commit that was read, so both have to name it whole.
+    let not_hex = "z".repeat(40);
+    for commit in [json!(null), json!("0123456"), json!(not_hex), json!(7)] {
+        for (method, action, body) in [
+            (Method::Put, "merge", json!({ "sha": commit })),
+            (
+                Method::Post,
+                "reviews",
+                json!({ "event": "APPROVE", "commit_id": commit }),
+            ),
+        ] {
+            let path = format!("{pull}/{action}");
+            assert!(need(method, &path, body).is_err(), "{action} {commit}");
+        }
+    }
     assert_eq!(
         need(
             Method::Post,
             &format!("{pull}/reviews"),
-            json!({ "event": "APPROVE" })
+            json!({ "event": "APPROVE", "commit_id": sha })
         ),
-        change("approve pull request #482 of harbor/desk.app")
+        change("approve pull request #482 of harbor/desk.app at commit 0123456")
     );
     assert_eq!(
         need(
@@ -747,7 +763,10 @@ fn github_reads_by_queries_and_names_what_it_changes() {
         "/repos/harbor/desk/pulls/482/merge/more",
         "/repos/*/*/pulls/*/merge",
     ] {
-        assert!(need(Method::Put, path, json!({})).is_err(), "{path}");
+        assert!(
+            need(Method::Put, path, json!({ "sha": sha })).is_err(),
+            "{path}"
+        );
     }
     assert!(need(Method::Post, &format!("{pull}/merge"), json!({})).is_err());
 }
