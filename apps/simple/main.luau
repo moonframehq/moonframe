@@ -415,10 +415,11 @@ local function open_shared(state: State, kind: "copy" | "example", id: string): 
 	return { { to = "provider:chat", msg = { [`show_{kind}`] = id } }, { to = "app:grow", msg = CHAT } }
 end
 
--- Takes back what the window of that number may use: its chat is gone, or
--- a new one has its number.
+-- Takes back what the window of that number may use, and drops the documents
+-- it shared: its chat is gone, or a new one has its number.
 local function revoke(sends: { any }, number: number?): { any }
 	for _, name in if number then { "accounts", "msgvault" } else {} do table.insert(sends, { to = `provider:{name}`, msg = { revoke = `window-{number}` } }) end
+	if number then table.insert(sends, { to = "provider:shared", msg = { forget = `window-{number}` } }) end
 	return sends
 end
 
