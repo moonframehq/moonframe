@@ -7,7 +7,8 @@ use {
     gpui_kit::SvgRenderer,
     moonframe_core::Data,
     std::{
-        path::PathBuf,
+        io::Write as _,
+        path::{Path, PathBuf},
         sync::atomic::{AtomicU64, Ordering},
         time::{SystemTime, UNIX_EPOCH},
     },
@@ -56,8 +57,31 @@ pub(super) fn write(
         Place::Shared(name) => shared(&name, format)?,
         Place::Picked(path) => path,
     };
-    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+    replace(&path, &bytes).map_err(|e| e.to_string())?;
     Ok(path)
+}
+
+/// `bytes` as the file at `path`, whole or not at all: written beside it,
+/// then renamed over it. A link there is replaced, not followed: the user
+/// agreed to that name in that folder, not to where a link leads.
+fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let folder = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    let mut made = tempfile::Builder::new();
+    made.prefix(".moonframe-export-");
+    // As any new file of the user's, not a private one.
+    #[cfg(unix)]
+    made.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666));
+    let mut file = made.tempfile_in(folder)?;
+    file.write_all(bytes)?;
+    // A file replaced stays as open to others as it was.
+    if let Ok(before) = std::fs::symlink_metadata(path)
+        && before.is_file()
+    {
+        file.as_file().set_permissions(before.permissions())?;
+    }
+    file.as_file().sync_all()?;
+    file.persist(path)?;
+    Ok(())
 }
 
 /// A new file's path in the share folder.
@@ -130,4 +154,36 @@ pub(super) fn told(result: Result<Made, String>, format: &str, seq: Data) -> Dat
         ("seq", seq),
     ]);
     Data::map([("exported", body)])
+}
+
+#[cfg(all(test, unix))]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use {super::replace, std::os::unix::fs::PermissionsExt as _};
+
+    #[test]
+    fn a_file_is_replaced_whole_and_a_link_is_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (kept, link) = (dir.path().join("kept"), dir.path().join("Plan.svg"));
+        std::fs::write(&kept, "theirs").unwrap();
+        std::os::unix::fs::symlink(&kept, &link).unwrap();
+        replace(&link, b"one").unwrap();
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), "theirs");
+        assert!(link.symlink_metadata().unwrap().is_file());
+        assert_eq!(std::fs::read_to_string(&link).unwrap(), "one");
+
+        // What stood there keeps who may read it.
+        let mode = |mode| std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(&link, mode(0o640)).unwrap();
+        replace(&link, b"two").unwrap();
+        let now = link.metadata().unwrap().permissions().mode();
+        assert_eq!(now & 0o777, 0o640);
+
+        // One that fails leaves nothing behind.
+        let folder = dir.path().join("folder");
+        std::fs::create_dir(&folder).unwrap();
+        assert!(replace(&folder, b"three").is_err());
+        let left = std::fs::read_dir(dir.path()).unwrap().count();
+        assert_eq!(left, 3);
+    }
 }

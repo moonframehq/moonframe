@@ -109,7 +109,8 @@ impl DiagramHost {
 impl HostView for DiagramHost {
     fn set_props(&mut self, given: &Data, cx: &mut Context<Self>) {
         let props = read::props(given);
-        if props.document != self.document {
+        let changed = props.document != self.document;
+        if changed {
             self.document = props.document.clone();
             for read::Hand::Export { format, seq, .. } in std::mem::take(&mut self.asked) {
                 self.messenger.send(export::told(
@@ -132,10 +133,18 @@ impl HostView for DiagramHost {
         if let Some((seq, _)) = &camera {
             self.camera_seq = Some(seq.clone());
         }
-        if let Some((seq, asked)) = props
-            .export
-            .filter(|(seq, _)| Some(seq) != self.export_seq.as_ref())
-        {
+        if let Some((seq, asked)) = props.export.filter(|(seq, asked)| {
+            // Text asked for is kept up to date for as long as it is.
+            Some(seq) != self.export_seq.as_ref() || (changed && asked.format == "mermaid")
+        }) {
+            if self.export_seq.as_ref() == Some(&seq) {
+                // What it was told before is not the diagram on show.
+                self.messenger.send(export::told(
+                    Err("the diagram changed".to_owned()),
+                    &asked.format,
+                    seq.clone(),
+                ));
+            }
             self.export_seq = Some(seq.clone());
             let place = export::place(self.messenger.owner(), &self.name, asked.to.as_deref());
             let format = asked.format;

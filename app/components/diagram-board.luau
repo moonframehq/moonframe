@@ -847,6 +847,9 @@ return component {
 	title = "Diagram board",
 	category = "Data",
 	icon = "workflow",
+	-- What the canvas answers is copied as the user clicks: no other mod may
+	-- pass its own text off as that.
+	guarded = true,
 	description = "Diagrams in tabs, each with layers, drawing tools, undo and Show all, for a user and an agent to edit together: the user's changes stay when the pages given are rewritten.",
 	when = "Any diagram a user may edit while an agent or a mod also changes it, and several diagrams side by side as tabs. For a canvas whose document the mod keeps itself use `ui.diagram`, or `diagram` in a build without it.",
 	props = {
@@ -979,7 +982,7 @@ return component {
 			-- A copy someone sent was never on a board of this app.
 			follow(props, props.board or (not came and state.board or nil)),
 			tab_strip(props, page, state),
-			toolbar(props, page, state, editable, native and exports.button(state, blank)),
+			toolbar(props, page, state, editable, native and exports.button(state, page.id, blank)),
 			exports.note(state),
 			props.board and state.problem and ui.row { class = "diagram-board-note", ui.text { state.problem, size = "small", tone = "muted", wrap = true } },
 			ui.column { grow = true, gap = "none", body },

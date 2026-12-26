@@ -4,7 +4,8 @@
 --
 -- `ui.diagram` does the work: it is asked with its `export` prop and answers
 -- `exported`. A mod can't write the clipboard, so the menu asks for the
--- Mermaid text as it opens, and its row copies it as the user clicks.
+-- Mermaid text for as long as it is open, and its row copies it as the user
+-- clicks. The canvas tells it anew as the page changes.
 
 local icon_button = use "icon-button"
 local menu = use "menu"
@@ -15,9 +16,10 @@ type Export = {
 	-- Numbers what is asked, as the canvas does each once.
 	last: number,
 	ask: Ask?,
-	open: boolean?,
-	-- The page as Mermaid, while the menu is open.
-	mermaid: string?,
+	-- The number the open menu asks with.
+	open: number?,
+	-- A page as Mermaid, by the `seq` it was asked with.
+	mermaid: { seq: string, text: string }?,
 	-- Why the last file was not saved.
 	problem: string?,
 }
@@ -42,9 +44,10 @@ local function file_name(title: string, format: string): string
 	return `{name}.{format}`
 end
 
-local function ask(export: Export, format: string, page: string, to: string?)
-	export.last += 1
-	export.ask = { format = format, page = page, seq = export.last, to = to }
+-- What the open menu asks for the text of `page` with: each its own, so the
+-- text of one is never taken for another's.
+local function text_seq(export: Export, page: string): string?
+	return if export.open then `{export.open}/{page}` else nil
 end
 
 -- What `msg` does to the exports of `page`, the one on show, and what to
@@ -52,11 +55,13 @@ end
 local function update(state: State, msg: any, page: string, title: string): { any }?
 	local export = state.export
 	if msg == "export" then
-		export.open = not export.open
 		export.mermaid = nil
 		export.problem = nil
 		if export.open then
-			ask(export, "mermaid", page)
+			export.open = nil
+		else
+			export.last += 1
+			export.open = export.last
 		end
 		return {}
 	elseif msg == "close-export" then
@@ -83,19 +88,23 @@ local function update(state: State, msg: any, page: string, title: string): { an
 		if msg.path then
 			-- The one they asked for, though another may have come to the front.
 			state.page = msg.page
-			ask(export, msg.save_export, msg.page, msg.path)
+			export.last += 1
+			export.ask = { format = msg.save_export, page = msg.page, seq = export.last, to = msg.path }
 		end
 		return {}
 	elseif msg.exported then
 		local answer = msg.exported
+		if answer.format == "mermaid" then
+			if answer.seq == text_seq(export, page) then
+				export.mermaid = if answer.text then { seq = answer.seq, text = answer.text } else nil
+			end
+			return {}
+		end
 		local asked = export.ask
 		if asked and asked.seq == answer.seq then
 			export.ask = nil
-			if answer.text and export.open then
-				export.mermaid = answer.text
-			end
 		end
-		if answer.error and answer.format ~= "mermaid" then
+		if answer.error then
 			export.problem = answer.error
 		end
 		return {}
@@ -106,15 +115,22 @@ end
 -- The canvas's `export` prop while it shows `page`.
 local function asked(state: State, page: string): any
 	local now = state.export.ask
-	return if now and now.page == page then { format = now.format, seq = now.seq, to = now.to } else nil
+	if now and now.page == page then
+		return { format = now.format, seq = now.seq, to = now.to }
+	end
+	local seq = text_seq(state.export, page)
+	return if seq then { format = "mermaid", seq = seq } else nil
 end
 
--- The toolbar's button and its menu; `blank` when there is nothing to export.
-local function button(state: State, blank: boolean): any
+-- The toolbar's button and its menu while `page` shows; `blank` when there is
+-- nothing to export.
+local function button(state: State, page: string, blank: boolean): any
 	local export = state.export
+	local mermaid = export.mermaid
+	local text = if mermaid and mermaid.seq == text_seq(export, page) then mermaid.text else nil
 	return ui.popover {
 		class = "diagram-export-menu",
-		open = export.open == true,
+		open = export.open ~= nil,
 		dismiss = "close-export",
 		side = "bottom",
 		align = "end",
@@ -125,7 +141,7 @@ local function button(state: State, blank: boolean): any
 				{ heading = "This tab" },
 				{ id = "png", label = "PNG…", icon = "image", disabled = blank },
 				{ id = "svg", label = "SVG…", icon = "pen-tool", disabled = blank },
-				{ id = "mermaid", label = "Copy as Mermaid", icon = "copy", shortcut = "cmd-c", copy = export.mermaid, disabled = blank or export.mermaid == nil },
+				{ id = "mermaid", label = "Copy as Mermaid", icon = "copy", shortcut = "cmd-c", copy = text, disabled = blank or text == nil },
 			},
 		},
 		ui.button { "Export", icon = "download", msg = "export", variant = "outline", small = true },

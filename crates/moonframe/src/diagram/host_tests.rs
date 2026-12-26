@@ -92,6 +92,14 @@ async fn a_board_hears_of_the_file_picked_for_it_and_of_the_text(cx: &mut TestAp
         "{mermaid}"
     );
 
+    // Still asked for, it is told again as the diagram changes, once what it
+    // was told is taken back.
+    let other = "flowchart LR\n a[Basket] --> b[Till]";
+    let (_, text, error) = asked(other, "mermaid", None, 1).await;
+    assert!(text.is_none() && error.unwrap().contains("changed"));
+    let (_, text, _) = asked(other, "mermaid", None, 1).await;
+    assert!(text.unwrap().contains("Basket"));
+
     let to = picked.to_str();
     let (path, _, error) = asked(flow, "svg", to, 2).await;
     assert!(path.is_none() && error.unwrap().contains("just picked"));

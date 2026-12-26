@@ -122,17 +122,43 @@ fn mermaid_is_asked_for_as_the_menu_opens_and_copied_by_the_click() {
     board.tell(r#"{ page = "flow" }"#);
     board.tell(r#""export""#);
     assert_eq!(field(&board.asked(), "format").as_deref(), Some("mermaid"));
-    board.tell(r#"{ exported = { text = "THE TEXT", format = "mermaid", seq = 1 } }"#);
-    assert_eq!(board.asked(), None);
+    board.tell(r#"{ exported = { text = "THE TEXT", format = "mermaid", seq = "1/flow" } }"#);
     assert!(board.drawn().contains(r#"copy: Some("THE TEXT")"#));
+    // The diagram changed: what was told goes, and the new text comes.
+    board.tell(r#"{ exported = { error = "changed", format = "mermaid", seq = "1/flow" } }"#);
+    assert!(!board.drawn().contains("THE TEXT"));
+    assert!(!board.drawn().contains("was not saved"));
+    board.tell(r#"{ exported = { text = "THE TEXT", format = "mermaid", seq = "1/flow" } }"#);
+    // Another tab is asked for its own.
+    board.tell(r#"{ page = "plan" }"#);
+    assert!(!board.drawn().contains("THE TEXT"));
+    let asked = board.asked().unwrap();
+    assert_eq!(asked.get("seq"), Some(&Data::from("1/plan")));
+    board.tell(r#"{ exported = { text = "LATE", format = "mermaid", seq = "1/flow" } }"#);
+    assert!(!board.drawn().contains("LATE"));
+    board.tell(r#"{ page = "flow" }"#);
     board.tell(r#"{ hand_out = "mermaid" }"#);
     assert!(!board.drawn().contains("THE TEXT"));
+    assert_eq!(board.asked(), None);
     assert!(board.picks().is_empty());
 
     // Asked again after a reload, it has a number the canvas has not done.
     board.ws.reload();
     board.tell(r#""export""#);
-    assert_eq!(board.asked().unwrap().get("seq"), Some(&Data::Integer(2)));
+    let asked = board.asked().unwrap();
+    assert_eq!(asked.get("seq"), Some(&Data::from("2/flow")));
+}
+
+#[test]
+fn another_mod_cannot_pass_off_text_to_copy() {
+    let mut board = Board::open(true);
+    board.tell(r#"{ page = "flow" }"#);
+    board.tell(r#""export""#);
+    let lua = mlua::Lua::new();
+    let forged = r#"return { exported = { text = "FORGED", format = "mermaid", seq = "1/flow" } }"#;
+    let forged = Data::read(&lua.load(forged).eval().unwrap()).unwrap();
+    board.ws.send("notes", BOARD, forged);
+    assert!(!board.drawn().contains("FORGED"));
 }
 
 #[test]

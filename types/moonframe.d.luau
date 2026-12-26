@@ -3109,7 +3109,8 @@ export type DiagramProps = {
 	-- pass the path to `app:share`. With `to`, the path of a save panel's
 	-- answer (`app:pick`), it is written there instead, once per answer.
 	-- "mermaid" writes no file: the mod hears its `text`, for the `copy` of a
-	-- control the user clicks.
+	-- control the user clicks. While it is asked for, each change of the
+	-- diagram takes that back with an `error`, then tells the new `text`.
 	export: { format: ("png" | "svg" | "mermaid")?, to: string?, seq: any }?,
 	[string]: any,
 }
