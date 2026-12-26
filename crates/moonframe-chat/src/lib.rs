@@ -723,7 +723,12 @@ impl Chats {
                 .map(Some)
             },
             "open_subagent" | "close_subagent" => {
-                subagents::handle(&self.state, owner, action, message)
+                subagents::handle(
+                    &self.state,
+                    (host.origin().window(), owner),
+                    action,
+                    message,
+                )
             },
             "look_host" => self.look_host(message),
             "tools" => self.set_tools(host, (from, owner), message),

@@ -5,7 +5,7 @@
 //! not only from its activities, of which it keeps the last few.
 
 use {
-    crate::{Limits, text, tool, unframe},
+    crate::{ChatView, Limits, text, tool, unframe},
     herdr_chat_protocol::{
         Activity, ActivityState, EntryKind, Status, Tool, ToolContent, ToolKind, ToolStatus,
         Transcript,
@@ -137,6 +137,16 @@ pub fn steps(transcript: &Transcript, call: &str) -> Option<SubagentSteps> {
         earlier,
         result: result(own).map(|result| text::head(result, MAX_RESULT)),
     })
+}
+
+/// Those `view` says still run are stopped: the program that ran them is gone.
+pub fn stop(view: &mut ChatView) {
+    for one in &mut view.subagents {
+        if one.status == "running" {
+            one.status = "stopped";
+            one.stoppable = false;
+        }
+    }
 }
 
 fn view(tool: &Tool, activity: Option<&Activity>, working: bool) -> SubagentView {

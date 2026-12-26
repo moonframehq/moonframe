@@ -129,6 +129,22 @@ fn each_is_listed_under_its_prompt_with_how_it_went() {
 }
 
 #[test]
+fn none_runs_once_its_program_is_gone() {
+    let mut chat = transcript(
+        vec![agent("a", ToolStatus::InProgress, "")],
+        vec![activity("a", ActivityState::Running, None)],
+    );
+    chat.status = Status::Working;
+    let mut view = prepare(&chat, &Limits::FULL);
+    assert_eq!(view.subagents[0].status, "running");
+    stop(&mut view);
+    clock(&mut view, 9_000);
+    let one = &view.subagents[0];
+    assert_eq!((one.status, one.stoppable), ("stopped", false));
+    assert_eq!(one.took, None, "no clock runs on");
+}
+
+#[test]
 fn more_than_a_transcript_keeps_activities_of_are_listed_the_newest_first_to_stay() {
     let kinds = (0..50)
         .map(|at| agent(&format!("a{at}"), ToolStatus::Completed, "ok"))
