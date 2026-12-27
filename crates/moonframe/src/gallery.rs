@@ -65,6 +65,9 @@ impl Gallery {
 
     fn new(app: Entity<MoonframeApp>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
+        let id = window.window_handle().window_id();
+        cx.on_release(move |_, _| crate::render::unconfine(id))
+            .detach();
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search components"));
         search.update(cx, |search, cx| search.focus(window, cx));
         let search_changes = cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
@@ -106,7 +109,14 @@ impl Render for Gallery {
         if animating {
             window.request_animation_frame();
         }
-        let barred = window_bar::shown(self.app.read(cx).bars_windows(), window);
+        let barred = self.app.read(cx).bars_windows();
+        // The previews' popovers and overlays stay off the host's bar.
+        let content = if barred {
+            crate::render::confine(content).into_any_element()
+        } else {
+            content
+        };
+        let barred = window_bar::shown(barred, window);
         let theme = cx.theme();
         div()
             .key_context("Gallery")

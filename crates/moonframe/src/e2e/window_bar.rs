@@ -138,3 +138,35 @@ return mod {
     assert!(cx.debug_bounds("window-bar-page").is_none());
     assert!(cx.debug_bounds("window-bar-sidebar").is_none());
 }
+
+#[cfg(feature = "studio")]
+#[gpui_kit::test]
+fn the_components_browser_keeps_its_previews_under_its_bar(cx: &mut TestAppContext) {
+    let dir = folder(
+        r#"
+return mod {
+	window = { titlebar = "hidden" },
+	view = function() return ui.text "Main" end,
+}
+"#,
+    );
+    let mut window = open_in(cx, dir);
+    let app = window.app.clone();
+    app.update(window.cx, |app, cx| app.show_component("", cx));
+    window.settle();
+    let gallery = window.cx.update(|_, cx| cx.windows())[1];
+    let mut cx = VisualTestContext::from_window(gallery, window.cx);
+    cx.run_until_parked();
+    let mac = cfg!(target_os = "macos");
+    assert_eq!(cx.debug_bounds("window-bar").is_some(), mac);
+    // Where the previews' popovers and overlays may draw.
+    let top = cx.update(|window, _| f32::from(crate::render::area(window).origin.y));
+    assert_eq!(
+        top,
+        if mac {
+            crate::window_bar::HEIGHT
+        } else {
+            0.
+        }
+    );
+}
