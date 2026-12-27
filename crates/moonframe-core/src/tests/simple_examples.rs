@@ -545,11 +545,16 @@ fn a_new_chat_offers_the_examples_until_one_is_opened() {
 #[ignore = "a timing, run by hand"]
 fn conversation_cost() {
     const ROUNDS: usize = 2000;
-    for (index, id) in ids().iter().enumerate() {
+    let gallery = "example_gallery { examples = examples.list, round = app.chat.round }";
+    let mut views = vec![("the list of them".to_owned(), gallery.to_owned())];
+    for (index, id) in ids().into_iter().enumerate() {
         let at = index + 1;
         let view = format!(
             r#"example_chat {{ example = examples.list[{at}], link = "link", round = app.chat.round }}"#
         );
+        views.push((id, view));
+    }
+    for (id, view) in views {
         let (_user, mut ws) = simple(&view, &[]);
         // Something new each time, so that it is drawn again.
         let rounds = ["a", "b"].map(|round| {
@@ -572,5 +577,65 @@ fn conversation_cost() {
         took.sort();
         let (p50, p95) = (took[ROUNDS / 2], took[ROUNDS * 95 / 100]);
         println!("{id}: p50 {p50:?}, p95 {p95:?}");
+    }
+}
+
+/// What a window's Luau takes to answer a message and draw it again. Layout
+/// and paint come after, and are not in it. In a release build:
+/// `cargo test --release -p moonframe-core --lib window_cost -- --ignored --nocapture`.
+#[test]
+#[ignore = "a timing, run by hand"]
+fn window_cost() {
+    const ROUNDS: usize = 2000;
+    let weigh = |value| Data::map([("weigh", "time".into()), ("value", Data::Integer(value))]);
+    let go = |from: &str| Data::map([("move", "login".into()), ("from", from.into())]);
+    let open = || Data::map([("open", "otto".into())]);
+    let said = |at| Data::map([("said", Data::Integer(at))]);
+    let answer = Data::map([("decision", "login".into()), ("answer", "yes".into())]);
+    // What opens a part of a window, then two messages which each draw it
+    // differently from the other.
+    let windows = [
+        ("offers", None, [weigh(0), weigh(5)]),
+        ("factory", None, [go("review"), go("plan")]),
+        ("mission", None, [open(), open()]),
+        ("mission", Some(Data::map([("view", "map".into())])), [
+            said(2),
+            said(1),
+        ]),
+        ("morning", None, [
+            answer,
+            Data::map([("undo", "login".into())]),
+        ]),
+    ];
+    for (id, first, messages) in windows {
+        let shown = format!("received:example-{id}#shown");
+        let view = format!(r#"ui.mount {{ "received:example-{id}", id = "shown" }}"#);
+        let (_user, mut ws) = simple(&view, &[id.to_owned()]);
+        let part = if first.is_some() {
+            "map"
+        } else {
+            "window"
+        };
+        if let Some(first) = first {
+            ws.send(&shown, &shown, first);
+        }
+        let drawn = messages.clone().map(|message| {
+            ws.send(&shown, &shown, message);
+            tree(&ws, &shown).lines()
+        });
+        assert_ne!(drawn[0], drawn[1], "{id}: nothing was drawn again");
+        let mut took = Vec::new();
+        for round in 0..ROUNDS + 50 {
+            let message = messages[round % 2].clone();
+            let started = std::time::Instant::now();
+            ws.send(&shown, &shown, message);
+            if round >= 50 {
+                took.push(started.elapsed());
+            }
+        }
+        assert!(ws.problems().is_empty(), "{id}: {:?}", ws.problems());
+        took.sort();
+        let (p50, p95) = (took[ROUNDS / 2], took[ROUNDS * 95 / 100]);
+        println!("{id} {part}: p50 {p50:?}, p95 {p95:?}");
     }
 }
