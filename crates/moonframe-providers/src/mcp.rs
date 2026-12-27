@@ -11,7 +11,13 @@ pub mod socket;
 pub mod stdio;
 // keep-sorted end
 
-use {serde_json::Value, std::sync::Mutex};
+use {
+    serde_json::Value,
+    std::sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 /// What lists the servers, as ACP's `session/new` lists them
 /// (`{ name, command, args, env }`).
@@ -35,21 +41,49 @@ pub fn offer_windowed(servers: Scoped) {
     }
 }
 
+type Chats = fn(Option<&str>) -> Vec<Value>;
+static CHATS: Mutex<Option<Chats>> = Mutex::new(None);
+
+/// Offers what `servers` lists to each chat, by the window it writes if it
+/// writes one, and to no other session. It is asked on the chat's own thread,
+/// so it may wait.
+pub fn offer_chats(servers: Chats) {
+    if let Ok(mut chats) = CHATS.lock() {
+        *chats = Some(servers);
+    }
+}
+
+/// Counts the times what a new chat would be offered changed.
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// Says that a new chat would be offered other tools than one before: a
+/// plugin came, went or changed its own.
+pub fn changed() {
+    GENERATION.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Which offer is made now: a chat started ahead under another starts afresh.
+pub fn generation() -> u64 {
+    GENERATION.load(Ordering::Relaxed)
+}
+
 type Words = fn() -> Option<String>;
-static WORDS: Mutex<Option<Words>> = Mutex::new(None);
+static WORDS: Mutex<Vec<Words>> = Mutex::new(Vec::new());
 
 /// Offers words for the agent of every new chat, before its first prompt:
-/// what the user pinned for all of them to know.
+/// what the user pinned for all of them to know. Each source of them adds its
+/// own.
 pub fn offer_words(words: Words) {
     if let Ok(mut offered) = WORDS.lock() {
-        *offered = Some(words);
+        offered.push(words);
     }
 }
 
 /// The words for a new chat, as they are now.
 pub fn words() -> Option<String> {
-    let words = WORDS.lock().ok().and_then(|slot| *slot)?;
-    words()
+    let sources = WORDS.lock().ok()?.clone();
+    let words: Vec<String> = sources.iter().filter_map(|words| words()).collect();
+    (!words.is_empty()).then(|| words.join("\n\n"))
 }
 
 type Look = Box<dyn Fn(&str) -> Result<String, String> + Send + Sync>;
@@ -81,6 +115,10 @@ pub fn for_window(window: Option<&str>, agent: &str) -> Vec<Value> {
         let own = list(window);
         result.retain(|server| own.iter().all(|own| own["name"] != server["name"]));
         result.extend(own);
+    }
+    let chats = CHATS.lock().ok().and_then(|slot| *slot);
+    if let Some(list) = chats {
+        result.extend(list(window));
     }
     result
 }

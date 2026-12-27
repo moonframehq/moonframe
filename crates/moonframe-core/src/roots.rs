@@ -56,6 +56,10 @@ pub struct Grants {
     pub read_chats: bool,
     /// Puts text in the message box, with `app:suggest`.
     pub suggest: bool,
+    /// Gives the agents of the user's chats tools (`agents.tools`).
+    pub tools: bool,
+    /// Tells the agent of each new chat something, with `app:brief`.
+    pub brief: bool,
 }
 
 impl Grants {
@@ -64,8 +68,13 @@ impl Grants {
         let Self {
             read_chats,
             suggest,
+            tools,
+            brief,
         } = other;
-        self.read_chats >= read_chats && self.suggest >= suggest
+        self.read_chats >= read_chats
+            && self.suggest >= suggest
+            && self.tools >= tools
+            && self.brief >= brief
     }
 }
 
@@ -383,6 +392,13 @@ impl Roots {
     /// too.
     pub fn is_shipped(&self, source: &Path) -> bool {
         self.in_app_layer(source) && self.layer_of(source).is_some_and(|layer| !layer.user)
+    }
+
+    /// Whether `source` is the app's: shipped with it, or in a package it
+    /// requires or turns on. Neither the user's folder nor a plugin of theirs.
+    pub(crate) fn is_the_apps(&self, source: &Path) -> bool {
+        self.layer_of(source)
+            .is_some_and(|layer| !layer.user && layer.plugin.is_none())
     }
 
     /// The folder of the package `source` is in, if it is in one.

@@ -4,7 +4,7 @@
 //! questions stay the user's.
 
 use {
-    super::{AppData, Lens, Module},
+    super::{AppData, Lens, Module, agent_tools::AgentTool},
     crate::{
         Data, Error,
         read::{Cx, Fields, Read},
@@ -34,6 +34,8 @@ pub(crate) struct Agents {
     /// Its view is read and used as a person would.
     pub(crate) view: bool,
     pub(crate) commands: Vec<AgentCommand>,
+    /// What the agents of every chat are given, by name.
+    pub(crate) tools: Vec<AgentTool>,
     /// `tells(state, app)`: what an agent should know, as data.
     tells: Option<Function>,
     /// `question(state, app, command, value)`: what to ask the user before
@@ -46,6 +48,7 @@ pub(crate) struct Agents {
 pub(super) struct Contract {
     view: bool,
     commands: Vec<AgentCommand>,
+    tools: Vec<AgentTool>,
     tells: bool,
     question: bool,
 }
@@ -55,6 +58,7 @@ impl Agents {
         Contract {
             view: self.view,
             commands: self.commands.clone(),
+            tools: self.tools.clone(),
             tells: self.tells.is_some(),
             question: self.question.is_some(),
         }
@@ -90,16 +94,25 @@ impl Read for Agents {
                 ..Self::default()
             });
         }
-        let fields = Fields::read(value, cx, &[&["view", "commands", "tells", "question"]])?;
+        let fields = Fields::read(value, cx, &[&[
+            "view", "commands", "tools", "tells", "question",
+        ]])?;
         let commands: Vec<AgentCommand> = fields.get("commands")?.unwrap_or_default();
         for (index, command) in commands.iter().enumerate() {
             if commands[..index].iter().any(|one| one.name == command.name) {
                 return Err(cx.fail(format!("commands: two are named `{}`", command.name)));
             }
         }
+        let tools: Vec<AgentTool> = fields.get("tools")?.unwrap_or_default();
+        for (index, tool) in tools.iter().enumerate() {
+            if tools[..index].iter().any(|one| one.name == tool.name) {
+                return Err(cx.fail(format!("tools: two are named `{}`", tool.name)));
+            }
+        }
         Ok(Self {
             view: fields.get("view")?.unwrap_or(false),
             commands,
+            tools,
             tells: fields.get("tells")?,
             question: fields.get("question")?,
         })

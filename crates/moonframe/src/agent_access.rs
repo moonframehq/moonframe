@@ -18,6 +18,8 @@
 //! it asks the running app over a socket. A mod that offers nothing is out of
 //! reach, whatever is asked.
 
+pub(crate) mod tools;
+
 use {
     crate::{
         app::{Chosen, Which, Windows},
@@ -125,6 +127,7 @@ pub(crate) fn server(exe: &Path, window: Option<&str>) -> Option<Value> {
 /// same app that answers them already keeps doing so, such as the one the
 /// user has open while a variant or a picture of it is drawn.
 pub(crate) fn listen(windows: Windows) {
+    tools::reach(&windows);
     let drawn = windows.clone();
     moonframe_providers::mcp::offer_look(Box::new(move |name| {
         let (which, name) = (Which::Drawing(name.to_owned()), name.to_owned());
@@ -219,6 +222,9 @@ fn asker(line: &str, key: impl FnOnce() -> Result<&'static str, String>) -> Resu
 }
 
 fn answer(windows: &Windows, line: &str) -> Value {
+    if let Some(told) = tools::answer(windows, line, key) {
+        return told.unwrap_or_else(|error| json!({ "error": error }));
+    }
     let asked = asker(line, key).and_then(|who| {
         let asked = serde_json::from_str::<Asked>(line).map_err(|error| error.to_string())?;
         Ok((who, asked))

@@ -4947,6 +4947,24 @@ export type SuggestMsg = {
 	reply: Data?,
 }
 
+-- What `{ to = "app:answer", msg = ... }` tells the agent that called a tool
+-- of the mod's (`agents.tools`): `call` is the message's, with the answer in
+-- `text` (up to 32 KB), or why there is none in `error`.
+export type AnswerMsg = {
+	call: string,
+	text: string?,
+	error: string?,
+}
+
+-- What `{ to = "app:brief", msg = ... }` tells the agent of every new chat
+-- before the user's first message, until it is sent again: up to 4000
+-- characters; no `text` takes it back. The app forgets it as it closes, so
+-- send it from `init`. Only of a plugin the user gave `chats.brief`, or of a
+-- mod the app ships.
+export type BriefMsg = {
+	text: string?,
+}
+
 -- What `{ to = "app:edit", msg = ... }` does to the sending mod's input
 -- with `id = field`, around its selection, keeping undo and focus; the
 -- field then sends its `change`. `wrap` puts `{ before, after }` around the
@@ -5056,7 +5074,7 @@ export type DevtoolsMsg =
 -- `"app:zoom"` (`msg` a `ZoomMsg`), `"app:grow"` (`msg` a `GrowMsg`), `"app:allow-http"` (`msg` an `AllowHttpMsg`), `"app:allow-files"` (`msg` an `AllowFilesMsg`),
 -- `"app:edit"` (`msg` an `EditMsg`), `"app:window"` (`msg` a `WindowMsg`),
 -- `"app:devtools"` (`msg` a `DevtoolsMsg`), `"app:capture"` (`msg` a `CaptureMsg`), `"app:share"` (`msg` a `ShareMsg`), `"app:selection"` (`msg` a `SelectionMsg`), `"app:accessibility"` (`msg` an `AccessibilityMsg`), `"app:status-item"` (`msg` a
--- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:suggest"` (`msg` a `SuggestMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`), `"app:window-restore"` (`msg` a `WindowRestoreMsg`), `"app:window-state"` (`msg` a `WindowStateMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
+-- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:suggest"` (`msg` a `SuggestMsg`), `"app:answer"` (`msg` an `AnswerMsg`), `"app:brief"` (`msg` a `BriefMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`), `"app:window-restore"` (`msg` a `WindowRestoreMsg`), `"app:window-state"` (`msg` a `WindowStateMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
 export type Send = {
 	to: string,
 	msg: Data,
@@ -5598,6 +5616,30 @@ export type AgentCommand = {
 	asks: boolean?,
 }
 
+-- What an agent passes a tool: what it is, in words, or a table that says its
+-- type too ("string" if none).
+export type AgentToolField = string | {
+	about: string,
+	type: ("string" | "number" | "boolean")?,
+	optional: boolean?,
+}
+
+-- A tool of the mod's for the agents in the user's chats, under the plugin's
+-- name. A call arrives in `update` as `{ tool = name, args = { ... }, call =
+-- "..." }`; answer it with `app:answer` within a minute. Only of a plugin the
+-- user gave `chats.tools`, or of a mod the app ships.
+export type AgentTool = {
+	-- a-z, 0-9 and _, up to 32 characters.
+	name: string,
+	-- What it does and when to use it, for the agent.
+	about: string,
+	takes: { [string]: AgentToolField }?,
+	-- It changes nothing.
+	reads: boolean?,
+	-- The app asks the user each time.
+	asks: boolean?,
+}
+
 -- What agents may do with a mod, through the app's own tools (`look`, `act`,
 -- `run`). `view`: read and use what it draws, as a person would. `tells`
 -- returns what they should know, as data. `question` words what the user is
@@ -5605,6 +5647,7 @@ export type AgentCommand = {
 export type AgentAccess<State> = {
 	view: boolean?,
 	commands: { AgentCommand }?,
+	tools: { AgentTool }?,
 	tells: ((state: State, app: App) -> any)?,
 	question: ((state: State, app: App, command: string, value: string?) -> string?)?,
 }

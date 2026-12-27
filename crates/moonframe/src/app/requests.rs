@@ -137,6 +137,12 @@ impl MoonframeApp {
             Request::Privacy(request) => self.privacy_request(from, request, cx),
             // The workspace answers it before it gets here.
             Request::Suggest(_) => {},
+            #[cfg(any(feature = "acp", feature = "chat"))]
+            Request::Answer(answer) => crate::agent_access::tools::answered(from, answer),
+            #[cfg(any(feature = "acp", feature = "chat"))]
+            Request::Brief(text) => self.brief_request(from, text),
+            #[cfg(not(any(feature = "acp", feature = "chat")))]
+            Request::Answer(_) | Request::Brief(_) => {},
             Request::Text(request) => self.text_request(from, request, cx),
             Request::WindowRestore(request) => self.window_restore(from, request, cx),
             Request::WindowState(request) => self.window_state(from, request, cx),

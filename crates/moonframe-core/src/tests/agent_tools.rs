@@ -1,0 +1,160 @@
+//! The tools plugins give agents (`agents.tools`), and which may.
+use {
+    super::*,
+    crate::{Grants, Request, Roots},
+};
+
+const BRAIN: &str = r#"return mod {
+    guarded = true,
+    agents = {
+        tools = {
+            { name = "recall", about = "Looks it up.", reads = true, takes = {
+                query = "A few plain words",
+                most = { about = "How many", type = "number", optional = true },
+            } },
+            { name = "wipe", about = "Forgets all.", asks = true },
+        },
+    },
+    init = function() return { asked = "" }, { { to = "app:brief", msg = { text = "Likes tea." } } } end,
+    update = function(state, msg)
+        if msg.tool == "recall" then
+            state.asked = msg.args.query
+            return state, { { to = "app:answer", msg = { call = msg.call, text = "Tea." } } }
+        end
+    end,
+    view = function(state) return ui.text { state.asked } end,
+}"#;
+
+const ALL: Grants = Grants {
+    read_chats: false,
+    suggest: false,
+    tools: true,
+    brief: true,
+};
+
+/// An app with `BRAIN` as a plugin of the user's, and one in their folder.
+fn app(dir: &Path) -> (Roots, PathBuf) {
+    write(
+        dir,
+        "app/main.luau",
+        "return mod { view = function() return ui.region 'side' end }",
+    );
+    write(dir, "brain/mods/brain/main.luau", BRAIN);
+    write(dir, "user/mods/window-1/main.luau", BRAIN);
+    let plugin = dir.join("brain");
+    let roots = Roots::with_packages(
+        dir.join("app"),
+        vec![plugin.clone()],
+        Some(dir.join("user")),
+    );
+    (roots, plugin)
+}
+
+fn call(ws: &Workspace, tool: &str, args: Data, asked: bool) -> Result<Data, String> {
+    ws.agent_call(("brain", tool), args, "c1", asked)
+}
+
+#[test]
+fn a_plugin_gives_tools_only_once_allowed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (roots, plugin) = app(dir.path());
+    let ws = Workspace::open(roots.clone(), false);
+    assert!(ws.agent_tools().is_empty());
+    assert!(ws.may_brief("brain").unwrap_err().contains("chats.brief"));
+    let refused = call(&ws, "wipe", Data::Nil, true).unwrap_err();
+    assert!(refused.contains("chats.tools"), "{refused}");
+
+    let ws = Workspace::open(roots.clone().granting(&plugin, ALL), false);
+    let given = ws.agent_tools();
+    // Not the user's folder: agents write windows there.
+    let names: Vec<&str> = given.iter().map(|one| one.name.as_str()).collect();
+    assert_eq!(names, ["brain"]);
+    let tools: Vec<&str> = given[0].tools.iter().map(|one| one.name.as_str()).collect();
+    assert_eq!(tools, ["recall", "wipe"]);
+    assert!(ws.may_brief("brain").is_ok());
+    assert!(ws.may_brief("window-1").is_err());
+    assert!(ws.may_brief("gone").is_err());
+
+    // One the app turns on is the app's.
+    let ws = Workspace::open(roots.trusting(&plugin), false);
+    assert_eq!(ws.agent_tools().len(), given.len());
+}
+
+#[test]
+fn a_call_reaches_the_mod_and_is_answered() {
+    let dir = tempfile::tempdir().unwrap();
+    let (roots, plugin) = app(dir.path());
+    let mut ws = Workspace::open(roots.granting(&plugin, ALL), false);
+    let first = ws.take_requests();
+    let brief = Request::Brief(Some("Likes tea.".to_owned()));
+    assert!(first.contains(&("brain".to_owned(), brief)), "{first:?}");
+
+    let args = Data::map([("query", "drinks".into()), ("most", 3.into())]);
+    let msg = call(&ws, "recall", args, false).unwrap();
+    ws.send("brain", "brain", msg);
+    let asked = ws.slot("brain").unwrap().state().unwrap().unwrap();
+    assert_eq!(asked.get("asked"), Some(&"drinks".into()));
+    let requests = ws.take_requests();
+    let [(from, Request::Answer(answer))] = &requests[..] else {
+        panic!("{requests:?}");
+    };
+    assert_eq!((from.as_str(), answer.call.as_str()), ("brain", "c1"));
+    assert_eq!(answer.told, Ok("Tea.".to_owned()));
+}
+
+#[test]
+fn a_call_is_what_the_tool_takes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (roots, plugin) = app(dir.path());
+    let ws = Workspace::open(roots.granting(&plugin, ALL), false);
+    let query = ("query", Data::from("a"));
+    for (args, problem) in [
+        (Data::Nil, "needs `query`"),
+        (Data::map([("query", 3.into())]), "`query` is a string"),
+        (
+            Data::map([query.clone(), ("most", "x".into())]),
+            "`most` is a number",
+        ),
+        (Data::map([query, ("then", "x".into())]), "takes no `then`"),
+        (Data::from("a"), "takes named values"),
+    ] {
+        let refused = call(&ws, "recall", args, false).unwrap_err();
+        assert!(refused.contains(problem), "{refused}");
+    }
+    assert!(
+        call(&ws, "wipe", Data::Nil, false)
+            .unwrap_err()
+            .contains("say yes")
+    );
+    assert!(call(&ws, "wipe", Data::Nil, true).is_ok());
+    assert!(
+        call(&ws, "gone", Data::Nil, true)
+            .unwrap_err()
+            .contains("no tool")
+    );
+}
+
+#[test]
+fn a_tool_that_agents_could_not_call_is_an_error() {
+    for (tools, problem) in [
+        ("{ name = 'Recall it', about = 'x' }", "a-z, 0-9 and _"),
+        (
+            "{ name = 'a', about = 'x' }, { name = 'a', about = 'y' }",
+            "two are named",
+        ),
+        ("{ name = 'a' }", "about"),
+        (
+            "{ name = 'a', about = 'x', takes = { b = { about = 'y', type = 'list' } } }",
+            "not a type",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let text = format!(
+            "return mod {{ agents = {{ tools = {{ {tools} }} }}, view = function() return ui.text 'a' end }}"
+        );
+        write(dir.path(), "main.luau", &text);
+        let ws = Workspace::open(dir.path(), false);
+        let problems = format!("{:?}", ws.problems());
+        assert!(problems.contains(problem), "{tools}: {problems}");
+    }
+}

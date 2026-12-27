@@ -9,6 +9,8 @@ const PAD: &str = "draw-it#shown";
 const ALLOWED: Grants = Grants {
     read_chats: false,
     suggest: true,
+    tools: false,
+    brief: false,
 };
 
 /// Simple with the plugin, allowed to suggest or not, and its app shown.

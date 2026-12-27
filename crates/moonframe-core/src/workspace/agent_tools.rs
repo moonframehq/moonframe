@@ -1,0 +1,97 @@
+//! The tools mods give the agents of the user's chats, and which mods may:
+//! the app's own, and a plugin's the user allowed. Never one from the
+//! user's folder, where agents write windows of their own.
+
+use {
+    super::Workspace,
+    crate::{AgentTool, Data, Grants, module::Module},
+};
+
+/// The tools of one mod.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AgentTools {
+    /// The mod.
+    pub name: String,
+    pub tools: Vec<AgentTool>,
+}
+
+impl Workspace {
+    /// The tools each mod gives agents, by the mods' names.
+    pub fn agent_tools(&self) -> Vec<AgentTools> {
+        self.mods
+            .iter()
+            .filter_map(|(name, slot)| {
+                let tools = &slot.module.as_ref()?.agents()?.tools;
+                let given = !tools.is_empty() && self.gives_tools(name).is_ok();
+                given.then(|| AgentTools {
+                    name: name.clone(),
+                    tools: tools.clone(),
+                })
+            })
+            .collect()
+    }
+
+    /// The tool `tool` of the mod `name`.
+    pub fn agent_tool(&self, name: &str, tool: &str) -> Result<&AgentTool, String> {
+        self.gives_tools(name)?;
+        self.mods
+            .get(name)
+            .and_then(|slot| slot.module.as_ref())
+            .and_then(Module::agents)
+            .and_then(|agents| agents.tools.iter().find(|one| one.name == tool))
+            .ok_or_else(|| format!("`{name}` has no tool `{tool}` now"))
+    }
+
+    /// The message for the mod `name` when an agent calls `tool` with `args`:
+    /// it answers `call`. `asked` says the user said yes, which a tool that
+    /// asks is refused without.
+    pub fn agent_call(
+        &self,
+        (name, tool): (&str, &str),
+        args: Data,
+        call: &str,
+        asked: bool,
+    ) -> Result<Data, String> {
+        let found = self.agent_tool(name, tool)?;
+        if found.asks && !asked {
+            return Err(format!("the user has to say yes to `{tool}` first"));
+        }
+        Ok(Data::map([
+            ("tool", tool.into()),
+            ("args", found.args(args)?),
+            ("call", call.into()),
+        ]))
+    }
+
+    /// Whether the mod `name` may tell new chats something (`app:brief`).
+    pub fn may_brief(&self, name: &str) -> Result<(), String> {
+        self.speaks(name, |grants| grants.brief, "chats.brief")
+    }
+
+    fn gives_tools(&self, name: &str) -> Result<(), String> {
+        self.speaks(name, |grants| grants.tools, "chats.tools")
+    }
+
+    fn speaks(
+        &self,
+        name: &str,
+        granted: fn(&Grants) -> bool,
+        permission: &str,
+    ) -> Result<(), String> {
+        // A copy of a mod runs with what mounted it says.
+        let source = self
+            .mods
+            .get(name)
+            .and_then(|slot| slot.source())
+            .ok_or_else(|| format!("no mod named `{name}`"))?;
+        match self.roots.plugin(source) {
+            Some(plugin) if granted(&plugin.grants) => Ok(()),
+            Some(_) => Err(format!(
+                "the user did not allow it: list `{permission}` in the package's \
+                 moonframe.toml, which asks them as it is installed"
+            )),
+            None if self.roots.is_the_apps(source) => Ok(()),
+            None => Err("only plugins and the app's own mods speak to every chat".to_owned()),
+        }
+    }
+}

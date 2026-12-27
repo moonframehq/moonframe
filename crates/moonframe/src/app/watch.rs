@@ -206,6 +206,8 @@ impl MoonframeApp {
 
     fn finish_reload(&mut self, scope: ReloadScope<'_>, cx: &mut Context<Self>) {
         self.forward_requests("reload", Some(scope), cx);
+        #[cfg(any(feature = "acp", feature = "chat"))]
+        self.sweep_agents();
         let before = std::mem::replace(&mut self.asked, self.workspace.chrome());
         if self.asked != before && self.asked != self.chrome {
             tracing::warn!(

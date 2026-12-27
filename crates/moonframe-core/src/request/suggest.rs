@@ -69,7 +69,7 @@ fn words(fields: &BTreeMap<String, Data>) -> Result<String, String> {
 
 /// Whether `c` shows as nothing, or changes how what is around it shows:
 /// an agent would read what the user can't.
-fn unseen(c: char) -> bool {
+pub(super) fn unseen(c: char) -> bool {
     (c.is_control() && c != '\n')
         || matches!(
             c,

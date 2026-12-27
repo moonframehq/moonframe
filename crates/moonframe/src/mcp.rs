@@ -13,6 +13,7 @@
 //!   moonframe mcp location --socket PATH
 //!   moonframe mcp memories --socket PATH --agent NAME --window NAME
 //!   moonframe mcp msgvault --socket PATH --window NAME
+//!   moonframe mcp plugin --mod NAME --socket PATH [--window NAME --pass-file FILE]
 //!   moonframe mcp scheduler <serve|init|mcp|admin> DIR ...
 
 #[cfg(any(feature = "diagram", feature = "tracks", feature = "fs"))]
@@ -125,6 +126,8 @@ fn run(words: &[String]) -> ExitCode {
         }),
         #[cfg(feature = "memories")]
         Some("memories") => memories(&words.map(String::as_str).collect::<Vec<_>>()),
+        #[cfg(any(feature = "acp", feature = "chat"))]
+        Some("plugin") => plugin(&words.map(String::as_str).collect::<Vec<_>>()),
         #[cfg(feature = "msgvault")]
         Some("msgvault") => msgvault(&words.map(String::as_str).collect::<Vec<_>>()),
         other => {
@@ -139,6 +142,7 @@ fn run(words: &[String]) -> ExitCode {
                 (cfg!(feature = "location"), "location"),
                 (cfg!(feature = "memories"), "memories"),
                 (cfg!(feature = "msgvault"), "msgvault"),
+                (cfg!(any(feature = "acp", feature = "chat")), "plugin"),
                 (cfg!(all(unix, feature = "chat")), "scheduler"),
             ]
             .into_iter()
@@ -271,6 +275,45 @@ fn app(words: &[&str]) -> ExitCode {
     }
 }
 
+/// Runs the server of the tools a plugin gives agents, for one chat.
+#[cfg(any(feature = "acp", feature = "chat"))]
+fn plugin(words: &[&str]) -> ExitCode {
+    let (name, socket, window, file) = match words {
+        ["--mod", name, "--socket", socket] => (*name, socket, "", None),
+        [
+            "--mod",
+            name,
+            "--socket",
+            socket,
+            "--window",
+            window,
+            "--pass-file",
+            file,
+        ] => (*name, socket, *window, Some(file)),
+        _ => {
+            eprintln!(
+                "moonframe mcp plugin: takes `--mod NAME --socket PATH [--window NAME --pass-file FILE]`"
+            );
+            return ExitCode::from(2);
+        },
+    };
+    let (input, output) = (std::io::stdin(), std::io::stdout());
+    let served = file
+        .map_or_else(|| Ok(String::new()), std::fs::read_to_string)
+        .and_then(|pass| {
+            let chat = (window, pass.as_str());
+            let (input, output) = (input.lock(), output.lock());
+            crate::agent_access::tools::serve(socket.as_ref(), name, chat, input, output)
+        });
+    match served {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("moonframe mcp plugin: {e}");
+            ExitCode::FAILURE
+        },
+    }
+}
+
 /// Runs the server `name`, which asks the app at the `--socket` it takes.
 #[cfg(any(feature = "calendars", feature = "location"))]
 fn at_socket(
@@ -357,6 +400,14 @@ pub(crate) fn offer() {
     });
     #[cfg(feature = "memories")]
     moonframe_providers::mcp::offer_words(moonframe_memories::words);
+    // What plugins the user allowed tell new chats, and the tools they give.
+    moonframe_providers::mcp::offer_words(crate::agent_access::tools::briefs);
+    moonframe_providers::mcp::offer_chats(|window| {
+        let Ok(exe) = std::env::current_exe() else {
+            return Vec::new();
+        };
+        crate::agent_access::tools::servers(&exe, window)
+    });
     // Only for the chat that writes a window, which it speaks for.
     moonframe_providers::mcp::offer_windowed(|window| {
         let Ok(exe) = std::env::current_exe() else {

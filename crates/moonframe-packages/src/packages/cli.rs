@@ -46,7 +46,7 @@ never provider.wasm or other binaries, so all they run can be reviewed
 first: a wasm provider ships its crate, which the app builds. Each
 capability a wasm provider lists (http, moonframe.view, ...) is asked about
 once, and so is each permission the package declares in its moonframe.toml
-(chats.read, chats.suggest); the answers are kept in capabilities.toml, where
+(chats.read, chats.tools, ...); the answers are kept in capabilities.toml, where
 false turns one off.
 The window picks up every change as it happens.
 
@@ -106,11 +106,13 @@ pub fn run(
             super::install(user, source, &approve_mod).map(|(id, contents)| {
                 println!("Installed {id}: {contents}");
                 println!("It is enabled; an open window shows it now.");
+                warn_of_rivals(user, on, &id);
             })
         },
         ["link", folder] => super::link(user, folder, &approve_mod).map(|(id, contents)| {
             println!("Linked {id}: {contents}");
             println!("Edits to {folder} show in an open window as you save.");
+            warn_of_rivals(user, on, &id);
         }),
         ["list"] => list(user, on),
         ["update"] => update(user, None, bundled, &approve_any),
@@ -123,7 +125,7 @@ pub fn run(
             "{name} comes with the app; `moonframe mod disable {name}` turns it off"
         )),
         [turned @ ("enable" | "disable"), name] if shipped_on(name).is_some() => {
-            let on = *turned == "enable";
+            let (ships, on) = (on, *turned == "enable");
             shipped_on(name).map_or(Ok(()), |id| {
                 super::plugins::turn(user, &id, on).map(|()| {
                     println!(
@@ -133,14 +135,20 @@ pub fn run(
                         } else {
                             "Disabled"
                         }
-                    )
+                    );
+                    if on {
+                        warn_of_rivals(user, ships, &id);
+                    }
                 })
             })
         },
         ["remove" | "uninstall", name] => {
             super::remove(user, name).map(|id| println!("Removed {id}"))
         },
-        ["enable", name] => super::set_enabled(user, name, true).map(|id| println!("Enabled {id}")),
+        ["enable", name] => super::set_enabled(user, name, true).map(|id| {
+            println!("Enabled {id}");
+            warn_of_rivals(user, on, &id);
+        }),
         ["disable", name] => {
             super::set_enabled(user, name, false).map(|id| println!("Disabled {id}"))
         },
@@ -168,6 +176,19 @@ pub fn run(
             eprintln!("moonframe mod: {problem}");
             ExitCode::FAILURE
         },
+    }
+}
+
+/// Says which plugins that are on do the job of `id`, which just turned on:
+/// they may all be, but one is usually enough.
+fn warn_of_rivals(user: &Path, on: &[PathBuf], id: &str) {
+    for rival in super::plugins::rivals(user, on, id).unwrap_or_default() {
+        let (job, title) = (&rival.job, super::printable(&rival.title));
+        println!("{title} is on too, and is also a {job} plugin: your agents get both.");
+        println!(
+            "  moonframe mod disable {}   to use only the new one",
+            rival.id
+        );
     }
 }
 

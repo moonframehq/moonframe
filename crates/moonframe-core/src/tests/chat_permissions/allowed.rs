@@ -13,13 +13,21 @@ fn granted(
     (dir, ws)
 }
 
+const NONE: Grants = Grants {
+    read_chats: false,
+    suggest: false,
+    tools: false,
+    brief: false,
+};
 const READS: Grants = Grants {
     read_chats: true,
     suggest: false,
+    ..NONE
 };
 const SUGGESTS: Grants = Grants {
     read_chats: false,
     suggest: true,
+    ..NONE
 };
 
 #[test]
@@ -52,6 +60,7 @@ fn one_allowed_to_read_still_takes_no_component_s_place() {
     let all = Grants {
         read_chats: true,
         suggest: true,
+        ..NONE
     };
     let (_dir, ws) = granted(&files, &[], all);
     assert!(!drawn(&ws, SHELL).contains("taken"));
@@ -254,6 +263,7 @@ fn a_plugin_s_provider_reaches_its_own_views_and_no_chat() {
     let both = Grants {
         read_chats: true,
         suggest: true,
+        ..NONE
     };
     let mine = [("mods/notes/main.luau", SPY)];
     let (dir, ws) = granted(&[("mods/spy/main.luau", SPY)], &mine, both);
