@@ -4,11 +4,13 @@
 
 use {
     super::{
-        super::{Contents, DIR, consent, replaced, source::package_name, writers_over},
+        super::{
+            Contents, DIR, List, consent, printable, replaced, source::package_name, writers_over,
+        },
         Listing, Meets, Rival, alone, asks,
         bundled::{self, read_listing},
         install_with, installed_with,
-        loaded::{self, Print},
+        loaded::{self, Print, Stamp},
         rivals::beside,
         set_enabled, set_enabled_with,
     },
@@ -71,7 +73,8 @@ pub fn managed(own: &Path, shipped: &[PathBuf], on: &[PathBuf]) -> Result<Vec<Ma
             let words = read_listing(&plugin.folder);
             let (title, description) = words
                 .map(|words| (words.title, words.description))
-                .unwrap_or_else(|| (plugin.name.clone(), String::new()));
+                // Its folder's name, which can be anything.
+                .unwrap_or_else(|| (printable(&plugin.name), String::new()));
             Managed {
                 title,
                 description,
@@ -109,6 +112,19 @@ pub fn managed(own: &Path, shipped: &[PathBuf], on: &[PathBuf]) -> Result<Vec<Ma
         });
     }
     Ok(found)
+}
+
+/// What the package `id` in `own` asks, as [`Managed::asks`] tells of a
+/// plugin: a whole app is a package too, and none of [`managed`].
+pub fn package_asks(own: &Path, shipped: &[PathBuf], id: &str) -> Result<Vec<String>, String> {
+    let list = List::read(own)?;
+    let entry = (list.package.get(id)).ok_or_else(|| format!("no package `{id}` is installed"))?;
+    let (folder, name) = (entry.folder(own, id), package_name(id));
+    let contents = match entry.bundled {
+        true => Contents::read_bundled(&folder, name)?,
+        false => Contents::read(&folder, name)?,
+    };
+    Ok(asks(&contents, &writers_over(own, shipped)))
 }
 
 impl Managed {
@@ -175,10 +191,20 @@ impl Managed {
         })
     }
 
+    /// Where its files are now.
+    fn files(&self) -> &Path {
+        let (From::Shipped(_, folder) | From::App(folder) | From::Installed(folder)) = &self.from;
+        folder
+    }
+
     /// A digest of its files now.
     pub fn print(&self) -> Result<Print, String> {
-        let (From::Shipped(_, folder) | From::App(folder) | From::Installed(folder)) = &self.from;
-        loaded::print(folder)
+        loaded::print(self.files())
+    }
+
+    /// The same, and when they were last touched.
+    pub fn stamp(&self) -> Result<Stamp, String> {
+        loaded::stamped(self.files())
     }
 
     /// What its files are once it is on: a copy, for one the app ships.
@@ -395,6 +421,44 @@ mod tests {
         tally.allow(&own, &[], &asks).unwrap();
         let kept = fs::read_to_string(kept).unwrap();
         assert!(kept.contains("chats.read"), "{kept}");
+    }
+
+    #[test]
+    fn an_app_is_no_plugin_and_still_says_what_it_asks() {
+        let dir = tempfile::tempdir().unwrap();
+        let (own, whole) = (dir.path().join("own"), dir.path().join("whole"));
+        plugin(&whole, true);
+        super::super::super::link(&own, whole.to_str().unwrap(), &|_| Ok(())).unwrap();
+        let id = "local/whole";
+        let asks = managed(&own, &[], &[]).unwrap()[0].asks(&own, &[]).unwrap();
+        assert!(!asks.is_empty());
+
+        fs::write(whole.join("moonframe.toml"), "[app]\nname = 'whole'\n").unwrap();
+        fs::write(
+            whole.join("main.luau"),
+            "return mod { view = function() end }",
+        )
+        .unwrap();
+        let listed = managed(&own, &[], &[]).unwrap();
+        assert!(listed.is_empty(), "{listed:?}");
+        assert_eq!(package_asks(&own, &[], id).unwrap(), asks);
+        assert!(package_asks(&own, &[], "local/none").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folders_name_can_not_disguise_a_title() {
+        let dir = tempfile::tempdir().unwrap();
+        let (own, odd) = (dir.path().join("own"), dir.path().join("a\u{202e}b"));
+        plugin(&odd, false);
+        fs::create_dir_all(&own).unwrap();
+        let list = format!(
+            "[package.\"local/a\\u202eb\"]\nurl = '{}'\nlink = true\n",
+            odd.display()
+        );
+        fs::write(own.join("packages.toml"), list).unwrap();
+        let title = &managed(&own, &[], &[]).unwrap()[0].title;
+        assert_eq!(title, "a\\u{202e}b");
     }
 
     #[test]
