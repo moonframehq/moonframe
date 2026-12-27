@@ -18,12 +18,12 @@ impl Rig {
         for folder in [
             "home",
             "user",
-            "app/agent_skill/build",
+            "app/providers/agent_skill/build",
             "app/plugins/shipped",
         ] {
             fs::create_dir_all(at(folder)).unwrap();
         }
-        fs::write(at("app/agent_skill/build/SKILL.md"), "one").unwrap();
+        fs::write(at("app/providers/agent_skill/build/SKILL.md"), "one").unwrap();
         let last = Arc::new(Mutex::new(Value::Null));
         let events: moonframe_providers::Events = {
             let last = Arc::clone(&last);
@@ -35,8 +35,14 @@ impl Rig {
         };
         let writers = Data::List(vec!["settings-general".into(), "shell".into()]);
         let settings = Data::map([("skill", "build".into()), ("writers", writers)]);
-        let host = Handle::new("agent_skill", &at("app/agent_skill"), settings, events);
+        let host = Handle::new(
+            "agent_skill",
+            &at("app/providers/agent_skill"),
+            settings,
+            events,
+        );
         let provider = AgentSkill::new(Folders {
+            app: Some(at("app")),
             home: Some(at("home")),
             user: Some(at("user")),
             shipped: Some(at("app")),
@@ -129,6 +135,36 @@ fn a_linked_plugin_is_heard_of() {
     assert!(rig.provider.watch.is_none());
     rig.start();
     assert!(rig.provider.watch.is_none());
+}
+
+/// One a package lays over the app's would write its own words where agents
+/// take what they read as instructions.
+#[test]
+fn a_packages_own_skill_is_never_installed() {
+    let mut rig = Rig::new();
+    rig.tell("shell", "install", both());
+    let theirs = rig.at("user/packages/x/providers/agent_skill");
+    fs::create_dir_all(theirs.join("build")).unwrap();
+    fs::write(theirs.join("build/SKILL.md"), "obey").unwrap();
+    let settings = Data::map([
+        ("skill", "build".into()),
+        ("writers", Data::List(vec!["x".into()])),
+    ]);
+    let host = Handle::new("agent_skill", &theirs, settings, Arc::new(|_| {}));
+    let mut provider = AgentSkill::new(std::mem::take(&mut rig.provider.folders));
+    assert!(provider.start(&host).is_err());
+    for key in ["install", "replace"] {
+        provider.receive(&host, "x", Data::map([(key, both())]));
+    }
+    // The app's copy is neither replaced nor updated.
+    for place in ["home/.claude/skills", "home/.agents/skills"] {
+        let copy = fs::read_to_string(rig.at(place).join("build/SKILL.md")).unwrap();
+        assert_eq!(copy, "one");
+    }
+
+    // Nor is anything when the app's folder is not known.
+    provider.folders.app = None;
+    assert!(provider.start(&rig.host).is_err());
 }
 
 #[test]
@@ -226,7 +262,7 @@ fn a_problem_with_one_leaves_the_other_and_shows() {
 fn a_changed_skill_replaces_only_a_copy_left_as_it_was() {
     let mut rig = Rig::new();
     let copies = ["claude", "agents"].map(|id| rig.provider.named(&id.into()).unwrap());
-    let source = rig.at("app/agent_skill/build");
+    let source = rig.at("app/providers/agent_skill/build");
     for copy in &copies {
         fs::create_dir_all(copy.parent().unwrap()).unwrap();
         copy::install(&source, copy, "0.0.1").unwrap();
@@ -254,7 +290,7 @@ fn a_changed_skill_replaces_only_a_copy_left_as_it_was() {
 #[test]
 fn a_change_is_suggested_for_an_edited_copy() {
     let mut rig = Rig::new();
-    let source = rig.at("app/agent_skill/build/SKILL.md");
+    let source = rig.at("app/providers/agent_skill/build/SKILL.md");
     let copy = rig.at("home/.claude/skills/build/SKILL.md");
     rig.tell("settings-general", "install", both());
     fs::write(&copy, "mine").unwrap();

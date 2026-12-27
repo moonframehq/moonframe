@@ -41,6 +41,10 @@ pub fn native() -> Box<dyn Native> {
 /// What the provider reads and writes outside its own folder.
 #[derive(Default)]
 struct Folders {
+    /// The app's own folder. Only the skill in its providers is installed: a
+    /// package that takes this provider's place brings its own words, and
+    /// agents follow what is in their skills.
+    app: Option<PathBuf>,
     home: Option<PathBuf>,
     /// The user's folder of the app, where its packages are listed.
     user: Option<PathBuf>,
@@ -74,6 +78,7 @@ impl Folders {
             None => "agent-skill".to_owned(),
         };
         Self {
+            app: app.map(|app| app.app.clone()),
             home: std::env::home_dir().filter(|home| home.is_absolute()),
             user: user.map(|(_, path)| path.clone()),
             shipped: app
@@ -108,6 +113,14 @@ impl Folders {
             Some(home) => problem.replace(&home, "~"),
             None => problem.to_owned(),
         }
+    }
+
+    /// Whether the provider in `dir` is the app's own, and not one laid over it.
+    fn owns(&self, dir: &Path) -> bool {
+        let own = self.app.as_ref().map(|app| app.join("providers"));
+        let own = own.and_then(|own| own.canonicalize().ok());
+        let dir = dir.canonicalize().ok();
+        own.is_some() && dir.as_deref().and_then(Path::parent) == own.as_deref()
     }
 
     fn answered(&self) -> bool {
@@ -351,6 +364,9 @@ fn newer(ours: &str, theirs: &str) -> bool {
 
 impl Native for AgentSkill {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
+        if !self.folders.owns(host.dir()) {
+            return Err("only the app's own `agent_skill` installs a skill for agents".to_owned());
+        }
         self.writers = Mods::from_settings(host.settings(), "writers");
         let settings = to_json(host.settings());
         let name = settings["skill"]

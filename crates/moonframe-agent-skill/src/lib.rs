@@ -1,7 +1,8 @@
 //! The `agent_skill` native provider: the skill an app ships for coding
 //! agents, copied to where they look for skills once the user says so.
 //!
-//! The skill is a folder beside provider.toml, named by `[settings] skill`.
+//! The skill is a folder beside provider.toml, named by `[settings] skill`. Only
+//! the app's own folder will do: a package's `agent_skill` does not start.
 //! `app.agent_skill` is `{ available, offer, update, places, error? }`:
 //! - `places`: `{ id, name, path, state, changed, edited? }`, one for each folder agents
 //!   read.
