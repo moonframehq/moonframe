@@ -46,7 +46,7 @@ never provider.wasm or other binaries, so all they run can be reviewed
 first: a wasm provider ships its crate, which the app builds. Each
 capability a wasm provider lists (http, moonframe.view, ...) is asked about
 once, and so is each permission the package declares in its moonframe.toml
-(chats.read, chats.suggest); the answers are kept in capabilities.toml, where
+(chats.read, chats.tools, ...); the answers are kept in capabilities.toml, where
 false turns one off.
 The window picks up every change as it happens.
 
@@ -56,11 +56,13 @@ share `moonframe mod install <where>`.";
 /// Runs `args`, the words after `mod`, on the user's folder `user`, over the
 /// app in the `shipped` folders (see [`super::writers_over`]); `None` when
 /// that app is not known, so any mod may take the place of one it trusts.
-/// `bundled` are the folders of the optional plugins it ships.
+/// `bundled` are the folders of the optional plugins it ships, and `on` of
+/// those it ships turned on.
 pub fn run(
     user: &Path,
     shipped: Option<&[PathBuf]>,
     bundled: &[PathBuf],
+    on: &[PathBuf],
     args: &[String],
 ) -> ExitCode {
     let yes = args.iter().any(|arg| arg == "--yes" || arg == "-y");
@@ -93,6 +95,7 @@ pub fn run(
         )),
         None => approve_any(contents),
     };
+    let shipped_on = |name: &str| super::plugins::named(user, on, name);
     let done = match words.as_slice() {
         [] | ["help" | "-h" | "--help"] => {
             println!("{USAGE}");
@@ -103,19 +106,49 @@ pub fn run(
             super::install(user, source, &approve_mod).map(|(id, contents)| {
                 println!("Installed {id}: {contents}");
                 println!("It is enabled; an open window shows it now.");
+                warn_of_rivals(user, on, &id);
             })
         },
         ["link", folder] => super::link(user, folder, &approve_mod).map(|(id, contents)| {
             println!("Linked {id}: {contents}");
             println!("Edits to {folder} show in an open window as you save.");
+            warn_of_rivals(user, on, &id);
         }),
-        ["list"] => list(user),
+        ["list"] => list(user, on),
         ["update"] => update(user, None, bundled, &approve_any),
+        ["update", name] if shipped_on(name).is_some() => {
+            println!("{name} comes with the app, and is updated with it.");
+            Ok(())
+        },
         ["update", name] => update(user, Some(name), bundled, &approve_any),
+        ["remove" | "uninstall", name] if shipped_on(name).is_some() => Err(format!(
+            "{name} comes with the app; `moonframe mod disable {name}` turns it off"
+        )),
+        [turned @ ("enable" | "disable"), name] if shipped_on(name).is_some() => {
+            let (ships, on) = (on, *turned == "enable");
+            shipped_on(name).map_or(Ok(()), |id| {
+                super::plugins::turn(user, &id, on).map(|()| {
+                    println!(
+                        "{} {id}",
+                        if on {
+                            "Enabled"
+                        } else {
+                            "Disabled"
+                        }
+                    );
+                    if on {
+                        warn_of_rivals(user, ships, &id);
+                    }
+                })
+            })
+        },
         ["remove" | "uninstall", name] => {
             super::remove(user, name).map(|id| println!("Removed {id}"))
         },
-        ["enable", name] => super::set_enabled(user, name, true).map(|id| println!("Enabled {id}")),
+        ["enable", name] => super::set_enabled(user, name, true).map(|id| {
+            println!("Enabled {id}");
+            warn_of_rivals(user, on, &id);
+        }),
         ["disable", name] => {
             super::set_enabled(user, name, false).map(|id| println!("Disabled {id}"))
         },
@@ -146,6 +179,19 @@ pub fn run(
     }
 }
 
+/// Says which plugins that are on do the job of `id`, which just turned on:
+/// they may all be, but one is usually enough.
+fn warn_of_rivals(user: &Path, on: &[PathBuf], id: &str) {
+    for rival in super::plugins::rivals(user, on, id).unwrap_or_default() {
+        let (job, title) = (&rival.job, super::printable(&rival.title));
+        println!("{title} is on too, and is also a {job} plugin: your agents get both.");
+        println!(
+            "  moonframe mod disable {}   to use only the new one",
+            rival.id
+        );
+    }
+}
+
 /// Every mod `contents` brings, in all its parts.
 pub fn all_mods(contents: &Contents) -> Vec<String> {
     let parts = contents.parts();
@@ -160,8 +206,20 @@ pub fn all_mods(contents: &Contents) -> Vec<String> {
         .collect()
 }
 
-fn list(user: &Path) -> Result<(), String> {
+fn list(user: &Path, on: &[PathBuf]) -> Result<(), String> {
     let installed = super::installed(user)?;
+    let shipped = super::plugins::installed_with(user, on)?;
+    for plugin in shipped.iter().filter(|plugin| plugin.shipped_on) {
+        let state = if plugin.enabled {
+            ""
+        } else {
+            ", disabled"
+        };
+        println!("{} (comes with the app{state})", plugin.id);
+    }
+    if installed.is_empty() && shipped.iter().any(|plugin| plugin.shipped_on) {
+        return Ok(());
+    }
     if installed.is_empty() {
         println!("No packages; `moonframe mod install github.com/owner/repo` adds one.");
         return Ok(());

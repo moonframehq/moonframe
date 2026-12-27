@@ -6,6 +6,7 @@ use {
         cut,
         export::{Export, Options},
         files::Files,
+        input,
         player::Player,
         probe,
         stills::Stills,
@@ -111,7 +112,8 @@ impl Engine {
                     {
                         if let Some(path) = path.as_str() {
                             self.files.want(path);
-                            self.probed.retain(|probed| probed != path);
+                            self.probed
+                                .retain(|probed| input::path(probed) != input::path(path));
                             self.probed.push_back(path.to_owned());
                             if self.probed.len() > RECENT {
                                 self.probed.pop_front();
@@ -174,15 +176,13 @@ impl Engine {
         self.cut = Value::Null;
         match probe::probe(path) {
             Ok(found) => self.open(&whole(path, &found)),
-            Err(error) => {
-                self.player.set_document(Document::default());
-                self.open = false;
-                self.error = Some(error);
-                return;
-            },
+            Err(error) => self.error = Some(error),
+        }
+        if self.error.is_some() {
+            return self.nothing();
         }
         self.player.seek(asked["at"].as_f64().unwrap_or(0.));
-        if self.error.is_none() && asked["play"] == json!(true) {
+        if asked["play"] == json!(true) {
             self.player.play();
         }
     }
@@ -207,13 +207,10 @@ impl Engine {
         if !same || self.cut != cut || !self.open {
             match cut::document(&cut, probe::probe) {
                 Ok(document) => self.open(&document),
-                Err(error) => {
-                    self.player.pause();
-                    self.player.set_document(Document::default());
-                    (self.open, self.cut) = (false, Value::Null);
-                    self.error = Some(error);
-                    return;
-                },
+                Err(error) => self.error = Some(error),
+            }
+            if self.error.is_some() {
+                return self.nothing();
             }
             self.cut = cut;
         }
@@ -235,6 +232,14 @@ impl Engine {
             Some(false) => self.player.pause(),
             _ => {},
         }
+    }
+
+    /// What was asked for would not open: nothing is open then, never what
+    /// was before, which may be another component's to save.
+    fn nothing(&mut self) {
+        self.player.pause();
+        self.player.set_document(Document::default());
+        (self.open, self.cut) = (false, Value::Null);
     }
 
     /// Its player is on screen.
@@ -291,7 +296,10 @@ impl Engine {
             .and_then(Value::as_str)
             .unwrap_or_default();
         let number = |key: &str| asked.get(key).and_then(Value::as_f64);
-        let Some(file) = self.files.peaks_file(path) else {
+        // The one the state lists by that path.
+        let listed = self.listed();
+        let name = listed.iter().find(|name| input::path(name) == path);
+        let Some(file) = self.files.peaks_file(name.map_or(path, String::as_str)) else {
             return json!({ "path": path, "pending": true });
         };
         let Some(all) = waveform::read(std::path::Path::new(&file)) else {
@@ -351,7 +359,7 @@ impl Engine {
             .map(|media| media.path.as_str())
             .chain(self.probed.iter().map(String::as_str))
         {
-            if !paths.iter().any(|p| p == path) {
+            if !paths.iter().any(|p| input::path(p) == input::path(path)) {
                 paths.push(path.to_owned());
             }
         }
@@ -372,7 +380,7 @@ impl Engine {
             "ring": self.player.ring(),
             "color": "rec709",
             "open": self.open,
-            "clip": self.clip.as_ref().map(|(path, _)| path),
+            "clip": self.clip.as_ref().map(|(name, _)| input::path(name)),
             "playing": self.player.playing(),
             "playhead": round(self.player.position()),
             "duration": round(document.duration()),

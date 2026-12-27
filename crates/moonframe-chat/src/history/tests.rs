@@ -628,6 +628,18 @@ fn old_chats_go_only_once_the_user_confirmed() {
     assert_eq!(asked["would_delete"], 0);
     let asked = app.ask(json!({ "keep_chats": pick(90, false) }));
     assert_eq!(asked["would_delete"], 5);
+    // One a plugin keeps stays, whatever is picked, until it lets go or is
+    // gone itself.
+    let hold = |on: bool| json!({ "keep_chat": ids[2], "on": on, "by": "crew" });
+    let mut would = |ask: Value| {
+        app.ask(ask);
+        app.ask(json!({ "keep_chats": pick(90, false) }))["would_delete"].clone()
+    };
+    assert_eq!(would(hold(true)), 4);
+    assert_eq!(would(json!({ "keep_only": ["crew", "notes"] })), 4);
+    assert_eq!(would(json!({ "keep_only": {} })), 5);
+    assert_eq!(would(hold(true)), 4);
+    assert_eq!(would(hold(false)), 5);
     // One runs, and one is open in a window: neither goes.
     {
         let mut state = lock(&app.chats.state);

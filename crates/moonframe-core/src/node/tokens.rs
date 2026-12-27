@@ -18,6 +18,7 @@ tokens! {
         Image = "image",
         Line = "line",
         Paths = "paths",
+        Cells = "cells",
         RevisionTimeline = "revision_timeline",
         Hatch = "hatch",
         Map = "map",
@@ -25,6 +26,7 @@ tokens! {
         Browser = "browser",
         Document = "document",
         Video = "video",
+        Machine = "machine",
         View = "view",
         Luau = "luau",
         Input = "input",
@@ -112,6 +114,17 @@ tokens! {
         Center = "center",
         End = "end",
         Between = "between",
+    }
+}
+
+tokens! {
+    /// How a row keeps to the room it has.
+    RowFit {
+        /// Draws its first child that fits: versions of one thing, widest
+        /// first.
+        One = "one",
+        /// Draws them all, the last giving way first.
+        All = "all",
     }
 }
 
@@ -208,6 +221,8 @@ tokens! {
         /// Takes the window to full screen, or back: a player's picture.
         ToggleFullscreen = "toggle-fullscreen",
         CloseWindow = "close-window",
+        /// Opens the Plugins window, as the app menu's Plugins… does.
+        ShowPlugins = "show-plugins",
         ShowThemes = "show-themes",
         /// Starts Inspect Element for the mod that asked: the pick, or
         /// Escape, comes back to it on the topic `app/inspect`.

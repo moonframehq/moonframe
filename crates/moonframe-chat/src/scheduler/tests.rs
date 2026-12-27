@@ -30,6 +30,20 @@ fn conversation() -> State {
 }
 
 #[test]
+fn only_the_guarded_page_decides_wherever_it_is_shown() {
+    assert!(is_page("schedules"));
+    assert!(is_page("schedules#shown"));
+    for other in [
+        "schedules-2",
+        "schedules#shown/chat-picks#x",
+        "window-1#shown",
+        "shell",
+    ] {
+        assert!(!is_page(other), "{other}");
+    }
+}
+
+#[test]
 fn startup_requires_opt_in_even_when_the_daemon_is_running() -> Result<()> {
     let folder = tempfile::tempdir()?;
     let home = Home::new(&folder.path().join("test.json")).unwrap();

@@ -45,7 +45,7 @@ pub use {
         PlanItem, PlanView, QuestionAsked, QuestionChoice, QueuedView, UsageView, controls,
         never_asks,
     },
-    rows::{DiagramRef, FileChange, QuestionView, Row, ToolGroup, ToolItem, ToolView},
+    rows::{DiagramRef, FileChange, Page, QuestionView, Row, ToolGroup, ToolItem, ToolView, page},
     session::{AgentChoice, PullRequestView},
     subagents::{
         StepView, SubagentSteps, SubagentView, steps as subagent_steps, stop as stop_subagents,
@@ -82,7 +82,8 @@ pub fn unframe(text: &str) -> (Option<&str>, &str) {
 /// How much a prepared view holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
-    /// Rows kept, from the end; `hidden` counts the others.
+    /// The most rows kept, from the end; `hidden` counts the others. Where
+    /// there are more, up to a quarter fewer are.
     pub rows: usize,
     /// Bytes of an answer or a thought kept, from its end: the end is what
     /// is being read as it streams.
@@ -193,7 +194,11 @@ pub struct ChatView {
     /// Slash commands, for completing `/`.
     pub commands: Vec<CommandView>,
     /// Sub-agents and background shells still running.
+    /// The first 16.
     pub activities: Vec<ActivityView>,
+    /// Every sub-agent running, those `activities` leaves out too.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub running_subagents: usize,
     /// Every sub-agent of the conversation, ended ones too, oldest first.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub subagents: Vec<SubagentView>,
@@ -292,6 +297,7 @@ pub fn prepare(transcript: &Transcript, limits: &Limits) -> ChatView {
         usage: transcript.usage.as_ref().map(controls::usage),
         commands: controls::commands(transcript, limits),
         activities: controls::activities(transcript),
+        running_subagents: controls::running_subagents(transcript),
         subagents,
         subagents_before,
         opened: Vec::new(),

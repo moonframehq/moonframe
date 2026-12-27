@@ -1,0 +1,9 @@
+# Sheprd's virtual machines on this computer, shared as `app.machines`:
+# each one's name, state, size and reservation. A mod starts, claims,
+# releases or suspends one by sending `{ start = "default" }` (or `claim`,
+# `release`, `suspend`); nothing here creates or deletes a machine. Their
+# screens show live with `ui.machine` (or the `machine-screen` component).
+# A process provider: it runs Sheprd's own `sheprd machine` with your
+# access. Needs bash and Sheprd; publishes `available = false` without it.
+command = ["bash", "machines.sh"]
+kind    = "process"

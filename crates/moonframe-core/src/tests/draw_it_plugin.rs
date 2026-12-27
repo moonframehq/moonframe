@@ -9,6 +9,10 @@ const PAD: &str = "draw-it#shown";
 const ALLOWED: Grants = Grants {
     read_chats: false,
     suggest: true,
+    tools: false,
+    brief: false,
+    start_chats: false,
+    keep_chats: false,
 };
 
 /// Simple with the plugin, allowed to suggest or not, and its app shown.
@@ -75,6 +79,22 @@ fn stroke(ws: &mut Workspace, points: &[(f64, f64)]) {
         ws.send(PAD, PAD, msg);
     }
     fine(ws);
+}
+
+/// Where the layer that follows the pointer is in the view, as the place of
+/// each parent among its siblings.
+fn ink_layer(node: &Node) -> Option<Vec<usize>> {
+    let Node::Stack(stack) = node else {
+        return None;
+    };
+    if stack.pointer.is_some() {
+        return Some(Vec::new());
+    }
+    stack.children.iter().enumerate().find_map(|(at, child)| {
+        let mut path = ink_layer(child)?;
+        path.insert(0, at);
+        Some(path)
+    })
 }
 
 /// Points around a rectangle, a little off as a hand draws.
@@ -168,6 +188,28 @@ fn what_is_drawn_goes_in_the_chats_box_and_the_chat_shows() {
     ws.send(SHELL, SHELL, Data::map([("activity", "draw-it".into())]));
     fine(&ws);
     assert!(kinds(&ws).is_empty(), "{:?}", kinds(&ws));
+}
+
+/// A press belongs to the layer it began in: were that layer elsewhere once
+/// the press is drawn, the rest of the stroke would be lost.
+#[test]
+fn the_first_press_leaves_its_layer_in_place() {
+    let (_user, mut ws) = opened(ALLOWED);
+    let layer = |ws: &Workspace| ink_layer(ws.slot(PAD).unwrap().view().unwrap());
+    let before = layer(&ws);
+    assert!(before.is_some());
+    let press = Data::map([
+        ("ink", true.into()),
+        ("phase", "down".into()),
+        ("x", Data::Number(0.2)),
+        ("y", Data::Number(0.2)),
+        ("width", Data::Number(640.0)),
+        ("height", Data::Number(560.0)),
+    ]);
+    ws.send(PAD, PAD, press);
+    fine(&ws);
+    assert!(pad(&ws).get("live").is_some());
+    assert_eq!(layer(&ws), before);
 }
 
 #[test]

@@ -20,8 +20,10 @@ def package():
         run("rustup", "target", "add", *targets)
         for target in targets:
             run("cargo", "build", "--release", "--locked", "-p", PRODUCTS[app].main, "--target", target)
+            run("bash", "../../scripts/release/split-symbols.sh", f"../../target/{target}/release/{binary}",
+                target, "symbols")
         run("bash", "scripts/release/package-macos.sh", "dist",
-            *(f"../../target/{t}/release/{binary}" for t in targets))
+            *(f"../../target/{t}/release/stripped/{binary}" for t in targets))
     else:
         win = sys.platform == "win32"
         arch = "aarch64" if platform.machine() in ("arm64", "aarch64") else "x86_64"
@@ -32,17 +34,20 @@ def package():
         if win:
             bash = subprocess.check_output(["cygpath", "-w", "/usr/bin/bash.exe"], text=True).strip()
         run("cargo", "build", "--release", "--locked", "-p", PRODUCTS[app].main, "--target", target)
-        run(bash, "scripts/release/package-archive.sh", target,
-            f"../../target/{target}/release/{binary}" + (".exe" if win else ""), "dist")
+        release = f"../../target/{target}/release"
+        name = binary + (".exe" if win else "")
+        run(bash, "../../scripts/release/split-symbols.sh", f"{release}/{name}", target, "symbols")
+        run(bash, "scripts/release/package-archive.sh", target, f"{release}/stripped/{name}", "dist")
 
 
 def execute():
     if task == "matrix":
-        rows = [{"app": app, "runner": runner, "task": args.mode}
+        rows = [{"app": app, "task": args.mode, "runner": runner}
                 for runner in runners if args.runner in ("all", runner)]
         if not rows:
             parser.error("unsupported platform for this product")
-        print(json.dumps(rows))
+        # As plan.py writes them: products.yml looks for one row by its text.
+        print(json.dumps(rows, separators=(",", ":")))
     elif task == "build":
         run("cargo", "build", "--release", "--locked", "-p", PRODUCTS[app].main)
     elif task == "package":

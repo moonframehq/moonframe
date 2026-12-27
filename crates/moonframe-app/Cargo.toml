@@ -44,6 +44,7 @@ default = [
   "accounts",
   "acp",
   "agent-map",
+  "agent-skill",
   "alacritty",
   "audio",
   "awake",
@@ -75,6 +76,7 @@ default = [
   "html",
   "http",
   "location",
+  "machine",
   "map",
   "markdown",
   "math",
@@ -116,12 +118,13 @@ default = [
   # keep-sorted end
 ]
 # keep-sorted start
-accounts  = ["moonframe/accounts"]
-acp       = ["moonframe/acp"]
-agent-map = ["moonframe/agent-map"]
-alacritty = ["moonframe/alacritty"]
-audio     = ["moonframe/audio"]
-awake     = ["moonframe/awake"]
+accounts    = ["moonframe/accounts"]
+acp         = ["moonframe/acp"]
+agent-map   = ["moonframe/agent-map"]
+agent-skill = ["moonframe/agent-skill"]
+alacritty   = ["moonframe/alacritty"]
+audio       = ["moonframe/audio"]
+awake       = ["moonframe/awake"]
 # Diagrams that several chats and apps change at once, and the tools
 # `moonframe mcp boards` gives agents.
 boards    = ["moonframe/boards"]
@@ -184,6 +187,7 @@ herdr-core     = ["moonframe/herdr-core"]
 hotkey         = ["moonframe/hotkey"]
 html           = ["moonframe/html"]
 http           = ["moonframe/http"]
+machine        = ["moonframe/machine"]
 map            = ["moonframe/map"]
 map-benchmark  = ["moonframe/map-benchmark"]
 map-vector     = ["moonframe/map-vector"]

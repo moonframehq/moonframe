@@ -18,6 +18,7 @@ pub(crate) const ACTIONS: &[&str] = &[
     // Before `answer`, which one of its messages carries too.
     "tools",
     "tool_output",
+    "earlier",
     "open_subagent",
     "close_subagent",
     "start",
@@ -37,6 +38,8 @@ pub(crate) const ACTIONS: &[&str] = &[
     "favorite",
     "keep_app",
     "drop_app",
+    "keep_chat",
+    "keep_only",
     "close",
     "export",
     "send_copy",

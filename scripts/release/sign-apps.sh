@@ -4,6 +4,7 @@
 # each into OUT_DIR under the name Check for Updates and the casks look for.
 # It never launches them. Credentials come from the environment (the release
 # environment's secrets) and live in a throwaway keychain, as in sign-macos.sh.
+# VERSION is the apps', this checkout's by default.
 set +x
 set -euo pipefail
 set -E
@@ -16,7 +17,7 @@ for name in MACOS_CERTIFICATE_P12_BASE64 MACOS_CERTIFICATE_PASSWORD MACOS_SIGNIN
 done
 [[ $MACOS_SIGNING_IDENTITY == 'Developer ID Application: '* ]] \
     || { echo "a Developer ID Application identity is required" >&2; exit 1; }
-version=$(scripts/release/version.sh)
+version=${VERSION:-$(scripts/release/version.sh)}
 entitlements=$(pwd)/assets/macos/Moonframe.entitlements
 mkdir -p "$2"
 out=$(cd "$2" && pwd)
@@ -68,7 +69,7 @@ sign() {
 apps=()
 for app in "$tmp"/bundle/*.app; do
     [[ $(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist") == "$version" ]] \
-        || { echo "$app: version does not match Cargo.toml" >&2; exit 1; }
+        || { echo "$app: version is not $version" >&2; exit 1; }
     # The chats' program (package-apps.sh), inside out: before the app.
     if [[ -e $app/Contents/MacOS/sheprd-acp ]]; then
         sign --options runtime "$app/Contents/MacOS/sheprd-acp"

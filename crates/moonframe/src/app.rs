@@ -113,7 +113,7 @@ pub(crate) use {
     hub::{Hub, Launch, every as main_windows},
     listeners::display_number,
     main_window::MainWindow,
-    window_state::window_state,
+    window_state::{window_state, window_state_under},
     zooming::zoom_every,
 };
 // keep-sorted end
@@ -735,6 +735,7 @@ impl MoonframeApp {
             Command::CloseWindow if self.held(guard::Closing::Window, cx) => {},
             Command::CloseWindow if self.stays(window, cx) => {},
             Command::CloseWindow => window.remove_window(),
+            Command::ShowPlugins => self.show_plugins(cx),
             Command::ShowThemes => self.show_themes(cx),
             Command::Inspect => self.inspect_for(from, cx),
             Command::InspectLayout => self.inspect_layout_for(from, cx),

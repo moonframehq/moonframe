@@ -5,6 +5,7 @@ its moonframe.toml, so an app opts in on a line of its own.
     apps.py names           one app folder name per line
     apps.py names windows   the same, without those that don't run there
     apps.py json            what the casks need, as a JSON list
+    apps.py parts NAME      the folders the app is made of, one per line
 
 A released app must run on a clean machine. `--check` cannot see a provider
 whose runtime is missing, so this refuses a process provider that needs
@@ -41,6 +42,24 @@ def folders(app, data):
     for wanted in data["app"].get("requires", []):
         if wanted.startswith(("./", "../")):
             yield (app / wanted).resolve()
+
+
+def parts(app, root=ROOT):
+    """The folders of the repository a release of the app in `app` is made of,
+    beside Moonframe: its own, and those of the local packages and plugins it
+    names, and they name."""
+    found, pending = [], [app.resolve()]
+    while pending:
+        folder = pending.pop(0)
+        if folder in found:
+            continue
+        found.append(folder)
+        path = folder / "moonframe.toml"
+        data = manifest(path).get("app", {}) if path.is_file() else {}
+        for wanted in [*data.get("requires", []), *data.get("plugins", [])]:
+            if wanted.startswith(("./", "../")):
+                pending.append((folder / wanted).resolve())
+    return [folder.relative_to(root.resolve()).as_posix() for folder in found]
 
 
 def runtimes(folder, optional=()):
@@ -100,8 +119,13 @@ def main():
         print("\n".join(app["name"] for app in apps() if app["windows"] or len(what) == 1))
     elif what == ["json"]:
         print(json.dumps(apps(), indent=2))
+    elif len(what) == 2 and what[0] == "parts":
+        folder = next((app["folder"] for app in apps() if app["name"] == what[1]), None)
+        if folder is None:
+            raise SystemExit(f"No released app is called {what[1]}.")
+        print("\n".join(parts(ROOT / folder)))
     else:
-        raise SystemExit("usage: apps.py names [windows] | json")
+        raise SystemExit("usage: apps.py names [windows] | json | parts NAME")
 
 
 if __name__ == "__main__":

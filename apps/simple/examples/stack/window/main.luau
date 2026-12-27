@@ -70,7 +70,7 @@ pub(crate) const PROGRAMS: &[&str] = &["sheprd-acp", "herdr-acp"];]] },
 -- Only this guarded activity sends decisions to the native chat provider.
 -- Approval always names an immutable daemon review and the identity on screen.]] },
 	["project-editor"] = { title = "Project editor", detail = "Files and changes", icon = "layout-grid", about = "The files of a project, to read and edit.", path = "apps/simple/mods/project-editor/main.luau" },
-	["settings-tools"] = { title = "Settings", detail = "The page for tools", icon = "layout-grid", about = "Each page of Settings is a small module of its own. This is the one for tools.", path = "apps/simple/mods/settings-tools/main.luau" },
+	["settings-connections"] = { title = "Settings", detail = "What it can connect to", icon = "layout-grid", about = "Each page of Settings is a small module of its own. This is the one for what it can connect to.", path = "apps/simple/mods/settings-connections/main.luau" },
 	["simple-chat"] = { title = "Simple chat", detail = "What an agent is told", icon = "component", about = "One chat, and the brief that tells its agent how to build a window.", path = "apps/simple/components/simple-chat.luau" },
 	["chats-window"] = { title = "Chats window", detail = "Every chat, to search", icon = "component", about = "A table of every chat you had, here and in other apps.", path = "apps/simple/components/chats-window.luau", code = [[
 -- Every chat the user had with an agent: Simple's, and those of the apps on
@@ -79,6 +79,7 @@ pub(crate) const PROGRAMS: &[&str] = &["sheprd-acp", "herdr-acp"];]] },
 -- A trip over the whole space: the stops on a street map joined by road, and
 -- a list of them with the real driving time of each leg, as the map finds it.]] },
 	["mcp-servers"] = { title = "MCP servers", detail = "Your tools", icon = "component", about = "The list of MCP servers every chat gets.", path = "apps/simple/components/mcp-servers.luau" },
+	["connection-catalogue"] = { title = "Connection catalogue", detail = "What to connect", icon = "component", about = "What Simple can connect to, to search and add.", path = "apps/simple/components/connection-catalogue.luau" },
 	["place-card"] = { title = "Place card", detail = "Photos of a stop", icon = "component", about = "Photos, words and what to know about one stop.", path = "apps/simple/components/place-card.luau" },
 	["chat"] = { title = "chat", detail = "Conversations", icon = "plug", about = "Its settings say who may start an agent: only the shell.", path = "apps/simple/providers/chat/provider.toml", code = [=[
 # Only the shell may start agents. It is `guarded` (main.luau): a window an
@@ -145,12 +146,12 @@ local VIEWS = {
 	},
 	modules = {
 		places = {
-			place("screens", "Screens", "Modules", 0, { "shell", "agents", "schedules", "project-editor", "settings-tools" }),
+			place("screens", "Screens", "Modules", 0, { "shell", "agents", "schedules", "project-editor", "settings-connections" }),
 			place("providers", "Providers", "What they may ask", 0, { "chat", "past", "runs", "projects", "mcp", "location" }),
-			place("parts", "Parts", "Components", 1, { "simple-chat", "chats-window", "trip-map", "place-card", "mcp-servers", "agent-chat" }),
+			place("parts", "Parts", "Components", 1, { "simple-chat", "chats-window", "trip-map", "place-card", "connection-catalogue", "mcp-servers", "agent-chat" }),
 		},
 		links = {
-			{ from = "settings-tools", to = "mcp-servers", kind = "main", note = "Drawn in Settings" },
+			{ from = "settings-connections", to = "connection-catalogue", kind = "main", note = "Drawn in Settings" },
 			{ from = "simple-chat", to = "agent-chat", kind = "main", note = "Drawn by Simple chat" },
 			{ from = "trip-map", to = "place-card", kind = "main", note = "Drawn by the map" },
 			{ from = "shell", to = "chat", note = "Asked by the shell" },
@@ -161,6 +162,7 @@ local VIEWS = {
 			{ from = "chats-window", to = "chat", note = "Asked by the table" },
 			{ from = "chats-window", to = "past", note = "Asked by the table" },
 			{ from = "trip-map", to = "location", note = "Asked on a click" },
+			{ from = "connection-catalogue", to = "mcp", note = "Asked as you add one" },
 			{ from = "mcp-servers", to = "mcp", note = "Asked by the list" },
 		},
 		legend = { main = "Draws", line = "Asks" },

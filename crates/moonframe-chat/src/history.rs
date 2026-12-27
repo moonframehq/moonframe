@@ -161,6 +161,8 @@ struct Wake {
 pub(crate) struct History {
     /// None without a history.
     jobs: Option<Sender<Job>>,
+    /// The app keeps one, whether or not it could be opened.
+    wanted: bool,
     /// `app.chat.history`.
     pub(crate) shared: Value,
     /// What the user sees in each window.
@@ -200,6 +202,16 @@ impl History {
         if let Some(jobs) = &self.jobs {
             let _ = jobs.send(job);
         }
+    }
+
+    /// There should be one and there is none: which chats exist is not known.
+    pub(crate) fn is_missing(&self) -> bool {
+        self.wanted && !self.on()
+    }
+
+    /// Has `ask` answered from the database's thread.
+    pub(crate) fn ask(&self, ask: Ask) {
+        self.send(Job::Ask(ask));
     }
 
     /// The mod of a window shows `chat` now, or none.
@@ -416,6 +428,7 @@ impl Chats {
             return Some(Vec::new());
         };
         let mut state = lock(&self.state);
+        state.history.wanted = true;
         let opened = Db::open(&store.with_extension("sqlite"))
             .and_then(|db| Ok((db.summary()?, db.cwds()?, db.ids_from()?, db)));
         let (summary, cwds, ids_from, db) = match opened {

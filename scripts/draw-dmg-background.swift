@@ -16,6 +16,9 @@ import UniformTypeIdentifiers
 // The words stay above the 56 points a path bar and status bar take, for
 // people who show them everywhere. The window shows 420 points; the rest is
 // bleed, for title bars of other heights.
+//
+// The release's runners have an older Swift than a developer's Mac may: long
+// expressions there need their types stated, and Double and CGFloat kept apart.
 let width = 660.0, height = 460.0
 let app = CGPoint(x: 170, y: 212)
 let space = CGColorSpace(name: CGColorSpace.sRGB)!
@@ -77,18 +80,24 @@ func edges(of url: URL) -> [[Double]] {
     }
 }
 
+func distance(_ a: [Double], _ b: [Double]) -> Double {
+    var sum = 0.0
+    for (a, b) in zip(a, b) { sum += (a - b) * (a - b) }
+    return sum.squareRoot()
+}
+
 /// The first panel the icon's whole edge stands out on, or the one it
 /// stands out on most.
 func panel() -> UInt32 {
     if let panel = chosen[name] { return panel }
     let edge = edges(of: icon).map(lab)
     guard !edge.isEmpty else { return teal }
-    let contrast = panels.map { hex -> Double in
-        let panel = lab([16, 8, 0].map { Double((hex >> $0) & 0xff) / 255 })
-        return edge.map { sqrt(zip($0, panel).map { ($0 - $1) * ($0 - $1) }.reduce(0, +)) }.min()!
+    let contrast: [Double] = panels.map { (hex: UInt32) -> Double in
+        let panel = lab([hex >> 16, hex >> 8, hex].map { (part: UInt32) -> Double in Double(part & 0xff) / 255 })
+        return edge.map { distance($0, panel) }.min()!
     }
-    let pick = contrast.firstIndex { $0 >= 25 } ?? contrast.indices.max { contrast[$0] < contrast[$1] }!
-    return panels[pick]
+    if let first = contrast.firstIndex(where: { $0 >= 25 }) { return panels[first] }
+    return panels[contrast.firstIndex(of: contrast.max()!)!]
 }
 
 func line(_ string: String, _ font: CTFont, _ color: CGColor) -> CTLine {
@@ -148,7 +157,7 @@ func draw(scale: CGFloat, panel: UInt32) -> CGImage {
          x: 41, y: 92)
 
     // Finder writes the app's name in black: a cream pill under it.
-    let label = measure(line("\(name).app", CTFontCreateUIFontForLanguage(.system, 13, nil)!, color(0)))
+    let label = CGFloat(measure(line("\(name).app", CTFontCreateUIFontForLanguage(.system, 13, nil)!, color(0))))
     let pill = CGRect(x: app.x - label / 2 - 12, y: app.y + 71, width: label + 24, height: 22)
     cx.addPath(CGPath(roundedRect: pill, cornerWidth: 11, cornerHeight: 11, transform: nil))
     cx.setFillColor(color(cream))

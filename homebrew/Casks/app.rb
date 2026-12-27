@@ -8,7 +8,7 @@ cask "@TOKEN@" do
   version "@VERSION@"
   sha256 "@SHA256@"
 
-  url "https://github.com/moonframehq/moonframe/releases/download/apps-v#{version}/@ARCHIVE@-#{version}-universal-apple-darwin.dmg"
+  url "https://github.com/moonframehq/moonframe/releases/download/@RELEASE@-v#{version}/@ARCHIVE@-#{version}-universal-apple-darwin.dmg"
   name "@TITLE@"
   desc "@DESCRIPTION@"
   homepage "https://github.com/moonframehq/moonframe/tree/main/examples/@NAME@"

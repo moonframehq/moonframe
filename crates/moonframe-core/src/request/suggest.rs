@@ -40,12 +40,12 @@ pub(super) fn suggest(msg: &Data) -> Result<Suggestion, Error> {
 }
 
 /// The words `fields` hold, or what is wrong with them.
-fn words(fields: &BTreeMap<String, Data>) -> Result<String, String> {
+pub(super) fn words(fields: &BTreeMap<String, Data>) -> Result<String, String> {
     if let Some(key) = fields.keys().find(|key| *key != "text" && *key != "reply") {
         return Err(format!("unknown key `{key}`; it takes text and reply"));
     }
     let Some(Data::String(text)) = fields.get("text") else {
-        return Err("needs `text`, the words to suggest".into());
+        return Err("needs `text`, the words".into());
     };
     let text = text.trim();
     if text.is_empty() {
@@ -69,7 +69,7 @@ fn words(fields: &BTreeMap<String, Data>) -> Result<String, String> {
 
 /// Whether `c` shows as nothing, or changes how what is around it shows:
 /// an agent would read what the user can't.
-fn unseen(c: char) -> bool {
+pub(super) fn unseen(c: char) -> bool {
     (c.is_control() && c != '\n')
         || matches!(
             c,

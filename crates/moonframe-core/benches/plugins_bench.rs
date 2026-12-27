@@ -150,7 +150,57 @@ fn publications(
     Ok(())
 }
 
+/// Draw It, shown in Simple's activity bar: a press on an empty pad, then
+/// each point the pointer goes through over 20 boxes drawn before.
+fn strokes() -> BenchResult {
+    const PAD: &str = "draw-it#shown";
+    let show = || json!({ "activity": "draw-it" });
+    let ink = |phase: &str, x: f64, y: f64| {
+        data(
+            &json!({ "ink": true, "phase": phase, "x": x, "y": y, "width": 640.0, "height": 560.0 }),
+        )
+    };
+    let mut workspace = open(true, Some("draw-it"))?;
+    workspace.send("shell", "shell", data(&show()));
+    if workspace.slot(PAD).is_none() {
+        return Err("Draw It is not shown".into());
+    }
+    time(
+        "Draw It, a press on an empty pad",
+        &mut workspace,
+        |workspace, _| {
+            workspace.send(PAD, PAD, ink("down", 0.5, 0.5));
+        },
+    )?;
+    workspace.send(PAD, PAD, ink("up", 0.5, 0.5));
+    for n in 0..20 {
+        let (x, y) = (
+            0.02 + f64::from(n % 5) * 0.19,
+            0.02 + f64::from(n / 5) * 0.24,
+        );
+        workspace.send(PAD, PAD, ink("down", x, y));
+        for (right, down) in [(0.15, 0.0), (0.15, 0.2), (0.0, 0.2)] {
+            workspace.send(PAD, PAD, ink("move", x + right, y + down));
+        }
+        workspace.send(PAD, PAD, ink("up", x, y));
+    }
+    time(
+        "Draw It, a point of a stroke among 20 shapes",
+        &mut workspace,
+        |workspace, i| {
+            // A stroke of 100 points, then the next.
+            if i % 100 == 0 {
+                workspace.send(PAD, PAD, ink("down", 0.1, 0.1));
+            }
+            let at = 0.1 + f64::from(u32::try_from(i % 100).unwrap_or(0)) * 0.008;
+            workspace.send(PAD, PAD, ink("move", at, at));
+        },
+    )
+}
+
 fn main() -> BenchResult {
+    strokes()?;
+
     let chat = json!({ "topic": "simple/chats", "value": { "current": "c1" } });
 
     messages(

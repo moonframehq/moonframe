@@ -6,10 +6,10 @@ use {
     crate::{
         Chat, Phase, Shared,
         connection::{self, Line},
-        history, lock, own, program, send,
+        earlier, history, lock, own, program, send,
     },
     herdr_chat_protocol::{
-        ClientKind, ClientMessage, Command, CommandId, EndpointId, ServerMessage, VERSION,
+        Change, ClientKind, ClientMessage, Command, CommandId, EndpointId, ServerMessage, VERSION,
         read_frame, write_frame,
     },
     moonframe_providers::Handle,
@@ -125,10 +125,10 @@ pub(crate) fn dropped(shared: &Shared, host: &Handle, id: &str, ended: Option<&s
     !closing && ended.is_none()
 }
 
-/// The protocol revision this client reads: what came after it (delta
-/// snapshots, lazy media, history pages) it never asks for, so a newer
+/// The protocol revision this client reads, which has pages of history: what
+/// came after it (delta snapshots, lazy media) it never asks for, so a newer
 /// program keeps sending it whole snapshots and changes.
-const READS: u32 = 6;
+const READS: u32 = 8;
 
 fn closing(shared: &Shared, id: &str) -> bool {
     let state = lock(shared);
@@ -219,6 +219,11 @@ pub(crate) fn session(
                     Some(Ok(())) => {
                         chat.cursor = Some(cursor);
                         chat.output_revisions.on_change(change);
+                        // What is being typed in another client: no view
+                        // here draws it.
+                        if matches!(change, Change::Draft { .. }) {
+                            continue;
+                        }
                         #[cfg(unix)]
                         state.scheduler.observe(id, &message);
                     },
@@ -249,9 +254,17 @@ pub(crate) fn session(
                 }
             },
             ServerMessage::Bye { .. } => return true,
+            ServerMessage::History {
+                id: command,
+                entries,
+                has_more,
+                trimmed,
+            } => {
+                earlier::arrived(&mut state, host, command, &entries, has_more, trimmed);
+                continue;
+            },
             // Answers to commands, or a revision, this client never asks for.
             ServerMessage::DeltaSnapshot(_)
-            | ServerMessage::History { .. }
             | ServerMessage::RailTabSource { .. }
             | ServerMessage::Media { .. }
             | ServerMessage::Outline { .. } => {},

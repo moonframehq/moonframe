@@ -10,7 +10,7 @@ the packages they share are in `examples/`. A product is one of two kinds:
 - **A Luau app on Moonframe's binary** (Cabinet, Commonplace, Folio, Simple): a folder
   with a `moonframe.toml`, as in `examples/`, opened with `just app folio`. Its
   `[release]` table ships it with Moonframe's version, in the `apps-v<version>`
-  release ([releasing](releasing.md#apps)).
+  release, or alone in one of its own ([releasing](releasing.md#apps)).
 
 `scripts/profiles.py` lists the Luau apps of both folders. A script that goes
 over them uses it, so moving an app from `examples/` to `apps/` loses no check.
@@ -146,11 +146,12 @@ signature, and its hosted package omits the optional Google desktop client.
 
 Each merge to `main` that changes a product's own files under `apps/<name>/`
 releases it, once CI has passed on that commit:
-[release.yml](../.github/workflows/release.yml) compares the commit with the
+[release-apps.yml](../.github/workflows/release-apps.yml) compares the commit with the
 product's last tag and calls
 [release-product.yml](../.github/workflows/release-product.yml), which builds
 a macOS `.dmg`, a Windows `.zip` and setup `.exe`, and Linux `.tar.gz`
-archives, publishes them as a beta, and promotes it to production. A change to
+archives, publishes them as a beta, and promotes it to production. It waits for
+neither Moonframe's release nor another product's. A change to
 the framework alone releases Moonframe and its bundled apps, not the products:
 it reaches a product with that product's next change.
 

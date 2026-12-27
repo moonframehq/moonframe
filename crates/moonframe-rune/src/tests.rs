@@ -16,6 +16,7 @@ pub(crate) const FRAME: f64 = 1. / 60.;
 mod borders;
 mod button_access;
 mod carry;
+mod cells;
 mod click_held;
 mod command_palette;
 mod component_capture;

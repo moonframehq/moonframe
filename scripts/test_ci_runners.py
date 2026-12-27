@@ -123,7 +123,8 @@ class RunnerChoice(unittest.TestCase):
     def legs(self, context, **variables):
         outputs = picked(context, **variables)
         return {(job, runner): runs_on(job, runner, outputs)
-                for job, runners in (("checks", ("macos-15", "ubuntu-24.04", "ubuntu-24.04-arm", "windows-2025")),
+                for job, runners in (("checks", ("macos-15", "ubuntu-24.04")),
+                                     ("checks-slow", ("ubuntu-24.04-arm", "windows-2025")),
                                      ("rune", ("macos-15", "ubuntu-24.04")),
                                      ("desktop", ("macos-15", "ubuntu-24.04")),
                                      ("features", ("ubuntu-24.04",)),
@@ -137,12 +138,12 @@ class RunnerChoice(unittest.TestCase):
         self.assertEqual(legs["rune", "macos-15"], json.loads(MACOS))
         self.assertEqual(legs["smoke", "macos-15"], json.loads(MACOS))
         self.assertEqual(legs["desktop", "macos-15"], json.loads(MACOS))
-        self.assertEqual(legs["checks", "ubuntu-24.04-arm"], json.loads(LINUX_ARM))
+        self.assertEqual(legs["checks-slow", "ubuntu-24.04-arm"], json.loads(LINUX_ARM))
         for leg in (("checks", "ubuntu-24.04"), ("rune", "ubuntu-24.04"), ("desktop", "ubuntu-24.04"),
                     ("features", "ubuntu-24.04")):
             self.assertEqual(legs[leg], json.loads(LINUX), leg)
         self.assertEqual(legs["swift", "xcode-27"], json.loads(XCODE))
-        self.assertEqual(legs["checks", "windows-2025"], "windows-2025")
+        self.assertEqual(legs["checks-slow", "windows-2025"], "windows-2025")
 
     def assert_hosted(self, context, **variables):
         for (job, runner), label in self.legs(context, **variables).items():
@@ -160,6 +161,10 @@ class RunnerChoice(unittest.TestCase):
         self.assert_hosted(pull_request(user="Bot"))
         for association in ("CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", "NONE"):
             self.assert_hosted(pull_request(association))
+
+    def test_a_bots_pull_request_loads_the_products_on_linux(self):
+        outputs = {**picked(pull_request(user="Bot")), "needs.changes.outputs.mac": "false"}
+        self.assertEqual(runs_on("smoke", "", outputs), "ubuntu-24.04")
 
     def test_other_events_stay_hosted(self):
         for event in ("merge_group", "pull_request_target", "schedule", "workflow_run"):
@@ -187,8 +192,12 @@ class RunnerChoice(unittest.TestCase):
         outputs = picked({"github.event_name": "push", "github.repository": REPO})
         self.assertEqual(product_runs_on("moonmap", "test", "macos-15", outputs), json.loads(MACOS))
         self.assertEqual(product_runs_on("moonmap", "test", "ubuntu-24.04-arm", outputs), json.loads(LINUX_ARM))
-        # Its S/MIME step needs a disposable Mac.
-        self.assertEqual(product_runs_on("moonmail", "test", "macos-15", outputs), "macos-15")
+        self.assertEqual(product_runs_on("moonmail", "test", "macos-15", outputs), json.loads(MACOS))
+        # Its S/MIME job needs a disposable Mac.
+        smime = PRODUCT.split("\n  smime:\n")[1]
+        self.assertIn("\n    runs-on: macos-15\n", smime)
+        self.assertIn("test-smime-vm.sh", smime)
+        self.assertNotIn("test-smime-vm.sh", PRODUCT.split("\n  smime:\n")[0])
         self.assertEqual(product_runs_on("moonmail", "test", "ubuntu-24.04-arm", outputs), json.loads(LINUX_ARM))
         self.assertEqual(product_runs_on("moonmap", "test", "ubuntu-24.04", outputs), json.loads(LINUX))
         # It times disk writes, which other VMs' builds slow on ours.
@@ -208,6 +217,10 @@ class RunnerChoice(unittest.TestCase):
         self.assertIn("macos: ${{ needs.changes.outputs.macos }}", passed)
         self.assertIn("linux_arm: ${{ needs.changes.outputs.linux_arm }}", passed)
         self.assertIn("linux: ${{ needs.changes.outputs.linux }}", passed)
+
+    def test_the_slow_checks_run_the_same_steps(self):
+        self.assertIn("\n    steps: &checks-steps\n", JOBS["checks"])
+        self.assertIn("\n    steps: *checks-steps\n", JOBS["checks-slow"])
 
     def test_self_hosted_jobs_clean_their_checkout_and_skip_the_hosted_cache(self):
         for job, text in (("checks", JOBS["checks"]), ("rune", JOBS["rune"]), ("smoke", JOBS["smoke"]),

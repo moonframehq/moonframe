@@ -252,23 +252,28 @@ fn an_agent_changes_servers_and_accounts_only_after_a_yes() {
         ("sign_in_to_mcp_server", "sign_in"),
     ] {
         assert!(
-            ws.agent_command("settings-tools", command, Some("linear"), false)
+            ws.agent_command("settings-connections", command, Some("linear"), false)
                 .is_err()
         );
         let (question, _) = ws
-            .agent_question("settings-tools", command, Some("linear"))
+            .agent_question("settings-connections", command, Some("linear"))
             .unwrap();
         assert!(
             question.contains("“linear”") && !question.contains(command),
             "{question}"
         );
-        let sent = agent(&mut ws, "settings-tools", command, "linear");
+        let sent = agent(&mut ws, "settings-connections", command, "linear");
         assert_eq!(heard(&sent, "mcp", does), Some("linear".into()));
     }
-    let sent = agent(&mut ws, "settings-tools", "import_mcp_server", "notion");
+    let sent = agent(
+        &mut ws,
+        "settings-connections",
+        "import_mcp_server",
+        "notion",
+    );
     assert_eq!(heard(&sent, "mcp", "import"), Some("notion".into()));
 
-    let page = "settings-accounts";
+    let page = "settings-connections";
     for (command, does) in [("allow_account", "allow"), ("take_back_account", "revoke")] {
         assert!(
             ws.agent_command(page, command, Some("window-1 fastmail"), false)

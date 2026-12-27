@@ -67,6 +67,9 @@ struct Sized {
     /// The rows built last, with what tells them apart.
     start: usize,
     keys: Vec<Option<ListAnchor>>,
+    /// The rows at its very start with nothing to tell them apart, such as
+    /// a button: others arrive and go under them.
+    lead: usize,
     seen: Instant,
 }
 
@@ -89,8 +92,18 @@ impl Sized {
             known: None,
             start: 0,
             keys: Vec::new(),
+            lead: 0,
             seen: Instant::now(),
         }
+    }
+
+    /// Notes the rows built, from `start`.
+    fn built(&mut self, start: usize, keys: Vec<Option<ListAnchor>>) {
+        if start == 0 {
+            self.lead = keys.iter().take_while(|key| key.is_none()).count();
+        }
+        self.start = start;
+        self.keys = keys;
     }
 
     /// Follows the rows to their places in `list` as it is now: by a row
@@ -124,17 +137,25 @@ impl Sized {
             .find_map(|(was, is)| Some((*was, (*is)?)))
             .or_else(|| {
                 // None of them is built now: they went down by as many rows
-                // as there are more.
-                let more = list.count.checked_sub(self.rows.len())?;
-                old.first().map(|(was, _)| (*was, was + more))
+                // as there are more, or, where rows go at the start, up.
+                let (was, _) = old.first()?;
+                match list.count.checked_sub(self.rows.len()) {
+                    Some(more) => Some((*was, was + more)),
+                    None if list.frame.follow => {
+                        Some((*was, was.checked_sub(self.rows.len() - list.count)?))
+                    },
+                    None => None,
+                }
             });
+        let lead = self.lead.min(self.rows.len());
         match moved {
             Some((was, is)) if is > was => {
-                self.rows
-                    .splice(0..0, std::iter::repeat_n((estimate, false), is - was));
+                let more = std::iter::repeat_n((estimate, false), is - was);
+                self.rows.splice(lead..lead, more);
             },
             Some((was, is)) => {
-                self.rows.drain(..(was - is).min(self.rows.len()));
+                self.rows
+                    .drain(lead..(lead + was - is).min(self.rows.len()));
             },
             None => {},
         }
@@ -145,8 +166,7 @@ impl Sized {
                 *slot = row;
             }
         }
-        self.start = list.start;
-        self.keys = now;
+        self.built(list.start, now);
         self.known = None;
     }
 
@@ -263,6 +283,8 @@ pub(super) struct Drawn {
     /// The rows built: from `start`, each with what tells it apart.
     start: usize,
     anchors: Vec<Option<ListAnchor>>,
+    /// It grows at its end: what arrives at its top is older.
+    follow: bool,
     /// Its mod is told which rows show.
     tells: bool,
     app: WeakEntity<MoonframeApp>,
@@ -289,6 +311,7 @@ impl Drawn {
             },
             start: list.start,
             anchors: keys(list),
+            follow: list.frame.follow,
             tells: list.range.is_some(),
             app,
         }
@@ -399,7 +422,7 @@ impl Keeper {
             return ListScroll::Row(2).offset(*from, height, list.pad.top, &one, 2);
         }
         // At the top, what arrives joins it.
-        if *scrolled <= SLACK {
+        if *scrolled <= SLACK && !list.follow {
             return *scrolled;
         }
         let show = (scrolled - list.pad.top, height);
@@ -492,8 +515,7 @@ impl Element for Keeper {
         let built = drawn.start..drawn.start + drawn.anchors.len();
         sized.width = width;
         sized.seen = Instant::now();
-        sized.start = drawn.start;
-        sized.keys = std::mem::take(&mut drawn.anchors);
+        sized.built(drawn.start, std::mem::take(&mut drawn.anchors));
         sized.rows.resize(drawn.count, (drawn.estimate, false));
         let mut changed = false;
         for (row, (_, height)) in sized.rows.iter_mut().skip(drawn.start).zip(&placed) {

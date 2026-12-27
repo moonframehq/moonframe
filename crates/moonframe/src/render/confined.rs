@@ -25,7 +25,7 @@ thread_local! {
 }
 
 /// Where the mods in `window` may draw: all of it unless confined.
-pub(super) fn area(window: &Window) -> Bounds<Pixels> {
+pub(crate) fn area(window: &Window) -> Bounds<Pixels> {
     confined_to(window).unwrap_or_else(|| Bounds {
         origin: point(Pixels::ZERO, Pixels::ZERO),
         size: window.viewport_size(),

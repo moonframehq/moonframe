@@ -32,6 +32,7 @@ fn app_rig(kind: &str, path: &str, check: &str, agent: &str) -> Rig {
         writable: app.clone(),
         workdir: root,
         check: check.to_owned(),
+        command: None,
         guide: Some("Pages are in mods/home.".to_owned()),
         state: None,
     });

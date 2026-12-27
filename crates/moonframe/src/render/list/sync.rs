@@ -127,7 +127,7 @@ pub(crate) fn sync(
                     window,
                     &path,
                     predicted.anchor_delta,
-                    scrolled,
+                    (scrolled, height),
                 );
             }
         }

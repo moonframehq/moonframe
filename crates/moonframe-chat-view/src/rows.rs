@@ -9,7 +9,7 @@ use {
         suggest, text, tool, unframe,
     },
     herdr_chat_protocol::{
-        ATTACHED, Agent, Author, Entry, EntryKind, Guest, HandedOver, NoticeLevel, Tool,
+        ATTACHED, Agent, Author, Entry, EntryId, EntryKind, Guest, HandedOver, NoticeLevel, Tool,
         Transcript, TurnEnd,
     },
     plan::{Piece, Plan, Steps},
@@ -221,10 +221,14 @@ pub(crate) struct Kept {
 }
 
 /// The last rows of `transcript`. Only those are built: the ones before are
-/// counted, so a long chat costs what it shows.
+/// counted, so a long chat costs what it shows. The first one kept moves a
+/// quarter of `limits.rows` at a time, not with each new row, so what a view
+/// has of the rows before (see [`page`]) stays next to it for a while.
 pub(crate) fn kept(transcript: &Transcript, working: bool, limits: &Limits) -> Kept {
-    let plan = Plan::new(transcript, working);
-    let hidden = plan.pieces.len().saturating_sub(limits.rows);
+    let plan = Plan::new(&transcript.entries, working);
+    let step = (limits.rows / 4).max(1);
+    let over = plan.pieces.len().saturating_sub(limits.rows);
+    let hidden = over.next_multiple_of(step).min(plan.pieces.len());
     let (before, shown) = plan.pieces.split_at(hidden);
     let build = |piece: &Piece| piece_row(&plan, piece, limits);
     let rows: Vec<Row> = shown.iter().map(build).collect();
@@ -234,6 +238,34 @@ pub(crate) fn kept(transcript: &Transcript, working: bool, limits: &Limits) -> K
         .find_map(line)
         .or_else(|| before.iter().rev().find_map(|piece| line(&build(piece))));
     Kept { rows, hidden, last }
+}
+
+/// Rows older than those a view has, oldest first.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Page {
+    pub rows: Vec<Row>,
+    /// Whether `entries` had rows before these.
+    pub more: bool,
+}
+
+/// The last rows of `entries` before the one named `before`, at most
+/// `limits.rows`; none when that is not among them, nor any before it. With
+/// `cut`, `entries` begin somewhere in a conversation, so a group they begin
+/// with may lack its start: it is left for the page before, unless it is all
+/// there is.
+pub fn page(entries: &[Entry], before: EntryId, cut: bool, limits: &Limits) -> Page {
+    let plan = Plan::new(entries, false);
+    let older = |piece: &Piece| plan.first(piece).is_some_and(|id| id < before);
+    let end = plan.pieces.partition_point(older);
+    let partial = cut && end > 1 && matches!(plan.pieces.first(), Some(Piece::Group { .. }));
+    let start = end.saturating_sub(limits.rows).max(usize::from(partial));
+    Page {
+        rows: plan.pieces[start..end]
+            .iter()
+            .map(|piece| piece_row(&plan, piece, limits))
+            .collect(),
+        more: start > 0,
+    }
 }
 
 /// The row `piece` stands for.

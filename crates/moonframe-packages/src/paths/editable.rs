@@ -42,9 +42,18 @@ impl Folders {
             (None, Some(own)) => (own.clone(), own.clone()),
             (None, None) => (app.clone(), app.clone()),
         };
-        let check = check
-            .or_else(|| installed.as_ref().map(|installed| installed.check.clone()))
-            .unwrap_or_else(|| self.check_command());
+        let (check, command) = match (check, installed) {
+            (Some(check), _) => (check, None),
+            (None, Some(installed)) => {
+                let command = installed.check.strip_suffix(" --check");
+                let command = command.map(str::to_owned);
+                (installed.check, command)
+            },
+            (None, None) => {
+                let command = self.command();
+                (self.check_command(&command), Some(command))
+            },
+        };
         Editable {
             title: self.title(),
             layers: self.labelled_layers(&app),
@@ -52,14 +61,14 @@ impl Folders {
             writable,
             workdir,
             check,
+            command,
             guide,
             state: Some(super::state(self.profile.as_deref())),
         }
     }
 
-    /// The command that checks this window's app headlessly: this very
-    /// executable on the same folders, so it needs no build and no recipe.
-    fn check_command(&self) -> String {
+    /// This very executable on the folders of this window.
+    fn command(&self) -> String {
         let exe = env::current_exe()
             .and_then(|exe| exe.canonicalize())
             .unwrap_or_else(|_| PathBuf::from(super::name()));
@@ -71,7 +80,13 @@ impl Folders {
         if let Some(profile) = &self.profile {
             words.extend(["--profile".to_owned(), profile.clone()]);
         }
-        words.push("--check".to_owned());
+        words.join(" ")
+    }
+
+    /// The command that checks this window's app headlessly: `command`, so it
+    /// needs no build and no recipe.
+    fn check_command(&self, command: &str) -> String {
+        let mut words = vec![command.to_owned(), "--check".to_owned()];
         // DIR is the built-in app, or a host's own folder; a profile's app
         // comes from the profile, and a bundle runs only its own.
         if self.bundled.is_none() {
@@ -191,6 +206,10 @@ mod tests {
             editable.check
         );
         assert!(!editable.check.contains("just "), "{}", editable.check);
+        // Subcommands follow the same line, without the check and its folder.
+        let command = editable.command.unwrap();
+        assert!(command.ends_with(&format!("--user {}", quoted(&user))));
+        assert!(editable.check.starts_with(&format!("{command} --check ")));
     }
 
     #[test]
@@ -212,6 +231,7 @@ mod tests {
         assert_eq!(editable.workdir, user);
         assert!(editable.overlay());
         assert_eq!(editable.check, "notes --check");
+        assert_eq!(editable.command, None);
         assert_eq!(editable.guide.as_deref(), Some("Keep it calm."));
     }
 
