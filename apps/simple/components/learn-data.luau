@@ -26,6 +26,9 @@ local WAITING = 200
 -- How long a memory may be, and how many there are the agent is told of.
 local LONGEST = 500
 local KNOWN = 300
+-- How much of the request that puts them together the suggestions, memories
+-- and refusals may take, in bytes: a prompt is at most 256 KB.
+local ROOM = { notes = 120_000, known = 80_000, refused = 30_000 }
 
 local BRIEF = [==[
 You find what is worth remembering about a person in what they typed to coding agents, for the agents they talk with later.
@@ -149,12 +152,23 @@ local function newest(candidates: { Candidate })
 	end)
 end
 
-local function listed(texts: { string }): string
-	return if #texts == 0 then "(nothing)" else table.concat(texts, "\n")
+-- The first of `texts` that fit in `room`, a line each, and whether all did.
+local function listed(texts: { string }, room: number): (string, boolean)
+	local fit: { string } = {}
+	for _, text in texts do
+		room -= #text + 1
+		if room < 0 then
+			break
+		end
+		table.insert(fit, text)
+	end
+	return if #fit == 0 then "(nothing)" else table.concat(fit, "\n"), #fit == #texts
 end
 
--- Asks about `candidates`, which it sorts: the numbers are of that order.
-local function merge(candidates: { Candidate }, known: { Known }, refused: { string }): string
+-- Asks about `candidates`, which it sorts: the numbers are of that order. The
+-- oldest there is no room for go on waiting, as none of the answer is from
+-- them. Also whether there are more in `known` than there is room for.
+local function merge(candidates: { Candidate }, known: { Known }, refused: { string }): (string, boolean)
 	newest(candidates)
 	local notes: { string } = {}
 	for index, one in candidates do
@@ -164,11 +178,17 @@ local function merge(candidates: { Candidate }, known: { Known }, refused: { str
 	for index = 1, math.min(#known, KNOWN) do
 		table.insert(have, `{known[index].id}: {quoted(known[index].text)}`)
 	end
+	-- What was refused last is at the end.
 	local no: { string } = {}
-	for _, text in refused do
-		table.insert(no, `- {quoted(text)}`)
+	for index = #refused, 1, -1 do
+		table.insert(no, `- {quoted(refused[index])}`)
 	end
-	return fill(MERGE, { notes = listed(notes), known = listed(have), refused = listed(no) })
+	local with: { [string]: string } = {}
+	local all
+	with.notes = listed(notes, ROOM.notes)
+	with.known, all = listed(have, ROOM.known)
+	with.refused = listed(no, ROOM.refused)
+	return fill(MERGE, with), not all or #known > KNOWN
 end
 
 -- What the answer to `merge` comes to: `{ found, asks, waiting }`, or nil for

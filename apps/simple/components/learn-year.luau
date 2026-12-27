@@ -539,7 +539,13 @@ local function reply(state: State, msg: any): (State?, { any }?)
 			return state, fail(state, msg.error or "Your agent could not be started.")
 		end
 		state.run = msg.chat
-		local ask = if job.step == "merge" then data.merge(held.notes, held.known, state.refused) else data.ask(held.batches[1])
+		local ask, cut
+		if job.step == "merge" then
+			ask, cut = data.merge(held.notes, held.known, state.refused)
+			held.partial = held.partial or cut
+		else
+			ask = data.ask(held.batches[1])
+		end
 		return state, { { to = "provider:chat", msg = { prompt = ask, chat = msg.chat, id = `learn-prompt:{state.seq}:{state.turn}` } } }
 	elseif kind == "found" or kind == "asks" then
 		saved(state, kind, tonumber(rest) or 0, msg)

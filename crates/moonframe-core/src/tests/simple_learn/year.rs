@@ -249,6 +249,59 @@ fn it_says_so_when_some_memories_were_not_compared() {
     assert!(shown(&ws).contains("could be compared"));
 }
 
+/// The chat provider takes a prompt of 256 KB, and would refuse the same one
+/// again however often it is tried.
+#[test]
+fn as_much_as_there_can_be_still_fits_in_a_prompt() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "main.luau",
+        r#"local learn_data = use "learn-data"
+return mod { init = function()
+    local data: any = learn_data {}
+    local long = string.rep("a", 500)
+    local notes, known, refused = {}, {}, {}
+    for n = 1, 380 do
+        table.insert(notes, { text = long, chats = `a{n} b{n} c{n}`, seen = n, dated = false })
+    end
+    for n = 1, 300 do
+        table.insert(known, { id = `m{n}`, text = long })
+    end
+    for n = 1, 100 do
+        table.insert(refused, `{long} r{n}.`)
+    end
+    local ask, cut = data.merge(notes, known, refused)
+    local answer = data.merged("NONE", notes, known, 1000)
+    local _, few = data.merge(notes, { known[1] }, {})
+    return {
+        size = #ask, cut = cut, few = few,
+        newest = string.find(ask, "\n[1] ", 1, true) ~= nil and notes[1].seen == 380,
+        last_refused = string.find(ask, "r100.", 1, true) ~= nil,
+        waiting = #answer.waiting,
+    }
+end, view = function() return ui.text "" end }"#,
+    );
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let layers = [
+        root.join("app"),
+        root.join("examples/projects"),
+        root.join("apps/simple"),
+        dir.path().to_owned(),
+    ];
+    let ws = Workspace::open(crate::Roots::new(layers), false);
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    let state = ws.slot("shell").unwrap().state().unwrap().unwrap();
+    let size = state.get("size").and_then(Data::as_f64).unwrap();
+    assert!(size > 200_000. && size < 250_000., "{size}");
+    assert_eq!(state.get("cut"), Some(&true.into()), "it is to say so");
+    assert_eq!(state.get("few"), Some(&false.into()));
+    assert_eq!(state.get("newest"), Some(&true.into()));
+    assert_eq!(state.get("last_refused"), Some(&true.into()));
+    let waiting = state.get("waiting").and_then(Data::as_f64).unwrap();
+    assert!(waiting > 100., "what had no room waits: {waiting}");
+}
+
 #[test]
 fn a_save_cut_short_by_a_quit_can_be_asked_for_again() {
     let dir = tempfile::tempdir().unwrap();
