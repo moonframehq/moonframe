@@ -7,12 +7,17 @@
 //!   title, kind, revision, view, items, removed } }`, then each change: with
 //!   `since`, only what is new. `state` is else `asking` (the user is asked
 //!   whether this chat may), `refused` or `unavailable`, with `error`. `view`
-//!   is this view's number, for ids nobody else makes.
+//!   is this view's number, for ids nobody else makes, and `chat` whose
+//!   window it is. What is said about its shapes comes as `threads`, those
+//!   that changed, with `all_threads`, the numbers of all there are.
 //! - `{ leave = true }`: it shows none any more.
 //! - `{ change = { id, seen, ops } }`: what the user did, answered
 //!   `{ changed = { id, revision } }` or `{ changed = { id, error } }`.
 //! - `{ undo = "<id>" }`, `{ redo = "<id>" }`: of the user's own changes,
 //!   answered the same.
+//! - `{ note = { id, thread, text?, settle? } }`: what the user says in a
+//!   thread, which leaves it to an agent, or with `settle` ends it. It is
+//!   answered `{ noted = { id, error? } }`.
 //!
 //! The shell sends `{ revoke = "window-3" }` when that chat is gone. Mods the
 //! settings name in `managers` may show every board, and `{ remove =
@@ -85,6 +90,7 @@ struct Heard {
     progress: Option<crate::progress::Shell>,
     change: Option<Did>,
     leave: bool,
+    note: Option<Says>,
     redo: Option<String>,
     remove: Option<String>,
     revoke: Option<String>,
@@ -99,6 +105,18 @@ struct Did {
     #[serde(default)]
     seen: u64,
     ops: Value,
+}
+
+/// What the user says in a thread.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Says {
+    id: String,
+    thread: u64,
+    #[serde(default)]
+    text: String,
+    #[serde(default)]
+    settle: bool,
 }
 
 impl Boards {
@@ -184,7 +202,7 @@ impl Boards {
                 Some(chat) if !self.access.allowed(&self.desk, &chat, &board)? => {
                     self.ask(views, (from, origin, turn), chat, board)?;
                 },
-                _ => views.show(from, origin, turn, &board)?,
+                chat => views.show(from, origin, turn, (&board, chat.as_deref()))?,
             }
         }
         if let Some(board) = heard.remove {
@@ -208,17 +226,27 @@ impl Boards {
                 .redo
                 .map(|id| (id, json!({ "ask": "undo", "again": true }))),
         ];
-        for (id, mut asked) in done.into_iter().flatten() {
-            // Only of what it shows, which it was allowed.
-            let answer = views
-                .board(from, origin)
-                .ok_or_else(|| "it shows no board".to_owned())
-                .and_then(|board| {
-                    asked["board"] = board.into();
-                    asked["id"] = id.clone().into();
-                    asked["by"] = YOU.into();
-                    self.desk.done(&asked)
-                });
+        // Only of what it shows, which it was allowed.
+        let done_there = |id: &str, mut asked: Value| {
+            let board = views.board(from, origin).ok_or("it shows no board")?;
+            asked["board"] = board.into();
+            asked["id"] = id.into();
+            asked["by"] = YOU.into();
+            self.desk.done(&asked)
+        };
+        if let Some(says) = heard.note {
+            let what = if says.settle {
+                "settle"
+            } else {
+                "reply"
+            };
+            let note = json!({ "do": what, "thread": says.thread, "text": says.text });
+            let error = done_there(&says.id, json!({ "ask": "note", "note": note })).err();
+            let told = json!({ "id": says.id, "error": error });
+            views.send(origin, from, &json!({ "noted": told }));
+        }
+        for (id, asked) in done.into_iter().flatten() {
+            let answer = done_there(&id, asked);
             let told = match answer {
                 Ok(answer) => json!({ "id": id, "revision": answer["revision"] }),
                 Err(error) => json!({ "id": id, "error": error }),
@@ -255,7 +283,10 @@ impl Boards {
             .spawn(move || {
                 let entered = access.enter_since(went, &desk, &chat, &board);
                 let (state, shown) = match entered {
-                    Ok(()) => ("unavailable", views.show(&from, origin, turn, &board)),
+                    Ok(()) => (
+                        "unavailable",
+                        views.show(&from, origin, turn, (&board, Some(&chat))),
+                    ),
                     Err(error) => ("refused", Err(error)),
                 };
                 if let Err(error) = shown {

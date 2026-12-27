@@ -15,6 +15,13 @@ mod log;
 mod order;
 // keep-sorted end
 
+use {
+    crate::threads::{Noted, Threads},
+    item::{KIND, ORDER, Slot, THERE},
+    log::{Log, Part, Was},
+    serde_json::{Value, json},
+    std::collections::{BTreeMap, BTreeSet},
+};
 pub use {
     change::{Change, MOST_OPS, Op, Refused},
     item::Fields,
@@ -22,12 +29,6 @@ pub use {
 pub(crate) use {
     item::{Item, is_id},
     log::{Entry, State},
-};
-use {
-    item::{KIND, ORDER, Slot, THERE},
-    log::{Log, Part, Was},
-    serde_json::{Value, json},
-    std::collections::{BTreeMap, BTreeSet},
 };
 
 /// Items a board may have.
@@ -53,6 +54,7 @@ pub struct Board {
     bytes: usize,
     count: usize,
     log: Log,
+    pub(crate) threads: Threads,
 }
 
 /// What a change made.
@@ -134,7 +136,7 @@ impl Board {
 
     /// The bytes it takes, about.
     pub(crate) fn size(&self) -> usize {
-        self.bytes + self.log.size()
+        self.bytes + self.log.size() + self.threads.size()
     }
 
     /// Items that are there.
@@ -181,6 +183,9 @@ impl Board {
         if let Some(since) = since {
             told["since"] = since.into();
         }
+        let (threads, all) = self.threads.read(after);
+        told["threads"] = threads.into();
+        told["all_threads"] = all.into();
         told
     }
 
@@ -198,6 +203,13 @@ impl Board {
                 }
             })
             .collect()
+    }
+
+    /// Makes what someone said last, which is a revision too: whoever follows
+    /// the board hears of it.
+    pub(crate) fn note(&mut self, noted: Noted) {
+        self.revision += 1;
+        self.threads.keep(noted);
     }
 
     // Changing ---------------------------------------------------------------

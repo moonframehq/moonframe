@@ -3079,7 +3079,7 @@ export type DiagramDocument = {
 -- `ui.diagram` (the `diagram` feature): a diagram drawn, laid out and
 -- edited in Rust. The mod keeps the document and applies what it hears:
 -- `selected`, `moved`, `resized`, `created`, `connected`, `deleted`,
--- `edited`, `opened`, `zoom`, `tool`.
+-- `edited`, `opened`, `zoom`, `tool`, `pin`, `spots`.
 export type DiagramProps = {
 	id: string?,
 	class: Class?,
@@ -3102,6 +3102,13 @@ export type DiagramProps = {
 	selected: { string }?,
 	-- Nodes and edges drawn in the accent.
 	highlight: { string }?,
+	-- Numbered pins on the nodes something is said about, `tone` as a node's;
+	-- a click tells `{ pin = id }`. While `pinned` names one, its nodes are
+	-- brought into view and the mod hears where they are, for a card over the
+	-- view: `{ spots = { id, x, y, w, h, width, height } }`, in pixels of a
+	-- view that wide and high, and `{ spots = { id } }` while the view moves.
+	pins: { { id: string, label: string?, tone: string?, about: { string } } }?,
+	pinned: string?,
 	-- Asked again with each new `seq`.
 	camera: { fit: boolean?, keep_fit: boolean?, zoom: number?, zoom_by: number?, seq: any }?,
 	-- "focus": scrolling pans only after a click inside (in a page that

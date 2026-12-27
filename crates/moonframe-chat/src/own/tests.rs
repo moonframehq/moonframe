@@ -291,7 +291,7 @@ fn an_agent_manages_the_app_with_the_apps_own_tools_only() {
         let name = format!("mcp__moonframe-accounts__{name}");
         assert!(tool(&name, json!({})), "{name}");
     }
-    for name in ["change", "list", "open", "read", "undo"] {
+    for name in ["change", "list", "note", "open", "read", "undo"] {
         let name = format!("mcp__moonframe-boards__board_{name}");
         assert!(tool(&name, json!({})), "{name}");
     }

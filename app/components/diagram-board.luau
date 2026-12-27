@@ -695,7 +695,7 @@ local function tab_strip(props: Props, page: Page, state: State): any
 	}
 end
 
-local function toolbar(props: Props, page: Page, state: State, editable: boolean, export: any): any
+local function toolbar(props: Props, page: Page, state: State, editable: boolean, threads: any, export: any): any
 	return ui.row {
 		class = "diagram-board-tools",
 		align = "center",
@@ -712,6 +712,7 @@ local function toolbar(props: Props, page: Page, state: State, editable: boolean
 			content = layer_panel(props, page, state),
 			ui.button { "Layers", icon = "layers", msg = "layers", variant = "ghost", small = true },
 		},
+		threads,
 		ui.button { "Show all", icon = "maximize", msg = "fit", variant = "ghost", small = true },
 		export,
 	}
@@ -955,16 +956,17 @@ return component {
 		local camera: any = if state.keeping[page.id] then { keep_fit = true, seq = `others-{state.others or 0}` } elseif fit then { fit = true, seq = fit } else nil
 
 		local export: any = native and exports.asked(state, page.id)
-		local blank = false
+		local blank, talk = false, {} :: any
 
 		local body: any
 		if editable then
 			local shapes, links = shown(page, state)
 			blank = #shapes == 0
+			talk = shared.threads(props, state, held, page, shapes, native)
 			-- A page that just came to the front has none of the selection.
 			local selected = if state.page == nil or state.page == page.id then state.selected else {}
 			if native then
-				body = ui.diagram { id = id, shapes = shapes, links = links, selected = selected, tool = state.tool, camera = camera, export = export or nil }
+				body = ui.diagram { id = id, shapes = shapes, links = links, selected = selected, tool = state.tool, camera = camera, export = export or nil, pins = talk.pins, pinned = talk.pinned, highlight = talk.highlight }
 			else
 				body = canvas { id = id, shapes = shapes :: any, links = links :: any, selected = selected, tool = state.tool }
 			end
@@ -982,10 +984,10 @@ return component {
 			-- A copy someone sent was never on a board of this app.
 			follow(props, props.board or (not came and state.board or nil)),
 			tab_strip(props, page, state),
-			toolbar(props, page, state, editable, native and exports.button(state, page.id, blank)),
+			toolbar(props, page, state, editable, talk.button, native and exports.button(state, page.id, blank)),
 			exports.note(state, pages_of(props, state)),
 			props.board and state.problem and ui.row { class = "diagram-board-note", ui.text { state.problem, size = "small", tone = "muted", wrap = true } },
-			ui.column { grow = true, gap = "none", body },
+			ui.column { grow = true, gap = "none", body, talk.card },
 		}
 	end,
 }

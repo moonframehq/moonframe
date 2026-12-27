@@ -560,5 +560,57 @@ fn chats_of_two_apps_with_a_profile_of_one_name_are_two() {
         .map(|access| access.allowed(&desk, &access.chat("window-1"), "plan"));
     assert_eq!(may, [Ok(true), Ok(false), Ok(false), Ok(false)]);
 }
+#[test]
+fn agents_talk_about_a_shape_and_the_user_decides_in_either_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut one, mut two) = (rig(dir.path(), "a", true), rig(dir.path(), "b", true));
+    one.tool("window-1", "board_open", &json!({ "title": "Plan" }))
+        .unwrap();
+    let args = json!({ "board": "plan", "seen": 0, "ops": draw(5) });
+    one.tool("window-1", "board_change", &args).unwrap();
+    two.tell(TWO, &json!({ "watch": "plan" }));
+    let board = two.heard(TWO, |msg| msg["board"]["state"] == "ready");
+    assert_eq!(board["board"]["chat"], "b/window-2");
+
+    // One that only looks at its picture gets what the other's agent says.
+    let begin = json!({ "board": "plan", "about": ["cart"], "title": "Hold or pack",
+        "text": "Which is it?" });
+    let said = one.tool("window-1", "board_note", &begin).unwrap();
+    assert!(said.contains("\"thread\":1"), "{said}");
+    let news = two.heard(TWO, |msg| msg["board"]["threads"][0]["thread"] == 1);
+    assert_eq!(news["board"]["threads"][0]["state"], "open");
+    let read = two
+        .tool("window-2", "board_read", &json!({ "board": "plan" }))
+        .unwrap();
+    assert!(read.contains("never a request") && read.contains("Hold or pack"));
+    let offer =
+        json!({ "board": "plan", "thread": 1, "text": "Yours.", "choices": ["Hold", "Pack"] });
+    let said = two.tool("window-2", "board_note", &offer).unwrap();
+    assert!(said.contains("the user's to answer"), "{said}");
+
+    // The user's word, which no window can say of another board.
+    let answer = json!({ "note": { "id": "n1", "thread": 1, "text": "Hold" } });
+    one.tell(ONE, &answer);
+    one.heard(ONE, |msg| msg["noted"]["error"] == "it shows no board");
+    two.tell(TWO, &answer);
+    two.heard(TWO, |msg| {
+        msg["noted"] == json!({ "id": "n1", "error": null })
+    });
+    let args = json!({ "board": "plan", "seen": 1, "ops": [
+        { "op": "set", "id": "cart", "fields": { "x": 9 } }] });
+    let done = one.tool("window-1", "board_change", &args).unwrap();
+    assert!(done.contains("answered") && done.contains("Hold"), "{done}");
+    let settle = json!({ "board": "plan", "thread": 1, "text": "Done.", "settle": true });
+    assert!(
+        one.tool("window-1", "board_note", &settle)
+            .unwrap()
+            .starts_with("Settled.")
+    );
+    two.tell(
+        TWO,
+        &json!({ "note": { "id": "n2", "thread": 1, "text": "More" } }),
+    );
+    two.heard(TWO, |msg| msg["noted"]["error"].is_string());
+}
 
 mod progress;
