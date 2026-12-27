@@ -98,11 +98,18 @@ pub(crate) enum Note {
     Reply {
         thread: u64,
         text: String,
+        /// How much had been said when the user agreed to it, if they were
+        /// asked: their word is void once there is more.
+        #[serde(default)]
+        after: Option<usize>,
     },
     Settle {
         thread: u64,
         #[serde(default)]
         text: String,
+        /// As of a reply.
+        #[serde(default)]
+        after: Option<usize>,
     },
     // keep-sorted end
 }
@@ -217,8 +224,13 @@ impl Threads {
                 thread.state = State::Yours;
                 thread
             },
-            Note::Reply { thread, text } => {
+            Note::Reply {
+                thread,
+                text,
+                after,
+            } => {
                 let mut thread = self.open(thread, by)?;
+                thread.still(after)?;
                 if !is_users(by)
                     && thread
                         .replies()
@@ -241,8 +253,13 @@ impl Threads {
                 };
                 thread
             },
-            Note::Settle { thread, text } => {
+            Note::Settle {
+                thread,
+                text,
+                after,
+            } => {
                 let mut thread = self.going(thread, by)?;
+                thread.still(after)?;
                 let text = if text.trim().is_empty() && is_users(by) {
                     "Settled."
                 } else {
@@ -326,6 +343,15 @@ impl Thread {
             *replies.entry(said.by.as_str()).or_default() += usize::from(at > 0);
         }
         replies
+    }
+
+    /// Refuses if more was said than `after`.
+    fn still(&self, after: Option<usize>) -> Result<(), Refused> {
+        if after.is_some_and(|after| after != self.said.len()) {
+            let why = "more was said while the app asked you: read it, and answer again";
+            return Err(why.to_owned().into());
+        }
+        Ok(())
     }
 
     /// Whether anyone of another chat than `chat` said something.

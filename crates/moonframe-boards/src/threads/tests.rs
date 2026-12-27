@@ -207,3 +207,17 @@ fn one_as_long_as_can_be_still_ends() {
     assert_eq!(settled["state"], "settled");
     assert_eq!(board.threads.all[&1].said.len(), MOST_KEPT);
 }
+
+#[test]
+fn a_word_the_user_agreed_to_is_void_once_more_was_said() {
+    let mut board = board();
+    say(&mut board, ANN, begin(&["a"])).unwrap();
+    say(&mut board, BOB, reply("No.")).unwrap();
+    for note in ["reply", "settle"] {
+        let note = json!({ "do": note, "thread": 1, "text": "Yes", "after": 1 });
+        let refused = say(&mut board, YOU, note).unwrap_err();
+        assert!(refused.contains("more was said"), "{refused}");
+    }
+    let note = json!({ "do": "reply", "thread": 1, "text": "Yes", "after": 2 });
+    assert_eq!(say(&mut board, YOU, note).unwrap()["state"], "answered");
+}
