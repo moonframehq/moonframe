@@ -484,6 +484,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`chat-actions`](#chat-actions) | Data | `agent-chat` draws it; use it under the field of a chat of your own. In a small window `chat-box` has its own. |
 | [`chat-box`](#chat-box) | Data | `agent-chat { compact = true }` draws it; use it for a chat of your own in a small window. For a box with the agent's name and larger controls use `composer`. |
 | [`chat-controls`](#chat-controls) | Data | Under the composer of an agent conversation from `app.chat`, or where a mod starts one with a model the user picks; `agent-chat` draws it already. For one choice of your own use `dropdown`; for a page of settings use `settings-row`. |
+| [`chat-copy`](#chat-copy) | Data | Around a message of a chat of your own, the user's or the agent's; `agent-chat` has it already. For a command, a link or a path to copy use `copy-field`; for reply, edit and reactions on a message use `message-actions`. |
 | [`chat-earlier`](#chat-earlier) | Data | Inside `agent-chat` only, or a transcript of your own look in an instance of its own. |
 | [`chat-empty`](#chat-empty) | Data | `agent-chat` draws it; use it over a composer of your own. |
 | [`chat-files`](#chat-files) | Data | Over a chat's box; `agent-chat` draws it already. Its messages go to the module that draws it. |
@@ -2653,6 +2654,37 @@ chat_box { typed = true, usage = { cost = "$0.10", percent = 7, text = "14.1k / 
 local chat_controls = use "chat-controls"
 
 chat_controls { controls = { effort = { choices = { { id = "auto", name = "Auto" }, { id = "high", name = "High" } }, current = "auto", current_name = "Auto", id = "effort", kind = "select", name = "Effort", send = "setting" }, mode = { choices = { { id = "default", name = "Ask first" }, { id = "plan", name = "Plan" } }, current = "default", current_name = "Ask first", id = "mode", kind = "select", name = "Mode", send = "mode" }, model = { choices = { { id = "opus", name = "Opus 5.5" }, { id = "haiku", name = "Haiku 5.5" } }, current = "opus", current_name = "Opus 5.5", id = "model", kind = "select", name = "Model", send = "setting" }, settings = {  } } }
+```
+
+#### `chat-copy`
+
+**Chat Copy.** A chat message with a button under it that copies its whole text, shown while the pointer is on the message; it turns into a check once copied.
+
+**When:** Around a message of a chat of your own, the user's or the agent's; `agent-chat` has it already. For a command, a link or a path to copy use `copy-field`; for reply, edit and reactions on a message use `message-actions`.
+
+| Prop | Meaning |
+| --- | --- |
+| `[children]` | the message, one element, such as a `chat-prompt` or a `chat-markdown` |
+| `copied` | show the check (the mod sets it from the message it hears) |
+| `key` | the message's key, so it stays in place as others arrive, and the `copied` of what it sends |
+| `mine` | the user's own message: the button goes to the right |
+| `pending` | the message is still being written: its room is kept, without a button |
+| `text` | what the button copies, as written (an answer's markdown); no button without it |
+| `to` | mod to send its message to, if not the drawing one |
+
+**Styles:** `.chat-copy` `.chat-copy-bar` `.chat-copy-button` `.chat-copy-button:hover` `.chat-copy-done` `.chat-copy:hover .chat-copy-bar`
+
+```lua
+local chat_copy = use "chat-copy"
+
+-- in view
+chat_copy { key = row.key, text = row.text, mine = true, copied = state.copied == row.key,
+	chat_prompt { text = row.text } }
+
+-- in update: `on` once copied, and not `on` at the next click elsewhere
+if msg.copied then
+	state.copied = if msg.on then msg.copied elseif state.copied == msg.copied then nil else state.copied
+end
 ```
 
 #### `chat-earlier`

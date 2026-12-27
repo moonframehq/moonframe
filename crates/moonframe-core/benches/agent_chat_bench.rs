@@ -128,7 +128,7 @@ fn service(length: usize, asks: bool, works: bool) -> Data {
             60
         };
         rows.push(row(
-            "assistant",
+            "answer",
             format!("a{turn}"),
             format!("**Answer {turn}** with `code`: {}", "word ".repeat(words)),
         ));

@@ -60,6 +60,7 @@ type State = {
 	-- A prompt waiting for the chat `start` makes.
 	waiting: { prompt: string, files: { string } }?,
 	folds: { [string]: boolean },
+	copied: string?, -- the message copied last, by key
 	output: any,
 	open: string,
 	pick: number,
@@ -90,6 +91,7 @@ local AGENTS = { "amp", "antigravity", "claude", "codex", "copilot", "cursor", "
 local chat_actions = use "chat-actions"
 local chat_box = use "chat-box"
 local chat_controls = use "chat-controls"
+local chat_copy = use "chat-copy"
 local chat_earlier: any = use "chat-earlier" {}
 local chat_empty = use "chat-empty"
 local chat_files = use "chat-files"
@@ -322,10 +324,11 @@ end
 local function row_element(row: any, state: State, props: Props, diagrams: { any }?, owners: { [string]: string }, memories: any): any
 	local kind = row.type
 	if kind == "user" then
-		return chat_prompt { key = row.key, text = row.text, files = row.files, guest = row.guest, auto = row.auto, context = row.context ~= nil and row.context ~= false }
+		local prompt = chat_prompt { text = row.text, files = row.files, guest = row.guest, auto = row.auto, context = row.context ~= nil and row.context ~= false }
+		return chat_copy { key = row.key, text = row.text, mine = true, copied = state.copied == row.key, prompt }
 	elseif kind == "answer" then
-		return ui.column {
-			key = row.key,
+		return chat_copy {
+			key = row.key, text = row.text, pending = row.streaming, copied = state.copied == row.key,
 			chat_markdown { id = if row.key ~= nil then tostring(row.key) else nil, text = row.text, cursor = row.streaming, link = props.link and "link" },
 		}
 	elseif kind == "thought" then
@@ -740,11 +743,9 @@ end
 				table.insert(sends, tell(props, ask))
 			end
 		elseif type(msg) == "table" and msg.fold then
-			if msg.open ~= nil then
-				state.folds[msg.fold] = msg.open
-			else
-				state.folds[msg.fold] = not state.folds[msg.fold]
-			end
+			state.folds[msg.fold] = if msg.open ~= nil then msg.open else not state.folds[msg.fold]
+		elseif type(msg) == "table" and msg.copied then
+			state.copied = if msg.on then msg.copied elseif state.copied == msg.copied then nil else state.copied
 		elseif type(msg) == "table" and msg.open then
 			state.open = msg.open
 		elseif kind == "complete-up" then
@@ -755,13 +756,9 @@ end
 			state.open = "no-complete"
 		elseif type(msg) == "table" and msg.complete_with then
 			state.draft, state.seq, state.open = "/" .. msg.complete_with .. " ", state.seq + 1, "no-complete"
-		elseif kind == "stop" then
+		elseif kind == "stop" or kind == "resume" then
 			if id then
-				table.insert(sends, tell(props, { cancel = id }))
-			end
-		elseif kind == "resume" then
-			if id then
-				table.insert(sends, tell(props, { resume = id }))
+				table.insert(sends, tell(props, if kind == "stop" then { cancel = id } else { resume = id }))
 			end
 		elseif type(msg) == "table" and msg.answer then
 			if id then
