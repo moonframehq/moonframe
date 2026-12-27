@@ -75,9 +75,14 @@ fn a_plugin_of_luau_alone_installs_without_asking() {
     let dir = tempfile::tempdir().unwrap();
     let own = dir.path().join("own");
     let repo = repo(dir.path(), "threads", &[("mods/threads/main.luau", MOD)]);
-    install_from(&own, &[], repo.to_str().unwrap(), false, &|asks| {
-        panic!("asked {asks:?}")
-    })
+    install_from(
+        &own,
+        &[],
+        repo.to_str().unwrap(),
+        false,
+        &|asks| panic!("asked {asks:?}"),
+        &ANY,
+    )
     .unwrap();
 
     let found = installed(&own).unwrap();
@@ -118,10 +123,17 @@ fn a_plugin_that_reaches_further_installs_only_once_allowed() {
     ]);
     let source = repo.to_str().unwrap();
     let asked = RefCell::new(Vec::new());
-    let refused = install_from(&own, &[], source, false, &|asks| {
-        *asked.borrow_mut() = asks;
-        false
-    });
+    let refused = install_from(
+        &own,
+        &[],
+        source,
+        false,
+        &|asks| {
+            *asked.borrow_mut() = asks;
+            false
+        },
+        &ANY,
+    );
     assert_eq!(refused, Err(DECLINED.to_owned()));
     assert_eq!(*asked.borrow(), [
         "runs: runs [\"sh\" \"-c\" \"date\"] with your access",
@@ -131,7 +143,7 @@ fn a_plugin_that_reaches_further_installs_only_once_allowed() {
     assert_eq!(installed(&own).unwrap(), []);
     assert!(!own.join("capabilities.toml").exists());
 
-    install_from(&own, &[], source, false, &|_| true).unwrap();
+    install_from(&own, &[], source, false, &|_| true, &ANY).unwrap();
     assert_eq!(installed(&own).unwrap().len(), 1);
     assert!(own.join("capabilities.toml").exists());
 }
@@ -158,10 +170,17 @@ fn a_plugin_that_takes_a_bundled_app_s_trusted_mod_asks() {
         ("mods/plain/main.luau", MOD),
     ]);
     let asked = RefCell::new(Vec::new());
-    let refused = install_from(&own, &[app], repo.to_str().unwrap(), false, &|asks| {
-        *asked.borrow_mut() = asks;
-        false
-    });
+    let refused = install_from(
+        &own,
+        &[app],
+        repo.to_str().unwrap(),
+        false,
+        &|asks| {
+            *asked.borrow_mut() = asks;
+            false
+        },
+        &ANY,
+    );
     assert_eq!(refused, Err(DECLINED.to_owned()));
     let asked = asked.take();
     let names: Vec<&str> = (asked.iter())
@@ -191,7 +210,7 @@ fn a_reviewed_commit_is_never_a_branch_or_tag_of_that_name() {
     }
     let own = dir.path().join("own");
     let source = format!("{}@{reviewed}", repo.display());
-    install_from(&own, &[], &source, false, &|_| true).unwrap();
+    install_from(&own, &[], &source, false, &|_| true, &ANY).unwrap();
     let installed = own.join("packages/local/swap");
     assert_eq!(head(&installed), reviewed);
     let main = fs::read_to_string(installed.join("mods/swap/main.luau")).unwrap();
@@ -228,7 +247,7 @@ fn a_whole_app_is_not_a_plugin() {
         ("moonframe.toml", "[app]\nname = 'whole'\n"),
         ("main.luau", MOD),
     ]);
-    assert!(install_from(&own, &[], repo.to_str().unwrap(), false, &|_| true).is_err());
+    assert!(install_from(&own, &[], repo.to_str().unwrap(), false, &|_| true, &ANY).is_err());
     assert_eq!(installed(&own).unwrap(), []);
 }
 

@@ -8,6 +8,7 @@
 use crate::{Command, Data, Error};
 
 // keep-sorted start
+mod agents;
 mod allow_files;
 mod allow_http;
 mod awake;
@@ -42,6 +43,7 @@ mod zoom;
 
 pub(crate) use desktop::Desktop;
 pub use {
+    agents::{MAX_BRIEF, ToolAnswer},
     allow_files::AllowFiles,
     allow_http::AllowHttp,
     awake::Awake,
@@ -173,6 +175,11 @@ pub enum Request {
     /// `app:privacy`: whether the app is allowed what a pane of System
     /// Settings' Privacy & Security guards, or opening it there.
     Privacy(PrivacyRequest),
+    /// `app:answer`: a mod's answer to an agent that called a tool of its.
+    Answer(ToolAnswer),
+    /// `app:brief`: what the agent of each new chat is told, none to say
+    /// nothing more.
+    Brief(Option<String>),
     /// `app:start-chat` and `app:keep-chat`: what else an installed package
     /// asks of the chats, which the workspace hands to the shell too.
     Chats(ChatAsk),
@@ -330,6 +337,8 @@ requests! {
     "corner" => |msg| corner::corner(msg).map(Request::Corner),
     "pdf" => |msg| pdf::pdf(msg).map(Request::Pdf),
     "privacy" => |msg| privacy::privacy(msg).map(Request::Privacy),
+    "answer" => |msg| agents::answer(msg).map(Request::Answer),
+    "brief" => |msg| agents::brief(msg).map(Request::Brief),
     "keep-chat" => |msg| chat_asks::keep(msg).map(Request::Chats),
     "start-chat" => |msg| chat_asks::start(msg).map(Request::Chats),
     "suggest" => |msg| suggest::suggest(msg).map(Request::Suggest),

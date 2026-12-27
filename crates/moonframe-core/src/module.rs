@@ -2,6 +2,7 @@
 //! state between calls.
 
 // keep-sorted start
+pub(crate) mod agent_tools;
 pub(crate) mod agents;
 mod confine;
 pub(crate) mod guard;
