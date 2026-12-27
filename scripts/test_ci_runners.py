@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import socket
 import subprocess
 import tempfile
 import unittest
@@ -366,6 +367,30 @@ class CleanupNeedsTheHook(unittest.TestCase):
         self.assertEqual(later, "RUSTC_WRAPPER=\n")
         self.assertIn("::warning::The compiler cache", said)
         self.assertIn("sccache: error: Timed out", said)
+
+    def test_a_compiler_cache_that_does_not_answer_is_reported(self):
+        """The runners' wrapper compiles without it, so the job passes, only
+        slower. It stays the job's wrapper: the cache may come back."""
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (home / ".config").mkdir()
+        sccache = home / ".local/bin/sccache"
+        sccache.parent.mkdir(parents=True)
+        sccache.write_text('#!/bin/sh\nexec "$@"\n')
+        sccache.chmod(0o755)
+        settings = home / ".config/sccache-aws.env"
+        wrap = (f"HOME={shlex.quote(str(home))} SCCACHE_WRAP_SETTINGS={shlex.quote(str(settings))} "
+                f'exec {shlex.quote(str(ROOT / "scripts/ci-sccache-wrap.sh"))} "$@"')
+        with socket.socket() as cache:
+            cache.bind(("127.0.0.1", 0))
+            settings.write_text(f"SCCACHE_ENDPOINT=http://127.0.0.1:{cache.getsockname()[1]}\n")
+            said, later = self.with_wrapper(wrap, TMPDIR=str(home), RUNNER_NAME="mini", no_proxy="*")
+        self.assertIn("::warning::mini cannot reach the compiler cache", said)
+        self.assertEqual(later, "")
+
+    def test_an_earlier_jobs_unanswering_cache_is_not_reported(self):
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (tmp / f"sccache-wrap-down-{os.getuid()}").touch()
+        self.assertEqual(self.with_wrapper('exec "$@"', TMPDIR=str(tmp)), ("", ""))
 
     def test_a_working_compiler_cache_is_kept(self):
         self.assertEqual(self.with_wrapper('exec "$@"'), ("", ""))

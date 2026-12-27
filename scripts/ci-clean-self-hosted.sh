@@ -63,10 +63,16 @@ if [[ -n "${GITHUB_ENV:-}" ]]; then
     PATH="$cargo_bin:$PATH" CARGO_TARGET_DIR="$probe/target" \
       cargo check --quiet --offline --manifest-path "$probe/Cargo.toml"
   }
+  # ci-sccache-wrap.sh compiles without a cache that does not answer, so the
+  # crate builds and only the file it leaves tells. Drop an earlier job's.
+  unanswered="${TMPDIR:-/tmp}/sccache-wrap-down-$(id -u)"
+  rm -f "$unanswered"
   if ! refusal=$(compiles 2>&1) && RUSTC_WRAPPER='' compiles >/dev/null 2>&1; then
     printf 'RUSTC_WRAPPER=\n' >> "$GITHUB_ENV"
     printf '%s\n' "$refusal"
     echo "::warning::The compiler cache on ${RUNNER_NAME:-this runner} is down, so this job builds without it (docs/self-hosted-runners.md)."
+  elif [[ -e "$unanswered" ]]; then
+    echo "::warning::${RUNNER_NAME:-This runner} cannot reach the compiler cache, so this job builds without it until it answers (docs/self-hosted-runners.md)."
   fi
 fi
 
