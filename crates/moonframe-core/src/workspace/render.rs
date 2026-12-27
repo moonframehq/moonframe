@@ -567,7 +567,9 @@ impl Workspace {
             .keys()
             .map(|name| (name.clone(), name.clone()))
             .collect();
-        let mut queue: Vec<(String, Instance)> = Vec::new();
+        // What another screen shows waits first in line, so it is taken last:
+        // one the window draws too keeps the window's props.
+        let mut queue: Vec<(String, Instance)> = self.remote.mounted().collect();
         let mut mounted_mods: Vec<String> = Vec::new();
         let deferred = !self.deferred.is_empty();
         let mut collect = |owner: &str,

@@ -116,6 +116,41 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: MoonSwift Beta
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) MOON_LIVE
 
+  # Simple on a phone, a prototype (plans/simple-mobile.md): draws a window
+  # that a computer runs. No Luau of its own, and never MoonLive.
+  SimplePhone:
+    type: application
+    platform: iOS
+    sources:
+      - path: SimplePhone
+    dependencies:
+      - package: MoonKit
+        product: MoonKit
+      - package: MoonKit
+        product: MoonUI
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.moonframe.simple.prototype
+        INFOPLIST_KEY_CFBundleDisplayName: Simple
+        GENERATE_INFOPLIST_FILE: true
+        TARGETED_DEVICE_FAMILY: "1,2"
+        INFOPLIST_KEY_UILaunchScreen_Generation: true
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: true
+
+  SimplePhoneUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: SimplePhoneTests
+    dependencies:
+      - target: SimplePhone
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.moonframe.simple.prototype.uitests
+        GENERATE_INFOPLIST_FILE: true
+        TEST_TARGET_NAME: SimplePhone
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
+
   # Real taps in the simulator, which needs no Automation Mode.
   MoonSwiftBetaUITests:
     type: bundle.ui-testing
@@ -152,3 +187,11 @@ schemes:
       config: Debug
       targets:
         - MoonSwiftBetaUITests
+  SimplePhone:
+    build:
+      targets:
+        SimplePhone: all
+    test:
+      config: Debug
+      targets:
+        - SimplePhoneUITests

@@ -28,6 +28,7 @@ mod luau_mount;
 mod messages;
 pub mod personal;
 mod preview;
+pub mod remote;
 mod render;
 mod scope;
 mod sent_state;
@@ -164,6 +165,8 @@ pub struct Workspace {
     /// The mounted copies windows of their own show (`app:window` with an
     /// `id`), by key, each with the module that asked.
     window_panes: BTreeMap<String, (String, Instance)>,
+    /// What other screens show, kept drawn for them (`remote`).
+    remote: remote::Screens,
     /// Compile-time host capabilities; separate from provider-published data.
     capabilities: BTreeMap<String, bool>,
     /// What the host shares with every view under `app`, such as
@@ -489,6 +492,7 @@ impl Workspace {
             zoom: 1.,
             mod_windows: BTreeMap::new(),
             window_panes: BTreeMap::new(),
+            remote: remote::Screens::default(),
             capabilities,
             host: BTreeMap::new(),
             host_problems: BTreeMap::new(),

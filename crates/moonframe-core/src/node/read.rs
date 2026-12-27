@@ -441,6 +441,11 @@ impl Tree<'_> {
     }
 }
 
+/// Whether a window someone sent may draw the element `name`.
+pub(crate) fn received_may_draw(name: &str) -> bool {
+    Element::parse(name).is_some_and(confined::allowed)
+}
+
 /// The element type a table's or [`DataProxy`]'s `type` names.
 fn kind(value: &Value, cx: &Cx) -> Result<Element, Error> {
     let raw = match value {

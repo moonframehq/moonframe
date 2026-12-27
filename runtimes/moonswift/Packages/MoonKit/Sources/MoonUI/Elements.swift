@@ -123,7 +123,9 @@ extension NodeView {
             return AnyView(LineNode(node: node))
         case .hatch:
             return AnyView(HatchNode(node: node))
-        case .map, .video, .paths, .diagram, .revisionTimeline, .missing, .instance:
+        case .map:
+            return AnyView(MapNode(node: node, send: send))
+        case .video, .paths, .diagram, .revisionTimeline, .missing, .instance:
             return AnyView(PlaceholderNode(node: node))
         case .invalid:
             return AnyView(WarningMark(text: node.problem ?? "bad element"))

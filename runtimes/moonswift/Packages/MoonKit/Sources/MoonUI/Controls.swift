@@ -176,22 +176,25 @@ private struct InputNode: View {
             }
             .accessibilityIdentifier(identifier)
             .disabled(node.flag("disabled"))
-            .onChange(of: node.string("value") ?? "", initial: true) { _, value in
+            .onChange(of: drawn, initial: true) { _, value in
                 // What is typed while a background program answers stays.
-                if value != text, !workspace.isAnswering { text = value }
+                if let value, value != text, !workspace.isAnswering { text = value }
             }
             .onChange(of: workspace.settled) {
                 // It has heard everything typed: another value is its own
                 // choice, as when it refuses an edit or clears the field.
                 // A key pressed since it settled is unheard, and stays.
                 guard !workspace.isAnswering else { return }
-                let value = node.string("value") ?? ""
-                if value != text { text = value }
+                if let value = drawn, value != text { text = value }
             }
             .onSubmit {
                 event(node.props["submit"], value: .string(text)).map(send)
             }
     }
+
+    /// The value it is drawn with. Nil for a secret another computer keeps to
+    /// itself (`kept`): what is typed here then stays.
+    private var drawn: String? { node.flag("kept") ? nil : node.string("value") ?? "" }
 
     /// Sends an edit as it is made, not in a later view update: an answer to
     /// an earlier key arriving between the two would find nothing waiting,
@@ -202,7 +205,7 @@ private struct InputNode: View {
         } set: { value in
             guard value != text else { return }
             text = value
-            if value != node.string("value") ?? "" {
+            if value != drawn {
                 event(node.props["change"], value: .string(value)).map(send)
             }
         }

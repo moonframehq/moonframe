@@ -52,6 +52,7 @@ pub use {
 
 pub(crate) use read::{
     CapturedList, CheckedRows, MAX_NODES, element_keys, read, read_list_row, read_view,
+    received_may_draw,
 };
 
 #[derive(Clone, Debug, PartialEq)]

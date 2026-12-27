@@ -102,6 +102,11 @@ public final class Workspace {
     @ObservationIgnored public private(set) var cause = Cause(message: nil, number: 0)
     @ObservationIgnored private var answered = 0
 
+    /// Hears what the person does, when the tree comes from elsewhere
+    /// (`init(remote:)`): nothing runs here. Returns whether it was sent,
+    /// and so will be answered.
+    @ObservationIgnored var remote: ((LuauValue) -> Bool)?
+
     /// The program run off the main thread, if this is one.
     @ObservationIgnored private let runner: ProgramRunner?
     @ObservationIgnored private var backgroundStyles: LuauValue?
@@ -458,6 +463,10 @@ public final class Workspace {
     }
 
     func send(_ message: LuauValue, to: String, from: String?) {
+        if let remote {
+            if remote(message) { waiting += 1 }
+            return
+        }
         if runner != nil {
             if to == Self.shell { post(.update(message)) }
             return
@@ -551,7 +560,7 @@ public final class Workspace {
     }
 
     /// Puts up a mod's new tree, and marks its lazy views stale.
-    private func show(_ tree: Node, of name: String) {
+    func show(_ tree: Node, of name: String) {
         let drawing = drawing(of: name)
         drawing.generation += 1
         if drawing.tree != tree {
@@ -559,6 +568,11 @@ public final class Workspace {
             if tree.hasGaps { warn(tree.gaps, in: name) }
         }
         revision += 1
+    }
+
+    /// Draws with `sheet`, which came from elsewhere.
+    func adopt(_ sheet: Stylesheet) {
+        if stylesheet != sheet { stylesheet = sheet }
     }
 
     /// Notes and logs what a mod draws as a placeholder, each once.
@@ -708,6 +722,14 @@ public final class Workspace {
     private func post(_ job: ProgramRunner.Job) {
         guard case .enqueued? = jobs?.yield(job) else { return }
         waiting += 1
+    }
+
+    /// The oldest message sent elsewhere was answered, or with `all`, none
+    /// will be any more.
+    func hear(all: Bool = false) {
+        guard waiting > 0 else { return }
+        waiting = all ? 0 : waiting - 1
+        if waiting == 0 { settled += 1 }
     }
 
     private func take(_ outcome: ProgramRunner.Outcome, of job: ProgramRunner.Job) {

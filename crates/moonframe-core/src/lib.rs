@@ -119,7 +119,10 @@ pub use {
 };
 
 /// Jobs and results passed between the host and its interaction replay worker.
-pub use workspace::{InteractionPreview, InteractionReplay};
+pub use workspace::{
+    InteractionPreview, InteractionReplay,
+    remote::{RemoteScreen, RemoteView},
+};
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]

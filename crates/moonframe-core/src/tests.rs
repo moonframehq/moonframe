@@ -99,6 +99,7 @@ mod pointer;
 mod qr_code;
 mod reach_end;
 mod received;
+mod remote;
 mod revision_timeline;
 mod row_memory;
 mod scratch;

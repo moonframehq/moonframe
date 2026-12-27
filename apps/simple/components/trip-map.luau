@@ -283,6 +283,9 @@ return component {
 			})
 		end
 		local most = if card then 4 else 9
+		-- A phone has no room beside the list: it goes under the map.
+		local platform = app and app.window and app.window.platform
+		local phone = platform == "ios" or platform == "android"
 		return ui.column {
 			grow = true,
 			gap = "none",
@@ -300,8 +303,10 @@ return component {
 			},
 			#rows > 0 and ui.column {
 				class = "trip-side",
-				float = { top = 14, left = 14, bottom = 14 },
-				width = 300,
+				float = if phone then nil else { top = 14, left = 14, bottom = 14 },
+				width = if phone then nil else 300,
+				shrink = if phone then false else nil,
+				style = if phone then { padding = { 8, 8, 0, 8 } } else nil,
 				gap = "normal",
 				ui.column {
 					class = "trip-card",

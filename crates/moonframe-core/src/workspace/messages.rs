@@ -178,6 +178,11 @@ impl Workspace {
                 continue;
             }
             if let Some(what) = to.strip_prefix(APP) {
+                // The app's requests (quit, open a window) are for the person
+                // at the computer, whichever module a phone's tap got to ask.
+                if self.remote.refuses() {
+                    continue;
+                }
                 // Modules ask; a provider's answer or a topic's news does not.
                 if from.starts_with(PROVIDER) || from.starts_with(TOPIC) {
                     continue;
