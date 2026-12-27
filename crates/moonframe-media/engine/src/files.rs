@@ -4,7 +4,7 @@
 //! playing never waits for it.
 
 use {
-    crate::{cache, probe, thumbs, waveform},
+    crate::{cache, input, probe, thumbs, waveform},
     serde_json::{Value, json},
     std::{
         collections::{BTreeMap, HashSet},
@@ -68,8 +68,15 @@ impl Files {
     /// Forgets what was made for `path` and learns it again: the file
     /// changed.
     pub fn refresh(&mut self, path: &str) {
-        self.asked.remove(path);
-        self.want(path);
+        let mut names: Vec<String> = self.asked.iter().cloned().collect();
+        names.retain(|name| input::path(name) == path);
+        self.asked.retain(|name| input::path(name) != path);
+        if names.is_empty() {
+            names.push(path.to_owned());
+        }
+        for name in names {
+            self.want(&name);
+        }
     }
 
     /// The files `paths` names, as published: only those, so what is
@@ -80,7 +87,7 @@ impl Files {
         Value::Object(
             paths
                 .into_iter()
-                .filter_map(|path| Some((path.to_owned(), table.get(path)?.clone())))
+                .filter_map(|path| Some((input::path(path).to_owned(), table.get(path)?.clone())))
                 .collect(),
         )
     }

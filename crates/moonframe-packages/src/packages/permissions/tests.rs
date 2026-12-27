@@ -28,6 +28,7 @@ fn grants(own: &Path, folder: &Path) -> Grants {
     (all.map(|(read_chats, suggest)| Grants {
         read_chats,
         suggest,
+        ..Grants::default()
     }))
     .into_iter()
     .find(|grants| got == roots.clone().granting(folder, *grants))
@@ -79,6 +80,7 @@ fn a_plugin_that_asks_for_chats_installs_only_once_allowed() {
     assert_eq!(grants(&own, &folder), Grants {
         read_chats: true,
         suggest: true,
+        ..Grants::default()
     });
     // Turned off in the file, it is taken away.
     let file = own.join(CAPABILITIES_FILE);

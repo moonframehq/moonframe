@@ -352,6 +352,7 @@ mod tests {
             enabled: true,
             link: false,
             needed: false,
+            shipped_on: false,
             problem: None,
             mods: Vec::new(),
             icon: Some(OwnIcon::Svg(svg.into())),

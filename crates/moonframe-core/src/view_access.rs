@@ -735,6 +735,7 @@ fn role(node: &Node, around: &[Visited<'_>]) -> Option<&'static str> {
         Node::Browser(_) => "browser",
         Node::Map(_) => "map",
         Node::Video(_) => "video",
+        Node::Machine(_) => "machine",
         Node::View(_) => "view",
         Node::Problem(_) => "problem",
         _ => return None,

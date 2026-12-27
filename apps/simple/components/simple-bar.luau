@@ -7,14 +7,17 @@ local chat_export = use "chat-export"
 local chat_share = use "chat-share"
 local chat_star = use "chat-star"
 local favorite_pills = use "favorite-pills"
+local header_plugins = use "header-plugins"
 local history_button = use "history-button"
 local icon_button = use "icon-button"
 local mcp_servers = use "mcp-servers"
-local memories = use "memories"
 local segmented = use "segmented"
 local simple_ideas = use "simple-ideas"
 local ui_bookmark = use "ui-bookmark"
 local window_places = use "window-places"
+
+-- The plugins that come with Simple and have an icon from the start.
+local PINNED = { memories = true }
 
 type Props = {
 	app: any,
@@ -115,7 +118,7 @@ return component {
 		["versions"] = "the chat's window is kept in versions: what its bookmark shows",
 		["listed"] = "Earlier Chats shows, with its tabs in place of the title",
 		["shelf"] = "and in it the saved UIs",
-		["topics"] = "the user's chats, for new ideas, as who asks for an account and as where a memory is from",
+		["topics"] = "the user's chats, for new ideas, as who asks for an account",
 		["panel"] = "there is a panel on the right: whether it is open, how wide the window has to be for it, and whether an agent's tabs are in it",
 	},
 	example = { app = { window = {} }, title = "Three days in Lisbon" },
@@ -143,11 +146,6 @@ return component {
 		for _, row in props.favorites or {} do
 			local number = string.match(row.cwd or "", "window%-(%d+)$")
 			table.insert(pills, { chat = row, title = row.title, icon = number and icons[`mod:window-{number}`] })
-		end
-		-- The chats by the window each writes, for where a memory is from.
-		local titles: { [string]: string } = {}
-		for _, topic in props.topics or {} do
-			titles[`window-{topic.window}`] = topic.title
 		end
 		return ui.row {
 			class = "simple-bar",
@@ -183,7 +181,7 @@ return component {
 				chat_export { id = `export-{chat.n}`, hidden = props.listed, chat = chat.id, title = chat.title, mac = mac }
 			),
 			app.accounts and account_asks { accounts = app.accounts, chats = props.topics or {}, live = (service and service.chats) or {} },
-			memories { id = "memories", memories = app.memories, titles = titles, name = "Simple", room = { width = 680, height = 640 }, opened = "tools-open", closed = "tools-closed" },
+			header_plugins { id = "plugins", mods = (app.regions and app.regions.header) or {}, kinds = app.kinds, pinned = PINNED },
 			schedules and schedules_button(schedules),
 			mcp_servers { id = "tools", mcp = app.mcp },
 			history_button { open = props.listed, unread = unread, show_count = config and config.show_unread_count },

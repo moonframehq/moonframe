@@ -438,7 +438,7 @@ impl<'w> Painter<'w, '_> {
     }
 
     /// The live view of the element at `place`, in a window that has them.
-    #[cfg(feature = "map")]
+    #[cfg(any(feature = "map", feature = "machine"))]
     pub(super) fn live_view(&mut self, place: &Place) -> Option<EntityId> {
         let cached = self.cached.as_mut()?;
         let entry = cached.entry(&place.path)?;
@@ -448,7 +448,7 @@ impl<'w> Painter<'w, '_> {
     }
 
     /// `element`, what the element at `place` drew, in its live view.
-    #[cfg(feature = "map")]
+    #[cfg(any(feature = "map", feature = "machine"))]
     pub(super) fn in_live_view(&mut self, element: AnyElement, place: &Place) -> AnyElement {
         let Some(entry) = self
             .cached

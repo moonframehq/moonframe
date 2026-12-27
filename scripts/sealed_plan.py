@@ -38,6 +38,7 @@ FEATURES = set(NATIVES.values()) | {
     "hotkey",
     "html",
     "http",
+    "machine",
     "map",
     "markdown",
     "math",
@@ -109,13 +110,29 @@ def schemes(value):
     return list(value)
 
 
+def shipped_on(app, packages, off=()):
+    """The plugins the app comes with turned on. A sealed app has no Plugins
+    window, so there they are packages it requires."""
+    metadata = manifest(app / "moonframe.toml").get("app", {})
+    on = names(metadata.get("plugins_on", []), "app.plugins_on")
+    folders = {Path(source).name: app / source for source in metadata.get("plugins", [])}
+    missing = on - folders.keys()
+    if missing:
+        raise ValueError(f"app.plugins_on names plugins missing from app.plugins: {sorted(missing)}")
+    there = {package.name for package in packages}
+    return [folders[name].resolve(strict=True) for name in sorted(on - there - set(off))]
+
+
 def profile_paths(user, profile):
     names([profile], "profile")
     folder = user / "profiles" / profile
     entries = manifest(folder / "packages.toml").get("package", {})
-    packages, apps = [], []
+    packages, apps, off = [], [], []
     for key, entry in sorted(entries.items()):
         if not entry.get("enabled", True):
+            # One that comes with the app stays as the user left it.
+            if entry.get("bundled"):
+                off.append(Path(key).name)
             continue
         path = Path(entry["url"]) if entry.get("link") else folder / "packages" / key
         path = path.resolve(strict=True)
@@ -123,7 +140,7 @@ def profile_paths(user, profile):
         (apps if "app" in data else packages).append(path)
     if len(apps) != 1:
         raise ValueError(f"profile {profile} must have exactly one enabled app package")
-    return apps[0], packages
+    return apps[0], packages + shipped_on(apps[0], packages, off)
 
 
 def local_packages(app):
@@ -152,6 +169,7 @@ def local_packages(app):
         visiting.remove(folder)
 
     visit(app)
+    packages += shipped_on(app.resolve(strict=True), packages)
     # The normal profile loader applies package ids in lexical order.
     return sorted(packages, key=lambda path: path.name)
 
@@ -224,6 +242,10 @@ class Plan:
         for name, folder in self.entries["providers"].items():
             if manifest(folder / "provider.toml").get("start") == "always":
                 self.chosen["providers"].add(name)
+        # A provider one of the app's plugins brings ships with that plugin,
+        # and runs only while it is on: a component that talks to it is no
+        # reason to build it into the app.
+        self.chosen["providers"] -= self.plugin_providers() - self.entries["providers"].keys()
         for name in sorted(self.chosen["providers"]):
             folder = self.require("providers", name)
             provider = manifest(folder / "provider.toml")
@@ -256,6 +278,16 @@ class Plan:
             features.add("alacritty")
         if features & {"alacritty", "ghostty"}:
             features.add("terminal")
+
+    def plugin_providers(self):
+        found = set()
+        for plugin in self.metadata.get("plugins", []):
+            if not isinstance(plugin, str):
+                raise ValueError("app.plugins lists folders")
+            folder = (self.app / plugin).resolve()
+            for path in (folder / "providers").glob("*/provider.toml"):
+                found.add(path.parent.name)
+        return found
 
     def require(self, category, name):
         try:

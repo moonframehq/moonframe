@@ -12,6 +12,7 @@ mod allow_files;
 mod allow_http;
 mod awake;
 mod capture;
+mod chat_asks;
 mod corner;
 mod desktop;
 mod devtools;
@@ -45,6 +46,7 @@ pub use {
     allow_http::AllowHttp,
     awake::Awake,
     capture::{Capture, Captured},
+    chat_asks::{ChatAsk, ChatAskKind},
     corner::{CornerAt, CornerRequest},
     desktop::{
         DesktopCommand, DesktopComponent, DesktopComponentSize, DesktopRequest, DesktopScope,
@@ -171,6 +173,9 @@ pub enum Request {
     /// `app:privacy`: whether the app is allowed what a pane of System
     /// Settings' Privacy & Security guards, or opening it there.
     Privacy(PrivacyRequest),
+    /// `app:start-chat` and `app:keep-chat`: what else an installed package
+    /// asks of the chats, which the workspace hands to the shell too.
+    Chats(ChatAsk),
     /// `app:suggest`: an installed package's words for the user's message
     /// box, which the workspace hands to the shell itself.
     Suggest(Suggestion),
@@ -325,6 +330,8 @@ requests! {
     "corner" => |msg| corner::corner(msg).map(Request::Corner),
     "pdf" => |msg| pdf::pdf(msg).map(Request::Pdf),
     "privacy" => |msg| privacy::privacy(msg).map(Request::Privacy),
+    "keep-chat" => |msg| chat_asks::keep(msg).map(Request::Chats),
+    "start-chat" => |msg| chat_asks::start(msg).map(Request::Chats),
     "suggest" => |msg| suggest::suggest(msg).map(Request::Suggest),
     "text" => |msg| text::text(msg).map(Request::Text),
     "grow" => |msg| grow::grow(msg).map(Request::Grow),
