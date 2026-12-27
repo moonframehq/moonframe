@@ -387,7 +387,7 @@ export type StackProps = {
 	selected: boolean?,
 	-- Use instead of selected to declare the comparison that determined it.
 	selection: RowSelection?,
-	-- Extras: shown under the pointer; sent on a right-click; copied on a click.
+	-- Extras: shown under the pointer, lines after the first quieter; sent on a right-click; copied on a click.
 	tooltip: string?,
 	context: Data,
 	copy: string?,
@@ -4958,6 +4958,27 @@ export type SuggestMsg = {
 	reply: Data?,
 }
 
+-- What `{ to = "app:start-chat", msg = ... }` starts: a new chat whose first
+-- message is `text`, within the limits of `SuggestMsg`. Only a mod of an
+-- installed package the user gave `chats.start` may, in the `update` their
+-- own click in it, or Enter in its field, set off, once for each; the app's shell hears
+-- `{ text, by }` on `app/start-chat`. `reply` comes back as `SuggestMsg`'s.
+export type StartChatMsg = {
+	text: string,
+	reply: Data?,
+}
+
+-- What `{ to = "app:keep-chat", msg = ... }` says: that the chat `chat` is
+-- not to be deleted for its age, or, with `on = false`, may be again. Only a
+-- mod of an installed package the user gave `chats.keep` may; the app's shell
+-- hears `{ chat, on, by }` on `app/keep-chat`, and on `app/keepers` the names
+-- of the packages that may, as it loads and as they change.
+export type KeepChatMsg = {
+	chat: string,
+	on: boolean,
+	reply: Data?,
+}
+
 -- What `{ to = "app:edit", msg = ... }` does to the sending mod's input
 -- with `id = field`, around its selection, keeping undo and focus; the
 -- field then sends its `change`. `wrap` puts `{ before, after }` around the
@@ -5067,7 +5088,7 @@ export type DevtoolsMsg =
 -- `"app:zoom"` (`msg` a `ZoomMsg`), `"app:grow"` (`msg` a `GrowMsg`), `"app:allow-http"` (`msg` an `AllowHttpMsg`), `"app:allow-files"` (`msg` an `AllowFilesMsg`),
 -- `"app:edit"` (`msg` an `EditMsg`), `"app:window"` (`msg` a `WindowMsg`),
 -- `"app:devtools"` (`msg` a `DevtoolsMsg`), `"app:capture"` (`msg` a `CaptureMsg`), `"app:share"` (`msg` a `ShareMsg`), `"app:selection"` (`msg` a `SelectionMsg`), `"app:accessibility"` (`msg` an `AccessibilityMsg`), `"app:status-item"` (`msg` a
--- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:suggest"` (`msg` a `SuggestMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`), `"app:window-restore"` (`msg` a `WindowRestoreMsg`), `"app:window-state"` (`msg` a `WindowStateMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
+-- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:suggest"` (`msg` a `SuggestMsg`), `"app:start-chat"` (`msg` a `StartChatMsg`), `"app:keep-chat"` (`msg` a `KeepChatMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`), `"app:window-restore"` (`msg` a `WindowRestoreMsg`), `"app:window-state"` (`msg` a `WindowStateMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
 export type Send = {
 	to: string,
 	msg: Data,
@@ -5636,7 +5657,9 @@ export type Mod<State> = {
 	-- own controls, each other, the app, providers and topics reach them.
 	-- For a mod trusted with more than the ones beside it, such as one a
 	-- provider's settings name: what drives it would borrow its rights.
-	guarded: boolean?,
+	-- `"package"` lets the mods of its own package (or app folder) message
+	-- it too: for one made of several.
+	guarded: (boolean | "package")?,
 	-- What agents may do with it: `true` for its view, or commands and
 	-- what to tell them. Unset, nothing: leave it so for a mod with the
 	-- buttons that answer an agent's questions. A `guarded` one offers
