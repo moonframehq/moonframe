@@ -99,7 +99,8 @@ pub(super) fn group(group: Group, cx: &App) -> Hsla {
         Group::Control => (0xf0_7c_6c, 0xc8_3a_1e),
         Group::Chats => (0xb3_93_f7, 0x7a_3f_d6),
         Group::Shared => (0x4c_c3_b0, 0x0a_80_72),
-        Group::Own => return cx.theme().muted_foreground,
+        // And one a later Moonkit reads.
+        _ => return cx.theme().muted_foreground,
     };
     rgb(if cx.theme().is_dark() {
         dark
@@ -116,6 +117,8 @@ pub(super) fn group_name(group: Group) -> &'static str {
         Group::Chats => "Chats",
         Group::Shared => "Shared",
         Group::Own => "Wake-ups",
+        // One a later Moonkit reads.
+        _ => "Other",
     }
 }
 
@@ -126,6 +129,7 @@ pub(super) fn group_hint(group: Group) -> &'static str {
         Group::Chats => "Chats that start, report to or type into another",
         Group::Shared => "Boards, memory and locks that agents look at or change",
         Group::Own => "Agents woken by a command of their own",
+        _ => "Everything else",
     }
 }
 

@@ -178,7 +178,7 @@ impl<'a> Everyone<'a> {
             }
             let agent = match &next {
                 Party::Agent(id) => self.agents.get(id).copied(),
-                Party::User | Party::Shared(_) | Party::Unknown(_) => None,
+                _ => None,
             };
             let (name, role) = named(&next, agent);
             let at = self.people.len();
@@ -207,7 +207,11 @@ fn named(party: &Party, agent: Option<&Agent>) -> (String, Role) {
         Party::Shared(Shared::Memory) => return ("Memory".to_owned(), Role::Thing),
         Party::Shared(Shared::Locks) => return ("Locks".to_owned(), Role::Thing),
         Party::Unknown(name) => return (one_line(name), Role::Unknown),
+        // A sub-agent just asked for, whose log is not here yet.
+        Party::Call(_) => return ("Sub-agent".to_owned(), Role::Unknown),
         Party::Agent(id) => id,
+        // One a later Moonkit reads.
+        _ => return ("Unknown".to_owned(), Role::Unknown),
     };
     let Some(agent) = agent else {
         // Named by a message, with no log of its own here.

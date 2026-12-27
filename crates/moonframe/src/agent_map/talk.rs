@@ -91,6 +91,8 @@ fn name(group: Group) -> &'static str {
         Group::Chats => "chats",
         Group::Shared => "shared",
         Group::Own => "own",
+        // One a later Moonkit reads, which has no filter here.
+        _ => "other",
     }
 }
 

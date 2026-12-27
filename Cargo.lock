@@ -9882,7 +9882,7 @@ dependencies = [
 [[package]]
 name = "moonkit-agent-talk"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=3b7010cf2cdb2bac3a64b5e2d9dd10dc4ab2dfe2#3b7010cf2cdb2bac3a64b5e2d9dd10dc4ab2dfe2"
+source = "git+https://github.com/moonframehq/moonkit?rev=e714124ee4219fd56588f8d3ff52392400dbe700#e714124ee4219fd56588f8d3ff52392400dbe700"
 dependencies = [
  "chrono",
  "moonkit-time",
@@ -9893,7 +9893,7 @@ dependencies = [
 [[package]]
 name = "moonkit-schedule"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=3b7010cf2cdb2bac3a64b5e2d9dd10dc4ab2dfe2#3b7010cf2cdb2bac3a64b5e2d9dd10dc4ab2dfe2"
+source = "git+https://github.com/moonframehq/moonkit?rev=e714124ee4219fd56588f8d3ff52392400dbe700#e714124ee4219fd56588f8d3ff52392400dbe700"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -9905,7 +9905,7 @@ dependencies = [
 [[package]]
 name = "moonkit-time"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=3b7010cf2cdb2bac3a64b5e2d9dd10dc4ab2dfe2#3b7010cf2cdb2bac3a64b5e2d9dd10dc4ab2dfe2"
+source = "git+https://github.com/moonframehq/moonkit?rev=e714124ee4219fd56588f8d3ff52392400dbe700#e714124ee4219fd56588f8d3ff52392400dbe700"
 dependencies = [
  "serde",
 ]
