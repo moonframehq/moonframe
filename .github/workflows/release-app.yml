@@ -1,0 +1,168 @@
+name: Release app
+
+# Releases one app bundled on Moonframe, alone, as <name>-v<version>: on the
+# Moonframe already in production, so nothing of Moonframe's is built or waited
+# for (scripts/release/released-app.sh). release-apps.yml calls it for each app
+# whose own files a merge to main changed.
+#
+# Its types and a headless load are checked here, against that Moonframe, so it
+# does not wait for main's CI either. An app that needs a change to Moonframe
+# not released yet fails them, and goes out with Moonframe's next release,
+# which holds every app.
+on:
+  workflow_call:
+    inputs:
+      app:
+        description: The app's name
+        type: string
+        required: true
+      number:
+        description: The version's last number (scripts/release/release-number.sh)
+        type: string
+        required: true
+
+permissions: {}
+
+# One at a time for each app; of those that wait, the newest.
+concurrency:
+  group: release-app-${{ inputs.app }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: Check it on the released Moonframe
+    if: >-
+      github.repository == 'moonframehq/moonframe' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'penso' && github.triggering_actor == 'penso'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      attestations: read # verify Moonframe's package
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+      version: ${{ steps.version.outputs.version }}
+      title: ${{ steps.version.outputs.title }}
+      moonframe: ${{ steps.version.outputs.moonframe }}
+      windows: ${{ steps.version.outputs.windows }}
+      targets: ${{ steps.version.outputs.targets }}
+    env:
+      APP: ${{ inputs.app }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          # Every tag, and the commit of Moonframe's.
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      # Asked again now that no other release of the app is under way: the one
+      # this waited for may have held this commit's changes.
+      - id: due
+        name: See whether it is still to release
+        run: python3 -B scripts/ci/release_plan.py "$APP" | tee -a "$GITHUB_OUTPUT"
+      - if: steps.due.outputs.due == 'true'
+        run: scripts/install-linux-deps.sh
+      - id: check
+        name: Check its types, and load it
+        if: steps.due.outputs.due == 'true'
+        env:
+          FRAMEWORK: ${{ steps.due.outputs.framework }}
+        run: |
+          if scripts/release/released-app.sh check "$APP"; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$FRAMEWORK" == true ]]; then
+            echo "::notice::$APP does not pass on the released Moonframe: it goes out with Moonframe's next release"
+          else
+            echo "::error::$APP does not pass on the released Moonframe, and there is no newer one to wait for"
+            exit 1
+          fi
+      - id: version
+        if: steps.check.outputs.ready == 'true'
+        env:
+          NUMBER: ${{ inputs.number }}
+        run: |
+          set -euo pipefail
+          python3 -B scripts/release/stamp-version.py "$NUMBER"
+          about=$(python3 -B scripts/release/apps.py json | jq -c --arg app "$APP" '.[] | select(.name == $app)')
+          windows=$(jq .windows <<<"$about")
+          {
+            echo "version=$(scripts/release/version.sh)"
+            echo "title=$(jq -r .title <<<"$about")"
+            echo "moonframe=$(cat target/released-app/version)"
+            echo "windows=$windows"
+            echo "targets=$(jq -nc --argjson windows "$windows" '[
+              {runner: "macos-15", target: "macos"},
+              {runner: "ubuntu-24.04", target: "x86_64-unknown-linux-gnu"},
+              {runner: "ubuntu-24.04-arm", target: "aarch64-unknown-linux-gnu"},
+              (select($windows) | {runner: "windows-2025", target: "x86_64-pc-windows-msvc"})]')"
+          } | tee -a "$GITHUB_OUTPUT"
+
+  package:
+    name: Package (${{ matrix.target }})
+    needs: check
+    if: needs.check.outputs.ready == 'true'
+    strategy:
+      matrix:
+        include: ${{ fromJSON(needs.check.outputs.targets) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      attestations: read # verify Moonframe's package
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: scripts/install-linux-deps.sh
+      - name: Require Rosetta for the x86_64 check
+        if: runner.os == 'macOS'
+        run: arch -x86_64 /usr/bin/true || sudo softwareupdate --install-rosetta --agree-to-license
+      - name: Package it on the released Moonframe
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP: ${{ inputs.app }}
+          VERSION: ${{ needs.check.outputs.version }}
+          MOONFRAME: ${{ needs.check.outputs.moonframe }}
+        run: scripts/release/released-app.sh package "$APP" "$VERSION" dist "v$MOONFRAME"
+      # No app's name holds a dot, so none begins with another's.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app.${{ inputs.app }}.${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish
+    needs: [check, package]
+    permissions:
+      contents: write # publish the release
+      id-token: write
+      attestations: write
+      actions: write # start the site's own deploy
+    uses: ./.github/workflows/publish-apps.yml # zizmor: ignore[self-repository]
+    # Without it, the called workflow's jobs find the release and homebrew
+    # environments' secrets empty. The repository has no others to pass on.
+    secrets: inherit # zizmor: ignore[secrets-inherit]
+    with:
+      sha: ${{ github.sha }}
+      version: ${{ needs.check.outputs.version }}
+      artifacts: app.${{ inputs.app }}.
+      app: ${{ inputs.app }}
+      title: ${{ needs.check.outputs.title }}
+      moonframe: ${{ needs.check.outputs.moonframe }}
+      windows: ${{ needs.check.outputs.windows == 'true' }}
+      macos_signed: ${{ vars.MACOS_SIGNING_IDENTITY != '' }}
+      windows_signed: ${{ vars.WINDOWS_SIGNING_SUBJECT != '' }}

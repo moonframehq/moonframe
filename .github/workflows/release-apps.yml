@@ -1,0 +1,157 @@
+name: Release apps
+run-name: Release apps @ ${{ github.sha }}
+
+# Releases what a merge to main changed of one app alone: each app bundled on
+# Moonframe (release-app.yml), and each product (release-product.yml). They
+# wait for nothing of Moonframe's own release (release.yml), nor for each
+# other: only one that is already going out holds back its next.
+#
+# The version ends in the number of the Release workflow's run for the same
+# commit, so all releases count together. Credentials live only in the
+# protected `release` and `homebrew` environments, and what ships comes from
+# hosted runners alone, as there.
+on:
+  push:
+    branches: [main]
+  # `just release`: main's HEAD by hand.
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Full commit SHA of main's HEAD, the commit to release
+        required: true
+        type: string
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    name: Find what to release
+    if: >-
+      github.repository == 'moonframehq/moonframe' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'penso' && github.triggering_actor == 'penso'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # the Release workflow's run of this commit
+    outputs:
+      apps: ${{ steps.plan.outputs.apps }}
+      products: ${{ steps.plan.outputs.products }}
+      number: ${{ steps.plan.outputs.number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          # Every tag, to see what changed since each release.
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      # Here rather than in a job before this one: each job of a release waits
+      # for a runner of its own, for minutes when many pull requests are open.
+      - name: Audit the workflows
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          advanced-security: false
+          online-audits: false
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ inputs.expected_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$EXPECTED_SHA" != "$GITHUB_SHA" ]]; then
+            echo "::error::main moved on to $GITHUB_SHA: run just release again"
+            exit 1
+          fi
+          python3 -B scripts/ci/release_plan.py | tee -a "$GITHUB_OUTPUT"
+          number=$(scripts/release/release-number.sh "$GITHUB_SHA")
+          echo "number=$number" | tee -a "$GITHUB_OUTPUT"
+
+  app:
+    name: Release ${{ matrix.app }}
+    needs: plan
+    if: needs.plan.outputs.apps != '[]'
+    strategy:
+      fail-fast: false
+      # An organization gets five hosted macOS runners at once, and Moonframe's
+      # release needs some.
+      max-parallel: 3
+      matrix:
+        app: ${{ fromJSON(needs.plan.outputs.apps) }}
+    permissions:
+      contents: write # publish the release
+      id-token: write
+      attestations: write
+      actions: write # start the site's own deploy
+    uses: ./.github/workflows/release-app.yml # zizmor: ignore[self-repository]
+    # Without it, the called workflow's jobs find the release and homebrew
+    # environments' secrets empty. The repository has no others to pass on.
+    secrets: inherit # zizmor: ignore[secrets-inherit]
+    with:
+      app: ${{ matrix.app }}
+      number: ${{ needs.plan.outputs.number }}
+
+  # The products wait for the whole of CI, their own tests among it.
+  products-gate:
+    name: Wait for all of CI on this commit
+    needs: plan
+    if: needs.plan.outputs.products != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350 # behind another commit's run, and then its own
+    permissions:
+      contents: read
+      actions: write # re-run CI for a release by hand
+    outputs:
+      passed: ${{ steps.wait.outputs.passed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: wait
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/release/wait-for-ci.sh "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
+
+  # Each product the merge changed, on its own: one that fails holds back no
+  # other. Two at once, as each takes a hosted macOS runner for half an hour,
+  # and Moonframe's release needs some to sign.
+  product:
+    name: Release ${{ matrix.app }}
+    needs: [plan, products-gate]
+    if: needs.products-gate.outputs.passed == 'true'
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        app: ${{ fromJSON(needs.plan.outputs.products) }}
+    permissions:
+      contents: write # publish the release
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/release-product.yml # zizmor: ignore[self-repository]
+    # As above.
+    secrets: inherit # zizmor: ignore[secrets-inherit]
+    with:
+      app: ${{ matrix.app }}
+      expected_sha: ${{ github.sha }}
+      number: ${{ needs.plan.outputs.number }}
+
+  # Whichever of the products made it.
+  site-products:
+    name: Point the site's downloads at the products
+    needs: product
+    if: "!cancelled() && contains(fromJSON('[\"success\", \"failure\"]'), needs.product.result)"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write # start the site's own deploy
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run site.yml --repo "$GITHUB_REPOSITORY" --ref main
