@@ -151,6 +151,8 @@ return component {
 		-- each switch is.
 		previous.busy = false
 		previous.picks, previous.latest = {}, {}
+		-- An older version may not have saved these.
+		previous.early, previous.asks = previous.early or {}, previous.asks or 0
 		previous.open = previous.open and not restored
 		return previous
 	end,

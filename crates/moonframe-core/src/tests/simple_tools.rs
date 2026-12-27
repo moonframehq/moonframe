@@ -294,6 +294,32 @@ fn an_older_answer_leaves_a_newer_switch() {
 }
 
 #[test]
+fn a_switch_works_with_what_an_older_version_saved() {
+    let store = Memory::default();
+    let (_dir, mut ws) = simple_kept(&[], &[], Some(Box::new(store.clone())));
+    chats(&mut ws, None);
+    servers(&mut ws, &[("linear", true, "ready")], &[]);
+    start(&mut ws);
+    ws.send(SHELL, SHELL, "home".into());
+    let old = Data::map([("open", false.into()), ("busy", false.into())]);
+    let mut kept = 0;
+    for (key, saved) in &mut store.0.borrow_mut().0 {
+        if key.ends_with("mcp-servers#tools-1") {
+            *saved = old.clone();
+            kept += 1;
+        }
+    }
+    assert_eq!(kept, 1);
+    let chat = Data::map([("chat", "a".into()), ("window", Data::Integer(7))]);
+    ws.send(SHELL, SHELL, Data::map([("open", chat)]));
+    ws.take_outbox();
+    let off = Data::map([("toggle", "linear".into()), ("on", false.into())]);
+    ws.send(TOOLS, TOOLS, off);
+    fine(&ws);
+    assert_eq!(asked(&mut ws), [switch(1, "linear", "window-7", false)]);
+}
+
+#[test]
 fn a_switch_answered_while_away_shows_what_was_saved() {
     let store = Memory::default();
     let (_dir, mut ws) = simple_kept(&[], &[], Some(Box::new(store)));
