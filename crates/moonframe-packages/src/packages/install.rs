@@ -290,6 +290,9 @@ pub(crate) fn remove(user: &Path, query: &str) -> Result<String, String> {
     let Some(entry) = list.package.remove(&id) else {
         return Err(format!("no package `{id}`"));
     };
+    // Another put there later must not be trusted for what this one was, so
+    // it stays while that can't be forgotten.
+    super::unasked::set(user, &id, false)?;
     // The folder goes first: listed but missing, `update` names it; unlisted
     // but there, it would block the next install.
     if !entry.link {

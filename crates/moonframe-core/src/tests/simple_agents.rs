@@ -158,6 +158,103 @@ fn it_shows_what_the_map_tells_and_carries_a_session_on() {
 }
 
 #[test]
+fn computers_are_offered_only_where_there_are_several() {
+    let (_dir, mut ws) = open();
+    let runs = |hosts: i64| {
+        map(&[
+            ("board", Data::List(vec!["{}".into()])),
+            ("hosts", Data::Integer(hosts)),
+        ])
+    };
+    tell(&mut ws, MAP, &[("runs", runs(1))]);
+    ws.send(MAP, MAP, now(Data::Nil));
+    assert!(!drawn(&ws).contains("Computers"));
+    tell(&mut ws, MAP, &[("runs", runs(3))]);
+    assert!(drawn(&ws).contains("Computers"), "{}", drawn(&ws));
+    // Picked, it stays when the others are gone.
+    tell(&mut ws, MAP, &[("group", "host".into())]);
+    tell(&mut ws, MAP, &[("runs", runs(1))]);
+    assert!(drawn(&ws).contains("Computers"));
+}
+
+#[test]
+fn the_speed_goes_round_and_reaches_the_map() {
+    let (_dir, mut ws) = open();
+    tell(&mut ws, MAP, &[("playing", true.into())]);
+    for speed in [2, 5, 10, 1] {
+        tell(&mut ws, MAP, &[("speed", Data::Integer(speed))]);
+        let lines = drawn(&ws);
+        assert!(lines.contains(&format!("{speed}×")), "{lines}");
+        let state = ws.slot(MAP).unwrap().state().unwrap().unwrap();
+        assert_eq!(state.get("playing"), Some(&true.into()), "it plays on");
+    }
+    tell(&mut ws, MAP, &[("speed", Data::Integer(7))]);
+    assert!(drawn(&ws).contains("1×"), "only those offered");
+}
+
+#[test]
+fn a_video_is_made_where_the_user_says_and_shown_as_it_goes() {
+    let (_dir, mut ws) = open();
+    // Only a Mac makes one.
+    ws.set_window(crate::WindowState {
+        size: Some((1280, 800)),
+        platform: crate::Platform::Macos,
+        ..Default::default()
+    });
+    // The state of the app's video, as the map is asked for it.
+    let film = |ws: &Workspace| {
+        let state = ws.slot(MAP).unwrap().state().unwrap().unwrap();
+        state.get("film").cloned().unwrap_or(Data::Nil)
+    };
+    let runs = map(&[("board", Data::List(vec!["{}".into()]))]);
+    tell(&mut ws, MAP, &[("runs", runs)]);
+    ws.send(MAP, MAP, now(Data::Nil));
+    tell(&mut ws, MAP, &[("share", true.into())]);
+    assert!(drawn(&ws).contains("Save Video Without Names…"));
+    ws.take_requests();
+    tell(&mut ws, MAP, &[("save_film", "nameless".into())]);
+    assert!(!drawn(&ws).contains("Save Video"), "the menu closes");
+    let requests = ws.take_requests();
+    let [(_, crate::Request::Pick(pick))] = &requests[..] else {
+        panic!("{requests:?}");
+    };
+    // Closed, the panel changes nothing.
+    ws.send(MAP, MAP, pick.answer(None));
+    assert_eq!(film(&ws), Data::Nil);
+    ws.send(MAP, MAP, pick.answer(Some(vec!["/out/Agents.mp4".into()])));
+    let asked = film(&ws);
+    assert_eq!(asked.get("to"), Some(&"/out/Agents.mp4".into()));
+    assert_eq!(asked.get("names"), Some(&false.into()));
+    let seq = asked.get("seq").unwrap().clone();
+    let hear = |what: &str, value: Data| map(&[(what, value), ("seq", seq.clone())]);
+    tell(&mut ws, MAP, &[(
+        "film",
+        hear("progress", Data::Number(0.42)),
+    )]);
+    let lines = drawn(&ws);
+    assert!(
+        lines.contains("Making Agents.mp4") && lines.contains("42%"),
+        "{lines}"
+    );
+    // What an earlier one says is not about this one.
+    let other = map(&[("path", "/out/old.mp4".into()), ("seq", Data::Integer(99))]);
+    tell(&mut ws, MAP, &[("film", other)]);
+    assert!(drawn(&ws).contains("Making Agents.mp4"));
+    tell(&mut ws, MAP, &[(
+        "film",
+        hear("path", "/out/Agents.mp4".into()),
+    )]);
+    assert!(drawn(&ws).contains("Agents.mp4 is saved"), "{}", drawn(&ws));
+    tell(&mut ws, MAP, &[(
+        "film",
+        hear("error", "the disk is full".into()),
+    )]);
+    assert!(drawn(&ws).contains("the disk is full"));
+    tell(&mut ws, MAP, &[("drop_film", true.into())]);
+    assert_eq!(film(&ws), Data::Nil);
+}
+
+#[test]
 fn no_title_is_kept_in_what_is_saved() {
     let (_dir, mut ws) = open();
     let board = Data::List(vec!["{\"title\":\"Tidy the index\"}".into()]);

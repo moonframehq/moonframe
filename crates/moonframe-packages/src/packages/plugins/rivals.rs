@@ -64,7 +64,7 @@ impl Meets<'_> {
 }
 
 /// Those of `plugins` that are on and do one of `jobs`, but for `id` itself.
-fn beside(plugins: &[Plugin], id: &str, jobs: &[String]) -> Vec<Rival> {
+pub(super) fn beside(plugins: &[Plugin], id: &str, jobs: &[String]) -> Vec<Rival> {
     let others = (plugins.iter())
         .filter(|one| one.id != id && one.enabled && !one.needed && one.problem.is_none());
     others

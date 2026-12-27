@@ -422,6 +422,7 @@ keep = ["terminal"]              # built-in mods it shows; it brings the rest
 requires = ["owner/repo@v1"]     # packages it installs with it, or "../shared"
 version = "1.0.0"                # its version, for its bundle and updates
 updates = "owner/my-app"         # the GitHub repository it is released from
+on_mount = ["window-*"]          # mods to load only once a view shows them
 ```
 
 With `updates`, the app menu gets **Check for Updates…**, which offers the

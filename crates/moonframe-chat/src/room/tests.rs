@@ -52,6 +52,7 @@ pub(crate) fn busy(id: usize, turns: u64, phase: Phase) -> Chat {
         context: None,
         fresh: false,
         settings: None,
+        given: Vec::new(),
         transcript: Some(transcript),
         output_revisions: output::Revisions::default(),
         opened: crate::subagents::Opened::default(),
@@ -73,7 +74,9 @@ fn ended() -> Phase {
 /// provider took it.
 fn taken(chats: &[Chat], ids: &[&str], raw: bool) -> Vec<Value> {
     let mut shown = Shown::default();
-    ids.iter().for_each(|id| shown.show(id));
+    ids.iter().for_each(|id| {
+        shown.show(id);
+    });
     let mut whole = json!({ "agents": ["claude"], "chats": [] });
     whole["chats"] = json!(share(chats, &shown, raw, 0, &whole));
     assert!(values(&whole) <= MAX_ENTRIES);

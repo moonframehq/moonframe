@@ -36,7 +36,7 @@ use {
         paths::{self, Folders},
     },
     gpui_kit::component::Root,
-    moonframe_providers::{Accepted, Event},
+    moonframe_providers::{Accepted, Discovery, Event},
     std::collections::BTreeMap,
 };
 
@@ -68,7 +68,7 @@ pub(crate) struct Hub {
     /// How each process or socket provider's link stands: `app.links`.
     links: BTreeMap<String, Data>,
     /// How each provider's run stands: `app.providers`.
-    run_states: BTreeMap<String, Data>,
+    pub(super) run_states: BTreeMap<String, Data>,
     /// The last of each `app.<key>` shared app-wide.
     latest: BTreeMap<String, Publication>,
     /// The main windows, the one active last first.
@@ -185,26 +185,46 @@ impl Hub {
 
     /// Makes the app's hub: starts the providers `workspace` wants first
     /// (with the native ones the app has) and what runs once for the app.
+    #[cfg(any(test, feature = "capture"))]
     pub(crate) fn install(
         workspace: &Workspace,
         natives: Natives,
         launch: Launch,
         cx: &mut App,
     ) -> Entity<Self> {
+        Self::install_found(workspace, natives, launch, None, cx)
+    }
+
+    /// [`Hub::install`], with the workspace's providers if already found.
+    pub(crate) fn install_found(
+        workspace: &Workspace,
+        natives: Natives,
+        launch: Launch,
+        found: Option<Discovery>,
+        cx: &mut App,
+    ) -> Entity<Self> {
         let hub = cx.new(|cx| {
             let (sender, events) = futures::channel::mpsc::unbounded();
             // Only those the first views read or the mods hear, and those
             // that always start: the rest wait until something wants them.
-            let providers = Providers::start_configured(
-                workspace.roots().clone(),
-                paths::builds(),
-                Arc::new(move |event| {
-                    let _ = sender.unbounded_send(event);
-                }),
-                natives,
-                workspace.wanted_providers(),
-                launch.providers.clone(),
-            );
+            let publish = Arc::new(move |event| {
+                let _ = sender.unbounded_send(event);
+            });
+            let (roots, wanted) = (workspace.roots(), workspace.wanted_providers());
+            let (builds, options) = (paths::builds(), launch.providers.clone());
+            let providers = match found.filter(|found| found.roots() == roots) {
+                Some(found) => {
+                    Providers::start_found(found, builds, publish, natives, wanted, options)
+                },
+                None => Providers::start_configured(
+                    roots.clone(),
+                    builds,
+                    publish,
+                    natives,
+                    wanted,
+                    options,
+                ),
+            };
             // Terminals and chats that start before the user's variables are
             // read wait for them, on their own threads.
             #[cfg(feature = "env")]
@@ -230,7 +250,7 @@ impl Hub {
                     .into_iter()
                     .map(|(_, path)| path)
                     .collect::<Vec<_>>();
-            let history = crate::history::open_with_sources(&launch.folders, &sources);
+            let history = crate::history::open_later(&launch.folders, sources);
             // An agent's run is marked before it starts, to come back to.
             #[cfg(feature = "acp")]
             if let Some(history) = &history {

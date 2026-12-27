@@ -119,7 +119,7 @@ return component {
 	category = "Simple",
 	icon = "plug",
 	description = "A field that adds an MCP server by its URL or command, with how it signs in.",
-	when = "Simple's tools button and its page of what can be connected: the `mcp` provider takes changes from its `managers` only.",
+	when = "Simple's page of what can be connected: the `mcp` provider takes changes from its `managers` only.",
 	props = {
 		["options"] = "offer how a URL signs in, not the browser alone",
 	},
@@ -141,7 +141,7 @@ return component {
 			if add and not state.busy then
 				state.busy = true
 				state.problem = nil
-				return state, { { to = "provider:mcp", msg = { add = add, id = "add" } } }
+				return state, { { to = "provider:mcp", msg = { add = add, id = "add" } }, { to = "parent", msg = "adding" } }
 			end
 		elseif type(msg) ~= "table" then
 			return nil, nil

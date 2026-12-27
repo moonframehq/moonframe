@@ -178,6 +178,27 @@ return mod {
 
 #[cfg(feature = "studio")]
 #[gpui_kit::test]
+fn the_components_browser_opens_before_its_components_load(cx: &mut TestAppContext) {
+    let dir =
+        folder(r#"return mod { view = function() return ui.text { "Main", class = "main" } end }"#);
+    let workspace = crate::capabilities::open_for_window(dir.path(), false, None);
+    let (views, natives) = (Registry::default(), Natives::default());
+    let mut window = open_with_root(cx, workspace, dir, views, natives, Root::new);
+    window.settle();
+    let app = window.app.clone();
+    app.update(window.cx, |app, cx| app.show_component("card", cx));
+    let progress = app.read_with(window.cx, |app, _| app.workspace.catalogue_progress());
+    assert!(progress.is_some_and(|(loaded, of)| loaded == 0 && of > 1));
+    window.settle();
+    app.read_with(window.cx, |app, _| {
+        assert_eq!(app.workspace.catalogue_progress(), None);
+        let demo = app.workspace.demo("card");
+        assert!(demo.is_some_and(|(_, slot)| slot.view().is_some()));
+    });
+}
+
+#[cfg(feature = "studio")]
+#[gpui_kit::test]
 fn the_components_browser_keeps_its_previews_under_its_bar(cx: &mut TestAppContext) {
     let dir = folder(
         r#"

@@ -211,6 +211,9 @@ pub(crate) struct Chat {
     pub(crate) fresh: bool,
     /// The settings `start` picked, encoded, for a session not opened yet.
     pub(crate) settings: Option<String>,
+    /// The names of the MCP servers its program was started with: an agent may
+    /// have others of its own, under any name.
+    pub(crate) given: Vec<String>,
     pub(crate) transcript: Option<Transcript>,
     pub(crate) output_revisions: output::Revisions,
     /// The sub-agents whose steps a view shows.
@@ -244,6 +247,7 @@ impl Chat {
             context: None,
             fresh: false,
             settings: None,
+            given: Vec::new(),
             transcript: None,
             output_revisions: output::Revisions::default(),
             opened: subagents::Opened::default(),
@@ -518,6 +522,8 @@ impl Native for Chats {
             Some(store) => Some(PathBuf::from(store)),
             None => state.map(|state| state.join("moonframe/chat").join(format!("{profile}.json"))),
         };
+        let saved = self.saved();
+        lock(&self.state).shown = shown::Shown::restore(&saved["shown"]);
         // Where the chats that are not loaded work, unless nobody can tell.
         let unloaded = if on("history") {
             self.open_history(host, &settings)
@@ -533,7 +539,7 @@ impl Native for Chats {
             lock(&self.state).scheduler.begin_recovery();
         }
         self.find_hosts(&settings);
-        self.restore(host);
+        self.restore(&saved, host);
         self.launched();
         let kept = self
             .store
@@ -708,7 +714,7 @@ impl Chats {
         if let Some(chat) = text("focus") {
             {
                 let mut state = lock(&self.state);
-                state.shown.show(chat);
+                state.show(chat);
                 state.fill(chat);
                 state.copies.unpin(host.origin().window());
             }

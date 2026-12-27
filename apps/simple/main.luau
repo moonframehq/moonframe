@@ -463,6 +463,10 @@ local function step(state: State, msg: any): (State?, { any }?)
 		return state, open_history(state, "examples")
 	elseif msg == "find" then
 		return state, if state.history and not state.shelf then { { to = "chat-history#list", msg = "find" } } else nil
+	elseif msg == "learn-myself" then
+		return state, { { to = "learn-chats#learn", msg = "open" } }
+	elseif msg == "learn" or msg == "learn-pause" or msg == "learn-stop" then
+		return state, { { to = "learn-year#learn", msg = msg } }
 	elseif msg == "settings" then
 		return state, { { to = "app:window", msg = { open = "settings-chats" } } }
 	elseif msg == "begun" then
@@ -559,11 +563,8 @@ local function step(state: State, msg: any): (State?, { any }?)
 		local add = if string.match(value, "^https://") then { url = value } else value
 		return state, { { to = "provider:mcp", msg = { add = add, id = "agent-add" } } }
 	elseif msg.reply == "agent-add" then
-		-- The agent heard `Done.` as it asked: a change that failed shows in
-		-- the panel, where the user can see why and try again.
-		if not msg.ok then
-			return state, { { to = "mcp-servers#tools", msg = { problem = msg.error or "The server could not be added." } } }
-		end
+		-- The agent heard `Done.` as it asked: the user sees why it failed.
+		state.refused = if msg.ok then nil else `The MCP server was not added: {msg.error or "that did not work."}`
 	elseif msg.placed then
 		state.placed = msg.placed
 		for chat, had in state.blank or {} do
@@ -723,7 +724,7 @@ return mod<<State>> {
 	-- not: those can't message it or its chat.
 	guarded = true,
 
-	agents = { commands = OFFERS.commands, tells = tells, question = question },
+	agents = { commands = OFFERS.commands, plugins = true, tells = tells, question = question },
 
 	window = { titlebar = "hidden", traffic_lights = { x = 14, y = 14 }, size = { width = LAUNCHER.width, height = LAUNCHER.height }, min_size = { width = 640, height = LAUNCHER.height }, remember = "first", stay_open = true },
 
