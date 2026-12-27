@@ -285,7 +285,8 @@ return mod {
   "...", type = "number", optional = true }`. The app refuses anything else.
 - Every chat pays for what your tools say of themselves: a mod gives up to 20,
   each taking up to 16 values, with 8000 characters in all their names and
-  descriptions. More is your mod's error.
+  descriptions. More is your mod's error. The mods of one plugin share these
+  limits, and the brief's: those past them, by name, give none.
 - Answer within a minute, with `text` (up to 32 KB) or `error`. The answer may
   come later than the call, once your provider has one.
 - The mod itself is asked, never a copy of it a panel mounts. A chat has the

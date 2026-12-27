@@ -188,6 +188,31 @@ fn tools_that_would_fill_every_chat_are_an_error() {
     assert!(refused(&takes(10, &"x".repeat(900))).contains("every chat pays"));
 }
 
+/// Splitting them over many mods gives a plugin no more.
+#[test]
+fn the_mods_of_a_plugin_share_what_one_may_give() {
+    let dir = tempfile::tempdir().unwrap();
+    let (roots, plugin) = app(dir.path());
+    for (name, about) in [("b1", 5000), ("b2", 5000), ("b3", 10)] {
+        let about = "x".repeat(about);
+        let text = format!(
+            "return mod {{ agents = {{ tools = {{ {{ name = 'a', about = '{about}' }} }} }}, view = function() return ui.text 'a' end }}"
+        );
+        write(dir.path(), &format!("brain/mods/{name}/main.luau"), &text);
+    }
+    let names = |ws: &Workspace| -> Vec<String> {
+        let given = ws.agent_tools();
+        given.into_iter().map(|one| one.name).collect()
+    };
+    let ws = Workspace::open(roots.clone().granting(&plugin, ALL), false);
+    assert_eq!(names(&ws), ["b1"]);
+    let refused = ws.agent_tool("b2", "a").unwrap_err();
+    assert!(refused.contains("together"), "{refused}");
+    // What the app turns on is its own.
+    let ws = Workspace::open(roots.trusting(&plugin), false);
+    assert_eq!(names(&ws), ["b1", "b2", "b3", "brain"]);
+}
+
 /// What is wrong with a mod that gives `tools`.
 fn refused(tools: &str) -> String {
     let dir = tempfile::tempdir().unwrap();

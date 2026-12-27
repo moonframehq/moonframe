@@ -4,7 +4,13 @@
 
 use {
     super::Workspace,
-    crate::{AgentTool, Data, Grants, module::Module},
+    crate::{
+        AgentTool, Data, Grants,
+        module::{
+            Module,
+            agent_tools::{MAX_TOOLS, MAX_WORDS},
+        },
+    },
 };
 
 /// The tools of one mod.
@@ -72,7 +78,34 @@ impl Workspace {
     }
 
     fn gives_tools(&self, name: &str) -> Result<(), String> {
-        self.speaks(name, |grants| grants.tools, "chats.tools")
+        self.speaks(name, |grants| grants.tools, "chats.tools")?;
+        // However many mods a plugin brings, every chat pays for all of them:
+        // the first ones that fit give theirs.
+        let before = self.of_its_plugin(name).filter(|other| *other <= name);
+        let given = before.filter_map(|other| self.mods.get(other)?.module.as_ref()?.agents());
+        let (count, words) = given
+            .flat_map(|agents| &agents.tools)
+            .fold((0, 0), |(count, words), tool| {
+                (count + 1, words + tool.words())
+            });
+        if count > MAX_TOOLS || words > MAX_WORDS {
+            return Err(format!(
+                "the mods of its plugin give more than {MAX_TOOLS} tools, or more than \
+                 {MAX_WORDS} characters about them, together"
+            ));
+        }
+        Ok(())
+    }
+
+    /// The mods of the plugin the mod `name` is in, itself among them; none
+    /// for a mod of the app's.
+    pub fn of_its_plugin(&self, name: &str) -> impl Iterator<Item = &str> {
+        let source = self.mods.get(name).and_then(|slot| slot.source());
+        let source = source.filter(|source| self.roots.plugin(source).is_some());
+        self.mods.iter().filter_map(move |(other, slot)| {
+            let together = self.roots.together(slot.source()?, source?);
+            together.then_some(other.as_str())
+        })
     }
 
     fn speaks(

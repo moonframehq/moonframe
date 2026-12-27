@@ -9,7 +9,7 @@
 use {
     super::{Chosen, MAX_QUESTION, WAIT, Which, Windows, asker, confirmed, unasked},
     crate::presence,
-    moonframe_core::{AgentTool, AgentTools, ToolAnswer},
+    moonframe_core::{AgentTool, AgentTools, MAX_BRIEF, ToolAnswer},
     moonframe_providers::mcp::{socket, stdio::Server},
     serde::Deserialize,
     serde_json::{Map, Value, json},
@@ -237,12 +237,25 @@ pub(crate) fn answered(from: &str, answer: ToolAnswer) {
 }
 
 /// Keeps what the mod `from` tells new chats from now on; none forgets it.
-pub(crate) fn brief(from: &str, text: Option<String>) {
+/// The mods of its plugin, `beside`, share one mod's length.
+pub(crate) fn brief(from: &str, beside: &[&str], text: Option<String>) -> Result<(), String> {
     let mut briefs = locked(&BRIEFS);
-    match text {
-        Some(text) => briefs.insert(from.to_owned(), text),
-        None => briefs.remove(from),
+    let Some(text) = text else {
+        briefs.remove(from);
+        return Ok(());
     };
+    let others = beside.iter().filter(|other| **other != from);
+    let told: usize = others
+        .filter_map(|other| briefs.get(*other))
+        .map(|text| text.chars().count())
+        .sum();
+    if told + text.chars().count() > MAX_BRIEF {
+        return Err(format!(
+            "the mods of a plugin tell new chats up to {MAX_BRIEF} characters together"
+        ));
+    }
+    briefs.insert(from.to_owned(), text);
+    Ok(())
 }
 
 /// Notes the tools mods give now: none taken by a chat that was offered
@@ -365,8 +378,8 @@ mod tests {
 
     #[test]
     fn new_chats_hear_each_plugin_until_it_is_gone() {
-        brief("brain", Some("Likes tea.".to_owned()));
-        brief("crew", Some("Be kind.".to_owned()));
+        brief("brain", &[], Some("Likes tea.".to_owned())).unwrap();
+        brief("crew", &[], Some("Be kind.".to_owned())).unwrap();
         let told = briefs().unwrap();
         assert!(
             told.contains("# From the plugin brain\nLikes tea."),
@@ -374,8 +387,22 @@ mod tests {
         );
         keep_briefs(|name| name == "crew");
         assert!(!briefs().unwrap().contains("brain"));
-        brief("crew", None);
+        brief("crew", &[], None).unwrap();
         assert_eq!(briefs(), None);
+
+        // The mods of one plugin share its length; saying it again is no more.
+        let beside = ["one", "two"];
+        let long = || Some("a".repeat(MAX_BRIEF - 10));
+        brief("one", &beside, long()).unwrap();
+        brief("one", &beside, long()).unwrap();
+        assert!(
+            brief("two", &beside, long())
+                .unwrap_err()
+                .contains("together")
+        );
+        brief("two", &beside, Some("Short.".to_owned())).unwrap();
+        brief("else", &["else"], long()).unwrap();
+        keep_briefs(|_| false);
     }
 
     #[test]

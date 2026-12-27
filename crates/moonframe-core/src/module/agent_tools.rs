@@ -15,12 +15,13 @@ use {
 /// Longest name of a tool or of what one takes: some models' services refuse
 /// longer ones, once the plugin's name is before it.
 const MAX_NAME: usize = 32;
-/// Most tools one mod gives, and most each takes.
-const MAX_TOOLS: usize = 20;
+/// Most tools one mod gives, and a plugin's mods together, and most each takes.
+pub(crate) const MAX_TOOLS: usize = 20;
 const MAX_TAKES: usize = 16;
-/// Most characters in the names and descriptions of one mod's tools: every
-/// chat pays for them, as for [`crate::MAX_BRIEF`].
-const MAX_WORDS: usize = 8000;
+/// Most characters in the names and descriptions of one mod's tools, and of a
+/// plugin's mods together: every chat pays for them, as for
+/// [`crate::MAX_BRIEF`].
+pub(crate) const MAX_WORDS: usize = 8000;
 
 /// What kind of value a tool takes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -74,7 +75,7 @@ pub struct AgentTool {
 
 impl AgentTool {
     /// How many characters its names and descriptions are.
-    fn words(&self) -> usize {
+    pub(crate) fn words(&self) -> usize {
         let takes = self.takes.iter();
         [&self.name, &self.about]
             .into_iter()

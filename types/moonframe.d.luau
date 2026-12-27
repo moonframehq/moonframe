@@ -5702,7 +5702,8 @@ export type AgentToolField = string | {
 -- name. A call arrives in `update` as `{ tool = name, args = { ... }, call =
 -- "..." }`; answer it with `app:answer` within a minute. Only of a plugin the
 -- user gave `chats.tools`, or of a mod the app ships. A mod gives up to 20, with
--- 8000 characters in all their names and descriptions: every chat pays for them.
+-- 8000 characters in all their names and descriptions: every chat pays for them. The mods of a
+-- plugin share these limits.
 export type AgentTool = {
 	-- a-z, 0-9 and _, up to 32 characters.
 	name: string,

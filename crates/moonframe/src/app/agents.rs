@@ -39,12 +39,14 @@ impl MoonframeApp {
 
     /// Keeps what the mod `from` tells new chats, if it may.
     pub(super) fn brief_request(&mut self, from: &str, text: Option<String>) {
-        if let Err(problem) = self.workspace.may_brief(from) {
+        let told = self.workspace.may_brief(from).and_then(|()| {
+            let beside: Vec<&str> = self.workspace.of_its_plugin(from).collect();
+            crate::agent_access::tools::brief(from, &beside, text)
+        });
+        if let Err(problem) = told {
             let problem = Error::new(format!("`app:brief`: {problem}"));
             self.workspace.refuse(from, problem);
-            return;
         }
-        crate::agent_access::tools::brief(from, text);
     }
 
     /// Follows a reload in what new chats are given: forgets what mods told
