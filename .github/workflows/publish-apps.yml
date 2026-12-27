@@ -310,6 +310,8 @@ jobs:
     permissions:
       contents: write # create the tag and the release
       attestations: read # verify the attestations before publishing
+    outputs:
+      production: ${{ steps.promote.outputs.production }}
     env:
       TAG: ${{ inputs.app || 'apps' }}-v${{ inputs.version }}
       TITLE: ${{ inputs.app && inputs.title || 'Moonframe apps' }} ${{ inputs.version }}
@@ -366,32 +368,25 @@ jobs:
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir uploaded
           (cd uploaded && sha256sum --check --strict SHA256SUMS)
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
-
-  # As Moonframe's, but never the latest.
-  promote:
-    name: Promote to production
-    needs: publish
-    if: "!cancelled() && needs.publish.result == 'success'"
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    environment: release
-    permissions:
-      contents: write # take the prerelease mark off
-    steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.app || 'apps' }}-v${{ inputs.version }}
+      # As Moonframe's, but never the latest. Here and not a job of its own,
+      # which waited minutes for a runner to do seconds of work.
+      - name: Promote it to production
+        id: promote
         run: |
           set -euo pipefail
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease |
-            jq -e '.isDraft == false and .isPrerelease'
-          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest=false
+          # Tried again here: a re-run of this job stops at the release being out.
+          for try in 1 2 3; do
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest=false && break
+            [[ $try != 3 ]] || exit 1
+            sleep 10
+          done
+          echo "production=true" >> "$GITHUB_OUTPUT"
 
   # moonframe.dev/download/... leads to the newest apps in production.
   site:
     name: Point the site's downloads at the apps
-    needs: promote
-    if: "!cancelled() && needs.promote.result == 'success'"
+    needs: publish
+    if: "!cancelled() && needs.publish.outputs.production == 'true'"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -403,8 +398,8 @@ jobs:
 
   homebrew:
     name: Homebrew casks
-    needs: promote
-    if: "!cancelled() && needs.promote.result == 'success' && inputs.macos_signed"
+    needs: publish
+    if: "!cancelled() && needs.publish.outputs.production == 'true' && inputs.macos_signed"
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: homebrew

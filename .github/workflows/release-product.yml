@@ -29,28 +29,12 @@ defaults:
     shell: bash
 
 jobs:
-  audit:
-    name: Workflow security
+  # release-apps.yml, which calls this, has audited the workflows.
+  validate:
     if: >-
       github.repository == 'moonframehq/moonframe' &&
       github.ref == 'refs/heads/main' &&
       github.actor == 'penso' && github.triggering_actor == 'penso'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
-        with:
-          advanced-security: false
-          online-audits: false
-
-  validate:
-    needs: audit
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -419,35 +403,30 @@ jobs:
           set -euo pipefail
           repo=$GITHUB_REPOSITORY
           tag="$APP-v$VERSION"
-          tags=$(gh api "repos/$repo/git/matching-refs/tags/$tag")
-          jq -e --arg tag "refs/tags/$tag" 'all(.[]; .ref != $tag)' <<<"$tags"
-          # A failed attempt at this same release leaves its draft.
+          # A failed attempt at this same release leaves its tag and draft.
           if [[ "$(gh release view "$tag" --repo "$repo" --json isDraft --jq .isDraft 2>/dev/null)" == true ]]; then
             gh release delete "$tag" --repo "$repo" --yes
           fi
-          gh release create "$tag" --repo "$repo" --draft --prerelease --latest=false --target "$RELEASE_SHA" \
+          # The tag first: GitHub lets no workflow create a release straight on
+          # a commit once main's workflow files are no longer the same.
+          [[ "$(gh api "repos/$repo/git/ref/tags/$tag" --jq .object.sha 2>/dev/null)" == "$RELEASE_SHA" ]] ||
+            gh api "repos/$repo/git/refs" -X POST -f "ref=refs/tags/$tag" -f "sha=$RELEASE_SHA"
+          gh release create "$tag" --repo "$repo" --verify-tag --draft --prerelease --latest=false \
             --title "$APP $VERSION" --notes "Source: https://github.com/$GITHUB_REPOSITORY/commit/$RELEASE_SHA" dist/*
           gh release download "$tag" --repo "$repo" --dir uploaded
           diff -qr dist uploaded
           (cd uploaded && sha256sum --check --strict SHA256SUMS)
           gh release edit "$tag" --repo "$repo" --draft=false --latest=false
-
-  # The beta is out; make the same files the production release.
-  promote:
-    name: Promote ${{ inputs.app }} to production
-    needs: [validate, publish]
-    if: "!cancelled() && needs.publish.result == 'success'"
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    environment: release
-    permissions:
-      contents: write # take the prerelease mark off
-    steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
+      # The beta is out; make the same files the production release. Here and not
+      # a job of its own, which waited minutes for a runner to do seconds of work.
+      - name: Promote it to production
+        env:
           TAG: ${{ inputs.app }}-v${{ needs.validate.outputs.version }}
         run: |
           set -euo pipefail
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease |
-            jq -e '.isDraft == false and .isPrerelease'
-          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest=false
+          # Tried again here: a re-run of this job stops at the release being out.
+          for try in 1 2 3; do
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest=false && break
+            [[ $try != 3 ]] || exit 1
+            sleep 10
+          done

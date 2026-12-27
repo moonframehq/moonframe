@@ -164,10 +164,31 @@ class Workflow(unittest.TestCase):
                      "scripts/release/stamp-version.py", "scripts/ci/release_plan.py"):
             self.assertTrue(plan([path])["planner"], path)
 
+    def test_a_change_to_signing_and_publishing_builds_no_package(self):
+        for name in ("release.yml", "release-apps.yml", "release-app.yml", "publish-apps.yml", "release-product.yml"):
+            jobs = plan([f".github/workflows/{name}"], release=True)
+            self.assertEqual((jobs["package"], jobs["products"]), ([], []), name)
+        # What makes them does.
+        self.assertTrue(plan([".github/workflows/package.yml"])["package"])
+        self.assertTrue(plan([".github/workflows/products.yml"])["products"])
+
     def test_a_run_that_releases_nothing_replaces_no_other(self):
-        self.assertIn("github.triggering_actor == 'penso'", self.job(self.RELEASE, "audit"))
+        self.assertIn("github.triggering_actor == 'penso'", self.job(self.RELEASE, "validate"))
         group = re.search(r"(?m)^  group: (.*)$", self.RELEASE)[1]
         self.assertEqual(group, "release${{ github.triggering_actor != 'penso' && format('-{0}', github.run_id) || '' }}")
+
+    def test_a_release_starts_with_one_job_that_guards_it(self):
+        # Not one job after another, each waiting for a runner.
+        for workflow, first, audits in ((self.RELEASE, "validate", True), (self.APPS, "plan", True),
+                                        (self.PRODUCT, "validate", False), (self.APP, "check", False)):
+            starts = [name for name in re.findall(r"(?m)^  ([\w-]+):$", workflow.split("\njobs:\n")[1])
+                      if not re.search(r"(?m)^    needs:", self.job(workflow, name))]
+            self.assertEqual(starts, [first])
+            job = self.job(workflow, first)
+            for guard in ("github.ref == 'refs/heads/main'", "github.actor == 'penso'", "github.triggering_actor == 'penso'"):
+                self.assertIn(guard, job)
+            self.assertEqual("uses: zizmorcore/zizmor-action@" in job, audits)
+            self.assertNotRegex(job, r"\n    environment:|\bsecrets\.|: write\b")
 
     def test_nothing_is_signed_before_ci_has_passed(self):
         for workflow, name, gate in ((self.RELEASE, "sign-macos", "ci-gate"), (self.RELEASE, "sign-windows", "ci-gate"),
@@ -181,8 +202,8 @@ class Workflow(unittest.TestCase):
         self.assertIn('wait-for-ci.sh "$GITHUB_SHA" |', self.job(self.APPS, "products-gate"))
         # Every other job with the credentials comes after one of those.
         for workflow, name, before in (
-                (self.RELEASE, "publish", "attest"), (self.RELEASE, "promote", "publish"), (self.RELEASE, "apps", "publish"),
-                (self.PUBLISH_APPS, "publish", "attest"), (self.PUBLISH_APPS, "promote", "publish")):
+                (self.RELEASE, "publish", "attest"), (self.RELEASE, "apps", "publish"),
+                (self.PUBLISH_APPS, "publish", "attest")):
             job = self.job(workflow, name)
             self.assertIn(before, re.findall(r"[\w-]+", re.search(r"needs: (.*)", job)[1]))
             self.assertIn(f"needs.{before}.result == 'success'", job)
@@ -202,7 +223,7 @@ class Workflow(unittest.TestCase):
     def test_moonframe_ships_without_waiting_for_the_apps(self):
         self.assertIn("part: moonframe\n", self.job(self.RELEASE, "package"))
         self.assertIn("part: apps\n", self.job(self.RELEASE, "package-apps"))
-        for name in ("sign-macos", "sign-windows", "attest", "publish", "promote"):
+        for name in ("sign-macos", "sign-windows", "attest", "publish", "homebrew"):
             self.assertNotIn("package-apps", self.job(self.RELEASE, name))
         self.assertIn("needs.package-apps.result == 'success'", self.job(self.RELEASE, "apps"))
         package = (ROOT / ".github/workflows/package.yml").read_text()
@@ -225,6 +246,13 @@ class Workflow(unittest.TestCase):
         # They leave some of the five hosted macOS runners to Moonframe's.
         for name in ("app", "product"):
             self.assertRegex(self.job(self.APPS, name), r"max-parallel: [23]\n")
+
+    def test_a_release_by_hand_is_of_the_commit_it_names(self):
+        recipe = (ROOT / "justfile").read_text().split("\nrelease:\n")[1].split("\n\n")[0]
+        for name, workflow, job in (("release", self.RELEASE, "validate"), ("release-apps", self.APPS, "plan")):
+            self.assertIn(f'gh workflow run {name}.yml --ref main -f expected_sha="$sha"', recipe)
+            self.assertIn("EXPECTED_SHA: ${{ inputs.expected_sha || github.sha }}", self.job(workflow, job))
+            self.assertRegex(self.job(workflow, job), r'"\$EXPECTED_SHA" [!=]= "\$GITHUB_SHA"')
 
     def test_one_app_ships_only_once_checked_on_the_released_moonframe(self):
         check = self.job(self.APP, "check")
@@ -251,21 +279,107 @@ class Workflow(unittest.TestCase):
         self.assertEqual(set(re.findall(r"(?m)^      (\w+): \$", call)), {"matrix", "ref", "number"})
 
     def test_every_release_is_a_beta_then_promoted(self):
-        for workflow, publish, promote in ((self.RELEASE, "publish", "promote"),
-                                           (self.PUBLISH_APPS, "publish", "promote"),
-                                           (self.PRODUCT, "publish", "promote")):
-            self.assertRegex(self.job(workflow, publish), r"gh release create .*--draft --prerelease")
+        for workflow, latest in ((self.RELEASE, "--latest"), (self.PUBLISH_APPS, "--latest=false"), (self.PRODUCT, "--latest=false")):
+            job = self.job(workflow, "publish")
+            self.assertRegex(job, r"gh release create .*--draft --prerelease")
             # Run again, it starts over from what the failed one left.
-            self.assertIn("gh release delete", self.job(workflow, publish))
-            job = self.job(workflow, promote)
-            self.assertIn(f"needs.{publish}.result == 'success'", job)
-            self.assertIn("--prerelease=false", job)
-        # Homebrew installs production; only Moonframe's own is ever latest.
+            self.assertIn("gh release delete", job)
+            # On a tag made before it: GitHub refuses a workflow a release straight
+            # on a commit once main's workflow files are no longer the same.
+            self.assertRegex(job, r"git/refs\" -X POST(.*\n)+?.*gh release create .*--verify-tag")
+            self.assertNotIn("--target", job)
+            # In the same job, last: one of its own waits for a runner again.
+            published, promotion = job.split("- name: Promote it to production\n")
+            self.assertIn("--draft=false", published)
+            self.assertNotIn("--prerelease=false", published)
+            self.assertNotIn("- name:", promotion)
+            # Only Moonframe's own is ever latest.
+            self.assertIn(f"--prerelease=false {latest} && break\n", promotion)
+            self.assertNotIn("\n  promote:\n", workflow)
+        # Homebrew installs production.
         for workflow in (self.RELEASE, self.PUBLISH_APPS):
-            self.assertIn("needs.promote.result == 'success'", self.job(workflow, "homebrew"))
-        self.assertRegex(self.job(self.RELEASE, "promote"), r"--latest\n")
-        self.assertIn("--latest=false", self.job(self.PUBLISH_APPS, "promote"))
-        self.assertIn("--latest=false", self.job(self.PRODUCT, "promote"))
+            self.assertIn("needs.publish.outputs.production == 'true'", self.job(workflow, "homebrew"))
+            self.assertIn("production: ${{ steps.promote.outputs.production }}", self.job(workflow, "publish"))
+
+    def test_a_promotion_refused_is_tried_again(self):
+        for workflow in (self.RELEASE, self.PUBLISH_APPS, self.PRODUCT):
+            for refusals, passes in ((0, True), (2, True), (3, False)):
+                with self.subTest(refusals), tempfile.TemporaryDirectory() as directory:
+                    result, edits, output = self.promote(workflow, directory, refusals=refusals)
+                    self.assertEqual(result.returncode == 0, passes, result.stderr)
+                    self.assertEqual(len(edits), min(refusals + 1, 3))
+                    if workflow is not self.PRODUCT:
+                        self.assertEqual(output, "production=true\n" if passes else "")
+
+    def promote(self, workflow, directory, released="", refusals=0):
+        """The step's own commands, with a `gh` that refuses the first edits."""
+        script = textwrap.dedent(self.job(workflow, "publish").split("- name: Promote it to production\n")[1].split("        run: |\n")[1])
+        root = Path(directory)
+        (root / "gh").write_text("""#!/bin/bash
+case "$1 $2" in
+    "release edit") echo "$@" >>"$DIR/edits"; (($(wc -l <"$DIR/edits") > REFUSALS)) ;;
+    *) printf '%s\\n' $RELEASED ;;
+esac
+""")
+        (root / "sleep").write_text("#!/bin/bash\n")
+        for name in ("gh", "sleep"):
+            (root / name).chmod(0o755)
+        for name in ("edits", "output"):
+            (root / name).touch()
+        result = subprocess.run(["bash", "-ec", script], capture_output=True, text=True, env={
+            **os.environ, "PATH": f"{directory}:{os.environ['PATH']}", "DIR": directory, "REFUSALS": str(refusals),
+            "RELEASED": released, "TAG": "v1.11.43", "GITHUB_REPOSITORY": "o/r", "GITHUB_OUTPUT": str(root / "output")})
+        return result, (root / "edits").read_text().splitlines(), (root / "output").read_text()
+
+    def test_a_product_released_again_keeps_only_its_own_tag(self):
+        """The step's own commands, with a `gh` that holds a tag and a release."""
+        step = self.job(self.PRODUCT, "publish")
+        script = textwrap.dedent(re.search(r"( +repo=\$GITHUB_REPOSITORY\n(?:.*\n)*? +diff -qr dist uploaded\n)", step)[1])
+        gh = textwrap.dedent("""\
+            #!/usr/bin/env bash
+            echo "$*" >> calls
+            case "$1 $2" in
+              "release view") [[ -f release ]] && cat release ;;
+              "release delete") rm release ;;
+              "api repos/o/r/git/ref/tags/moonmap-v1.2.3") [[ -f tag ]] && cat tag ;;
+              "api repos/o/r/git/refs")
+                [[ ! -f tag && "$*" == *"ref=refs/tags/moonmap-v1.2.3"* ]] || exit 1
+                for last; do :; done
+                echo "${last#sha=}" > tag ;;
+              "release create") [[ -f tag && ! -f release && "$*" == *--verify-tag* ]] && echo true > release ;;
+              "release download") cp -R dist uploaded ;;
+              *) exit 1 ;;
+            esac
+            """)
+        for tag, release, passes, made in (
+            (None, None, True, True),
+            ("abc", None, True, False),
+            ("abc", "true", True, False),
+            # Another commit's tag, or a release already out, is left alone.
+            ("def", None, False, True),
+            ("abc", "false", False, False),
+        ):
+            with self.subTest(tag=tag, release=release), tempfile.TemporaryDirectory() as root:
+                root = Path(root)
+                (root / "gh").write_text(gh)
+                (root / "gh").chmod(0o755)
+                (root / "dist").mkdir()
+                (root / "dist/moonmap.zip").write_text("app")
+                for name, content in (("tag", tag), ("release", release)):
+                    if content:
+                        (root / name).write_text(content + "\n")
+                run = subprocess.run(["bash", "-euo", "pipefail", "-c", script], cwd=root, capture_output=True, text=True, env=os.environ | {
+                    "PATH": f"{root}:{os.environ['PATH']}", "GITHUB_REPOSITORY": "o/r", "RELEASE_SHA": "abc",
+                    "APP": "moonmap", "VERSION": "1.2.3"})
+                calls = (root / "calls").read_text()
+                self.assertEqual(run.returncode == 0, passes, run.stderr)
+                self.assertEqual("git/refs -X POST" in calls, made)
+                self.assertEqual((root / "tag").read_text().strip(), tag or "abc")
+                self.assertEqual("release delete" in calls, release == "true")
+                if tag == "def":
+                    self.assertNotIn("release create", calls)
+                if release == "false":
+                    self.assertEqual((root / "release").read_text(), "false\n")
 
     def test_every_app_is_verified_before_it_is_published(self):
         """The step's own command, with a `gh` that finds one file forged."""
@@ -283,7 +397,7 @@ class Workflow(unittest.TestCase):
                 self.assertEqual(sorted((root / "seen").read_text().splitlines()), sorted(files))
 
     def test_the_sites_downloads_follow_every_release(self):
-        self.assertIn("needs.promote.result == 'success'", self.job(self.PUBLISH_APPS, "site"))
+        self.assertIn("needs.publish.outputs.production == 'true'", self.job(self.PUBLISH_APPS, "site"))
         for workflow, name in ((self.PUBLISH_APPS, "site"), (self.APPS, "site-products")):
             self.assertIn("gh workflow run site.yml", self.job(workflow, name))
         site = (ROOT / ".github/workflows/site.yml").read_text()
@@ -291,24 +405,14 @@ class Workflow(unittest.TestCase):
         self.assertLess(site.index("website/tools/downloads.py >>"), site.index("netlify deploy"))
 
     def test_an_older_release_never_replaces_a_newer_one(self):
-        script = textwrap.dedent(self.job(self.RELEASE, "promote").split("        run: |\n")[1])
         for released, promoted in (("v1.9.0 v1.11.42 apps-v1.12.0 v2.0.0-beta.1", True), ("", True),
                                    ("v1.11.42 v1.11.100", False), ("v1.12.1", False)):
             with self.subTest(released), tempfile.TemporaryDirectory() as directory:
-                gh = Path(directory, "gh")
-                gh.write_text("""#!/bin/bash
-case "$1 $2" in
-    "release view") echo '{"isDraft": false, "isPrerelease": true}' ;;
-    "release edit") echo "$@" >"$DIR/edit" ;;
-    *) printf '%s\\n' $RELEASED ;;
-esac
-""")
-                gh.chmod(0o755)
-                result = subprocess.run(["bash", "-ec", script], capture_output=True, text=True, env={
-                    **os.environ, "PATH": f"{directory}:{os.environ['PATH']}", "DIR": directory,
-                    "RELEASED": released, "TAG": "v1.11.43", "GITHUB_REPOSITORY": "o/r"})
-                self.assertEqual(result.returncode == 0, promoted, result.stderr)
-                self.assertEqual(Path(directory, "edit").exists(), promoted)
+                result, edits, output = self.promote(self.RELEASE, directory, released)
+                # It stays a beta, which is no failure: the apps still go out.
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(len(edits), int(promoted))
+                self.assertEqual(output, "production=true\n" if promoted else "")
 
     def test_every_job_that_reads_the_version_takes_it(self):
         package = (ROOT / ".github/workflows/package.yml").read_text()

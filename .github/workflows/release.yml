@@ -5,8 +5,8 @@ run-name: Release @ ${{ inputs.expected_sha || github.sha }}
 # on it (apps-v*). A change to one app alone, and to a product, is
 # release-apps.yml's. Each goes out as a beta, a GitHub prerelease, and is
 # promoted to production right after: the same files, no longer marked a
-# prerelease. To hold betas back, take the `promote` jobs out, here, in
-# publish-apps.yml and in release-product.yml.
+# prerelease. To hold betas back, take the `Promote it to production` steps out,
+# here, in publish-apps.yml and in release-product.yml.
 #
 # The version is the manifests' first two numbers and this workflow's run
 # number (scripts/release/stamp-version.py), so nobody bumps one to release.
@@ -32,7 +32,7 @@ permissions: {}
 
 # One at a time, never cancelled half-way through publishing. Of the merges
 # that land meanwhile only the newest waits, and releases what they all did.
-# A merge by anyone but the owner releases nothing (`audit`), so its run stays
+# A merge by anyone but the owner releases nothing (`validate`), so its run stays
 # out of the way of the owner's that waits.
 concurrency:
   group: release${{ github.triggering_actor != 'penso' && format('-{0}', github.run_id) || '' }}
@@ -43,31 +43,14 @@ defaults:
     shell: bash
 
 jobs:
-  audit:
-    name: Workflow security
+  validate:
+    name: Validate the request
     if: >-
       github.repository == 'moonframehq/moonframe' &&
       github.ref == 'refs/heads/main' &&
       github.actor == 'penso' && github.triggering_actor == 'penso'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
-        with:
-          advanced-security: false
-          online-audits: false
-
-  validate:
-    name: Validate the request
-    needs: audit
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
     permissions:
       contents: read
     outputs:
@@ -84,6 +67,13 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
+      # Here rather than in a job before this one: each job of a release waits
+      # for a runner of its own, for minutes when many pull requests are open.
+      - name: Audit the workflows
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          advanced-security: false
+          online-audits: false
       - id: validate
         name: Find what to release, at a version not released yet
         env:
@@ -498,6 +488,8 @@ jobs:
     permissions:
       contents: write # create the tag and the release
       attestations: read # verify the attestations before publishing
+    outputs:
+      production: ${{ steps.promote.outputs.production }}
     env:
       VERSION: ${{ needs.validate.outputs.version }}
       RELEASE_SHA: ${{ needs.validate.outputs.sha }}
@@ -548,44 +540,39 @@ jobs:
           (cd uploaded && sha256sum --check --strict SHA256SUMS)
           [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" --jq .object.sha)" == "$RELEASE_SHA" ]]
           gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false
-
-  # The beta is out; make the same files the production release.
-  promote:
-    name: Promote Moonframe to production
-    needs: [validate, publish]
-    if: "!cancelled() && needs.publish.result == 'success'"
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    environment: release
-    permissions:
-      contents: write # take the prerelease mark off
-    steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
+      # The beta is out; make the same files the production release. Here and not
+      # a job of its own, which waited minutes for a runner to do seconds of work.
+      - name: Promote it to production
+        id: promote
+        env:
           TAG: v${{ needs.validate.outputs.version }}
         run: |
           set -euo pipefail
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease |
-            jq -e '.isDraft == false and .isPrerelease'
           # Checked here too: re-running a failed job does not run `validate`
           # again, and a newer release may be in production by then.
           released=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
             --jq '.[] | select((.draft or .prerelease) | not) | .tag_name')
           newest=$(printf '%s\n' "$released" "$TAG" | grep -xE 'v[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n 1)
           if [[ "$newest" != "$TAG" ]]; then
-            echo "::error::$newest is already in production: $TAG stays a beta"
-            exit 1
+            echo "::warning::$newest is already in production: $TAG stays a beta"
+            exit 0
           fi
-          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest
+          # Tried again here: a re-run of this job stops at the release being out.
+          for try in 1 2 3; do
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest && break
+            [[ $try != 3 ]] || exit 1
+            sleep 10
+          done
+          echo "production=true" >> "$GITHUB_OUTPUT"
 
   # Points moonframehq/homebrew-tap's cask at the published disk image, through
   # that repository's deploy key, which only the homebrew environment holds.
   # Only for a notarized disk image, once it is in production.
   homebrew:
     name: Homebrew
-    needs: [validate, promote]
+    needs: [validate, publish]
     if: >-
-      !cancelled() && needs.promote.result == 'success' &&
+      !cancelled() && needs.publish.outputs.production == 'true' &&
       needs.validate.outputs.macos_signed == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
