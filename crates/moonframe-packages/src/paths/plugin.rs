@@ -99,8 +99,9 @@ impl Folders {
         let roots = needed
             .iter()
             .fold(roots, |roots, folder| roots.trusting(folder));
-        let roots = packages::allow_replacing(roots, &theirs, &needed);
-        self.with_shipped(packages::allow_replacing(roots, own, &picked))
+        let shipped = self.shipped();
+        let roots = packages::allow_replacing(roots, &theirs, &needed, &shipped);
+        self.with_shipped(packages::allow_replacing(roots, own, &picked, &shipped))
     }
 }
 

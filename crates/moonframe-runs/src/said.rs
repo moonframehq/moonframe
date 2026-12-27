@@ -14,6 +14,9 @@ use {
 
 /// The most letters of what was typed that make a name.
 const NAME: usize = 80;
+/// What was heard is let go this often, and read again out of the logs that
+/// still matter: they are few, and it would grow for as long as the app runs.
+const AFRESH: i64 = 86_400_000;
 
 /// One log, read on from where it was left.
 struct Heard {
@@ -26,6 +29,8 @@ struct Heard {
 pub(crate) struct Said {
     logs: HashMap<PathBuf, Heard>,
     talk: Talk,
+    /// When it began to listen, last.
+    since: i64,
 }
 
 #[derive(Serialize)]
@@ -81,6 +86,12 @@ impl Said {
     /// What was said in the `days` before `now`, as JSON text.
     pub(crate) fn write(&mut self, logs: &mut Logs, now: i64, days: i64) -> Told {
         let from = now - days * 86_400_000;
+        if now - self.since > AFRESH {
+            *self = Self {
+                since: now,
+                ..Self::default()
+            };
+        }
         self.read(logs, from);
         logs.read(from);
         let mut transcript = self.talk.transcript();
@@ -228,5 +239,9 @@ mod tests {
         let later = said.write(&mut logs, now + 2 * 86_400_000, 1);
         assert_eq!(later.messages, 0);
         assert!(!later.text.contains("/code/app"), "{}", later.text);
+        // Nor is what a log that is gone said kept for as long as the app runs.
+        fs::remove_file(&log).unwrap();
+        said.write(&mut logs, now + 3 * 86_400_000 + 1, 1);
+        assert!(said.talk.transcript().messages.is_empty() && said.logs.is_empty());
     }
 }

@@ -239,15 +239,20 @@ pub fn approve(
     super::consent::choose(contents, user, yes, &mut super::consent::ask_in_terminal())
 }
 
-/// Whether an installed package may use its own of the app's components
-/// `names`, which nobody was asked about: a no leaves the app's in use.
+/// Whether an installed package may use its own of the app's components and
+/// mods `names`, which nobody was asked about: a no leaves the app's in use.
 fn agree(names: &[String], yes: bool) -> Result<bool, String> {
     if names.is_empty() || yes {
         return Ok(true);
     }
-    println!("This package has its own of components the app draws, not used so far:");
+    println!("This package has its own of what the app draws or trusts, not used so far:");
     for name in names {
-        println!("  components/{}", super::printable(name));
+        let dir = if name.contains('/') {
+            ""
+        } else {
+            "components/"
+        };
+        println!("  {dir}{}", super::printable(name));
     }
     println!("In place of the app's, they can do all the app itself can.");
     if !io::stdin().is_terminal() {

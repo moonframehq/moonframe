@@ -131,6 +131,15 @@ impl Rows {
         made
     }
 
+    /// When the row before the last of the first `said` began. Those that began
+    /// at one time are said as one.
+    pub fn before(&self, talk: &Talk, said: usize) -> Option<i64> {
+        let begun = |row: &Row| talk.lines[row.first()].at;
+        let last = begun(self.rows.get(said.checked_sub(1)?)?);
+        let before = self.rows.partition_point(|row| begun(row) < last);
+        Some(begun(&self.rows[before.checked_sub(1)?]))
+    }
+
     /// How many rows have begun by `at`: the first so many.
     pub fn said(&self, talk: &Talk, at: i64) -> usize {
         self.rows

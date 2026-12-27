@@ -402,21 +402,15 @@ impl TalkView {
     }
 
     fn key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let by = |rows: isize| self.said.saturating_add_signed(rows);
-        let to = |view: &Self, said: usize| {
-            let rows = &view.made.rows.rows;
-            let row = rows.get(said.checked_sub(1)?)?;
-            Some(view.made.talk.lines[row.first()].at)
-        };
         match event.keystroke.key.as_str() {
             "space" => self.play(!self.is_playing(), cx),
             // From message to message.
             "left" => {
-                let at = to(self, by(-1)).unwrap_or(self.made.talk.from);
-                self.seek(at, cx);
+                let at = self.made.rows.before(&self.made.talk, self.said);
+                self.seek(at.unwrap_or(self.made.talk.from), cx);
             },
-            "right" => match to(self, by(1)) {
-                Some(at) => self.seek(at, cx),
+            "right" => match self.made.rows.rows.get(self.said) {
+                Some(row) => self.seek(self.made.talk.lines[row.first()].at, cx),
                 None => self.live(cx),
             },
             "home" => self.seek(self.made.talk.from, cx),

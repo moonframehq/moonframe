@@ -44,6 +44,8 @@ struct Layer {
     plugin: Option<Grants>,
     /// For a package.
     replaces: Replaces,
+    /// The mods an installed package may not bring ([`Roots::withholding`]).
+    withheld: BTreeSet<String>,
     /// The user's own folder, or a profile's: where they and agents write.
     user: bool,
 }
@@ -142,6 +144,7 @@ impl Layer {
             plugin: (role == Role::Package).then(Grants::default),
             role,
             replaces: Replaces::These(BTreeSet::new()),
+            withheld: BTreeSet::new(),
             user: false,
         }
     }
@@ -193,7 +196,11 @@ impl Layer {
             // it. Nor a `settings-` name: providers trust an app's Settings
             // pages by name, and a package installed before the app had one
             // was never asked about it.
-            Role::Package => !crate::chat_window(name) && !name.starts_with("settings-"),
+            Role::Package => {
+                !crate::chat_window(name)
+                    && !name.starts_with("settings-")
+                    && !(self.plugin.is_some() && self.withheld.contains(name))
+            },
             // Every app gets the Developer tools: they show only in
             // Developer Mode, and are how its Luau is changed as it runs.
             // Keeping the sparkle keeps the window it opens.
@@ -352,6 +359,20 @@ impl Roots {
         for layer in &mut self.layers {
             if layer.role == Role::Package && layer.path == folder {
                 layer.replaces.clone_from(replaces);
+            }
+        }
+        self
+    }
+
+    /// These roots with the package at `folder` bringing none of the `mods`:
+    /// the app trusts what goes by their names, and the user was not asked. One
+    /// that is a part of the app ([`Roots::trusting`]) brings them still.
+    #[must_use]
+    pub fn withholding(mut self, folder: &Path, mods: &BTreeSet<String>) -> Self {
+        let folder = std::path::absolute(folder).unwrap_or_else(|_| folder.to_owned());
+        for layer in &mut self.layers {
+            if layer.role == Role::Package && layer.path == folder {
+                layer.withheld.clone_from(mods);
             }
         }
         self

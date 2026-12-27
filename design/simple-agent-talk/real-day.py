@@ -127,7 +127,7 @@ def main():
                 one["helper"] = True
                 one[end] = root(one[end])
 
-    at = float(sys.argv[3]) * 60 if len(sys.argv) > 3 else said[-1]["t"]
+    at = float(sys.argv[3]) * 60 if len(sys.argv) > 3 else said[-1]["t"] if said else (day["at"] - day["from"]) / 60000
     start = datetime.fromtimestamp(day["from"] / 1000)
     made = {"at": at, "from": start.hour * 60 + start.minute, "projects": projects, "people": people, "said": said}
     source = Path(__file__).with_name("real-day.luau").read_text()

@@ -53,7 +53,7 @@ use {
     serde::{Deserialize, Serialize},
     source::Source,
     std::{
-        collections::BTreeMap,
+        collections::{BTreeMap, BTreeSet},
         fs,
         io::ErrorKind,
         path::{Path, PathBuf},
@@ -365,6 +365,37 @@ const COMPONENTS: &str = "components";
 /// of that name has every right they have.
 const DRAWN: &str = "drawn/";
 
+/// How [`writers_over`] lists a mod that an app's provider trusts only as the
+/// app's shell mounts it (`agents#shown`), by its name. Before these were
+/// asked about, a package that brought one was not, so the answer is kept
+/// ([`replaced`]) and the app's own is used without it.
+const MOUNTED: &str = "mounted/";
+
+/// The mods the providers of the app folder `app` trust so, and by no other name.
+fn mounted(app: &Path) -> BTreeSet<String> {
+    let files = fs::read_dir(app.join("providers")).into_iter().flatten();
+    let mut found = BTreeSet::new();
+    for file in files.flatten() {
+        let Ok(text) = fs::read_to_string(file.path().join("provider.toml")) else {
+            continue;
+        };
+        let Ok(manifest) = text.parse::<toml::Table>() else {
+            continue;
+        };
+        let settings = manifest.get("settings").and_then(toml::Value::as_table);
+        let names: Vec<&str> = GATE_KEYS
+            .iter()
+            .filter_map(|key| settings?.get(*key)?.as_array())
+            .flatten()
+            .filter_map(toml::Value::as_str)
+            .collect();
+        let alone = names.iter().filter_map(|name| name.split_once('#'));
+        let alone = alone.filter(|(name, _)| !names.contains(name));
+        found.extend(alone.map(|(name, _)| name.to_owned()));
+    }
+    found
+}
+
 /// The components in the app folder `app`, as [`DRAWN`].
 fn drawn(app: &Path) -> Vec<String> {
     let files = fs::read_dir(app.join("components")).into_iter().flatten();
@@ -538,6 +569,8 @@ pub fn writers_over(user: &Path, shipped: &[PathBuf]) -> Vec<String> {
         })
         .collect();
     writers.extend(apps.iter().flat_map(|app| drawn(app)));
+    let mounted = apps.iter().flat_map(|app| mounted(app));
+    writers.extend(mounted.map(|name| format!("{MOUNTED}{name}")));
     writers.sort();
     writers.dedup();
     writers

@@ -218,3 +218,18 @@ fn a_mod_may_give_parents_without_end_or_a_time_without_one() {
     assert_eq!(chat(1), talk.lines[1].to);
     assert_eq!((talk.from, talk.at), (0, LONGEST));
 }
+
+#[test]
+fn stepping_back_leaves_all_that_was_said_at_one_time() {
+    let talk = talk(vec![
+        said(1, "you", "mail", "prompt".into(), "a"),
+        said(2, "mail", "crew", "message".into(), "b"),
+        said(2, "crew", "mail", "message".into(), "c"),
+        said(2, "mail", "you", "reply".into(), "d"),
+    ]);
+    let rows = Rows::new(&talk, Shown::default());
+    let back = rows.before(&talk, rows.rows.len()).unwrap();
+    assert_eq!((back, rows.said(&talk, back)), (MINUTE, 1));
+    assert_eq!(rows.before(&talk, 1), None);
+    assert_eq!(rows.before(&talk, 0), None);
+}

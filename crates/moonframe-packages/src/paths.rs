@@ -455,7 +455,12 @@ impl Folders {
                 // What a bundle brings is part of its app.
                 let roots = (shipped.iter()).fold(roots, |roots, folder| roots.trusting(folder));
                 let roots = packages::permissions::granted(roots, &own, running.as_deref());
-                self.with_shipped(packages::allow_replacing(roots, &own, &packages))
+                self.with_shipped(packages::allow_replacing(
+                    roots,
+                    &own,
+                    &packages,
+                    &self.shipped(),
+                ))
             },
             (user, _) => {
                 let packages = user
@@ -470,7 +475,7 @@ impl Folders {
                 match user {
                     Some(user) => {
                         let roots = packages::permissions::granted(roots, user, None);
-                        packages::allow_replacing(roots, user, &packages)
+                        packages::allow_replacing(roots, user, &packages, &self.shipped())
                     },
                     None => roots,
                 }
