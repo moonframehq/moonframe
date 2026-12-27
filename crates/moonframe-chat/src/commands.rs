@@ -134,17 +134,7 @@ fn prompt(message: &Value, context: Option<&str>) -> Result<Command, String> {
         .get("prompt")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    if text.trim().is_empty() {
-        return Err("nothing to send".to_owned());
-    }
-    if text.len() > MAX_PROMPT {
-        return Err(format!("a prompt is at most {MAX_PROMPT} bytes"));
-    }
-    let text = match context {
-        Some(context) => moonframe_chat_view::frame(context, text),
-        None => text.to_owned(),
-    };
-    let attachments = message
+    let attachments: Vec<Attachment> = message
         .get("files")
         .and_then(Value::as_array)
         .into_iter()
@@ -154,6 +144,16 @@ fn prompt(message: &Value, context: Option<&str>) -> Result<Command, String> {
             path: path.to_owned(),
         })
         .collect();
+    if text.trim().is_empty() && attachments.is_empty() {
+        return Err("nothing to send".to_owned());
+    }
+    if text.len() > MAX_PROMPT {
+        return Err(format!("a prompt is at most {MAX_PROMPT} bytes"));
+    }
+    let text = match context {
+        Some(context) => moonframe_chat_view::frame(context, text),
+        None => text.to_owned(),
+    };
     Ok(typed(text, attachments))
 }
 

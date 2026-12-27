@@ -36,6 +36,7 @@ mod sent_state;
 mod slot;
 mod suggest;
 mod text;
+mod waiting;
 mod windows;
 // keep-sorted end
 
@@ -54,6 +55,7 @@ pub use {
     history::{ViewSample, ViewWork, causal},
     incremental::{PreparedCatalogue, PreparedShell, ShellLoader, ShellReload},
     preview::InertView,
+    waiting::{TabsJob, WaitingTabs},
 };
 pub(crate) use {scope::read_style, sent_state::SentState};
 
@@ -132,8 +134,7 @@ pub struct Workspace {
     /// Only live windows may postpone a mod that waits to be mounted. Keep each
     /// layer's source from this reload so first use never has to reopen its file.
     defer_entries: bool,
-    deferred: BTreeMap<String, Vec<(PathBuf, String)>>,
-    activated: BTreeSet<String>,
+    waiting: waiting::Waiting,
     /// Each component's live preview, by its module name: `demo:<name>`.
     demos: BTreeMap<String, Slot>,
     /// Mod and component instances drawn in the last render, by key
@@ -475,8 +476,7 @@ impl Workspace {
             shell: Slot::default(),
             mods: BTreeMap::new(),
             defer_entries: !demos_shown,
-            deferred: BTreeMap::new(),
-            activated: BTreeSet::new(),
+            waiting: waiting::Waiting::default(),
             demos: BTreeMap::new(),
             instances: BTreeMap::new(),
             luau: crate::luau_mount::Mounts::default(),

@@ -49,7 +49,7 @@ return mod<<State>> {
 		local attached: any = {
 			element = 'text.status-text "⎇ main +29"',
 			at = "app/mods/status/main.luau:33",
-			report = 'Selected in Moonframe (View > Inspect Element):\n  element: text.status-text "⎇ main +29"',
+			report = 'Selected in Moonframe (Developer > Inspect Element):\n  element: text.status-text "⎇ main +29"',
 		}
 		return previous
 			or { open = true, text = "", reply = "", count = 2, runs = runs, expanded = expanded, attached = attached, copied = false }

@@ -43,6 +43,8 @@ struct Session {
     entries: Entries,
     app: Entity<MoonframeApp>,
     folders: Folders,
+    /// Done once, while the user is asked.
+    meanwhile: RefCell<Option<Box<dyn FnOnce()>>>,
     _dirs: [tempfile::TempDir; 3],
 }
 
@@ -92,6 +94,7 @@ fn start(shell: &str, cx: &mut TestAppContext) -> Session {
         entries,
         app,
         folders,
+        meanwhile: RefCell::default(),
         _dirs: [dir, user, plugin],
     }
 }
@@ -112,6 +115,9 @@ impl Session {
             cx.run_until_parked();
             if cx.has_pending_prompt() {
                 asked = true;
+                if let Some(meanwhile) = self.meanwhile.take() {
+                    meanwhile();
+                }
                 cx.simulate_prompt_answer(press);
             }
             std::thread::sleep(Duration::from_millis(5));
@@ -307,6 +313,20 @@ async fn a_changed_plugin_that_reaches_out_asks_whichever_is_named(cx: &mut Test
     // As it was loaded, it is no part of another's business.
     let (told, asked) = session.run(cx, "reload", "No");
     assert!(told["text"].is_string() && !asked, "{told}");
+    // One edited while the user is asked is not what they agree to.
+    for command in ["reload", "turn_off"] {
+        fs::write(provider.join("run"), format!("before {command}")).unwrap();
+        let run = provider.join("run");
+        let edit = move || fs::write(run, "while asked").unwrap();
+        *session.meanwhile.borrow_mut() = Some(Box::new(edit));
+        let (told, asked) = session.run(cx, command, "Yes");
+        let error = told["error"].as_str().unwrap_or_default();
+        assert!(
+            asked && error.contains("files changed"),
+            "{command}: {told}"
+        );
+        assert!(session.runs(cx), "{command}");
+    }
     for (command, runs) in [("reload", "two"), ("turn_off", "three")] {
         fs::write(provider.join("run"), runs).unwrap();
         let (told, asked) = session.run(cx, command, "Yes");

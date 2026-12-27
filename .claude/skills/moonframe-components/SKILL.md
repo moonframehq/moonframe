@@ -84,7 +84,7 @@ for the API, limits, caller identity and build policies.
 | `ui.map { pins = { { lat = 37.79, lon = -122.40, label = "1" } } }` | a street map from a tile provider with numbered pins and routes over it; drag pans, the wheel, a pinch, a two-finger double tap, a double click and its buttons zoom, and two fingers turn it (it settles on north within a few degrees); without `center`/`zoom` it frames the pins and routes. With `glide`, a new `center`, `zoom` or `bearing` eases the map there. Tiles come only from the listed providers, cached under the cache folder; the provider's credit shows in the corner. Built with the `map` feature (the starter and sealed apps using it have it; elsewhere it marks its spot) | `provider` (`openstreetmap`, the default, and `carto-light` `carto-dark` `carto-voyager` `esri-streets` need no key, nor do `vector-liberty` `vector-positron` `vector-streets` `vector-dark` `vector-graphite`, vector tiles drawn on the GPU by gpui-maps in builds with the `map-vector` feature; `stadia-smooth` `stadia-smooth-dark` `maptiler-streets` `mapbox-streets` `thunderforest-transport` need `key`), `center = { lat, lon }`, `zoom`, `bearing` (the compass direction up the box, degrees clockwise from north; a new one turns the map where it stands, so feed `move`'s back in and a compass shown while it is not 0 sets it to 0 on a click), `pins` (each `lat`, `lon`, `label` up to 3 characters or `icon`, `color`, `shape` `dot` `disc` `balloon`, `selected`, `pulse` (a halo breathes out of it: where the user is), `msg`), `routes` (each `points` flat lat, lon pairs drawn as they are, or `via` stops and `mode` `walk` `bike` `car` routed along streets by routing.openstreetmap.de; `color`, `stroke`, `dashed`; the style's `color` otherwise), `routed` (sent with `route`, `seconds`, `meters` when a `via` route is found or `routed`/`to` changes), `move` (sent with `lat`, `lon`, `zoom`, `bearing` after the user moves it, as they go), `select` (sent with `pin`, its index, on a click), `locate` (draws a "Go to My Location" button under the zoom buttons, sent with `zoom` on a click; find the place and give it as `center`), `to`, `width`, `height`, `grow` |
 | `ui.video { source = "camera", white = 4095 }` | live frames from another process, from a ring in shared memory, in a 16-bit colour-managed native view that fills its space (macOS, the `video` feature); nothing draws over it, so `guides` draws crop frames and lines in the picture. `source`, `id`, `zoom`, `center`, `filter` (`auto` `nearest` `linear`), `color` (`srgb` `display-p3` `rec709` `rec2020` `rec2100-pq` `rec2100-hlg` `linear-srgb` `linear-p3` `none`), `extended`, `black`, `white`, `gain`, `gamma`, `guides`, `probe`, `stats`, `probed`, `width`, `height`. Most apps want `video-viewer`; see `docs/video.md` |
 | `ui.machine { name = "default" }` | a Sheprd virtual machine's screen, live (Linux and macOS), captured only while it shows and redrawn only when the picture changes; with `control = true` clicks, drags, the wheel and (once clicked) keys go to the guest, and the host outlines it in the accent with a label saying so, which no mod can hide. Typed text reaches the guest through `sheprd machine type`, whose command line other users of the computer can list while it runs: on a shared computer, don't type secrets into a guest this way. Most apps want `machine-screen` | `name`, `host` (another computer's), `control`, `fit` (`contain` `cover`), `fps` (0.2 to 10, default 10), `status` (sent with `state` = `connecting`, `live` or `unavailable` added, `reason` when unavailable, `width` and `height` when live), `id`, `to`, `width`, `height`, `grow` |
-| `ui.agent_map { id = "map", data = json, group = "project", days = 2 }` | agent sessions over time, laid out and drawn in Rust for thousands of them: a bubble each, sized by the time it worked, in a circle for each group, joined to the one that started it, curves between those that wrote to each other in the last two hours, and a timeline to drag or play. Scroll pans, a pinch or ⌘-scroll zooms, a click picks. Panning, scrubbing and playing run no Luau: the mod hears `{ now }`, what to show beside it, at most five times a second, `{ selected = id or false }` and `{ playing }`. `film` saves the days shown as an .mp4 of at most 15 seconds to share (macOS). Built with the `agent-map` feature (`app.capabilities["agent-map"]` says so; elsewhere, and on Rune, it marks its spot) | `data` (JSON text or its parts, `AgentMapProps` in the types has its shape), `group` (`project`, `app`, `host`), `days`, `only` (a group), `selected` (a session), `playing`, `speed` (times the usual, all the days in a minute), `stale` (each new one sends `{ look = stale }`, once the map is on screen: ask the provider for `data` then), `camera` (`live`, `fit` or `zoom_by`, acted on with each new `seq`), `film` (`to` a save panel's answer, `names`, a new `seq` for each; the mod hears `{ film = { progress } }`, then its `path` or `error`), `id`, `class`, `style` |
+| `ui.agent_map { id = "map", data = json, group = "project", days = 2 }` | agent sessions over time, laid out and drawn in Rust for thousands of them: a bubble each, sized by the time it worked, in a circle for each group, joined to the one that started it, curves between those that wrote to each other in the last two hours, and a timeline to drag or play. Scroll pans, a pinch or ⌘-scroll zooms, a click picks. Panning, scrubbing and playing run no Luau: the mod hears `{ now }`, what to show beside it, at most five times a second, `{ selected = id or false }` and `{ playing }`. `show = "list"` lists what the agents, their sub-agents and the user said to each other instead, with one chat as a sequence, filters and a replay of the day; it takes `talk`, `hidden` and `stale`, and the mod hears `{ hidden }` when the filters change. `film` saves the days shown as an .mp4 of at most 15 seconds to share (macOS). Built with the `agent-map` feature (`app.capabilities["agent-map"]` says so; elsewhere, and on Rune, it marks its spot) | `show` (`map`, `list`), `talk` and `hidden` (for the list), `data` (JSON text or its parts, `AgentMapProps` in the types has its shape), `group` (`project`, `app`, `host`), `days`, `only` (a group), `selected` (a session), `playing`, `speed` (times the usual, all the days in a minute), `stale` (each new one sends `{ look = stale }`, once the map is on screen: ask the provider for `data` then), `camera` (`live`, `fit` or `zoom_by`, acted on with each new `seq`), `film` (`to` a save panel's answer, `names`, a new `seq` for each; the mod hears `{ film = { progress } }`, then its `path` or `error`), `id`, `class`, `style` |
 | `ui.diagram { id = "flow", document = { nodes = {...}, edges = {...} } }` | a diagram drawn in Rust in the theme's colors and font: boxes, rounded boxes, pills, diamonds, circles, cylinders, notes and text, joined by orthogonal edges with heads, in groups; or a sequence diagram. Nodes without a place are laid out in layers (`direction` down, up, right or left), and a new document keeps what stayed where it was; placed ones (`x`, `y`, `w`, `h`, as an editor's) stay put. Scroll pans, a pinch or ⌘-scroll zooms. With `mode = "edit"` (the default with `shapes`) a click selects (shift adds, a drag on empty space draws a marquee), a drag moves with snapping guides, corners resize, the blue ports connect, a double click edits the label, and a `tool` draws new nodes; it never changes the document itself but tells the mod each edit (`selected`, `moved`, `resized`, `created`, `connected`, `deleted`, `edited`; `opened` on a double click in `view` mode; `zoom`, `tool`; `pin` and `spots` for `pins`). Built with the `diagram` feature (the starter has it; `app.capabilities.diagram` says so; elsewhere, and on Rune, it marks its spot). The `diagram` component is the same canvas in Luau | `mermaid` or `dot` (Mermaid flowchart, sequence, state, class and ER diagrams, or Graphviz DOT, parsed in Rust; text that does not parse shows why), `shapes` and `links` (the `diagram` component's document) or `document` (`kind` `flow` or `sequence`, `direction`, `nodes` each `id`, `label`, `sublabel`, `kind`, `tone`, `fill`, `group`, `x`/`y`/`w`/`h`; `edges` each `from`, `to`, `label`, `kind` `solid` `dashed` `dotted` `thick` `invisible`, `start`/`end` `none` `arrow` `open` `circle` `cross` `triangle` `diamond` `hollow-diamond`, `tone`; `groups` each `id`, `label`, `parent`; a sequence's `messages` each `from`, `to`, `label`, `kind` `sync` `async` `reply`, and `notes` each `over`, `text`, `before`), `mode`, `tool`, `selected`, `highlight`, `pins` (each `id`, `label`, `tone`, `about` node ids: a numbered circle on each, a click tells `{ pin = id }`), `pinned` (the pin whose card you float over the view: its nodes come into view and `{ spots = { id, x, y, w, h, width, height } }` says where they are, `{ spots = { id } }` while they move; a new `pinned_seq` opens it again) (ids drawn in the accent), `camera` (`fit`, `keep_fit` (fits again unless the user panned or zoomed since), `zoom` or `zoom_by`, acted on with each new `seq`), `scroll = "focus"` (pans only after a click inside, in a page that scrolls), `export = { format = "png" | "svg", seq }` (writes the diagram in the app's colors to the share folder, once a big document is laid out, and sends `{ exported = { path, format, seq } }`, for `app:share`, or `{ exported = { error, format, seq } }`; with `to`, the path a save panel (`app:pick`) just answered with, it is written there, once per answer; `format = "mermaid"` writes no file and sends its `text`, for the `copy` of a control the user clicks; each export writes a file of its own, and one waiting when the document changes, or asked of text that does not parse, is answered with its `error`) (⌘C in the diagram copies it as Mermaid: the user's action, not a mod's), `id`, `class`, `style` |
 | `ui.web_view { id = "plan", folder = "../web", data = {...} }` | a page this package brings (its folder's `index.html`), for what Luau can't draw and a web app can, such as an editor or a chart library; it talks with the mod showing it. Built with the `web-view` feature on macOS (the starter has it; `app.capabilities["web-view"]` says so: draw something else without it). The page is sandboxed: scripts, styles and pictures from its folder only, no network, no fonts from files. See "A page of your own" in the moonframe skill for its side | `id`, `folder` (relative to this Luau file, inside its package), `data` (what the page hears, again when it changes), `outline` (what it shows, in words, for an agent's `look`), `reload` (a new value loads the page again), `class`, `style`; what the page sends arrives as `{ page = id, data = ... }` |
 | `ui.html { id = "brief", html = state.html, link = { type = "open" } }` | an HTML document laid out by litehtml off the UI thread and drawn by the host in GPUI on every platform: tables, flex and grid, borders, gradients, `@media` and `prefers-color-scheme` (following the theme, or `dark`), in the theme's font unless the document sets one; it scrolls, a drag selects, ⌘C copies and ⌘A selects all. No JavaScript, no network (only `data:` pictures show; a remote one draws its alt text), no outside stylesheets; a document over 2 MiB, 16,384 elements or 256 levels deep shows as plain text. An `http` or `https` link opens in the system browser; any other link (`note:Inbox`, `mailto:`, an app's own scheme; never `javascript:`, `file:`, `data:`, `blob:` or `about:`) is the `link` message, with `url` added, so the app opens it; a relative link does nothing. For a designed report or a briefing a mod writes; `ui.document` is the sealed native web view, `ui.markdown` the themed text. Built with the `html` feature (the starter has it; `app.capabilities.html` says so; elsewhere it marks its spot) | `html` (the document or a fragment), `font` (a family), `size` (pixels, else 14), `dark`, `link`, `id`, `class`, `style` |
@@ -483,6 +483,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`board-threads`](#board-threads) | Data | Inside `diagram-board` only, or a view of your own of a board. |
 | [`chat-actions`](#chat-actions) | Data | `agent-chat` draws it; use it under the field of a chat of your own. In a small window `chat-box` has its own. |
 | [`chat-box`](#chat-box) | Data | `agent-chat { compact = true }` draws it; use it for a chat of your own in a small window. For a box with the agent's name and larger controls use `composer`. |
+| [`chat-commands`](#chat-commands) | Data | Inside `agent-chat` only, or a message box of your own on the `chat` provider. |
 | [`chat-controls`](#chat-controls) | Data | Under the composer of an agent conversation from `app.chat`, or where a mod starts one with a model the user picks; `agent-chat` draws it already. For one choice of your own use `dropdown`; for a page of settings use `settings-row`. |
 | [`chat-copy`](#chat-copy) | Data | Around a message of a chat of your own, the user's or the agent's; `agent-chat` has it already. For a command, a link or a path to copy use `copy-field`; for reply, edit and reactions on a message use `message-actions`. |
 | [`chat-earlier`](#chat-earlier) | Data | Inside `agent-chat` only, or a transcript of your own look in an instance of its own. |
@@ -498,6 +499,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`chat-pulls`](#chat-pulls) | Data | A chat of your own on the `chat` provider; `agent-chat` draws it already. |
 | [`chat-question`](#chat-question) | Data | A permission in `app.chat`'s view that carries a `question`; `agent-chat` draws it already. For a yes/no permission use the permission's options as buttons; for a form of your own use `form-grid`. |
 | [`chat-rows`](#chat-rows) | Data | Inside `agent-chat` only, or a transcript of your own look. |
+| [`chat-shell`](#chat-shell) | Data | A `shell` row of a chat view; `agent-chat` draws it already. For a command an agent ran use `tool-group`; for a live terminal `ui.terminal`. |
 | [`chat-status`](#chat-status) | Data | Under a conversation of your own drawn from `app.chat`; `agent-chat` draws it already. |
 | [`chat-suggested`](#chat-suggested) | Data | A chat of your own whose shell hears `app/suggested`; `agent-chat` draws it already. For what the chat's agent suggests use `chat-next`. |
 | [`chat-tool-ask`](#chat-tool-ask) | Data | `agent-chat` draws it over the composer; elsewhere, for a chat of `app.chat` whose `host.tools.asks` has some. |
@@ -655,6 +657,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`listing-comfortable`](#listing-comfortable) | Lists | Inside `listing` only, which switches to it. |
 | [`listing-console`](#listing-console) | Lists | Inside `listing` only, which switches to it. |
 | [`listing-data`](#listing-data) | Lists | Inside `listing` and `listing-card` only, or a listing of your own look. |
+| [`listing-threads`](#listing-threads) | Lists | Inside `listing` only, in its comfortable look. |
 | [`mail-row`](#mail-row) | Lists | Each row of an inbox of your own design (a whole one, with filters, an open message and keys, is `listing`); stack them in a `ui.list` (rows of one height) or a scrolling column, under `segmented` category tabs. For tasks use `task-row`; for pull requests use `pr-row`; for a plain selectable row use `list`; for the open message's header use `message-header`. |
 | [`member-list`](#member-list) | Lists | Show who is in a channel, workspace or team alongside a conversation. Pass `groups` for role sections (Admins, Members) or flat `members` to auto-group into Online and Offline. Use `member-row` for a standalone row. |
 | [`member-row`](#member-row) | Lists | List people in a right-hand member sidebar, channel roster, DM switcher or search results. Group several with `member-list`; show full details on click with `profile-card`. |
@@ -2634,6 +2637,18 @@ local chat_box = use "chat-box"
 chat_box { typed = true, usage = { cost = "$0.10", percent = 7, text = "14.1k / 200k" } }
 ```
 
+#### `chat-commands`
+
+**Chat Commands.** The functions behind a chat's message box: the agent's slash commands that complete `/word`, their menu and keys, and the line that says what `!` does.
+
+**When:** Inside `agent-chat` only, or a message box of your own on the `chat` provider.
+
+```lua
+local chat_commands = use "chat-commands"
+
+chat_commands { shows = true }
+```
+
 #### `chat-controls`
 
 **Chat Controls.** What an agent's chat runs with: dropdowns for its mode, model, effort and other settings, and a button for whether it asks before acting. Works on a running chat and on one not started yet.
@@ -2923,7 +2938,7 @@ chat_question { id = "example", permission = { id = 1, question = { header = "Ta
 
 #### `chat-rows`
 
-**Chat Rows.** The functions that read the rows of a conversation: which draws a diagram's card, which came before, and the slash commands a draft completes; it draws nothing.
+**Chat Rows.** The functions that read the rows of a conversation: which draws a diagram's card and which came before; it draws nothing.
 
 **When:** Inside `agent-chat` only, or a transcript of your own look.
 
@@ -2931,6 +2946,26 @@ chat_question { id = "example", permission = { id = 1, question = { header = "Ta
 local chat_rows = use "chat-rows"
 
 chat_rows { shows = true }
+```
+
+#### `chat-shell`
+
+**Chat Shell.** A command the user ran in a chat's folder, with what it printed (the last lines, all on a click), and why it failed.
+
+**When:** A `shell` row of a chat view; `agent-chat` draws it already. For a command an agent ran use `tool-group`; for a live terminal `ui.terminal`.
+
+| Prop | Meaning |
+| --- | --- |
+| `key` | the row's key, so it stays in place as others arrive |
+| `open` | all the output shows; a click on the line that says how much is left out sends `{ fold = row.key }` |
+| `row` | { type = "shell", key, command, output, state = "running" \| "done" \| "failed", note? } |
+
+**Styles:** `.agent-chat-shell` `.agent-chat-shell-command` `.agent-chat-shell-more` `.agent-chat-shell-note` `.agent-chat-shell-output`
+
+```lua
+local chat_shell = use "chat-shell"
+
+chat_shell { row = { command = "ls", key = "s1", output = "Cargo.toml\nREADME.md\ncrates\n", state = "done", type = "shell" } }
 ```
 
 #### `chat-status`
@@ -7659,7 +7694,7 @@ listing_card { id = "example", items = { { from = "Harbour Power", id = 1, sent 
 
 #### `listing-comfortable`
 
-**Listing Comfortable.** The comfortable look of a `listing`: a bar a year, an inbox of rows and the open one.
+**Listing Comfortable.** The comfortable look of a `listing`: a bar a year where there are several, an inbox of threads under their days, and the open message.
 
 **When:** Inside `listing` only, which switches to it.
 
@@ -7674,7 +7709,7 @@ listing_card { id = "example", items = { { from = "Harbour Power", id = 1, sent 
 | `width` | the pixels it has |
 | `words` | what rows are called, as `listing` takes it |
 
-**Styles:** `.listing-comfortable-beside` `.listing-comfortable-file` `.listing-comfortable-head` `.listing-comfortable-search` `.listing-comfortable-search:hover` `.listing-comfortable-search:selected`
+**Styles:** `.listing-comfortable-beside` `.listing-comfortable-day` `.listing-comfortable-file` `.listing-comfortable-head` `.listing-comfortable-older` `.listing-comfortable-row` `.listing-comfortable-row:hover` `.listing-comfortable-row:selected` `.listing-comfortable-search` `.listing-comfortable-search:hover` `.listing-comfortable-search:selected` `.listing-comfortable-unread`
 
 ```lua
 local listing_comfortable = use "listing-comfortable"
@@ -7715,6 +7750,18 @@ listing_console { held = { about = { first = 2024, last = 2026, searches = {  } 
 local listing_data = use "listing-data"
 
 listing_data { shows = true }
+```
+
+#### `listing-threads`
+
+**Listing Threads.** The functions that put a `listing`'s messages together as threads and read what a subject line says; it draws nothing.
+
+**When:** Inside `listing` only, in its comfortable look.
+
+```lua
+local listing_threads = use "listing-threads"
+
+listing_threads { shows = true }
 ```
 
 #### `mail-row`

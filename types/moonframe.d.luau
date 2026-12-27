@@ -3168,10 +3168,23 @@ export type DiagramProps = {
 -- thousands. The mod hears `{ now = AgentMapNow }` (as the data, a pick or the
 -- playhead change, at most five times a second while that moves), `{ selected
 -- = id | false }`, `{ playing = boolean }` and what `film` came to.
+-- With `show = "list"` it is what the agents, their sub-agents and the user
+-- said to each other: a table, one chat as a sequence, filters, and a bar that
+-- plays the day again. It takes `talk`, `hidden` and `stale` alone, and the
+-- mod hears `{ hidden = { string } }` when the user changes the filters.
 export type AgentMapProps = {
 	id: string?,
 	class: Class?,
 	style: Style?,
+	-- "map" unless given.
+	show: ("map" | "list")?,
+	-- For the list: what `provider:runs` answers to `{ look = true, talk =
+	-- true }`, JSON text or its parts.
+	talk: string | { string } | nil,
+	-- The kinds the list leaves out: "talk", "control", "chats", "shared",
+	-- "own" (an agent woken by its own command), and "you" for all that is
+	-- from or to the user.
+	hidden: { string }?,
 	-- JSON text, or its parts in a list when it is over 1 MiB: `{ from, at,
 	-- agents, links }`. `from` and `at` are milliseconds since 1970, and all
 	-- other times seconds after `from`. An agent is `{ id, parent, title,
@@ -3439,6 +3452,11 @@ export type InputProps = {
 	-- Sent with `files` (paths) and, for a picture, `image = { path, width,
 	-- height }` when files or a picture are pasted into it; text pastes.
 	paste: Data,
+	-- With `paste`, a pasted text of 800 characters or 11 lines or more is
+	-- saved as a `.txt` file and sent as one of `files`, not typed. The
+	-- message comes at once with `long = true, saving = true` (hold what you
+	-- send), and again with `long = true` and the file.
+	paste_long: boolean?,
 	width: number?,
 	grow: boolean?,
 	-- Make it the address bar of this mod's `ui.browser` with this id (or
@@ -6606,6 +6624,11 @@ type UseChatQuestionProps = {
 	read permission: any,
 }
 type UseChatQuestionState = any
+type UseChatShellProps = {
+	read key: string?,
+	read row: any,
+	read open: boolean?,
+}
 type UseChatStatusProps = {
 	read chat: any,
 	read open: boolean?,
@@ -9878,6 +9901,7 @@ type UseProps = {
 	["chat-prompt"]: UseChatPromptProps,
 	["chat-pulls"]: UseChatPullsProps,
 	["chat-question"]: UseChatQuestionProps,
+	["chat-shell"]: UseChatShellProps,
 	["chat-status"]: UseChatStatusProps,
 	["chat-suggested"]: UseChatSuggestedProps,
 	["chat-tool-ask"]: UseChatToolAskProps,

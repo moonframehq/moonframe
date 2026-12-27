@@ -17,7 +17,7 @@ use {
             Mutex,
             atomic::{AtomicUsize, Ordering},
         },
-        time::UNIX_EPOCH,
+        time::{SystemTime, UNIX_EPOCH},
     },
 };
 
@@ -85,7 +85,7 @@ pub(crate) struct Session {
 pub(crate) struct Log {
     pub(crate) app: App,
     pub(crate) session: Session,
-    changed: i64,
+    state: Option<State>,
     read: u64,
 }
 
@@ -97,11 +97,15 @@ pub(crate) struct Logs {
     logs: HashMap<PathBuf, Log>,
 }
 
-struct Found {
-    app: App,
-    path: PathBuf,
-    changed: i64,
-    size: u64,
+/// When a file was written last, and its length: two lines may come within one
+/// tick of its clock.
+pub(crate) type State = (SystemTime, u64);
+
+/// A log that is there.
+pub(crate) struct Found {
+    pub(crate) app: App,
+    pub(crate) path: PathBuf,
+    pub(crate) state: State,
 }
 
 impl Logs {
@@ -136,61 +140,95 @@ impl Logs {
         self.logs.values()
     }
 
-    /// Reads what was added to the logs changed since `from`.
-    pub(crate) fn read(&mut self, from: i64) {
+    /// The logs changed since `from`, the largest first: they take longest to
+    /// read, and begun first none is waited for alone.
+    pub(crate) fn find(&self, from: i64) -> Vec<Found> {
         let mut found = Vec::new();
         claude::find(&self.claude, from, &mut found);
         codex::find(&self.codex, from, &mut found);
         pi::find(&self.pi, from, &mut found);
+        found.sort_by_key(|one| std::cmp::Reverse(one.state.1));
+        found
+    }
+
+    /// Reads what was added to the logs changed since `from`.
+    pub(crate) fn read(&mut self, from: i64) {
         // A log that is gone, or too old by now, is forgotten.
         let mut before = std::mem::take(&mut self.logs);
         let mut work = Vec::new();
-        // The largest take longest: begun first, none is waited for alone.
-        found.sort_by_key(|one| std::cmp::Reverse(one.size));
         for Found {
-            app, path, changed, ..
-        } in found
+            app, path, state, ..
+        } in self.find(from)
         {
             let log = before.remove(&path).unwrap_or_else(|| Log {
                 app,
                 session: Session::default(),
-                changed: i64::MIN,
+                state: None,
                 read: 0,
             });
-            if log.changed == changed {
+            if log.state == Some(state) {
                 self.logs.insert(path, log);
             } else {
-                work.push(Mutex::new((path, Log { changed, ..log })));
+                work.push((path, Log {
+                    state: Some(state),
+                    ..log
+                }));
             }
         }
-        let next = AtomicUsize::new(0);
-        std::thread::scope(|scope| {
-            for _ in 0..READERS.min(work.len()) {
-                scope.spawn(|| {
-                    while let Some(one) = work.get(next.fetch_add(1, Ordering::Relaxed)) {
-                        if let Ok(mut one) = one.lock() {
-                            let (path, log) = &mut *one;
-                            go_on(path, log);
-                        }
+        self.logs
+            .extend(side_by_side(work, |(path, log)| go_on(path, log)));
+    }
+}
+
+/// Does `each` of `work` on [`READERS`] threads, in order as they come free.
+pub(crate) fn side_by_side<T: Send>(work: Vec<T>, each: impl Fn(&mut T) + Sync) -> Vec<T> {
+    let work: Vec<Mutex<T>> = work.into_iter().map(Mutex::new).collect();
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..READERS.min(work.len()) {
+            scope.spawn(|| {
+                while let Some(one) = work.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    if let Ok(mut one) = one.lock() {
+                        each(&mut one);
                     }
-                });
-            }
-        });
-        for one in work {
-            if let Ok((path, log)) = one.into_inner() {
-                self.logs.insert(path, log);
-            }
+                }
+            });
+        }
+    });
+    work.into_iter()
+        .filter_map(|one| one.into_inner().ok())
+        .collect()
+}
+
+/// Gives `each` whole line of the file at `path` from byte `from` on, and
+/// says where the last of them ended.
+pub(crate) fn lines(path: &Path, from: u64, mut each: impl FnMut(&[u8])) -> u64 {
+    let Ok(mut file) = fs::File::open(path) else {
+        return from;
+    };
+    if file.seek(SeekFrom::Start(from)).is_err() {
+        return from;
+    }
+    let mut file = BufReader::with_capacity(CHUNK, file);
+    let (mut line, mut end) = (Vec::new(), from);
+    loop {
+        line.clear();
+        match file.read_until(b'\n', &mut line) {
+            Ok(read) if read > 0 && line.ends_with(b"\n") => {
+                end += read as u64;
+                each(&line);
+            },
+            _ => return end,
         }
     }
 }
 
 /// Reads `log` from where it was left to the end of its last whole line.
 fn go_on(path: &Path, log: &mut Log) {
-    let Ok(mut file) = fs::File::open(path) else {
+    let Ok(about) = fs::metadata(path) else {
         return;
     };
-    let length = file.metadata().map_or(0, |about| about.len());
-    if length < log.read {
+    if about.len() < log.read {
         // Another file by the same name.
         log.read = 0;
         log.session = Session::default();
@@ -198,25 +236,12 @@ fn go_on(path: &Path, log: &mut Log) {
     if log.read == 0 && log.app == App::Claude {
         claude::name(path, &mut log.session);
     }
-    if file.seek(SeekFrom::Start(log.read)).is_err() {
-        return;
-    }
-    let mut file = BufReader::with_capacity(CHUNK, file);
-    let mut line = Vec::new();
-    loop {
-        line.clear();
-        match file.read_until(b'\n', &mut line) {
-            Ok(read) if read > 0 && line.ends_with(b"\n") => {
-                log.read += read as u64;
-                match log.app {
-                    App::Claude => claude::line(&line, &mut log.session),
-                    App::Codex => codex::line(&line, &mut log.session),
-                    App::Pi => pi::line(&line, &mut log.session),
-                }
-            },
-            _ => return,
-        }
-    }
+    let (app, session) = (log.app, &mut log.session);
+    log.read = lines(path, log.read, |line| match app {
+        App::Claude => claude::line(line, session),
+        App::Codex => codex::line(line, session),
+        App::Pi => pi::line(line, session),
+    });
 }
 
 /// The folders in `dir`.
@@ -238,9 +263,10 @@ fn add(app: App, dir: &Path, from: i64, found: &mut Vec<Found>) {
         let Some(about) = fs::metadata(&path).ok().filter(fs::Metadata::is_file) else {
             continue;
         };
-        let modified = about.modified().ok();
-        let Some(changed) = modified
-            .and_then(|at| at.duration_since(UNIX_EPOCH).ok())
+        let Ok(modified) = about.modified() else {
+            continue;
+        };
+        let Some(changed) = (modified.duration_since(UNIX_EPOCH).ok())
             .and_then(|at| i64::try_from(at.as_millis()).ok())
         else {
             continue;
@@ -249,8 +275,7 @@ fn add(app: App, dir: &Path, from: i64, found: &mut Vec<Found>) {
             found.push(Found {
                 app,
                 path,
-                changed,
-                size: about.len(),
+                state: (modified, about.len()),
             });
         }
     }
