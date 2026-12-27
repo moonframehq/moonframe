@@ -1,0 +1,123 @@
+# Writing a mod
+
+A mod returns `mod { ... }`: what it is, its state, and a view drawn again
+when the state or what it reads of `app` changes.
+
+```lua
+-- Counts glasses of water, in the line under the chat.
+type State = { glasses: number, open: boolean }
+
+return mod<<State>> {
+	region = "status",
+	title = "Water",
+	order = 50, -- where it stands among others in its region
+
+	-- `previous` is what was saved, nil the first time.
+	init = function(previous: State?): State
+		return { glasses = previous and previous.glasses or 0, open = false }
+	end,
+
+	update = function(state, msg)
+		if msg == "toggle" then
+			state.open = not state.open
+		elseif type(msg) == "table" and msg.drink then
+			state.glasses = math.max(state.glasses + msg.drink, 0)
+		end
+		return state
+	end,
+
+	view = function(state, app)
+		return ui.popover {
+			open = state.open,
+			dismiss = "toggle",
+			side = "top",
+			width = 220,
+			ui.button { `{state.glasses} glasses`, icon = "glass-water", small = true, variant = "ghost", msg = "toggle" },
+			content = ui.column {
+				padding = "normal",
+				gap = "small",
+				ui.text { "Water today", weight = "medium" },
+				ui.row { gap = "small", ui.button { "One more", msg = { drink = 1 } }, ui.button { "One less", variant = "ghost", msg = { drink = -1 } } },
+			},
+		}
+	end,
+}
+```
+
+- **State** is plain data, saved across launches. Change it only in `update`.
+- **`update`** returns the state, and optionally a list of messages to send:
+  `return state, { { to = "provider:next-train", msg = { refresh = true } } }`.
+- **`view(state, app)`** only draws: it sends nothing and changes nothing.
+- A mod in `right` or `activity` names its tab:
+  `tab = { title = "Trains", icon = "train-front" }`. Icons are Lucide names.
+
+## Elements
+
+`ui.row` and `ui.column` (`gap`, `padding`: `"none"` `"small"` `"normal"`
+`"large"`; `align`, `justify`, `grow`, `width`, `height`, `scroll`, `msg`),
+`ui.text { "words", size, weight, tone, wrap, truncate }`, `ui.button { "Label",
+msg, icon, variant, small, disabled }`, `ui.icon "name"`, `ui.input { id, value,
+change, submit, placeholder }` (sends `{ msg = <change>, value = text }`),
+`ui.image`, `ui.divider()`, `ui.spacer()`, `ui.badge`, `ui.popover`, `ui.overlay`.
+
+- Children are the list part. A computed list goes last, with
+  `table.unpack(rows)`. An unknown key is an error, which `--check` names.
+- Pixels and colors go in `style = { padding = { 8, 12 }, background = "card",
+  radius = 10 }`, or in classes: `styles = { [".trains-row"] = { ... } }` in the
+  mod and `class = "trains-row"` on the element. Start class names with the
+  plugin's name.
+- Tones: `muted` `accent` `success` `warning` `danger`. Colors: `background`
+  `card` `secondary` `border` `accent` `muted-foreground` and those tones.
+
+## Components
+
+There are some two hundred ready-made pieces, used by name:
+
+```lua
+local settings_row = use "settings-row"
+local line_chart = use "line-chart"
+```
+
+`simple --catalogue` prints them all with their props and an example each. It
+is long: write it to a file and search that. The files are in
+`/Applications/Simple.app/Contents/Resources/app/components` on macOS. Look
+there before you draw your own table, chart, list, switch, menu, dialog or date
+picker.
+
+## What `app` holds
+
+- `app.window`: `width`, `height`, `platform`.
+- `app.clock`: `{ today = "2026-12-24", day = 20811 }`, new at midnight. For a
+  timer, send `provider:clock` `{ start = "tea", seconds = 240 }`; `update` hears
+  `{ clock = "tea", left, ends }` as it runs and `{ clock = "tea", done = true }`.
+- `app.chat.chats`: every chat's `id`, `agent`, `status`, `waiting`, `unread`, and
+  `view` with `title` and `status`. What is said in them needs `chats.read`, below.
+- `app.<provider>`: what your provider published; nil until it has.
+- `subscribe = { "simple/chats" }` in the mod: `update` hears
+  `{ topic = "simple/chats", value = { current, titles } }`, the chat on screen.
+
+Test each field for nil: a build may lack what fills it.
+
+## Permissions
+
+In `moonframe.toml` at the root of the package:
+
+```toml
+[plugin]
+permissions = ["chats.read", "chats.suggest"]
+```
+
+- `chats.read`: what is said in the chats, and their tools' output.
+- `chats.suggest`: put words in the message box, for the user to send:
+  `{ to = "app:suggest", msg = { text = "Review pull request 12" } }`, up to 500
+  characters on 8 lines.
+
+No plugin can send a message, answer an agent's question or start a chat.
+
+## Settings
+
+A plugin with more to set than fits its view has a second mod with
+`region = "settings"`, named after it (`next-train-settings`, never
+`settings-...`). It opens from the gear beside the plugin in **Plugins…**. Keep
+each setting in one place: the page sends changes to the mod or the provider
+that uses it.

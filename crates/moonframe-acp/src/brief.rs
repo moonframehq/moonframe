@@ -267,6 +267,7 @@ mod tests {
             writable: app,
             workdir: root.join("notes"),
             check: "/x/target/debug/notes --user /c --check /x/app".to_owned(),
+            command: None,
             guide: Some("Pages live in mods/home.".to_owned()),
             state: None,
         }

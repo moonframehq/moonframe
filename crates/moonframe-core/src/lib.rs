@@ -35,6 +35,7 @@ mod disk;
 pub mod entries;
 mod error;
 mod file_drag;
+mod headroom;
 mod keys;
 pub mod luau_mount;
 mod menus;

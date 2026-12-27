@@ -19,6 +19,7 @@ pub(crate) fn natives() -> Natives {
         // keep-sorted start
         ("accounts", accounts),
         ("acp", acp),
+        ("agent_skill", agent_skill),
         ("audio", audio),
         ("boards", boards),
         ("calendars", calendars),
@@ -86,6 +87,16 @@ fn accounts() -> Box<dyn Native> {
 #[cfg(feature = "acp")]
 fn acp() -> Box<dyn Native> {
     moonframe_acp::native()
+}
+
+#[cfg(feature = "agent-skill")]
+fn agent_skill() -> Box<dyn Native> {
+    moonframe_agent_skill::native()
+}
+
+#[cfg(not(feature = "agent-skill"))]
+fn agent_skill() -> Box<dyn Native> {
+    Box::new(LeftOut)
 }
 
 #[cfg(feature = "audio")]
@@ -521,6 +532,7 @@ fn words() -> Box<dyn Native> {
     all(
         feature = "accounts",
         feature = "acp",
+        feature = "agent-skill",
         feature = "audio",
         feature = "boards",
         feature = "calendars",
@@ -604,6 +616,7 @@ mod tests {
         for name in [
             "accounts",
             "acp",
+            "agent_skill",
             "audio",
             "boards",
             "calendars",

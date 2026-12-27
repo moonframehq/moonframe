@@ -107,6 +107,9 @@ line, and **Remove from Activity Bar** takes it off without removing the
 plugin. See [Tic-tac-toe](../examples/plugins/tic-tac-toe), and
 [Commonplace](../examples/plugins/commonplace) for one with a provider.
 
+An agent can build one for you: Simple's Settings, under General, installs a skill that
+teaches Claude Code, Codex and others how.
+
 ## Your chats
 
 In an app with chats, such as Simple, a plugin sees the list of them: titles,
