@@ -139,6 +139,12 @@ return component {
 		local side = state.side == true and props.width >= 560
 		local width = props.width - (if side then SIDE else 0)
 		local look = { narrow = width < 520, wide = width >= 720, size = width >= 420, pick = about.pick, selected = state.selected, who = words.who, what = words.what }
+		-- The row number told with it may be of the other look, in its order.
+		local told: any, at = state.reveal, nil
+		for index, row in rows do
+			at = if row.id == state.selected then index else at
+		end
+		local scroll: any = if at and told then { row = at, seq = told.seq } else nil
 		local asked: { any } = about.searches or {}
 		local several = #asked > 1
 		local filtered = #rows ~= #held.rows
@@ -161,7 +167,7 @@ return component {
 				count = #rows,
 				row_height = lines.HIGH,
 				grow = true,
-				scroll_to = state.reveal,
+				scroll_to = scroll,
 				row = function(index)
 					local row = rows[index]
 					return row and lines.message(row, look, index, { open = row.id })

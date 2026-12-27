@@ -487,6 +487,17 @@ end }
     assert_eq!(sent(edited), None);
     let send = Data::map([("msg", "send".into()), ("value", "!rm -r builds".into())]);
     assert_eq!(sent(send), Some(false));
+    // Nothing goes while a pasted text is still being saved.
+    let paste = |fields: &[(&str, Data)]| {
+        let msg = [("msg", "paste".into()), ("long", true.into())];
+        Data::map(msg.into_iter().chain(fields.iter().cloned()))
+    };
+    let again = || Data::map([("msg", "send".into()), ("value", "why".into())]);
+    assert_eq!(sent(paste(&[("saving", true.into())])), None);
+    assert_eq!(sent(again()), None);
+    let file = Data::List(vec!["/tmp/pasted-1.txt".into()]);
+    assert_eq!(sent(paste(&[("files", file)])), None);
+    assert!(sent(again()).is_some());
 }
 
 #[test]

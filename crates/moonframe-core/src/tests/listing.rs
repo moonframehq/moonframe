@@ -688,3 +688,20 @@ fn replies_are_one_thread_which_unfolds_as_it_is_walked() {
     ws.send(list, list, Data::map([("move", Data::Integer(1))]));
     assert!(state(&ws, list).contains("\"old\""), "{}", state(&ws, list));
 }
+
+#[test]
+fn a_look_switch_keeps_the_selected_message_in_sight() {
+    // As threads, the reply stands under the first; as lines, last.
+    let rows = r#"{
+        { id = "x", from = "Ada", subject = "Plan", sent = "2026-09-03" },
+        { id = "y", from = "Air", subject = "Lisbon", sent = "2026-09-02" },
+        { id = "z", from = "Bo", subject = "Re: Plan", sent = "2026-09-01" },
+    }"#;
+    let (_user, mut ws) = drawn(&format!(r#"listing {{ id = "x", items = {rows} }}"#));
+    let list = "shell/listing#x";
+    ws.send(list, list, Data::map([("open", "y".into())]));
+    ws.send(list, list, "close".into());
+    ws.send(list, list, "look".into());
+    let view = text(&ws, list);
+    assert!(view.contains("to: Row(2)"), "y is the second line: {view}");
+}

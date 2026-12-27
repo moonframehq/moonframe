@@ -7,7 +7,8 @@
 //! and share, as a dropped file.
 //!
 //! In a field with `paste_long` too, a long text (a log) is saved as a
-//! `.txt` file and sent the same way, so it doesn't fill the field.
+//! `.txt` file, so it doesn't fill the field: the message comes at once with
+//! `long = true, saving = true`, and again with `long = true` and the file.
 
 use {
     crate::{app::MoonframeApp, paths},
@@ -16,7 +17,6 @@ use {
     std::{
         collections::BTreeMap,
         path::{Path, PathBuf},
-        sync::atomic::{AtomicUsize, Ordering},
     },
 };
 
@@ -81,7 +81,10 @@ fn text_file(text: &str, folder: &Path) -> PathBuf {
 /// Writes `bytes` to `path`, whole or not at all: written aside, then put in
 /// place. Only this user reads it, as a pasted log may hold secrets.
 fn save(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::{io::Write as _, sync::atomic::AtomicU64};
+    use std::{
+        io::Write as _,
+        sync::atomic::{AtomicU64, Ordering},
+    };
     static NEXT_PARTIAL: AtomicU64 = AtomicU64::new(0);
     if path.exists() {
         return Ok(());
@@ -238,31 +241,6 @@ fn fnv(bytes: &[u8]) -> u64 {
     })
 }
 
-/// How many pasted texts are still being saved, in every window.
-static SAVING: AtomicUsize = AtomicUsize::new(0);
-
-/// Holds [`SAVING`] up until the text is in the mod's hands, or given up.
-struct Saving;
-
-impl Saving {
-    fn new() -> Self {
-        SAVING.fetch_add(1, Ordering::Relaxed);
-        Self
-    }
-}
-
-impl Drop for Saving {
-    fn drop(&mut self) {
-        SAVING.fetch_sub(1, Ordering::Relaxed);
-    }
-}
-
-/// Whether `keystroke` is an Enter that would send what is written without
-/// the text just pasted with it.
-fn too_soon(keystroke: &Keystroke, saving: usize) -> bool {
-    saving > 0 && keystroke.key == "enter" && !keystroke.modifiers.shift
-}
-
 /// ⌘V on macOS, Ctrl-V elsewhere, with nothing else held.
 fn is_paste(keystroke: &Keystroke) -> bool {
     let held = keystroke.modifiers;
@@ -284,11 +262,6 @@ impl MoonframeApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if too_soon(keystroke, SAVING.load(Ordering::Relaxed))
-            && self.inputs.any_focused(window, cx)
-        {
-            return true;
-        }
         if !is_paste(keystroke) {
             return false;
         }
@@ -335,9 +308,10 @@ impl MoonframeApp {
         true
     }
 
-    /// Saves `text` off the main thread, then hands the file over. Enter
-    /// waits meanwhile, and a text that can't be saved goes in the field as
-    /// any paste does.
+    /// Saves `text` off the main thread, then hands the file over. The mod
+    /// hears `saving` at once, so what it sends waits for the file, and
+    /// `long` again when it ends; a text that can't be saved goes in the
+    /// field as any paste does.
     fn attach_text(
         &mut self,
         hearers: Vec<(String, Option<String>, Data)>,
@@ -346,7 +320,9 @@ impl MoonframeApp {
         cx: &mut Context<Self>,
     ) {
         let path = text_file(&text, &paths::images().join(FOLDER));
-        let saving = Saving::new();
+        let long = ("long".to_owned(), Data::Bool(true));
+        let saving = BTreeMap::from([long.clone(), ("saving".to_owned(), Data::Bool(true))]);
+        self.hand_over(hearers.clone(), &saving, &[], window, cx);
         let put_back = self.inputs.put_back(window, cx);
         let into = path.clone();
         let save = cx
@@ -355,12 +331,12 @@ impl MoonframeApp {
         cx.spawn_in(window, async move |this, cx| {
             let saved = save.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                let _saving = saving;
+                let mut fields = BTreeMap::from([long]);
+                let mut files = Vec::new();
                 match saved {
                     Ok(()) => {
-                        let files = [path];
-                        let fields = BTreeMap::from([("files".to_owned(), files_field(&files))]);
-                        this.hand_over(hearers, &fields, &files, window, cx);
+                        files.push(path);
+                        fields.insert("files".to_owned(), files_field(&files));
                     },
                     Err((error, text)) => {
                         tracing::warn!("paste: cannot save the text: {error}");
@@ -369,6 +345,7 @@ impl MoonframeApp {
                         }
                     },
                 }
+                this.hand_over(hearers, &fields, &files, window, cx);
             });
         })
         .detach();
@@ -410,7 +387,7 @@ mod tests {
         },
     };
     use {
-        super::{Pasted, long_text, pasted, payload, save, text_file, too_soon},
+        super::{Pasted, long_text, pasted, payload, save, text_file},
         gpui_kit::{ClipboardEntry, ClipboardItem, ExternalPaths, Image, ImageFormat},
         moonframe_core::Data,
         std::path::PathBuf,
@@ -644,16 +621,6 @@ mod tests {
                 TerminalPaste::Text(text) => moonframe_terminal::paste(&text, true),
             })
         });
-    }
-
-    #[test]
-    #[allow(clippy::unwrap_used)]
-    fn enter_waits_for_a_pasted_text_still_being_saved() {
-        let enter = gpui_kit::Keystroke::parse("enter").unwrap();
-        let newline = gpui_kit::Keystroke::parse("shift-enter").unwrap();
-        assert!(too_soon(&enter, 1));
-        assert!(!too_soon(&enter, 0));
-        assert!(!too_soon(&newline, 1));
     }
 
     #[test]

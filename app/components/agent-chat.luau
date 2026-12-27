@@ -79,6 +79,8 @@ type State = {
 	from: string?,
 	said: { string }?,
 	offer: any,
+	-- Long pastes still being saved, which what is sent waits for.
+	saving: number?,
 }
 
 -- About how tall a row of the conversation is, until it is drawn.
@@ -279,7 +281,8 @@ local function send_prompt(props: Props, state: State, text: string, typed: bool
 		return {}
 	end
 	local prompt = string.gsub(text, "%s+$", "")
-	if prompt == "" and #state.files == 0 then
+	-- A pasted text still being saved goes with what is sent, so it waits.
+	if state.saving or (prompt == "" and #state.files == 0) then
 		return {}
 	end
 	local sends: { any } = {}
@@ -616,7 +619,7 @@ end
 	init = function(previous: State?, props: any, restored: boolean)
 		local state: State = previous or { draft = "", files = {}, sent = {}, folds = {}, open = "", pick = 1, seq = 0 }
 		if restored then
-			state.open = ""
+			state.open, state.saving = "", nil
 			-- The app quit before the chat started: its prompt is a draft again.
 			if state.waiting then
 				state.borrowed = not state.waiting.typed or nil
@@ -670,20 +673,20 @@ end
 		elseif kind == "next-shown" then -- Only for `hold`, below.
 		elseif kind == "send-draft" then
 			sends = send_prompt(props, state, state.draft, not (state.from or state.borrowed))
-		elseif kind == "paste" then
-			for _, path in msg.files or {} do
-				if #state.files < 10 then
+		elseif kind == "paste" or (type(msg) == "table" and msg.drop) then
+			-- A long paste is told as its saving starts and as it ends, and
+			-- its file always fits: the text is in no field.
+			if msg.long then
+				local saving = (state.saving or 0) + (if msg.saving then 1 else -1)
+				state.saving = if saving > 0 then saving else nil
+			end
+			for _, path in msg.files or msg.paths or {} do
+				if #state.files < 10 or msg.long then
 					table.insert(state.files, path)
 				end
 			end
 		elseif kind == "attach" then
 			table.insert(sends, { to = "app:pick", msg = { kind = "open", multiple = true, prompt = "Add", reply = { drop = true } } })
-		elseif type(msg) == "table" and msg.drop then
-			for _, path in msg.paths or {} do
-				if #state.files < 10 then
-					table.insert(state.files, path)
-				end
-			end
 		elseif type(msg) == "table" and msg.unfile then
 			table.remove(state.files, msg.unfile)
 		elseif type(msg) == "table" and msg.suggest then

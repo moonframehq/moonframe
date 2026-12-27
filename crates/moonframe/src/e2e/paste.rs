@@ -75,7 +75,8 @@ return mod {
 		if msg.msg == "typed" then
 			logged(state, `typed {#msg.value}`)
 		else
-			logged(state, `{msg.msg} {string.match(msg.files[1], "pasted%-%x+%.txt$") ~= nil}`)
+			local file = msg.files and string.match(msg.files[1], "pasted%-%x+%.txt$") ~= nil
+			logged(state, `{msg.msg} {msg.long} {msg.saving or file}`)
 		end
 	end,
 	view = function(state)
@@ -92,7 +93,8 @@ fn a_long_paste_attaches_as_a_file_and_a_short_one_types(cx: &mut TestAppContext
         .write_to_clipboard(ClipboardItem::new_string("a line\n".repeat(20)));
     window.keys(PASTE);
     window.cx.run_until_parked();
-    assert_eq!(window.log(), "|attach true");
+    // Told as the saving starts, then with the file.
+    assert_eq!(window.log(), "|attach true true|attach true true");
     window
         .cx
         .write_to_clipboard(ClipboardItem::new_string("hello".to_owned()));

@@ -3440,7 +3440,9 @@ export type InputProps = {
 	-- height }` when files or a picture are pasted into it; text pastes.
 	paste: Data,
 	-- With `paste`, a pasted text of 800 characters or 11 lines or more is
-	-- saved as a `.txt` file and sent as one of `files`, not typed.
+	-- saved as a `.txt` file and sent as one of `files`, not typed. The
+	-- message comes at once with `long = true, saving = true` (hold what you
+	-- send), and again with `long = true` and the file.
 	paste_long: boolean?,
 	width: number?,
 	grow: boolean?,
