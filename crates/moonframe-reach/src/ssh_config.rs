@@ -30,6 +30,23 @@ pub(crate) struct Host {
     pub(crate) alias: String,
     /// Its `HostName`, if that is said beside it.
     pub(crate) address: Option<String>,
+    /// Its `User`, likewise.
+    pub(crate) user: Option<String>,
+}
+
+impl Host {
+    /// Whether `target`, `[user@]host`, is surely this same account: another
+    /// user of one computer has chats of their own.
+    pub(crate) fn is(&self, target: &str) -> bool {
+        if target == self.alias {
+            return true;
+        }
+        let (user, host) = target
+            .rsplit_once('@')
+            .map_or((None, target), |(user, host)| (Some(user), host));
+        let same = host == self.alias || Some(host) == self.address.as_deref();
+        same && user == self.user.as_deref()
+    }
 }
 
 pub(crate) fn hosts(home: Option<&Path>) -> Vec<Host> {
@@ -85,6 +102,12 @@ impl Read<'_> {
                         host.address.get_or_insert(address);
                     }
                 },
+                "user" => {
+                    for host in &mut self.hosts[block..] {
+                        let user = value.trim_matches('"').to_owned();
+                        host.user.get_or_insert(user);
+                    }
+                },
                 "include" if deep > 0 => {
                     for pattern in words(value) {
                         for path in self.included(pattern) {
@@ -106,6 +129,7 @@ impl Read<'_> {
             self.hosts.push(Host {
                 alias: alias.to_owned(),
                 address: None,
+                user: None,
             });
         }
     }
@@ -163,7 +187,7 @@ mod tests {
         let ssh = home.path().join(".ssh");
         fs::create_dir_all(ssh.join("more")).unwrap();
         let config = "Include more/*.conf\n# Host commented\nHost box  \"tower\"\n  \
-                      HostName 10.0.0.2\nHost *\n  User me\nHost github.com\nHost work\n  \
+                      HostName 10.0.0.2\n  User sam\nHost *\n  User me\nHost github.com\nHost work\n  \
                       HostName=github.com\nMatch host x\n  HostName no.where\nhost=last\nHost \
                       -oProxyCommand=x !no 10.*\n";
         fs::write(ssh.join("config"), config).unwrap();
@@ -173,8 +197,24 @@ mod tests {
         let names: Vec<&str> = found.iter().map(|host| host.alias.as_str()).collect();
         assert_eq!(names, ["orb", "box", "tower", "last"]);
         assert_eq!(found[1].address.as_deref(), Some("10.0.0.2"));
-        assert_eq!(found[3].address, None);
+        assert_eq!(found[1].user.as_deref(), Some("sam"));
+        assert_eq!((&found[3].address, &found[3].user), (&None, &None));
         assert_eq!(hosts(None), []);
+    }
+
+    #[test]
+    fn another_account_of_one_computer_is_another() {
+        let host = |user: Option<&str>| Host {
+            alias: "box".to_owned(),
+            address: Some("server.example".to_owned()),
+            user: user.map(str::to_owned),
+        };
+        let alice = host(Some("alice"));
+        assert!(alice.is("box") && alice.is("alice@server.example") && alice.is("alice@box"));
+        assert!(!alice.is("bob@server.example") && !alice.is("bob@box"));
+        // Whose it is there is not said, so they may differ.
+        assert!(!alice.is("server.example") && !host(None).is("bob@server.example"));
+        assert!(host(None).is("server.example") && !host(None).is("other"));
     }
 
     #[test]

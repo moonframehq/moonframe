@@ -391,6 +391,13 @@ impl Reader {
 
     /// Answers `question`, or adds it to the works.
     fn take(&mut self, question: Question) {
+        if matches!(
+            question.action(),
+            Some("count" | "find" | "gather" | "read")
+        ) {
+            // Another of the user's apps may have copied some since.
+            self.list.copy(self.elsewhere.roots());
+        }
         let host = &self.host;
         let list = &mut self.list;
         let works = &mut self.works;

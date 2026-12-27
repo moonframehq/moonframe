@@ -38,9 +38,14 @@ def head(*words):
     out.write((" ".join(str(word) for word in words) + "\n").encode("utf-8"))
 
 
+def packed(value):
+    # One line whatever is in it, with its letters as they are: a search looks
+    # for them before it reads the JSON.
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode("utf-8", "replace")
+
+
 def row(value):
-    # Escaped, so it is one line whatever is in it.
-    line = json.dumps(value, separators=(",", ":")).encode("ascii")
+    line = packed(value)
     if len(line) < LINE:
         out.write(b"\t" + line + b"\n")
 
@@ -224,9 +229,9 @@ def gemini_files(folder):
         value = value if isinstance(value, dict) else {}
         said = [one for one in map(gemini_said, value.get("messages") or []) if one]
         # One value, on as many lines as it has messages.
-        about = json.dumps(some(value, "sessionId", "kind"), separators=(",", ":"))[1:-1]
-        out.write(b"\t{" + about.encode("ascii") + (b"," if about else b"") + b'"messages":[\n')
-        said = [json.dumps(one, separators=(",", ":")).encode("ascii") for one in said]
+        about = packed(some(value, "sessionId", "kind"))[1:-1]
+        out.write(b"\t{" + about + (b"," if about else b"") + b'"messages":[\n')
+        said = [packed(one) for one in said]
         said = [line for line in said if len(line) < LINE]
         for index, line in enumerate(said):
             out.write(b"\t" + (b"," if index else b"") + line + b"\n")

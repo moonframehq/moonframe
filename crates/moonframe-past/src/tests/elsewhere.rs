@@ -346,3 +346,38 @@ fn only_what_was_said_is_sent() {
         assert!(!kept.contains("hidden"), "{kept}");
     }
 }
+
+#[test]
+fn words_of_any_language_are_found_in_a_copy() {
+    let there = home();
+    let line =
+        |text: &str| json!({ "type": "user", "cwd": PROJECT, "message": { "content": text } });
+    let said = format!("{}\n{}\n", line("Hello"), line("说 你好, déjà vu"));
+    write(
+        there.path(),
+        ".claude/projects/-srv-shop/words.jsonl",
+        &said,
+        1,
+    );
+    let mut app = app(there.path());
+    app.ask(json!({ "import": "Box" }));
+    for words in ["你好", "déjà"] {
+        let found = app.ask(json!({ "find": true, "words": words }));
+        assert_eq!(column(&found, "session"), ["words"], "{words}");
+    }
+}
+
+#[test]
+fn what_another_app_copied_is_found_at_once() {
+    let there = home();
+    let (mut mine, mut other) = (app(there.path()), app(there.path()));
+    assert_eq!(mine.ask(json!({ "find": true }))["total"], 0);
+    other.ask(json!({ "import": "Box" }));
+    // The user's apps share one folder.
+    fs::rename(
+        other.home.path().join("copies"),
+        mine.home.path().join("copies"),
+    )
+    .unwrap();
+    assert_eq!(mine.ask(json!({ "find": true }))["total"], 6);
+}

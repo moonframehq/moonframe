@@ -51,14 +51,7 @@ impl Computers {
         let saved = saved();
         for host in ssh_config::hosts(moonframe_providers::program::home().as_deref()) {
             // One saved in Sheprd is reached as Sheprd does.
-            let same = |target: &str| {
-                let host_of = target.rsplit_once('@').map_or(target, |(_, host)| host);
-                host_of == host.alias || Some(host_of) == host.address.as_deref()
-            };
-            if !saved
-                .iter()
-                .any(|saved| same(&saved.target) || saved.label == host.alias)
-            {
+            if !saved.iter().any(|saved| host.is(&saved.target)) {
                 all.push((format!("{SSH}{}", host.alias), host.alias));
             }
         }
