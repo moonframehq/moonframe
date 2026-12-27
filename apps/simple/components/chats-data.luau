@@ -36,8 +36,9 @@ export type Held = {
 }
 
 -- The most the chats held may weigh, in bytes. A component has 8 MB, of which
--- what is no longer held, and not cleared yet, may take over half.
-local ROOM = 2200000
+-- what is no longer held, and not cleared yet, may take over half: at this
+-- the most seen in use is about 6.5 MB, and it differs from run to run.
+local ROOM = 1700000
 -- What a chat weighs besides its longer texts.
 local WEIGHT = 750
 
