@@ -7,9 +7,9 @@ use {
         super::{Contents, DIR, consent, replaced, source::package_name, writers_over},
         Listing, alone, asks,
         bundled::{self, read_listing},
-        install, installed,
+        install, installed_with,
         loaded::{self, Print},
-        set_enabled,
+        set_enabled, set_enabled_with,
     },
     std::path::{Path, PathBuf},
 };
@@ -25,8 +25,8 @@ pub struct Managed {
     pub link: bool,
     /// The app requires it: it stays on.
     pub needed: bool,
-    /// Where it is, unless the app needs it or it is not installed yet: what
-    /// may be edited.
+    /// Where it is, unless the app needs it, it is not installed yet, or
+    /// its files are the app's own: what may be edited.
     pub folder: Option<PathBuf>,
     /// Why it does not load, if it does not.
     pub problem: Option<String>,
@@ -45,13 +45,15 @@ pub struct Parts {
 #[derive(Clone, Debug)]
 enum From {
     Installed(PathBuf),
+    /// On where it ships, until the user turns it off: never copied.
+    App(PathBuf),
     Shipped(Box<Listing>, PathBuf),
 }
 
-/// The plugins installed in `own`, then those in the `shipped` folders that
-/// are not.
-pub fn managed(own: &Path, shipped: &[PathBuf]) -> Result<Vec<Managed>, String> {
-    let mut found: Vec<Managed> = installed(own)?
+/// The plugins installed in `own` and those of the app's that start on, in
+/// the folders `on`; then those in the `shipped` folders that are neither.
+pub fn managed(own: &Path, shipped: &[PathBuf], on: &[PathBuf]) -> Result<Vec<Managed>, String> {
+    let mut found: Vec<Managed> = installed_with(own, on)?
         .into_iter()
         .map(|plugin| {
             let words = read_listing(&plugin.folder);
@@ -64,9 +66,12 @@ pub fn managed(own: &Path, shipped: &[PathBuf]) -> Result<Vec<Managed>, String> 
                 on: plugin.enabled,
                 link: plugin.link,
                 needed: plugin.needed,
-                folder: (!plugin.needed).then(|| plugin.folder.clone()),
+                folder: (!plugin.needed && !plugin.shipped_on).then(|| plugin.folder.clone()),
                 problem: plugin.problem,
-                from: From::Installed(plugin.folder),
+                from: match plugin.shipped_on {
+                    true => From::App(plugin.folder),
+                    false => From::Installed(plugin.folder),
+                },
                 id: plugin.id,
             }
         })
@@ -99,11 +104,16 @@ impl Managed {
         matches!(self.from, From::Installed(_))
     }
 
+    /// Whether it is a part of the app, which starts it on.
+    pub fn is_apps(&self) -> bool {
+        matches!(self.from, From::App(_))
+    }
+
     /// What its files hold now.
     fn contents(&self) -> Result<Contents, String> {
         let name = package_name(&self.id);
         match &self.from {
-            From::Shipped(_, folder) => Contents::read_bundled(folder, name),
+            From::Shipped(_, folder) | From::App(folder) => Contents::read_bundled(folder, name),
             From::Installed(folder) if self.id.starts_with("bundled/") => {
                 Contents::read_bundled(folder, name)
             },
@@ -149,7 +159,7 @@ impl Managed {
 
     /// A digest of its files now.
     pub fn print(&self) -> Result<Print, String> {
-        let (From::Shipped(_, folder) | From::Installed(folder)) = &self.from;
+        let (From::Shipped(_, folder) | From::App(folder) | From::Installed(folder)) = &self.from;
         loaded::print(folder)
     }
 
@@ -157,7 +167,7 @@ impl Managed {
     pub fn expected(&self) -> Result<Print, String> {
         match &self.from {
             From::Shipped(_, folder) => bundled::copied(folder),
-            From::Installed(folder) => loaded::print(folder),
+            From::App(folder) | From::Installed(folder) => loaded::print(folder),
         }
     }
 
@@ -165,7 +175,7 @@ impl Managed {
     pub fn place(&self, own: &Path) -> PathBuf {
         match &self.from {
             From::Shipped(..) => own.join(DIR).join(&self.id),
-            From::Installed(folder) => folder.clone(),
+            From::App(folder) | From::Installed(folder) => folder.clone(),
         }
     }
 
@@ -183,6 +193,12 @@ impl Managed {
                 install(own, shipped, listing, &|asks| asks == agreed)
             },
             From::Shipped(..) => Ok(()),
+            From::App(folder) => {
+                if on && asks(&self.contents()?, &writers_over(own, shipped)) != agreed {
+                    return Err("it changed while the user was asked".to_owned());
+                }
+                set_enabled_with(own, std::slice::from_ref(folder), &self.id, on)
+            },
             From::Installed(_) => {
                 if on {
                     self.allow(own, shipped, agreed)?;
@@ -195,7 +211,7 @@ impl Managed {
 
 /// The one of `plugins` that `asked` names, by its id, or by its title or
 /// the last part of its id where no other has that.
-pub fn named<'a>(plugins: &'a [Managed], asked: &str) -> Result<&'a Managed, String> {
+pub fn pick<'a>(plugins: &'a [Managed], asked: &str) -> Result<&'a Managed, String> {
     if let Some(plugin) = plugins.iter().find(|plugin| plugin.id == asked) {
         return Ok(plugin);
     }
@@ -243,16 +259,16 @@ mod tests {
         let (own, shipped) = (dir.path().join("own"), dir.path().join("tally"));
         plugin(&shipped, false);
         let shipped = [shipped];
-        let read = || managed(&own, &shipped).unwrap();
+        let read = || managed(&own, &shipped, &[]).unwrap();
 
         let before = read();
-        let tally = named(&before, "tally up").unwrap();
+        let tally = pick(&before, "tally up").unwrap();
         assert_eq!((tally.on, &tally.folder), (false, &None));
         tally.turn(&own, &[], true, &[]).unwrap();
 
         let after = read();
         assert_eq!(after.len(), 1, "not listed twice");
-        let tally = named(&after, "tally").unwrap();
+        let tally = pick(&after, "tally").unwrap();
         assert!(tally.on);
         // Its copy is what may be edited, never the app's own.
         let folder = tally.folder.clone().unwrap();
@@ -260,7 +276,30 @@ mod tests {
         tally.turn(&own, &[], false, &[]).unwrap();
         let after = read();
         assert!(!after[0].on && after[0].folder.is_some());
-        assert!(named(&after, "nothing").is_err());
+        assert!(pick(&after, "nothing").is_err());
+    }
+
+    #[test]
+    fn one_the_app_starts_on_is_switched_where_it_ships_and_never_copied() {
+        let dir = tempfile::tempdir().unwrap();
+        let (own, shipped) = (dir.path().join("own"), [dir.path().join("tally")]);
+        plugin(&shipped[0], true);
+        let read = || managed(&own, &shipped, &shipped).unwrap().remove(0);
+        let tally = read();
+        assert!(tally.on && tally.is_apps() && tally.folder.is_none());
+        let asks = tally.asks(&own, &shipped).unwrap();
+        assert!(!asks.is_empty());
+
+        let before = loaded::Loaded::read(&own, &shipped).unwrap();
+        tally.turn(&own, &shipped, false, &[]).unwrap();
+        let off = loaded::Loaded::read(&own, &shipped).unwrap();
+        let at = (own.as_path(), shipped[0].as_path());
+        assert!(off.only(&tally.id, at, None, &before));
+        assert!(!read().on && !own.join(DIR).exists());
+
+        assert!(read().turn(&own, &shipped, true, &[]).is_err() && !read().on);
+        read().turn(&own, &shipped, true, &asks).unwrap();
+        assert!(read().on && !own.join(DIR).exists());
     }
 
     #[test]
@@ -269,7 +308,7 @@ mod tests {
         let (own, shipped) = (dir.path().join("own"), dir.path().join("tally"));
         plugin(&shipped, false);
         let shipped = [shipped];
-        let read = || managed(&own, &shipped).unwrap().remove(0);
+        let read = || managed(&own, &shipped, &[]).unwrap().remove(0);
         read().turn(&own, &[], true, &[]).unwrap();
         let tally = read();
         let manifest = tally.folder.clone().unwrap().join("moonframe.toml");
@@ -289,19 +328,19 @@ mod tests {
         let (own, shipped) = (dir.path().join("own"), dir.path().join("tally"));
         plugin(&shipped, true);
         let shipped = [shipped];
-        let tally = managed(&own, &shipped).unwrap().remove(0);
+        let tally = managed(&own, &shipped, &[]).unwrap().remove(0);
         let asks = tally.asks(&own, &[]).unwrap();
         assert!(!asks.is_empty());
         assert!(tally.turn(&own, &[], true, &[]).is_err());
-        assert!(managed(&own, &shipped).unwrap()[0].folder.is_none());
+        assert!(managed(&own, &shipped, &[]).unwrap()[0].folder.is_none());
 
         tally.turn(&own, &[], true, &asks).unwrap();
-        let tally = managed(&own, &shipped).unwrap().remove(0);
+        let tally = managed(&own, &shipped, &[]).unwrap().remove(0);
         tally.turn(&own, &[], false, &[]).unwrap();
         assert!(tally.turn(&own, &[], true, &[]).is_err());
-        assert!(!managed(&own, &shipped).unwrap()[0].on);
+        assert!(!managed(&own, &shipped, &[]).unwrap()[0].on);
         let asks = tally.asks(&own, &[]).unwrap();
         tally.turn(&own, &[], true, &asks).unwrap();
-        assert!(managed(&own, &shipped).unwrap()[0].on);
+        assert!(managed(&own, &shipped, &[]).unwrap()[0].on);
     }
 }

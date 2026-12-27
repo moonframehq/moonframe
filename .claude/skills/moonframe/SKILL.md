@@ -1146,7 +1146,7 @@ end,
 
 - `app:command`, `msg` a command's name: runs it as a control's `command`
   does, with the same commands (`quit` `relaunch` `reload` `toggle-theme`
-  `show-themes` `minimize` `maximize` `close-window` `check-for-updates`
+  `show-plugins` `show-themes` `minimize` `maximize` `close-window` `check-for-updates`
   `new-window` `inspect` `activate`) and nothing else. It runs once the update that
   asked is done; `reload`, `new-window` and `relaunch` asked from `init` are
   ignored (`relaunch` from `init` is the mod's error: every start runs it).
@@ -2059,6 +2059,7 @@ Text-like elements take their main value positionally:
 | `ui.diagram { id = "flow", document = { nodes = ..., edges = ... } }` | `id`, `shapes`/`links` or `document`, `mode`, `tool`, `selected`, `highlight`, `camera`, `scroll`, `class`, `style` | a diagram drawn and laid out in Rust (the `diagram` feature, in the starter): flows laid out in layers or placed, sequence diagrams, pan and zoom; `mode = "edit"` selects, drags, resizes, connects and creates, sending `selected`, `moved`, `resized`, `created`, `connected`, `deleted`, `edited` to this mod, which keeps the document. See "A diagram" |
 | `ui.view { name = "editor", id = "main", props = {...} }` | `name`, `id`, `props`, `class`, `style` | a view the app writes in Rust (apps on the library only; the starter registers none), kept by mod and `id`, told when `props` change; its messages reach this mod's `update`. See "Extending the host" |
 | `ui.browser { id = "docs", url = "https://example.com" }` | `id`, `url`, `zoom`, `navigate`, `loading`, `class`, `style` | a web page in a native view that fills the space it gets; see "Browsers" |
+| `ui.machine { name = "default" }` | `name`, `host`, `control`, `fit` (`contain` `cover`), `fps`, `status`, `id`, `to`, `width`, `height`, `grow`, extras, `class`, `style` | a Sheprd virtual machine's screen, live (Linux and macOS): the host runs `sheprd machine [--host HOST] screenshot` at most `fps` a second (0.2 to 10, default 10; a machine shown twice goes at the higher) only while some element shows it on screen, stopping a second after none does, and redraws only when the picture changed. `status = msg` sends `msg` with `state` (`connecting`, `live`, `unavailable`) added, `reason` when unavailable and `width`, `height` (guest pixels) when live; the last frame stays, dimmed, while unavailable. With `control = true`, clicks (right, double), drags, the wheel and, once clicked, keys and typed text go to the guest, in its pixels through the fit (the bars take nothing); without it the element is inert. A mod never names a command: only the machine |
 | `ui.document { html = state.html }` | `id`, `html` or `src`, `link`, `scroll`, `scroll_to`, `select`, `editable`, `change`, `done`, `app_keys`, `find`, `find_index`, `found`, `class`, `style` | HTML shown sealed (no script, no network, light or dark as the app), or edited in place; see "Documents" |
 | `ui.markdown "# Notes"` | `text`, `size`, `tone`, `link`, `tooltips`, `to`, `grow`, `scroll`, `width`, `height`, `max_width`, `class`, `style` | markdown the host renders (headings, emphasis, lists, task lists, tables, quotes, highlighted code), up to 1 MiB; `size` (a step or pixels, else the inherited size) is the body's, and headings, code and the gaps between blocks scale from it; a `line_height` style spaces the body's lines; its body text takes the color around it, as a `ui.text` does (a `color` from its rules or `style`, an ancestor's, or `tone`, which outranks them), while code, quotes and alerts keep their parts' colors and links the `markdown-link` part's; a link click sends `link` with `url` added, nothing opens by itself; pictures load only with `images` (from files a `ui.image` could show), except a picture titled `emoji` (`![:party:](~/.cache/moonframe/images/emoji/party.png "emoji")`), drawn inline at the line's height from the image cache alone, its alt text standing in until it loads. A link shows its title (`[text](url "title")`) on hover while every link to that address has the same one, or what `tooltips = { [url] = text }` gives for its address: where a wrapped (scanned) address really leads |
 | `ui.input { id = "q", value = state.q, change = "q" }` | `id`, `value`, `placeholder`, `change`, `submit`, `keys`, `to`, `multiline`, `rows`, `disabled`, `focus`, `mono`, `secret`, `paste`, `width`, `grow`, `browser`, `class`, `style` | a text field the host edits (caret, selection, IME, undo); see "Text input" |
@@ -2168,7 +2169,7 @@ Text-like elements take their main value positionally:
 - border: `true`, `all`, `top`, `bottom`, `left`, `right`, `none`
 - direction: `row` `column`
 - variant (button): `normal` `primary` `ghost` `outline` `danger`
-- command: `quit` `relaunch` (quit and start the app again with the arguments it was started with, once this one has left and saved: a settings change that takes a restart; held back as `quit` is by `app:guard`, whose mod hears `closing = "quit"`) `reload` `toggle-theme` (light to dark or back, keeping the themes) `show-themes` `minimize` `maximize` (zoom or maximize, or restore) `close-window` `check-for-updates` (the app menu's Check for Updates) `new-window` (another main window: its own copy of the layout, the same providers; only the first keeps mod state across launches) `inspect` (Inspect Element for the mod: see "Here") `activate` (the app and the window forward, restored from the Dock)
+- command: `quit` `relaunch` (quit and start the app again with the arguments it was started with, once this one has left and saved: a settings change that takes a restart; held back as `quit` is by `app:guard`, whose mod hears `closing = "quit"`) `reload` `toggle-theme` (light to dark or back, keeping the themes) `show-plugins` (the Plugins window, as the app menu's Plugins…; nothing in a sealed app) `show-themes` `minimize` `maximize` (zoom or maximize, or restore) `close-window` `check-for-updates` (the app menu's Check for Updates) `new-window` (another main window: its own copy of the layout, the same providers; only the first keeps mod state across launches) `inspect` (Inspect Element for the mod: see "Here") `activate` (the app and the window forward, restored from the Dock)
 - place (overlay): `center` `top` `bottom` `left` `right` `top-start`
   `top-end` `bottom-start` `bottom-end`
 - browser commands (with `browser = "<id>"`): `browser-back`
@@ -2356,8 +2357,8 @@ Picking a font for the user:
 **Classes and inline styles.** These elements take `class = "a b"` (or
 `{ "a", "b" }`), `style = { ...same properties... }` and `state = "name"`:
 `row`, `column`, `panel`, `pane`, `text`, `button`, `item`, `badge`, `icon`,
-`image`, `terminal`, `browser`, `input`, `list`, `popover`, `overlay` (on its
-content).
+`image`, `terminal`, `browser`, `machine`, `input`, `list`, `popover`,
+`overlay` (on its content).
 
 **States.** As in QML, a view says which state an element is in, and the
 stylesheet says what each state looks like and how to move between them:
@@ -3404,6 +3405,17 @@ mod's `"install"` copies them, each skill folder replaced whole; it sends
 that when the user agrees on its offer, which comes back when an update
 ships newer skills.
 
+`app.machines` (machines, from `bash`, which the VMs plugin
+`examples/plugins/machines` brings, so it is there only while that plugin
+is on): Sheprd's virtual machines, `{
+available, reason?, slots?, machines = { { name, state, cpus, memory,
+display, disk, reservation, reserved } }, busy?, error? }`, every 30 s
+(every 3 while one starts) and on any message. `{ start = "<name>" }`
+(`claim`, `release`, `suspend`) runs that `sheprd machine` command, one at a
+time: `busy` names it meanwhile and `error` what the last that failed said.
+Nothing creates or deletes a machine. A screen shows live with `ui.machine`,
+or `machine-screen` with its strip and Take control.
+
 `app.github` (github) and `app.gitlab` (gitlab, for a remote on
 gitlab.com, `$GITLAB_HOST`, or a host listed in `[settings] hosts`): native
 (`crates/moonframe-forge`), over each forge's own API with the user's
@@ -3640,9 +3652,10 @@ minutes` is how often each is asked. Only the public internet is reached.
 crates/moonframe-memories): what the user and their agents want remembered, in
 one file all the user's apps share; each memory is for every app or this one.
 To add memories to an app with chats: ship `providers/memories/provider.toml`
-(`kind = "native"`, `start = "always"`, `[settings] managers = ["shell"]`, as
-apps/simple does) and draw `memories { id = "memories", memories =
-app.memories, name = "<App>" }` in the shell's bar. Its button pops up with
+(`kind = "native"`, `start = "always"`, `[settings] managers = ["shell"]`) and
+draw `memories { id = "memories", memories =
+app.memories, name = "<App>" }` in the shell's bar (Simple has it as a plugin,
+examples/plugins/memories, with `bare = true`: only the panel). Its button pops up with
 the first memory and has a dot when an agent saved one since. The rest comes by itself:
 the `chat` provider's new chats are told what is pinned with their first
 prompt, agents get `memory_search`, `memory_add`, `memory_update` and
@@ -3663,13 +3676,18 @@ diagrams that several chats, and the user's other apps, show and change at
 once. `{ available, error? }`, and nothing of a board. Ship
 `providers/boards/provider.toml` as apps/simple does, and draw
 `use "diagram-board"` with `board = "<id>"` in place of `pages`. Agents get
-`board_list`, `board_open`, `board_read`, `board_change` and `board_undo`. The
+`board_list`, `board_open`, `board_read`, `board_change`, `board_undo` and
+`board_note`, which talks about shapes in threads. The
 window of a chat may use the boards that chat made, and the user is asked for
 another's; `[settings] managers` may use all. A view of your own sends `{ watch
 = "<id>" }` and hears `{ board = { id, state = "ready", revision, view, items,
 removed } }`, then each change with `since`; it sends `{ change = { id, seen,
 ops } }`, `{ undo = "<new id>" }`, `{ redo = "<new id>" }` and `{ leave = true }`,
-and hears `{ changed = { id, revision | error } }`. `use "board-data"` holds all
+and hears `{ changed = { id, revision | error } }`. Threads come with the board as
+`threads`, those that changed (`{ thread, page, about, title, state, said, choices
+}`), and `all_threads`, the numbers of all; `{ note = { id, thread, text | settle }
+}` answers one for the user and hears `{ noted = { id, error? } }`, after one with
+`asking = true` where other chats' agents take part and the app asks the user first. `use "board-data"` holds all
 that. A change is refused where it would write over what its writer had not
 seen.
 

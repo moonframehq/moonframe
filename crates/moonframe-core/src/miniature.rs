@@ -470,6 +470,7 @@ impl<'a> Reader<'a> {
             Node::Map(_) => line.push(stands("map")),
             Node::Terminal(_) => line.push(stands("terminal")),
             Node::Video(_) => line.push(stands("video")),
+            Node::Machine(_) => line.push(stands("monitor")),
             _ => {},
         }
     }

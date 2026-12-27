@@ -25,15 +25,18 @@ mod bundled;
 mod icon;
 mod loaded;
 mod managed;
+mod on;
 mod rules;
 // keep-sorted end
 
 pub(super) use bundled::refresh;
+pub(crate) use on::{layers, named, turn};
 pub use {
     bundled::bundled,
     icon::OwnIcon,
     loaded::{Loaded, Print, Source},
-    managed::{Managed, Parts, managed, named},
+    managed::{Managed, Parts, managed, pick},
+    on::{installed_with, set_enabled_with},
 };
 
 /// Where the reviewed list is published: `website/site/plugins.json`.
@@ -238,6 +241,9 @@ pub struct Plugin {
     pub link: bool,
     /// The app requires it, so it is not the user's to take away here.
     pub needed: bool,
+    /// The app ships it turned on, and it runs from there: the user turns
+    /// it off, and there is nothing to remove.
+    pub shipped_on: bool,
     /// Why it does not load, if it does not.
     pub problem: Option<String>,
     /// The mods it brings, by the names they run under.
@@ -257,6 +263,7 @@ pub fn installed(own: &Path) -> Result<Vec<Plugin>, String> {
             enabled: package.enabled,
             link: package.link,
             needed: needed.contains(&package.id),
+            shipped_on: false,
             folder: std::path::absolute(&package.folder).unwrap_or_else(|_| package.folder.clone()),
             icon: OwnIcon::read(&package.folder)
                 .inspect_err(|problem| tracing::warn!("{}: {problem}", package.id))

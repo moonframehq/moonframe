@@ -78,6 +78,19 @@ pub(super) fn message(event: &DiagramEvent) -> Data {
             ]),
         ),
         DiagramEvent::Open(id) => one("opened", Data::String(id.clone())),
+        DiagramEvent::Pin(id) => one("pin", Data::String(id.clone())),
+        DiagramEvent::Spots { id, spots } => {
+            let mut told =
+                spots.map_or_else(|| Data::map([] as [(&str, Data); 0]), |s| rect(id, &s.rect));
+            if let Data::Map(map) = &mut told {
+                map.insert("id".to_owned(), Data::String(id.clone()));
+                if let Some(spots) = spots {
+                    map.insert("width".to_owned(), number(spots.width));
+                    map.insert("height".to_owned(), number(spots.height));
+                }
+            }
+            one("spots", told)
+        },
         DiagramEvent::Zoom(zoom) => one("zoom", Data::Number(f64::from(*zoom))),
         DiagramEvent::Tool(tool) => one("tool", Data::String(tool_name(*tool).to_owned())),
     }

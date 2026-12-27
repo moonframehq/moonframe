@@ -41,6 +41,7 @@ pub(super) fn kind(kind: Element, cx: &Cx) -> Result<(), Error> {
         | Element::Browser
         | Element::Document
         | Element::Video
+        | Element::Machine
         | Element::View
         | Element::Luau
         | Element::Region

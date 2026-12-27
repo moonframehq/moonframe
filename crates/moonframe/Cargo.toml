@@ -197,6 +197,9 @@ http = ["moonframe-providers/http"]
 # State kept by herdr-core (`hc`) when installed; with `terminal`, it also
 # keeps shells across launches. tmux and local PTYs only need `terminal`.
 herdr-core = ["dep:moonframe-mux", "moonframe-mux/herdr-core"]
+# `ui.machine`: a Sheprd virtual machine's screen, live, captured with its
+# `sheprd` command while shown. Off by default; the starter turns it on.
+machine = ["dep:image"]
 # `ui.map`: street maps from tile providers, fetched over HTTP. Off by
 # default, as few apps need one; the starter turns it on, and so do sealed
 # apps whose Luau uses `ui.map`.

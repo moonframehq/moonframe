@@ -9,8 +9,8 @@
 use {
     gpui_kit::{AppContext as _, HeadlessAppContext, px, size},
     moonframe_diagram::{
-        Diagram, Edge, Node, Rect,
-        view::{DiagramView, Mode},
+        Diagram, Edge, Node, Rect, Tone,
+        view::{DiagramView, Mode, Pin},
     },
     std::{
         cell::Cell,
@@ -215,6 +215,74 @@ fn frames_while_resizing() {
                     "zoomed"
                 },
                 median(steps)
+            );
+        }
+    }
+}
+
+/// 1,000 nodes, as they are and with the most pins a board has, eight nodes
+/// each: what the pins add to a frame.
+#[test]
+#[ignore = "a benchmark: run it with --ignored in release"]
+fn frames_with_pins() {
+    let mut cx = HeadlessAppContext::with_platform(
+        crate::render_entry::window::text_system(),
+        Arc::new(crate::assets::Assets::new(None)),
+        gpui_platform_capture::current_headless_renderer,
+    );
+    cx.update(gpui_kit::init);
+    let mut view = None;
+    let handle = cx
+        .open_window(size(px(1400.0), px(900.0)), |_, cx| {
+            let made = cx.new(DiagramView::new);
+            view = Some(made.clone());
+            made
+        })
+        .expect("a headless window");
+    let view = view.expect("the view");
+    cx.update_window(handle.into(), |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.set_diagram(diagram(1000, 40, "Box"), window, cx)
+        });
+    })
+    .expect("set");
+    cx.run_until_parked();
+    let pins: Vec<Pin> = (0..50)
+        .map(|n| Pin {
+            id: n.to_string(),
+            label: n.to_string(),
+            tone: Tone::Accent,
+            about: (0..8)
+                .map(|i| format!("n{}", (n % 2) * 900 + n + i))
+                .collect(),
+        })
+        .collect();
+    for zoom in [None, Some(0.6)] {
+        for pins in [Vec::new(), pins.clone()] {
+            let count = pins.len();
+            cx.update(|cx| {
+                view.update(cx, |v, cx| {
+                    // None open: that would move the camera.
+                    v.set_pins(pins, None, cx);
+                    match zoom {
+                        None => v.fit(cx),
+                        Some(zoom) => v.zoom_to(zoom, cx),
+                    }
+                })
+            });
+            let mut runs = Vec::new();
+            for _ in 0..120 {
+                let start = Instant::now();
+                cx.update_window(handle.into(), |_, window, cx| {
+                    window.refresh();
+                    window.draw(cx).clear(cx);
+                })
+                .expect("drawn");
+                runs.push(start.elapsed());
+            }
+            println!(
+                "1000 nodes, zoom {zoom:?}, {count:>2} pins: {:>8.2?}",
+                median(runs)
             );
         }
     }

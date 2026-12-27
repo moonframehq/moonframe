@@ -14,13 +14,17 @@ plugins = [
   "../../examples/plugins/crew",
   "../../examples/plugins/draw-it",
   "../../examples/plugins/focus-timer",
+  "../../examples/plugins/machines",
+  "../../examples/plugins/memories",
   "../../examples/plugins/notes",
   "../../examples/plugins/usage",
   "../../examples/plugins/weather",
   "../../examples/simple-threads",
   # keep-sorted end
 ]
-requires = ["../../examples/projects"]
+# Of those, on until the user turns them off.
+plugins_on = ["memories"]
+requires   = ["../../examples/projects"]
 # Links to Simple (simple://app/<id>, simple://saved/<id>) open that app or
 # saved UI: components/simple-links. They never start an agent.
 schemes = ["simple"]
@@ -33,7 +37,8 @@ description = "Small chat whose agent builds the window you need beside it"
 windows = false
 
 # Its chat is handed all of `app`, and reads these. An agent's window uses the
-# reader, the video editor and the listings, which nothing here does.
+# reader, the video editor, the listings and a machine's screen, which nothing
+# here does.
 [bundle.dynamic]
 components = [
   "account-mail",
@@ -42,6 +47,7 @@ components = [
   "feed-reader",
   "folder-window",
   "listing",
+  "machine-screen",
   "work-list",
 ]
 providers = [
@@ -55,7 +61,6 @@ providers = [
   "location",
   "mcp",
   "media",
-  "memories",
   "msgvault",
   "places",
   "projects",

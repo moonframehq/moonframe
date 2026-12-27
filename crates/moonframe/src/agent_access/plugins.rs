@@ -11,7 +11,7 @@ use {
     super::{WAIT, confirmed, may_act, unasked},
     crate::{
         app::{Chosen, Which, Windows, plugins::Agreed},
-        packages::plugins::{Loaded, Managed, Print, Source, managed, named},
+        packages::plugins::{Loaded, Managed, Print, Source, managed, pick},
         paths::Folders,
         presence,
     },
@@ -43,7 +43,7 @@ const COMMANDS: &str = "\
 ";
 
 const EDITING: &str = "\
-To change a plugin, when the user asks for it, edit the files in its `folder` with your own tools: its views are `main.luau` or `mods/<name>/main.luau`. Then run `reload`, and mend what it says is wrong. A plugin that is not installed has no folder: turn it on first. An update may replace what you changed in one that is not `linked`: say so. Only the user can add a plugin from elsewhere, or remove one: Plugins… in the app's menu.
+To change a plugin, when the user asks for it, edit the files in its `folder` with your own tools: its views are `main.luau` or `mods/<name>/main.luau`. Then run `reload`, and mend what it says is wrong. A plugin that is not installed has no folder: turn it on first. One that is a part of the app has none either: it can be turned on and off, not changed. An update may replace what you changed in one that is not `linked`: say so. Only the user can add a plugin from elsewhere, or remove one: Plugins… in the app's menu.
 ";
 
 /// The files as the app last loaded them, by the user's folder; none if they
@@ -203,7 +203,8 @@ impl Reach {
     }
 
     fn plugins(&self) -> Result<Vec<Managed>, String> {
-        managed(&self.own, &self.folders.bundled_plugins())
+        let folders = &self.folders;
+        managed(&self.own, &folders.bundled_plugins(), &folders.plugins_on())
     }
 }
 
@@ -231,6 +232,8 @@ pub(super) fn look(windows: &Windows) -> Result<String, String> {
 fn described(plugin: &Managed) -> String {
     let state = match (plugin.on, plugin.installed()) {
         (_, true) if plugin.needed => "on, and the app needs it",
+        (true, _) if plugin.is_apps() => "on, a part of the app",
+        (false, _) if plugin.is_apps() => "off, a part of the app",
         (true, _) => "on",
         (false, true) => "off",
         (false, false) => "off, not installed: it comes with the app",
@@ -270,7 +273,7 @@ pub(super) fn run(
     let asked = value.ok_or_else(|| format!("`{command}` needs a `value`: a plugin's id"))?;
     let reach = Reach::of(windows)?;
     let plugins = reach.plugins()?;
-    let plugin = named(&plugins, asked)?;
+    let plugin = pick(&plugins, asked)?;
     let others = Others::of(&reach, &plugins, plugin)?;
     match command {
         "turn_on" => turn_on(windows, who, &reach, plugin, &others),
@@ -407,7 +410,7 @@ fn load(windows: &Windows, reach: &Reach, edited: bool, agreed: Agreed) -> Resul
 /// What is wrong with the plugin `id` now, a line each.
 fn wrong(windows: &Windows, reach: &Reach, id: &str) -> Result<String, String> {
     let plugins = reach.plugins()?;
-    let plugin = named(&plugins, id)?;
+    let plugin = pick(&plugins, id)?;
     let parts = match plugin.parts() {
         Ok(parts) => parts,
         Err(problem) => return Ok(format!("Problem: {problem}")),

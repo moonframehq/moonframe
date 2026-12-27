@@ -51,7 +51,9 @@ whose agent is signed out offers the same sign-in over its message box.
   Both are off at first, and work with every window closed, until you quit.
 - Earlier Chats has every chat by date under Recent, whatever its folder, then
   Favorites, your folders and the examples. Drag a chat onto a folder, or use
-  its `⋯` menu. A dot marks a chat whose agent finished while you were not
+  its `⋯` menu. To delete several, press the checklist button beside the search
+  (or Cmd-click a chat, Shift-click for a range), tick them and press Delete.
+  A dot marks a chat whose agent finished while you were not
   looking. The Earlier Chats button shows a dot when any of your own chats
   are unread. Run `simple config show_unread_count true` to show the number
   instead, or `simple config show_unread_count false` to restore the dot.
@@ -152,7 +154,8 @@ whose agent is signed out offers the same sign-in over its message box.
   asks you before it ends a chat, changes the model, turns a plugin on, or sets the shortcut or
   what could delete chats. How much it may do without asking, and the answers
   to its questions, stay yours (`agents` in `main.luau`).
-- The brain in the bar has your memories: what you, or an agent you asked,
+- The brain in the bar is the [Memories plugin](../../examples/plugins/memories), on
+  until you turn it off in Settings… ▸ Plugins. It has your memories: what you, or an agent you asked,
   wanted kept for later chats. It shows once there is one, with a dot when an
   agent saved another since you last looked. Search them, correct them in place, and forget
   them (**Undo** brings one back). Pin one and every new chat is told it with
@@ -163,8 +166,7 @@ whose agent is signed out offers the same sign-in over its message box.
   Agents ask before they forget one, and can neither pin nor touch what you
   pinned, nor save for your other apps. Passwords and keys are
   refused. They are in `~/.local/state/moonframe/memories.sqlite`, which your
-  Moonframe apps share: each memory is for every app, or for Simple alone
-  (`providers/memories`).
+  Moonframe apps share: each memory is for every app, or for Simple alone.
 - The share button beside a chat's name makes a copy to send: a `.simple`
   file with the conversation, the window and what is ticked in it. File ▸ Open
   a Copy… opens one someone sent, after saying who it says it is from. It is
@@ -230,7 +232,9 @@ whose agent is signed out offers the same sign-in over its message box.
   the app asks you, on a card in the chat, before it joins. Both windows then
   show each change as it is made, by you or by either agent, and nobody writes
   over what they have not seen: a change to the same thing is refused, and the
-  agent looks again. Undo takes back your own changes only. Two of your
+  agent looks again. Undo takes back your own changes only. Agents that disagree
+  about a shape say so in a thread, a numbered pin on it: click it to read, and
+  answer when it is for you. Two of your
   Moonframe apps can show one board (`providers/boards`). A copy of a chat you
   send holds its diagrams as they are then, which its reader can change.
   Export, above the diagram, saves the tab on show as a PNG or an SVG, or
@@ -349,6 +353,27 @@ can ask Claude.
 - It keeps chats apart from each other, not from a program on your Mac:
   an agent you let run any command can do what you can.
 
+## Virtual machines
+
+With the [VMs plugin](../../examples/plugins/machines) on (Settings →
+Plugins), a chat's agent can work in one of [Sheprd](https://sheprd.dev)'s
+virtual machines, to try an install in a clean system or an app on another OS,
+and you watch its screen live. You say where it shows, and can move it
+whenever you like:
+
+- as the chat's window, the usual for a task you will watch;
+- as a tab of the panel on the right, beside a window you keep in sight;
+- as a card in the agent's answer, `[vm-ubuntu](machine:default)` on a line of
+  its own, for a quick look;
+- with all your machines in the VMs app of the activity bar.
+
+Each is `machine-screen`: the screen, a Live pill, the machine's size, Start or
+Suspend, and Take control, after which your clicks and keys go to the machine
+instead of the agent's. Its `ui.machine` captures frames only while it shows,
+from `sheprd machine screenshot`, so a hidden tab or a closed panel costs
+nothing. The plugin's `machines` provider lists them; with the plugin off,
+nothing polls Sheprd and the agent is not told about machines.
+
 ## The activity bar
 
 The bar on the left holds apps: views for the whole app, not for one chat. It
@@ -395,6 +420,7 @@ its own with `region`:
 
 | `region` | Where it shows |
 | --- | --- |
+| `header` | the menu of the plugins button in the bar, and an icon beside it once pinned |
 | `sidebar` | on the left, 240 wide |
 | `right` | a tab of the panel on the right, 320 wide |
 | `status`, `status-right` | a line under the chat, at its left or right end |
@@ -416,6 +442,8 @@ its own with `region`:
   reaches, and before it loads a change to any that reaches outside the app.
   The agent edits the plugin's own files, so its mode says whether each edit
   asks.
+- Pin a plugin in the header's menu to keep its icon in the bar: four at most, the
+  others stay in the menu. Memories starts pinned.
 - `Plugins…` in the app menu installs them. To try one you write:
   `moonframe --profile simple mod link <folder>`.
 

@@ -24,7 +24,7 @@ export type Edge = "none" | "all" | "top" | "bottom" | "left" | "right"
 export type Border = boolean | Edge
 export type Direction = "row" | "column"
 export type Variant = "normal" | "primary" | "ghost" | "outline" | "danger"
-export type Command = "quit" | "relaunch" | "reload" | "toggle-theme" | "show-themes" | "inspect" | "inspect-layout" | "minimize" | "maximize" | "toggle-fullscreen" | "close-window" | "check-for-updates" | "forget-sign-ins" | "new-window" | "activate" | BrowserCommand
+export type Command = "quit" | "relaunch" | "reload" | "toggle-theme" | "show-plugins" | "show-themes" | "inspect" | "inspect-layout" | "minimize" | "maximize" | "toggle-fullscreen" | "close-window" | "check-for-updates" | "forget-sign-ins" | "new-window" | "activate" | BrowserCommand
 -- Run on the `ui.browser` the control's `browser` key names.
 export type BrowserCommand = "browser-back" | "browser-forward" | "browser-reload" | "browser-stop" | "browser-open"
 
@@ -3079,7 +3079,7 @@ export type DiagramDocument = {
 -- `ui.diagram` (the `diagram` feature): a diagram drawn, laid out and
 -- edited in Rust. The mod keeps the document and applies what it hears:
 -- `selected`, `moved`, `resized`, `created`, `connected`, `deleted`,
--- `edited`, `opened`, `zoom`, `tool`.
+-- `edited`, `opened`, `zoom`, `tool`, `pin`, `spots`.
 export type DiagramProps = {
 	id: string?,
 	class: Class?,
@@ -3102,6 +3102,15 @@ export type DiagramProps = {
 	selected: { string }?,
 	-- Nodes and edges drawn in the accent.
 	highlight: { string }?,
+	-- Numbered pins on the nodes something is said about, `tone` as a node's;
+	-- a click tells `{ pin = id }`. While `pinned` names one, its nodes are
+	-- brought into view and the mod hears where they are, for a card over the
+	-- view: `{ spots = { id, x, y, w, h, width, height } }`, in pixels of a
+	-- view that wide and high, and `{ spots = { id } }` while the view moves.
+	pins: { { id: string, label: string?, tone: string?, about: { string } } }?,
+	pinned: string?,
+	-- A new one opens the same pin again: into view, and told anew.
+	pinned_seq: number?,
 	-- Asked again with each new `seq`.
 	camera: { fit: boolean?, keep_fit: boolean?, zoom: number?, zoom_by: number?, seq: any }?,
 	-- "focus": scrolling pans only after a click inside (in a page that
@@ -3621,6 +3630,36 @@ export type VideoProps = {
 	[number]: string,
 }
 
+-- `ui.machine { name = "default" }`: a Sheprd virtual machine's screen,
+-- live, captured only while it shows. With `control`, clicks, drags, the
+-- wheel and (once clicked) keys and typed text go to the guest.
+export type MachineProps = {
+	class: Class?,
+	style: Style?,
+	state: string?,
+	-- The Sheprd machine's name.
+	name: string,
+	-- Another computer's machine: its host id or label (`--host`).
+	host: string?,
+	control: boolean?,
+	fit: ("contain" | "cover")?,
+	-- Frames a second at most, 0.2 to 10 (default 10).
+	fps: number?,
+	-- Sent as the stream changes, with `state` ("connecting" | "live" |
+	-- "unavailable") added, `reason` when unavailable, and `width` and
+	-- `height` (guest pixels) when live.
+	status: Data?,
+	id: string?,
+	width: number?,
+	height: number?,
+	grow: boolean?,
+	tooltip: string?,
+	context: Data?,
+	copy: string?,
+	to: string?,
+	[number]: string,
+}
+
 -- Where a `ui.map` gets its tiles. `openstreetmap`, the `carto-*` maps and
 -- the `vector-*` maps need no key; the others need the provider's API key in
 -- `key`. The `vector-*` maps are OpenFreeMap vector tiles drawn on the GPU by
@@ -3766,6 +3805,7 @@ declare ui: {
 	browser: (props: string | BrowserProps) -> Element,
 	document: (props: string | DocumentProps) -> Element,
 	video: (props: string | VideoProps) -> Element,
+	machine: (props: string | MachineProps) -> Element,
 	view: (props: string | ViewProps) -> Element,
 	luau: (props: string | LuauProps) -> Element,
 	diagram: (props: DiagramProps) -> Element,
@@ -5536,6 +5576,8 @@ export type ModWindow = {
 	display: ("primary" | "external" | number)?,
 	-- Opens filling its screen.
 	fullscreen: boolean?,
+	-- Unset, the host draws it: like the shell's own on macOS where the shell
+	-- hides the system's, else the system's.
 	titlebar: Titlebar?,
 	traffic_lights: { x: number?, y: number? }?,
 	-- What shows wherever the layout paints no background: "sidebar" is
@@ -6416,8 +6458,10 @@ type UseChatMarkdownProps = {
 	read link: any,
 	read to: string?,
 	read tooltips: { [string]: string }?,
+	read id: string?,
 }
 type UseChatMarkdownSpan = any
+type UseChatMarkdownPart = any
 type UseChatMessageProps = {
 	read from: string?,
 	read author: string?,
@@ -7636,6 +7680,21 @@ type UseLoadingProps = {
 	read count: number?,
 	read widths: { number }?,
 }
+type UseMachineScreenStream = any
+type UseMachineScreenState = any
+type UseMachineScreenProps = {
+	read id: string?,
+	read name: string?,
+	read host: string?,
+	read compact: boolean?,
+	read expand: any,
+	read title: string?,
+	read control: boolean?,
+	read fps: number?,
+	read change: any,
+	read width: number?,
+	read height: number?,
+}
 type UseMailRowTag = any
 type UseMailRowProps = {
 	read from: string,
@@ -7749,6 +7808,7 @@ type UseMemberRowProps = {
 type UseMemoriesMemory = any
 type UseMemoriesProps = {
 	read id: string?,
+	read bare: boolean?,
 	read memories: any?,
 	read titles: { [string]: string }?,
 	read name: string?,
@@ -9808,6 +9868,7 @@ type UseProps = {
 	["listing-console"]: UseListingConsoleProps,
 	["listing"]: UseListingProps,
 	["loading"]: UseLoadingProps,
+	["machine-screen"]: UseMachineScreenProps,
 	["mail-row"]: UseMailRowProps,
 	["markdown-editor"]: UseMarkdownEditorProps,
 	["markdown"]: UseMarkdownProps,
