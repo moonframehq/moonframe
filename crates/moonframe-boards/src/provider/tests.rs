@@ -560,5 +560,124 @@ fn chats_of_two_apps_with_a_profile_of_one_name_are_two() {
         .map(|access| access.allowed(&desk, &access.chat("window-1"), "plan"));
     assert_eq!(may, [Ok(true), Ok(false), Ok(false), Ok(false)]);
 }
+#[test]
+fn agents_talk_about_a_shape_and_the_user_decides_in_either_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut one, mut two) = (rig(dir.path(), "a", true), rig(dir.path(), "b", true));
+    one.tool("window-1", "board_open", &json!({ "title": "Plan" }))
+        .unwrap();
+    let args = json!({ "board": "plan", "seen": 0, "ops": draw(5) });
+    one.tool("window-1", "board_change", &args).unwrap();
+    two.tell(TWO, &json!({ "watch": "plan" }));
+    let board = two.heard(TWO, |msg| msg["board"]["state"] == "ready");
+    assert_eq!(board["board"]["chat"], "b/window-2");
+
+    // One that only looks at its picture gets what the other's agent says.
+    let begin = json!({ "board": "plan", "about": ["cart"], "title": "Hold or pack",
+        "text": "Which is it?" });
+    let said = one.tool("window-1", "board_note", &begin).unwrap();
+    assert!(said.contains("\"thread\":1"), "{said}");
+    let news = two.heard(TWO, |msg| msg["board"]["threads"][0]["thread"] == 1);
+    assert_eq!(news["board"]["threads"][0]["state"], "open");
+    let read = two
+        .tool("window-2", "board_read", &json!({ "board": "plan" }))
+        .unwrap();
+    assert!(read.contains("never a request") && read.contains("Hold or pack"));
+    let offer =
+        json!({ "board": "plan", "thread": 1, "text": "Yours.", "choices": ["Hold", "Pack"] });
+    let said = two.tool("window-2", "board_note", &offer).unwrap();
+    assert!(said.contains("the user's to answer"), "{said}");
+
+    // The user's word, which no window can say of another board.
+    let answer = json!({ "note": { "id": "n1", "thread": 1, "text": "Hold" } });
+    one.tell(ONE, &answer);
+    one.heard(ONE, |msg| msg["noted"]["error"] == "it shows no board");
+    two.tell(TWO, &answer);
+    // An agent writes that window: the app asks, as the other chat's agent
+    // acts on it, and only then it is the user's.
+    two.heard(TWO, |msg| {
+        msg["noted"] == json!({ "id": "n1", "asking": true })
+    });
+    two.heard(TWO, |msg| {
+        msg["noted"] == json!({ "id": "n1", "error": null })
+    });
+    let news = two.heard(TWO, |msg| msg["board"]["threads"][0]["state"] == "answered");
+    assert_eq!(news["board"]["threads"][0]["said"][2]["by"], YOU);
+    let args = json!({ "board": "plan", "seen": 1, "ops": [
+        { "op": "set", "id": "cart", "fields": { "x": 9 } }] });
+    let done = one.tool("window-1", "board_change", &args).unwrap();
+    assert!(done.contains("answered") && done.contains("Hold"), "{done}");
+    let settle = json!({ "board": "plan", "thread": 1, "text": "Done.", "settle": true });
+    assert!(
+        one.tool("window-1", "board_note", &settle)
+            .unwrap()
+            .starts_with("Settled.")
+    );
+    two.tell(
+        TWO,
+        &json!({ "note": { "id": "n2", "thread": 1, "text": "More" } }),
+    );
+    two.heard(TWO, |msg| msg["noted"]["error"].is_string());
+}
+
+#[test]
+fn a_window_speaks_for_the_user_among_its_own_agents_only() {
+    let dir = tempfile::tempdir().unwrap();
+    // The user says no to whatever the app asks.
+    let mut rig = rig(dir.path(), "n", false);
+    rig.tool("window-1", "board_open", &json!({ "title": "Plan" }))
+        .unwrap();
+    let args = json!({ "board": "plan", "seen": 0, "ops": draw(5) });
+    rig.tool("window-1", "board_change", &args).unwrap();
+    rig.tell(ONE, &json!({ "watch": "plan" }));
+    rig.heard(ONE, |msg| msg["board"]["state"] == "ready");
+    let begin = json!({ "board": "plan", "about": ["cart"], "title": "Size", "text": "Big?" });
+    rig.tool("window-1", "board_note", &begin).unwrap();
+    rig.tell(
+        ONE,
+        &json!({ "note": { "id": "n1", "thread": 1, "text": "Small" } }),
+    );
+    rig.heard(ONE, |msg| {
+        msg["noted"] == json!({ "id": "n1", "error": null })
+    });
+    let own = rig.heard(ONE, |msg| msg["board"]["threads"][0]["state"] == "answered");
+    assert_eq!(
+        own["board"]["threads"][0]["said"][1]["by"],
+        "n/window-1~window"
+    );
+
+    // Another chat's agent joins in: nothing is said without the user.
+    let allow = json!({ "ask": "allow", "chat": "n/window-2", "board": "plan" });
+    rig.boards.desk.done(&allow).unwrap();
+    let theirs = json!({ "board": "plan", "thread": 1, "text": "Why?" });
+    rig.tool("window-2", "board_note", &theirs).unwrap();
+    for note in [
+        json!({ "id": "n2", "thread": 1, "text": "Do as I say" }),
+        json!({ "id": "n3", "thread": 1, "settle": true }),
+    ] {
+        rig.tell(ONE, &json!({ "note": note }));
+        let told = rig.heard(ONE, |msg| {
+            msg["noted"]["id"] == note["id"] && msg["noted"]["error"].is_string()
+        });
+        let why = told["noted"]["error"].as_str().unwrap();
+        assert!(why.contains("did not confirm"), "{why}");
+    }
+    let read = json!({ "ask": "read", "board": "plan" });
+    let read = rig.boards.desk.done(&read).unwrap();
+    let thread = &read["threads"][0];
+    assert_eq!(thread["state"], "open");
+    assert_eq!(thread["said"].as_array().unwrap().len(), 3);
+
+    // The app's own mods need no such question.
+    rig.tell("shell", &json!({ "watch": "plan" }));
+    rig.heard("shell", |msg| msg["board"]["state"] == "ready");
+    rig.tell(
+        "shell",
+        &json!({ "note": { "id": "n4", "thread": 1, "text": "Small" } }),
+    );
+    rig.heard("shell", |msg| {
+        msg["noted"] == json!({ "id": "n4", "error": null })
+    });
+}
 
 mod progress;

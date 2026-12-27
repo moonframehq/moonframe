@@ -17,6 +17,7 @@
 // keep-sorted start
 mod access;
 mod agents;
+mod answers;
 mod author;
 pub mod board;
 mod copied;
@@ -27,6 +28,7 @@ pub mod mcp;
 mod progress;
 mod provider;
 mod store;
+mod threads;
 mod window;
 // keep-sorted end
 
