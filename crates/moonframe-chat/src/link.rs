@@ -207,6 +207,7 @@ pub(crate) fn session(
                 chat.transcript = Some(*transcript);
                 chat.output_revisions.on_snapshot();
                 chat.reached();
+                state.learn_commands(id);
                 #[cfg(unix)]
                 state.scheduler.disconnect(id);
             },
@@ -223,6 +224,9 @@ pub(crate) fn session(
                         // here draws it.
                         if matches!(change, Change::Draft { .. }) {
                             continue;
+                        }
+                        if matches!(change, Change::Commands { .. }) {
+                            state.learn_commands(id);
                         }
                         #[cfg(unix)]
                         state.scheduler.observe(id, &message);

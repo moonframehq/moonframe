@@ -482,6 +482,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`board-threads`](#board-threads) | Data | Inside `diagram-board` only, or a view of your own of a board. |
 | [`chat-actions`](#chat-actions) | Data | `agent-chat` draws it; use it under the field of a chat of your own. In a small window `chat-box` has its own. |
 | [`chat-box`](#chat-box) | Data | `agent-chat { compact = true }` draws it; use it for a chat of your own in a small window. For a box with the agent's name and larger controls use `composer`. |
+| [`chat-commands`](#chat-commands) | Data | Inside `agent-chat` only, or a message box of your own on the `chat` provider. |
 | [`chat-controls`](#chat-controls) | Data | Under the composer of an agent conversation from `app.chat`, or where a mod starts one with a model the user picks; `agent-chat` draws it already. For one choice of your own use `dropdown`; for a page of settings use `settings-row`. |
 | [`chat-earlier`](#chat-earlier) | Data | Inside `agent-chat` only, or a transcript of your own look in an instance of its own. |
 | [`chat-empty`](#chat-empty) | Data | `agent-chat` draws it; use it over a composer of your own. |
@@ -496,6 +497,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`chat-pulls`](#chat-pulls) | Data | A chat of your own on the `chat` provider; `agent-chat` draws it already. |
 | [`chat-question`](#chat-question) | Data | A permission in `app.chat`'s view that carries a `question`; `agent-chat` draws it already. For a yes/no permission use the permission's options as buttons; for a form of your own use `form-grid`. |
 | [`chat-rows`](#chat-rows) | Data | Inside `agent-chat` only, or a transcript of your own look. |
+| [`chat-shell`](#chat-shell) | Data | A `shell` row of a chat view; `agent-chat` draws it already. For a command an agent ran use `tool-group`; for a live terminal `ui.terminal`. |
 | [`chat-status`](#chat-status) | Data | Under a conversation of your own drawn from `app.chat`; `agent-chat` draws it already. |
 | [`chat-suggested`](#chat-suggested) | Data | A chat of your own whose shell hears `app/suggested`; `agent-chat` draws it already. For what the chat's agent suggests use `chat-next`. |
 | [`chat-tool-ask`](#chat-tool-ask) | Data | `agent-chat` draws it over the composer; elsewhere, for a chat of `app.chat` whose `host.tools.asks` has some. |
@@ -653,6 +655,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`listing-comfortable`](#listing-comfortable) | Lists | Inside `listing` only, which switches to it. |
 | [`listing-console`](#listing-console) | Lists | Inside `listing` only, which switches to it. |
 | [`listing-data`](#listing-data) | Lists | Inside `listing` and `listing-card` only, or a listing of your own look. |
+| [`listing-threads`](#listing-threads) | Lists | Inside `listing` only, in its comfortable look. |
 | [`mail-row`](#mail-row) | Lists | Each row of an inbox of your own design (a whole one, with filters, an open message and keys, is `listing`); stack them in a `ui.list` (rows of one height) or a scrolling column, under `segmented` category tabs. For tasks use `task-row`; for pull requests use `pr-row`; for a plain selectable row use `list`; for the open message's header use `message-header`. |
 | [`member-list`](#member-list) | Lists | Show who is in a channel, workspace or team alongside a conversation. Pass `groups` for role sections (Admins, Members) or flat `members` to auto-group into Online and Offline. Use `member-row` for a standalone row. |
 | [`member-row`](#member-row) | Lists | List people in a right-hand member sidebar, channel roster, DM switcher or search results. Group several with `member-list`; show full details on click with `profile-card`. |
@@ -2628,6 +2631,18 @@ local chat_box = use "chat-box"
 chat_box { typed = true, usage = { cost = "$0.10", percent = 7, text = "14.1k / 200k" } }
 ```
 
+#### `chat-commands`
+
+**Chat Commands.** The functions behind a chat's message box: the agent's slash commands that complete `/word`, their menu and keys, and the line that says what `!` does.
+
+**When:** Inside `agent-chat` only, or a message box of your own on the `chat` provider.
+
+```lua
+local chat_commands = use "chat-commands"
+
+chat_commands { shows = true }
+```
+
 #### `chat-controls`
 
 **Chat Controls.** What an agent's chat runs with: dropdowns for its mode, model, effort and other settings, and a button for whether it asks before acting. Works on a running chat and on one not started yet.
@@ -2886,7 +2901,7 @@ chat_question { id = "example", permission = { id = 1, question = { header = "Ta
 
 #### `chat-rows`
 
-**Chat Rows.** The functions that read the rows of a conversation: which draws a diagram's card, which came before, and the slash commands a draft completes; it draws nothing.
+**Chat Rows.** The functions that read the rows of a conversation: which draws a diagram's card and which came before; it draws nothing.
 
 **When:** Inside `agent-chat` only, or a transcript of your own look.
 
@@ -2894,6 +2909,26 @@ chat_question { id = "example", permission = { id = 1, question = { header = "Ta
 local chat_rows = use "chat-rows"
 
 chat_rows { shows = true }
+```
+
+#### `chat-shell`
+
+**Chat Shell.** A command the user ran in a chat's folder, with what it printed (the last lines, all on a click), and why it failed.
+
+**When:** A `shell` row of a chat view; `agent-chat` draws it already. For a command an agent ran use `tool-group`; for a live terminal `ui.terminal`.
+
+| Prop | Meaning |
+| --- | --- |
+| `key` | the row's key, so it stays in place as others arrive |
+| `open` | all the output shows; a click on the line that says how much is left out sends `{ fold = row.key }` |
+| `row` | { type = "shell", key, command, output, state = "running" \| "done" \| "failed", note? } |
+
+**Styles:** `.agent-chat-shell` `.agent-chat-shell-command` `.agent-chat-shell-more` `.agent-chat-shell-note` `.agent-chat-shell-output`
+
+```lua
+local chat_shell = use "chat-shell"
+
+chat_shell { row = { command = "ls", key = "s1", output = "Cargo.toml\nREADME.md\ncrates\n", state = "done", type = "shell" } }
 ```
 
 #### `chat-status`
@@ -7622,7 +7657,7 @@ listing_card { id = "example", items = { { from = "Harbour Power", id = 1, sent 
 
 #### `listing-comfortable`
 
-**Listing Comfortable.** The comfortable look of a `listing`: a bar a year, an inbox of rows and the open one.
+**Listing Comfortable.** The comfortable look of a `listing`: a bar a year where there are several, an inbox of threads under their days, and the open message.
 
 **When:** Inside `listing` only, which switches to it.
 
@@ -7637,7 +7672,7 @@ listing_card { id = "example", items = { { from = "Harbour Power", id = 1, sent 
 | `width` | the pixels it has |
 | `words` | what rows are called, as `listing` takes it |
 
-**Styles:** `.listing-comfortable-beside` `.listing-comfortable-file` `.listing-comfortable-head` `.listing-comfortable-search` `.listing-comfortable-search:hover` `.listing-comfortable-search:selected`
+**Styles:** `.listing-comfortable-beside` `.listing-comfortable-day` `.listing-comfortable-file` `.listing-comfortable-head` `.listing-comfortable-older` `.listing-comfortable-row` `.listing-comfortable-row:hover` `.listing-comfortable-row:selected` `.listing-comfortable-search` `.listing-comfortable-search:hover` `.listing-comfortable-search:selected` `.listing-comfortable-unread`
 
 ```lua
 local listing_comfortable = use "listing-comfortable"
@@ -7678,6 +7713,18 @@ listing_console { held = { about = { first = 2024, last = 2026, searches = {  } 
 local listing_data = use "listing-data"
 
 listing_data { shows = true }
+```
+
+#### `listing-threads`
+
+**Listing Threads.** The functions that put a `listing`'s messages together as threads and read what a subject line says; it draws nothing.
+
+**When:** Inside `listing` only, in its comfortable look.
+
+```lua
+local listing_threads = use "listing-threads"
+
+listing_threads { shows = true }
 ```
 
 #### `mail-row`

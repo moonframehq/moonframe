@@ -3394,6 +3394,9 @@ export type InputProps = {
 	-- Sent with `files` (paths) and, for a picture, `image = { path, width,
 	-- height }` when files or a picture are pasted into it; text pastes.
 	paste: Data,
+	-- With `paste`, a pasted text of 800 characters or 11 lines or more is
+	-- saved as a `.txt` file and sent as one of `files`, not typed.
+	paste_long: boolean?,
 	width: number?,
 	grow: boolean?,
 	-- Make it the address bar of this mod's `ui.browser` with this id (or
@@ -6540,6 +6543,11 @@ type UseChatQuestionProps = {
 	read permission: any,
 }
 type UseChatQuestionState = any
+type UseChatShellProps = {
+	read key: string?,
+	read row: any,
+	read open: boolean?,
+}
 type UseChatStatusProps = {
 	read chat: any,
 	read open: boolean?,
@@ -9810,6 +9818,7 @@ type UseProps = {
 	["chat-prompt"]: UseChatPromptProps,
 	["chat-pulls"]: UseChatPullsProps,
 	["chat-question"]: UseChatQuestionProps,
+	["chat-shell"]: UseChatShellProps,
 	["chat-status"]: UseChatStatusProps,
 	["chat-suggested"]: UseChatSuggestedProps,
 	["chat-tool-ask"]: UseChatToolAskProps,

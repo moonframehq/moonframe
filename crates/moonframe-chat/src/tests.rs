@@ -599,6 +599,7 @@ fn commands_wait_for_a_starting_chat_and_answer_their_sender() {
         favorite: false,
         host: None,
         past: history::Past::default(),
+        ran: Default::default(),
     };
     {
         let mut state = lock(&chats.state);
@@ -669,6 +670,7 @@ fn the_start_context_goes_only_with_the_first_prompt_even_one_with_its_own() {
             favorite: false,
             host: None,
             past: history::Past::default(),
+            ran: Default::default(),
         });
     }
     // What the user pinned goes with it too, and with no later one. By
@@ -953,6 +955,7 @@ fn only_a_live_chat_working_keeps_its_clock_ticking() {
             favorite: false,
             host: None,
             past: history::Past::default(),
+            ran: Default::default(),
         }
     };
     assert!(project::ticking(&chat(Phase::Live)));
@@ -960,4 +963,12 @@ fn only_a_live_chat_working_keeps_its_clock_ticking() {
     assert!(!project::ticking(&chat(Phase::Ended("gone".to_owned()))));
     assert!(!project::ticking(&chat(Phase::Failed("broke".to_owned()))));
     assert!(!project::ticking(&chat(Phase::Reconnecting)));
+}
+
+#[test]
+fn files_may_be_sent_without_a_message() {
+    let sent =
+        |files: Value| command("prompt", &json!({ "prompt": "", "files": files }), None).is_ok();
+    assert!(sent(json!(["/tmp/pasted-1.txt"])));
+    assert!(!sent(json!([])));
 }

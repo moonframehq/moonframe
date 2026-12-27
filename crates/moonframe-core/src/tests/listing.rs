@@ -607,3 +607,84 @@ fn an_accounts_mail_follows_what_it_is_asked_for() {
     assert!(text(&ws, &list).contains("Reading your mail"));
     assert!(answer(&mut ws, SESSION).contains("/jmap/session"));
 }
+
+#[test]
+fn a_search_that_found_nothing_says_so_where_the_rows_would_be() {
+    for (state, error, says) in [
+        (
+            "failed",
+            Some("unknown flag: --snippet"),
+            "The search failed",
+        ),
+        ("done", None, "No messages found"),
+        ("stopped", None, "stopped before it found any"),
+    ] {
+        let (_user, mut ws) = window();
+        let mut search = vec![
+            ("text", "after:2026-12-01".into()),
+            ("state", state.into()),
+            ("found", Data::Integer(0)),
+            ("read", Data::Integer(1)),
+            ("years", Data::Integer(1)),
+        ];
+        search.extend(error.map(|error| ("error", error.into())));
+        let told = Data::map([
+            ("state", "ready".into()),
+            ("afresh", true.into()),
+            ("searches", Data::List(vec![Data::map(search)])),
+        ]);
+        hear(&mut ws, WINDOW, Data::map([("listing", told)]));
+        let view = text(&ws, WINDOW);
+        assert!(view.contains(says), "{state}: {view}");
+        assert!(error.is_none_or(|error| view.contains(error)), "{view}");
+    }
+}
+
+#[test]
+fn the_console_keeps_the_height_the_open_row_was_dragged_to() {
+    let (_user, mut ws) = drawn(&format!(
+        r#"listing {{ id = "x", items = {ROWS}, look = "console" }}"#
+    ));
+    let list = "shell/listing#x";
+    ws.send(list, list, Data::map([("open", "a".into())]));
+    let dragged = |height| {
+        let sizes = Data::List(vec![Data::Integer(300), Data::Integer(height)]);
+        Data::map([("msg", "sized".into()), ("sizes", sizes)])
+    };
+    ws.send(list, list, dragged(412));
+    assert!(state(&ws, list).contains("412"), "{}", state(&ws, list));
+    // A closed pane reports no height; the dragged one stays.
+    ws.send(list, list, "close".into());
+    ws.send(list, list, dragged(0));
+    assert!(state(&ws, list).contains("412"));
+    assert!(text(&ws, list).contains("412"), "the pane takes it");
+}
+
+#[test]
+fn replies_are_one_thread_which_unfolds_as_it_is_walked() {
+    let rows = r#"{
+        { id = "new", from = "Bot", subject = "Re: [acme/site] Fix the menu (PR #7)", sent = "2026-09-03T10:05:00Z" },
+        { id = "other", from = "Shop", subject = "Invoice", sent = "2026-09-03T09:00:00Z" },
+        { id = "old", from = "Ada", subject = "[acme/site] Fix the menu (PR #7)", sent = "2026-09-02T08:00:00Z" },
+        { id = "rent", from = "Flat", subject = "Invoice", sent = "2026-09-01T08:00:00Z" },
+    }"#;
+    let (_user, mut ws) = drawn(&format!(r#"listing {{ id = "x", items = {rows} }}"#));
+    let list = "shell/listing#x";
+    let view = text(&ws, list);
+    // The title without what GitHub adds, and the two shops' apart.
+    assert!(
+        view.contains("\"Fix the menu\"") && view.contains("site #7"),
+        "{view}"
+    );
+    assert_eq!(view.matches("\"Invoice\"").count(), 2);
+    assert!(!view.contains("\"Ada\""), "folded");
+    ws.send(list, list, Data::map([("move", Data::Integer(1))]));
+    let view = text(&ws, list);
+    assert!(
+        view.contains("\"Ada\""),
+        "the selected thread unfolds: {view}"
+    );
+    // The next one down is the older message, not the newer invoice.
+    ws.send(list, list, Data::map([("move", Data::Integer(1))]));
+    assert!(state(&ws, list).contains("\"old\""), "{}", state(&ws, list));
+}

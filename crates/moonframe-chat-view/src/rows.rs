@@ -89,6 +89,19 @@ pub enum Row {
         /// `Continued in Codex: 12 entries handed over`.
         text: String,
     },
+    /// A command the user ran themselves, without the agent: not in the
+    /// transcript, so whoever ran it puts its row among the others.
+    Shell {
+        key: String,
+        command: String,
+        /// What it printed, or the end of that.
+        output: String,
+        /// `"running" "done" "failed"`.
+        state: &'static str,
+        /// Why it failed: `exit 2`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
     /// How a turn ended.
     Turn {
         key: String,
@@ -111,6 +124,7 @@ impl Row {
             | Self::Image { key, .. }
             | Self::Notice { key, .. }
             | Self::Handoff { key, .. }
+            | Self::Shell { key, .. }
             | Self::Turn { key, .. } => key,
             Self::Tools(group) => &group.key,
         }
