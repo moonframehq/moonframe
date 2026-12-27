@@ -43,10 +43,8 @@ impl MoonframeApp {
     }
 }
 
-/// A pill at the bottom center, over everything; a `notice` (a
-/// notification shown here) is clickable, as the system's would be.
-pub(super) fn toast(message: SharedString, notice: bool, cx: &Context<MoonframeApp>) -> AnyElement {
-    let theme = cx.theme();
+/// `pill` at the bottom center, over everything.
+fn bottom(pill: impl IntoElement) -> AnyElement {
     deferred(
         div()
             .absolute()
@@ -55,24 +53,79 @@ pub(super) fn toast(message: SharedString, notice: bool, cx: &Context<MoonframeA
             .right_0()
             .flex()
             .justify_center()
-            .child(
-                div()
-                    .id("toast")
-                    .px_3()
-                    .py_1()
-                    .rounded_full()
-                    .bg(theme.foreground)
-                    .text_color(theme.background)
-                    .text_sm()
-                    .shadow_md()
-                    .child(message)
-                    .child(crate::browser::cover())
-                    .when(notice, |pill| {
-                        pill.cursor_pointer()
-                            .on_click(cx.listener(|app, _, _, cx| app.click_toast(cx)))
-                    }),
-            ),
+            .child(pill),
     )
     .with_priority(crate::render::TOAST_LAYER)
     .into_any_element()
+}
+
+/// A short note's pill; a `notice` (a notification shown here) is clickable,
+/// as the system's would be.
+pub(super) fn toast(message: SharedString, notice: bool, cx: &Context<MoonframeApp>) -> AnyElement {
+    let theme = cx.theme();
+    bottom(
+        div()
+            .id("toast")
+            .px_3()
+            .py_1()
+            .rounded_full()
+            .bg(theme.foreground)
+            .text_color(theme.background)
+            .text_sm()
+            .shadow_md()
+            .child(message)
+            .child(crate::browser::cover())
+            .when(notice, |pill| {
+                pill.cursor_pointer()
+                    .on_click(cx.listener(|app, _, _, cx| app.click_toast(cx)))
+            }),
+    )
+}
+
+/// A pill with `message` and, once known, a bar `percent` full under it.
+#[cfg(feature = "updates")]
+pub(super) fn progress(message: SharedString, percent: Option<u8>, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    bottom(
+        div()
+            .id("progress-toast")
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .min_w(px(260.))
+            .px_4()
+            .py_2()
+            .rounded_xl()
+            .bg(theme.foreground)
+            .text_color(theme.background)
+            .text_sm()
+            .shadow_md()
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .gap_3()
+                    .child(message)
+                    .when_some(percent, |row, percent| {
+                        row.child(SharedString::from(format!("{percent}%")))
+                    }),
+            )
+            .when_some(percent, |pill, percent| {
+                pill.child(
+                    div()
+                        .h(px(4.))
+                        .w_full()
+                        .rounded_full()
+                        .bg(theme.background.opacity(0.25))
+                        .child(
+                            div()
+                                .h_full()
+                                .rounded_full()
+                                .bg(theme.background)
+                                .w(relative(f32::from(percent) / 100.)),
+                        ),
+                )
+            })
+            .child(crate::browser::cover()),
+    )
 }
