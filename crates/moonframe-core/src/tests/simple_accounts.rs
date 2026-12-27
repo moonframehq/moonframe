@@ -327,7 +327,7 @@ fn why_an_agents_change_failed_stays_as_the_page_opens() {
         ("ok", false.into()),
         ("error", "no such server".into()),
     ]);
-    ws.send("provider:mcp", page, answer);
+    ws.send("provider:mcp", page, answer.clone());
     assert!(listed(&ws).contains("no such server"));
     for width in [600, 800] {
         let window = WindowState {
@@ -338,6 +338,17 @@ fn why_an_agents_change_failed_stays_as_the_page_opens() {
         assert!(listed(&ws).contains("no such server"));
     }
     ws.send(PAGE, PAGE, Data::map([("agent_problem", false.into())]));
+    assert!(!listed(&ws).contains("no such server"));
+    // Adding one by hand is over it too.
+    ws.send("provider:mcp", page, answer);
+    assert!(listed(&ws).contains("no such server"));
+    let field = format!("{PAGE}/mcp-add#own");
+    let typed = Data::map([
+        ("msg", "target".into()),
+        ("value", "https://example.com/mcp".into()),
+    ]);
+    ws.send(&field, &field, typed);
+    ws.send(&field, &field, "add".into());
     assert!(!listed(&ws).contains("no such server"));
     healthy(&ws);
 }

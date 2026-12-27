@@ -148,7 +148,7 @@ impl ConnectionsPage {
         let connections = self.connections.clone();
         let key = (service.clone(), id.clone());
         let adding = act == Act::Connect;
-        self.turned(&key, &act);
+        let turned = self.turned(&key, &act);
         self.on_thread(
             move || connections.act(&service, &id, act),
             move |this, done, cx| {
@@ -157,7 +157,8 @@ impl ConnectionsPage {
                     .unwrap_or_else(|| Err("it stopped before it was done".to_owned()))
                     .err()
                     .map(|why| Problem { key, adding, why });
-                if this.problem.is_some() {
+                // An earlier switch may still wait for its service to be read.
+                if turned && this.problem.is_some() {
                     this.turn_back();
                 }
                 // A service that says nothing of its change shows it too.

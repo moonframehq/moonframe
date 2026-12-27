@@ -49,9 +49,10 @@ impl Service for Gated {
         if self.fails {
             return Err("the server is away".to_owned());
         }
-        if let Act::Turn(on) = act {
-            *held(&self.has) = Ok(vec![server(id, on)]);
-        }
+        let Act::Turn(on) = act else {
+            return Err("it can only be turned".to_owned());
+        };
+        *held(&self.has) = Ok(vec![server(id, on)]);
         Ok(())
     }
 }
@@ -105,6 +106,24 @@ fn a_slow_service_holds_up_only_its_own_rows(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_service_that_leaves_before_it_answers_is_not_waited_for(cx: &mut TestAppContext) {
+    let connections = Connections::default();
+    let (slow, quick) = (Gated::new(&["mail"]), Gated::new(&["shop"]));
+    let leaves = connections.add("slow", slow.clone());
+    let _quick = connections.add("quick", quick);
+    let waits = held(&slow.gate);
+    let page = page(cx, &connections);
+    until(cx, "the quick one", |cx| {
+        page.read_with(cx, |page, _| page.listed.len() == 1)
+    });
+    drop(leaves);
+    until(cx, "the first of what is left", |cx| {
+        page.read_with(cx, |page, _| page.selected == key("quick", "shop"))
+    });
+    drop(waits);
+}
+
+#[gpui_kit::test]
 fn a_switch_stays_where_it_was_put_until_the_service_is_read(cx: &mut TestAppContext) {
     let connections = Connections::default();
     let servers = Gated::new(&["shop"]);
@@ -120,6 +139,12 @@ fn a_switch_stays_where_it_was_put_until_the_service_is_read(cx: &mut TestAppCon
         assert_eq!(on(page), Some(false));
     });
     until(cx, "the act", |cx| page.read_with(cx, |page, _| !page.busy));
+    page.read_with(cx, |page, _| assert_eq!(on(page), Some(false)));
+    // What fails after it is no reason to put it back.
+    page.update(cx, |page, cx| page.act(Act::Disconnect, cx));
+    until(cx, "the failure", |cx| {
+        page.read_with(cx, |page, _| page.problem.is_some())
+    });
     page.read_with(cx, |page, _| assert_eq!(on(page), Some(false)));
     drop(waits);
     until(cx, "the read", |cx| {

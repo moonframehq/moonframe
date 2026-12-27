@@ -96,6 +96,9 @@ return component {
 			state.query = ""
 			state.problem = nil
 			return state, { { to = "provider:mcp", msg = { look = true } } }
+		elseif msg == "adding" then
+			-- One by hand, which says itself how that goes.
+			state.agent_problem = nil
 		elseif type(msg) ~= "table" then
 			return nil, nil
 		elseif msg.msg == "query" then

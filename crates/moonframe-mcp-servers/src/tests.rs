@@ -468,9 +468,9 @@ fn an_import_is_the_one_of_the_agent_it_names() {
         harness.send("shell", import);
         assert_eq!(harness.answer()["ok"], false);
     }
-    // Another took its name since the user was asked.
+    // It became another since the user was asked, though it looks the same.
     harness.provider.imports.as_mut().unwrap()[0] =
-        ("Claude", found("https://other.example.com/mcp"));
+        ("Claude", found("https://claude.example.com/other"));
     harness.send("shell", json!({ "import": ids[0], "id": "x" }));
     assert_eq!(harness.answer()["ok"], false);
     for import in [

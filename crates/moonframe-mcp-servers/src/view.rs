@@ -13,13 +13,17 @@
 //!   a program missing here (`npx`).
 //! - `imports`, once a view looked: `{ id, name, kind, target, source }`
 //!   found in Claude's or Codex's settings and not added yet; both may have
-//!   one of the same name. The `id` is another once any of these is.
+//!   one of the same name. The `id` is another once anything of
+//!   the server is, and at each launch.
 
 use {
     crate::sheprd::Status,
     herdr_mcp::gateway::{Auth, Config, PRESETS, PresetKind, Record, Server},
     serde_json::{Value, json},
-    sha2::{Digest as _, Sha256},
+    std::{
+        hash::{BuildHasher as _, RandomState},
+        sync::LazyLock,
+    },
 };
 
 pub(crate) fn view(
@@ -124,16 +128,14 @@ pub(crate) fn view(
 }
 
 /// What names the import `server` of `source`: short, as a view's keys have
-/// to be. It is of all the user is shown of it, so their yes to one is never
-/// for another that took its name since.
+/// to be. It is of all the server is, also what no view is shown, so the
+/// user's yes to one is never for what it became since. The key it is made
+/// with is new at each launch: every mod reads it, and it tells none of them
+/// what an argument or address holds.
 pub(crate) fn import_id(source: &str, server: &Server) -> String {
-    let shown = [source, &server.name, kind(server), &target(server)].join("\0");
-    let digest = Sha256::digest(shown.as_bytes());
-    let digest: String = digest[..8]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    format!("{}-{digest}", source.to_lowercase())
+    static KEY: LazyLock<RandomState> = LazyLock::new(RandomState::new);
+    let whole = json!([source, server]).to_string();
+    format!("{}-{:016x}", source.to_lowercase(), KEY.hash_one(whole))
 }
 
 fn unavailable(sheprd: bool, error: &str) -> Value {

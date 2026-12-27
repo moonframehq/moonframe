@@ -141,7 +141,7 @@ return component {
 			if add and not state.busy then
 				state.busy = true
 				state.problem = nil
-				return state, { { to = "provider:mcp", msg = { add = add, id = "add" } } }
+				return state, { { to = "provider:mcp", msg = { add = add, id = "add" } }, { to = "parent", msg = "adding" } }
 			end
 		elseif type(msg) ~= "table" then
 			return nil, nil

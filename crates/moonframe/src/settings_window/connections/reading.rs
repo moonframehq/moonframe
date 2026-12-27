@@ -10,11 +10,11 @@ impl ConnectionsPage {
     /// Asks every service, on threads, as any may take its time. The window
     /// does as the page shows.
     pub(in crate::settings_window) fn read(&mut self, cx: &mut Context<Self>) {
-        self.services = self.connections.names();
-        let before = self.listed.len();
-        self.listed
-            .retain(|listed| self.services.contains(&listed.service));
-        if self.listed.len() != before {
+        let services = self.connections.names();
+        if services != self.services {
+            self.services = services;
+            self.listed
+                .retain(|listed| self.services.contains(&listed.service));
             self.settle();
             cx.notify();
         }
@@ -127,11 +127,14 @@ impl ConnectionsPage {
         .detach();
     }
 
-    /// Shows a switch where the user put it, before its service answers.
-    pub(super) fn turned(&mut self, key: &Key, act: &Act) {
-        if turn(&mut self.listed, key, act) {
+    /// Shows a switch where the user put it, before its service answers;
+    /// false when `act` is of no switch.
+    pub(super) fn turned(&mut self, key: &Key, act: &Act) -> bool {
+        let turned = turn(&mut self.listed, key, act);
+        if turned {
             self.turned = Some((key.clone(), act.clone()));
         }
+        turned
     }
 
     /// Puts a switch back, as what it asked failed.
