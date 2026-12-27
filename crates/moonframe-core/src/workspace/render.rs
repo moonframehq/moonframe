@@ -241,12 +241,11 @@ impl Workspace {
             .iter()
             .filter(|(name, _)| !scratch(name))
             .filter_map(|(name, slot)| {
-                let meta = slot.meta()?;
-                Some((
-                    format!("mod:{name}"),
-                    meta.title.as_ref().unwrap_or(name),
-                    meta.tab.as_ref()?,
-                ))
+                let (title, tab) = match slot.meta() {
+                    Some(meta) => (&meta.title, meta.tab.as_ref()?),
+                    None => self.waiting.tab(name)?,
+                };
+                Some((format!("mod:{name}"), title.as_ref().unwrap_or(name), tab))
             });
         let mut kinds: Vec<(String, Data)> = components
             .chain(mods)
@@ -285,12 +284,14 @@ impl Workspace {
     /// changed since it was last drawn; the others keep their view.
     pub(super) fn render(&mut self) {
         // A newly mounted entry can itself mount another. Each extra pass
-        // consumes at least one deferred source, even if compilation fails.
+        // consumes at least one deferred source, even if compilation fails,
+        // or follows the tab of one whose instance was drawn first.
         loop {
             let mut needed = BTreeSet::new();
+            let tabs = self.waiting.known();
             self.render_pass(&mut needed);
-            needed.retain(|name| self.deferred.contains_key(name));
-            if needed.is_empty() {
+            needed.retain(|name| self.waiting.sources.contains_key(name));
+            if needed.is_empty() && self.waiting.known() == tabs {
                 break;
             }
             for name in needed {
@@ -467,7 +468,7 @@ impl Workspace {
                 ..
             })) => {
                 self.invalidate_entry_snapshot(owner);
-                if instances_changed || !self.deferred.is_empty() {
+                if instances_changed || !self.waiting.sources.is_empty() {
                     self.settle();
                 } else {
                     if problems_changed {
@@ -572,7 +573,7 @@ impl Workspace {
             .collect();
         let mut queue: Vec<(String, Instance)> = Vec::new();
         let mut mounted_mods: Vec<String> = Vec::new();
-        let deferred = !self.deferred.is_empty();
+        let deferred = !self.waiting.sources.is_empty();
         let mut collect = |owner: &str,
                            view: Option<&Node>,
                            queue: &mut Vec<(String, Instance)>,
