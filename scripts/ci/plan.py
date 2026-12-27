@@ -224,7 +224,8 @@ def plan(files=None, *, nightly=False, release=False):
         if top == ".github":
             flags.add("workflows")
             if name == "workflows":
-                if sub in {"package.yml", "release.yml", "release-product.yml"}:
+                if sub in {"package.yml", "publish-apps.yml", "release.yml", "release-app.yml", "release-apps.yml",
+                           "release-product.yml"}:
                     flags.add("planner")  # scripts/ci/test_release.py reads them.
                 if sub == "release-product.yml":
                     package(PRODUCTS)
@@ -346,11 +347,13 @@ def plan(files=None, *, nightly=False, release=False):
             package(PRODUCTS, {"macos"})
         elif top == "homebrew" or path.startswith("assets/macos/"):
             packages.add("macos")
-        elif path == "scripts/release/gh-api.sh":
+        elif path in {"scripts/release/gh-api.sh", "scripts/release/release-number.sh",
+                      "scripts/release/released-app.sh", "scripts/release/wait-for-ci.sh"}:
             flags.add("planner")
         elif path.startswith("scripts/release/"):
-            if base == "stamp-version.py":
-                flags.add("planner")
+            if base in {"apps.py", "package-apps.sh", "render-app-casks.py", "sign-apps.sh", "stamp-version.py",
+                        "update-homebrew.sh"}:
+                flags.add("planner")  # scripts/ci/test_release.py runs them.
             if base == "version.sh":
                 package(PRODUCTS)
             if "dmg" in base:
