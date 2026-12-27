@@ -15,7 +15,8 @@ mod panel;
 use {
     crate::{
         actions::{Dismiss, MenuKey, MenuSend},
-        app::{MoonframeApp, window_state},
+        app::{MoonframeApp, window_state_under},
+        window_bar::{self, WindowBar},
     },
     gpui_kit::{
         component::{ActiveTheme as _, Root},
@@ -45,6 +46,8 @@ pub(crate) struct ModWindow {
     /// The mod it shows.
     name: String,
     titlebar: Titlebar,
+    /// The bar the host draws over its layout, with this title.
+    bar: Option<SharedString>,
     focus: FocusHandle,
     /// The zoom `app.window` was last told at.
     zoomed: f32,
@@ -89,8 +92,19 @@ impl ModWindow {
                 .map(|display| display.bounds().size),
         }
         .map(|screen| (f32::from(screen.width), f32::from(screen.height)));
-        let hidden = sizing.titlebar == Titlebar::Hidden;
-        let (opens, smallest) = fitted(sizing, screen);
+        let titlebar = sizing.titlebar.unwrap_or_default();
+        let hidden = titlebar == Titlebar::Hidden;
+        let barred = is_barred(&sizing, &app, cx);
+        // The bar comes on top of what the mod asked for.
+        let bar = if barred {
+            window_bar::HEIGHT
+        } else {
+            0.
+        };
+        let screen = screen.map(|(width, height)| (width, height - bar));
+        let (mut opens, mut smallest) = fitted(sizing, screen);
+        opens.1 += bar;
+        smallest.1 += bar;
         let opens = size(px(opens.0), px(opens.1));
         let cornered = sizing
             .place
@@ -118,6 +132,8 @@ impl ModWindow {
         let (on_top, private) = (sizing.place.on_top, sizing.place.private);
         let material = crate::window_material::drawn(sizing.material);
         let dark = app.read(cx).dark();
+        let title = SharedString::from(title);
+        let bar = barred.then(|| title.clone());
         let options = WindowOptions {
             focus: !crate::background() && pane.is_none_or(|(pane, _)| pane.focus),
             display_id,
@@ -128,7 +144,7 @@ impl ModWindow {
             }),
             window_min_size: Some(size(px(smallest.0), px(smallest.1))),
             titlebar: Some(TitlebarOptions {
-                title: Some(title.into()),
+                title: Some(title.clone()),
                 appears_transparent: hidden,
                 traffic_light_position: sizing
                     .traffic_lights
@@ -149,6 +165,11 @@ impl ModWindow {
                 WindowBackgroundAppearance::Opaque
             },
             ..Default::default()
+        };
+        let options = if barred {
+            window_bar::framed(title, true, options)
+        } else {
+            options
         };
         crate::opening::window(
             options,
@@ -180,6 +201,7 @@ impl ModWindow {
                             }
                         }),
                         cx.on_release(move |this, cx| {
+                            crate::render::unconfine(id);
                             this.app.update(cx, |app, cx| {
                                 app.browsers.window_closing(id);
                                 // A pane's copy is let go after its opener
@@ -198,7 +220,8 @@ impl ModWindow {
                         _subscriptions: subscriptions,
                         app,
                         name,
-                        titlebar: sizing.titlebar,
+                        titlebar,
+                        bar,
                         focus,
                         zoomed: crate::zoom::scale(),
                         panel,
@@ -230,6 +253,11 @@ impl ModWindow {
         );
     }
 
+    /// Whether the bar is over the layout.
+    fn shows_bar(&self, window: &Window) -> bool {
+        window_bar::shown(self.bar.is_some(), window)
+    }
+
     fn sync_window(&self, window: &mut Window, cx: &mut Context<Self>) {
         if window.is_window_active() && window.focused(cx).is_none() {
             self.focus.focus(window, cx);
@@ -239,7 +267,12 @@ impl ModWindow {
         } else {
             Modifiers::none()
         };
-        let state = window_state(self.titlebar, window, cx);
+        let bar = if self.shows_bar(window) {
+            px(window_bar::HEIGHT)
+        } else {
+            Pixels::ZERO
+        };
+        let state = window_state_under(self.titlebar, bar, window, cx);
         self.app.update(cx, |app, cx| {
             app.sync_modifiers(modifiers, cx);
             app.sync_mod_window(&self.name, Some(state), cx);
@@ -271,6 +304,13 @@ impl Render for ModWindow {
         if window.focused(cx).is_none() {
             self.focus.focus(window, cx);
         }
+        let bar = self.bar.clone().filter(|_| self.shows_bar(window));
+        // Its popovers and overlays stay off the host's bar.
+        let content = if self.bar.is_some() {
+            crate::render::confine(content).into_any_element()
+        } else {
+            content
+        };
         let theme = cx.theme();
         div()
             .key_context("ModWindow")
@@ -334,11 +374,18 @@ impl Render for ModWindow {
             .text_color(theme.foreground)
             .font_family(theme.font_family.clone())
             .text_size(theme.font_size)
-            .child(content)
+            .children(bar.map(WindowBar::new))
+            .child(div().flex_1().min_h_0().child(content))
             // Its pages, and what covers its videos, as in the main window.
             .child(crate::browser::presenter(pages))
             .child(crate::video::sweep())
     }
+}
+
+/// Whether the host draws its bar over a mod's window: as the app's other
+/// windows, unless the mod's `window` says who draws the title bar.
+pub(crate) fn is_barred(sizing: &ModWindowSize, app: &Entity<MoonframeApp>, cx: &App) -> bool {
+    sizing.titlebar.is_none() && app.read(cx).bars_windows()
 }
 
 /// The screen a window asks for, if it is there: one that went away leaves

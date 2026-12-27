@@ -323,7 +323,10 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   macOS: a click on its Dock icon brings the window back as it was.
 - **A mod's own window** takes `titlebar = "hidden"` and `traffic_lights`
   in its `window` too, beside `size` and `min_size`, with `drag = true` on
-  what moves it. `material = "sidebar"` shows macOS's translucent sidebar
+  what moves it. Unset, on macOS, in an app whose shell hides its title
+  bar, the host draws a bar like it over the mod's layout, with the mod's
+  title: `size` and `app.window` leave it out, so draw no title of your own.
+  `titlebar = "system"` keeps the system's. `material = "sidebar"` shows macOS's translucent sidebar
   backdrop wherever its layout paints no background (a Settings list under
   the traffic lights, its page with `background = "background"`); off
   macOS the theme's background stays. While open, the mod and its instances read that window's

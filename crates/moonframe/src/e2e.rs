@@ -124,6 +124,8 @@ mod typed_command;
 mod view_access;
 #[cfg(feature = "messaging")]
 mod window_agent;
+mod window_bar;
+mod window_bar_bench;
 mod window_closed;
 mod window_panes;
 mod window_size;

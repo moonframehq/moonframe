@@ -390,10 +390,12 @@ fn state(titlebar: Titlebar, active: bool) -> WindowState {
 /// room for the window's buttons, as `app.window.titlebar` says).
 fn chrome(sizing: &ModWindowSize) -> (Titlebar, Chrome) {
     match sizing.titlebar {
-        Titlebar::Hidden if Platform::current() == Platform::Macos => (Titlebar::Hidden, Chrome {
-            traffic_lights: sizing.traffic_lights,
-            ..Chrome::DEFAULT
-        }),
+        Some(Titlebar::Hidden) if Platform::current() == Platform::Macos => {
+            (Titlebar::Hidden, Chrome {
+                traffic_lights: sizing.traffic_lights,
+                ..Chrome::DEFAULT
+            })
+        },
         _ => (Titlebar::System, Chrome {
             full_size_content: false,
             ..Chrome::DEFAULT

@@ -113,7 +113,7 @@ pub(crate) use {
     hub::{Hub, Launch, every as main_windows},
     listeners::display_number,
     main_window::MainWindow,
-    window_state::window_state,
+    window_state::{window_state, window_state_under},
     zooming::zoom_every,
 };
 // keep-sorted end
