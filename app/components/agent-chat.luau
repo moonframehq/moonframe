@@ -508,7 +508,7 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 	if compact then
 		box = chat_box {
 			field = field,
-			settings = { on or false, picker or false, if setup_of(props, state) and #choices == 0 then ui.text { "No agent yet", class = "chat-box-quiet" } else settings, not state.host and props.tools or false },
+			settings = { on or false, picker or false, if setup_of(props, state) and #choices == 0 then ui.text { "No agent yet", class = "chat-box-quiet" } else settings }, tools = not state.host and props.tools or nil, starting = state.waiting ~= nil,
 			typed = string.match(state.draft, "%S") ~= nil,
 			working = working,
 			accepts = accepts,
@@ -577,7 +577,7 @@ return component {
 		["card"] = "more under one row of the conversation, { key, element }: `key` is the row's in `app.chat`, such as a card for what a tool found",
 		["setup"] = "{ card, waits? }: an element in place of the empty chat, such as installing the agent it needs; with `waits`, why, nothing is sent meanwhile and the draft stays",
 		["above"] = "elements right over the message box, in a list, such as what another chat asks",
-		["tools"] = "with `compact`, an element at the end of what the chat runs with, such as which tools it has; not while another computer is picked for a new one. What it sends its parent as `{ picked_servers }` goes with the `start` of a new chat",
+		["tools"] = "with `compact`, an element at the end of what the chat runs with, such as which tools it has; not while another computer is picked for a new one. What it sends its parent as `{ picked_servers }` goes with the `start` of a new chat; its `starting` prop is true from then until the chat is there",
 		["no_agents"] = "leave running sub-agents out of the status line, for an app that shows a chat view's `subagents` itself",
 		["title"] = "the empty chat's heading (default \"Ask the agent\")",
 		["started"] = "sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, `prompt` to its first words and `state` to what a `seed` keeps",

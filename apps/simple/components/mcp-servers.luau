@@ -2,8 +2,9 @@
 -- user's own MCP servers (Linear, Notion, Playwright, a URL or a command) that
 -- chat gets, and its panel: a switch for each, for this chat alone, and Sign
 -- In. A new chat gets them all; what is picked before its first message goes
--- with the chat's start, saved before the agent gets that message. Adding one, and turning one off for every chat, is in Settings,
--- Connections; with none there is no plug. The `mcp` provider keeps it all in
+-- with the chat's start, saved before the agent gets that message, and can't
+-- change until the chat is there. Adding one, and turning one off for every
+-- chat, is in Settings, Connections; with none there is no plug. The `mcp` provider keeps it all in
 -- Sheprd's settings; signing in is Sheprd's, which keeps the credentials
 -- (crates/moonframe-mcp-servers).
 
@@ -19,6 +20,9 @@ type Props = {
 	window: number?,
 	-- It runs on another computer, whose own Sheprd has its servers.
 	elsewhere: boolean?,
+	-- The chat's start is on its way with what was picked, so a switch would
+	-- come too late for it and too early for the chat.
+	starting: boolean?,
 	-- The shell has it open, as an agent asked, until `tools-closed`.
 	asked: boolean?,
 }
@@ -72,7 +76,7 @@ local function gets(server: any, mcp: any, props: Props, state: State): boolean
 	return server.new_chats ~= false
 end
 
-local function server_row(server: any, on: boolean, state: State): Element
+local function server_row(index: number, server: any, on: boolean, state: State, starting: boolean): Element
 	local look = STATES[server.state] or STATES.unknown
 	local detail: any
 	if not server.enabled then
@@ -87,8 +91,8 @@ local function server_row(server: any, on: boolean, state: State): Element
 		detail = ui.text { look.text, size = "small", tone = look.tone }
 	end
 	return ui.row {
-		-- As long as a key may be, so with nothing before it.
-		key = server.name,
+		-- Its place, as a name may have what a key may not, such as a space.
+		key = `server-{index}`,
 		class = "mcp-row",
 		align = "center",
 		gap = "small",
@@ -97,7 +101,7 @@ local function server_row(server: any, on: boolean, state: State): Element
 		ui.text { server.name, truncate = true },
 		ui.spacer(),
 		detail,
-		switch { on = on, small = true, disabled = not server.enabled, msg = { toggle = server.name, on = not on } },
+		switch { on = on, small = true, disabled = starting or not server.enabled, msg = { toggle = server.name, on = not on } },
 	}
 end
 
@@ -111,6 +115,7 @@ return component {
 		["mcp"] = "stands in for `app.mcp`, for a preview",
 		["window"] = "the number of the chat's window, once started",
 		["elsewhere"] = "the chat runs on another computer: no plug",
+		["starting"] = "the chat is asked for and not there yet: no switch works",
 		["asked"] = "the panel is open though the user did not press the plug",
 	},
 	styles = {
@@ -138,8 +143,10 @@ return component {
 		if not previous then
 			return { open = false, busy = false, problem = nil, early = {}, picks = {} }
 		end
-		-- What was asked of the last run is not answered in this one.
+		-- What was asked before may be answered to no one: `app.mcp` says how
+		-- each switch is.
 		previous.busy = false
+		previous.picks = {}
 		previous.open = previous.open and not restored
 		return previous
 	end,
@@ -163,6 +170,9 @@ return component {
 			state.problem = nil
 			return state, { { to = PROVIDER, msg = { sign_in = msg.sign_in, id = "change" } } }
 		elseif msg.toggle then
+			if props.starting then
+				return nil, nil
+			end
 			state.problem = nil
 			local on = msg.on == true
 			if not props.window then
@@ -206,8 +216,8 @@ return component {
 		local content: any = ui.column {}
 		if open then
 			local rows: { any } = {}
-			for _, server in servers do
-				table.insert(rows, server_row(server, gets(server, mcp, props, state), state))
+			for index, server in servers do
+				table.insert(rows, server_row(index, server, gets(server, mcp, props, state), state, props.starting == true))
 			end
 			content = ui.column {
 				class = "mcp-servers",

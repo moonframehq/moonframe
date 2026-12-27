@@ -1,7 +1,10 @@
 //! The plug under a chat of Simple (`apps/simple/components/mcp-servers`): which
 //! MCP servers the chat gets, a switch for each, and Settings for the rest.
 use {
-    super::{simple_plugins::simple, *},
+    super::{
+        simple_plugins::{simple, simple_kept},
+        *,
+    },
     crate::{Request, SHELL, WindowRequest},
 };
 
@@ -191,6 +194,13 @@ fn what_is_picked_before_a_chat_starts_is_its_own_from_then_on() {
     let picked = Data::map([("my notes", false.into())]);
     assert_eq!(starts[0].2.get("servers"), Some(&picked));
     assert!(sent.iter().all(|(_, _, msg)| msg.get("prompt").is_none()));
+    // A switch now would miss the start, and the chat is not there to have it.
+    ws.send(SHELL, SHELL, "show-tools".into());
+    assert!(drawn(&ws).contains("switch-disabled"));
+    let late = Data::map([("toggle", "linear".into()), ("on", false.into())]);
+    ws.send(TOOLS, TOOLS, late);
+    assert_eq!(asked(&mut ws), []);
+    assert!(drawn(&ws).contains("1 of 2"));
     let answer = Data::map([
         ("reply", "agent-chat-start".into()),
         ("ok", true.into()),
@@ -203,6 +213,7 @@ fn what_is_picked_before_a_chat_starts_is_its_own_from_then_on() {
     // The start saved them: nothing after it touches this chat's.
     assert_eq!(asked(&mut ws), []);
     assert!(drawn(&ws).contains("1 of 2"));
+    assert!(!drawn(&ws).contains("switch-disabled"));
     // From here a switch goes straight to it.
     let on = Data::map([("toggle", "my notes".into()), ("on", true.into())]);
     ws.send(TOOLS, TOOLS, on);
@@ -255,6 +266,41 @@ fn a_switch_that_fails_goes_back_and_says_why() {
     fine(&ws);
     let panel = drawn(&ws);
     assert!(panel.contains("1 of 1") && panel.contains("the disk is full"));
+}
+
+#[test]
+fn a_switch_answered_while_away_shows_what_was_saved() {
+    let store = Memory::default();
+    let (_dir, mut ws) = simple_kept(&[], &[], Some(Box::new(store)));
+    chats(&mut ws, None);
+    servers(&mut ws, &[("linear", true, "ready")], &[]);
+    start(&mut ws);
+    let off = Data::map([("toggle", "linear".into()), ("on", false.into())]);
+    ws.send(TOOLS, TOOLS, off);
+    assert!(drawn(&ws).contains("0 of 1"));
+    // It fails with no plug there to hear it: the chat is not shown.
+    ws.send(SHELL, SHELL, "home".into());
+    assert!(ws.slot(TOOLS).is_none());
+    let chat = Data::map([("chat", "a".into()), ("window", Data::Integer(7))]);
+    ws.send(SHELL, SHELL, Data::map([("open", chat)]));
+    fine(&ws);
+    assert!(drawn(&ws).contains("1 of 1"));
+}
+
+/// A server's name may be longer than a key, and have what a key may not.
+#[test]
+fn a_server_of_any_name_shows_in_the_panel() {
+    let (_dir, mut ws) = chatting();
+    let long = "s".repeat(64);
+    servers(
+        &mut ws,
+        &[(&long, true, "ready"), ("my notes", true, "ready")],
+        &[],
+    );
+    ws.send(SHELL, SHELL, "show-tools".into());
+    fine(&ws);
+    let panel = drawn(&ws);
+    assert!(panel.contains(&long) && panel.contains("my notes"));
 }
 
 #[test]

@@ -8,6 +8,8 @@
 type Props = {
 	field: any,
 	settings: { any }?,
+	tools: any,
+	starting: boolean?,
 	typed: boolean?,
 	working: boolean?,
 	accepts: boolean?,
@@ -39,6 +41,8 @@ return component {
 	props = {
 		["field"] = "the `ui.input` to write in",
 		["settings"] = "elements at the start of the lower line, such as `chat-controls { compact = true }`",
+		["tools"] = "a component's element after those, given `starting`",
+		["starting"] = "the chat is asked for and not there yet: what it starts with is settled",
 		["typed"] = "something is typed: Send is lit",
 		["working"] = "the agent works: the button stops it while nothing is typed",
 		["accepts"] = "false while nothing can be sent",
@@ -65,6 +69,12 @@ return component {
 			if setting then
 				table.insert(line, setting)
 			end
+		end
+		if props.tools then
+			local tools = table.clone(props.tools)
+			tools.props = table.clone(tools.props or {})
+			tools.props.starting = props.starting == true
+			table.insert(line, tools)
 		end
 		table.insert(line, ui.spacer())
 		local usage = used(props.usage)

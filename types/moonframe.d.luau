@@ -6449,6 +6449,8 @@ type UseChatActionsProps = {
 type UseChatBoxProps = {
 	read field: any,
 	read settings: { any }?,
+	read tools: any,
+	read starting: boolean?,
 	read typed: boolean?,
 	read working: boolean?,
 	read accepts: boolean?,
