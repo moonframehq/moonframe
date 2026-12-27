@@ -149,10 +149,6 @@ local function kind_of(app: any, name: string): any
 	return nil
 end
 
-local function window_of(app: any, number: number): any
-	return kind_of(app, `window-{number}`)
-end
-
 -- What has this `id`, of the chats, copies or saved UIs in `app.chat`.
 local function entry(list: { any }?, id: string?): any
 	if not id then return nil end
@@ -230,7 +226,7 @@ local function tells(state: State, app: any): any
 	local chats: { any } = {}
 	local by_id = records(app)
 	for _, chat in all_chats(state, app) do
-		local shown = window_of(app, chat.window)
+		local shown = kind_of(app, `window-{chat.window}`)
 		local live = by_id[chat.chat]
 		table.insert(chats, {
 			id = `{chat.window}:{chat.chat}`,
@@ -892,7 +888,7 @@ return mod<<State>> {
 		-- What someone sent, an example or a chat elsewhere runs as a mod of its own, or of the app's.
 		local received = if copy and copy.window then `received:{copy.id}` elseif example then example.mod or `received:example-{example.id}` elseif live and live.host then live.host.mod else nil
 		local window_mod = if received and table.find(app.mods, received) then received elseif written and chat then `window-{chat.window}` elseif opened then opened.id else nil
-		local shown = if opened then kind_of(app, opened.id) else chat and window_of(app, chat.window)
+		local shown = if opened then kind_of(app, opened.id) else chat and kind_of(app, `window-{chat.window}`)
 		local raw_place = if example and example.mod then (kind_of(app, example.mod) or {}).props elseif received and window_mod then app.received and app.received[window_mod] else shown and shown.props
 		local place = if type(raw_place) == "table" then raw_place else {}
 		-- What of it is not in windows of its own (components/window-places).
