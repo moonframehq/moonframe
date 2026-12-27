@@ -92,6 +92,7 @@ mod running;
 pub mod said;
 #[cfg(feature = "secrets")]
 mod secrets;
+pub mod sheprd;
 #[cfg(all(unix, feature = "socket"))]
 mod socket;
 pub mod source_files;
