@@ -5,6 +5,7 @@
 local side_panel = use "side-panel"
 
 type Props = {
+	progress: any?,
 	-- The frame has the bar, over the sidebar too.
 	framed: boolean?,
 	bar: any,
@@ -23,7 +24,7 @@ type Props = {
 	listed: any,
 	-- Where each of the chat's views shows (components/window-places).
 	views: { any }?,
-	agents: { n: number, pick: (string | boolean)? }?,
+	agents: { n: number, job: string?, pick: (string | boolean)? }?,
 }
 
 return component {
@@ -33,6 +34,7 @@ return component {
 	description = "A chat with a package's sidebar on its left and the panel of tabs on its right.",
 	when = "Simple's shell only: it hears `resized` as the panel is dragged wider.",
 	props = {
+		["progress"] = "the current chat’s progress and outstanding questions",
 		["bar"] = "what is over the chat, its window and the panel",
 		["framed"] = "the frame draws the bar instead (components/simple-frame)",
 		["main"] = "the chat and its window",
@@ -97,7 +99,7 @@ return component {
 						visible = props.panel,
 						lazy = true,
 						gap = "none",
-						side_panel { id = "side", width = width, plugins = plugins, titles = titles, chat = props.chat, blank = props.blank, mod = props.mod, listed = props.listed, views = props.views, agents = props.agents },
+						side_panel { id = "side", progress = props.progress, width = width, plugins = plugins, titles = titles, chat = props.chat, blank = props.blank, mod = props.mod, listed = props.listed, views = props.views, agents = props.agents },
 					},
 				},
 			},

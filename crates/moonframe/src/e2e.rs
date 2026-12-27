@@ -50,6 +50,8 @@ mod key_once;
 mod keyed_pop;
 mod layers_frame_bench;
 mod list_leaving;
+mod list_measured;
+mod list_measured_bench;
 mod list_range;
 mod list_rows;
 mod list_scroll;
@@ -119,6 +121,8 @@ mod tab_actions;
 mod terminal_links;
 mod text_sizes;
 mod text_sizes_bench;
+#[cfg(all(unix, feature = "alacritty"))]
+mod typed_command;
 mod view_access;
 #[cfg(feature = "messaging")]
 mod window_agent;

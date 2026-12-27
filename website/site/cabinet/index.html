@@ -42,9 +42,9 @@
     <p class="label">Nº 05 &nbsp; / &nbsp; File browser</p>
     <h1>Cabinet</h1>
     <p class="deck">Browse your files in icons, a list, columns or a gallery. Press Space to preview a file.</p>
-    <p class="get"><span class="button pending">Downloads arrive with apps 1.11.0</span></p>
-    <div class="actions"><a href="#install">How to run it</a><a href="/img/full/cabinet.png" id="tour">Take the tour →</a></div>
-    <small>Arrives in apps 1.11.0 &nbsp; · &nbsp; macOS, Windows &amp; Linux</small>
+    <p class="get"><a class="button" href="/download/cabinet/mac" data-os="mac">macOS <span>.dmg ↓</span></a><a class="button" href="/download/cabinet/windows" data-os="exe">Windows <span>.exe ↓</span></a><a class="button" href="/download/cabinet/linux" data-os="linux">Linux <span>.tar.gz ↓</span></a></p>
+    <div class="actions"><a href="#install">More downloads &amp; Homebrew</a><a href="/img/full/cabinet.png" id="tour">Take the tour →</a></div>
+    <small>Latest release &nbsp; · &nbsp; macOS, Windows &amp; Linux</small>
   </div>
   <figure>
     <a class="frame" href="/img/full/cabinet.png"><img src="/img/full/cabinet.png" alt="A Studio folder in list view, with the sidebar of favorites, locations and tags" fetchpriority="high"></a>
@@ -65,12 +65,26 @@
     <h2>Get Cabinet</h2>
     <p>Search Folder, Recent Changes, Media Preview and Developer tools need Python 3. Browsing, previews and file operations need nothing else.</p>
     <p>Cabinet works on your files in place. Renames, moves on one drive and Trash can be undone until you quit.</p>
+    <a href="/download/cabinet/notes">Release notes &amp; checksums ↗</a>
   </div>
   <div class="systems">
     <section>
-      <h3>Coming with apps 1.11.0</h3>
-      <p>Downloads for macOS, Windows and Linux arrive with the next apps release. Until then, run it from a Moonframe checkout.</p>
-      <code>just app cabinet</code>
+      <h3>macOS 13+</h3>
+      <a href="/download/cabinet/mac">Download .dmg ↓</a>
+      <p>Open the disk image and drag Cabinet to Applications. Checks for updates automatically.</p>
+      <p>Or use Homebrew</p><code>brew install moonframehq/tap/moonframe-cabinet</code>
+    </section>
+    <section>
+      <h3>Windows</h3>
+      <span><a href="/download/cabinet/windows">Installer (.exe) ↓</a> ·
+      <a href="/download/cabinet/windows-zip">Portable .zip ↓</a></span>
+      <p>Run the installer (no admin required), or extract the zip and open <code>Cabinet.exe</code>.</p>
+    </section>
+    <section>
+      <h3>Linux</h3>
+      <span><a href="/download/cabinet/linux">x86-64 (.tar.gz) ↓</a> ·
+      <a href="/download/cabinet/linux-arm">ARM64 (.tar.gz) ↓</a></span>
+      <p>Unpack the archive and run <code>bin/moonframe-cabinet</code> inside it.</p>
     </section>
   </div>
 </section>

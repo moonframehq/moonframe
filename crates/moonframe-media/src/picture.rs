@@ -106,6 +106,25 @@ impl Canvas {
         }
     }
 
+    /// Lays a whole frame of `pixels`, their colours multiplied by their
+    /// alpha, over this one at `opacity`: what is clear shows it through.
+    pub fn lay_over(&mut self, pixels: &[u8], opacity: f32) {
+        let keep = (opacity.clamp(0., 1.) * 256.).round() as u32;
+        for (under, over) in self.pixels.chunks_mut(4).zip(pixels.chunks(4)) {
+            let [r, g, b, a] = *over else {
+                return;
+            };
+            if a == 0 {
+                continue;
+            }
+            let rest = 255 - ((u32::from(a) * keep) >> 8);
+            for (under, over) in under.iter_mut().zip([r, g, b]) {
+                let mixed = ((u32::from(over) * keep) >> 8) + u32::from(*under) * rest / 255;
+                *under = mixed.min(255) as u8;
+            }
+        }
+    }
+
     /// The frame as NV12, BT.709 limited range, as encoders take it: a
     /// luma plane (`width` bytes a row) and a half-height plane of Cb, Cr
     /// pairs. The size must be even. Rows are shared among threads.
@@ -229,6 +248,20 @@ mod tests {
         assert_eq!(preview_size(1920, 1080, 1280), (1280, 720));
         assert_eq!(preview_size(1080, 1920, 1280), (720, 1280));
         assert_eq!(preview_size(640, 360, 1280), (640, 360));
+    }
+
+    #[test]
+    fn a_title_lets_what_is_below_through() {
+        let mut canvas = Canvas::new(3, 1);
+        canvas.pixels.copy_from_slice(&[100; 12]);
+        // Clear, half white, white.
+        let title = [0, 0, 0, 0, 128, 128, 128, 128, 255, 255, 255, 255];
+        canvas.lay_over(&title, 1.);
+        let reds: Vec<u8> = canvas.pixels.iter().copied().step_by(4).collect();
+        assert_eq!(reds, [100, 177, 255]);
+        canvas.pixels.copy_from_slice(&[100; 12]);
+        canvas.lay_over(&title, 0.5);
+        assert!((175..180).contains(&canvas.pixels[8]));
     }
 
     #[test]

@@ -38,11 +38,12 @@ def package():
 
 def execute():
     if task == "matrix":
-        rows = [{"app": app, "runner": runner, "task": args.mode}
+        rows = [{"app": app, "task": args.mode, "runner": runner}
                 for runner in runners if args.runner in ("all", runner)]
         if not rows:
             parser.error("unsupported platform for this product")
-        print(json.dumps(rows))
+        # As plan.py writes them: products.yml looks for one row by its text.
+        print(json.dumps(rows, separators=(",", ":")))
     elif task == "build":
         run("cargo", "build", "--release", "--locked", "-p", PRODUCTS[app].main)
     elif task == "package":

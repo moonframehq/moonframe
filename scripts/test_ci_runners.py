@@ -161,6 +161,10 @@ class RunnerChoice(unittest.TestCase):
         for association in ("CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", "NONE"):
             self.assert_hosted(pull_request(association))
 
+    def test_a_bots_pull_request_loads_the_products_on_linux(self):
+        outputs = {**picked(pull_request(user="Bot")), "needs.changes.outputs.mac": "false"}
+        self.assertEqual(runs_on("smoke", "", outputs), "ubuntu-24.04")
+
     def test_other_events_stay_hosted(self):
         for event in ("merge_group", "pull_request_target", "schedule", "workflow_run"):
             self.assert_hosted({**pull_request(), "github.event_name": event})
@@ -187,8 +191,12 @@ class RunnerChoice(unittest.TestCase):
         outputs = picked({"github.event_name": "push", "github.repository": REPO})
         self.assertEqual(product_runs_on("moonmap", "test", "macos-15", outputs), json.loads(MACOS))
         self.assertEqual(product_runs_on("moonmap", "test", "ubuntu-24.04-arm", outputs), json.loads(LINUX_ARM))
-        # Its S/MIME step needs a disposable Mac.
-        self.assertEqual(product_runs_on("moonmail", "test", "macos-15", outputs), "macos-15")
+        self.assertEqual(product_runs_on("moonmail", "test", "macos-15", outputs), json.loads(MACOS))
+        # Its S/MIME job needs a disposable Mac.
+        smime = PRODUCT.split("\n  smime:\n")[1]
+        self.assertIn("\n    runs-on: macos-15\n", smime)
+        self.assertIn("test-smime-vm.sh", smime)
+        self.assertNotIn("test-smime-vm.sh", PRODUCT.split("\n  smime:\n")[0])
         self.assertEqual(product_runs_on("moonmail", "test", "ubuntu-24.04-arm", outputs), json.loads(LINUX_ARM))
         self.assertEqual(product_runs_on("moonmap", "test", "ubuntu-24.04", outputs), json.loads(LINUX))
         # It times disk writes, which other VMs' builds slow on ours.

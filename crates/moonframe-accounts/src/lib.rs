@@ -10,7 +10,7 @@
 //! in an app whose agents write windows (Simple's `window-7`) is also the
 //! agent that writes it, as whatever that mod reads the agent can too.
 //! - Reading an account takes one yes per party, kept until taken back.
-//! - A change (sending mail) takes a yes each time, for exactly the request
+//! - A change (sending mail, merging) takes a yes each time, for exactly the request
 //!   shown.
 //!
 //! A party is told apart by its mod's name. An instance another mod mounts,

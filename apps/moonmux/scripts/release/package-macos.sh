@@ -37,4 +37,4 @@ for arch in $(lipo -archs "$app/Contents/MacOS/moonmux"); do
 done
 
 tar -C "$work/bundle" -cf "$out/Moonmux.app.tar" Moonmux.app
-scripts/release/make-dmg.sh "$app" "$out/moonmux-$version-universal-apple-darwin.dmg"
+../../scripts/release/make-dmg.sh "$app" "$out/moonmux-$version-universal-apple-darwin.dmg"

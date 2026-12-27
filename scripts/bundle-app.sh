@@ -30,6 +30,9 @@
 # MOONFRAME_BINARY bundles a prebuilt executable (the release's universal
 # one) instead of building for this Mac.
 #
+# BUILT_APP=DIR is the built-in app as a release of Moonframe already ships
+# it, staged and prebuilt, to use in place of this checkout's.
+#
 # SHEPRD_ACP names the sheprd-acp (scripts/release/sheprd-acp.sh) an app
 # with a `chat` provider ships, where the provider looks first, so its chats
 # run without Sheprd installed: beside the executable on macOS, in
@@ -158,7 +161,7 @@ dist() {
         archive="${name%.app}-$version-$target.dmg"
         archive=${archive// /-}
         rm -f "$DIST/$archive"
-        scripts/release/make-app-dmg.sh "$bundle" "$DIST/$archive" >/dev/null
+        scripts/release/make-dmg.sh "$bundle" "$DIST/$archive" >/dev/null
         add_sum "$archive"
     elif [ "$windows" = true ]; then
         archive="$name-$version-$(uname -m)-pc-windows-msvc.zip"
@@ -202,7 +205,12 @@ stage() {
         cp -R "$MOONFRAME_STAGED_RESOURCES"/. "$1"/
         return
     fi
-    scripts/stage-app.sh "$1/app" >/dev/null
+    if [ -n "${BUILT_APP:-}" ]; then
+        mkdir -p "$1/app"
+        cp -R "$BUILT_APP"/. "$1/app"/
+    else
+        scripts/stage-app.sh "$1/app" >/dev/null
+    fi
     if [ -n "$app" ]; then
         scripts/stage-app.sh "$1/bundle/app" "$app" >/dev/null
         # Spelt so, as macOS's Bash 3.2 calls an empty array unbound.

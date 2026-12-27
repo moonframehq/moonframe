@@ -239,7 +239,7 @@ fn bare_modifier_release_is_never_swallowed_by_keystroke_interceptors(cx: &mut T
                         modifiers: Modifiers::none(),
                     };
                     assert!(
-                        !app.terminal_keystroke(&ks, w, cx),
+                        !app.terminal_keystroke(&ks, 0, w, cx),
                         "terminal_keystroke must not swallow bare modifier `{key}`"
                     );
                 }

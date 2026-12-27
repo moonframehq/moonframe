@@ -41,11 +41,14 @@ footer { justify-content:space-between; font:500 15px var(--sans); color:var(--m
 .hero .get .button { padding:13px 18px; border:2px solid var(--rust) }
 .hero .get[data-detected] .button:not(.primary) { background:none; color:var(--rust) }
 .hero .get[data-detected] .button:not(.primary):hover { background:#a6371d14 }
-.hero .get .pending { background:none; color:var(--muted); border-color:var(--rule); cursor:default }
 .hero .get + .actions { margin-top:18px }
 .others { border-bottom:1px solid }
 .others p { margin:12px 0 20px }
-.others div { display:flex; gap:14px 25px; flex-wrap:wrap; color:var(--rust); font:500 16px var(--sans) }
+.others > div { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 6% }
+.others div div { padding:14px 0; border-top:1px solid var(--rule); display:flex; gap:8px 22px; flex-wrap:wrap; align-items:baseline; justify-content:space-between; font:600 17px var(--sans) }
+.others .get { margin:0; gap:8px 18px; color:var(--rust) }
+.others .get span { opacity:.75 }
+.others .get .primary { font-weight:700 }
 
 /* App plate */
 .hero { display:grid; grid-template-columns:39% 58%; gap:3%; align-items:center; padding:min(6vw,100px) 0 min(5vw,84px) }

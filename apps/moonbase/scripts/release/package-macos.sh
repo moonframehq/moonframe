@@ -37,4 +37,4 @@ for arch in $(lipo -archs "$app/Contents/MacOS/moonbase"); do
 done
 
 tar -C "$work/bundle" -cf "$out/Moonbase.app.tar" Moonbase.app
-scripts/release/make-dmg.sh "$app" "$out/Moonbase-$version-universal-apple-darwin.dmg"
+../../scripts/release/make-dmg.sh "$app" "$out/Moonbase-$version-universal-apple-darwin.dmg"

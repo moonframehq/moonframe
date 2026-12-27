@@ -37,4 +37,4 @@ for arch in $(lipo -archs "$app/Contents/MacOS/msgvault-moonframe"); do
 done
 
 tar -C "$work/bundle" -cf "$out/msgvault.app.tar" msgvault.app
-scripts/release/make-dmg.sh "$app" "$out/msgvault-moonframe-$version-universal-apple-darwin.dmg"
+../../scripts/release/make-dmg.sh "$app" "$out/msgvault-moonframe-$version-universal-apple-darwin.dmg"

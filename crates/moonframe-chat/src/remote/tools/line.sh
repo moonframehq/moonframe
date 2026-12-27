@@ -10,25 +10,34 @@ mkfifo bell 2>/dev/null
 rm -f off off-*
 echo $$ >line
 exec 3<>bell
+# Prints each call not given yet. A ring only says that there may be one: two
+# readers of the bell, as an older connection's ends, take a byte each in turn,
+# so the name one of them reads may be half of it.
+given=' '
 give() {
-  case "$1" in '' | *[!0-9-]*) return ;; esac
-  if [ -f "ask/$1" ] && [ ! -f "answer/$1" ]; then
-    printf 'call %s ' "$1"
-    head -c 65537 "ask/$1"
-  fi
+  for file in ask/*; do
+    name="${file#ask/}"
+    case "$name" in '' | *[!0-9-]*) continue ;; esac
+    case "$given" in *" $name "*) continue ;; esac
+    if [ -f "ask/$name" ] && [ ! -f "answer/$name" ]; then
+      given="$given$name "
+      printf 'call %s ' "$name"
+      head -c 65537 "ask/$name"
+    fi
+  done
 }
 # Wakes the reader of an older connection, which then ends.
 echo 0 >&3
 printf '%s\n' "$mark"
 {
-  for file in ask/*; do give "${file#ask/}"; done
-  while IFS= read -r name <&3; do
+  give
+  while IFS= read -r ring <&3; do
     # A connection made since, as after a sleep, is the one to tell.
     if [ "$(cat line)" != $$ ]; then
-      printf '%s\n' "$name" >&3
+      printf '%s\n' "$ring" >&3
       exit
     fi
-    give "$name"
+    give
   done
 } &
 reader=$!

@@ -21,6 +21,7 @@
 mod audio;
 mod cache;
 mod cli;
+mod cut;
 mod engine;
 mod export;
 mod files;
@@ -29,7 +30,9 @@ mod output;
 mod player;
 mod probe;
 mod render;
+mod stills;
 mod thumbs;
+mod titles;
 mod video;
 mod waveform;
 // keep-sorted end

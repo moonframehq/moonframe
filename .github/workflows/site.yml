@@ -6,7 +6,10 @@ on:
     paths:
       - website/site/**
       - netlify.toml
+      - website/tools/downloads.py
       - .github/workflows/site.yml
+  # release.yml, once the apps are in production: /download/ then follows.
+  workflow_dispatch:
 
 permissions: {}
 
@@ -17,7 +20,7 @@ concurrency:
 
 jobs:
   deploy:
-    if: github.repository == 'moonframehq/moonframe'
+    if: github.repository == 'moonframehq/moonframe' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     environment: website
     timeout-minutes: 10
@@ -31,6 +34,10 @@ jobs:
         with:
           node-version: '22'
           package-manager-cache: false
+      - name: Point the download links at the newest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B website/tools/downloads.py >> website/site/_redirects
       - name: Install Netlify CLI
         run: npm install --global netlify-cli@27.16.3 # zizmor: ignore[adhoc-packages] -- Version-pinned deployment tool; the static site has no npm project.
       - name: Deploy production site without a Netlify build

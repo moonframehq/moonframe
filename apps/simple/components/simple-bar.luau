@@ -2,6 +2,7 @@
 -- that act on it.
 
 local account_asks = use "account-asks"
+local app_pin = use "app-pin"
 local chat_export = use "chat-export"
 local chat_share = use "chat-share"
 local chat_star = use "chat-star"
@@ -28,7 +29,7 @@ type Props = {
 	hidden: boolean?,
 	places: any,
 	star: { id: string, on: boolean }?,
-	chat: { n: number, id: string, title: string, mod: string? }?,
+	chat: { n: number, id: string, title: string, mod: string?, kept: boolean? }?,
 	versions: { version: any, busy: boolean, icon: string? }?,
 	listed: boolean?,
 	shelf: boolean?,
@@ -110,7 +111,7 @@ return component {
 		["hidden"] = "the chat's window is there and hidden",
 		["places"] = "what `window-places` draws: where the chat's views show",
 		["star"] = "the chat to mark as a favorite, and whether it is one",
-		["chat"] = "the chat shown, to send a copy of or export",
+		["chat"] = "the chat shown, to send a copy of or export, and whether its window is kept in the activity bar",
 		["versions"] = "the chat's window is kept in versions: what its bookmark shows",
 		["listed"] = "Earlier Chats shows, with its tabs in place of the title",
 		["shelf"] = "and in it the saved UIs",
@@ -131,6 +132,8 @@ return component {
 		if chat then
 			kept, sendable = progress(service, chat.id)
 		end
+		-- Once there is a window to keep in the activity bar.
+		local pinnable = chat ~= nil and chat.mod ~= nil and not props.listed
 		-- Each with the icon of the window its agent wrote.
 		local icons: { [string]: string? } = {}
 		for _, kind in app.kinds or {} do
@@ -168,6 +171,7 @@ return component {
 			props.hidden and icon_button { icon = "eye", size = "small", tooltip = "Show the window again (⌘\\)", msg = "alone" },
 			props.places and window_places(props.places),
 			chat and versions and ui_bookmark { id = `versions-{chat.n}`, hidden = props.listed, chat = chat.id, title = chat.title, mod = chat.mod, version = versions.version, busy = versions.busy, icon = versions.icon },
+			chat and popping(`pin-{chat.n}`, pinnable, pinnable and app_pin { mod = chat.mod :: string, on = chat.kept }),
 			star and popping(`star-{if chat then chat.n else 0}`, star.on or kept, (star.on or kept) and chat_star { chat = star.id, on = star.on }),
 			simple_ideas { id = "ideas", app = app, found = "ideas", topics = props.topics or {} },
 			-- Drawn in Earlier Chats too, to hear an agent open them from there.

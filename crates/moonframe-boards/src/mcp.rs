@@ -7,14 +7,43 @@ use {
     moonframe_providers::mcp::{socket, stdio::Server},
     serde_json::{Value, json},
     std::{
+        collections::BTreeMap,
         io::{BufRead, Write},
         path::Path,
-        sync::atomic::{AtomicU64, Ordering},
+        sync::{
+            Mutex, PoisonError,
+            atomic::{AtomicU64, Ordering},
+        },
         time::{SystemTime, UNIX_EPOCH},
     },
 };
 
 pub(crate) const SERVER: &str = "moonframe-boards";
+
+/// Serialize completion with cancellation and reuse of the same request id.
+/// Never hold this lock while a tool runs or waits for the user.
+struct Replies<W> {
+    output: W,
+    pending: BTreeMap<String, String>,
+}
+
+impl<W: Write> Replies<W> {
+    fn write(&mut self, answer: Option<Value>) -> std::io::Result<()> {
+        if let Some(answer) = answer {
+            writeln!(self.output, "{answer}")?;
+            self.output.flush()?;
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self, id: &str, token: &str, answer: Option<Value>) -> std::io::Result<()> {
+        if self.pending.get(id).is_some_and(|current| current == token) {
+            self.pending.remove(id);
+            self.write(answer)?;
+        }
+        Ok(())
+    }
+}
 
 /// Serves requests from `input` until it ends, asking the app at `socket`.
 pub fn serve(
@@ -22,21 +51,102 @@ pub fn serve(
     window: &str,
     pass: &str,
     input: impl BufRead,
-    output: impl Write,
+    output: impl Write + Send,
 ) -> std::io::Result<()> {
     let server = Server {
         name: SERVER,
         version: env!("CARGO_PKG_VERSION"),
         tools: tools(),
     };
-    server.serve_calls(input, output, |tool, args, call| {
-        ask(socket, (window, pass), call, tool, args)
+    let replies = Mutex::new(Replies {
+        output,
+        pending: BTreeMap::new(),
+    });
+    let replies = || replies.lock().unwrap_or_else(PoisonError::into_inner);
+    let cancel = |token: String| {
+        let _ = request(
+            socket,
+            (window, pass),
+            None,
+            "cancel",
+            &Value::Null,
+            Some(&token),
+        );
+    };
+    let answer = |line: &str, token: Option<&str>| {
+        server.answer(line, &|tool, args, call| {
+            request(socket, (window, pass), call, tool, args, token)
+        })
+    };
+    std::thread::scope(|scope| {
+        let result = (|| {
+            for line in input.lines() {
+                let line = line?;
+                let msg: Value = serde_json::from_str(&line).unwrap_or_default();
+                if msg["method"] == "notifications/cancelled" {
+                    let token = replies()
+                        .pending
+                        .remove(&msg["params"]["requestId"].to_string());
+                    if let Some(token) = token {
+                        cancel(token)
+                    }
+                    continue;
+                }
+                let p = &msg["params"];
+                if msg["method"] != "tools/call"
+                    || msg.get("id").is_none()
+                    || p["name"] != "progress_report"
+                    || !p["arguments"]["question"].is_string()
+                {
+                    let result = answer(&line, None);
+                    replies().write(result)?;
+                    continue;
+                }
+                let id = msg["id"].to_string();
+                let token = fresh();
+                {
+                    let mut active = replies();
+                    if active.pending.len() >= 32 || active.pending.contains_key(&id) {
+                        active.write(Some(
+                            json!({"id":msg["id"],"jsonrpc":"2.0","error":{"code":-32600,"message":"duplicate or too many waiting calls"}}),
+                        ))?;
+                        continue;
+                    }
+                    active.pending.insert(id.clone(), token.clone());
+                }
+                let answer = &answer;
+                std::thread::Builder::new()
+                    .name("boards-wait".into())
+                    .spawn_scoped(scope, move || {
+                        let result = answer(&line, Some(&token));
+                        let _ = replies().finish(&id, &token, result);
+                    })?;
+            }
+            Ok(())
+        })();
+        let remaining = std::mem::take(&mut replies().pending);
+        for token in remaining.into_values() {
+            cancel(token)
+        }
+        result
     })
 }
 
 fn tools() -> Value {
     let board = json!({ "type": "string", "description": "The board's id" });
+    let string = json!({"type":"string"});
+    let steps = json!({"type":"array","items":{"type":"object","required":["id","text"],"properties":{"id":string,"text":string}}});
     json!([
+        {
+            "name":"progress_open",
+            "description":"Start this chat's progress board before delegating parallel jobs. Returns the board id. Use short unique ids per job and per step within its job. Replaces the current board.",
+            "inputSchema":{"type":"object","required":["title","jobs"],"properties":{"title":string,"jobs":{"type":"array","maxItems":12,"items":{"type":"object","required":["id","title","steps"],"properties":{"id":string,"title":string,"steps":steps}}}}}
+        },
+        {
+            "name":"progress_report",
+            "description":"Report your job. Use now when starting a step, said when done. Only the identified main agent can verify a said step with checked. A question with 2-4 short choices waits up to two minutes. If unanswered, stop and return the question to the main agent.",
+            "inputSchema":{"type":"object","required":["board","job"],"properties":{"board":board,"job":string,"line":string,"step":string,"state":{"type":"string","enum":["now","said","checked"]},"add_steps":steps,"question":string,"choices":{"type":"array","items":string}}}
+        },
         {
             "name": "board_list",
             "description": "Lists the user's boards: diagrams that several chats can show and change at once. `yours` are those this chat may use already.",
@@ -123,6 +233,7 @@ pub(crate) fn fresh() -> String {
 
 /// Asks the app at `path` to run `tool` for the chat of a window that shows
 /// its pass, whose agents know this by the id `call`: what it says, for them.
+#[cfg(all(test, unix))]
 pub(crate) fn ask(
     path: &Path,
     (window, pass): (&str, &str),
@@ -130,7 +241,18 @@ pub(crate) fn ask(
     tool: &str,
     args: &Value,
 ) -> Result<String, String> {
-    let line = json!({ "window": window, "pass": pass, "call": call, "tool": tool, "args": args });
+    request(path, (window, pass), call, tool, args, None)
+}
+
+fn request(
+    path: &Path,
+    (window, pass): (&str, &str),
+    call: Option<&str>,
+    tool: &str,
+    args: &Value,
+    token: Option<&str>,
+) -> Result<String, String> {
+    let line = json!({ "token": token,"window": window, "pass": pass, "call": call, "tool": tool, "args": args });
     let line = socket::ask(path, &line.to_string())
         .map_err(|_| "the app is not open, so its boards can't be reached".to_owned())?;
     let answer: Value =
@@ -143,9 +265,31 @@ pub(crate) fn ask(
 
 #[cfg(test)]
 mod tests {
+    use {
+        crate::mcp::{Replies, tools},
+        serde_json::json,
+    };
+
+    #[test]
+    fn a_cancelled_worker_cannot_complete_a_reused_id() -> std::io::Result<()> {
+        // Cancellation removed the old token. A second request now owns id 3.
+        let mut replies = Replies {
+            output: Vec::new(),
+            pending: [("3".to_owned(), "new".to_owned())].into(),
+        };
+        replies.finish("3", "old", Some(json!({"id":3,"error":"cancelled"})))?;
+        assert!(replies.output.is_empty());
+        assert_eq!(replies.pending.get("3").map(String::as_str), Some("new"));
+        let answer = json!({"id":3,"result":"Yes"});
+        replies.finish("3", "new", Some(answer.clone()))?;
+        assert_eq!(replies.output, format!("{answer}\n").as_bytes());
+        assert!(replies.pending.is_empty());
+        Ok(())
+    }
+
     #[test]
     fn every_list_names_its_items() {
-        let bare = moonframe_providers::mcp::bare_lists(&super::tools());
+        let bare = moonframe_providers::mcp::bare_lists(&tools());
         assert!(bare.is_empty(), "{bare:?}");
     }
 }

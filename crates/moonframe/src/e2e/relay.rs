@@ -639,7 +639,10 @@ impl shared::ReviewHost for Window<'_> {
             foreground.block_test(reports.next()).unwrap().4,
             moonframe_core::ShellReload::Full
         );
-        w.cx.run_until_parked();
+        // One write is several OS events, and the last can come after the
+        // reload. Heard later, it would paint while the caret is counted.
+        w.app.update(w.cx, |app, _| app.stop_watching());
+        advance(w);
         w.settle();
         written
     }

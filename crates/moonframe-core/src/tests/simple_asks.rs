@@ -220,3 +220,138 @@ fn only_a_request_shown_whole_is_allowed_from_the_bar() {
         }
     }
 }
+
+// Four helpers, one new line per helper per second. Time dispatch and
+// Luau view construction separately from sleep and GPU presentation.
+fn snapshot(n: i64) -> Data {
+    let jobs = (0..4)
+        .map(|i| {
+            Data::map([
+                ("id", format!("j{i}").into()),
+                ("title", format!("Job {i}").into()),
+                ("at", Data::Integer(60)),
+                (
+                    "line",
+                    format!("Update {}", n / 4 + i64::from(i < n % 4)).into(),
+                ),
+                (
+                    "steps",
+                    Data::List(vec![Data::map([
+                        ("state", "now".into()),
+                        ("text", "Build".into()),
+                    ])]),
+                ),
+            ])
+        })
+        .collect();
+    Data::map([(
+        "progress_snapshot",
+        Data::map([
+            ("window", "window-1".into()),
+            ("now", Data::Integer(2100)),
+            (
+                "board",
+                Data::map([
+                    ("id", "plan".into()),
+                    ("title", "Test".into()),
+                    ("jobs", Data::List(jobs)),
+                ]),
+            ),
+        ]),
+    )])
+}
+
+#[test]
+fn progress_in_simple() {
+    let user = tempfile::tempdir().unwrap();
+    let mut ws = simple(user.path());
+    publish(&mut ws, vec![chat("a", 1, None), chat("b", 2, None)]);
+    show(&mut ws, "a", 1);
+    ws.send("provider:boards", SHELL, snapshot(0));
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    let compact = "shell/agent-chat#talk-1/progress-board#compact-plan";
+    let view = format!("{:?}", ws.slot(compact).unwrap().view());
+    assert!(
+        view.contains("Job 3") && view.contains("No word for 34 min"),
+        "{view}"
+    );
+    let card = Data::map([
+        ("id", "qa".into()),
+        ("board", "plan".into()),
+        ("job", "j1".into()),
+        ("question", "Keep both?".into()),
+        ("title", "Job 1".into()),
+        ("choices", Data::List(vec!["Yes".into(), "No".into()])),
+    ]);
+    ws.send(
+        "provider:boards",
+        SHELL,
+        Data::map([("progress_questions", Data::List(vec![card]))]),
+    );
+    assert!(words(&ws).is_empty());
+    show(&mut ws, "b", 2);
+    assert!(
+        words(&ws).contains("Keep both?"),
+        "{} {:?}",
+        words(&ws),
+        ws.problems()
+    );
+    publish(&mut ws, vec![
+        chat("a", 1, Some("Travel?")),
+        chat("b", 2, None),
+        chat("c", 3, Some("Another?")),
+    ]);
+    for text in ["Travel?", "Another?"] {
+        let bar = words(&ws);
+        for expected in [
+            text,
+            "Keep both?",
+            "Helper question",
+            "grants no permissions",
+        ] {
+            assert!(bar.contains(expected), "{bar}");
+        }
+        ws.send(
+            SHELL,
+            "shell/agent-chat#talk-2/asks-bar#asks-2",
+            "next".into(),
+        );
+    }
+    press(&mut ws, 2, "Yes");
+    assert!(ws.take_outbox().into_iter().any(|(_, _, m)| {
+        m.get("progress")
+            .and_then(|p| p.get("answer"))
+            .and_then(|a| a.get("id"))
+            == Some(&Data::from("qa"))
+    }));
+    ws.send(SHELL, SHELL, "home".into());
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    assert!(
+        format!("{:?}", ws.slot("shell/simple-home#home").unwrap().view()).contains("Keep both?")
+    );
+}
+
+#[test]
+#[ignore = "timing"]
+fn progress_four_helper_cost() {
+    let user = tempfile::tempdir().unwrap();
+    let mut ws = simple(user.path());
+    publish(&mut ws, vec![chat("a", 1, None)]);
+    show(&mut ws, "a", 1);
+    ws.send("provider:boards", SHELL, snapshot(0));
+    for target in [SHELL, "shell/agent-chat#talk-1/progress-board#compact-plan"] {
+        let mut times = Vec::new();
+        for n in 0..24 {
+            let msg = snapshot(n);
+            let start = std::time::Instant::now();
+            ws.send("provider:boards", target, msg);
+            times.push(start.elapsed().as_micros());
+            assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+            if n % 4 == 3 {
+                std::thread::sleep(std::time::Duration::from_secs(1))
+            }
+        }
+        times.sort_unstable();
+        eprintln!("progress {target}: {times:?} us");
+    }
+}

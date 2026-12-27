@@ -16,6 +16,32 @@ pub(crate) enum Sends {
     // keep-sorted end
 }
 
+/// How a request is made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Method {
+    // keep-sorted start
+    Get,
+    Post,
+    Put,
+    // keep-sorted end
+}
+
+impl Method {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Get => "GET",
+            Self::Post => "POST",
+            Self::Put => "PUT",
+        }
+    }
+
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        [Self::Get, Self::Post, Self::Put]
+            .into_iter()
+            .find(|method| method.name() == name)
+    }
+}
+
 /// What a request takes of the user.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Need {
@@ -30,7 +56,7 @@ pub(crate) enum Need {
 /// A request to a service, as a party asked for it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Call {
-    pub(crate) post: bool,
+    pub(crate) method: Method,
     pub(crate) path: String,
     pub(crate) body: Option<Value>,
 }
@@ -45,8 +71,9 @@ pub(crate) struct Service {
     /// `https://` and the host; every request goes there.
     pub(crate) origin: &'static str,
     pub(crate) sends: Sends,
-    /// The requests it takes: whether a POST, and the exact path.
-    paths: &'static [(bool, &'static str)],
+    /// The requests it takes: how, and the path, where a `*` stands for one
+    /// name between slashes ([`fits`]).
+    paths: &'static [(Method, &'static str)],
     /// Where a token is made, and what to say on the way there.
     help: (&'static str, &'static str),
     hint: &'static str,
@@ -61,7 +88,7 @@ pub(crate) struct Service {
 
 pub(crate) const ALL: &[Service] = &[
     // keep-sorted start
-    ANTHROPIC, FASTMAIL,
+    ANTHROPIC, FASTMAIL, GITHUB,
     // keep-sorted end
 ];
 
@@ -74,9 +101,9 @@ const ANTHROPIC: Service = Service {
     origin: "https://api.anthropic.com",
     sends: Sends::XApiKey,
     paths: &[
-        (false, "/v1/models"),
-        (true, "/v1/messages"),
-        (true, "/v1/messages/count_tokens"),
+        (Method::Get, "/v1/models"),
+        (Method::Post, "/v1/messages"),
+        (Method::Post, "/v1/messages/count_tokens"),
     ],
     help: ("Get a key", "https://console.anthropic.com/settings/keys"),
     hint: "sk-ant-…",
@@ -103,7 +130,7 @@ const FASTMAIL: Service = Service {
     access: "It can read what your Fastmail token gives access to: mail, and contacts or calendars if you ticked them. Before it sends or changes anything, you are asked.",
     origin: "https://api.fastmail.com",
     sends: Sends::Bearer,
-    paths: &[(false, "/jmap/session"), (true, "/jmap/api/")],
+    paths: &[(Method::Get, "/jmap/session"), (Method::Post, "/jmap/api/")],
     help: (
         "Make a token",
         "https://app.fastmail.com/settings/security/tokens",
@@ -111,13 +138,107 @@ const FASTMAIL: Service = Service {
     hint: "fmu1-…",
     check: "/jmap/session",
     login: |session| session["username"].as_str().map(str::to_owned),
-    need: |call| match (&call.body, call.post) {
-        (Some(body), true) => jmap(body),
-        (None, true) => Err("needs a `body` with `using` and `methodCalls`".to_owned()),
-        (_, false) => Ok(Need::Read),
+    need: |call| match (&call.body, call.method) {
+        (_, Method::Get) => Ok(Need::Read),
+        (Some(body), _) => jmap(body),
+        (None, _) => Err("needs a `body` with `using` and `methodCalls`".to_owned()),
     },
     guide: "Fastmail over JMAP (RFC 8620, 8621). First GET /jmap/session: its `primaryAccounts` has the `accountId` every call takes. Then POST /jmap/api/ with body { using: [\"urn:ietf:params:jmap:core\", \"urn:ietf:params:jmap:mail\"], methodCalls: [[\"Email/query\", { accountId, sort: [{ property: \"receivedAt\", isAscending: false }], limit: 20 }, \"a\"], [\"Email/get\", { accountId, \"#ids\": { resultOf: \"a\", name: \"Email/query\", path: \"/ids\" }, properties: [\"subject\", \"from\", \"receivedAt\", \"preview\"] }, \"b\"]] }. Ask for few properties and items. Any `/set` asks the user first and shows them the request: to send mail, create it with Email/set and submit it with EmailSubmission/set (`emailId`: \"#…\") in one request, so they read what goes out.",
 };
+
+const GITHUB: Service = Service {
+    id: "github",
+    name: "GitHub",
+    icon: "brand-github",
+    about: "Let windows show your pull requests and issues, and merge once you approve",
+    access: "It can read what your GitHub token gives access to, private repositories too. Before it merges, reviews or comments, you are asked.",
+    origin: "https://api.github.com",
+    sends: Sends::Bearer,
+    paths: &[
+        (Method::Get, "/user"),
+        (Method::Post, "/graphql"),
+        (Method::Post, "/repos/*/*/issues/*/comments"),
+        (Method::Post, "/repos/*/*/pulls/*/reviews"),
+        (Method::Put, "/repos/*/*/pulls/*/merge"),
+    ],
+    help: (
+        "Make a token",
+        "https://github.com/settings/tokens/new?scopes=repo,read:org&description=Simple",
+    ),
+    hint: "ghp_…",
+    check: "/user",
+    login: |user| user["login"].as_str().map(str::to_owned),
+    need: github,
+    guide: "GitHub. To read, POST /graphql with body { query, variables }: queries only, with every value in `variables`. `search(type: ISSUE, query: $q, first: 50)` finds pull requests and issues (`is:open is:pr review-requested:@me`). Ask for at most 50, and for `statusCheckRollup`, `mergeable` or `mergeStateStatus` of those found in a second request, by `nodes(ids:)`: together they time out. Each of these asks the user first: PUT /repos/OWNER/NAME/pulls/NUMBER/merge with { sha, merge_method }, where `sha` is the `headRefOid` you read, POST /repos/OWNER/NAME/pulls/NUMBER/reviews with { event, body, commit_id }, where an APPROVE needs that same `headRefOid` as `commit_id`, POST /repos/OWNER/NAME/issues/NUMBER/comments with { body }.",
+};
+
+/// What a request to GitHub does. A GraphQL mutation names what it changes by
+/// opaque ids, which tell the user nothing: changes go by a path that names
+/// the repository and the number.
+fn github(call: &Call) -> Result<Need, String> {
+    let body = call.body.as_ref().unwrap_or(&Value::Null);
+    if call.path == "/user" {
+        return Ok(Need::Read);
+    }
+    if call.path == "/graphql" {
+        let query = body["query"].as_str().ok_or("needs a `body.query`")?;
+        // Looked for in all of the text, also where it would be harmless:
+        // nothing here has to read GraphQL as GitHub does.
+        if query.contains("mutation") || query.contains("subscription") {
+            return Err("only queries: change things by their own paths, and put the words you search for in `variables`".to_owned());
+        }
+        return Ok(Need::Read);
+    }
+    let parts: Vec<&str> = call.path.split('/').collect();
+    let &["", "repos", owner, name, _, number, action] = parts.as_slice() else {
+        return Err("not a path of GitHub's".to_owned());
+    };
+    if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(format!("`{number}` is not a number"));
+    }
+    let on = format!("#{number} of {owner}/{name}");
+    // The commit that was read: without it, a yes would also cover what was
+    // pushed since.
+    let commit = |key: &str| {
+        body[key]
+            .as_str()
+            .filter(|sha| sha.len() == 40 && sha.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .and_then(|sha| sha.get(..7))
+            .ok_or_else(|| format!("needs `body.{key}`, the whole `headRefOid` you read"))
+    };
+    Ok(Need::Change(match (action, body["event"].as_str()) {
+        ("merge", _) => format!("merge pull request {on} at commit {}", commit("sha")?),
+        ("reviews", Some("APPROVE")) => {
+            format!(
+                "approve pull request {on} at commit {}",
+                commit("commit_id")?
+            )
+        },
+        ("reviews", Some("REQUEST_CHANGES")) => format!("ask for changes on pull request {on}"),
+        ("reviews", _) => format!("review pull request {on}"),
+        _ => format!("comment on {on}"),
+    }))
+}
+
+/// Whether `path` is one `pattern` stands for. A name holds what an owner's or
+/// a repository's may, so none adds a slash, a query or an escape.
+fn fits(pattern: &str, path: &str) -> bool {
+    let named = |name: &str| {
+        !matches!(name, "" | "." | "..")
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+    };
+    let (mut wanted, mut given) = (pattern.split('/'), path.split('/'));
+    loop {
+        match (wanted.next(), given.next()) {
+            (None, None) => return true,
+            (Some("*"), Some(name)) if named(name) => {},
+            (Some(part), Some(name)) if part == name && part != "*" => {},
+            _ => return false,
+        }
+    }
+}
 
 /// The JMAP verbs that only read.
 const READS: &[&str] = &["changes", "echo", "get", "parse", "query", "queryChanges"];
@@ -164,20 +285,15 @@ pub(crate) fn find(id: &str) -> Option<&'static Service> {
 impl Service {
     /// What `call` takes, or why it can't be made.
     pub(crate) fn need(&self, call: &Call) -> Result<Need, String> {
-        if !self.paths.contains(&(call.post, call.path.as_str())) {
+        let known = self
+            .paths
+            .iter()
+            .any(|(method, path)| *method == call.method && fits(path, &call.path));
+        if !known {
             let paths: Vec<String> = self
                 .paths
                 .iter()
-                .map(|(post, path)| {
-                    format!(
-                        "{} {path}",
-                        if *post {
-                            "POST"
-                        } else {
-                            "GET"
-                        }
-                    )
-                })
+                .map(|(method, path)| format!("{} {path}", method.name()))
                 .collect();
             return Err(format!("{} takes only {}", self.name, paths.join(", ")));
         }

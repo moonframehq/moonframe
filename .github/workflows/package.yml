@@ -22,6 +22,12 @@ on:
         required: false
         type: string
         default: ''
+      # `moonframe` for its own packages or `apps` for the apps', made of the
+      # former, earlier in the same run. Empty, both.
+      part:
+        required: false
+        type: string
+        default: ''
   workflow_dispatch:
 
 permissions: {}
@@ -41,13 +47,61 @@ defaults:
 # No caches anywhere in this workflow: the release ships what it builds, so
 # nothing a pull request could have written may feed into it.
 jobs:
-  # Both architectures build on Apple Silicon; x86_64 cross-compiles and is
-  # checked under Rosetta.
-  macos:
-    if: inputs.platforms == '' || contains(fromJSON(inputs.platforms), 'macos')
-    name: macOS (universal)
+  # Each architecture on a runner of its own, both at once: one after the other
+  # took close to an hour. Both build on Apple Silicon; x86_64 cross-compiles.
+  macos-build:
+    if: inputs.part != 'apps' && (inputs.platforms == '' || contains(fromJSON(inputs.platforms), 'macos'))
+    name: macOS (${{ matrix.target }})
+    strategy:
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
     runs-on: macos-15
     timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Give the build its release's version
+        if: inputs.number != ''
+        env:
+          NUMBER: ${{ inputs.number }}
+        run: |
+          python=$(command -v python3 || command -v python)
+          "$python" -B scripts/release/stamp-version.py "$NUMBER"
+      - name: Install the pinned Rust toolchain
+        run: |
+          rustup toolchain install
+          rustup target add "$TARGET"
+      - name: Let rust-objcopy strip the release build
+        run: scripts/release/link-rust-llvm.sh
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.17.0
+          use-cache: false
+      - name: Prefetch Ghostty's Aro dependency over HTTPS
+        uses: ./.github/actions/prefetch-aro # zizmor: ignore[self-repository]
+      - name: Build the optimized executable
+        run: cargo build --locked --release -p moonframe-app --target "$TARGET"
+      # Not `package-*`: the release collects those.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: executable-${{ matrix.target }}
+          path: target/${{ matrix.target }}/release/moonframe
+          if-no-files-found: error
+          retention-days: 7
+
+  # The universal app and its disk image; x86_64 is checked under Rosetta.
+  macos:
+    name: macOS (universal)
+    needs: macos-build
+    runs-on: macos-15
+    timeout-minutes: 30
     permissions:
       contents: read
     env:
@@ -64,30 +118,20 @@ jobs:
         run: |
           python=$(command -v python3 || command -v python)
           "$python" -B scripts/release/stamp-version.py "$NUMBER"
-      - name: Install the pinned Rust toolchain
-        run: |
-          rustup toolchain install
-          rustup target add aarch64-apple-darwin x86_64-apple-darwin
-      - name: Let rust-objcopy strip the release build
-        run: scripts/release/link-rust-llvm.sh
-      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
-        with:
-          version: 0.17.0
-          use-cache: false
-      - name: Prefetch Ghostty's Aro dependency over HTTPS
-        uses: ./.github/actions/prefetch-aro # zizmor: ignore[self-repository]
       - name: Require Rosetta for the x86_64 check
         run: arch -x86_64 /usr/bin/true || sudo softwareupdate --install-rosetta --agree-to-license
-      - name: Build optimized executables
-        run: |
-          for target in aarch64-apple-darwin x86_64-apple-darwin; do
-            cargo build --locked --release -p moonframe-app --target "$target"
-          done
+      # No token or run-id: artifacts can only come from this workflow run.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: executable-*
+          path: executables
+      # An artifact does not keep the executable bit.
       - name: Package the app and disk image
         run: |
+          chmod +x executables/*/moonframe
           scripts/release/package-macos.sh dist \
-            target/aarch64-apple-darwin/release/moonframe \
-            target/x86_64-apple-darwin/release/moonframe
+            executables/executable-aarch64-apple-darwin/moonframe \
+            executables/executable-x86_64-apple-darwin/moonframe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: package-macos
@@ -96,7 +140,7 @@ jobs:
           retention-days: 7
 
   linux:
-    if: inputs.platforms == '' || contains(fromJSON(inputs.platforms), 'linux')
+    if: inputs.part != 'apps' && (inputs.platforms == '' || contains(fromJSON(inputs.platforms), 'linux'))
     name: Linux (${{ matrix.target }})
     strategy:
       fail-fast: false
@@ -148,7 +192,7 @@ jobs:
           retention-days: 7
 
   windows:
-    if: inputs.platforms == '' || contains(fromJSON(inputs.platforms), 'windows')
+    if: inputs.part != 'apps' && (inputs.platforms == '' || contains(fromJSON(inputs.platforms), 'windows'))
     name: Windows (${{ matrix.target }})
     strategy:
       fail-fast: false
@@ -268,6 +312,7 @@ jobs:
   apps-macos:
     name: Apps (macOS)
     needs: macos
+    if: "!cancelled() && (inputs.part == 'apps' || inputs.part != 'moonframe' && needs.macos.result == 'success')"
     continue-on-error: ${{ github.workflow == 'Release' }}
     runs-on: macos-15
     timeout-minutes: 45
@@ -308,6 +353,7 @@ jobs:
   apps-linux:
     name: Apps (${{ matrix.target }})
     needs: linux
+    if: "!cancelled() && (inputs.part == 'apps' || inputs.part != 'moonframe' && needs.linux.result == 'success')"
     continue-on-error: ${{ github.workflow == 'Release' }}
     strategy:
       fail-fast: false
@@ -361,6 +407,7 @@ jobs:
   apps-windows:
     name: Apps (${{ matrix.target }})
     needs: windows
+    if: "!cancelled() && (inputs.part == 'apps' || inputs.part != 'moonframe' && needs.windows.result == 'success')"
     continue-on-error: ${{ github.workflow == 'Release' }}
     strategy:
       fail-fast: false

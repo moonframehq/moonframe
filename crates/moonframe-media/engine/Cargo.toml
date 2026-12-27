@@ -22,5 +22,11 @@ moonframe-frames = { path = "../../moonframe-frames" }
 moonframe-media  = { path = ".." }
 serde_json       = "1"
 
+# Titles' words.
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10"
+core-graphics   = "0.25"
+core-text       = "22"
+
 # Its own workspace: it links FFmpeg, which the app never does.
 [workspace]

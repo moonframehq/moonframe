@@ -37,20 +37,20 @@ pub(crate) fn tools() -> Value {
     json!([
         {
             "name": "accounts",
-            "description": "The services the user can connect (their mail, a model provider): which are signed in, whether this chat may use them, and how to call each. Look here first when they ask about their mail or want a window that uses one of these.",
+            "description": "The services the user can connect (their mail, GitHub, a model provider): which are signed in, whether this chat may use them, and how to call each. Look here first when they ask about their mail or pull requests, or want a window that uses one of these.",
             "inputSchema": { "type": "object", "properties": {} },
             "annotations": { "readOnlyHint": true },
         },
         {
             "name": "account_request",
-            "description": "Makes one request to a service with the user's account and gives its answer. The app adds the credentials; you never see or need them, so never ask for a password or key. The first use in this chat asks the user, who may have to sign in first: it can take minutes. Anything that changes something (sending mail) asks them every time and shows them the request.",
+            "description": "Makes one request to a service with the user's account and gives its answer. The app adds the credentials; you never see or need them, so never ask for a password or key. The first use in this chat asks the user, who may have to sign in first: it can take minutes. Anything that changes something (sending mail, merging) asks them every time and shows them the request.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "account": { "type": "string", "description": "An id from `accounts`." },
-                    "method": { "type": "string", "enum": ["GET", "POST"] },
+                    "method": { "type": "string", "enum": ["GET", "POST", "PUT"] },
                     "path": { "type": "string", "description": "One of the paths the service takes." },
-                    "body": { "type": "object", "description": "The JSON to POST." },
+                    "body": { "type": "object", "description": "The JSON to send." },
                 },
                 "required": ["account", "path"],
             },

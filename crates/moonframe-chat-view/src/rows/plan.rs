@@ -4,7 +4,7 @@
 
 use {
     crate::suggest,
-    herdr_chat_protocol::{Entry, EntryKind, Tool, Transcript},
+    herdr_chat_protocol::{Entry, EntryId, EntryKind, Tool},
     std::{
         collections::{HashMap, HashSet},
         ops::Range,
@@ -36,11 +36,11 @@ pub(super) struct Plan<'a> {
 }
 
 impl<'a> Plan<'a> {
-    pub fn new(transcript: &'a Transcript, working: bool) -> Self {
+    pub fn new(entries: &'a [Entry], working: bool) -> Self {
         let mut plan = Self {
-            entries: &transcript.entries,
+            entries,
             pieces: Vec::new(),
-            steps: steps(&transcript.entries),
+            steps: steps(entries),
         };
         let last = plan.entries.len().saturating_sub(1);
         let mut run = 0;
@@ -68,6 +68,14 @@ impl<'a> Plan<'a> {
     pub fn run(&self, range: &Range<usize>) -> impl Iterator<Item = &'a Entry> {
         let entries = self.entries.get(range.clone()).unwrap_or_default();
         entries.iter().filter(|entry| !self.is_step(entry))
+    }
+
+    /// The entry the row of `piece` is named after, its first.
+    pub fn first(&self, piece: &Piece) -> Option<EntryId> {
+        match piece {
+            Piece::Entry { entry, .. } => Some(entry.id),
+            Piece::Group { entries, .. } => self.run(entries).next().map(|entry| entry.id),
+        }
     }
 
     fn is_step(&self, entry: &Entry) -> bool {

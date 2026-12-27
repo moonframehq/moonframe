@@ -27,6 +27,7 @@ mod guard_visibility;
 mod icon_lookup_cost;
 mod inbox;
 mod interactions;
+mod list_measured;
 mod maps;
 mod markdown;
 mod motion;

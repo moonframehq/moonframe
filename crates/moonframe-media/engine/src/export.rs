@@ -39,10 +39,14 @@ pub struct Options {
     /// Bits a second of picture; about 0.12 bits a pixel a frame if not
     /// given.
     pub bitrate: Option<usize>,
+    /// Never over a file, even one that came while it was written.
+    pub fresh: bool,
+    /// Whose it is, told back in its state.
+    pub id: Option<String>,
 }
 
 impl Options {
-    /// `{ path, codec = "h264" | "hevc", width, height, bitrate }`.
+    /// `{ path, codec = "h264" | "hevc", width, height, bitrate, fresh, id }`.
     pub fn from_value(value: &Value) -> Result<Self, String> {
         let path = value
             .get("path")
@@ -63,6 +67,8 @@ impl Options {
                 None => None,
             },
             bitrate: number("bitrate").map(|rate| rate as usize),
+            fresh: value.get("fresh") == Some(&json!(true)),
+            id: value.get("id").and_then(Value::as_str).map(str::to_owned),
         })
     }
 }
@@ -110,6 +116,7 @@ fn expand(path: &str) -> String {
 #[derive(Clone, Debug)]
 pub struct Progress {
     pub path: String,
+    pub id: Option<String>,
     /// `running`, `done`, `failed` or `cancelled`.
     pub state: &'static str,
     pub progress: f64,
@@ -128,6 +135,7 @@ impl Export {
     pub fn start(document: Document, options: Options) -> Self {
         let progress = Arc::new(Mutex::new(Progress {
             path: options.path.to_string_lossy().into_owned(),
+            id: options.id.clone(),
             state: "running",
             progress: 0.,
             error: None,
@@ -189,6 +197,7 @@ impl Export {
         };
         json!({
             "path": progress.path,
+            "id": progress.id,
             "state": progress.state,
             "progress": (progress.progress * 1000.).round() / 1000.,
             "error": progress.error,
@@ -240,8 +249,19 @@ fn run(
     let folder = crate::cache::private_folder(&options.path)?;
     let partial = folder.join(options.path.file_name().unwrap_or_default());
     let result = write(document, options, &partial, report, cancel).and_then(|()| {
-        std::fs::rename(&partial, &options.path)
-            .map_err(|error| format!("{}: {error}", options.path.display()))
+        // A second name for the file, unlike a move, is refused where there
+        // is one already.
+        let placed = if options.fresh {
+            std::fs::hard_link(&partial, &options.path)
+        } else {
+            std::fs::rename(&partial, &options.path)
+        };
+        placed.map_err(|error| match error.kind() {
+            std::io::ErrorKind::AlreadyExists => {
+                "Another file took its name meanwhile. Save it again.".to_owned()
+            },
+            _ => format!("{}: {error}", options.path.display()),
+        })
     });
     let _ = std::fs::remove_dir_all(&folder);
     result
@@ -519,6 +539,8 @@ mod tests {
             hevc: false,
             size: None,
             bitrate: None,
+            fresh: false,
+            id: None,
         };
         let refused = run(
             &document,

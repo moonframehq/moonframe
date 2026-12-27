@@ -10,6 +10,9 @@
 # sign-apps-windows job. An app with a `chat` provider ships the pinned
 # sheprd-acp (sheprd-acp.sh; bundle-app.sh says where), so its chats need no
 # Sheprd; chats need Unix, so Windows bundles go without.
+#
+# APPS names the only ones to package, one per line. BUILT_APP is
+# bundle-app.sh's.
 set -euo pipefail
 [[ $# -ge 2 ]] || { echo "usage: package-apps.sh OUT_DIR BINARY..." >&2; exit 2; }
 out=$1
@@ -73,7 +76,7 @@ mkdir -p "$user"
 python=$(command -v python3 || command -v python)
 which=(names)
 [[ $windows == false ]] || which+=(windows)
-apps=$("$python" scripts/release/apps.py "${which[@]}" | tr -d '\r')
+apps=${APPS:-$("$python" scripts/release/apps.py "${which[@]}" | tr -d '\r')}
 [[ -n $apps ]] || { echo "no app has a [release] table" >&2; exit 1; }
 for name in $apps; do
     folder=$("$python" -B scripts/profiles.py find "$name" | tr -d '\r')

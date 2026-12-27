@@ -64,11 +64,8 @@ impl Warm {
 
     /// The folder that was made for it alone.
     fn folder(&self) -> Option<&str> {
-        let numbered = |cwd: &str| cwd.starts_with(place::USER) && cwd.ends_with('*');
-        self.cwd
-            .as_deref()
-            .is_some_and(numbered)
-            .then_some(&self.chat.cwd)
+        self.cwd.as_deref().and_then(place::numbered)?;
+        Some(&self.chat.cwd)
     }
 
     /// Ends it, waiting for a program still on its way, which ends as its
@@ -150,6 +147,7 @@ impl Chats {
             }
         }
         let chat = self.new_chat(owner, &ask)?;
+        let numbered = ask.cwd.as_deref().and_then(place::numbered).is_some();
         let (id, cwd) = (chat.id.clone(), PathBuf::from(&chat.cwd));
         {
             let mut state = lock(&self.state);
@@ -163,7 +161,7 @@ impl Chats {
             });
             state.unsaved = true;
         }
-        self.launch(host, &id, &ask.agent, &cwd, None);
+        self.launch(host, &id, &ask.agent, &cwd, None, numbered);
         Ok(())
     }
 

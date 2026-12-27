@@ -2,6 +2,7 @@
 //! is a checkout of Moonframe and no built one is newer than its source.
 
 use {
+    super::ffmpeg::{self, Install},
     crate::ENGINE,
     std::{
         path::{Path, PathBuf},
@@ -44,6 +45,19 @@ pub(super) fn find() -> Result<Found, String> {
     })
 }
 
+/// Why there is no engine.
+pub(super) enum Trouble {
+    /// FFmpeg isn't installed, which the user can mend.
+    Missing(Install),
+    Other(String),
+}
+
+impl From<String> for Trouble {
+    fn from(error: String) -> Self {
+        Self::Other(error)
+    }
+}
+
 pub(super) enum Found {
     Ready(PathBuf),
     /// Its source: [`build`] makes it.
@@ -72,7 +86,7 @@ fn target() -> PathBuf {
 /// The engine built from `source`, building it first if it is missing or
 /// older than its source (or the shared crates it uses). Slow the first
 /// time: FFmpeg's bindings compile.
-pub(super) fn build(source: &Path) -> Result<PathBuf, String> {
+pub(super) fn build(source: &Path) -> Result<PathBuf, Trouble> {
     let target = target();
     let binary = target.join("release").join(ENGINE);
     let built = modified(&binary);
@@ -96,19 +110,17 @@ pub(super) fn build(source: &Path) -> Result<PathBuf, String> {
     if !stale {
         return Ok(binary);
     }
-    // Started from the Finder, the app has a bare PATH.
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let mut dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default();
-    dirs.extend([
-        PathBuf::from("/opt/homebrew/bin"),
-        PathBuf::from("/usr/local/bin"),
-        home.join(".cargo/bin"),
-    ]);
-    let path = std::env::join_paths(dirs).map_err(|error| error.to_string())?;
-    let output = Command::new("cargo")
+    if built.is_none()
+        && let Some(install) = ffmpeg::to_build()
+    {
+        return Err(Trouble::Missing(install));
+    }
+    let path = std::env::join_paths(directories()).map_err(|error| error.to_string())?;
+    let mut cargo = Command::new("cargo");
+    if let Some(folder) = ffmpeg::older() {
+        cargo.env("PKG_CONFIG_PATH", folder);
+    }
+    let output = cargo
         // `--locked`: never a dependency version the lock file doesn't
         // name, built with nobody watching.
         .args(["build", "--quiet", "--locked", "--release", "--manifest-path"])
@@ -129,7 +141,7 @@ pub(super) fn build(source: &Path) -> Result<PathBuf, String> {
         return Ok(binary);
     }
     let hint = if error.contains("pkg-config") || error.contains("libav") {
-        "it needs FFmpeg: brew install ffmpeg pkg-config. "
+        "it needs FFmpeg: brew install ffmpeg@7 pkg-config. "
     } else {
         ""
     };
@@ -138,7 +150,22 @@ pub(super) fn build(source: &Path) -> Result<PathBuf, String> {
         .rev()
         .find(|line| !line.trim().is_empty())
         .unwrap_or_default();
-    Err(format!("the media engine did not build: {hint}{last}"))
+    Err(format!("the media engine did not build: {hint}{last}").into())
+}
+
+/// Where programs are. Started from the Finder, the app has a bare PATH.
+pub(super) fn directories() -> Vec<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    dirs.extend([
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+        home.join(".cargo/bin"),
+    ]);
+    dirs
 }
 
 fn modified(path: &Path) -> Option<SystemTime> {

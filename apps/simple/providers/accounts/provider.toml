@@ -1,5 +1,5 @@
-# The accounts Simple signs in to: Fastmail, Anthropic. The provider keeps the
-# tokens (in the Keychain) and makes the requests itself; a window or an agent
+# The accounts Simple signs in to: Fastmail, GitHub, Anthropic. The provider
+# keeps the tokens (in the Keychain) and makes the requests itself; a window or an agent
 # only says what to ask, and hears the answer. You allow each chat, once to
 # read and every time something would change. A native provider: Rust built
 # into the app (crates/moonframe-accounts, the `accounts` feature).

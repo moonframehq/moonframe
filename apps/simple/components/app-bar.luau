@@ -1,9 +1,10 @@
 -- The top bar while an app shows: its name, a link to it and the way to its
--- chat. The chats' buttons are not for it, and its icon's menu in the activity
--- bar keeps it or takes it off (components/app-rail). Opened from another app or a
+-- chat. The chats' buttons are not for it. The pin keeps it in the activity bar
+-- or takes it off, as its icon's menu there does. Opened from another app or a
 -- saved UI (components/app-go), it leads back there.
 
 local account_asks = use "account-asks"
+local app_pin = use "app-pin"
 local copy_link = use "copy-link"
 local icon_button = use "icon-button"
 
@@ -48,6 +49,7 @@ return component {
 			ui.text { found.title, size = "small", tone = "muted", truncate = true },
 			ui.spacer(),
 			props.accounts and account_asks { accounts = props.accounts, chats = props.chats or {}, live = props.live or {} },
+			app_pin { mod = found.id, on = found.kept },
 			copy_link { kind = "app", target = found.id },
 			found.chat and icon_button { icon = "message-circle", size = "small", tooltip = "Open its chat", msg = { app_chat = found.chat } },
 		}

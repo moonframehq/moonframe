@@ -3,6 +3,7 @@
 
 use {
     crate::{
+        export::Line,
         geometry::{Point, Rect},
         label,
         model::{Head, NodeKind},
@@ -386,16 +387,27 @@ fn run(text: &str, color: Hsla, bold: bool, cx: &App) -> TextRun {
 
 /// The width of `text` on one line at `size` pixels in the theme's font.
 pub(crate) fn text_width(text: &str, size: f32, window: &mut Window, cx: &App) -> f32 {
+    text_line(text, size, true, window, cx).width
+}
+
+/// `text` on one line at `size` pixels, as [`text()`] sets it.
+pub(crate) fn text_line(text: &str, size: f32, bold: bool, window: &mut Window, cx: &App) -> Line {
     if text.is_empty() {
-        return 0.0;
+        return Line {
+            width: 0.0,
+            rise: 0.0,
+        };
     }
     let line = window.text_system().shape_line(
         text.to_owned().into(),
         px(size),
-        &[run(text, black(), true, cx)],
+        &[run(text, black(), bold, cx)],
         None,
     );
-    f32::from(line.width)
+    Line {
+        width: f32::from(line.width),
+        rise: f32::from(line.ascent - line.descent) / 2.0,
+    }
 }
 
 /// `text` on one line centred on `center`, cut with an ellipsis to fit

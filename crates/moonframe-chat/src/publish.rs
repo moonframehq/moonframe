@@ -34,6 +34,7 @@ impl Chats {
             "examples": state.examples.shared(),
             "history": state.history.shared,
             "saved": state.versions.shared(),
+            "setup": state.setup.shared(),
             "bar": state.bar.shared(),
             "menu_bar": state.quick.menu_bar,
             "new_chat_keys": state.quick.keys,

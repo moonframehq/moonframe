@@ -193,7 +193,7 @@ fn boards(words: &[&str]) -> ExitCode {
     };
     let (input, output) = (std::io::stdin(), std::io::stdout());
     let served = std::fs::read_to_string(file).and_then(|pass| {
-        moonframe_boards::mcp::serve(socket.as_ref(), window, &pass, input.lock(), output.lock())
+        moonframe_boards::mcp::serve(socket.as_ref(), window, &pass, input.lock(), output)
     });
     match served {
         Ok(()) => ExitCode::SUCCESS,
@@ -358,7 +358,7 @@ pub(crate) fn offer() {
     #[cfg(feature = "memories")]
     moonframe_providers::mcp::offer_words(moonframe_memories::words);
     // Only for the chat that writes a window, which it speaks for.
-    moonframe_providers::mcp::offer_windowed(|window| {
+    moonframe_providers::mcp::offer_windowed(|window, _numbered| {
         let Ok(exe) = std::env::current_exe() else {
             return Vec::new();
         };
@@ -369,7 +369,7 @@ pub(crate) fn offer() {
         #[cfg(feature = "accounts")]
         servers.extend(moonframe_accounts::servers(&exe, window));
         #[cfg(feature = "boards")]
-        servers.extend(moonframe_boards::servers(&exe, window));
+        servers.extend(moonframe_boards::servers(&exe, window, _numbered));
         #[cfg(feature = "msgvault")]
         servers.extend(moonframe_msgvault::servers(&exe, window));
         servers

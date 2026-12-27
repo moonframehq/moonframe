@@ -88,7 +88,7 @@ notarize "$tmp/Moonmux.zip"
 apple stapler staple "$app"
 spctl --assess --type execute --verbose=2 "$app"
 
-scripts/release/make-dmg.sh "$app" "$tmp/Moonmux.dmg" >/dev/null
+../../scripts/release/make-dmg.sh "$app" "$tmp/Moonmux.dmg" >/dev/null
 sign "$tmp/Moonmux.dmg"
 notarize "$tmp/Moonmux.dmg"
 apple stapler staple "$tmp/Moonmux.dmg"

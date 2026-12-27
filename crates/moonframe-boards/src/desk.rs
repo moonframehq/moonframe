@@ -244,7 +244,7 @@ fn address(file: &Path) -> PathBuf {
 
 /// Opens a file only the user reads, made if it is not there. What SQLite
 /// puts beside one gets the same rights.
-fn private(path: &Path) -> std::io::Result<File> {
+pub(crate) fn private(path: &Path) -> std::io::Result<File> {
     let mut options = std::fs::OpenOptions::new();
     options.create(true).append(true);
     #[cfg(unix)]

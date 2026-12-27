@@ -13,6 +13,13 @@ inside it; a linked one uses the one Sheprd installed. It needs an agent,
 such as Claude Code, signed in. New chats start with Claude, or while that is
 not installed, with the first agent that is.
 
+On a computer with none, a new chat lists every agent Simple can use
+(`components/agent-setup`). **Install** gets one in a click, in your user folder
+and never as an administrator, then offers its sign-in, in the browser or with
+an API key. Where one can't be installed in a click, **Copy command** gives its
+maker's own. What you typed meanwhile stays in the box for you to send. A chat
+whose agent is signed out offers the same sign-in over its message box.
+
 - Choose **View → Schedules → Enable schedules** on macOS or Linux. In a
   new chat, try “Every day at 9 AM Pacific, check my followed feeds. Wake
   this chat only when the headlines change and summarize new releases.”
@@ -181,6 +188,22 @@ not installed, with the first agent that is.
   The photos and words come from Wikimedia Commons and Wikipedia, which are
   sent the place's name (or where it is, when they don't know the name), never
   where you are (`providers/places`). Each photo names who took it.
+- Ask about a video ("show me a video of the calculator", "cut my recording
+  into a short demo") and the window grows to show it beside the chat
+  (`clip-editor`). One clip has a thin strip under it: drag its ends to trim.
+  Ask for a title or music, cut it in two, or click the timeline button, and
+  the strip becomes a timeline. What you change by hand and what the agent
+  changes are undone the same way. The pencil holds the picture: circle
+  something and say what should change. **Save video** writes a new file in
+  `Movies/Simple`, never over another. A video from elsewhere that you did not
+  drop in the chat asks you to pick it first, once each time the app runs. On
+  macOS, one video plays at a time
+  (`providers/media`). The player is a program of its own that needs FFmpeg.
+  Without it the video's place offers **Install FFmpeg**: a terminal opens over
+  the window with the command typed (`brew install ffmpeg@7`, after Homebrew's
+  own when that is missing too), and nothing runs until you press Return. A
+  checkout builds the player with the first video; a bundle has to carry it,
+  see [docs/media.md](../../docs/media.md).
 - Say "open my downloads" and the window is that folder (`folder-window`), in
   columns as in the Finder: walk through it with a click or the arrows, see the
   file you pick, open it in its own app. It is live, and changes no file. What is
@@ -208,6 +231,8 @@ not installed, with the first agent that is.
   agent looks again. Undo takes back your own changes only. Two of your
   Moonframe apps can show one board (`providers/boards`). A copy of a chat you
   send holds its diagrams as they are then, which its reader can change.
+  Export, above the diagram, saves the tab on show as a PNG or an SVG, or
+  copies it as Mermaid.
 - When you ask the agent to do something in its window ("tick the first
   three"), you see it: its own pointer goes to each thing, which scrolls into
   view, before it clicks. Your mouse stays yours. Click there yourself and it
@@ -272,7 +297,16 @@ not installed, with the first agent that is.
   reads a year at a time too. It is the app's `account-mail`. Messages open
   there without being marked as read; their files are only named, as the
   provider can't fetch them yet. The agent uses the same `listing` for
-  whatever else it lists, such as invoices or issues.
+  whatever else it lists to look things up in.
+- Things to decide on or do show as a `work-list`: what needs you first, with
+  counts that filter it, in a comfortable or a compact look. "Show my pull
+  requests" is one of yours on GitHub (`account-work`), with what failed, what
+  is ready to merge and whose review you owe; ask for your issues, invoices or
+  anything else the same way. A row's button only opens it: you choose there,
+  and the app asks once more before it merges or approves.
+- **Work on This in a Chat**, on an opened item, puts it in a new chat's box
+  for you to send. Its row then shows that chat, whether it works or waits for
+  you, and the button goes back to it (`components/work-chats.luau`).
 - **Settings…** (⌘, or the app menu;
   Ctrl-, on Linux and Windows) has six pages: how a
   new chat opens from other apps (macOS), the
@@ -291,7 +325,8 @@ not installed, with the first agent that is.
 ## Accounts
 
 Settings, under Accounts, signs in to services, for now Fastmail (an API
-token) and Anthropic (an API key). A chat can then show your inbox, or a window
+token), GitHub (a classic token with `repo` and `read:org`) and Anthropic (an
+API key). A chat can then show your inbox or your pull requests, or a window
 can ask Claude.
 
 - The `accounts` provider keeps the tokens in the Keychain (in a
@@ -303,7 +338,7 @@ can ask Claude.
   An answer still on its way then is not handed over.
 - When a change can't be saved (a locked Keychain), the key button turns red
   and Accounts says so, with a button to try again.
-- Anything that would change something, such as sending mail, asks every time
+- Anything that would change something, such as sending mail or merging, asks every time
   and shows all it sends. Requests to Claude don't, and each one costs money.
 - What a chat reads, its agent sees: your mail goes to the model it runs on.
 - What a chat's window shows, the agents of your other chats can see too, as
@@ -318,9 +353,9 @@ shows once there is one, and the top bar and status line join it as a frame.
 
 - A chat's agent makes one by saying so in its window (`app = true` in
   `tab.props`). It shows under the bar's line, the newest three, until you keep
-  it: right-click its icon, then **Keep in Activity Bar**.
-- For a window that isn't in the bar, ask its chat to keep it there; the app
-  asks you first. A kept app stays after its chat is deleted, as its window was.
+  it: the pin over it, or a right click on its icon.
+- Any chat's window can go there, such as your issues or pull requests: click
+  the pin over it, or ask its chat, and the app asks you first. A kept app stays after its chat is deleted, as its window was.
 - A plugin's mod of `region = "activity"` is above the line from the start.
 - An app can open another: a window publishes `{ app = "<id>" }`, or
   `{ saved = "<id>" }` for a saved UI, on the topic `simple/go`, so an agent
