@@ -332,7 +332,7 @@ end
 
 -- Boards reset before launch. By the first prompt a warm chat already has its pass.
 local function revoke(sends: { any }, number: number?, closing: boolean): { any }
-	for name, ask in if number then { accounts = "revoke", boards = if closing then "revoke" else nil, mcp = "forget", msgvault = "revoke", shared = "forget" } else {} :: { [string]: string } do
+	for name, ask in if number then { accounts = "revoke", boards = if closing then "revoke" else nil, mcp = if closing then "forget" else nil, msgvault = "revoke", shared = "forget" } else {} :: { [string]: string } do
 		table.insert(sends, { to = `provider:{name}`, msg = { [ask] = `window-{number}` } })
 	end
 	return sends
@@ -464,6 +464,10 @@ local function step(state: State, msg: any): (State?, { any }?)
 		return state, open_history(state, "examples")
 	elseif msg == "find" then
 		return state, if state.history and not state.shelf then { { to = "chat-history#list", msg = "find" } } else nil
+	elseif msg == "learn-myself" then
+		return state, { { to = "learn-chats#learn", msg = "open" } }
+	elseif msg == "learn" or msg == "learn-pause" or msg == "learn-stop" then
+		return state, { { to = "learn-year#learn", msg = msg } }
 	elseif msg == "settings" then
 		return state, { { to = "app:window", msg = { open = "settings-chats" } } }
 	elseif msg == "begun" then
@@ -695,8 +699,6 @@ local function step(state: State, msg: any): (State?, { any }?)
 		if number then
 			if work.started(state, msg.started, msg.chat, number, msg.prompt or "") then table.insert(sends, work.told(state) :: any) end
 			local name = `window-{number}`
-			-- Which tools were picked for it, once those of the last of its number are gone.
-			if not msg.host then table.insert(sends, { to = `shell/agent-chat#talk-{msg.started}/mcp-servers#tools-{msg.started}`, msg = { started = name } }) end
 			if state.opened then
 				table.insert(sends, { to = "app:window-state", msg = { mod = state.opened, id = "shown", reply = { seeded = name } } })
 			elseif msg.state then

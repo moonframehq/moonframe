@@ -1,9 +1,8 @@
 -- The plug in the quiet line under a chat's message box, with how many of the
 -- user's own MCP servers (Linear, Notion, Playwright, a URL or a command) that
 -- chat gets, and its panel: a switch for each, for this chat alone, and Sign
--- In. A new chat gets them all; what is picked before its first message is
--- kept here until it has a folder, which is what Sheprd's gateway knows a chat
--- by. Adding one, and turning one off for every chat, is in Settings,
+-- In. A new chat gets them all; what is picked before its first message goes
+-- with the chat's start, saved before the agent gets that message. Adding one, and turning one off for every chat, is in Settings,
 -- Connections; with none there is no plug. The `mcp` provider keeps it all in
 -- Sheprd's settings; signing in is Sheprd's, which keeps the credentials
 -- (crates/moonframe-mcp-servers).
@@ -28,8 +27,9 @@ type State = {
 	open: boolean,
 	busy: boolean,
 	problem: string?,
-	-- By server, what was picked and the provider has not taken yet: all of
-	-- it before the chat starts.
+	-- By server, what was picked: before the chat starts, and since, until the
+	-- provider has it.
+	early: { [string]: boolean },
 	picks: { [string]: boolean },
 }
 
@@ -61,7 +61,7 @@ local function gets(server: any, mcp: any, props: Props, state: State): boolean
 	if not server.enabled then
 		return false
 	end
-	local picked = state.picks[server.name]
+	local picked = (if props.window then state.picks else state.early)[server.name]
 	if picked ~= nil then
 		return picked
 	end
@@ -70,10 +70,6 @@ local function gets(server: any, mcp: any, props: Props, state: State): boolean
 		return table.find(off, server.name) == nil
 	end
 	return server.new_chats ~= false
-end
-
-local function switched(chat: string, server: string, on: boolean): any
-	return { to = PROVIDER, msg = { switch = server, chat = chat, on = on, id = `switch:{server}` } }
 end
 
 local function server_row(server: any, on: boolean, state: State): Element
@@ -112,7 +108,7 @@ return component {
 	when = "Simple's chats only: the `mcp` provider takes changes from its `managers`.",
 	props = {
 		["mcp"] = "stands in for `app.mcp`, for a preview",
-		["window"] = "the number of the chat's window, once started; as it starts, send it `{ started = \"window-3\" }`",
+		["window"] = "the number of the chat's window, once started",
 		["elsewhere"] = "the chat runs on another computer: no plug",
 		["asked"] = "the panel is open though the user did not press the plug",
 	},
@@ -139,7 +135,7 @@ return component {
 
 	init = function(previous: State?, _props: any, restored: boolean): State
 		if not previous then
-			return { open = false, busy = false, problem = nil, picks = {} }
+			return { open = false, busy = false, problem = nil, early = {}, picks = {} }
 		end
 		-- What was asked of the last run is not answered in this one.
 		previous.busy = false
@@ -167,14 +163,13 @@ return component {
 			return state, { { to = PROVIDER, msg = { sign_in = msg.sign_in, id = "change" } } }
 		elseif msg.toggle then
 			state.problem = nil
-			state.picks[msg.toggle] = msg.on == true
-			return state, if props.window then { switched(`window-{props.window}`, msg.toggle, msg.on == true) } else nil
-		elseif msg.started then
-			local sends: { any } = {}
-			for server, on in state.picks do
-				table.insert(sends, switched(msg.started, server, on))
+			local on = msg.on == true
+			if not props.window then
+				state.early[msg.toggle] = on
+				return state, { { to = "parent", msg = { picked_servers = state.early } } }
 			end
-			return state, sends
+			state.picks[msg.toggle] = on
+			return state, { { to = PROVIDER, msg = { switch = msg.toggle, chat = `window-{props.window}`, on = on, id = `switch:{msg.toggle}` } } }
 		elseif type(msg.reply) == "string" then
 			local server = string.match(msg.reply, "^switch:(.*)$")
 			if server then

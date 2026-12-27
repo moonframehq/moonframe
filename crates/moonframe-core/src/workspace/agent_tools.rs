@@ -1,0 +1,163 @@
+//! The tools mods give the agents of the user's chats, and which mods may:
+//! the app's own, and a plugin's the user allowed. Never one from the
+//! user's folder, where agents write windows of their own.
+
+use {
+    super::Workspace,
+    crate::{
+        AgentTool, Data, Grants, MAX_BRIEF,
+        module::{
+            Module,
+            agent_tools::{MAX_TOOLS, MAX_WORDS},
+        },
+    },
+};
+
+/// The tools of one mod.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AgentTools {
+    /// The mod.
+    pub name: String,
+    pub tools: Vec<AgentTool>,
+}
+
+impl Workspace {
+    /// The tools each mod gives agents, by the mods' names.
+    pub fn agent_tools(&self) -> Vec<AgentTools> {
+        self.mods
+            .iter()
+            .filter_map(|(name, slot)| {
+                let tools = &slot.module.as_ref()?.agents()?.tools;
+                let given = !tools.is_empty() && self.gives_tools(name).is_ok();
+                given.then(|| AgentTools {
+                    name: name.clone(),
+                    tools: tools.clone(),
+                })
+            })
+            .collect()
+    }
+
+    /// The tool `tool` of the mod `name`.
+    pub fn agent_tool(&self, name: &str, tool: &str) -> Result<&AgentTool, String> {
+        self.gives_tools(name)?;
+        self.mods
+            .get(name)
+            .and_then(|slot| slot.module.as_ref())
+            .and_then(Module::agents)
+            .and_then(|agents| agents.tools.iter().find(|one| one.name == tool))
+            .ok_or_else(|| format!("`{name}` has no tool `{tool}` now"))
+    }
+
+    /// The message for the mod `name` when an agent calls `tool` with `args`:
+    /// it answers `call`. `tool` is as it was looked up, which the user may
+    /// have been asked about since: one that changed is refused. `asked` says
+    /// they said yes, which a tool that asks is refused without.
+    pub fn agent_call(
+        &self,
+        (name, tool): (&str, &AgentTool),
+        args: Data,
+        call: &str,
+        asked: bool,
+    ) -> Result<Data, String> {
+        if self.agent_tool(name, &tool.name)? != tool {
+            return Err(format!("`{}` changed on the way: look again", tool.name));
+        }
+        if tool.asks && !asked {
+            return Err(format!("the user has to say yes to `{}` first", tool.name));
+        }
+        Ok(Data::map([
+            ("tool", tool.name.as_str().into()),
+            ("args", tool.args(args)?),
+            ("call", call.into()),
+        ]))
+    }
+
+    /// Keeps what the mod `name` tells new chats from now on, if it may
+    /// (`app:brief`); none forgets it. A plugin's mods share one's length.
+    pub fn brief(&mut self, name: &str, text: Option<String>) -> Result<(), String> {
+        self.may_brief(name)?;
+        let long = |text: &String| text.chars().count();
+        let others: usize = (self.of_its_plugin(name).filter(|other| *other != name))
+            .filter_map(|other| self.mods.get(other)?.brief.as_ref().map(long))
+            .sum();
+        if text
+            .as_ref()
+            .is_some_and(|text| others + long(text) > MAX_BRIEF)
+        {
+            return Err(format!(
+                "the mods of a plugin tell new chats up to {MAX_BRIEF} characters together"
+            ));
+        }
+        if let Some(slot) = self.mods.get_mut(name) {
+            slot.brief = text;
+        }
+        Ok(())
+    }
+
+    /// What each mod that may tells new chats now, by its name.
+    pub fn briefs(&self) -> Vec<(String, String)> {
+        self.mods
+            .iter()
+            .filter_map(|(name, slot)| Some((name.clone(), slot.brief.clone()?)))
+            .filter(|(name, _)| self.may_brief(name).is_ok())
+            .collect()
+    }
+
+    fn may_brief(&self, name: &str) -> Result<(), String> {
+        self.speaks(name, |grants| grants.brief, "chats.brief")
+    }
+
+    fn gives_tools(&self, name: &str) -> Result<(), String> {
+        self.speaks(name, |grants| grants.tools, "chats.tools")?;
+        // However many mods a plugin brings, every chat pays for all of them:
+        // the first ones that fit give theirs.
+        let before = self.of_its_plugin(name).filter(|other| *other <= name);
+        let given = before.filter_map(|other| self.mods.get(other)?.module.as_ref()?.agents());
+        let (count, words) = given
+            .flat_map(|agents| &agents.tools)
+            .fold((0, 0), |(count, words), tool| {
+                (count + 1, words + tool.words())
+            });
+        if count > MAX_TOOLS || words > MAX_WORDS {
+            return Err(format!(
+                "the mods of its plugin give more than {MAX_TOOLS} tools, or more than \
+                 {MAX_WORDS} characters about them, together"
+            ));
+        }
+        Ok(())
+    }
+
+    /// The mods of the plugin the mod `name` is in, itself among them; none
+    /// for a mod of the app's.
+    fn of_its_plugin(&self, name: &str) -> impl Iterator<Item = &str> {
+        let source = self.mods.get(name).and_then(|slot| slot.source());
+        let source = source.filter(|source| self.roots.plugin(source).is_some());
+        self.mods.iter().filter_map(move |(other, slot)| {
+            let together = self.roots.together(slot.source()?, source?);
+            together.then_some(other.as_str())
+        })
+    }
+
+    fn speaks(
+        &self,
+        name: &str,
+        granted: fn(&Grants) -> bool,
+        permission: &str,
+    ) -> Result<(), String> {
+        // A copy of a mod runs with what mounted it says.
+        let source = self
+            .mods
+            .get(name)
+            .and_then(|slot| slot.source())
+            .ok_or_else(|| format!("no mod named `{name}`"))?;
+        match self.roots.plugin(source) {
+            Some(plugin) if granted(&plugin.grants) => Ok(()),
+            Some(_) => Err(format!(
+                "the user did not allow it: list `{permission}` in the package's \
+                 moonframe.toml, which asks them as it is installed"
+            )),
+            None if self.roots.is_the_apps(source) => Ok(()),
+            None => Err("only plugins and the app's own mods speak to every chat".to_owned()),
+        }
+    }
+}

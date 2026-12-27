@@ -35,6 +35,9 @@ pub(crate) struct Warm {
     /// The user's variables it was started with ([`moonframe_env::generation`]):
     /// a chat taken after they changed starts afresh, with the new ones.
     env: u64,
+    /// The tools it was offered ([`moonframe_providers::mcp::generation`]):
+    /// so does one taken after a plugin came or went.
+    offer: u64,
 }
 
 impl Warm {
@@ -51,6 +54,7 @@ impl Warm {
             && self.chat.settings == ask.settings
             && self.cwd == ask.cwd
             && self.env == moonframe_env::generation()
+            && self.offer == moonframe_providers::mcp::generation()
     }
 
     /// What the next launch needs to end it, should this one not.
@@ -103,6 +107,12 @@ pub(crate) fn end_left(left: &Value) {
 impl State {
     pub(crate) fn is_warm(&self, id: &str) -> bool {
         self.warm.as_ref().is_some_and(|warm| warm.chat.id == id)
+    }
+
+    /// The folder of the chat started ahead, if it is what `ask` wants.
+    pub(crate) fn warm_folder(&self, owner: &str, ask: &Ask) -> Option<String> {
+        let warm = self.warm.as_ref().filter(|warm| warm.fits(owner, ask))?;
+        Some(warm.chat.cwd.clone())
     }
 
     /// The chat started ahead, if it is what `ask` wants. It is to be listed
@@ -158,6 +168,7 @@ impl Chats {
                 process: None,
                 starting: None,
                 env: moonframe_env::generation(),
+                offer: moonframe_providers::mcp::generation(),
             });
             state.unsaved = true;
         }

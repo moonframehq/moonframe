@@ -39,6 +39,8 @@
 //! - `{ warm = "<agent>", .. }`, with what `start` takes but `load` and
 //!   `context`, starts the agent ahead: the next `start` that asks for the
 //!   same takes it, with no wait (see `warm`). Not answered.
+//! - `start` with `servers = { ["<server>"] = false }`, in a numbered `cwd`,
+//!   gives the chat those of the user's MCP servers: saved before it answers.
 //! - `{ prompt = "<text>", chat, files?, context? }` sends a prompt, or
 //!   queues it behind the running turn; `files` are absolute paths sent
 //!   with it. `context`, a frame the app puts before the prompt (what the

@@ -575,3 +575,28 @@ fn an_import_is_the_one_of_the_agent_it_names() {
     );
     assert_eq!(harness.answer()["ok"], false);
 }
+
+/// What a chat's start gives it is saved as it returns, in place of what the
+/// last chat of its name had.
+#[test]
+fn a_new_chat_begins_with_what_was_picked_for_it() {
+    let mut harness = Harness::new();
+    harness.send("shell", json!({ "add": "playwright" }));
+    harness.send(
+        "shell",
+        json!({ "add": { "name": "notes", "command": "npx", "args": ["notes"] } }),
+    );
+    let off = json!({ "switch": "playwright", "chat": "window-1", "on": false });
+    harness.send("shell", off);
+    let config = harness.provider.config.clone().unwrap();
+    let mods = harness.provider.mods.clone().unwrap();
+    let picks = [("notes".to_owned(), false), ("removed".to_owned(), false)];
+    crate::chats::begin(&config, &mods, "window-1", &picks.into()).unwrap();
+    assert!(gets(&harness, "window-1", "playwright"));
+    assert!(!gets(&harness, "window-1", "notes"));
+    assert!(gets(&harness, "window-2", "notes"));
+    crate::chats::begin(&config, &mods, "window-1", &Default::default()).unwrap();
+    assert!(gets(&harness, "window-1", "notes"));
+    let evil = [("notes".to_owned(), false)].into();
+    assert!(crate::chats::begin(&config, &mods, "../window-1", &evil).is_err());
+}

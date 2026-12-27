@@ -2,6 +2,7 @@
 //! state between calls.
 
 // keep-sorted start
+pub(crate) mod agent_tools;
 pub(crate) mod agents;
 mod confine;
 pub(crate) mod guard;
@@ -19,6 +20,7 @@ use {
         SHELL, Stylesheet, TabKind,
         component::Library,
         data::SharedData,
+        headroom::Headroom,
         menus::Menus,
         node,
         peaks::Peaks,
@@ -381,6 +383,7 @@ pub(crate) struct Module {
     lua: Lua,
     meter: Meter,
     peaks: Option<Peaks>,
+    room: Headroom,
     lens: Lens,
     definition: Definition,
     state: Value,
@@ -603,6 +606,7 @@ impl Module {
             lua,
             meter,
             peaks,
+            room: Headroom::new(memory),
             definition,
             state,
             needs_save: true,
@@ -771,6 +775,7 @@ impl Module {
         // Even a throwing update can have mutated its table in place.
         self.needs_save = true;
         self.meter.reset();
+        self.room.make(&self.lua);
         let (state, sends) = update
             .call::<(Value, Value)>((
                 self.state.clone(),
@@ -847,6 +852,7 @@ impl Module {
         sheet: &Stylesheet,
         strict: bool,
     ) -> Option<Result<(ListRefresh, Reads), Error>> {
+        self.room.make(&self.lua);
         let lua = &self.lua;
         let meter = &self.meter;
         let peaks = &self.peaks;
@@ -908,6 +914,7 @@ impl Module {
     /// table as it built it, unread.
     fn run_view(&self, app: &Rc<AppData>) -> Result<Value, Error> {
         self.meter.reset();
+        self.room.make(&self.lua);
         let app = self.lens.open(&self.lua, app)?;
         let call = if self.definition.component {
             self.definition

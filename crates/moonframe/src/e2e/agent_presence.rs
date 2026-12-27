@@ -4,8 +4,8 @@
 use {
     super::*,
     crate::presence::{Plan, Presence, may_act, still_may_act},
-    moonframe_core::{SHELL, ViewAct},
-    std::{sync::mpsc, time::Duration},
+    moonframe_core::{AgentTool, Data, SHELL, ViewAct},
+    std::{collections::BTreeMap, sync::mpsc, time::Duration},
 };
 
 /// Boxes to tick in a box that shows the first few.
@@ -159,6 +159,34 @@ fn the_user_clicking_there_pauses_the_agent_and_the_pill_lets_it_go_on(cx: &mut 
     assert!(may_act("another").is_ok());
     window.click("agent-Allow");
     assert!(may_act("pausing").is_ok());
+}
+
+/// A call to a plugin's tool may have waited for the user's yes meanwhile.
+#[gpui_kit::test]
+fn a_stopped_agent_s_call_to_a_tool_is_refused_as_it_is_about_to_go(cx: &mut TestAppContext) {
+    let mut window = open(cx, CHORES);
+    let app = window.app.clone();
+    let tool = AgentTool {
+        name: "tidy".to_owned(),
+        about: "Tidies.".to_owned(),
+        takes: BTreeMap::new(),
+        reads: false,
+        asks: true,
+    };
+    let call = |window: &mut Window| {
+        let called = window.cx.update(|_, cx| {
+            app.update(cx, |app, cx| {
+                app.call_for_agent("calling", ("gone", &tool), (Data::Nil, "c1"), true, cx)
+            })
+        });
+        called.unwrap_err()
+    };
+    window.ticks("calling", "chore-1", "[ ] Chore 1");
+    window.click("agent-Stop");
+    assert!(call(&mut window).contains("stopped"));
+    // Let go, it gets as far as the mod it names.
+    window.click("agent-Allow");
+    assert!(call(&mut window).contains("no mod named `gone`"));
 }
 
 #[gpui_kit::test]

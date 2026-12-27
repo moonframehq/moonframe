@@ -5,6 +5,7 @@ use {
     crate::{Request, SHELL, WindowRequest},
 };
 
+const CHAT: &str = "shell/agent-chat#talk-1";
 const TOOLS: &str = "shell/agent-chat#talk-1/mcp-servers#tools-1";
 
 /// Simple on a new chat, with an agent to have it with.
@@ -173,18 +174,34 @@ fn what_is_picked_before_a_chat_starts_is_its_own_from_then_on() {
     ws.take_outbox();
     let off = Data::map([("toggle", "my notes".into()), ("on", false.into())]);
     ws.send(TOOLS, TOOLS, off);
-    assert_eq!(asked(&mut ws), [], "it has no folder yet");
+    let sent = ws.take_outbox();
+    assert!(
+        sent.iter().all(|(to, ..)| to != "mcp"),
+        "it has no folder yet"
+    );
     assert!(drawn(&ws).contains("1 of 2"));
-    start(&mut ws);
-    // First what the last chat of that number left, then the picks.
-    let forget = Data::map([("forget", "window-7".into())]);
-    assert_eq!(asked(&mut ws), [
-        forget,
-        switch("my notes", "window-7", false)
+    // They go with the start itself, whose answer the first prompt waits for.
+    let send = Data::map([("msg", "send".into()), ("value", "Plan a trip".into())]);
+    ws.send(CHAT, CHAT, send);
+    let sent = ws.take_outbox();
+    let starts: Vec<_> = (sent.iter())
+        .filter(|(_, _, msg)| msg.get("start").is_some())
+        .collect();
+    assert_eq!(starts.len(), 1, "{sent:?}");
+    let picked = Data::map([("my notes", false.into())]);
+    assert_eq!(starts[0].2.get("servers"), Some(&picked));
+    assert!(sent.iter().all(|(_, _, msg)| msg.get("prompt").is_none()));
+    let answer = Data::map([
+        ("reply", "agent-chat-start".into()),
+        ("ok", true.into()),
+        ("chat", "a".into()),
+        ("cwd", "/mods/window-7".into()),
     ]);
-    let done = Data::map([("reply", "switch:my notes".into()), ("ok", true.into())]);
     servers(&mut ws, &listed, &[("window-7", "my notes")]);
-    ws.send("provider:mcp", TOOLS, done);
+    ws.send("provider:chat", CHAT, answer);
+    fine(&ws);
+    // The start saved them: nothing after it touches this chat's.
+    assert_eq!(asked(&mut ws), []);
     assert!(drawn(&ws).contains("1 of 2"));
     // From here a switch goes straight to it.
     let on = Data::map([("toggle", "my notes".into()), ("on", true.into())]);
@@ -224,6 +241,7 @@ fn it_opens_from_the_list_of_chats_and_not_for_one_elsewhere() {
 fn a_switch_that_fails_goes_back_and_says_why() {
     let (_dir, mut ws) = chatting();
     servers(&mut ws, &[("linear", true, "ready")], &[]);
+    start(&mut ws);
     ws.send(TOOLS, TOOLS, "toggle".into());
     let off = Data::map([("toggle", "linear".into()), ("on", false.into())]);
     ws.send(TOOLS, TOOLS, off);
@@ -252,4 +270,65 @@ fn a_server_an_agent_could_not_add_says_why() {
     fine(&ws);
     let shell = format!("{:?}", ws.slot(SHELL).unwrap().view());
     assert!(shell.contains("npx is not installed"));
+}
+
+/// What a word of an answer costs Simple's views, with Sheprd's most servers
+/// (32). Run by hand:
+/// `cargo test --release -p moonframe-core simple_streaming_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "a timing, run by hand"]
+fn simple_streaming_cost() {
+    const ROUNDS: usize = 600;
+    let words = "Some words of an answer, as an agent writes them. ".repeat(20);
+    let service = |round: usize| {
+        let rows = (0..40).map(|row| {
+            let said = if row == 39 {
+                format!("{words}{round}")
+            } else {
+                words.clone()
+            };
+            Data::map([
+                ("type", "answer".into()),
+                ("key", format!("r{row}").into()),
+                ("text", said.into()),
+            ])
+        });
+        let chat = Data::map([
+            ("id", "a".into()),
+            ("owner", SHELL.into()),
+            ("cwd", "/mods/window-7".into()),
+            ("status", "live".into()),
+            ("view", Data::map([("rows", Data::List(rows.collect()))])),
+        ]);
+        Data::map([
+            ("available", true.into()),
+            ("default", "claude".into()),
+            ("agents", Data::List(vec!["claude".into()])),
+            ("chats", Data::List(vec![chat])),
+        ])
+    };
+    let (_dir, mut ws) = simple(&[]);
+    ws.set_host("chat", service(0));
+    let names: Vec<String> = (0..32).map(|n| format!("server-{n}")).collect();
+    let listed: Vec<_> = (names.iter())
+        .map(|name| (name.as_str(), true, "ready"))
+        .collect();
+    servers(&mut ws, &listed, &[("window-7", "server-3")]);
+    start(&mut ws);
+    let mut took = Vec::new();
+    for round in 1..ROUNDS + 50 {
+        let service = service(round);
+        let started = std::time::Instant::now();
+        std::hint::black_box(ws.set_host("chat", service));
+        if round >= 50 {
+            took.push(started.elapsed());
+        }
+    }
+    fine(&ws);
+    took.sort();
+    println!(
+        "a word of an answer: median {:?}, p95 {:?}",
+        took[ROUNDS / 2],
+        took[ROUNDS * 95 / 100]
+    );
 }

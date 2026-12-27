@@ -246,7 +246,7 @@ impl Store<'_> {
             )?;
             ensure!(count < 512, "rate_limited");
         } else {
-            self.cancel_unissued("job_id", text(job, "job_id"))?;
+            self.cancel_unissued("job_id", text(job, "job_id"), None)?;
         }
         job["revision"] = json!(number(job, "revision") + 1);
         job["plan"] = plan;
@@ -374,6 +374,17 @@ impl Store<'_> {
                     &json!({"title":p["title"],"time":timestamp(self.now),"result":result}),
                     Some(self.now + RETAIN),
                 )?;
+            }
+            // Of the wakes only the clock repeats, the newest is enough: those
+            // the daily limit refused would spend the next day's on old
+            // results. Distinct changes are distinct news, though, and each
+            // run asked for by hand counts.
+            if d["kind"] == "wake_conversation"
+                && d["when"] != "changed"
+                && p["trigger"]["kind"] != "manual"
+            {
+                let job = text(&run, "job_id");
+                self.cancel_unissued("job_id", job, Some("Replaced by a newer run"))?;
             }
             self.enqueue(&e, &event, d, result)?;
             if d["mode"] == "once" {

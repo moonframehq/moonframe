@@ -132,7 +132,7 @@ fn home() -> tempfile::TempDir {
 }
 
 fn list(home: &Path) -> List {
-    List::new(apps::roots(home), Arc::default())
+    List::new(home, Arc::default())
 }
 
 fn asked(home: &Path, message: Value) -> Value {

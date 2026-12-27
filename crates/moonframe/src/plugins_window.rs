@@ -28,11 +28,12 @@ use {
         prelude::FluentBuilder as _,
         *,
     },
-    plugins::{Listing, Plugin},
+    plugins::{Listing, Plugin, Rival},
     std::path::PathBuf,
 };
 
 mod page;
+mod rivals;
 mod tile;
 mod view;
 
@@ -56,6 +57,13 @@ enum Question {
     },
     /// The address of a repository to install from, being typed.
     Add,
+    /// Others that are on do the job of the one turning on; dropped, `answer`
+    /// leaves things as they were.
+    Rivals {
+        title: String,
+        rivals: Vec<Rival>,
+        answer: std::sync::mpsc::Sender<rivals::Choice>,
+    },
     Remove {
         id: String,
         title: String,
@@ -69,8 +77,11 @@ struct Busy {
     title: String,
 }
 
-/// What a plugin's install asks from its thread.
-type Asked = (Vec<String>, std::sync::mpsc::Sender<bool>);
+/// What a plugin's change asks from its thread.
+enum Asked {
+    Install(Vec<String>, std::sync::mpsc::Sender<bool>),
+    Rivals(Vec<Rival>, std::sync::mpsc::Sender<rivals::Choice>),
+}
 /// What is installed, and the pictures it brings.
 type Read = (Vec<Plugin>, tile::Named);
 
@@ -321,10 +332,11 @@ impl PluginsWindow {
 
     fn install(&mut self, listing: Listing, cx: &mut Context<Self>) {
         let title = listing.title.clone();
-        let shipped = self.folders.shipped();
+        let folders = self.folders.clone();
         self.change(listing.id(), title, None, cx, move |own, asked| {
-            plugins::install(own, &shipped, &listing, &|asks| {
-                wait_for_answer(asked, asks)
+            let may = |asks| wait_for_answer(asked, asks);
+            rivals::settle_first(own, &folders, asked, |meets| {
+                plugins::install_with(own, &folders.shipped(), &listing, &may, meets)
             })
         });
     }
@@ -352,10 +364,11 @@ impl PluginsWindow {
             },
         };
         let name = id.rsplit('/').next().unwrap_or(&id).to_owned();
-        let shipped = self.folders.shipped();
+        let folders = self.folders.clone();
         self.change(id, name, Some(address.clone()), cx, move |own, asked| {
-            plugins::install_address(own, &shipped, &address, &|asks| {
-                wait_for_answer(asked, asks)
+            let may = |asks| wait_for_answer(asked, asks);
+            rivals::settle_first(own, &folders, asked, |meets| {
+                plugins::install_address_with(own, &folders.shipped(), &address, &may, meets)
             })
         });
     }
@@ -368,8 +381,12 @@ impl PluginsWindow {
 
     fn turn(&mut self, id: String, title: String, on: bool, cx: &mut Context<Self>) {
         let folders = self.folders.clone();
-        self.change(id.clone(), title, None, cx, move |own, _| {
-            plugins::set_enabled_with(own, &folders.plugins_on(), &id, on)
+        self.change(id.clone(), title, None, cx, move |own, asked| {
+            let shipped = folders.plugins_on();
+            if on {
+                rivals::settle(own, &shipped, &id, asked)?;
+            }
+            plugins::set_enabled_with(own, &shipped, &id, on)
         });
     }
 
@@ -411,14 +428,21 @@ impl PluginsWindow {
             tracing::warn!("cannot start changing a plugin: {error}");
         }
         cx.spawn(async move |this, cx| {
-            while let Some((asks, answer)) = asked.next().await {
+            while let Some(asked) = asked.next().await {
                 let (title, unreviewed) = (title.clone(), unreviewed.clone());
                 let _ = this.update(cx, |this, cx| {
-                    this.question = Some(Question::Install {
-                        title,
-                        unreviewed,
-                        asks,
-                        answer,
+                    this.question = Some(match asked {
+                        Asked::Install(asks, answer) => Question::Install {
+                            title,
+                            unreviewed,
+                            asks,
+                            answer,
+                        },
+                        Asked::Rivals(rivals, answer) => Question::Rivals {
+                            title,
+                            rivals,
+                            answer,
+                        },
                     });
                     cx.notify();
                 });
@@ -456,6 +480,9 @@ impl PluginsWindow {
         match self.question.take() {
             Some(Question::Install { answer, .. }) => {
                 let _ = answer.send(yes);
+            },
+            Some(Question::Rivals { answer, .. }) if yes => {
+                let _ = answer.send(rivals::Choice::Only);
             },
             Some(Question::Add) if yes => self.add(cx),
             Some(Question::Remove { id, title, .. }) if yes => self.remove(id, title, cx),
@@ -519,7 +546,7 @@ fn read_installed(own: &std::path::Path, on: &[PathBuf]) -> Result<Read, String>
 /// user's answer; no, once the window is gone.
 fn wait_for_answer(asked: &mpsc::UnboundedSender<Asked>, asks: Vec<String>) -> bool {
     let (answer, answered) = std::sync::mpsc::channel();
-    asked.unbounded_send((asks, answer)).is_ok() && answered.recv().unwrap_or(false)
+    asked.unbounded_send(Asked::Install(asks, answer)).is_ok() && answered.recv().unwrap_or(false)
 }
 
 /// One line of `problem`: our own hint in brackets if it ends with one, else

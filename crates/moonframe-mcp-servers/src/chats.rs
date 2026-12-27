@@ -7,6 +7,7 @@
 use {
     herdr_mcp::gateway::{Config, Error, Policy, Settings, digest, folder_id},
     moonframe_core::chat_window,
+    moonframe_providers::mcp::Picks,
     std::{
         collections::BTreeMap,
         path::{Path, PathBuf},
@@ -44,46 +45,75 @@ pub(crate) fn switch(
         return Err(format!("the chat of `{chat}` is not on this computer"));
     }
     config
+        .edit(|settings| rule(settings, &key, server, on))
+        .map_err(told)
+}
+
+/// Gives a new `chat` the servers of `picks`, and otherwise what any new one
+/// gets: what was switched for the last chat of its name goes. In one write,
+/// so its agent never sees half of it.
+pub(crate) fn begin(config: &Config, mods: &Path, chat: &str, picks: &Picks) -> Result<(), String> {
+    if picks.is_empty() {
+        return forget(config, mods, chat);
+    }
+    let key = key(mods, chat)?;
+    config
         .edit(|settings| {
-            let id = settings.find(server)?.id;
-            let mut policy = settings.policies.remove(&id).unwrap_or_default();
-            if on == policy.future {
-                policy.folders.remove(&key);
-            } else {
-                policy.folders.insert(key, on);
-            }
-            if policy != Policy::default() {
-                settings.policies.insert(id, policy);
+            drop_rules(settings, &key);
+            for (server, on) in picks {
+                // One removed since it was picked reaches no chat.
+                if settings.find(server).is_ok() {
+                    rule(settings, &key, server, *on)?;
+                }
             }
             Ok(())
         })
-        .map_err(|error| match error {
-            Error::Limit => format!("`{server}` is switched in too many chats: delete old ones"),
-            error => error.to_string(),
-        })
+        .map_err(told)
 }
 
 /// Drops what was switched for `chat`, so another that gets its folder starts
 /// as any new one. Writes nothing when nothing was.
 pub(crate) fn forget(config: &Config, mods: &Path, chat: &str) -> Result<(), String> {
     let key = key(mods, chat)?;
-    let settings = config.read().map_err(|error| error.to_string())?;
-    let rules = |settings: &Settings| {
-        let mut policies = settings.policies.values();
-        policies.any(|policy| policy.folders.contains_key(&key))
-    };
-    if !rules(&settings) {
+    let settings = config.read().map_err(told)?;
+    let mut policies = settings.policies.values();
+    if !policies.any(|policy| policy.folders.contains_key(&key)) {
         return Ok(());
     }
     config
         .edit(|settings| {
-            settings.policies.retain(|_, policy| {
-                policy.folders.remove(&key);
-                *policy != Policy::default()
-            });
+            drop_rules(settings, &key);
             Ok(())
         })
-        .map_err(|error| error.to_string())
+        .map_err(told)
+}
+
+fn rule(settings: &mut Settings, key: &str, server: &str, on: bool) -> Result<(), Error> {
+    let id = settings.find(server)?.id;
+    let mut policy = settings.policies.remove(&id).unwrap_or_default();
+    if on == policy.future {
+        policy.folders.remove(key);
+    } else {
+        policy.folders.insert(key.to_owned(), on);
+    }
+    if policy != Policy::default() {
+        settings.policies.insert(id, policy);
+    }
+    Ok(())
+}
+
+fn drop_rules(settings: &mut Settings, key: &str) {
+    settings.policies.retain(|_, policy| {
+        policy.folders.remove(key);
+        *policy != Policy::default()
+    });
+}
+
+fn told(error: Error) -> String {
+    match error {
+        Error::Limit => "too many chats have servers switched: delete old ones".to_owned(),
+        error => error.to_string(),
+    }
 }
 
 /// The servers a chat does not get, by the name of its window, for each that

@@ -46,6 +46,7 @@ impl Node {
             Self::Image(_) => "image",
             Self::Line(_) => "line",
             Self::Paths(_) => "paths",
+            Self::Cells(_) => "cells",
             Self::RevisionTimeline(_) => "revision_timeline",
             Self::Hatch(_) => "hatch",
             Self::Map(_) => "map",

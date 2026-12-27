@@ -3,6 +3,23 @@
 
 use crate::node::read::*;
 
+/// A row's `fit`, which decides what `scroll` and `wrap` would.
+fn row_fit(kind: Element, fields: &Fields) -> Result<Option<RowFit>, Error> {
+    let Some(fit) = fields.get::<RowFit>("fit")? else {
+        return Ok(None);
+    };
+    let fail = |why: &str| Err(fields.cx().key("fit").fail(why));
+    if kind != Element::Row {
+        return fail("only a `ui.row` takes `fit`");
+    }
+    if fields.get::<bool>("wrap")?.unwrap_or(false)
+        || Frame::from_fields(fields)?.scroll != Scroll::No
+    {
+        return fail("a row with `fit` neither wraps nor scrolls");
+    }
+    Ok(Some(fit))
+}
+
 impl Build for Stack {
     const CHILDREN: bool = true;
     const KEYS: &'static [&'static [&'static str]] = &[
@@ -16,6 +33,7 @@ impl Build for Stack {
             "justify",
             "wrap",
             "spread",
+            "fit",
             "selected",
             "selection",
             "declaration",
@@ -62,6 +80,7 @@ impl Build for Stack {
             justify: fields.get("justify")?.unwrap_or(Justify::Start),
             wrap: fields.get("wrap")?.unwrap_or(false),
             spread: fields.get("spread")?.unwrap_or(false),
+            fit: row_fit(kind, fields)?,
             selected: false,
             scroll_to: fields.get("scroll_to")?,
             measure,

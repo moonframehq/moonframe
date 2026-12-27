@@ -189,6 +189,17 @@ impl Native for Provider {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
         self.managers = Mods::from_settings(host.settings(), "managers");
         self.mods = chats::mods();
+        if let (Some(config), Some(mods)) = (self.config.clone(), self.mods.clone()) {
+            // The `chat` provider's, as it starts one: saved before it answers,
+            // so no prompt reaches an agent that has a server switched off.
+            let (host, changed) = (host.clone(), Arc::clone(&self.changed));
+            moonframe_providers::mcp::offer_pick(Box::new(move |chat, picks| {
+                chats::begin(&config, &mods, chat, picks)?;
+                changed.store(true, Ordering::Release);
+                host.wake();
+                Ok(())
+            }));
+        }
         if let Some(config) = self.config.clone() {
             let servers = connected::Servers {
                 config,
