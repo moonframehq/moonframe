@@ -29,28 +29,12 @@ defaults:
     shell: bash
 
 jobs:
-  audit:
-    name: Workflow security
+  # release-apps.yml, which calls this, has audited the workflows.
+  validate:
     if: >-
       github.repository == 'moonframehq/moonframe' &&
       github.ref == 'refs/heads/main' &&
       github.actor == 'penso' && github.triggering_actor == 'penso'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
-        with:
-          advanced-security: false
-          online-audits: false
-
-  validate:
-    needs: audit
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
