@@ -24,6 +24,7 @@ use {
 mod bundled;
 mod icon;
 mod on;
+mod rivals;
 // keep-sorted end
 
 pub(super) use bundled::refresh;
@@ -32,6 +33,7 @@ pub use {
     bundled::bundled,
     icon::OwnIcon,
     on::{installed_with, set_enabled_with},
+    rivals::{Rival, rivals},
 };
 
 /// Where the reviewed list is published: `website/site/plugins.json`.

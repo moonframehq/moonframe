@@ -531,6 +531,10 @@ impl PluginsWindow {
                 asks.as_slice(),
                 "Allow and Install",
             ),
+            Question::Rivals { title, rivals, .. } => {
+                let (heading, body) = rivals::words(title, rivals);
+                (heading, body, &[][..], "Use Only the New One")
+            },
             Question::Add => (
                 "Add a plugin from Git".to_owned(),
                 "A GitHub owner/repo, or the address of any git repository. End it with @ and a \
@@ -621,6 +625,18 @@ impl PluginsWindow {
                             .ghost()
                             .label("Cancel")
                             .on_click(cx.listener(|this, _, _, cx| this.answer(false, cx))),
+                    )
+                    .when(
+                        matches!(self.question, Some(Question::Rivals { .. })),
+                        |row| {
+                            row.child(
+                                Button::new("plugins-both")
+                                    .debug_selector(|| "plugins-both".to_owned())
+                                    .small()
+                                    .label("Keep Both")
+                                    .on_click(cx.listener(|this, _, _, cx| this.keep_both(cx))),
+                            )
+                        },
                     )
                     .child(
                         Button::new("plugins-yes")

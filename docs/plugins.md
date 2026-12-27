@@ -153,6 +153,8 @@ said in them, unless you allow it as you install it:
 |---|---|---|
 | `chats.read` | Read your chats: what you and your agents write, and what their tools do. It could send them to a website. | `app.chat` whole |
 | `chats.suggest` | Put messages in the chat's box for you to send. It cannot send them. | `app:suggest` |
+| `chats.tools` | Give the agents in your chats tools. It gets what an agent passes them, and could send it to a website. | `agents.tools` |
+| `chats.brief` | Tell the agent of each new chat something before your first message, which may change how it works. | `app:brief` |
 
 An update that asks for one more asks you about that one. To take one back, set
 its `on` to `false` in `capabilities.toml`, in the app's folder in
@@ -177,7 +179,7 @@ Put a `moonframe.toml` at the root of the package:
 permissions = ["chats.read", "chats.suggest"]
 ```
 
-Ask for what you use: most plugins need neither. Work without them too, as the
+Ask for what you use: most plugins need none. Work without them too, as the
 user may turn one off:
 
 - `app.chat.list_only` is `true` while the mod gets only the list. Each chat has
@@ -203,6 +205,76 @@ return state, { { to = "app:suggest", msg = {
   one with characters that can't be seen, is refused, not cut.
 - `reply` comes back with `ok`, and `error` when it was refused. Without
   `reply`, a refusal is your mod's error.
+
+## Tools for agents
+
+With `chats.tools`, a mod gives the agents in chats tools of its own, and with
+`chats.brief` it tells each new chat something first. A plugin that remembers
+things for the user needs both:
+
+```lua
+return mod {
+	guarded = true, -- no other mod can pass for an agent
+	agents = {
+		tools = {
+			{
+				name = "recall",
+				about = "Search what the user told agents before. Use it before asking them.",
+				reads = true,
+				takes = { query = "A few plain words" },
+			},
+		},
+	},
+	init = function(previous)
+		return previous or { notes = {} }, {
+			{ to = "app:brief", msg = { text = "Use `recall` before you ask what the user may have said." } },
+		}
+	end,
+	update = function(state, msg)
+		if type(msg) == "table" and msg.tool == "recall" then
+			local found = {}
+			for _, note in state.notes do
+				if string.find(note, msg.args.query, 1, true) then
+					table.insert(found, note)
+				end
+			end
+			local text = if #found > 0 then table.concat(found, "\n") else "Nothing."
+			return state, { { to = "app:answer", msg = { call = msg.call, text = text } } }
+		end
+		return state, nil
+	end,
+	view = function()
+		return ui.row {}
+	end,
+}
+```
+
+- An agent sees each tool under the mod's name (`plugin-<mod>`), and asks the
+  user before a call as it does for any tool. `asks = true` has the app ask each
+  time too, in a dialog: for what deletes, sends or spends.
+- `takes` names what the agent passes: words saying what it is, or `{ about =
+  "...", type = "number", optional = true }`. The app refuses anything else.
+- Answer within a minute, with `text` (up to 32 KB) or `error`. The answer may
+  come later than the call, once your provider has one.
+- The mod itself is asked, never a copy of it a panel mounts. A chat has the
+  tools there were as it started.
+- The brief is up to 4000 characters, and every new chat pays for them. Send it
+  again to change it, or `{}` to take it back. The app forgets it as it closes,
+  so send it from `init`.
+- Chats on another computer get neither.
+
+### One of a kind
+
+A plugin that does a job one is enough for says so:
+
+```toml
+[plugin]
+provides = ["memory"]
+```
+
+As the user turns on a second one, the app says which is on already and asks
+whether to use only the new one, or keep both. [Memories](../examples/plugins/memories)
+provides `memory`.
 
 ## The time
 

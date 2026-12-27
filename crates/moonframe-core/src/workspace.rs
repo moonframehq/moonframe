@@ -10,6 +10,7 @@
 //! ```
 
 // keep-sorted start
+mod agent_tools;
 mod agents;
 mod ahead;
 mod capture;
@@ -38,6 +39,7 @@ mod windows;
 // keep-sorted end
 
 pub use {
+    agent_tools::AgentTools,
     agents::{AgentOffer, agent_mod},
     ahead::ReadAhead,
     capture::{

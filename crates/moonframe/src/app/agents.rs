@@ -8,6 +8,52 @@ impl MoonframeApp {
         self.workspace.agent_offers()
     }
 
+    /// The tools each mod gives agents.
+    pub(crate) fn agent_tools(&self) -> Vec<moonframe_core::AgentTools> {
+        self.workspace.agent_tools()
+    }
+
+    pub(crate) fn agent_tool(
+        &self,
+        name: &str,
+        tool: &str,
+    ) -> Result<moonframe_core::AgentTool, String> {
+        self.workspace.agent_tool(name, tool).cloned()
+    }
+
+    /// Sends the mod `name` the call `id` of its `tool`, for an agent.
+    pub(crate) fn call_for_agent(
+        &mut self,
+        (name, tool): (&str, &str),
+        args: Data,
+        id: &str,
+        asked: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let msg = self.workspace.agent_call((name, tool), args, id, asked)?;
+        self.deliver(name, msg, cx);
+        Ok(())
+    }
+
+    /// Keeps what the mod `from` tells new chats, if it may.
+    pub(super) fn brief_request(&mut self, from: &str, text: Option<String>) {
+        if let Err(problem) = self.workspace.may_brief(from) {
+            let problem = Error::new(format!("`app:brief`: {problem}"));
+            self.workspace.refuse(from, problem);
+            return;
+        }
+        crate::agent_access::tools::brief(from, text);
+    }
+
+    /// Follows a reload in what new chats are given: forgets what mods told
+    /// them that no longer may, or are gone, and has none take an agent
+    /// started with other tools.
+    pub(super) fn sweep_agents(&self) {
+        use crate::agent_access::tools;
+        tools::keep_briefs(|name| self.workspace.may_brief(name).is_ok());
+        tools::offered(self.workspace.agent_tools());
+    }
+
     /// The mod `asked` names, as it shows, and those agents may use the
     /// view of; an error when that is not one.
     pub(crate) fn agent_view(&self, asked: &str) -> Result<(String, BTreeSet<String>), String> {

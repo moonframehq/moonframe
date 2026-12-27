@@ -1,4 +1,5 @@
 [plugin]
 description = "What you and your agents asked to remember, behind a brain in the header"
 miniature   = '{"page":[{"lines":[[{"bar":{"width":0.3,"ink":"accent/80"}}]]},{"ink":"muted-foreground/16","lines":[[{"bar":{"width":0.7,"ink":"muted-foreground/50"}}],[{"bar":{"width":0.5,"ink":"muted-foreground/40"}}]]}]}'
+provides    = ["memory"]
 title       = "Memories"
