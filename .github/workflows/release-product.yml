@@ -417,23 +417,16 @@ jobs:
           diff -qr dist uploaded
           (cd uploaded && sha256sum --check --strict SHA256SUMS)
           gh release edit "$tag" --repo "$repo" --draft=false --latest=false
-
-  # The beta is out; make the same files the production release.
-  promote:
-    name: Promote ${{ inputs.app }} to production
-    needs: [validate, publish]
-    if: "!cancelled() && needs.publish.result == 'success'"
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    environment: release
-    permissions:
-      contents: write # take the prerelease mark off
-    steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
+      # The beta is out; make the same files the production release. Here and not
+      # a job of its own, which waited minutes for a runner to do seconds of work.
+      - name: Promote it to production
+        env:
           TAG: ${{ inputs.app }}-v${{ needs.validate.outputs.version }}
         run: |
           set -euo pipefail
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease |
-            jq -e '.isDraft == false and .isPrerelease'
-          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest=false
+          # Tried again here: a re-run of this job stops at the release being out.
+          for try in 1 2 3; do
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest=false && break
+            [[ $try != 3 ]] || exit 1
+            sleep 10
+          done

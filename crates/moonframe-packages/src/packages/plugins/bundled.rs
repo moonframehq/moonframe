@@ -675,12 +675,14 @@ access = "Web requests to Open-Meteo"
             "Checklist",
             "Commonplace",
             "Countdown",
+            "Crew",
             "Draw It",
             "Focus Timer",
             "Memories",
             "Notes",
             "Simple Threads",
             "Usage",
+            "VMs",
             "Weather",
         ]);
         for plugin in &simple_plugins {

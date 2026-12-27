@@ -46,8 +46,8 @@ never provider.wasm or other binaries, so all they run can be reviewed
 first: a wasm provider ships its crate, which the app builds. Each
 capability a wasm provider lists (http, moonframe.view, ...) is asked about
 once, and so is each permission the package declares in its moonframe.toml
-(chats.read, chats.suggest); the answers are kept in capabilities.toml, where
-false turns one off.
+(chats.read, chats.suggest, chats.start, chats.keep); the answers are kept in
+capabilities.toml, where false turns one off.
 The window picks up every change as it happens.
 
 To publish a package, push its repository anywhere git can clone from and

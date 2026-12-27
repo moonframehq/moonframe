@@ -297,9 +297,9 @@ impl Definition {
         if fields.raw("subscribe_where").is_some() {
             return Err(cx.fail("subscribe_where requires the moondata Cargo feature"));
         }
-        let guarded = fields.get("guarded")?.unwrap_or(false);
+        let guarded = Guard::of_mod(fields.raw("guarded").unwrap_or(&Value::Nil))?;
         let agents: Option<agents::Agents> = fields.get("agents")?;
-        if guarded && agents.as_ref().is_some_and(|agents| agents.view) {
+        if guarded != Guard::Open && agents.as_ref().is_some_and(|agents| agents.view) {
             return Err(cx.fail("agents: a guarded mod offers commands, not its view"));
         }
         Ok(Self {
@@ -322,7 +322,7 @@ impl Definition {
             about: fields.get("about")?,
             keys: Keys::from_fields(&fields, false)?,
             paste: fields.get("paste")?,
-            guarded: Guard::of_mod(guarded),
+            guarded,
             agents,
             meta: Meta {
                 region: fields.get("region")?,

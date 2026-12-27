@@ -387,7 +387,7 @@ export type StackProps = {
 	selected: boolean?,
 	-- Use instead of selected to declare the comparison that determined it.
 	selection: RowSelection?,
-	-- Extras: shown under the pointer; sent on a right-click; copied on a click.
+	-- Extras: shown under the pointer, lines after the first quieter; sent on a right-click; copied on a click.
 	tooltip: string?,
 	context: Data,
 	copy: string?,
@@ -3621,6 +3621,36 @@ export type VideoProps = {
 	[number]: string,
 }
 
+-- `ui.machine { name = "default" }`: a Sheprd virtual machine's screen,
+-- live, captured only while it shows. With `control`, clicks, drags, the
+-- wheel and (once clicked) keys and typed text go to the guest.
+export type MachineProps = {
+	class: Class?,
+	style: Style?,
+	state: string?,
+	-- The Sheprd machine's name.
+	name: string,
+	-- Another computer's machine: its host id or label (`--host`).
+	host: string?,
+	control: boolean?,
+	fit: ("contain" | "cover")?,
+	-- Frames a second at most, 0.2 to 10 (default 10).
+	fps: number?,
+	-- Sent as the stream changes, with `state` ("connecting" | "live" |
+	-- "unavailable") added, `reason` when unavailable, and `width` and
+	-- `height` (guest pixels) when live.
+	status: Data?,
+	id: string?,
+	width: number?,
+	height: number?,
+	grow: boolean?,
+	tooltip: string?,
+	context: Data?,
+	copy: string?,
+	to: string?,
+	[number]: string,
+}
+
 -- Where a `ui.map` gets its tiles. `openstreetmap`, the `carto-*` maps and
 -- the `vector-*` maps need no key; the others need the provider's API key in
 -- `key`. The `vector-*` maps are OpenFreeMap vector tiles drawn on the GPU by
@@ -3766,6 +3796,7 @@ declare ui: {
 	browser: (props: string | BrowserProps) -> Element,
 	document: (props: string | DocumentProps) -> Element,
 	video: (props: string | VideoProps) -> Element,
+	machine: (props: string | MachineProps) -> Element,
 	view: (props: string | ViewProps) -> Element,
 	luau: (props: string | LuauProps) -> Element,
 	diagram: (props: DiagramProps) -> Element,
@@ -4958,6 +4989,27 @@ export type SuggestMsg = {
 	reply: Data?,
 }
 
+-- What `{ to = "app:start-chat", msg = ... }` starts: a new chat whose first
+-- message is `text`, within the limits of `SuggestMsg`. Only a mod of an
+-- installed package the user gave `chats.start` may, in the `update` their
+-- own click in it, or Enter in its field, set off, once for each; the app's shell hears
+-- `{ text, by }` on `app/start-chat`. `reply` comes back as `SuggestMsg`'s.
+export type StartChatMsg = {
+	text: string,
+	reply: Data?,
+}
+
+-- What `{ to = "app:keep-chat", msg = ... }` says: that the chat `chat` is
+-- not to be deleted for its age, or, with `on = false`, may be again. Only a
+-- mod of an installed package the user gave `chats.keep` may; the app's shell
+-- hears `{ chat, on, by }` on `app/keep-chat`, and on `app/keepers` the names
+-- of the packages that may, as it loads and as they change.
+export type KeepChatMsg = {
+	chat: string,
+	on: boolean,
+	reply: Data?,
+}
+
 -- What `{ to = "app:edit", msg = ... }` does to the sending mod's input
 -- with `id = field`, around its selection, keeping undo and focus; the
 -- field then sends its `change`. `wrap` puts `{ before, after }` around the
@@ -5067,7 +5119,7 @@ export type DevtoolsMsg =
 -- `"app:zoom"` (`msg` a `ZoomMsg`), `"app:grow"` (`msg` a `GrowMsg`), `"app:allow-http"` (`msg` an `AllowHttpMsg`), `"app:allow-files"` (`msg` an `AllowFilesMsg`),
 -- `"app:edit"` (`msg` an `EditMsg`), `"app:window"` (`msg` a `WindowMsg`),
 -- `"app:devtools"` (`msg` a `DevtoolsMsg`), `"app:capture"` (`msg` a `CaptureMsg`), `"app:share"` (`msg` a `ShareMsg`), `"app:selection"` (`msg` a `SelectionMsg`), `"app:accessibility"` (`msg` an `AccessibilityMsg`), `"app:status-item"` (`msg` a
--- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:suggest"` (`msg` a `SuggestMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`), `"app:window-restore"` (`msg` a `WindowRestoreMsg`), `"app:window-state"` (`msg` a `WindowStateMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
+-- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:suggest"` (`msg` a `SuggestMsg`), `"app:start-chat"` (`msg` a `StartChatMsg`), `"app:keep-chat"` (`msg` a `KeepChatMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`), `"app:window-restore"` (`msg` a `WindowRestoreMsg`), `"app:window-state"` (`msg` a `WindowStateMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
 export type Send = {
 	to: string,
 	msg: Data,
@@ -5515,6 +5567,8 @@ export type ModWindow = {
 	display: ("primary" | "external" | number)?,
 	-- Opens filling its screen.
 	fullscreen: boolean?,
+	-- Unset, the host draws it: like the shell's own on macOS where the shell
+	-- hides the system's, else the system's.
 	titlebar: Titlebar?,
 	traffic_lights: { x: number?, y: number? }?,
 	-- What shows wherever the layout paints no background: "sidebar" is
@@ -5636,7 +5690,9 @@ export type Mod<State> = {
 	-- own controls, each other, the app, providers and topics reach them.
 	-- For a mod trusted with more than the ones beside it, such as one a
 	-- provider's settings name: what drives it would borrow its rights.
-	guarded: boolean?,
+	-- `"package"` lets the mods of its own package (or app folder) message
+	-- it too: for one made of several.
+	guarded: (boolean | "package")?,
 	-- What agents may do with it: `true` for its view, or commands and
 	-- what to tell them. Unset, nothing: leave it so for a mod with the
 	-- buttons that answer an agent's questions. A `guarded` one offers
@@ -6390,8 +6446,10 @@ type UseChatMarkdownProps = {
 	read link: any,
 	read to: string?,
 	read tooltips: { [string]: string }?,
+	read id: string?,
 }
 type UseChatMarkdownSpan = any
+type UseChatMarkdownPart = any
 type UseChatMessageProps = {
 	read from: string?,
 	read author: string?,
@@ -7609,6 +7667,21 @@ type UseLoadingProps = {
 	read skeleton: boolean?,
 	read count: number?,
 	read widths: { number }?,
+}
+type UseMachineScreenStream = any
+type UseMachineScreenState = any
+type UseMachineScreenProps = {
+	read id: string?,
+	read name: string?,
+	read host: string?,
+	read compact: boolean?,
+	read expand: any,
+	read title: string?,
+	read control: boolean?,
+	read fps: number?,
+	read change: any,
+	read width: number?,
+	read height: number?,
 }
 type UseMailRowTag = any
 type UseMailRowProps = {
@@ -9783,6 +9856,7 @@ type UseProps = {
 	["listing-console"]: UseListingConsoleProps,
 	["listing"]: UseListingProps,
 	["loading"]: UseLoadingProps,
+	["machine-screen"]: UseMachineScreenProps,
 	["mail-row"]: UseMailRowProps,
 	["markdown-editor"]: UseMarkdownEditorProps,
 	["markdown"]: UseMarkdownProps,

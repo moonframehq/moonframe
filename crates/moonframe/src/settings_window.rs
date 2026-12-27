@@ -12,6 +12,7 @@ use {
         app::{MoonframeApp, window_state},
         paths::Folders,
         plugins_window::PluginsWindow,
+        window_bar::{self, WindowBar},
     },
     connections::ConnectionsPage,
     gpui_kit::{
@@ -66,6 +67,9 @@ pub(crate) struct SettingsWindow {
     page: Page,
     /// The app whose pages these are.
     app: Option<Entity<MoonframeApp>>,
+    /// The navigation reaches the window's top and a bar over the page names
+    /// it, rather than the system's bar over both.
+    barred: bool,
     /// The app's pages as the navigation last had them.
     listed: Vec<AppPage>,
     /// The app's page that was told it shows.
@@ -94,13 +98,11 @@ impl SettingsWindow {
             focus: !crate::background(),
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(680.), px(400.))),
-            titlebar: Some(TitlebarOptions {
-                title: Some("Settings".into()),
-                ..Default::default()
-            }),
             app_id: Some(crate::app_id()),
             ..Default::default()
         };
+        let barred = app.as_ref().is_some_and(|app| app.read(cx).bars_windows());
+        let options = window_bar::framed("Settings", barred, options);
         let made = std::rc::Rc::new(std::cell::RefCell::new(None));
         let making = made.clone();
         crate::opening::window(
@@ -150,14 +152,16 @@ impl SettingsWindow {
         })
         .detach();
         let listed = app.as_ref().map(|app| app.read(cx).settings_pages());
+        let barred = app.as_ref().is_some_and(|app| app.read(cx).bars_windows());
         let mut this = Self {
             page: page.clone(),
             app,
+            barred,
             listed: listed.unwrap_or_default(),
             showing: None,
             folders,
             list,
-            connections: cx.new(|cx| ConnectionsPage::new(connections, cx)),
+            connections: cx.new(|cx| ConnectionsPage::new(connections, barred, cx)),
             plugins: None,
             focus: cx.focus_handle(),
         };
@@ -210,7 +214,7 @@ impl SettingsWindow {
             return plugins.clone();
         }
         let (app, folders, list) = (self.app.clone(), self.folders.clone(), self.list.clone());
-        let plugins = cx.new(|cx| PluginsWindow::new(app, folders, list, window, cx));
+        let plugins = cx.new(|cx| PluginsWindow::new(app, folders, list, window, cx).within());
         self.plugins = Some(plugins.clone());
         plugins
     }
@@ -237,7 +241,17 @@ impl SettingsWindow {
         }
     }
 
-    fn navigation(&self, cx: &Context<Self>) -> Div {
+    /// What the bar over the page calls it.
+    fn title(&self) -> SharedString {
+        match &self.page {
+            Page::App(name) => (self.listed.iter())
+                .find(|page| page.name == *name)
+                .map_or_else(|| "Settings".into(), |page| page.title.clone()),
+            page => page.shown().0.into(),
+        }
+    }
+
+    fn navigation(&self, barred: bool, cx: &Context<Self>) -> Div {
         let theme = cx.theme();
         let app = self.app.as_ref().map(|app| app.read(cx).settings_pages());
         let app = app
@@ -263,6 +277,11 @@ impl SettingsWindow {
             .bg(theme.sidebar)
             .border_r_1()
             .border_color(theme.border)
+            .when(barred, |side| {
+                // Under the traffic lights, over the padding.
+                side.pt_0()
+                    .child(div().mx(px(-12.)).child(WindowBar::over_sidebar()))
+            })
             .children(app.chain(host).map(|(page, label, icon)| {
                 let shown = page == self.page;
                 let selector = format!("settings-{label}");
@@ -275,7 +294,7 @@ impl SettingsWindow {
                     .items_center()
                     .gap_2()
                     .rounded(px(8.))
-                    .when(shown, |row| row.bg(theme.list_active))
+                    .when(shown, |row| row.bg(theme.foreground.opacity(0.08)))
                     .when(!shown, |row| row.hover(|row| row.bg(theme.list_hover)))
                     .child(
                         Icon::default()
@@ -309,11 +328,17 @@ impl Render for SettingsWindow {
                     window.request_animation_frame();
                 }
                 pages = browsed;
-                content
+                if self.barred {
+                    // Its popovers and overlays stay off the host's bar.
+                    crate::render::confine(content).into_any_element()
+                } else {
+                    content
+                }
             },
             (Page::Plugins, Some(plugins), _) => plugins.clone().into_any_element(),
             _ => self.connections.clone().into_any_element(),
         };
+        let barred = window_bar::shown(self.barred, window);
         let theme = cx.theme();
         div()
             .key_context("Settings")
@@ -332,7 +357,7 @@ impl Render for SettingsWindow {
             .text_color(theme.foreground)
             .font_family(theme.font_family.clone())
             .text_size(theme.font_size)
-            .child(self.navigation(cx))
+            .child(self.navigation(barred, cx))
             .child(
                 div()
                     .flex_1()
@@ -340,7 +365,10 @@ impl Render for SettingsWindow {
                     .h_full()
                     .flex()
                     .flex_col()
-                    .child(page),
+                    .when(barred, |side| {
+                        side.child(WindowBar::over_page(self.title()))
+                    })
+                    .child(div().flex_1().min_h_0().flex().flex_col().child(page)),
             )
             .child(crate::browser::presenter(pages))
     }

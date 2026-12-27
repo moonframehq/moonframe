@@ -34,6 +34,14 @@ fn pill(said: &str, pen: Ink, color: rune::Color) -> El {
         .child(text(said.to_owned()).font(pen.text_style()).color(color))
 }
 
+impl Ui {
+    /// [`Ui::act`] for a control the user pressed, with a click or Enter in a
+    /// field, as `MoonframeApp::press` does.
+    fn press(&mut self, from: &str, action: &Action, tx: &mut Tx) {
+        self.act_as(from, action, true, tx);
+    }
+}
+
 impl<'w> Painter<'w> {
     /// What a click on `element` does; with `held`, a sent message says
     /// which keys were held, as in the GPUI build.
@@ -55,9 +63,9 @@ impl<'w> Painter<'w> {
                     to: to.clone(),
                     msg,
                 };
-                ui.act(&owner, &action, tx);
+                ui.press(&owner, &action, tx);
             },
-            action => ui.act(&owner, action, tx),
+            action => ui.press(&owner, action, tx),
         })
     }
 
@@ -475,7 +483,7 @@ impl<'w> Painter<'w> {
         let (browser, submit) = (input.browser.clone(), input.submit.clone());
         let element = if browser.is_some() || submit.is_some() {
             let key = key.clone();
-            element.on_submit(move |ui: &mut Ui, _: &mut Tx| {
+            element.on_submit(move |ui: &mut Ui, tx: &mut Tx| {
                 let value = ui.field_text(&key);
                 if browser
                     .as_deref()
@@ -484,7 +492,11 @@ impl<'w> Painter<'w> {
                     return;
                 }
                 if let Some(msg) = &submit {
-                    ui.send(&owner, &to, Input::message(msg, &value));
+                    let action = Action::Send {
+                        to: Some(to.clone()),
+                        msg: Input::message(msg, &value),
+                    };
+                    ui.press(&owner, &action, tx);
                 }
             })
         } else {

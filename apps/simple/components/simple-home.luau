@@ -5,12 +5,12 @@ local history_watch = use "history-watch"
 local progress_question = use "progress-question"
 local start_picker = use "start-picker"
 
-type Props = { questions: any?, start: string, service: any, width: number? }
+type Props = { questions: any?, start: string, service: any, width: number?, chats: { any }?, extras: boolean? }
 type State = { choosing: boolean, recent: { any }?, problem: string? }
 
 local RECENT = 5
 
-local function row(chat: any, icon: string, detail: string?, active: boolean?): Element
+local function row(chat: any, icon: string, detail: string?, active: boolean?, extra: Element?): Element
 	return ui.row {
 		class = "home-row",
 		align = "center",
@@ -18,8 +18,39 @@ local function row(chat: any, icon: string, detail: string?, active: boolean?): 
 		ui.icon { name = icon :: any, size = "small", tone = if active then "accent" else "muted" },
 		ui.text { chat.title or "New chat", truncate = true, weight = if active then "medium" else nil },
 		ui.spacer(),
-		detail and ui.text { detail, size = "small", tone = "muted", truncate = true },
+		-- A long title gives way, never these.
+		detail and ui.row { shrink = false, ui.text { detail, size = "small", tone = "muted" } },
+		extra,
 	}
+end
+
+-- How many sub-agents a chat at work has running, and how long its turn has
+-- run. The provider counts the seconds, for every chat at once.
+local function progress(agents: number, time: string?): Element
+	return ui.row {
+		shrink = false,
+		align = "center",
+		gap = "small",
+		agents > 0 and ui.row {
+			class = "home-agents",
+			align = "center",
+			tooltip = if agents == 1 then "1 sub-agent running" else `{agents} sub-agents running`,
+			ui.text { tostring(agents), size = "small", tone = "muted" },
+			ui.icon { name = "bot", size = "small", tone = "muted" },
+		},
+		-- One width, so nothing moves as it counts.
+		ui.row { width = 56, justify = "end", time and ui.text { time, class = "home-time", size = "small", tone = "muted" } },
+	}
+end
+
+-- A chat at work, drawn again only when what it says changes: Home hears of
+-- each word any chat streams, and a row's time moves once a second.
+local function at_work(item: any, agent: string?, view: any): Element
+	local agents = view.running_subagents or 0
+	local time = view.working_for
+	return ui.memo(`work-{item.chat}`, { item.title, item.cwd, agent, agents, time }, function()
+		return row(item, "circle-dot", agent, true, progress(agents, time))
+	end)
 end
 
 local function link(icon: string, title: string, msg: any): Element
@@ -34,11 +65,16 @@ local function link(icon: string, title: string, msg: any): Element
 	}
 end
 
-local function activity(service: any, state: State, questions: any): Element
+local function activity(service: any, state: State, chats: { any }?, questions: any): Element
 	local working: { any }, waiting: { any }, recent: { any } = {}, {}, {}
 	local helpers: { Element } = {}
 	for _, q in questions or {} do table.insert(helpers, progress_question { question = q }) end
 	local live: { [string]: boolean } = {}
+	-- One goes by how it began until its session has a title.
+	local began: { [string]: string } = {}
+	for _, chat in chats or {} do
+		began[chat.chat] = chat.title
+	end
 	for _, chat in service.chats or {} do
 		if chat.owner ~= "shell" or chat.status ~= "live" or not string.match(chat.cwd or "", "window%-%d+$") then
 			continue
@@ -48,11 +84,11 @@ local function activity(service: any, state: State, questions: any): Element
 			continue
 		end
 		live[chat.id] = true
-		local item = { chat = chat.id, title = view.title, cwd = chat.cwd }
+		local item = { chat = chat.id, title = view.title or began[chat.id], cwd = chat.cwd }
 		if chat.waiting then
 			table.insert(waiting, row(item, "circle-help", "Needs a reply", true))
 		else
-			table.insert(working, row(item, "circle-dot", chat.agent, true))
+			table.insert(working, at_work(item, chat.agent, view))
 		end
 	end
 	for _, chat in state.recent or {} do
@@ -97,19 +133,23 @@ return component {
 	title = "Simple Home",
 	category = "Simple",
 	icon = "house",
-	description = "Chat activity, a way to build a custom home, and what to show at launch.",
+	description = "What packages add, chat activity, a way to build a custom home, and what to show at launch.",
 	when = "Simple's shell shows it on Home unless a saved UI takes its place.",
 	props = {
 		["questions"] = "waiting progress decisions",
 		["start"] = "the launch choice, as in start-picker",
 		["service"] = "the shell's app.chat, only when Home is visible",
 		["width"] = "space available for the dashboard",
+		["chats"] = "the shell's own list, for how each chat began",
+		["extras"] = "packages have mods in the region `home`, which show over the rest",
 	},
 	styles = {
 		[".home-page"] = { padding = { 32, 24 }, gap = 28 },
 		[".home-summary"] = { padding = { 28, 14 }, radius = 14, border = "all", border_color = "border" },
 		[".home-row"] = { padding = { 10, 6 }, gap = 10, radius = 7 },
 		[".home-row:hover"] = { background = "list-hover" },
+		[".home-agents"] = { padding = { 1, 7 }, gap = 4, radius = 999, background = "secondary" },
+		[".home-time"] = { font = "mono" },
 		[".home-build"] = { padding = 16, gap = 10, radius = 14, background = "secondary/55" },
 	},
 	example = { start = "home" },
@@ -168,7 +208,7 @@ return component {
 				link("settings", "Chat settings", "settings"),
 			},
 		}
-		local chats = activity(service, state, props.questions)
+		local chats = activity(service, state, props.chats, props.questions)
 		local none = service.available ~= false and service.setup and service.setup.looked and #(service.agents or {}) == 0
 		return ui.column {
 			grow = true,
@@ -186,6 +226,7 @@ return component {
 					ui.button { "New chat", icon = "plus", variant = "primary", msg = "new" },
 				},
 				none and link("bot", "Set up an agent to start chatting", "new"),
+				props.extras and ui.region "home",
 				if wide then ui.row { align = "start", style = { gap = 44 }, chats, options } else ui.column { gap = "large", options, chats },
 			},
 		}
