@@ -2354,6 +2354,7 @@ activity_timeline {
 | `suggestions` | chips on the empty chat: strings, or { label, prompt }; { label, icon?, msg, to = "parent" } sends the mod `msg` instead |
 | `title` | the empty chat's heading (default "Ask the agent") |
 | `to` | where its commands go (default "provider:chat"; "parent" sends them to the mod, as a demo does) |
+| `tools` | with `compact`, an element at the end of what the chat runs with, such as which tools it has; not while another computer is picked for a new one. What it sends its parent as `{ picked_servers }` goes with the `start` of a new chat; its `starting` prop is true from then until the chat is there |
 | `view` | stands in for the `app.chat` chat { id, status, error?, session?, view }, for a preview or demo |
 | `warm` | starts the agent while the chat is still empty, so the first prompt does not wait for it; one not used within ten minutes is ended, and started again as the user types |
 
@@ -2621,6 +2622,8 @@ chat_actions { usage = { cost = "$0.10", percent = 7, text = "14.1k / 200k" }, w
 | `accepts` | false while nothing can be sent |
 | `field` | the `ui.input` to write in |
 | `settings` | elements at the start of the lower line, such as `chat-controls { compact = true }` |
+| `starting` | the chat is asked for and not there yet: what it starts with is settled |
+| `tools` | a component's element after those, given `starting` |
 | `typed` | something is typed: Send is lit |
 | `usage` | a chat view's `usage`: { text = "14.1k / 200k", percent, cost? } |
 | `working` | the agent works: the button stops it while nothing is typed |
