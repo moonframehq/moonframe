@@ -163,6 +163,21 @@ whose agent is signed out offers the same sign-in over its message box.
   refused. They are in `~/.local/state/moonframe/memories.sqlite`, which your
   Moonframe apps share: each memory is for every app, or for Simple alone
   (`providers/memories`).
+- **Learn from my past chats**, over the list in Earlier Chats and under the
+  brain, learns from a year of your chats with Claude Code, Codex, Copilot,
+  Gemini, OpenCode and Pi, without asking you to pick memories. Untick the
+  agents and projects that are off limits (all the worktrees of a repository
+  are one project). Your computer picks out the lines you typed that sound like
+  a preference, and only those go to your agent, in at most 13 requests, in
+  chats no list shows that may use no tool. What comes up in 3 or more chats,
+  lately, is kept; what is private or contradicts a memory asks you first. One
+  Undo All takes it back. It goes on while you work and after you quit, can be
+  paused, and can look at new chats once a week if you tick that
+  (`components/learn-year.luau`). Lines that look like passwords or keys are
+  left out, as far as they can be told.
+- **Choose Myself**, in the same dialog, goes over up to 20 chats of the last
+  30 days, and you edit, keep or refuse each memory it proposes
+  (`components/learn-chats.luau`).
 - The share button beside a chat's name makes a copy to send: a `.simple`
   file with the conversation, the window and what is ticked in it. File ▸ Open
   a Copy… opens one someone sent, after saying who it says it is from. It is

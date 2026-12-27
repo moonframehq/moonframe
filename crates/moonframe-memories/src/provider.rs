@@ -9,7 +9,10 @@
 //! `instead` is what the one it corrects says, forgotten as this is kept, and
 //! `every` is then that one's. Messages, each answered `{ reply = id or the
 //! action, action, ok, error? }`, only from the mods in `[settings] managers`:
-//! - `{ add = { text, every?, pinned? } }` (with `memory`, its id)
+//! - `{ add = { text, every?, pinned?, past? } }` (with `memory`, its id, and
+//!   whether it is `new`: the same words again are the memory there is);
+//!   `past` says the user picked it out of their chats with other apps, and it
+//!   is shared with the `window` `"past"`.
 //! - `{ change = "<id>", text?, every?, pinned? }`
 //! - `{ keep = "<id>" }`: one that waits; a change keeps it too.
 //! - `{ forget = "<id>" }`, `{ restore = "<id>" }`: for 30 days.
@@ -47,6 +50,9 @@ const SHARED: usize = 300;
 /// Memories an agent's search finds.
 const FOUND: usize = 12;
 
+/// The `source` of what the user picked out of their chats with other apps: no
+/// window is named so.
+const PAST: &str = "past";
 /// The provider's folder.
 const NAME: &str = "memories";
 /// Memories the panel's search finds, whole: it may be of older ones than are
@@ -248,10 +254,11 @@ impl Shelf {
                     text: asked["text"].as_str().unwrap_or_default(),
                     every: asked["every"] == true,
                     pinned: asked["pinned"] == true,
+                    source: (asked["past"] == true).then_some(PAST),
                     ..New::default()
                 };
-                let (id, _) = store.write(|store| store.add(new, now()))?;
-                json!({ "memory": id.to_string() })
+                let (id, fresh) = store.write(|store| store.add(new, now()))?;
+                json!({ "memory": id.to_string(), "new": fresh })
             },
             "change" | "keep" => {
                 let change = if action == "keep" {

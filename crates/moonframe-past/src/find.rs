@@ -39,6 +39,8 @@ pub(crate) struct Find {
     total: usize,
     title: String,
     project: String,
+    /// Each row says its chat's folder.
+    folders: bool,
     words: Words,
     look: Look,
     rows: Vec<Value>,
@@ -73,6 +75,7 @@ impl Find {
             left: left.into(),
             title: part("title"),
             project: part("project"),
+            folders: message["folders"] == true,
             look: list.look(lines(&words)?),
             words,
             rows: Vec::new(),
@@ -120,6 +123,12 @@ impl Find {
             return None;
         }
         let mut shown = shown(&row);
+        if self.folders {
+            let repo = list.repo(&row.chat.cwd);
+            shown["cwd"] = json!(row.chat.cwd);
+            shown["repo"] = json!(repo.key);
+            shown["repo_name"] = json!(repo.name);
+        }
         if self.words.is_empty() {
             return Some(shown);
         }

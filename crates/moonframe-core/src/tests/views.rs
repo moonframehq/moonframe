@@ -376,6 +376,12 @@ return mod {
     assert_eq!(text_of(&panel.children[0]), "count 1");
 }
 
+/// The fastest of a few rounds: a busy runner stalls some of them, while work
+/// that should not be done slows down every one.
+fn fastest(round: impl FnMut(i64) -> std::time::Duration) -> std::time::Duration {
+    (0..5).map(round).min().unwrap()
+}
+
 #[test]
 fn large_list_in_app_converts_only_visible_rows_and_skips_unchanged_slices() {
     use std::time::{Duration, Instant};
@@ -443,12 +449,16 @@ return mod {
         })
         .collect();
 
-    // Limit the list window to 20 visible rows before publishing the 50k list.
-    workspace.set_list_window("viewer", "rows", crate::ListWindow { start: 0, len: 20 });
-
-    let start_publish = Instant::now();
-    workspace.set_host("big", Data::List(rows));
-    let publish_elapsed = start_publish.elapsed();
+    let top = crate::ListWindow { start: 0, len: 20 };
+    let publish_elapsed = fastest(|_| {
+        let rows = Data::List(rows.clone());
+        workspace.clear_host("big", None);
+        // Limit the list window to 20 visible rows before publishing the 50k list.
+        workspace.set_list_window("viewer", "rows", top);
+        let start = Instant::now();
+        workspace.set_host("big", rows);
+        start.elapsed()
+    });
     assert!(
         workspace.problems().is_empty(),
         "{:?}",
@@ -487,14 +497,16 @@ return mod {
     );
 
     // Scrolling to row 40,000 reads only those 20 rows out of the 50,000-row proxy.
-    let start_scroll = Instant::now();
-    assert!(
-        workspace.set_list_window("viewer", "rows", crate::ListWindow {
-            start: 40_000,
-            len: 20,
-        },)
-    );
-    let scroll_elapsed = start_scroll.elapsed();
+    let far = crate::ListWindow {
+        start: 40_000,
+        len: 20,
+    };
+    let scroll_elapsed = fastest(|_| {
+        workspace.set_list_window("viewer", "rows", top);
+        let start = Instant::now();
+        assert!(workspace.set_list_window("viewer", "rows", far));
+        start.elapsed()
+    });
     assert!(
         scroll_elapsed < Duration::from_millis(50),
         "scrolling 50k-row list took {scroll_elapsed:?} (expected < 50ms)"
@@ -508,19 +520,14 @@ return mod {
 
     // Unrelated renders must neither re-run `viewer` nor deep-clone/compare `app.big`.
     let before_header = first_text(&workspace, "viewer");
-    // The fastest of a few rounds: a busy runner stalls some of them, while
-    // touching the 50k rows would slow down every one.
-    let unrelated_elapsed = (0..5)
-        .map(|round| {
-            let start = Instant::now();
-            for i in 0..20 {
-                workspace.set_host("other", Data::Integer(round * 20 + i));
-                workspace.send("bystander", "bystander", Data::Nil);
-            }
-            start.elapsed()
-        })
-        .min()
-        .unwrap();
+    let unrelated_elapsed = fastest(|round| {
+        let start = Instant::now();
+        for i in 0..20 {
+            workspace.set_host("other", Data::Integer(round * 20 + i));
+            workspace.send("bystander", "bystander", Data::Nil);
+        }
+        start.elapsed()
+    });
     assert_eq!(first_text(&workspace, "viewer"), before_header);
     assert!(
         unrelated_elapsed < Duration::from_millis(100),

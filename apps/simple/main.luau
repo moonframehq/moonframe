@@ -504,6 +504,10 @@ local function step(state: State, msg: any): (State?, { any }?)
 		return state, open_history(state, "examples")
 	elseif msg == "find" then
 		return state, if state.history and not state.shelf then { { to = "chat-history#list", msg = "find" } } else nil
+	elseif msg == "learn-myself" then
+		return state, { { to = "learn-chats#learn", msg = "open" } }
+	elseif msg == "learn" or msg == "learn-pause" or msg == "learn-stop" then
+		return state, { { to = "learn-year#learn", msg = msg } }
 	elseif msg == "settings" then
 		return state, { { to = "app:window", msg = { open = "settings-chats" } } }
 	elseif msg == "begun" then

@@ -22,6 +22,7 @@ type Props = {
 	room: { width: number, height: number }?,
 	opened: any,
 	closed: any,
+	learn: any,
 	to: string?,
 }
 
@@ -86,12 +87,22 @@ local function editor(state: State, props: Props): Element
 	}
 end
 
+-- Who it is from: the window `past` is no chat's, but the user's chats in other
+-- apps, out of which they picked it.
+local function origin(memory: Memory, titles: { [string]: string }): string
+	if memory.window == "past" then
+		return "From your past chats"
+	elseif memory.agent == nil then
+		return "You wrote it"
+	end
+	return memory.window and titles[memory.window] or "From a chat"
+end
+
 local function row(memory: Memory, state: State, props: Props): Element
 	if state.editing == memory.id then
 		return editor(state, props)
 	end
-	local titles = props.titles or {}
-	local from = if memory.agent == nil then "You wrote it" else memory.window and titles[memory.window] or "From a chat"
+	local from = origin(memory, props.titles or {})
 	return ui.row {
 		key = `memory-{memory.id}`,
 		class = "memories-row",
@@ -215,6 +226,7 @@ return component {
 		["room"] = "what the app's window grows to, at least, for the panel to fit: { width, height }",
 		["opened"] = "sent to the parent as the panel opens",
 		["closed"] = "and as it closes",
+		["learn"] = "sent to the parent by a link that offers to learn from the user's chats in other apps; no link without it",
 		["to"] = "where changes go (default \"provider:memories\")",
 	},
 	styles = {
@@ -297,6 +309,14 @@ memories { id = "memories", memories = app.memories, name = "Simple" }
 				return state, if props.closed ~= nil then { { to = "parent", msg = props.closed } } else nil
 			end
 			state.query, state.found = "", nil
+		elseif kind == "learn" and props.learn ~= nil then
+			state.open, state.query, state.found = false, "", nil
+			state.seen = news(props, state.seen)
+			local sends: { any } = { { to = "parent", msg = props.learn } }
+			if props.closed ~= nil then
+				table.insert(sends, 1, { to = "parent", msg = props.closed })
+			end
+			return state, sends
 		elseif kind == "all" then
 			state.all = true
 		elseif kind == "new" then
@@ -446,6 +466,7 @@ memories { id = "memories", memories = app.memories, name = "Simple" }
 				ui.spacer(),
 				ui.button { "Undo", small = true, variant = "ghost", msg = "undo" },
 			},
+			props.learn ~= nil and memories.available and ui.row { ui.button { "Learn from My Past Chats…", icon = "history", small = true, variant = "ghost", msg = "learn" } },
 			(state.problem or memories.error) and ui.text { state.problem or memories.error, size = "small", tone = "danger", wrap = true },
 		}
 		return bar(ui.popover {

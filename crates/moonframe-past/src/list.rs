@@ -5,6 +5,7 @@ use {
         LIMIT, MOST,
         apps::{self, App, Chat, Found, Look, Root},
         find,
+        repo::{self, Repo},
     },
     chrono::{DateTime, Local, Utc},
     moonframe_providers::said::{self, Words},
@@ -12,7 +13,7 @@ use {
     serde_json::{Value, json},
     std::{
         collections::HashMap,
-        path::{Component, Path},
+        path::{Component, Path, PathBuf},
         sync::{
             Arc,
             atomic::{AtomicBool, Ordering},
@@ -62,7 +63,10 @@ impl Ask {
 }
 
 pub(crate) struct List {
+    home: PathBuf,
     roots: Vec<Root>,
+    /// The project of each folder looked up.
+    repos: HashMap<String, Repo>,
     /// What each chat's file said when it was last changed at the time given.
     read: HashMap<(App, String), (i64, Option<Chat>)>,
     /// How many messages each has, counted when it was last changed then.
@@ -83,9 +87,11 @@ pub(crate) struct Row {
 }
 
 impl List {
-    pub(crate) fn new(roots: Vec<Root>, stopped: Arc<AtomicBool>) -> Self {
+    pub(crate) fn new(home: &Path, stopped: Arc<AtomicBool>) -> Self {
         Self {
-            roots,
+            home: home.to_owned(),
+            roots: apps::roots(home),
+            repos: HashMap::new(),
             read: HashMap::new(),
             counts: HashMap::new(),
             stopped,
@@ -109,6 +115,16 @@ impl List {
         let mut found: Vec<Found> = roots.flat_map(apps::find).collect();
         found.sort_by_key(|one| std::cmp::Reverse(one.updated));
         found
+    }
+
+    /// The project of a chat had in `cwd`.
+    pub(crate) fn repo(&mut self, cwd: &str) -> Repo {
+        if let Some(repo) = self.repos.get(cwd) {
+            return repo.clone();
+        }
+        let repo = repo::of(cwd, &self.home);
+        self.repos.insert(cwd.to_owned(), repo.clone());
+        repo
     }
 
     pub(crate) fn row(&mut self, one: &Found) -> Option<Row> {

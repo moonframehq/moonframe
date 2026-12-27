@@ -313,3 +313,15 @@ fn a_proposal_that_went_for_what_is_there_is_no_longer_shown() {
     assert_eq!(rig.list().len(), 1);
     assert_ne!(revision(&rig), before, "shared");
 }
+
+#[test]
+fn what_the_user_picked_from_past_chats_says_so_and_is_kept() {
+    let mut rig = rig();
+    let add = json!({ "add": { "text": "Likes short answers", "past": true } });
+    assert_eq!(rig.tells("shell", add)["ok"], json!(true));
+    let shelf = rig.memories.shelf.as_ref().unwrap();
+    let kept = lock(shelf).store.list(9).unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].source.as_deref(), Some("past"));
+    assert!(!kept[0].waiting && kept[0].writer.is_none());
+}
