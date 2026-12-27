@@ -1,7 +1,7 @@
 //! The tools plugins give agents (`agents.tools`), and which may.
 use {
     super::*,
-    crate::{Grants, Request, Roots},
+    crate::{AgentTool, Grants, Request, Roots},
 };
 
 const BRAIN: &str = r#"return mod {
@@ -53,7 +53,36 @@ fn app(dir: &Path) -> (Roots, PathBuf) {
 }
 
 fn call(ws: &Workspace, tool: &str, args: Data, asked: bool) -> Result<Data, String> {
+    let tool = ws.agent_tool("brain", tool)?;
     ws.agent_call(("brain", tool), args, "c1", asked)
+}
+
+/// The user's yes is to the tool they were shown.
+#[test]
+fn a_tool_that_changed_since_it_was_shown_is_not_called() {
+    let dir = tempfile::tempdir().unwrap();
+    let (roots, plugin) = app(dir.path());
+    let ws = Workspace::open(roots.granting(&plugin, ALL), false);
+    let shown = ws.agent_tool("brain", "wipe").unwrap().clone();
+    let run = |tool: &AgentTool| ws.agent_call(("brain", tool), Data::Nil, "c1", true);
+    assert!(run(&shown).is_ok());
+    for then in [
+        AgentTool {
+            about: "Forgets one thing.".to_owned(),
+            ..shown.clone()
+        },
+        AgentTool {
+            asks: false,
+            ..shown.clone()
+        },
+    ] {
+        assert!(run(&then).unwrap_err().contains("changed on the way"));
+    }
+    let gone = AgentTool {
+        name: "gone".to_owned(),
+        ..shown
+    };
+    assert!(run(&gone).unwrap_err().contains("no tool"));
 }
 
 #[test]
@@ -137,6 +166,39 @@ fn a_call_is_what_the_tool_takes() {
 }
 
 #[test]
+fn tools_that_would_fill_every_chat_are_an_error() {
+    let tool = |name: usize, about: &str| format!("{{ name = 't{name}', about = '{about}' }}");
+    let list = |count: usize, about: &str| {
+        let tools: Vec<String> = (0..count).map(|name| tool(name, about)).collect();
+        tools.join(", ")
+    };
+    assert_eq!(refused(&list(20, "Fine.")), "[]");
+    assert!(refused(&list(21, "x")).contains("up to 20, not 21"));
+    assert!(refused(&list(1, &"x".repeat(8001))).contains("every chat pays"));
+    assert!(refused(&list(10, &"x".repeat(900))).contains("every chat pays"));
+    let takes = |count: usize, about: &str| {
+        let takes: Vec<String> = (0..count).map(|at| format!("v{at} = '{about}'")).collect();
+        format!(
+            "{{ name = 'a', about = 'x', takes = {{ {} }} }}",
+            takes.join(", ")
+        )
+    };
+    assert_eq!(refused(&takes(16, "Fine.")), "[]");
+    assert!(refused(&takes(17, "x")).contains("up to 16, not 17"));
+    assert!(refused(&takes(10, &"x".repeat(900))).contains("every chat pays"));
+}
+
+/// What is wrong with a mod that gives `tools`.
+fn refused(tools: &str) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let text = format!(
+        "return mod {{ agents = {{ tools = {{ {tools} }} }}, view = function() return ui.text 'a' end }}"
+    );
+    write(dir.path(), "main.luau", &text);
+    format!("{:?}", Workspace::open(dir.path(), false).problems())
+}
+
+#[test]
 fn a_tool_that_agents_could_not_call_is_an_error() {
     for (tools, problem) in [
         ("{ name = 'Recall it', about = 'x' }", "a-z, 0-9 and _"),
@@ -150,13 +212,7 @@ fn a_tool_that_agents_could_not_call_is_an_error() {
             "not a type",
         ),
     ] {
-        let dir = tempfile::tempdir().unwrap();
-        let text = format!(
-            "return mod {{ agents = {{ tools = {{ {tools} }} }}, view = function() return ui.text 'a' end }}"
-        );
-        write(dir.path(), "main.luau", &text);
-        let ws = Workspace::open(dir.path(), false);
-        let problems = format!("{:?}", ws.problems());
+        let problems = refused(tools);
         assert!(problems.contains(problem), "{tools}: {problems}");
     }
 }

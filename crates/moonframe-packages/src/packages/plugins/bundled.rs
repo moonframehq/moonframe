@@ -9,7 +9,7 @@ use {
             Approve, Contents, DIR, Entry, List, consent, contents::Asking, manifest, replaced,
             writers_over,
         },
-        DECLINED, Listing, OwnIcon, TITLE, WORDS, alone, asks, fits,
+        DECLINED, Listing, Meets, OwnIcon, TITLE, WORDS, alone, asks, fits,
     },
     moonframe_core::Miniature,
     std::{
@@ -93,6 +93,7 @@ pub(super) fn install(
     name: &str,
     source: &Path,
     ask: &dyn Fn(Vec<String>) -> bool,
+    meets: &Meets,
 ) -> Result<(), String> {
     alone(own, || {
         if !manifest::valid_name(name) {
@@ -130,6 +131,7 @@ pub(super) fn install(
             if !needed.is_empty() && !ask(needed) {
                 return Err(DECLINED.to_owned());
             }
+            meets.agree(own, &id, &contents)?;
             replaced::keep(&contents, own, &writers)?;
             consent::choose(&contents, own, true, &mut |_, _, _| Ok(true))?;
             if let Some(parent) = target.parent() {

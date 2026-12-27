@@ -4,7 +4,10 @@
 //! questions stay the user's.
 
 use {
-    super::{AppData, Lens, Module, agent_tools::AgentTool},
+    super::{
+        AppData, Lens, Module,
+        agent_tools::{self, AgentTool},
+    },
     crate::{
         Data, Error,
         read::{Cx, Fields, Read},
@@ -103,12 +106,7 @@ impl Read for Agents {
                 return Err(cx.fail(format!("commands: two are named `{}`", command.name)));
             }
         }
-        let tools: Vec<AgentTool> = fields.get("tools")?.unwrap_or_default();
-        for (index, tool) in tools.iter().enumerate() {
-            if tools[..index].iter().any(|one| one.name == tool.name) {
-                return Err(cx.fail(format!("tools: two are named `{}`", tool.name)));
-            }
-        }
+        let tools = agent_tools::given(fields.get("tools")?.unwrap_or_default(), cx)?;
         Ok(Self {
             view: fields.get("view")?.unwrap_or(false),
             commands,

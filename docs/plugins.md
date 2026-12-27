@@ -283,6 +283,9 @@ return mod {
   time too, in a dialog: for what deletes, sends or spends.
 - `takes` names what the agent passes: words saying what it is, or `{ about =
   "...", type = "number", optional = true }`. The app refuses anything else.
+- Every chat pays for what your tools say of themselves: a mod gives up to 20,
+  each taking up to 16 values, with 8000 characters in all their names and
+  descriptions. More is your mod's error.
 - Answer within a minute, with `text` (up to 32 KB) or `error`. The answer may
   come later than the call, once your provider has one.
 - The mod itself is asked, never a copy of it a panel mounts. A chat has the
@@ -301,8 +304,9 @@ A plugin that does a job one is enough for says so:
 provides = ["memory"]
 ```
 
-As the user turns on a second one, the app says which is on already and asks
-whether to use only the new one, or keep both. [Memories](../examples/plugins/memories)
+As the user installs or turns on a second one, the app says which is on already
+and asks whether to use only the new one, or keep both. The new one does not run
+before they answer. [Memories](../examples/plugins/memories)
 provides `memory`.
 
 ## The time

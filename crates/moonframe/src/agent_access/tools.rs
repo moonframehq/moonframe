@@ -167,9 +167,9 @@ fn call(
     static NEXT: AtomicU64 = AtomicU64::new(1);
     presence::may_act(who)?;
     let given = moonframe_providers::from_json(args).map_err(|error| error.to_string())?;
-    let (of, wanted) = (name.clone(), tool.clone());
+    let of = name.clone();
     let (found, window) = windows.on(Which::Front, WAIT, move |app, _, _| {
-        app.agent_tool(&of, &wanted)
+        app.agent_tool(&of, &tool)
     })?;
     if found.asks {
         asked(windows, window, &name, &found, args)?;
@@ -184,9 +184,9 @@ fn call(
         of: name.clone(),
         tell,
     });
-    let of = name.clone();
+    let (of, who) = (name.clone(), who.to_owned());
     windows.on(Which::At(window), WAIT, move |app, _, cx| {
-        app.call_for_agent((&of, &tool), given, &id, found.asks, cx)
+        app.call_for_agent(&who, (&of, &found), (given, &id), found.asks, cx)
     })?;
     let told = told
         .recv_timeout(ANSWERS)

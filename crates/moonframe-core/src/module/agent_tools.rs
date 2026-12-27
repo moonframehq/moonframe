@@ -15,6 +15,12 @@ use {
 /// Longest name of a tool or of what one takes: some models' services refuse
 /// longer ones, once the plugin's name is before it.
 const MAX_NAME: usize = 32;
+/// Most tools one mod gives, and most each takes.
+const MAX_TOOLS: usize = 20;
+const MAX_TAKES: usize = 16;
+/// Most characters in the names and descriptions of one mod's tools: every
+/// chat pays for them, as for [`crate::MAX_BRIEF`].
+const MAX_WORDS: usize = 8000;
 
 /// What kind of value a tool takes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -67,6 +73,16 @@ pub struct AgentTool {
 }
 
 impl AgentTool {
+    /// How many characters its names and descriptions are.
+    fn words(&self) -> usize {
+        let takes = self.takes.iter();
+        [&self.name, &self.about]
+            .into_iter()
+            .chain(takes.flat_map(|(name, field)| [name, &field.about]))
+            .map(|text| text.chars().count())
+            .sum()
+    }
+
     /// `args` as the tool takes them, or what is wrong with them.
     pub(crate) fn args(&self, args: Data) -> Result<Data, String> {
         let given = match args {
@@ -94,6 +110,27 @@ impl AgentTool {
         }
         Ok(Data::Map(given))
     }
+}
+
+/// `tools`, all of one mod's, if every chat can be given them.
+pub(super) fn given(tools: Vec<AgentTool>, cx: &Cx) -> Result<Vec<AgentTool>, Error> {
+    if tools.len() > MAX_TOOLS {
+        return Err(cx.fail(format!("tools: up to {MAX_TOOLS}, not {}", tools.len())));
+    }
+    let mut words = 0;
+    for (index, tool) in tools.iter().enumerate() {
+        if tools[..index].iter().any(|one| one.name == tool.name) {
+            return Err(cx.fail(format!("tools: two are named `{}`", tool.name)));
+        }
+        words += tool.words();
+    }
+    if words > MAX_WORDS {
+        return Err(cx.fail(format!(
+            "tools: their names and descriptions are {words} characters, which every chat pays \
+             for; up to {MAX_WORDS}"
+        )));
+    }
+    Ok(tools)
 }
 
 fn named(name: &str, cx: &Cx) -> Result<(), Error> {
@@ -144,6 +181,9 @@ impl Read for AgentTool {
         let name: String = fields.need("name")?;
         named(&name, &cx.key("name"))?;
         let takes: BTreeMap<String, AgentToolField> = fields.get("takes")?.unwrap_or_default();
+        if takes.len() > MAX_TAKES {
+            return Err(cx.fail(format!("takes: up to {MAX_TAKES}, not {}", takes.len())));
+        }
         for field in takes.keys() {
             named(field, &cx.key("takes"))?;
         }

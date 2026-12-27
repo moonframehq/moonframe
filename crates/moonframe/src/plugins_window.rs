@@ -334,10 +334,10 @@ impl PluginsWindow {
         let title = listing.title.clone();
         let folders = self.folders.clone();
         self.change(listing.id(), title, None, cx, move |own, asked| {
-            plugins::install(own, &folders.shipped(), &listing, &|asks| {
-                wait_for_answer(asked, asks)
-            })?;
-            rivals::settle_installed(own, &folders, &listing.id(), asked)
+            let may = |asks| wait_for_answer(asked, asks);
+            rivals::settle_first(own, &folders, asked, |meets| {
+                plugins::install_with(own, &folders.shipped(), &listing, &may, meets)
+            })
         });
     }
 
@@ -364,12 +364,12 @@ impl PluginsWindow {
             },
         };
         let name = id.rsplit('/').next().unwrap_or(&id).to_owned();
-        let (folders, installed) = (self.folders.clone(), id.clone());
+        let folders = self.folders.clone();
         self.change(id, name, Some(address.clone()), cx, move |own, asked| {
-            plugins::install_address(own, &folders.shipped(), &address, &|asks| {
-                wait_for_answer(asked, asks)
-            })?;
-            rivals::settle_installed(own, &folders, &installed, asked)
+            let may = |asks| wait_for_answer(asked, asks);
+            rivals::settle_first(own, &folders, asked, |meets| {
+                plugins::install_address_with(own, &folders.shipped(), &address, &may, meets)
+            })
         });
     }
 

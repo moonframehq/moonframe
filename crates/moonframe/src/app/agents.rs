@@ -21,15 +21,17 @@ impl MoonframeApp {
         self.workspace.agent_tool(name, tool).cloned()
     }
 
-    /// Sends the mod `name` the call `id` of its `tool`, for an agent.
+    /// Sends the mod `name` the call `id` of its `tool`, for the agent of the
+    /// chat `who`, unless the user stopped it since.
     pub(crate) fn call_for_agent(
         &mut self,
-        (name, tool): (&str, &str),
-        args: Data,
-        id: &str,
+        who: &str,
+        (name, tool): (&str, &moonframe_core::AgentTool),
+        (args, id): (Data, &str),
         asked: bool,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        crate::presence::still_may_act(who)?;
         let msg = self.workspace.agent_call((name, tool), args, id, asked)?;
         self.deliver(name, msg, cx);
         Ok(())

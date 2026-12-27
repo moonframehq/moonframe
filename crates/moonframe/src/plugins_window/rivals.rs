@@ -3,7 +3,8 @@
 
 use {
     super::*,
-    std::{path::Path, sync::mpsc::Sender},
+    plugins::Meets,
+    std::{cell::RefCell, path::Path, sync::mpsc::Sender},
 };
 
 /// What the user picked.
@@ -24,8 +25,8 @@ impl PluginsWindow {
     }
 }
 
-/// Asks about the plugins that do the job of `id`, which is about to turn on
-/// or just did, and turns them off if the user wants it alone; the problem is
+/// Asks about the plugins that do the job of `id`, which is about to turn on,
+/// and turns them off if the user wants it alone; the problem is
 /// [`plugins::DECLINED`] when they want neither. Waits for the user: on a
 /// thread of its own.
 pub(super) fn settle(
@@ -40,25 +41,38 @@ pub(super) fn settle(
     }
     match ask(asked, rivals.clone()) {
         Some(Choice::Both) => Ok(()),
-        Some(Choice::Only) => (rivals.iter())
-            .try_for_each(|rival| plugins::set_enabled_with(own, shipped, &rival.id, false)),
+        Some(Choice::Only) => turn_off(own, shipped, &rivals),
         None => Err(plugins::DECLINED.to_owned()),
     }
 }
 
-/// [`settle`], of a plugin just installed, which goes again if the user wants
-/// neither.
-pub(super) fn settle_installed(
+/// [`settle`], of a plugin `install` adds: it asks before anything is there
+/// to run, and turns the others off once it is, so an install that fails
+/// leaves them on.
+pub(super) fn settle_first(
     own: &Path,
     folders: &Folders,
-    id: &str,
     asked: &mpsc::UnboundedSender<Asked>,
+    install: impl FnOnce(&Meets) -> Result<(), String>,
 ) -> Result<(), String> {
-    let settled = settle(own, &folders.plugins_on(), id, asked);
-    if settled.as_ref().is_err_and(|why| why == plugins::DECLINED) {
-        plugins::remove(own, id)?;
-    }
-    settled
+    let on = folders.plugins_on();
+    let off = RefCell::new(Vec::new());
+    let ask = |rivals: Vec<Rival>| match ask(asked, rivals.clone()) {
+        Some(Choice::Both) => true,
+        Some(Choice::Only) => {
+            *off.borrow_mut() = rivals;
+            true
+        },
+        None => false,
+    };
+    install(&Meets { on: &on, ask: &ask })?;
+    turn_off(own, &on, &off.borrow())
+}
+
+fn turn_off(own: &Path, shipped: &[PathBuf], rivals: &[Rival]) -> Result<(), String> {
+    rivals
+        .iter()
+        .try_for_each(|rival| plugins::set_enabled_with(own, shipped, &rival.id, false))
 }
 
 fn ask(asked: &mpsc::UnboundedSender<Asked>, rivals: Vec<Rival>) -> Option<Choice> {

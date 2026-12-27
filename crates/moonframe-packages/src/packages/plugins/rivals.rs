@@ -9,7 +9,12 @@
 //! would be given both, and what one keeps the other does not know.
 
 use {
-    super::{super::manifest, bundled::title_case, installed_with},
+    super::{
+        super::{Contents, manifest},
+        DECLINED, Plugin,
+        bundled::title_case,
+        installed_with,
+    },
     std::path::{Path, PathBuf},
 };
 
@@ -31,12 +36,38 @@ pub fn rivals(own: &Path, shipped: &[PathBuf], id: &str) -> Result<Vec<Rival>, S
         return Ok(Vec::new());
     };
     let jobs = manifest::plugin(folder)?.unwrap_or_default().provides;
-    if jobs.is_empty() {
-        return Ok(Vec::new());
+    Ok(beside(&plugins, id, &jobs))
+}
+
+/// Asked of a plugin before it is installed: once it is, it runs, and may
+/// already speak to a chat.
+pub struct Meets<'a> {
+    /// The plugins the app ships turned on.
+    pub on: &'a [PathBuf],
+    /// Given those that are on and do the same job; false installs nothing.
+    pub ask: &'a dyn Fn(Vec<Rival>) -> bool,
+}
+
+impl Meets<'_> {
+    /// Asks about what `contents`, to be installed in `own` as `id`, meets
+    /// there.
+    pub(super) fn agree(&self, own: &Path, id: &str, contents: &Contents) -> Result<(), String> {
+        if contents.provides.is_empty() {
+            return Ok(());
+        }
+        let met = beside(&installed_with(own, self.on)?, id, &contents.provides);
+        if met.is_empty() || (self.ask)(met) {
+            return Ok(());
+        }
+        Err(DECLINED.to_owned())
     }
+}
+
+/// Those of `plugins` that are on and do one of `jobs`, but for `id` itself.
+fn beside(plugins: &[Plugin], id: &str, jobs: &[String]) -> Vec<Rival> {
     let others = (plugins.iter())
         .filter(|one| one.id != id && one.enabled && !one.needed && one.problem.is_none());
-    Ok(others
+    others
         .filter_map(|one| {
             let meta = manifest::plugin(&one.folder).ok()??;
             let job = jobs.iter().find(|job| meta.provides.contains(job))?;
@@ -47,7 +78,7 @@ pub fn rivals(own: &Path, shipped: &[PathBuf], id: &str) -> Result<Vec<Rival>, S
                 job: job.clone(),
             })
         })
-        .collect())
+        .collect()
 }
 
 #[cfg(test)]
@@ -55,10 +86,10 @@ pub fn rivals(own: &Path, shipped: &[PathBuf], id: &str) -> Result<Vec<Rival>, S
 mod tests {
     use {
         super::{
-            super::{bundled, install, set_enabled_with},
+            super::{bundled, install, install_with, installed, set_enabled_with},
             *,
         },
-        std::fs,
+        std::{cell::Cell, fs},
     };
 
     fn plugin(dir: &Path, name: &str, manifest: &str) -> PathBuf {
@@ -98,6 +129,35 @@ mod tests {
         assert!(of("bundled/brain").is_empty());
         // One that is off hears of the one it would join.
         assert_eq!(of("bundled/memories").len(), 1);
+    }
+
+    #[test]
+    fn one_is_asked_about_before_it_is_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let own = dir.path().join("own");
+        let provides = "[plugin]\nprovides = ['memory']\n";
+        let on = [plugin(dir.path(), "memories", provides)];
+        let brain = [plugin(dir.path(), "brain", provides)];
+        let plain = [plugin(dir.path(), "plain", "[plugin]\n")];
+        let there = |id: &str| installed(&own).unwrap().iter().any(|one| one.id == id);
+        let add = |folders: &[PathBuf], says: bool| {
+            let asked = Cell::new(0);
+            let ask = |met: Vec<Rival>| {
+                asked.set(asked.get() + 1);
+                assert_eq!(met[0].id, "bundled/memories");
+                assert!(!there("bundled/brain"), "it could run before the answer");
+                says
+            };
+            let meets = Meets { on: &on, ask: &ask };
+            let done = install_with(&own, &[], &bundled(folders)[0], &|_| true, &meets);
+            (done, asked.get())
+        };
+        assert_eq!(add(&brain, false), (Err(DECLINED.to_owned()), 1));
+        assert!(!there("bundled/brain"));
+        // Nothing is left that would be in the way.
+        assert_eq!(add(&brain, true), (Ok(()), 1));
+        assert!(there("bundled/brain"));
+        assert_eq!(add(&plain, false), (Ok(()), 0));
     }
 
     #[test]

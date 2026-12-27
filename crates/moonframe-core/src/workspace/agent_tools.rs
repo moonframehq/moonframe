@@ -43,22 +43,25 @@ impl Workspace {
     }
 
     /// The message for the mod `name` when an agent calls `tool` with `args`:
-    /// it answers `call`. `asked` says the user said yes, which a tool that
-    /// asks is refused without.
+    /// it answers `call`. `tool` is as it was looked up, which the user may
+    /// have been asked about since: one that changed is refused. `asked` says
+    /// they said yes, which a tool that asks is refused without.
     pub fn agent_call(
         &self,
-        (name, tool): (&str, &str),
+        (name, tool): (&str, &AgentTool),
         args: Data,
         call: &str,
         asked: bool,
     ) -> Result<Data, String> {
-        let found = self.agent_tool(name, tool)?;
-        if found.asks && !asked {
-            return Err(format!("the user has to say yes to `{tool}` first"));
+        if self.agent_tool(name, &tool.name)? != tool {
+            return Err(format!("`{}` changed on the way: look again", tool.name));
+        }
+        if tool.asks && !asked {
+            return Err(format!("the user has to say yes to `{}` first", tool.name));
         }
         Ok(Data::map([
-            ("tool", tool.into()),
-            ("args", found.args(args)?),
+            ("tool", tool.name.as_str().into()),
+            ("args", tool.args(args)?),
             ("call", call.into()),
         ]))
     }

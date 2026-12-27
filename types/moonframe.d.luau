@@ -5692,12 +5692,14 @@ export type AgentToolField = string | {
 -- A tool of the mod's for the agents in the user's chats, under the plugin's
 -- name. A call arrives in `update` as `{ tool = name, args = { ... }, call =
 -- "..." }`; answer it with `app:answer` within a minute. Only of a plugin the
--- user gave `chats.tools`, or of a mod the app ships.
+-- user gave `chats.tools`, or of a mod the app ships. A mod gives up to 20, with
+-- 8000 characters in all their names and descriptions: every chat pays for them.
 export type AgentTool = {
 	-- a-z, 0-9 and _, up to 32 characters.
 	name: string,
 	-- What it does and when to use it, for the agent.
 	about: string,
+	-- Up to 16.
 	takes: { [string]: AgentToolField }?,
 	-- It changes nothing.
 	reads: boolean?,
