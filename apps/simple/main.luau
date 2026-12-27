@@ -525,8 +525,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 		state.shelf = true
 		return state, sends
 	elseif msg == "hide-window" or msg == "show-window" then
-		state.alone = msg == "hide-window"
-		state.history = false
+		state.alone, state.history = msg == "hide-window", false
 	elseif msg == "show-accounts" then
 		return state, { { to = "app:window", msg = { open = "settings-accounts" } } }
 	elseif msg == "tools-open" then
@@ -579,8 +578,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 		return state, if state.history and not state.shelf then { { to = "chat-history#list", msg = msg } } else nil
 	elseif msg.forget_all or type(msg.reply) == "string" and string.match(msg.reply, "^forgot:") then
 		local function one(id: string, window: number?): { any }
-			local _, sends = forget(state, id, window)
-			return sends
+			return (select(2, forget(state, id, window)))
 		end
 		return state, if msg.forget_all then many.start(msg.forget_all, one) else many.heard(msg, one, if state.history and not state.shelf then "chat-history#list" else nil)
 	elseif msg.reply == "home:recent" then
