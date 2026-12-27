@@ -224,7 +224,8 @@ fn shown(row: &Row) -> Value {
         shown["gone"] = json!(true);
     }
     if let Some(host) = &row.host {
-        shown["host"] = json!(host);
+        shown["host"] = json!(host.name);
+        shown["computer"] = json!(host.key);
     }
     if let Some(count) = row.count {
         shown["messages"] = json!(count);

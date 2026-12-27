@@ -4,6 +4,7 @@ use {
     crate::{
         LIMIT, MOST,
         apps::{self, App, Chat, Found, Id, Look, Root},
+        elsewhere::Host,
         find,
         repo::{self, Repo},
     },
@@ -85,7 +86,7 @@ pub(crate) struct Row {
     /// Its folder went away.
     pub(crate) gone: bool,
     /// The computer it was had on, if that is another.
-    pub(crate) host: Option<String>,
+    pub(crate) host: Option<Arc<Host>>,
     /// How many messages it has, where that was counted.
     pub(crate) count: Option<usize>,
 }
@@ -149,7 +150,7 @@ impl List {
             project: project(&chat.cwd),
             updated: one.updated,
             gone: one.host.is_none() && !Path::new(&chat.cwd).is_dir(),
-            host: one.host.as_ref().map(|host| host.name.clone()),
+            host: one.host.clone(),
             count: counted
                 .filter(|(at, _)| *at == one.updated)
                 .map(|(_, count)| *count),
@@ -158,11 +159,15 @@ impl List {
     }
 
     /// The chat `session` of the agent `app`, if it is one a list shows.
+    /// `app` is `<agent>@<computer>` for one copied from another.
     pub(crate) fn one(&mut self, app: &str, session: &str) -> Option<(Found, Chat)> {
+        let (app, computer) = app
+            .split_once('@')
+            .map_or((app, None), |(app, computer)| (app, Some(computer)));
         let mut found = self.found(|id| id == app);
+        found.retain(|one| one.host.as_ref().map(|host| host.key.as_str()) == computer);
         // Most say in their file's name whose they are: those are opened first.
-        // One had here goes before its copy from elsewhere.
-        found.sort_by_key(|one| (one.host.is_some(), !one.key.contains(session)));
+        found.sort_by_key(|one| !one.key.contains(session));
         found.into_iter().find_map(|one| {
             let chat = self.chat(&one).filter(|chat| chat.session == session)?;
             Some((one, chat))
@@ -193,8 +198,12 @@ impl List {
     /// words?, at? }`.
     pub(crate) fn read(&mut self, message: &Value) -> Result<Value, String> {
         let text = |key: &str| message["read"][key].as_str().unwrap_or_default();
+        let app = match text("computer") {
+            "" => text("app").to_owned(),
+            computer => format!("{}@{computer}", text("app")),
+        };
         let (one, _) = self
-            .one(text("app"), text("session"))
+            .one(&app, text("session"))
             .ok_or("This chat is no longer there.")?;
         let said = find::said(&one, &self.look(None));
         let at = message.get("at").and_then(Value::as_f64);

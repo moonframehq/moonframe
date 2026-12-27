@@ -51,7 +51,8 @@ impl App {
 
     fn copies(&self) -> usize {
         let copies = fs::read_dir(self.home.path().join("copies"));
-        copies.map_or(0, Iterator::count)
+        let folders = copies.into_iter().flatten().flatten();
+        folders.filter(|entry| entry.path().is_dir()).count()
     }
 }
 
@@ -109,6 +110,7 @@ fn another_computers_chats_are_copied_read_and_forgotten() {
         rows.iter()
             .all(|row| row["host"] == "The box" && row.get("gone").is_none())
     );
+    assert!(rows.iter().all(|row| row["computer"] == "_42ox"));
     let far = rows.iter().find(|row| row["session"] == "far").unwrap();
     assert_eq!(far["repo"], "Box:/srv/shop");
     assert_eq!(far["repo_name"], "shop on The box");
@@ -119,7 +121,7 @@ fn another_computers_chats_are_copied_read_and_forgotten() {
         .join("copies/host-_42ox/claude/-srv-shop/far.jsonl");
     assert!(!fs::read_to_string(copy).unwrap().contains("hidden output"));
 
-    let open = json!({ "read": { "app": "opencode", "session": "open-1" } });
+    let open = json!({ "read": { "app": "opencode", "session": "open-1", "computer": "_42ox" } });
     let said = app.ask(open);
     assert_eq!(said["messages"][1]["text"], "Groceries rose.");
     let learned =
@@ -131,7 +133,8 @@ fn another_computers_chats_are_copied_read_and_forgotten() {
     );
 
     // Only here can one be carried on, and only those here are offered.
-    let on = app.ask(json!({ "carry_on": { "app": "claude", "session": "far" } }));
+    let on =
+        app.ask(json!({ "carry_on": { "app": "claude", "session": "far", "computer": "_42ox" } }));
     assert_eq!(on["ok"], false);
     assert_eq!(app.ask(json!({ "list": true }))["rows"], json!([]));
 
@@ -234,4 +237,112 @@ fn two_computers_chats_of_one_id_are_told_apart() {
     ]);
     let on = app.ask(json!({ "carry_on": { "app": "opencode", "session": "open-1" } }));
     assert_eq!(on["ok"], true, "{on}");
+
+    // What was said since in one is not in the other.
+    database
+        .execute("DELETE FROM part WHERE id = 'p2'", [])
+        .unwrap();
+    let read = |app: &mut App, computer: Value| {
+        let chat = json!({ "app": "opencode", "session": "open-1", "computer": computer });
+        app.ask(json!({ "read": chat }))["count"].clone()
+    };
+    assert_eq!(read(&mut app, Value::Null), 1);
+    assert_eq!(read(&mut app, json!("_42ox")), 2);
+    let counts = app.ask(json!({ "count": ["opencode:open-1", "opencode@_42ox:open-1"] }));
+    assert_eq!(counts["ok"], true, "{counts}");
+}
+
+#[test]
+fn a_database_that_cannot_be_read_leaves_the_last_copy() {
+    let there = home();
+    let mut app = app(there.path());
+    app.ask(json!({ "import": "Box" }));
+    let database = there.path().join(".local/share/opencode/opencode.db");
+    fs::write(database, "SQLite format 3\0 but nothing of one").unwrap();
+    let failed = app.ask(json!({ "import": "Box" }));
+    assert_eq!(failed["ok"], false);
+    let why = failed["error"].as_str().unwrap();
+    assert!(why.contains("could not be read"), "{why}");
+    let found = app.ask(json!({ "find": true }));
+    assert_eq!(found["total"], 6);
+}
+
+#[test]
+fn two_apps_do_not_copy_from_one_computer_at_once() {
+    let there = home();
+    let mut app = app(there.path());
+    app.ask(json!({ "import": "Box" }));
+    let copies = app.home.path().join("copies");
+    // As another app does while it copies.
+    let other = fs::File::open(copies.join("host-_42ox.lock")).unwrap();
+    other.try_lock().unwrap();
+    for message in [json!({ "import": "Box" }), json!({ "forget": "Box" })] {
+        let refused = app.ask(message);
+        assert_eq!(refused["ok"], false);
+        assert!(refused["error"].as_str().unwrap().contains("being copied"));
+    }
+    drop(other);
+    assert_eq!(app.ask(json!({ "find": true }))["total"], 6);
+
+    // One that died in the middle of the swap had moved the copy away.
+    fs::rename(copies.join("host-_42ox"), copies.join("host-_42ox.old")).unwrap();
+    let settings = json!({});
+    let found = Elsewhere::new(copies.clone(), &settings);
+    assert_eq!(found.hosts()["hosts"][0]["chats"], 6);
+    assert!(!copies.join("host-_42ox.old").exists());
+}
+
+#[test]
+fn only_what_was_said_is_sent() {
+    let there = home();
+    let part = |kind: &str| json!({ "type": kind, "text": "seen", "thinking": "hidden", "input": "hidden", "content": "hidden" });
+    let mixed = json!({ "type": "assistant", "cwd": PROJECT, "message": { "content": [part("thinking"), part("text"), part("tool_use")] } });
+    let typed = json!({ "type": "user", "cwd": PROJECT, "message": { "content": "Mind the \u{d7ff} gap" }, "toolUseResult": "hidden" });
+    write(
+        there.path(),
+        ".claude/projects/-srv-shop/mixed.jsonl",
+        &format!("{typed}\n{mixed}\n"),
+        1,
+    );
+    let gemini = json!({ "sessionId": "old", "kind": "main", "messages": [
+        { "type": "user", "content": "Plan a week" },
+        { "type": "gemini", "content": "Monday first.", "toolCalls": ["hidden"], "thoughts": ["hidden"] },
+    ] });
+    write(
+        there.path(),
+        ".gemini/tmp/shop/chats/session-1-old.json",
+        &gemini.to_string(),
+        1,
+    );
+    // The project was made over a year ago, its chat today.
+    write(
+        there.path(),
+        ".gemini/tmp/shop/.project_root",
+        PROJECT,
+        400 * 24 * 60,
+    );
+    let mut app = app(there.path());
+    let copied = app.ask(json!({ "import": "Box" }));
+    assert_eq!(copied["hosts"][0]["chats"], 8, "{copied}");
+    let read = |app: &mut App, agent: &str, session: &str| {
+        let chat = json!({ "app": agent, "session": session, "computer": "_42ox" });
+        let page = app.ask(json!({ "read": chat }));
+        column(&json!({ "rows": page["messages"] }), "text")
+    };
+    assert_eq!(read(&mut app, "claude", "mixed"), [
+        "Mind the \u{d7ff} gap",
+        "seen"
+    ]);
+    assert_eq!(read(&mut app, "gemini", "old"), [
+        "Plan a week",
+        "Monday first."
+    ]);
+    let copy = app.home.path().join("copies/host-_42ox");
+    for file in [
+        "claude/-srv-shop/mixed.jsonl",
+        "gemini/shop/chats/session-1-old.json",
+    ] {
+        let kept = fs::read_to_string(copy.join(file)).unwrap();
+        assert!(!kept.contains("hidden"), "{kept}");
+    }
 }

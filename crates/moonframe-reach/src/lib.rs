@@ -18,5 +18,5 @@ mod ssh_config;
 pub use {
     known::{Computers, machines, saved, saved_machine},
     machine::{Fault, MARK, Machine, NO_PROGRAM, after_mark},
-    sheprd_client::ScriptLimits,
+    sheprd_client::{ScriptLimits, shell_quote},
 };

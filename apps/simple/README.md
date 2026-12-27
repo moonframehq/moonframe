@@ -184,8 +184,8 @@ whose agent is signed out offers the same sign-in over its message box.
   `~/.ssh/config` names. **Import** copies the last year's chats with the same
   agents from one, only what was said and not what tools answered, to
   `~/.local/state/moonframe/past-elsewhere/`. It only reads there,
-  connects only when you press it, and needs `sqlite3` or Python 3 on
-  that computer for OpenCode. The chats are then learned from as those here
+  connects only when you press it, and needs Python 3 on
+  that computer. The chats are then learned from as those here
   are, and show in the window of all your chats; the bin deletes the copy
   (`components/learn-computers.luau`).
 - **Choose Myself**, in the same dialog, goes over up to 20 chats of the last

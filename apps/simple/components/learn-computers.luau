@@ -4,7 +4,7 @@
 
 local icon_button = use "icon-button"
 
-type Host = { id: string, name: string, state: string, chats: number?, agents: { string }?, unread: { string }?, age: string?, error: string? }
+type Host = { id: string, name: string, state: string, chats: number?, agents: { string }?, age: string?, error: string? }
 
 type State = { hosts: { Host } }
 
@@ -30,10 +30,6 @@ local function detail(host: Host): (string, any)
 	end
 	if host.age then
 		table.insert(said, if host.age == "now" then "copied just now" else `copied {host.age}{if string.find(host.age, "^%d") then " ago" else ""}`)
-	end
-	local unread = host.unread or {}
-	if #unread > 0 then
-		table.insert(said, `{table.concat(unread, ", ")} can't be read without sqlite3 or Python 3 there`)
 	end
 	return table.concat(said, " · "), "muted"
 end

@@ -1,4 +1,4 @@
-//! What another computer told (`tell.sh`), kept here as its agents keep their
+//! What another computer told (`tell.py`), kept here as its agents keep their
 //! chats there. That computer is not trusted: it says which files there are,
 //! never where they go, and how much it may bring is bounded.
 
@@ -8,7 +8,7 @@ use {
     rusqlite::{Connection, params},
     serde_json::{Value, json},
     std::{
-        collections::HashMap,
+        collections::HashSet,
         fs::{self, File},
         io::{BufRead, BufReader, BufWriter, Read, Write},
         path::{Path, PathBuf},
@@ -22,26 +22,19 @@ const MOST: u64 = 2 << 30;
 const FILES: usize = 50_000;
 const LINE: u64 = 2 << 20;
 
-/// What it said of itself.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub(super) struct Told {
-    pub(super) home: String,
-    /// The agents whose chats could not be read there.
-    pub(super) unread: Vec<App>,
-}
-
 /// Where the lines that come now go.
 enum Goes {
     File(BufWriter<File>, u64),
-    Rows(u8),
+    Rows,
     Nowhere,
 }
 
-/// Unpacks `told`, the compressed answer, into the empty folder `dir`.
-pub(super) fn unpack(told: impl Read, dir: &Path, stopped: &AtomicBool) -> Result<Told, String> {
+/// Unpacks `told`, the compressed answer, into the empty folder `dir`, and
+/// answers the home folder there.
+pub(super) fn unpack(told: impl Read, dir: &Path, stopped: &AtomicBool) -> Result<String, String> {
     let failed = |error: std::io::Error| format!("what it sent could not be kept: {error}");
     let mut lines = BufReader::new(GzDecoder::new(told).take(MOST));
-    let mut about = Told::default();
+    let mut home = String::new();
     let (mut to, mut files, mut line) = (Goes::Nowhere, 0, Vec::new());
     let mut chats = Chats::new(dir);
     loop {
@@ -68,7 +61,7 @@ pub(super) fn unpack(told: impl Read, dir: &Path, stopped: &AtomicBool) -> Resul
                     file.write_all(row).map_err(failed)?;
                     file.write_all(b"\n").map_err(failed)?;
                 },
-                Goes::Rows(version) => chats.row(*version, row)?,
+                Goes::Rows => chats.row(row)?,
                 Goes::Nowhere => {},
             }
             continue;
@@ -79,16 +72,10 @@ pub(super) fn unpack(told: impl Read, dir: &Path, stopped: &AtomicBool) -> Resul
         match kind {
             "end" => {
                 chats.close()?;
-                return Ok(about);
+                return Ok(home);
             },
-            "home" => about.home = rest.to_owned(),
-            "unread" => about.unread.extend(App::of(rest)),
-            "rows" => {
-                let version = rest
-                    .strip_prefix("opencode ")
-                    .and_then(|said| said.parse().ok());
-                to = version.map_or(Goes::Nowhere, Goes::Rows);
-            },
+            "home" => home = rest.to_owned(),
+            "rows" if rest == "opencode" => to = Goes::Rows,
             "file" => {
                 files += 1;
                 if files > FILES {
@@ -155,8 +142,8 @@ fn close(to: Goes) -> std::io::Result<()> {
 struct Chats {
     path: PathBuf,
     database: Option<Connection>,
-    /// The version each chat was told of by, the newer first.
-    known: HashMap<String, u8>,
+    /// Those told of.
+    known: HashSet<String>,
     said: i64,
 }
 
@@ -165,21 +152,21 @@ impl Chats {
         Self {
             path: dir.join(App::OpenCode.id()).join("opencode.db"),
             database: None,
-            known: HashMap::new(),
+            known: HashSet::new(),
             said: 0,
         }
     }
 
-    fn row(&mut self, version: u8, row: &[u8]) -> Result<(), String> {
+    fn row(&mut self, row: &[u8]) -> Result<(), String> {
         // One that does not read is left out, as in any agent's files.
         let Ok(row) = serde_json::from_slice::<Value>(row) else {
             return Ok(());
         };
-        self.add(version, &row)
+        self.add(&row)
             .map_err(|error| format!("what it sent could not be kept: {error}"))
     }
 
-    fn add(&mut self, version: u8, row: &Value) -> rusqlite::Result<()> {
+    fn add(&mut self, row: &Value) -> rusqlite::Result<()> {
         if self.database.is_none() {
             self.database = Some(open(&self.path)?);
         }
@@ -187,29 +174,20 @@ impl Chats {
             return Ok(());
         };
         if let Some(chat) = row["chat"].as_str() {
-            if self.known.contains_key(chat) {
+            if !self.known.insert(chat.to_owned()) {
                 return Ok(());
             }
-            self.known.insert(chat.to_owned(), version);
             let (cwd, title) = (
                 row["cwd"].as_str().unwrap_or_default(),
                 row["title"].as_str(),
             );
-            // Zero or one, as SQLite says it.
-            let hidden = (row["hidden"] != 0).then_some(1);
             database
-                .prepare_cached("INSERT INTO session_v2 VALUES (?1, NULL, ?2, ?3, ?4, ?5)")?
-                .execute(params![
-                    chat,
-                    cwd,
-                    title,
-                    row["at"].as_i64().unwrap_or(0),
-                    hidden
-                ])?;
+                .prepare_cached("INSERT INTO session_v2 VALUES (?1, NULL, ?2, ?3, ?4, NULL)")?
+                .execute(params![chat, cwd, title, row["at"].as_i64().unwrap_or(0)])?;
         } else if let (Some(chat), Some(text)) = (row["in"].as_str(), row["text"].as_str())
-            && self.known.get(chat) == Some(&version)
+            && self.known.contains(chat)
         {
-            let (kind, data) = if row["user"] == 1 {
+            let (kind, data) = if row["user"] == true {
                 ("user", json!({ "text": text }))
             } else {
                 let text = json!({ "type": "text", "text": text });
@@ -261,7 +239,7 @@ mod tests {
         flate2::{Compression, write::GzEncoder},
     };
 
-    fn told(text: &str) -> (tempfile::TempDir, Result<Told, String>) {
+    fn told(text: &str) -> (tempfile::TempDir, Result<String, String>) {
         let mut packed = GzEncoder::new(Vec::new(), Compression::fast());
         packed.write_all(text.as_bytes()).unwrap();
         let dir = tempfile::tempdir().unwrap();
@@ -281,12 +259,9 @@ mod tests {
             "home /home/me\nfile claude 100 -work/a.jsonl\n\t{\"a\":1}\n\t\tfile x\nfile claude 1 \
              ../../out.jsonl\n\tno\nfile claude 1 /out.jsonl\n\tno\nfile nobody 1 a/b\n\tno\nfile \
              opencode 1 opencode.db\n\tno\nfile claude 1 a/..\\..\\b\n\tno\nfile claude 1 \
-             -work/a.jsonl\n\tagain\nunread opencode\nend\n",
+             -work/a.jsonl\n\tagain\nend\n",
         );
-        assert_eq!(found.unwrap(), Told {
-            home: "/home/me".to_owned(),
-            unread: vec![App::OpenCode],
-        });
+        assert_eq!(found.unwrap(), "/home/me");
         let kept = dir.path().join("in/claude/-work/a.jsonl");
         assert_eq!(fs::read_to_string(&kept).unwrap(), "{\"a\":1}\n\tfile x\n");
         let changed = fs::metadata(&kept).unwrap().modified().unwrap();

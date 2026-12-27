@@ -45,17 +45,19 @@
 //!
 //! The chats had on another of the user's computers are copied from it when
 //! asked, and only then is it reached (see `elsewhere`):
-//! - `{ hosts = true }`: `{ hosts = { { id, name, state, chats?, agents?, unread?,
-//!   at?, age?, error? } } }`, the computers saved in Sheprd, those the user's SSH
+//! - `{ hosts = true }`: `{ hosts = { { id, name, state, chats?, agents?, at?,
+//!   age?, error? } } }`, the computers saved in Sheprd, those the user's SSH
 //!   configuration names, and those of `[settings] machines`. `state` is `"new"`,
-//!   `"copying"` or `"copied"`; `unread` are agents whose chats could not be read
-//!   there, for want of `sqlite3` or Python;
+//!   `"copying"` or `"copied"`. That computer needs Python 3;
 //! - `{ import = id }` copies the last year's from one, in place of the copy
 //!   before; answered as `hosts` is, once it is done;
 //! - `{ forget = id }` deletes the copy.
 //!
 //! `find`, `count`, `read` and `gather` then go through those chats too, and a
-//! row has `host`, its computer's name. `list` and `carry_on` do not.
+//! row has `host`, its computer's name, and `computer`, which tells it from the
+//! others: a chat may be on two. `read = { app, session, computer }` reads that
+//! one, and its id for `count`, and in what `gather` tells, is
+//! `<app>@<computer>:<session>`. `list` and `carry_on` do not.
 //! `[settings] elsewhere = true` turns on all but the `machines`.
 //!
 //! Nothing read here is written anywhere, and the agents' files are never changed.
@@ -79,7 +81,6 @@ mod text;
 pub use text::{content, typed};
 
 use {
-    apps::{Chat, Found},
     elsewhere::Elsewhere,
     find::{Count, Find, Step},
     gather::Gather,
@@ -442,14 +443,14 @@ impl Reader {
             Some("carry_on") => {
                 let text = |key: &str| message["carry_on"][key].as_str().unwrap_or_default();
                 let (app, session) = (text("app"), text("session"));
+                if app.contains('@') || !text("computer").is_empty() {
+                    let why = "This chat was had on another computer: go on with it there.";
+                    return reply(host, &question, Err(why.to_owned()));
+                }
                 let found = list
                     .one(app, session)
                     .ok_or("This chat is no longer there.");
-                let here = |(one, chat): (Found, Chat)| match one.host {
-                    None => Ok(chat),
-                    Some(_) => Err("This chat was had on another computer: go on with it there."),
-                };
-                let told = found.and_then(here).map(|chat| {
+                let told = found.map(|(_, chat)| {
                     let chat =
                         json!({ "app": app, "session": session, "cwd": chat.cwd, "title": chat.title });
                     let ask = moonframe_providers::from_json(&json!({ "carry_on": chat }));
