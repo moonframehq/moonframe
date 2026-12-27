@@ -4,7 +4,9 @@
 
 local crew_face = use "crew-face"
 
-type State = { crew: any, chat: string?, look: string? }
+-- `chat` is the one the window shows, `panel` the one an app's panel shows over
+-- it.
+type State = { crew: any, chat: string?, panel: string?, look: string? }
 
 local LOOKS = { { id = "line", label = "Line" }, { id = "round", label = "Round" }, { id = "pixel", label = "Pixel" } }
 
@@ -21,7 +23,7 @@ return mod<<State>> {
 	region = "chat",
 	title = "Crew card",
 	guarded = "package",
-	subscribe = { "simple/chats" },
+	subscribe = { "simple/chats", "shell/panel-chat" },
 
 	styles = {
 		[".crew-card"] = { background = "card", border = "all", border_color = "border", radius = 12, padding = 14, gap = 12 },
@@ -39,6 +41,8 @@ return mod<<State>> {
 			return state
 		elseif msg.topic == "simple/chats" then
 			state.chat = msg.value and msg.value.current
+		elseif msg.topic == "shell/panel-chat" then
+			state.panel = msg.value or nil
 		elseif msg.crew then
 			state.crew = msg.crew
 		elseif msg.look then
@@ -49,12 +53,13 @@ return mod<<State>> {
 
 	view = function(state)
 		local crew = state.crew or {}
-		local member = of(crew.proposed, state.chat)
+		local chat = state.panel or state.chat
+		local member = of(crew.proposed, chat)
 		if not member then
 			return ui.row {}
 		end
 		local look = if crew.picked then crew.look else state.look or crew.look
-		local again = of(crew.members, state.chat) ~= nil
+		local again = of(crew.members, chat) ~= nil
 		local looks: { any } = {}
 		for _, one in if crew.picked then {} else LOOKS do
 			table.insert(looks, ui.column {

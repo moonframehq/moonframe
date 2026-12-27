@@ -5,6 +5,7 @@
 use {
     super::{
         plugin_packages::{data, host, sent, state, words},
+        simple_plugins::sized,
         *,
     },
     crate::{Action, AppLayer, Grants, Roots, SHELL},
@@ -408,4 +409,50 @@ fn a_member_whose_chat_went_while_crew_was_off_goes_too() {
     ws.send("provider:chat", SHELL, data(answer(true)));
     fine(&ws);
     assert_eq!(list(&told(&ws), "members"), 0);
+}
+
+/// An app's panel shows its own chat over the one the window has open: the
+/// card there is about the panel's.
+#[test]
+fn in_an_app_s_panel_the_card_is_about_that_chat() {
+    let app = "return mod {
+        tab = { title = 'Desk', props = { app = true } },
+        view = function() return ui.text 'desk' end,
+    }";
+    let (user, mut ws) = launch(&Memory::default());
+    write(user.path(), "mods/window-2/main.luau", app);
+    ws.reload();
+    sized(&mut ws, 1100, 700);
+    let chat = |id: &str, number: u32| {
+        json!({
+            "id": id, "owner": SHELL, "cwd": format!("/mods/window-{number}"),
+            "status": "live", "view": { "status": "idle" },
+        })
+    };
+    let chats = json!({
+        "available": true, "chats": [chat("a", 1), chat("b", 2)],
+        "bar": { "kept": ["window-2"] },
+    });
+    host(&mut ws, "chat", chats);
+    propose(&mut ws, &garden());
+    let mut plants = garden();
+    plants["name"] = "Plants".into();
+    assert!(run(&mut ws, "propose_crew", Some(&format!("2:b {plants}"))));
+    show(&mut ws);
+    assert!(words(&ws, CARD).contains("Add Garden to your crew?"));
+
+    ws.send(SHELL, SHELL, data(json!({ "activity": "window-2" })));
+    ws.send(SHELL, "app-chat#app-chat", "side".into());
+    fine(&ws);
+    let card = words(&ws, CARD);
+    assert!(card.contains("Add Plants to your crew?"), "{card}");
+    ws.send(SHELL, "app-chat#app-chat", "close".into());
+    fine(&ws);
+    assert!(words(&ws, CARD).contains("Add Garden to your crew?"));
+    // The same as the app itself is left.
+    ws.send(SHELL, "app-chat#app-chat", "side".into());
+    assert!(words(&ws, CARD).contains("Plants"));
+    ws.send(SHELL, SHELL, data(json!({ "activity": "window-2" })));
+    show(&mut ws);
+    assert!(words(&ws, CARD).contains("Garden"));
 }

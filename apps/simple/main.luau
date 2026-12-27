@@ -559,6 +559,8 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg.keep or msg.drop then
 		if msg.drop == state.app then state.app = nil end
 		return state, { { to = "provider:chat", msg = { keep_app = msg.keep, drop_app = msg.drop } } }
+	elseif msg.panel_chat ~= nil then
+		return state, { { to = "topic:shell/panel-chat", msg = msg.panel_chat } }
 	elseif msg.app_chat then
 		state.app = nil
 		return state, open(state, msg.app_chat, true)

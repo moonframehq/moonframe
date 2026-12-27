@@ -415,6 +415,8 @@ its own with `region`:
 A plugin reads what Simple's providers share, as any mod, but of your chats it
 sees only the list, and can hear which one is shown on `simple/chats` (below).
 It can't message the shell or a chat.
+In an app's panel, `chat` is over the panel's own chat: hear `shell/panel-chat`,
+the `id` of that chat, or `false` while no panel shows one, and go by it first.
 [Crew](../../examples/plugins/crew) draws in both `home` and `chat`: chats you
 keep to look after one thing each, as faces that say who needs you.
 

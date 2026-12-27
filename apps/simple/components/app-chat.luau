@@ -21,6 +21,7 @@
 -- app is shown, so one shown before holds none that works for the next.
 
 local icon_button = use "icon-button"
+local panel_chat = use "panel-chat"
 local simple_chat = use "simple-chat"
 
 type Show = "side" | "full"
@@ -45,6 +46,8 @@ type State = {
 	-- closes or another app shows, until it says it started, or the message
 	-- would be lost.
 	pending: { [string]: string },
+	-- The chat the panel shows, as last told.
+	over: string?,
 	-- What the app shown must send as `key`: a new one each launch, never on a topic.
 	key: string,
 }
@@ -224,6 +227,8 @@ return component {
 		local open = props.open
 		local sends = if open and state.open[open.id] then load(state, chat_of(state, open), false) else {}
 		table.insert(sends, told(state, props))
+		-- The topic keeps what the last launch said.
+		table.insert(sends, { to = "parent", msg = { panel_chat = false } })
 		return state, sends
 	end,
 
@@ -236,6 +241,14 @@ return component {
 			sends = show(state, props, if msg == "close" then false else msg, true)
 		elseif type(msg) ~= "table" then
 			return nil, nil
+		elseif type(msg.panel_chat) == "string" then
+			-- One that goes may say so after the next has come.
+			if msg.shown then
+				state.over = msg.panel_chat
+			elseif state.over == msg.panel_chat then
+				state.over = nil
+			end
+			return state, { { to = "parent", msg = { panel_chat = state.over or false } } }
 		elseif msg.topic == "simple/app-chat" then
 			sends = asked(state, props, msg.value)
 		elseif type(msg.sending) == "string" then
@@ -287,6 +300,7 @@ return component {
 			return ui.hsplit { id = "app-chat-split", ui.pane { gap = "none", shown or ui.column { grow = true } }, hidden }
 		end
 		local full = how == "full"
+		local chat = chat_of(state, open)
 		local head = ui.row {
 			class = "app-chat-head",
 			height = 36,
@@ -307,6 +321,8 @@ return component {
 			gap = "none",
 			head,
 			talk(app or {}, state, open, state.context),
+			-- What packages draw over its message box is about this chat.
+			chat and panel_chat { id = `panel-{chat.chat}`, chat = chat.chat },
 		}
 		-- The app stays drawn under the panel over it, so it keeps where it was.
 		return ui.hsplit {
