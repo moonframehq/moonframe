@@ -2681,6 +2681,9 @@ return mod {
 
 - An item sends `msg` to the shell, or to `to`, as a click from the shell
   would, or runs an app `command`. `"-"` is a separator.
+- `hidden = true` leaves the item out of the menu bar and keeps its `shortcut`:
+  for a key whose button is already in the window. It works in a text field
+  too, where a mod's `keys` do not.
 - `checked = { key = value }` ticks the item while the shell's state has
   those values, as a choice the shell keeps changes (`checked = true`
   always): `{ label = "Grid", msg = { layout = "grid" }, checked = { layout = "grid" } }`.

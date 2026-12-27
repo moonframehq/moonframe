@@ -42,3 +42,40 @@ fn a_providers_data_ticks_the_menu_at_once(cx: &mut TestAppContext) {
     });
     assert!(checked(&mut window));
 }
+
+/// A shell whose text field has focus, and an item the bar does not list.
+const HIDDEN: &str = r#"
+return mod {
+    init = function() return { log = "" } end,
+    menus = { { title = "View", items = {
+        { label = "Earlier", msg = "earlier", shortcut = "secondary-y", hidden = true },
+    } } },
+    update = function(state, msg)
+        logged(state, msg)
+    end,
+    view = function(state) return shell(state, ui.input { id = "ask", focus = true }) end,
+}"#;
+
+#[gpui_kit::test]
+fn a_hidden_items_key_runs_in_a_text_field(cx: &mut TestAppContext) {
+    let mut window = open(cx, HIDDEN);
+    let listed = window.app.read_with(window.cx, |app, _| {
+        let menus = app.workspace.menus();
+        menus
+            .iter()
+            .map(|menu| crate::actions::shell_items(menu).len())
+            .sum::<usize>()
+    });
+    assert_eq!(listed, 0);
+    let app = window.app.clone();
+    let typing = window
+        .cx
+        .update(|window, cx| app.read(cx).inputs.any_focused(window, cx));
+    assert!(typing);
+    window.keys(if cfg!(target_os = "macos") {
+        "cmd-y"
+    } else {
+        "ctrl-y"
+    });
+    assert_eq!(window.log(), "|earlier");
+}

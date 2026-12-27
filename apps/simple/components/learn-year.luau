@@ -930,8 +930,9 @@ return component {
 				watch = simple_once { id = `stuck-{state.seq}-{state.turn}`, msg = { stuck = stuck, turn = state.turn } }
 			end
 		end
+		-- Floats, open or not: the bar would put a gap around it.
 		if not state.open then
-			return ui.row { width = 0, shrink = false, watch }
+			return ui.row { float = "top-left", width = 0, shrink = false, watch }
 		end
 		local title, icon = "Learn from my past chats", "brain"
 		local body: { any }, buttons: { any } = {}, {}
@@ -975,6 +976,7 @@ return component {
 			table.insert(body, small(state.problem, "warning"))
 		end
 		return ui.row {
+			float = "top-left",
 			width = 0,
 			shrink = false,
 			watch,
