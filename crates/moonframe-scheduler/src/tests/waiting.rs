@@ -62,9 +62,10 @@ impl Chat {
         Ok(found)
     }
 
-    /// Gives the conversation its oldest waiting wake, as Simple does, and has
-    /// the turn end at once. The hour that wake was queued in.
-    fn wake(&mut self, now: i64) -> Result<Option<i64>> {
+    /// Authorizes the oldest wake if it waits, as Simple does before it sends
+    /// one: the delivery, and the receipt that says its turn started. None
+    /// where nothing waits, or the day's wakes are spent.
+    fn authorize(&mut self, now: i64) -> Result<Option<(V, V)>> {
         let (receiver, binding, revision) = (
             self.receiver.clone(),
             self.binding.clone(),
@@ -85,12 +86,22 @@ impl Chat {
             Err(error) if error.to_string() == "rate_limited" => return Ok(None),
             Err(error) => return Err(error),
         };
-        let mut receipt = json!({"receiver_id":receiver,"delivery_id":d["delivery_id"],
+        let started = json!({"receiver_id":receiver,"delivery_id":d["delivery_id"],
             "dispatch_id":given["dispatch_id"],"state":"started","turn_id":"t"});
+        Ok(Some((d.clone(), started)))
+    }
+
+    /// Wakes the conversation, whose turn ends at once. The hour that wake was
+    /// queued in.
+    fn wake(&mut self, now: i64) -> Result<Option<i64>> {
+        let Some((d, mut receipt)) = self.authorize(now)? else {
+            return Ok(None);
+        };
+        let s = at(&self.db, now);
         s.receiver("receiver_receipt", &receipt, "g")?;
         receipt["state"] = json!("completed");
         s.receiver("receiver_receipt", &receipt, "g")?;
-        let queued = clock::instant(text(d, "deadline"))? - 86400;
+        let queued = clock::instant(text(&d, "deadline"))? - 86400;
         Ok(Some((queued - MIDNIGHT) / HOUR))
     }
 }
@@ -114,24 +125,38 @@ fn a_wake_that_starts_is_the_newest_one_due() -> Result<()> {
 }
 
 #[test]
-fn a_replaced_wake_says_so_and_one_under_way_is_left() -> Result<()> {
+fn a_replaced_wake_says_so() -> Result<()> {
     let mut chat = Chat::new(&json!({}))?;
     chat.at(MIDNIGHT + 3 * HOUR)?;
     chat.at(MIDNIGHT + 4 * HOUR)?;
-    let waiting = chat.in_state(DeliveryState::Pending)?;
-    assert_eq!(waiting.len(), 1);
+    assert_eq!(chat.in_state(DeliveryState::Pending)?.len(), 1);
     let replaced = chat.in_state(DeliveryState::Canceled)?;
     assert_eq!(replaced.len(), 1);
     assert_eq!(replaced[0]["reason"], "Replaced by a newer run");
+    Ok(())
+}
 
-    // Once authorized, the conversation may have it: only its receipts end it.
-    let mut under_way = waiting[0].clone();
-    under_way["state"] = DeliveryState::Started.into();
-    let key = text(&under_way, "delivery_id").to_owned();
-    at(&chat.db, MIDNIGHT + 4 * HOUR).put("delivery", &key, &under_way, None)?;
-    chat.at(MIDNIGHT + 5 * HOUR)?;
-    assert_eq!(chat.in_state(DeliveryState::Started)?.len(), 1);
+#[test]
+fn a_wake_the_conversation_may_have_is_left() -> Result<()> {
+    // Every minute, so that a newer run comes while one is under way.
+    let mut chat = Chat::new(&json!({"trigger":{"seconds":60}}))?;
+    let (d, started) = chat
+        .authorize(MIDNIGHT + 60)?
+        .context("nothing to authorize")?;
+    // Its time to start is 15 seconds, and its receipt has 60 more.
+    chat.at(MIDNIGHT + 120)?;
+    let authorized = chat.in_state(DeliveryState::Authorized)?;
+    assert_eq!(authorized.len(), 1);
+    assert_eq!(authorized[0]["delivery_id"], d["delivery_id"]);
+
+    at(&chat.db, MIDNIGHT + 120).receiver("receiver_receipt", &started, "g")?;
+    chat.at(MIDNIGHT + 180)?;
+    let running = chat.in_state(DeliveryState::Started)?;
+    assert_eq!(running.len(), 1);
+    assert_eq!(running[0]["delivery_id"], d["delivery_id"]);
+    // Behind it, the second run's wake gave way to the third's.
     assert_eq!(chat.in_state(DeliveryState::Pending)?.len(), 1);
+    assert_eq!(chat.in_state(DeliveryState::Canceled)?.len(), 1);
     Ok(())
 }
 

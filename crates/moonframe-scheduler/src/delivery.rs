@@ -92,36 +92,22 @@ impl Store<'_> {
         Ok(())
     }
 
-    pub fn cancel_unissued(&self, field: &str, key: &str) -> Result<()> {
+    /// Withdraws what no receiver may have submitted yet, saying why if there
+    /// is a `reason`.
+    pub fn cancel_unissued(&self, field: &str, key: &str, reason: Option<&str>) -> Result<()> {
         for mut d in self.outstanding()? {
             if d[field] == key && before_dispatch(&d) {
+                if let Some(reason) = reason {
+                    d["reason"] = json!(reason);
+                }
                 self.transition(&mut d, DeliveryState::Canceled)?;
             }
         }
         Ok(())
     }
 
-    /// Withdraws the wakes of a job that no conversation has been given yet, as
-    /// a newer run of it is about to queue one. Without this, runs refused by
-    /// the daily limit would spend the next day's on results long out of date.
-    pub fn replace_waiting(&self, job: &str) -> Result<()> {
-        for waiting in self.outstanding()? {
-            if waiting["job_id"] != job || !before_dispatch(&waiting) {
-                continue;
-            }
-            // `outstanding` leaves out what is delivered, which has the kind.
-            let mut d = self.get("delivery", text(&waiting, "delivery_id"))?;
-            if d["delivery"]["kind"] != "wake_conversation" {
-                continue;
-            }
-            d["reason"] = json!("Replaced by a newer run");
-            self.transition(&mut d, DeliveryState::Canceled)?;
-        }
-        Ok(())
-    }
-
     fn revoke(&self, key: &str) -> Result<()> {
-        self.cancel_unissued("binding_id", key)?;
+        self.cancel_unissued("binding_id", key, None)?;
         self.delete("binding", key)?;
         self.db.execute(
             "DELETE FROM grants WHERE scope=? AND binding=? AND role=? AND binding!=''",
