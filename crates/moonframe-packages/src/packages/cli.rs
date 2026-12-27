@@ -56,11 +56,13 @@ share `moonframe mod install <where>`.";
 /// Runs `args`, the words after `mod`, on the user's folder `user`, over the
 /// app in the `shipped` folders (see [`super::writers_over`]); `None` when
 /// that app is not known, so any mod may take the place of one it trusts.
-/// `bundled` are the folders of the optional plugins it ships.
+/// `bundled` are the folders of the optional plugins it ships, and `on` of
+/// those it ships turned on.
 pub fn run(
     user: &Path,
     shipped: Option<&[PathBuf]>,
     bundled: &[PathBuf],
+    on: &[PathBuf],
     args: &[String],
 ) -> ExitCode {
     let yes = args.iter().any(|arg| arg == "--yes" || arg == "-y");
@@ -93,6 +95,7 @@ pub fn run(
         )),
         None => approve_any(contents),
     };
+    let shipped_on = |name: &str| super::plugins::named(user, on, name);
     let done = match words.as_slice() {
         [] | ["help" | "-h" | "--help"] => {
             println!("{USAGE}");
@@ -109,9 +112,31 @@ pub fn run(
             println!("Linked {id}: {contents}");
             println!("Edits to {folder} show in an open window as you save.");
         }),
-        ["list"] => list(user),
+        ["list"] => list(user, on),
         ["update"] => update(user, None, bundled, &approve_any),
+        ["update", name] if shipped_on(name).is_some() => {
+            println!("{name} comes with the app, and is updated with it.");
+            Ok(())
+        },
         ["update", name] => update(user, Some(name), bundled, &approve_any),
+        ["remove" | "uninstall", name] if shipped_on(name).is_some() => Err(format!(
+            "{name} comes with the app; `moonframe mod disable {name}` turns it off"
+        )),
+        [turned @ ("enable" | "disable"), name] if shipped_on(name).is_some() => {
+            let on = *turned == "enable";
+            shipped_on(name).map_or(Ok(()), |id| {
+                super::plugins::turn(user, &id, on).map(|()| {
+                    println!(
+                        "{} {id}",
+                        if on {
+                            "Enabled"
+                        } else {
+                            "Disabled"
+                        }
+                    )
+                })
+            })
+        },
         ["remove" | "uninstall", name] => {
             super::remove(user, name).map(|id| println!("Removed {id}"))
         },
@@ -160,8 +185,20 @@ pub fn all_mods(contents: &Contents) -> Vec<String> {
         .collect()
 }
 
-fn list(user: &Path) -> Result<(), String> {
+fn list(user: &Path, on: &[PathBuf]) -> Result<(), String> {
     let installed = super::installed(user)?;
+    let shipped = super::plugins::installed_with(user, on)?;
+    for plugin in shipped.iter().filter(|plugin| plugin.shipped_on) {
+        let state = if plugin.enabled {
+            ""
+        } else {
+            ", disabled"
+        };
+        println!("{} (comes with the app{state})", plugin.id);
+    }
+    if installed.is_empty() && shipped.iter().any(|plugin| plugin.shipped_on) {
+        return Ok(());
+    }
     if installed.is_empty() {
         println!("No packages; `moonframe mod install github.com/owner/repo` adds one.");
         return Ok(());

@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 from sealed_luau import references
-from sealed_plan import RESERVED_SCHEMES, Plan, profile_paths
+from sealed_plan import RESERVED_SCHEMES, Plan, local_packages, profile_paths
 
 
 class ScannerTests(unittest.TestCase):
@@ -117,7 +117,12 @@ class PlanTests(unittest.TestCase):
 
     def test_simple_can_be_sealed_with_its_native_providers(self):
         repo = Path(__file__).resolve().parent.parent
-        plan = Plan(repo / "app", repo / "apps/simple", [repo / "examples/projects"])
+        packages = local_packages(repo / "apps/simple")
+        # A sealed app can't turn a plugin on: it has the one Simple has on.
+        self.assertIn(repo / "examples/plugins/memories", packages)
+        plan = Plan(repo / "app", repo / "apps/simple", packages)
+        self.assertIn("memories", plan.entries["mods"])
+        self.assertIn("memories", plan.chosen["features"])
         self.assertLessEqual({"agent-map", "calendars", "connections", "mcp-servers", "msgvault", "past", "runs"}, plan.chosen["features"])
         # Only the windows its agents write use the reader, and what it draws with.
         self.assertLessEqual({"feed-reader", "feed-follow", "notice"}, plan.chosen["components"])
@@ -125,6 +130,23 @@ class PlanTests(unittest.TestCase):
         # An example whose window is a mod of the app, which only its data names.
         self.assertIn("own-chats", plan.entries["mods"])
         self.assertLessEqual({"chats-window", "chats-reader", "chats-table"}, plan.chosen["components"])
+
+    def test_simple_can_be_sealed_with_its_memories_turned_off(self):
+        repo = Path(__file__).resolve().parent.parent
+        folder = self.root / "user/profiles/simple"
+        self.write(folder / "packages.toml", f'''[package."local/simple"]
+url = {json.dumps(str(repo / "apps/simple"))}
+link = true
+[package."local/projects"]
+url = {json.dumps(str(repo / "examples/projects"))}
+link = true
+[package."bundled/memories"]
+url = "memories"
+bundled = true
+enabled = false
+''')
+        plan = Plan(repo / "app", *profile_paths(self.root / "user", "simple"))
+        self.assertNotIn("memories", plan.chosen["providers"] | plan.chosen["features"])
 
     def test_document_capabilities_can_be_requested_explicitly(self):
         for feature in ("math", "syntax"):
@@ -236,6 +258,18 @@ url = "missing"
 enabled = false
 ''')
         self.assertEqual(profile_paths(self.root / "user", "test"), (self.app, [package]))
+
+    def test_a_plugin_that_is_on_by_default_stays_as_the_user_left_it(self):
+        folder, plugin = self.root / "user/profiles/test", self.root / "extra"
+        plugin.mkdir()
+        self.write(self.app / "moonframe.toml",
+                   '[app]\nname = "test"\nplugins = ["../extra"]\nplugins_on = ["extra"]\n')
+        linked = f'[package."local/test"]\nurl = {json.dumps(str(self.app))}\nlink = true\n'
+        self.write(folder / "packages.toml", linked)
+        self.assertEqual(profile_paths(self.root / "user", "test")[1], [plugin.resolve()])
+        off = '[package."bundled/extra"]\nurl = "extra"\nbundled = true\nenabled = false\n'
+        self.write(folder / "packages.toml", linked + off)
+        self.assertEqual(profile_paths(self.root / "user", "test")[1], [])
 
 
 if __name__ == "__main__":

@@ -12,7 +12,8 @@ app you are in.
   author's name opens its repository.
 - **Installed**, above it, turns a plugin on or off, or removes it from its
   **…** menu. A package the app itself needs is shown there and cannot be
-  removed.
+  removed. Neither can a plugin that comes with the app turned on, such as
+  [Memories](../examples/plugins/memories) in Simple: turn it off instead.
 - **Add from Git…** installs any other plugin: type `owner/repo` for GitHub,
   or the address of any git repository, `https://` or SSH. End it with `@` and
   a branch, tag or commit to pick a version. Nobody has reviewed these, so the
@@ -42,6 +43,7 @@ A mod says where it goes with `region`. An app offers the places it has:
 | `activity` | | an app in the activity bar, over the whole window |
 | `status`, `status-right` | the status bar's left or right end | the same, in a line under the chat |
 | `right` | the right sidebar | a tab of the panel on the right |
+| `header` | | an icon in the header, or a line of its plugins menu |
 | `left`, `bottom`, `main` | the left sidebar, the bottom panel, the middle | |
 | `sidebar` | | a sidebar on the left |
 
@@ -106,6 +108,40 @@ while it is picked: a calendar, a tracker, a game. It starts above the bar's
 line, and **Remove from Activity Bar** takes it off without removing the
 plugin. See [Tic-tac-toe](../examples/plugins/tic-tac-toe), and
 [Commonplace](../examples/plugins/commonplace) for one with a provider.
+
+## An icon in Simple's header
+
+A mod with `region = "header"` is a line in the menu of the header's plugins
+button, and an icon beside it once the user pins it there. Either opens its
+panel, which is all the mod draws: Simple draws the icon and the popover.
+
+```lua
+return mod {
+	region = "header",
+	tab = { title = "Snippets", icon = "code", props = { width = 360, room = { width = 680, height = 560 } } },
+	subscribe = { "simple/header-open" },
+	update = function(state, msg)
+		if type(msg) == "table" and msg.topic == "simple/header-open" then
+			state.open = msg.value == "snippets" -- this mod's folder
+		end
+		return state, nil
+	end,
+	view = function(state)
+		return if state.open then ui.text "Three snippets" else ui.row { width = 0 }
+	end,
+}
+```
+
+- `props` is optional: how wide the panel is (200 to 480), and the size the app's
+  window grows to, at least, for it to fit.
+- `simple/header-open` says which mod's panel shows, or `false`.
+- To say how it stands, publish on `simple/header/<mod>`: `{ dot = true }` marks
+  the icon, `text = "2 to review"` shows in the menu (24 characters),
+  `quiet = true` leaves a pinned icon out while there is nothing to open, and a
+  new number as `close` closes the panel.
+
+[Memories](../examples/plugins/memories) is one. To replace it, turn it off and
+install yours: while it is on, no plugin takes the place of its mod.
 
 ## Your chats
 
