@@ -30,6 +30,14 @@ pub struct Print {
     sure: bool,
 }
 
+/// What a file or folder holds, and when it was last touched: the same only
+/// if nobody wrote there in between, not even to put it back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    pub print: Print,
+    touched: [u8; 32],
+}
+
 /// A thing of the user's folder that the app loads.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Source {
@@ -299,6 +307,15 @@ pub(super) fn print(path: &Path) -> Result<Print, String> {
     let read = print_at(path, MAX_ENTRIES, MAX_BYTES);
     read.map(|read| read.print)
         .map_err(|error| said(path, &error))
+}
+
+/// [`print`], and when it was last touched.
+pub(super) fn stamped(path: &Path) -> Result<Stamp, String> {
+    let read = print_at(path, MAX_ENTRIES, MAX_BYTES).map_err(|error| said(path, &error))?;
+    Ok(Stamp {
+        print: read.print,
+        touched: read.touched,
+    })
 }
 
 /// What reading one [`Source`] gave.

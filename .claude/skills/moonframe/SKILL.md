@@ -922,7 +922,12 @@ ui.input {
 - **Pasting files and pictures.** `paste = msg` hears ⌘V (Ctrl-V
   elsewhere) of copied files or a picture (a screenshot): `msg` comes with
   `files`, their paths, and for a picture, saved to the image cache first,
-  `image = { path, width, height }`. A paste of text types as usual. A mod
+  `image = { path, width, height }`. A paste of text types as usual, unless
+  the field also has `paste_long = true`: then a long one (800 characters or
+  11 lines) is saved as a `.txt` file: `msg` comes at once with
+  `long = true, saving = true` (hold what you send), then with `long = true`
+  and the file in `files`, or with no file if it could not be saved, the
+  text then typed. A mod
   with `paste = msg` in `mod { }` hears the same while no text field or
   terminal has focus (a page's "paste a screenshot"); every such mod hears
   it, so act only when its page shows. What is pasted, the mod may show in

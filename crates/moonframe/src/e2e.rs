@@ -132,6 +132,7 @@ mod text_sizes_bench;
 #[cfg(all(unix, feature = "alacritty"))]
 mod typed_command;
 mod view_access;
+mod waiting_tabs;
 #[cfg(feature = "messaging")]
 mod window_agent;
 mod window_bar;

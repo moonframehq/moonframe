@@ -63,6 +63,7 @@ pub(crate) fn busy(id: usize, turns: u64, phase: Phase) -> Chat {
         favorite: false,
         host: None,
         past: crate::history::Past::default(),
+        ran: Default::default(),
     }
 }
 

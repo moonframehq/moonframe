@@ -34,8 +34,8 @@ pub(crate) use on::{layers, named, turn};
 pub use {
     bundled::bundled,
     icon::OwnIcon,
-    loaded::{Loaded, Print, Source},
-    managed::{Agreed, Managed, Parts, managed, pick},
+    loaded::{Loaded, Print, Source, Stamp},
+    managed::{Agreed, Managed, Parts, managed, package_asks, pick},
     on::{installed_with, set_enabled_with},
     rivals::{Meets, Rival, rivals},
 };

@@ -99,7 +99,7 @@ impl Workspace {
         }
         mark("shell");
         startup_mark("workspace_shell");
-        self.deferred.clear();
+        self.waiting.sources.clear();
         let found = self.roots.folders("mods", "main.luau");
         startup_mark("workspace_mod_discovery");
         for name in found.keys() {
@@ -130,7 +130,7 @@ impl Workspace {
                 {
                     slot.set_source(Some(path.clone()));
                     slot.load_error = None;
-                    self.deferred.insert(name.clone(), layers);
+                    self.waiting.sources.insert(name.clone(), layers.into());
                 } else {
                     slot.load_layered(name, &candidates, &library);
                 }
@@ -147,6 +147,7 @@ impl Workspace {
             }
             keep
         });
+        self.recheck_tabs();
         // Instances run the new source too, keeping their state.
         let keys: Vec<String> = self.instances.keys().cloned().collect();
         for key in keys {
@@ -160,13 +161,13 @@ impl Workspace {
         mark("settle_report");
         startup_mark("workspace_load_done");
         tracing::debug!(target: "moonframe::perf", elapsed = ?started.elapsed(),
-            compile = ?(vm::compile_time() - before), deferred = self.deferred.len(), "workspace loaded");
+            compile = ?(vm::compile_time() - before), deferred = self.waiting.sources.len(), "workspace loaded");
         reused
     }
 
     /// Returns true when this demand consumed a deferred source.
     pub(super) fn activate(&mut self, name: &str) -> bool {
-        let Some(layers) = self.deferred.remove(name) else {
+        let Some(layers) = self.waiting.sources.remove(name) else {
             return false;
         };
         let started = Instant::now();
@@ -174,7 +175,7 @@ impl Workspace {
         let (library, _) = self.scoped(name);
         if let Some(slot) = self.mods.get_mut(name) {
             slot.load_layers_read(name, &layers, &library);
-            self.activated.insert(name.to_owned());
+            self.waiting.activated.insert(name.to_owned());
             tracing::debug!(target: "moonframe::perf", name, elapsed = ?started.elapsed(),
                 compile = ?(vm::compile_time() - before), "entry loaded");
         }
@@ -185,7 +186,7 @@ impl Workspace {
     /// it, or from its own `init`, and draws: what a check or a headless
     /// render starts a mod from.
     pub fn restart(&mut self, name: &str, state: Option<Data>) {
-        self.deferred.remove(name);
+        self.waiting.sources.remove(name);
         let (library, scoped) = self.scoped(name);
         let candidates = self.roots.mod_candidates(name);
         let strict = self.strict;
@@ -246,6 +247,7 @@ impl Workspace {
                 mounted.slot.load_component(key, &name, &library);
             },
         }
+        self.learn_tab(key);
     }
 
     /// Reads every layer's `style.luau`, each laid over the ones below it

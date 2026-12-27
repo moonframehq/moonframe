@@ -26,6 +26,8 @@ impl Chats {
         let (hosts, hosts_entries) = state.remote.hosts.shared();
         let mut published = json!({
             "available": program.is_some(),
+            "runs": self.runs,
+            "commands": state.commands,
             "program": program,
             "agents": state.agents,
             "default": missing::default(&self.default_agent, &state.agents),
