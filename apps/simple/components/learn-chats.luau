@@ -35,7 +35,7 @@ type State = {
 	kept: number,
 }
 
-type Chat = { app: string, session: string, title: string, updated: number }
+type Chat = { app: string, session: string, computer: string?, title: string, updated: number }
 type Project = { key: string, name: string, shared: boolean?, chats: { Chat }, on: boolean }
 type Found = { text: string, from: string, on: boolean, dated: boolean, sent: boolean?, kept: boolean?, problem: string? }
 
@@ -173,7 +173,7 @@ local function take(rows: { any })
 			-- Whose it is can't be told, so the user could not have picked it.
 			continue
 		end
-		local chat: Chat = { app = row.app, session = row.session, title = row.title or "", updated = row.updated or 0 }
+		local chat: Chat = { app = row.app, session = row.session, computer = row.computer, title = row.title or "", updated = row.updated or 0 }
 		local known = false
 		for _, project in held.projects do
 			if project.key == row.repo then
@@ -201,7 +201,7 @@ local function read(state: State): { any }
 	return { {
 		to = "provider:past",
 		msg = {
-			read = { app = chat.app, session = chat.session },
+			read = { app = chat.app, session = chat.session, computer = chat.computer },
 			at = if held.last then nil else 0,
 			id = `learn-read:{state.seq}:{held.at}:{if held.last then "last" else "first"}`,
 		},

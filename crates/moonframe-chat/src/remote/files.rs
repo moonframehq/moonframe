@@ -5,7 +5,7 @@
 use {
     super::{
         attach::{self, Goal},
-        shell::Fault,
+        shell::{self, Fault},
     },
     crate::{Chat, Chats, Shared, State, hold, link, lock},
     herdr_chat_protocol::{Attachment, Command, CommandId},
@@ -206,7 +206,7 @@ impl Chats {
 /// Copies `files` to the chat's computer: their paths there.
 fn copy(goal: &Goal, files: &[String]) -> Result<Vec<String>, Fault> {
     let machine = goal.hosts.machine(&goal.host)?;
-    let copy = |file: &String| machine.copy(&goal.place, Path::new(file));
+    let copy = |file: &String| shell::copy(&machine, &goal.place, Path::new(file));
     files.iter().map(copy).collect()
 }
 

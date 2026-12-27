@@ -253,7 +253,7 @@ local function read(state: State, view: View, at: number?): { any }
 	if chat.app == "simple" then
 		return { { to = "provider:chat", msg = { read_chat = string.sub(chat.id, 8), words = words, at = at, id = id } } }
 	end
-	return { { to = "provider:past", msg = { read = { app = chat.app, session = string.sub(chat.id, #chat.app + 2) }, words = words, at = at, id = id } } }
+	return { { to = "provider:past", msg = { read = { app = chat.app, session = chat.session, computer = chat.computer }, words = words, at = at, id = id } } }
 end
 
 local function open(state: State, view: View, index: number): { any }
@@ -300,7 +300,11 @@ local function answered(state: State, view: View, msg: any): { any }?
 		view.held.today = msg.today or view.held.today
 		view.progress = { looked = msg.looked, total = msg.total, reached = msg.reached, done = msg.done, more = msg.more }
 		for _, row in msg.rows or {} do
-			row.id = `{row.app}:{row.session}`
+			-- The same chat may be on two computers.
+			row.id = if row.computer then `{row.app}@{row.computer}:{row.session}` else `{row.app}:{row.session}`
+			if row.host then
+				row.project = `{row.project} on {row.host}`
+			end
 			table.insert(view.held.others, row)
 		end
 		settle(state, view)
@@ -549,7 +553,7 @@ return component {
 			local chat = view.open
 			if chat.app ~= "simple" then
 				view.going = true
-				return state, { { to = "provider:past", msg = { carry_on = { app = chat.app, session = string.sub(chat.id, #chat.app + 2) } } } }
+				return state, { { to = "provider:past", msg = { carry_on = { app = chat.app, session = chat.session, computer = chat.computer } } } }
 			end
 			state.shell += 1
 			return state, { { to = "topic:simple/open", msg = { n = state.shell, chat = string.sub(chat.id, 8), window = chat.window, title = chat.title } } }
@@ -642,6 +646,8 @@ return component {
 		local stuck: string? = nil
 		if chat and chat.gone then
 			stuck = "Its folder is gone"
+		elseif chat and chat.host then
+			stuck = `Go on with it on {chat.host}`
 		elseif chat and chat.app == "simple" and not chat.window then
 			stuck = "Open it from Earlier Chats"
 		end

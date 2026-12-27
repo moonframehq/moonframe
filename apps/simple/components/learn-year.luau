@@ -17,6 +17,7 @@
 local checkbox = use "checkbox"
 local dialog = use "dialog"
 local icon_button = use "icon-button"
+local learn_computers = use "learn-computers"
 local learn_data = use "learn-data"
 local progress = use "progress"
 local quiet_chat = use "quiet-chat"
@@ -94,6 +95,8 @@ local REFUSED = 100
 local held = {
 	projects = {} :: { Project },
 	apps = {} :: { { id: string, name: string, on: boolean } },
+	-- What was unticked before chats of another computer came.
+	off = {} :: { [string]: boolean },
 	looking = false,
 	more = false,
 	now = 0,
@@ -156,9 +159,15 @@ end
 
 local function look(state: State): { any }
 	state.seq += 1
-	state.problem, state.all, state.keeps = nil, false, state.weekly ~= nil
+	state.problem = nil
 	held.projects, held.apps, held.looking, held.more = {}, {}, true, false
 	return { { to = "provider:past", msg = { find = true, folders = true, days = DAYS, id = `learn-find:{state.seq}` } } }
+end
+
+-- Whether `id` is on: as the user left it, else `default`.
+local function ticked(id: string, default: boolean): boolean
+	local off = held.off[id]
+	return if off == nil then default else not off
 end
 
 local function take(state: State, rows: { any })
@@ -173,7 +182,7 @@ local function take(state: State, rows: { any })
 			app = if one.id == row.app then one else app
 		end
 		if not app then
-			table.insert(held.apps, { id = row.app, name = row.name or row.app, on = weekly == nil or has(weekly.apps, row.app) })
+			table.insert(held.apps, { id = row.app, name = row.name or row.app, on = ticked(row.app, weekly == nil or has(weekly.apps, row.app)) })
 		end
 		local project: Project? = nil
 		for _, one in held.projects do
@@ -182,7 +191,7 @@ local function take(state: State, rows: { any })
 		if not project then
 			-- One of no project may be about anything: off until ticked.
 			local on = if weekly then has(weekly.projects, row.repo) else row.repo ~= ""
-			local new: Project = { key = row.repo, name = if row.repo == "" then "No project" else row.repo_name, counts = {}, on = on }
+			local new: Project = { key = row.repo, name = if row.repo == "" then "No project" else row.repo_name, counts = {}, on = ticked(row.repo, on) }
 			for _, one in held.projects do
 				if one.name == new.name then
 					one.shared, new.shared = true, true
@@ -585,10 +594,24 @@ local function step(state: State, msg: any): (State?, { any }?)
 		table.insert(sends :: { any }, { to = "topic:simple/learn-open", msg = false })
 		return changed, sends
 	elseif msg == "learn" then
-		state.open = true
-		local sends = if state.job or state.result then {} else look(state)
+		state.open, held.off = true, {}
+		local sends = {}
+		if not state.job and not state.result then
+			state.all, state.keeps = false, state.weekly ~= nil
+			sends = look(state)
+		end
 		table.insert(sends, { to = "app:grow", msg = { width = 680, height = 700 } })
 		return state, sends
+	elseif msg == "computers-changed" then
+		if not state.open or state.job or state.result then
+			return nil, nil
+		end
+		for _, list in { held.projects, held.apps } :: { { any } } do
+			for _, one in list do
+				held.off[one.key or one.id] = not one.on
+			end
+		end
+		return state, look(state)
 	elseif msg == "close" then
 		-- What it is at goes on, and shows when it is opened again.
 		state.open = false
@@ -701,7 +724,7 @@ end
 
 local function starting(state: State, planned: any): { any }
 	if #held.projects == 0 then
-		return { small(if held.looking then "Looking for your chats…" else "No chats in the last year.") }
+		return { small(if held.looking then "Looking for your chats…" else "No chats in the last year."), learn_computers { id = "computers" } }
 	elseif not planned then
 		return { small("The agent new chats start with can't do this without acting on its own. Pick another one for new chats, and try again.", "warning") }
 	end
@@ -740,6 +763,7 @@ local function starting(state: State, planned: any): { any }
 		#apps > 1 and ui.row { wrap = true, shrink = false, gap = "large", table.unpack(apps) },
 		ui.column { scroll = true, max_height = 250, shrink = false, table.unpack(rows) },
 		not state.all and shown > FEW and ui.row { ui.button { `Show All {data.number(shown)} Projects`, small = true, variant = "ghost", msg = "all" } },
+		learn_computers { id = "computers" },
 		held.more and small "There are more chats than can be listed: the projects of the oldest are left out.",
 		small(`Your computer first picks out lines you typed that sound like a preference. Only those go to {planned.name}, in at most {data.REQUESTS} requests that count toward your plan. Lines that look like passwords or keys are left out, but they may include private things.`),
 		small(`What comes up in {data.LEAST} or more chats is put together for you. One button keeps it all, and nothing is saved until you press it.`),

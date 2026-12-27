@@ -1,5 +1,8 @@
 // keep-sorted start
+#[cfg(unix)]
+mod elsewhere;
 mod find;
+mod opencode;
 mod window;
 // keep-sorted end
 
