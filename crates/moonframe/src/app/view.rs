@@ -168,7 +168,7 @@ impl Render for MoonframeApp {
         }
         let problems = self.problems_layer(cx);
         let layers = if self.inspector.in_window(None) {
-            self.inspector_layers(window.viewport_size(), cx)
+            self.inspector_layers(crate::render::area(window), cx)
         } else {
             self.inspector_catcher(None, cx).into_iter().collect()
         };
