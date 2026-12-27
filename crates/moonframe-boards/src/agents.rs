@@ -18,17 +18,25 @@ use {
     serde_json::{Value, json},
     std::{
         fmt::Write as _,
-        path::{Path, PathBuf},
-        sync::{Arc, Mutex},
+        path::Path,
+        sync::{Arc, Mutex, Weak},
     },
 };
 
 /// Where agents ask, while the provider listens.
-static LISTENS: Mutex<Option<Listens>> = Mutex::new(None);
+static LISTENS: Mutex<Weak<Answering>> = Mutex::new(Weak::new());
 
-struct Listens {
-    path: PathBuf,
-    own: PathBuf,
+fn audience(window: &str, generation: i64) -> String {
+    if generation == 0 {
+        return window.to_owned();
+    }
+    format!("{window}/{generation}")
+}
+
+pub(crate) struct Answering {
+    access: Arc<Access>,
+    desk: Arc<Desk>,
+    listening: Listening,
     secret: String,
 }
 
@@ -37,27 +45,47 @@ struct Listens {
 /// pass is in, never the pass, as any process can list the arguments.
 ///
 /// It waits for a provider that starts: never on the window's thread.
-pub fn servers(exe: &Path, window: &str) -> Vec<Value> {
+pub fn servers(exe: &Path, window: &str, numbered: bool) -> Vec<Value> {
     moonframe_providers::started(NAME, OPENS);
-    let Ok(listens) = LISTENS.lock() else {
+    let Some(listens) = LISTENS.lock().ok().and_then(|l| l.upgrade()) else {
         return Vec::new();
     };
-    let Some(listens) = listens.as_ref() else {
-        return Vec::new();
-    };
-    let file = listens
-        .path
-        .with_extension(format!("{}.pass", pass("file", window)));
-    if let Err(error) = write_private(&file, &pass(&listens.secret, window)) {
-        tracing::warn!("boards: {window}'s agent has no tools for them: {error}");
-        return Vec::new();
+    match listens.servers(exe, window, numbered) {
+        Ok(servers) => servers,
+        Err(error) => {
+            tracing::warn!("boards: {window}'s agent has no tools for them: {error}");
+            Vec::new()
+        },
     }
-    vec![json!({
-        "name": SERVER,
-        "command": exe,
-        "args": ["mcp", "boards", "--socket", listens.path, "--window", window, "--pass-file", file],
-        "env": [],
-    })]
+}
+
+impl Answering {
+    pub(crate) fn servers(
+        &self,
+        exe: &Path,
+        window: &str,
+        numbered: bool,
+    ) -> Result<Vec<Value>, String> {
+        if !window::is(window) {
+            return Ok(Vec::new());
+        }
+        let chat = self.access.chat(window);
+        // A newly allocated number may have belonged to another chat. Rotate
+        // before issuing even a warm agent's pass, never on its first prompt.
+        if numbered {
+            self.access.revoke(&self.desk, &chat)?;
+        }
+        let scope = audience(window, self.access.progress.generation(&chat)?);
+        let path = self.listening.path();
+        let file = path.with_extension(format!("{}.pass", pass("file", &scope)));
+        write_private(&file, &pass(&self.secret, &scope)).map_err(|e| e.to_string())?;
+        Ok(vec![json!({
+            "name": SERVER,
+            "command": exe,
+            "args": ["mcp", "boards", "--socket", path, "--window", window, "--pass-file", file],
+            "env": [],
+        })])
+    }
 }
 
 #[derive(Deserialize)]
@@ -67,6 +95,7 @@ struct Asked {
     /// The id its chat knows the call by, from an agent that says.
     #[serde(default)]
     call: Option<String>,
+    token: Option<String>,
     tool: String,
     #[serde(default)]
     args: Value,
@@ -78,20 +107,37 @@ pub(crate) fn listen(
     secret: &str,
     desk: Arc<Desk>,
     access: Arc<Access>,
-) -> Result<Answering, String> {
+) -> Result<Arc<Answering>, String> {
     let checks = secret.to_owned();
+    let issuer = Arc::clone(&access);
+    let boards = Arc::clone(&desk);
     let listening = socket::serve(path, "boards", move |line| {
         let answer = serde_json::from_str::<Asked>(line)
             .map_err(|error| error.to_string())
             .and_then(|asked| {
-                if !window::is(&asked.window) || asked.pass != pass(&checks, &asked.window) {
+                if !window::is(&asked.window) {
+                    return Err("invalid window".into());
+                }
+                let chat = access.chat(&asked.window);
+                let generation = access.progress.generation(&chat)?;
+                if asked.pass != pass(&checks, &audience(&asked.window, generation)) {
                     return Err(
                         "this chat's tools are from another run of the app; start a new chat"
                             .to_owned(),
                     );
                 }
-                let chat = access.chat(&asked.window);
-                let author = Author::of(chat, &asked.window, asked.call.as_deref());
+                if asked.tool == "cancel" {
+                    access
+                        .progress
+                        .cancel(&chat, asked.token.ok_or("missing token")?);
+                    return Ok(String::new());
+                }
+                let author = Author::of(chat, generation, &asked.window, asked.call.as_deref());
+                if asked.tool == "progress_report" && asked.token.is_some() {
+                    return access
+                        .progress
+                        .run(&author, &asked.tool, &asked.args, asked.token);
+                }
                 run(&desk, &access, &author, &asked.tool, &asked.args)
             });
         match answer {
@@ -100,29 +146,16 @@ pub(crate) fn listen(
         }
         .to_string()
     })?;
+    let answering = Arc::new(Answering {
+        access: issuer,
+        desk: boards,
+        listening,
+        secret: secret.to_owned(),
+    });
     if let Ok(mut listens) = LISTENS.lock() {
-        *listens = Some(Listens {
-            path: listening.path().to_owned(),
-            own: listening.own().to_owned(),
-            secret: secret.to_owned(),
-        });
+        *listens = Arc::downgrade(&answering);
     }
-    Ok(Answering(listening))
-}
-
-pub(crate) struct Answering(Listening);
-
-impl Drop for Answering {
-    fn drop(&mut self) {
-        // Another may have started meanwhile, as a reload does.
-        if let Ok(mut listens) = LISTENS.lock()
-            && listens
-                .as_ref()
-                .is_some_and(|listens| listens.own == self.0.own())
-        {
-            *listens = None;
-        }
-    }
+    Ok(answering)
 }
 
 /// What `tool` says to `author`, who may use what its chat may.
@@ -145,6 +178,10 @@ pub(crate) fn run(
         Ok::<_, String>(board)
     };
     match tool {
+        "progress_open" | "progress_report" => access.progress.run(author, tool, args, None),
+        "board_read" if given.is_some_and(|id| id.starts_with("progress:")) => {
+            access.progress.read(author, args)
+        },
         "board_list" => {
             let list = desk.done(&json!({ "ask": "list", "chat": chat }))?;
             let lines = lines(&list["boards"]);

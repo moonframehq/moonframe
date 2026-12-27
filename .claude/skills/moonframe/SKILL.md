@@ -499,7 +499,12 @@ return component {
 live shell. The host runs it, so it can't be written in Luau:
 
 - **What runs:** always the user's login shell. A mod chooses `cwd`, never
-  a command, so the sandbox still can't run programs on its own.
+  a command, so the sandbox still can't run programs on its own. `draft =
+  app.media.install.command` types one line at a new shell's prompt for the
+  user to run with Return, once they have had a moment to see it. Only a
+  command that a native provider offers is typed; with any other the
+  terminal says so and starts no shell, so show your own as text to copy.
+  `use "run-command"` is an overlay around it.
 - **Lifetime:** the host keeps one shell per mod and `id`. It survives
   reloads and hidden panes; with herdr-core or tmux it survives quitting
   the app too, and the next launch attaches to it again. It ends when the
@@ -2040,7 +2045,7 @@ Text-like elements take their main value positionally:
 | `ui.item { "Label", ... }` | `label`, `detail`, `badge`, `selected`, extras, and `msg`/`to` or `command` | clickable list row for sidebars |
 | `ui.revision_timeline { entries = { { id = "r1", day = "Today", label = "10:30" } }, select = "pick" }` | `entries`, `selected`, `select`, `to`, `id`, `width`, `height`, `grow`, `disabled`, `class`, `style`, `state` | native right-aligned revision ruler, with Dock-like pointer magnification; clicks and keyboard navigation choose revisions or days; `select` adds `revision`, `index`, `day`, `label` |
 | `ui.badge "..."` | `text`, `tone`, extras | pill |
-| `ui.terminal { id = "main", cwd = "~/code", engine = "alacritty" }` | `id`, `cwd`, `engine` (`alacritty` or `ghostty`), `backend` (`auto`, `herdr-core`, `tmux`, `pty`), `class`, `style` | a live shell (the user's login shell) that fills the space it gets; see "Terminals" |
+| `ui.terminal { id = "main", cwd = "~/code", engine = "alacritty" }` | `id`, `cwd`, `engine` (`alacritty` or `ghostty`), `backend` (`auto`, `herdr-core`, `tmux`, `pty`), `draft` (a command a native provider offers, typed at a new shell's prompt; the user presses Return), `class`, `style` | a live shell (the user's login shell) that fills the space it gets; see "Terminals" |
 | `ui.diagram { id = "flow", document = { nodes = ..., edges = ... } }` | `id`, `shapes`/`links` or `document`, `mode`, `tool`, `selected`, `highlight`, `camera`, `scroll`, `class`, `style` | a diagram drawn and laid out in Rust (the `diagram` feature, in the starter): flows laid out in layers or placed, sequence diagrams, pan and zoom; `mode = "edit"` selects, drags, resizes, connects and creates, sending `selected`, `moved`, `resized`, `created`, `connected`, `deleted`, `edited` to this mod, which keeps the document. See "A diagram" |
 | `ui.view { name = "editor", id = "main", props = {...} }` | `name`, `id`, `props`, `class`, `style` | a view the app writes in Rust (apps on the library only; the starter registers none), kept by mod and `id`, told when `props` change; its messages reach this mod's `update`. See "Extending the host" |
 | `ui.browser { id = "docs", url = "https://example.com" }` | `id`, `url`, `zoom`, `navigate`, `loading`, `class`, `style` | a web page in a native view that fills the space it gets; see "Browsers" |
@@ -2850,6 +2855,15 @@ row_height = function(i)
 	return if chats[i].status then 60 else 44
 end,
 ```
+
+Rows whose height only their content knows (a chat's messages, wrapped
+text, markdown) take `row_height = { estimate = 90 }`: each is as tall as
+what it holds, and one not drawn yet counts as 90 pixels. `gap` (or the
+class's) goes between them. Give each a `key`, so its height and what is
+being read stay with it as rows arrive above; such rows do not animate as
+they move or go. With `follow = true` the list opens at its last rows.
+`agent-chat` draws a conversation this way. (On Rune such a list builds at
+most 200 rows: the last with `follow`, else the first.)
 
 When the rows come from a provider that can't publish them all (a
 publish holds at most 10,000 values), give the list `range = msg`: it is

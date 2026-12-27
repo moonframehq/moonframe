@@ -78,6 +78,8 @@ pub(super) struct Placed {
     pub again: bool,
     /// True when a new `scroll_to` moved the list this frame.
     pub jumped: bool,
+    /// The row, from 0, it moved to, if it asked for one.
+    pub row: Option<usize>,
 }
 
 /// Read-only prediction of where [`place`] will position `list` this frame.
@@ -226,12 +228,16 @@ pub(super) fn place(
         }
         let known = (height > 0.0).then_some(height);
         let mut jumped = false;
+        let mut row = None;
         if let Some(to) = entry.pending
             && (known.is_some() || matches!(to, ListScroll::Y(_)))
         {
             scrolled = target(to, scrolled, known, pad, heights, list.count);
             entry.pending = None;
             jumped = true;
+            if let ListScroll::Row(to) = to {
+                row = to.min(list.count).checked_sub(1);
+            }
         }
         if let Some(height) = known {
             let content = pad.top + heights.total(list.count) + pad.bottom;
@@ -244,12 +250,24 @@ pub(super) fn place(
             scrolled,
             again,
             jumped,
+            row,
         }
     });
     if (placed.scrolled - was).abs() > SLACK {
         handle.set_offset(point(handle.offset().x, crate::zoom::px(-placed.scrolled)));
     }
     placed
+}
+
+/// Follows the row kept in place to where it starts now that the list at
+/// `path` has measured its rows, having scrolled along itself.
+pub(super) fn measured(window: Option<WindowId>, path: &str, heights: &RowHeights) {
+    let key = format!("{window:?}/{path}");
+    KEPT.with_borrow_mut(|kept| {
+        if let Some(anchor) = kept.get_mut(&key).and_then(|entry| entry.anchor.as_mut()) {
+            anchor.top = heights.top(anchor.index);
+        }
+    });
 }
 
 /// How far down to show `to`, from `scrolled`, in a box `height` high

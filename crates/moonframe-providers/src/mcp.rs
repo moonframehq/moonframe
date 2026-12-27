@@ -24,7 +24,8 @@ use {
 static OFFERED: Mutex<Option<fn() -> Vec<Value>>> = Mutex::new(None);
 type Scoped = fn(&str) -> Vec<Value>;
 static SCOPED: Mutex<Option<Scoped>> = Mutex::new(None);
-static WINDOWED: Mutex<Option<Scoped>> = Mutex::new(None);
+type Windowed = fn(&str, bool) -> Vec<Value>;
+static WINDOWED: Mutex<Option<Windowed>> = Mutex::new(None);
 
 /// Additional servers granted only to runs started by a particular mod.
 pub fn offer_scoped(servers: Scoped) {
@@ -34,8 +35,9 @@ pub fn offer_scoped(servers: Scoped) {
 }
 
 /// Offers what `servers` lists for a window, by its mod's name, to the agent
-/// of the chat that writes it, and to no other chat.
-pub fn offer_windowed(servers: Scoped) {
+/// of the chat that writes it, and to no other chat. The second argument
+/// says the provider just allocated a new numbered folder for this chat.
+pub fn offer_windowed(servers: Windowed) {
     if let Ok(mut windowed) = WINDOWED.lock() {
         *windowed = Some(servers);
     }
@@ -106,13 +108,13 @@ pub fn look(name: &str) -> Result<String, String> {
 /// The servers for a chat by `agent`, and those for its own `window`, whose
 /// name `{window}` in the arguments of the others becomes. The
 /// caller names the window from what it started, never from what one asked.
-pub fn for_window(window: Option<&str>, agent: &str) -> Vec<Value> {
+pub fn for_window(window: Option<&str>, agent: &str, numbered: bool) -> Vec<Value> {
     let mut result = offered();
     fill(&mut result, "", agent, window.unwrap_or_default());
     let windowed = WINDOWED.lock().ok().and_then(|slot| *slot);
     if let (Some(window), Some(list)) = (window, windowed) {
         // One that knows whose it is stands in for the one that does not.
-        let own = list(window);
+        let own = list(window, numbered);
         result.retain(|server| own.iter().all(|own| own["name"] != server["name"]));
         result.extend(own);
     }
