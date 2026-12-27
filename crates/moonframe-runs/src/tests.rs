@@ -82,9 +82,16 @@ fn sessions_elsewhere_follow_once_sheprd_answers() {
     let next = || told.recv_timeout(Duration::from_secs(10)).unwrap();
     look();
     assert_eq!(next()["runs"]["sessions"], 0, "it waits for no one");
-    assert!(next()["runs_stale"].is_u64());
-    look();
-    let runs = next()["runs"].take();
+    // The system may tell late that `home` was made, which is news as well: look
+    // again until the other computer is there.
+    let runs = loop {
+        assert!(next()["runs_stale"].is_u64());
+        look();
+        let runs = next()["runs"].take();
+        if runs["sessions"] != 0 {
+            break runs;
+        }
+    };
     assert_eq!((&runs["sessions"], &runs["hosts"]), (&json!(1), &json!(1)));
     let board: Value = serde_json::from_str(runs["board"][0].as_str().unwrap()).unwrap();
     let agent = &board["agents"][0];
