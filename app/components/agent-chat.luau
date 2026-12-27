@@ -90,6 +90,7 @@ local AGENTS = { "amp", "antigravity", "claude", "codex", "copilot", "cursor", "
 local chat_actions = use "chat-actions"
 local chat_box = use "chat-box"
 local chat_controls = use "chat-controls"
+local chat_earlier: any = use "chat-earlier" {}
 local chat_empty = use "chat-empty"
 local chat_files = use "chat-files"
 local chat_machine = use "chat-machine"
@@ -317,7 +318,7 @@ local function send_prompt(props: Props, state: State, text: string): { any }
 	return sends
 end
 
-local function row_element(row: any, state: State, props: Props, diagrams: { any }?, owners: { [string]: string }?, memories: any): any
+local function row_element(row: any, state: State, props: Props, diagrams: { any }?, owners: { [string]: string }, memories: any): any
 	local kind = row.type
 	if kind == "user" then
 		return chat_prompt { key = row.key, text = row.text, files = row.files, guest = row.guest, auto = row.auto, context = row.context ~= nil and row.context ~= false }
@@ -731,6 +732,10 @@ end
 					state.output = nil
 				end
 			end
+		elseif chat_earlier.hears(msg) then
+			for _, ask in if id then chat_earlier.update(id, msg) else {} do
+				table.insert(sends, tell(props, ask))
+			end
 		elseif type(msg) == "table" and msg.fold then
 			if msg.open ~= nil then
 				state.folds[msg.fold] = msg.open
@@ -873,7 +878,8 @@ end
 			local entries: { any } = {}
 			local rows = (view and view.rows) or {}
 			local first = 1
-			local earlier = (view and view.hidden) or 0
+			-- What was read from before the view's rows.
+			local above = chat_earlier.unread()
 			-- A continued session's conversation from before this chat
 			-- stays folded until asked for.
 			local before = chat_rows.continued(rows, view)
@@ -891,16 +897,14 @@ end
 						},
 					},
 				})
-			elseif earlier > 0 then
-				table.insert(entries, {
-					element = ui.row {
-						justify = "center",
-						ui.text { `{earlier} earlier rows are not kept`, size = "small", tone = "muted" },
-					},
-				})
+			else
+				above = if chat and rows[1] and not props.view then chat_earlier.above(chat.id, view) else chat_earlier.unread(view)
+				if above.gap then
+					table.insert(entries, { element = above.gap })
+				end
 			end
 			local diagrams = app.diagrams and app.diagrams.diagrams
-			local owners = chat_rows.card_owners(rows, first, diagrams)
+			local owners = chat_rows.card_owners(rows, first, diagrams, above.cards)
 			local memories = app.memories
 			for index = first, #rows do
 				local row = rows[index]
@@ -924,10 +928,14 @@ end
 				grow = true,
 				follow = true,
 				scroll_end = { seq = state.seq },
-				count = #entries,
+				count = above.count + #entries,
 				row_height = { estimate = ROW },
 				row = function(i)
-					local entry = entries[i]
+					local element, older = chat_earlier.at(above, i)
+					if element or older then
+						return element or row_element(older, state, props, diagrams, owners, memories)
+					end
+					local entry = entries[i - above.count]
 					return entry.element or row_element(entry.row, state, props, diagrams, owners, memories)
 				end,
 			}

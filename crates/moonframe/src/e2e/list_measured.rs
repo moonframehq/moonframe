@@ -135,6 +135,27 @@ fn rows_arriving_above_leave_the_one_being_read_in_place(cx: &mut TestAppContext
     );
 }
 
+/// Older rows read at the very top, by a button there: the first row under it
+/// stays where it is.
+#[gpui_kit::test]
+fn older_rows_arriving_at_the_top_of_a_list_that_follows_go_above(cx: &mut TestAppContext) {
+    let source = rows("follow = true,").replace("mark = 60", "mark = 1").replace(
+        "return shell(state, ui.column {",
+        "table.insert(rows, 1, ui.row { height = 28, ui.text \"Show earlier\" })\n\t\treturn shell(state, ui.column {",
+    );
+    let mut window = open(cx, &source);
+    window.wheel("feed", -100_000.);
+    let (feed, before) = (window.bounds("feed"), window.bounds("mark"));
+    assert!(near(before.top() - feed.top(), 28.), "{before:?} {feed:?}");
+    window.click("above");
+    window.settle();
+    let after = window.bounds("mark");
+    assert!(
+        near(after.top(), f32::from(before.top())),
+        "{before:?} {after:?}"
+    );
+}
+
 /// Text that wraps: its rows are as high as the column is narrow.
 #[gpui_kit::test]
 fn rows_wrap_again_when_the_list_changes_width(cx: &mut TestAppContext) {

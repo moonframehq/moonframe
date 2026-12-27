@@ -22,6 +22,7 @@ mod browser_popups;
 mod cairn;
 mod chat_activity;
 mod chat_composer;
+mod chat_earlier;
 mod chat_embeds;
 mod chat_machine;
 mod chat_messages;
