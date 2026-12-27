@@ -19,12 +19,21 @@
 //! of 2, 3 and so on goes further back.
 //!
 //! Every chat, wherever it was had, is looked through with:
-//! - `{ find = true, id?, apps?, title?, project?, words?, days? | from?, to? }`,
+//! - `{ find = true, id?, apps?, title?, project?, words?, days? | from?, to?, folders? }`,
 //!   answered in parts, newest first: `{ reply, action = "find", ok, rows, looked,
 //!   total, reached, reached_at, today, more, done }`, `rows` being those since
 //!   the last part and `reached` how far back it got (`reached_at` as a row's
-//!   `updated`). `words` are looked for in all that was said, each somewhere in
+//!   `updated`). With `folders = true` a row has its `cwd`, and its project as
+//!   `repo` and `repo_name`: its repository, whichever worktree it was had in,
+//!   or both empty for none. `words` are looked for in all that was said, each somewhere in
 //!   the chat, and a row then has `before`, `found` and `after`. Another `find` of the same mod ends it, as `{ stop = true }` does;
+//! - `{ gather = { projects = { "<repo>", .. }, apps }, days? | after?, before?,
+//!   every?, most? }`: what the user typed in the chats of those projects that
+//!   sounds like how they want things, in parts, newest first: `{ chats = { { id,
+//!   project, updated, lines } }, within, looked, total, now, early, full, done }`.
+//!   `after`, `before` and `now` are Unix milliseconds, and `most` bytes in all.
+//!   With `every`, days, it answers `early` and nothing when `after` was less
+//!   ago. `{ stop = "gather" }` ends it;
 //! - `{ count = { "<app>:<session>", .. } }`, how many messages those have, told
 //!   in parts as `{ counts, done }`. Another `count` of the same mod joins it,
 //!   its chats first, and is what the parts from then on answer;
@@ -44,7 +53,9 @@
 // keep-sorted start
 mod apps;
 mod find;
+mod gather;
 mod list;
+mod repo;
 mod text;
 // keep-sorted end
 
@@ -52,6 +63,7 @@ pub use text::{content, typed};
 
 use {
     find::{Count, Find, Step},
+    gather::Gather,
     list::{Ask, List},
     moonframe_core::Data,
     moonframe_providers::{Components, Handle, Mods, Native, Origin, to_json},
@@ -79,7 +91,7 @@ pub fn native() -> Box<dyn Native> {
 /// What may be asked, each with its answers' `action`.
 const ASKED: &[&str] = &[
     // keep-sorted start
-    "carry_on", "count", "find", "list", "read", "stop",
+    "carry_on", "count", "find", "gather", "list", "read", "stop",
     // keep-sorted end
 ];
 
@@ -116,6 +128,7 @@ struct Work {
 enum Long {
     Count(Box<Count>),
     Find(Box<Find>),
+    Gather(Box<Gather>),
 }
 
 impl Long {
@@ -123,6 +136,7 @@ impl Long {
         match self {
             Self::Count(count) => count.step(list),
             Self::Find(find) => find.step(list),
+            Self::Gather(gather) => gather.step(list),
         }
     }
 }
@@ -156,7 +170,7 @@ impl Native for Past {
         let home = self
             .home()
             .ok_or_else(|| "there is no home folder".to_owned())?;
-        let list = List::new(apps::roots(&home), Arc::clone(&self.stopped));
+        let list = List::new(&home, Arc::clone(&self.stopped));
         let (inbox, questions) = mpsc::channel();
         let host = host.clone();
         thread::Builder::new()
@@ -261,10 +275,10 @@ fn serve(host: &Handle, questions: &Receiver<Question>, mut list: List) {
 /// Answers `question`, or adds it to `works`.
 fn take(host: &Handle, question: Question, list: &mut List, works: &mut VecDeque<Work>) {
     let action = question.action();
-    let replaced = if action == Some("stop") {
-        Some("find")
-    } else {
-        action
+    let replaced = match action {
+        Some("stop") if question.message["stop"] == "gather" => Some("gather"),
+        Some("stop") => Some("find"),
+        _ => action,
     };
     if action == Some("count") {
         for work in works.iter_mut() {
@@ -282,6 +296,10 @@ fn take(host: &Handle, question: Question, list: &mut List, works: &mut VecDeque
     let look = match action {
         Some("find") => match Find::new(message, list) {
             Ok(find) => Long::Find(Box::new(find)),
+            Err(error) => return reply(host, &question, Err(error)),
+        },
+        Some("gather") => match Gather::new(message, list) {
+            Ok(gather) => Long::Gather(Box::new(gather)),
             Err(error) => return reply(host, &question, Err(error)),
         },
         Some("count") => Long::Count(Box::new(Count::new(message, list))),

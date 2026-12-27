@@ -7729,6 +7729,7 @@ type UseMemoriesProps = {
 	read room: { read width: number, read height: number }?,
 	read opened: any,
 	read closed: any,
+	read learn: any,
 	read to: string?,
 }
 type UseMemoriesState = any

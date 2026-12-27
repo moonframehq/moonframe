@@ -9,6 +9,8 @@ local chat_star = use "chat-star"
 local favorite_pills = use "favorite-pills"
 local history_button = use "history-button"
 local icon_button = use "icon-button"
+local learn_chats = use "learn-chats"
+local learn_year = use "learn-year"
 local mcp_servers = use "mcp-servers"
 local memories = use "memories"
 local segmented = use "segmented"
@@ -98,7 +100,7 @@ return component {
 	category = "Simple",
 	icon = "panel-top",
 	description = "The title of what shows, and the buttons for its window, its versions, sharing, tools, Earlier Chats, a new chat and the panel.",
-	when = "Simple's shell only: it hears `alone`, `history`, `new`, `{ past = <tab> }`, `{ favorite = id, on }`, `{ panel = true, width }`, `{ panel = false }` and what the buttons' own panels send.",
+	when = "Simple's shell only: it hears `alone`, `history`, `learn`, `learn-myself`, `new`, `{ past = <tab> }`, `{ favorite = id, on }`, `{ panel = true, width }`, `{ panel = false }` and what the buttons' own panels send.",
 	props = {
 		["app"] = "the shell's `app`",
 		["home"] = "Home is showing",
@@ -183,7 +185,9 @@ return component {
 				chat_export { id = `export-{chat.n}`, hidden = props.listed, chat = chat.id, title = chat.title, mac = mac }
 			),
 			app.accounts and account_asks { accounts = app.accounts, chats = props.topics or {}, live = (service and service.chats) or {} },
-			memories { id = "memories", memories = app.memories, titles = titles, name = "Simple", room = { width = 680, height = 640 }, opened = "tools-open", closed = "tools-closed" },
+			memories { id = "memories", memories = app.memories, titles = titles, name = "Simple", room = { width = 680, height = 640 }, opened = "tools-open", closed = "tools-closed", learn = if app.past and #(app.past.apps or {}) > 0 then "learn" else nil },
+			learn_chats { id = "learn" },
+			learn_year { id = "learn" },
 			schedules and schedules_button(schedules),
 			mcp_servers { id = "tools", mcp = app.mcp },
 			history_button { open = props.listed, unread = unread, show_count = config and config.show_unread_count },

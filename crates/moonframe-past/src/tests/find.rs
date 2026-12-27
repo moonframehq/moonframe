@@ -313,3 +313,106 @@ fn find_cost() {
         );
     }
 }
+
+/// Two projects may share a name, so a pick by folder needs it.
+#[test]
+fn a_row_says_its_folder_only_when_asked() {
+    let home = home();
+    let plain = found(home.path(), json!({ "find": true }));
+    assert_eq!(plain["rows"][0].get("cwd"), None);
+    let told = found(home.path(), json!({ "find": true, "folders": true }));
+    let rows = told["rows"].as_array().unwrap();
+    assert!(!rows.is_empty() && rows.iter().all(|row| row["cwd"].is_string()));
+}
+
+fn gathered(home: &Path, message: Value) -> Value {
+    let mut list = list(home);
+    let mut gather = Gather::new(&message, &list).unwrap();
+    let mut chats = Vec::new();
+    loop {
+        let step = gather.step(&mut list);
+        let Some(mut says) = step.says else {
+            continue;
+        };
+        chats.append(says["chats"].as_array_mut().unwrap());
+        if step.done {
+            says["chats"] = json!(chats);
+            return says;
+        }
+    }
+}
+
+/// A chat of Claude Code's in `cwd`, in which the user typed `said`.
+fn typed(home: &Path, session: &str, cwd: &Path, said: &[&str], minutes_ago: u64) {
+    let lines = said.iter().map(|text| {
+        json!({ "type": "user", "cwd": cwd, "message": { "content": text } }).to_string()
+    });
+    let answer = json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": "I always answer." }] } });
+    let log: Vec<String> = lines.chain([answer.to_string()]).collect();
+    let path = format!(".claude/projects/-x/{session}.jsonl");
+    write(home, &path, &log.join("\n"), minutes_ago);
+}
+
+#[test]
+fn a_gather_brings_what_the_user_wants_and_nothing_else() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let (shop, other) = (home.join("shop"), home.join("client"));
+    fs::create_dir_all(shop.join(".git")).unwrap();
+    fs::create_dir_all(other.join(".git")).unwrap();
+    let template = "Always read every file named in the brief before you begin with the work, and then report.";
+    let long = format!("Never do this. {}", "pasted ".repeat(300));
+    let said = [
+        "Fix the login page. I prefer tabs over spaces.",
+        "don't use emoji",
+        "Never share it: my password is hunter2",
+        "```\nalways in code\n```\n> never quoted",
+        "Je préfère le train.",
+        template,
+        &long,
+    ];
+    typed(home, "a", &shop, &said, 1);
+    typed(home, "b", &shop, &[template, "Shorter, please"], 2);
+    typed(home, "c", &other, &["Always bill Acme"], 3);
+    typed(home, "d", &shop, &["What time is it"], 4);
+
+    let ask = |more: Value| {
+        let shop = shop.to_str().unwrap();
+        let mut ask = json!({ "gather": { "projects": [shop], "apps": ["claude"] }, "days": 365 });
+        ask.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        gathered(home, ask)
+    };
+    let told = ask(json!({}));
+    let chats = told["chats"].as_array().unwrap();
+    assert_eq!(chats.len(), 2, "{told}");
+    assert_eq!(
+        chats[0]["lines"],
+        json!([
+            template,
+            "Je préfère le train.",
+            "don't use emoji",
+            "I prefer tabs over spaces."
+        ])
+    );
+    assert_eq!(chats[0]["project"], "shop");
+    assert_eq!(chats[1]["lines"], json!(["Shorter, please"]));
+    assert_eq!((&told["looked"], &told["total"]), (&json!(4), &json!(4)));
+
+    // It goes on from where it got, and stops once it has enough.
+    let first = chats[0]["updated"].clone();
+    let rest = ask(json!({ "before": first }));
+    assert_eq!(rest["chats"][0]["id"], "claude:b");
+    let little = ask(json!({ "most": 10 }));
+    assert_eq!(
+        (little["chats"].as_array().unwrap().len(), &little["full"]),
+        (1, &json!(true))
+    );
+    // And waits for its day.
+    let early = ask(json!({ "after": told["now"], "every": 7 }));
+    assert_eq!(
+        (&early["early"], &early["total"]),
+        (&json!(true), &json!(0))
+    );
+}
