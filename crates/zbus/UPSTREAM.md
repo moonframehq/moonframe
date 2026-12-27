@@ -19,10 +19,13 @@ https://rustsec.org/packages/zbus.html while it is here.
    unknown code are ignored, as in zbus 6.9.0 (z-galaxy/zbus#2251). Marked
    with a `Moonframe:` comment; `crates/moonframe-providers/tests/zbus.rs`
    tests it.
-2. `src/connection/lifetime.rs`, `src/proxy/methods.rs`: moved out of the
+2. `src/message/header.rs`: so are unknown flags, on which zbus before 6.0
+   stopped too. Marked and tested the same. An unknown message type is still
+   an error, as in 6.9.0.
+3. `src/connection/lifetime.rs`, `src/proxy/methods.rs`: moved out of the
    `mod.rs` beside them, whose unit tests are left out, for this repository's
    limit on a file's length.
-3. `Cargo.toml`: only the library, without its tests, examples and benchmarks.
+4. `Cargo.toml`: only the library, without its tests, examples and benchmarks.
 
 ## Removing it
 
