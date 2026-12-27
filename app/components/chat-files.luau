@@ -29,6 +29,10 @@ return component {
 		end
 		for index, path in props.files do
 			local name = string.match(path, "[^/\\]+$") or path
+			-- A long paste's file is named by what it holds.
+			if string.match(name, "^pasted%-%x+%.txt$") then
+				name = "Pasted text"
+			end
 			table.insert(chips, chip(ui.icon { name = "paperclip", size = "small" }, name, ui.button { icon = "close", small = true, variant = "ghost", msg = { unfile = index } }))
 		end
 		return ui.row { gap = "small", wrap = true, table.unpack(chips) }

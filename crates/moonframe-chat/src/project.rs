@@ -84,6 +84,7 @@ pub(crate) fn shown(
         return Vec::new();
     };
     let mut view = prepare(whole, limits);
+    chat.ran.place(&mut view.rows, view.hidden);
     // Nothing runs once its program ended, whatever was told last.
     if matches!(chat.phase, Phase::Ended(_) | Phase::Failed(_)) {
         stop_subagents(&mut view);

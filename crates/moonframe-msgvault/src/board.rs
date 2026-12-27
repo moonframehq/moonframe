@@ -247,6 +247,7 @@ fn row(found: &Found) -> Value {
         "year": sent.map(|sent| sent.year()),
         "day": local.map(|local| local.format("%-d %b %Y").to_string()),
         "date": local.map(|local| local.format("%y-%m-%d").to_string()),
+        "time": local.map(|local| local.format("%H:%M").to_string()),
         "size": text::size(found.size_estimate),
         "files": found.has_attachments,
     })
