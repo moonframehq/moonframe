@@ -145,6 +145,7 @@ mod simple_skill;
 mod simple_stack;
 mod simple_tabs;
 mod simple_threads;
+mod simple_tools;
 mod sketch;
 mod split_resize;
 mod stack_measure;
