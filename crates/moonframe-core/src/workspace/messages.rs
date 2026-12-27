@@ -144,7 +144,7 @@ impl Workspace {
         if shown != self.demos_shown {
             self.demos_shown = shown;
             if shown {
-                if std::mem::take(&mut self.demos_stale) {
+                if self.gallery.stale {
                     self.load_catalogue_and_demos();
                 }
                 self.redraw();

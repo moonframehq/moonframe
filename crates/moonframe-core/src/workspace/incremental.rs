@@ -30,13 +30,15 @@ pub struct ShellLoader {
 }
 
 /// A one-shot set of previews. No Lua state or live module crosses threads.
-pub struct PreparedCatalogue(Box<Catalogue>);
+pub struct PreparedCatalogue(pub(super) Box<Catalogue>);
 
-struct Catalogue {
-    owner: Arc<AtomicUsize>,
-    library: LibrarySnapshot,
-    stylesheet: Stylesheet,
-    entries: Vec<Component>,
+pub(super) struct Catalogue {
+    pub(super) owner: Arc<AtomicUsize>,
+    pub(super) library: LibrarySnapshot,
+    pub(super) stylesheet: Stylesheet,
+    pub(super) entries: Vec<Component>,
+    /// What making them compiled, for the demos.
+    pub(super) compiled: crate::vm::PreviewCache,
 }
 
 /// Runs `work` where nested Luau cannot exhaust the stack: macOS dispatch
@@ -65,7 +67,10 @@ impl PreparedCatalogue {
             && workspace.style_error.is_none()
             && candidate.stylesheet == *workspace.stylesheet
             && workspace.library.matches_snapshot(&candidate.library))
-        .then_some(candidate.entries)
+        .then(|| {
+            candidate.compiled.install();
+            candidate.entries
+        })
     }
 }
 
@@ -132,6 +137,7 @@ impl ShellLoader {
             owner: self.generation.clone(),
             library: library.snapshot(),
             entries: library.catalogue(&stylesheet),
+            compiled: library.preview_cache(),
             stylesheet,
         })))
     }

@@ -84,8 +84,7 @@ impl MoonframeApp {
             self.chosen = name.to_owned();
         }
         // The demos run only while their window is open.
-        self.workspace.show_demos(true);
-        self.flush("gallery", cx);
+        self.load_gallery(cx);
         // Both after this update: the action may have come from the
         // browser's own window, which cannot be updated while it is busy,
         // and a new window draws by asking the app. Look up the handle then
@@ -501,7 +500,8 @@ impl MoonframeApp {
         let content = painter.gallery(&self.chosen, query, search, cx);
         let frame = painter.finish();
         self.request_list_rows(frame.list_requests, cx);
-        (content, frame.animating)
+        let loading = self.workspace.catalogue_progress().is_some();
+        (content, frame.animating || loading)
     }
 
     /// Asks an agent to add the component `name`, at the selection if any.

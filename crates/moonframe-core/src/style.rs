@@ -34,7 +34,7 @@
 mod read;
 
 use {
-    crate::{Border, FontSize, Weight},
+    crate::{Border, FontSize, Weight, component::later::Later},
     std::{
         collections::{BTreeMap, HashMap},
         time::Duration,
@@ -503,6 +503,8 @@ pub(crate) struct Names {
     pub(crate) speeds: BTreeMap<String, Duration>,
     /// Divides every duration: 2 is twice as fast, 0 turns animations off.
     pub(crate) animation_speed: f32,
+    /// The components whose rules are not in the stylesheet yet.
+    pub(crate) later: Later,
 }
 
 impl Names {
@@ -511,6 +513,7 @@ impl Names {
         colors: BTreeMap::new(),
         speeds: BTreeMap::new(),
         animation_speed: 1.0,
+        later: Later::NONE,
     };
 
     /// A named speed, the stylesheet's or a default one.
@@ -801,6 +804,11 @@ pub struct Stylesheet {
 impl Stylesheet {
     pub(crate) fn names(&self) -> &Names {
         &self.names
+    }
+
+    /// Has [`Later::take`] name `later`'s components as views draw them.
+    pub(crate) fn wait_for(&mut self, later: Later) {
+        self.names.later = later;
     }
 
     /// Whether a renderer should animate changes with its own default motion.

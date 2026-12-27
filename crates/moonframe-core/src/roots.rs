@@ -33,6 +33,9 @@ pub struct Roots {
     entries: BTreeMap<String, crate::entries::Entry>,
     sent_states: BTreeMap<String, crate::workspace::SentState>,
     pub(crate) on_mount: BTreeSet<String>,
+    /// The mods of the app's own that load as they are first used, by name
+    /// (`window-*`); see [`Roots::loading_on_mount`].
+    lazy: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -216,6 +219,7 @@ impl Roots {
             entries: BTreeMap::new(),
             sent_states: BTreeMap::new(),
             on_mount: BTreeSet::new(),
+            lazy: Vec::new(),
         }
     }
 
@@ -623,6 +627,31 @@ impl Roots {
 
     pub fn on_mount(&self) -> &BTreeSet<String> {
         &self.on_mount
+    }
+
+    /// Has a live window load the mods named by `patterns` only when they are
+    /// first mounted without an `id`, sent a message or given a window: for
+    /// mods an app shows only as instances (`ui.mount { name, id = .. }`,
+    /// which load by themselves), whose own copy would run unseen. A `*` at
+    /// a pattern's end stands for any ending. Such a mod fills no region,
+    /// adds no tab and hears no topic until then. Checks load them all.
+    #[must_use]
+    pub fn loading_on_mount(mut self, patterns: impl IntoIterator<Item = String>) -> Self {
+        self.lazy = patterns.into_iter().collect();
+        self
+    }
+
+    /// Whether the mod `name` waits for its first use to load.
+    pub(crate) fn loads_on_mount(&self, name: &str) -> bool {
+        if self.entries.contains_key(name) {
+            return self.on_mount.contains(name);
+        }
+        self.lazy
+            .iter()
+            .any(|pattern| match pattern.strip_suffix('*') {
+                Some(start) => name.starts_with(start),
+                None => name == pattern,
+            })
     }
 
     /// Each file `dir/<name>.<extension>`, by name; a higher layer's file

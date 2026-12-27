@@ -47,6 +47,7 @@ impl Render for MoonframeApp {
         // Asked for and still opening, it needs them as it first draws.
         if !gallery_open && !crate::opening::any(cx) {
             self.workspace.show_demos(false);
+            self.workspace.drop_catalogue();
         }
         self.cached.prepare(cx);
         // A mod's window it picked in that has closed hands it back.

@@ -399,6 +399,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             },
         }
     }
+    let ahead = window::read_ahead(&launch.entries, &launch.providers, &folders);
     let application =
         gpui_kit::application().with_assets(crate::assets::Assets::new(launch.assets));
     crate::app::links::listen(&application, folders.schemes());
@@ -410,7 +411,6 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         crate::actions::bind_keys(cx);
         crate::signals::listen(cx);
         crate::variants::start(cx);
-        crate::host_menus::install(&[], cx);
         // A panel app has no Dock icon, from before its window opens.
         if let Some(owner) = &panel {
             crate::panel::start(owner, cx);
@@ -444,7 +444,8 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             .filter(|_| !crate::variants::running())
             .and_then(|_| crate::persist::open(&backends, folders.profile.as_deref()));
         // The shell says what window it wants, so it loads first.
-        let workspace = window::load(
+        let (workspace, found) = window::load(
+            ahead,
             &launch.entries,
             &launch.providers,
             launch.visible_mods_only,
@@ -462,7 +463,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             crate::connection_access::serve(launch.windows.clone(), cx);
         }
         // What every main window shares: the providers first.
-        crate::app::Hub::install(
+        crate::app::Hub::install_found(
             &workspace,
             natives,
             crate::app::Launch {
@@ -475,6 +476,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
                 chrome,
                 windows: launch.windows.clone(),
             },
+            found,
             cx,
         );
         #[cfg(any(feature = "acp", feature = "chat"))]
@@ -507,7 +509,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
                         cx,
                     );
                     if let Some(name) = &component {
-                        app.show_component(name, cx);
+                        app.show_component_loaded(name, cx);
                     }
                     app
                 });

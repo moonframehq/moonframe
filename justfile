@@ -155,6 +155,12 @@ viewbench *args:
     cargo build --quiet --release -p moonframe-app
     python3 -B scripts/viewbench.py {{args}}
 
+# How long Simple takes to open with many chat windows kept, as medians over
+# several launches; `--before BINARY` runs another build alternately.
+startbench *args:
+    cargo build --quiet --release -p moonframe-app
+    python3 -B scripts/startbench.py {{args}}
+
 # Browse reusable patterns in their own app, alongside the app being built.
 patterns:
     python3 scripts/patterns-data.py

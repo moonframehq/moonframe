@@ -2,9 +2,15 @@
 //! another thread: it reads every manifest and looks at every file.
 
 use {
-    crate::{Capabilities, Manifest, Providers, fingerprint::Fingerprint, options},
+    crate::{
+        Capabilities, Events, Kept, Manifest, Natives, ProviderOptions, Providers, Wanted,
+        file_access, fingerprint::Fingerprint, options,
+    },
     moonframe_core::{Error, Roots},
-    std::{collections::BTreeMap, path::PathBuf},
+    std::{
+        collections::{BTreeMap, BTreeSet},
+        path::PathBuf,
+    },
 };
 
 /// Each provider's folder and manifest, by name.
@@ -22,6 +28,22 @@ pub struct Discovery {
 }
 
 impl Discovery {
+    /// Finds the providers of `roots` for [`Providers::start_found`], off the
+    /// main thread, with the capabilities of the options it is given.
+    pub fn of(roots: Roots, capabilities: &Capabilities) -> Self {
+        let found = discover_with(&roots, capabilities);
+        let fingerprints = found
+            .iter()
+            .map(|(name, (dir, _))| (name.clone(), Fingerprint::of(dir)))
+            .collect();
+        Self {
+            roots,
+            found,
+            fingerprints,
+            synced: 0,
+        }
+    }
+
     pub fn roots(&self) -> &Roots {
         &self.roots
     }
@@ -44,22 +66,54 @@ pub(crate) fn discover_with(roots: &Roots, capabilities: &Capabilities) -> Found
 }
 
 impl Providers {
+    /// [`Providers::start_configured`], with the providers already found.
+    pub fn start_found(
+        found: Discovery,
+        build_dir: impl Into<PathBuf>,
+        events: Events,
+        natives: Natives,
+        wanted: Option<BTreeSet<String>>,
+        options: ProviderOptions,
+    ) -> Self {
+        let roots = found.roots().clone();
+        let mut providers = Self::idle(roots, build_dir, events, natives, wanted, options);
+        providers.set_discovery(found);
+        providers
+    }
+
+    /// None looked for yet.
+    pub(crate) fn idle(
+        roots: Roots,
+        build_dir: impl Into<PathBuf>,
+        events: Events,
+        natives: Natives,
+        wanted: Option<BTreeSet<String>>,
+        options: ProviderOptions,
+    ) -> Self {
+        let build_dir = build_dir.into();
+        Self {
+            last_dispatch: 0,
+            roots,
+            build_dir: std::path::absolute(&build_dir).unwrap_or(build_dir),
+            events,
+            running: BTreeMap::new(),
+            natives,
+            found: BTreeMap::new(),
+            synced: 0,
+            wanted: wanted.map_or(Wanted::All, Wanted::Names),
+            kept: Kept::default(),
+            options,
+            write_roots: file_access::WriteRoots::default(),
+        }
+    }
+
     /// Finds the providers of the roots given. Run what this returns off
     /// the main thread.
     pub fn finder(&self) -> impl FnOnce(Roots) -> Discovery + Send + 'static {
         let (capabilities, synced) = (self.options.capabilities.clone(), self.synced);
-        move |roots| {
-            let found = discover_with(&roots, &capabilities);
-            let fingerprints = found
-                .iter()
-                .map(|(name, (dir, _))| (name.clone(), Fingerprint::of(dir)))
-                .collect();
-            Discovery {
-                roots,
-                found,
-                fingerprints,
-                synced,
-            }
+        move |roots| Discovery {
+            synced,
+            ..Discovery::of(roots, &capabilities)
         }
     }
 

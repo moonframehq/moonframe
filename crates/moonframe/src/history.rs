@@ -5,7 +5,7 @@
 
 mod kept;
 
-pub(crate) use kept::{Kept, open_with_sources};
+pub(crate) use kept::{Kept, open_later, open_with_sources};
 use {
     crate::paths::{self, Folders},
     moonframe_history::Snapshot,

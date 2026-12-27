@@ -455,6 +455,10 @@ impl Folders {
                 // What a bundle brings is part of its app.
                 let roots = (shipped.iter()).fold(roots, |roots, folder| roots.trusting(folder));
                 let roots = packages::permissions::granted(roots, &own, running.as_deref());
+                let manifest =
+                    (running.as_deref()).and_then(|app| packages::App::read(app).ok().flatten());
+                let roots =
+                    roots.loading_on_mount(manifest.map(|app| app.on_mount).unwrap_or_default());
                 self.with_shipped(packages::allow_replacing(roots, &own, &packages))
             },
             (user, _) => {
