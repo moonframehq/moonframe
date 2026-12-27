@@ -403,13 +403,15 @@ jobs:
           set -euo pipefail
           repo=$GITHUB_REPOSITORY
           tag="$APP-v$VERSION"
-          tags=$(gh api "repos/$repo/git/matching-refs/tags/$tag")
-          jq -e --arg tag "refs/tags/$tag" 'all(.[]; .ref != $tag)' <<<"$tags"
-          # A failed attempt at this same release leaves its draft.
+          # A failed attempt at this same release leaves its tag and draft.
           if [[ "$(gh release view "$tag" --repo "$repo" --json isDraft --jq .isDraft 2>/dev/null)" == true ]]; then
             gh release delete "$tag" --repo "$repo" --yes
           fi
-          gh release create "$tag" --repo "$repo" --draft --prerelease --latest=false --target "$RELEASE_SHA" \
+          # The tag first: GitHub lets no workflow create a release straight on
+          # a commit once main's workflow files are no longer the same.
+          [[ "$(gh api "repos/$repo/git/ref/tags/$tag" --jq .object.sha 2>/dev/null)" == "$RELEASE_SHA" ]] ||
+            gh api "repos/$repo/git/refs" -X POST -f "ref=refs/tags/$tag" -f "sha=$RELEASE_SHA"
+          gh release create "$tag" --repo "$repo" --verify-tag --draft --prerelease --latest=false \
             --title "$APP $VERSION" --notes "Source: https://github.com/$GITHUB_REPOSITORY/commit/$RELEASE_SHA" dist/*
           gh release download "$tag" --repo "$repo" --dir uploaded
           diff -qr dist uploaded
