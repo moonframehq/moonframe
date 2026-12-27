@@ -11,6 +11,7 @@ local simple_home = use "simple-home"
 
 type Size = { width: number, height: number }
 type Props = {
+	progress: any?,
 	app: any,
 	state: any,
 	custom: any,
@@ -43,6 +44,7 @@ return component {
 	description = "Earlier Chats, or the chat shown with its window beside it.",
 	when = "Simple's shell only: it hears what those send.",
 	props = {
+		["progress"] = "the current chat’s progress and outstanding questions",
 		["app"] = "the shell's `app`",
 		["custom"] = "the saved UI to show full width on Home",
 		["state"] = "the shell's state",
@@ -100,7 +102,7 @@ return component {
 		elseif props.custom then
 			return ui.mount { props.custom.id, id = "shown", props = { shown = true, alone = true } }
 		elseif state.home then
-			return simple_home { id = "home", start = state.start, service = service, width = width }
+			return simple_home { id = "home", start = state.start, questions = state.questions, service = service, width = width }
 		end
 		local seat: number | string, room: number?, talk: any = n, nil, nil
 		if copy then
@@ -111,6 +113,7 @@ return component {
 			local suggested = state.suggested
 			room = chat and chat.room
 			talk = simple_chat {
+				progress = props.progress, questions = state.questions,
 				app = app,
 				launcher = props.launcher,
 				blank = props.blank,

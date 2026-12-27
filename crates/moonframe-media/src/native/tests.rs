@@ -101,6 +101,67 @@ fn a_mod_not_among_the_askers_is_refused() {
 }
 
 #[test]
+fn a_listed_component_only_plays_a_clip() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().canonicalize().unwrap();
+    std::fs::write(real.join("a.mp4"), "").unwrap();
+    moonframe_providers::given::give("window-3", &real.join("a.mp4"));
+    let path = real.join("a.mp4");
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let events: moonframe_providers::Events = {
+        let seen = Arc::clone(&seen);
+        Arc::new(move |event| seen.lock().unwrap().push(event))
+    };
+    let host = Handle::new("media", std::path::Path::new("."), Data::Nil, events);
+    let mut relay = Relay {
+        components: ["window-*/clip-editor"].into_iter().collect(),
+        // No engine is started: a failure a moment ago holds it off.
+        retry: Some(Instant::now() + Duration::from_secs(60)),
+        ..Relay::default()
+    };
+    let mut ask = |from: &str, message: Value| {
+        relay.receive(&host, from, from_json(&message).unwrap());
+        let refused = !std::mem::take(&mut *seen.lock().unwrap()).is_empty();
+        (refused, relay.document.is_some(), relay.waiting.len())
+    };
+    let clip = json!({ "clip": { "path": path } });
+    let player = "window-3#shown/clip-editor#a";
+    assert_eq!(ask("window-3", clip.clone()), (true, false, 0));
+    for message in [
+        json!({ "export": { "path": "/a.mp4" } }),
+        json!({ "open": { "tracks": [] } }),
+        json!({ "clip": { "path": path }, "open": { "tracks": [] } }),
+        // Not a file the user gave.
+        json!({ "clip": { "path": real.join("b.mp4") } }),
+        json!({}),
+        json!(3),
+    ] {
+        assert_eq!(ask(player, message.clone()), (true, false, 0), "{message}");
+    }
+    assert_eq!(ask(player, clip), (false, true, 0));
+    // A still waits for the engine; a word to play does not.
+    assert_eq!(ask(player, json!("play")), (false, true, 0));
+    let still = json!({ "still": { "path": path, "at": 1 } });
+    assert_eq!(ask(player, still), (false, true, 1));
+    assert_eq!(ask(player, json!("close")), (false, false, 1));
+}
+
+#[test]
+fn it_waits_to_be_asked_when_told_to() {
+    let settings = from_json(&json!({ "wait": true })).unwrap();
+    let host = Handle::new(
+        "media",
+        std::path::Path::new("."),
+        settings,
+        Arc::new(|_| {}),
+    );
+    let mut relay = Relay::default();
+    relay.start(&host).unwrap();
+    relay.tick(&host);
+    assert!(relay.engine.is_none() && relay.building.is_none() && relay.retry.is_none());
+}
+
+#[test]
 fn closing_forgets_the_document_an_engine_would_be_handed() {
     let host = Handle::new(
         "media",
@@ -138,4 +199,55 @@ fn failures_in_a_row_wait_longer() {
         relay.failed(&host, "stopped".into());
         assert_eq!(relay.wait, Duration::from_millis(expected));
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_engine_without_its_ffmpeg_asks_for_it_and_looks_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = dir.path().join("engine");
+    // As macOS stops a program whose library is gone; then one that runs.
+    let write = |script: &str| {
+        std::fs::write(&engine, format!("#!/bin/sh\n{script}\n")).unwrap();
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(&engine, mode).unwrap();
+    };
+    write(
+        "echo 'Library not loaded: /opt/homebrew/opt/ffmpeg@7/lib/libavutil.59.dylib' >&2; exit 1",
+    );
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let events: moonframe_providers::Events = {
+        let seen = Arc::clone(&seen);
+        Arc::new(move |event| seen.lock().unwrap().push(event))
+    };
+    let host = Handle::new("media", std::path::Path::new("."), Data::Nil, events);
+    let said = |what: &str| {
+        seen.lock().unwrap().iter().any(|event| {
+            matches!(event, Event::Published { data, .. } if to_json(data)["state"] == json!(what))
+        })
+    };
+    let mut relay = Relay {
+        components: ["window-*/clip-editor"].into_iter().collect(),
+        ..Relay::default()
+    };
+    relay.spawn(&host, &engine);
+    relay.waiting.push(json!({ "still": 1 }).to_string());
+    let until = Instant::now() + Duration::from_secs(10);
+    while !relay.missing && Instant::now() < until {
+        relay.tick(&host);
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(relay.missing && said("missing") && !said("failed"));
+    // It stays so, and the picture asked for is kept.
+    relay.tick(&host);
+    assert!(relay.engine.is_none() && relay.waiting.len() == 1);
+    // Installed: the engine starts, is asked for the picture and answers.
+    write("read line; echo '{\"publish\":{\"state\":\"here\"}}'; cat > /dev/null");
+    relay.missing = false;
+    relay.spawn(&host, &engine);
+    while !said("here") && Instant::now() < until {
+        thread::sleep(Duration::from_millis(5));
+    }
+    relay.tick(&host);
+    assert!(said("here") && relay.waiting.is_empty());
 }

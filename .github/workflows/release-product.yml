@@ -1,8 +1,8 @@
 name: Release product
 
 # Releases one product of apps/ as <app>-v<version>: a beta, a GitHub
-# prerelease, promoted to production right after. release.yml calls it, once
-# CI has passed, for each product a merge to main changed.
+# prerelease, promoted to production right after. release-apps.yml calls it,
+# once CI has passed, for each product a merge to main changed.
 on:
   workflow_call:
     inputs:
@@ -57,6 +57,7 @@ jobs:
       contents: read
     outputs:
       sha: ${{ inputs.expected_sha }}
+      due: ${{ steps.due.outputs.due }}
       matrix: ${{ steps.plan.outputs.matrix }}
       version: ${{ steps.plan.outputs.version }}
       prefix: ${{ steps.plan.outputs.prefix }}
@@ -68,7 +69,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.expected_sha }}
+          # Every tag, to see what changed since its release.
+          fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
+      # Asked again now that no other release of the product is under way: the
+      # one this waited for may have held this commit's changes.
+      - id: due
+        env:
+          APP: ${{ inputs.app }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B scripts/ci/release_plan.py "$APP" | tee -a "$GITHUB_OUTPUT"
       - id: plan
         env:
           APP: ${{ inputs.app }}
@@ -101,6 +112,7 @@ jobs:
 
   package:
     needs: validate
+    if: needs.validate.outputs.due == 'true'
     permissions:
       contents: read
     uses: ./.github/workflows/products.yml # zizmor: ignore[self-repository]
