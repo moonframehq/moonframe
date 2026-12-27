@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import tomllib
 import unittest
 from unittest import mock
@@ -246,6 +247,72 @@ class Selection(unittest.TestCase):
         for job in ("changes", "ci-passed"):
             body = workflow.split(f"\n  {job}:\n")[1].split("runs-on:")[0]
             self.assertIn("github.event.action != 'closed'", body)
+
+    def test_mains_runs_take_turns_but_for_their_slow_tests(self):
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        # Not as whole runs, or one's slow tests would hold back the next.
+        self.assertRegex(workflow, r"(?m)^  group: .*github\.event_name == 'push' && github\.run_id")
+        changes = workflow.split("\n  changes:\n")[1].split("\n  zizmor:\n")[0]
+        self.assertIn("group: ci-changes-${{ github.event_name == 'push' && github.run_attempt == 1 && 'main' || github.run_id }}\n"
+                      "      cancel-in-progress: true\n", changes)
+        # Only while it waits: this job holds no check, and is over before one starts.
+        self.assertNotIn("cancel-in-progress: true", workflow.replace(changes, ""))
+        # What changed is compared with the last run that passed, once it has its turn.
+        self.assertLess(changes.index("run: scripts/ci/wait-for-turn.sh"), changes.index("scripts/ci/plan.py --github"))
+        # One replaced while it waits ends cancelled, not failed. Only a push's:
+        # a required check that is skipped counts as passed on a pull request.
+        self.assertIn("github.event_name == 'push' && needs.changes.result != 'cancelled'",
+                      workflow.split("\n  moonframe-passed:\n")[1].split("runs-on:")[0])
+        self.assertIn("!(github.event_name == 'push' && needs.changes.result == 'cancelled')",
+                      workflow.split("\n  ci-passed:\n")[1].split("runs-on:")[0])
+
+    def turn(self, *looks):
+        """wait-for-turn.sh, as run 10: how often it looked again. Each look is
+        the other runs, by number: their status, and their jobs that ended."""
+        with tempfile.TemporaryDirectory() as directory:
+            for number, look in enumerate(looks):
+                with open(f"{directory}/runs{number}", "w") as file:
+                    json.dump({"workflow_runs": [{"id": run, "run_number": run, "status": status}
+                                                 for run, (status, _) in look.items()]}, file)
+                for run, (_, ended) in look.items():
+                    with open(f"{directory}/jobs{number}-{run}", "w") as file:
+                        json.dump({"jobs": [{"name": "Lint", "status": "in_progress"},
+                                            *({"name": name, "status": "completed"} for name in ended)]}, file)
+            with open(f"{directory}/look", "w") as file:
+                file.write("0")
+            for name, script in (("gh", """look=$(<"$DIR/look")
+asked=$*
+case $asked in
+  */jobs*) id=${asked#*/runs/}; file=jobs$look-${id%%/*} ;;
+  *status=*) file=runs$look; status=${asked#*status=}; status=${status%% *}
+    # "moving" is queued at the first question of a look, and then no more.
+    now=in_progress; [[ -e $DIR/asked$look ]] || now=queued; touch "$DIR/asked$look" ;;
+esac
+while [[ $1 != --jq ]]; do shift; done
+jq --arg status "${status:-}" --arg now "${now:-}" '(.workflow_runs[]?.status | select(. == "moving")) |= $now | if .workflow_runs then .workflow_runs |= map(select(.status == $status)) else . end' \\
+    "$DIR/$file" | jq -r "$2"
+"""), ("sleep", 'echo $(($(<"$DIR/look") + 1)) > "$DIR/look"\n')):
+                with open(f"{directory}/{name}", "w") as file:
+                    file.write("#!/usr/bin/env bash\n" + script)
+                os.chmod(f"{directory}/{name}", 0o755)
+            subprocess.run(["bash", ROOT / "scripts/ci/wait-for-turn.sh"], check=True, capture_output=True, timeout=30,
+                           env=os.environ | {"DIR": directory, "PATH": f"{directory}:{os.environ['PATH']}",
+                                             "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_NUMBER": "10"})
+            with open(f"{directory}/look") as file:
+                return int(file.read())
+
+    def test_a_run_on_main_waits_for_moonframes_checks_of_the_one_before(self):
+        busy, slow = ("in_progress", ["Changes"]), ("in_progress", ["Changes", "Moonframe passed"])
+        self.assertEqual(self.turn({}), 0)
+        self.assertEqual(self.turn({9: slow}), 0)
+        self.assertEqual(self.turn({9: busy}, {9: busy}, {9: slow}), 2)
+        self.assertEqual(self.turn({9: busy}, {9: ("completed", ["Changes"])}), 1)
+        self.assertEqual(self.turn({9: slow, 8: busy}, {9: slow, 8: slow}), 1)
+        self.assertEqual(self.turn({9: ("moving", ["Changes"])}, {9: slow}), 1)
+        # Its jobs wait for runners.
+        self.assertEqual(self.turn({9: ("queued", ["Changes"])}, {9: slow}), 1)
+        # A later one, or one that has yet to take its turn, waits for this.
+        self.assertEqual(self.turn({11: busy, 9: ("queued", [])}), 0)
 
     def test_gate_selects_only_required_jobs(self):
         jobs = plan(["scripts/release/sign-macos.sh"])
