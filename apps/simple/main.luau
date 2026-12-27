@@ -11,6 +11,7 @@
 -- `simple/open` (show a chat or a new one) and publishes on `simple/chats`.
 -- With permission `app:suggest` puts words in the box; only the user sends.
 
+local forget_chats = use "forget-chats"
 local home_requests = use "home-requests"
 local icon_button = use "icon-button"
 local app_bar = use "app-bar"
@@ -26,6 +27,7 @@ local simple_told = use "simple-told"
 local status_line = use "status-line"
 local work_chats = use "work-chats"
 local work: any = work_chats { data = true }
+local many: any = forget_chats { data = true }
 
 -- `n` is its place in this window's list, `window` the number of the window
 -- its agent writes: the chat provider gives those out, for every window of
@@ -573,6 +575,12 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif type(msg.reply) == "string" and string.match(msg.reply, "^history:") then
 		-- One that comes after the list closed is for nobody.
 		return state, if state.history and not state.shelf then { { to = "chat-history#list", msg = msg } } else nil
+	elseif msg.forget_all or type(msg.reply) == "string" and string.match(msg.reply, "^forgot:") then
+		local function one(id: string, cwd: string?): { any }
+			local _, sends = forget(state, id, window_number(cwd))
+			return sends
+		end
+		return state, if msg.forget_all then many.start(msg.forget_all, one) else many.heard(msg, one, if state.history and not state.shelf then "chat-history#list" else nil)
 	elseif msg.reply == "home:recent" then
 		return state, if state.home and not state.history and not state.app then { { to = "simple-home#home", msg = msg } } else nil
 	elseif msg.reply == "favorites" then
