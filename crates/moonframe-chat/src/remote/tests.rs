@@ -144,7 +144,12 @@ fn a_chat_opened_from_the_history_knows_where_to_go_on() {
 #[test]
 fn a_chat_whose_folder_there_is_unknown_says_so() {
     let dir = tempfile::tempdir().unwrap();
-    let (chats, host, _seen) = away(dir.path());
+    let (mut chats, host, seen) = away(dir.path());
+    // Its first try to reconnect is over: ending later, that would mark the
+    // chat as reconnecting again. The next, a second away, finds no folder.
+    wait(&mut chats, &host, "it says why", || {
+        published(&seen)["chats"][0]["host"]["away"].is_string()
+    });
     {
         let mut state = lock(&chats.state);
         state.chats[0].cwd = "/elsewhere".to_owned();
