@@ -235,7 +235,7 @@ fn run(
     // would replace the recording with the cut, past any undo.
     let target = std::fs::canonicalize(&options.path).unwrap_or_else(|_| options.path.clone());
     for media in document.media.values() {
-        let source = Path::new(&media.path);
+        let source = Path::new(crate::input::file(&media.path));
         let source = std::fs::canonicalize(source).unwrap_or_else(|_| source.to_path_buf());
         if source == target {
             return Err(format!(

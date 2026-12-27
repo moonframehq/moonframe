@@ -6,7 +6,10 @@
 use {
     moonframe_providers::{Components, given, owner},
     serde_json::Value,
-    std::path::{Path, PathBuf},
+    std::{
+        collections::BTreeMap,
+        path::{Path, PathBuf},
+    },
 };
 
 /// Who asks, and whose files are theirs too.
@@ -29,10 +32,15 @@ fn window(key: &str) -> &str {
     owner.split('#').next().unwrap_or(owner)
 }
 
-/// The files `message` names that a component may not open: outside
-/// `folders`, and not given to `who`. One that isn't there is told alike, so
-/// that asking says nothing of it.
-pub fn refused(message: &Value, folders: &[PathBuf], who: &Who) -> Vec<String> {
+/// The files `message` names, each with the one it leads to, links followed:
+/// what the engine holds it to when it opens it. Or those a component may not
+/// open: outside `folders`, and not given to `who`. One that isn't there is
+/// told alike, so that asking says nothing of it.
+pub fn vetted(
+    message: &Value,
+    folders: &[PathBuf],
+    who: &Who,
+) -> Result<BTreeMap<String, String>, Vec<String>> {
     let folders: Vec<PathBuf> = folders
         .iter()
         .filter_map(|folder| folder.canonicalize().ok())
@@ -41,18 +49,31 @@ pub fn refused(message: &Value, folders: &[PathBuf], who: &Who) -> Vec<String> {
     named(message, &mut paths);
     paths.sort_unstable();
     paths.dedup();
-    paths.retain(|path| !may_open(Path::new(path), &folders, who));
-    paths.into_iter().map(str::to_owned).collect()
+    let (mut files, mut refused) = (BTreeMap::new(), Vec::new());
+    for path in paths {
+        match real(Path::new(path), &folders, who) {
+            Some(real) => {
+                files.insert(path.to_owned(), real);
+            },
+            None => refused.push(path.to_owned()),
+        }
+    }
+    if refused.is_empty() {
+        Ok(files)
+    } else {
+        Err(refused)
+    }
 }
 
-fn may_open(path: &Path, folders: &[PathBuf], who: &Who) -> bool {
+/// The file `path` leads to, if it may be opened.
+fn real(path: &Path, folders: &[PathBuf], who: &Who) -> Option<String> {
     if !path.is_absolute() {
-        return false;
+        return None;
     }
-    let Ok(real) = path.canonicalize() else {
-        return false;
-    };
-    folders.iter().any(|folder| real.starts_with(folder)) || given::given(&real, |to| who.has(to))
+    let real = path.canonicalize().ok()?;
+    let may = folders.iter().any(|folder| real.starts_with(folder))
+        || given::given(&real, |to| who.has(to));
+    may.then(|| real.to_str().map(str::to_owned)).flatten()
 }
 
 /// Every file in `message`: each `path` at any depth, and what `probe` lists.
@@ -102,7 +123,9 @@ mod tests {
         let givers: Components = ["shell/agent-chat"].into_iter().collect();
         let asks = |from: &str, message: &Value| {
             let givers = &givers;
-            refused(message, &folders, &Who { from, givers })
+            vetted(message, &folders, &Who { from, givers })
+                .err()
+                .unwrap_or_default()
         };
         let refused = |message: Value| asks("window-1/clip-editor#b", &message);
         assert!(refused(json!({ "clip": { "path": at("own/a.mp4") } })).is_empty());

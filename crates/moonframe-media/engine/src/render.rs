@@ -4,7 +4,7 @@
 //! the ones it hasn't used for a while.
 
 use {
-    crate::{audio::AudioSource, titles::Titles, video::VideoSource},
+    crate::{audio::AudioSource, input, titles::Titles, video::VideoSource},
     moonframe_edit::Document,
     moonframe_media::{
         picture::{Canvas, fit},
@@ -82,8 +82,8 @@ impl<T> Readers<T> {
 
     /// Drops the readers of `path`, which changed on disk.
     fn forget(&mut self, path: &str) {
-        self.open.retain(|(_, open), _| open != path);
-        self.failed.remove(path);
+        self.open.retain(|(_, open), _| input::path(open) != path);
+        self.failed.retain(|failed, _| input::path(failed) != path);
     }
 
     fn noted(&mut self, error: String) {
@@ -127,7 +127,9 @@ impl Compositor {
                         .lay(rect, frame.data(0), frame.stride(0), layer.opacity)
                 },
                 Ok(None) => {},
-                Err(error) => self.readers.noted(format!("{}: {error}", layer.path)),
+                Err(error) => self
+                    .readers
+                    .noted(format!("{}: {error}", input::path(layer.path))),
             }
         }
         for (text, opacity) in timeline::titles(document, at) {
@@ -192,7 +194,8 @@ impl Mixer {
             };
             self.scratch.clear();
             if let Err(error) = source.read(span.source, count, &mut self.scratch) {
-                self.readers.noted(format!("{}: {error}", span.path));
+                self.readers
+                    .noted(format!("{}: {error}", input::path(span.path)));
                 continue;
             }
             let (from, step) = (span.gain.0, (span.gain.1 - span.gain.0) / count as f32);
