@@ -71,13 +71,71 @@ fn a_view_of_the_last_rows_is_the_end_of_a_view_of_all() {
                     rows,
                     ..Limits::FULL
                 });
-                assert_eq!(some.rows.len(), rows.min(all.rows.len()));
+                let step = (rows / 4).max(1);
+                let kept = some.rows.len();
+                assert!(kept <= rows && (some.hidden == 0 || kept + step > rows));
                 assert_eq!(some.hidden + some.rows.len(), all.rows.len());
                 assert_eq!(some.rows, all.rows[some.hidden..]);
                 assert_eq!((&some.last, &some.reply), (&all.last, &all.reply));
             }
         }
     }
+}
+
+#[test]
+fn the_first_row_kept_moves_a_quarter_at_a_time() {
+    let firsts: std::collections::BTreeSet<u64> = (200..300)
+        .map(|count| {
+            let view = prepare(
+                &transcript((0..count).map(|at| user(&at.to_string())).collect()),
+                &Limits {
+                    rows: 40,
+                    ..Limits::FULL
+                },
+            );
+            assert!((31..=40).contains(&view.rows.len()));
+            view.hidden as u64
+        })
+        .collect();
+    assert_eq!(
+        Vec::from_iter(firsts),
+        (160..=260).step_by(10).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn pages_of_older_rows_are_those_of_a_view_of_all() {
+    let transcript = long(700);
+    let limits = Limits {
+        rows: 9,
+        ..Limits::FULL
+    };
+    let all = prepare(&transcript, &Limits {
+        rows: usize::MAX,
+        ..Limits::FULL
+    });
+    let mut before = EntryId(u64::MAX);
+    let mut read: Vec<Row> = Vec::new();
+    loop {
+        let page = page(&transcript.entries, before, false, &limits);
+        assert!(page.rows.len() <= 9);
+        read.splice(0..0, page.rows);
+        if !page.more {
+            break;
+        }
+        let first = serde_json::to_value(&read[0]).unwrap();
+        before = EntryId(first["key"].as_str().unwrap()[1..].parse().unwrap());
+    }
+    assert_eq!(read, all.rows);
+    // Cut in the middle of a group, that group is left for the page before.
+    let cut = page(&transcript.entries[3..40], EntryId(u64::MAX), true, &limits);
+    assert!(cut.more);
+    let short = page(&transcript.entries[3..6], EntryId(u64::MAX), true, &limits);
+    assert_eq!(short.rows.len(), 1, "all there is shows");
+    assert_eq!(
+        page(&transcript.entries, EntryId(1), false, &limits),
+        Page::default()
+    );
 }
 
 #[test]

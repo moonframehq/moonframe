@@ -86,9 +86,9 @@ fn a_row_taller_than_the_box_shows_its_top() {
 #[test]
 fn the_first_row_showing_is_followed_while_scrolled_down() {
     let rows = built(10, &["k10", "k11", "k12", "k13"]);
-    assert_eq!(anchor(0.0, Pad::default(), &rows), None);
+    assert_eq!(anchor(0.0, 100., Pad::default(), &rows), None);
     assert_eq!(
-        anchor(225.0, Pad::default(), &rows),
+        anchor(225.0, 100., Pad::default(), &rows),
         Some(Anchor {
             key: ListAnchor::Explicit("k11".into()),
             index: 11,
@@ -99,7 +99,7 @@ fn the_first_row_showing_is_followed_while_scrolled_down() {
     // A row without a key is not followed.
     let mut plain = rows.clone();
     plain.rows.clear();
-    assert_eq!(anchor(225.0, Pad::default(), &plain), None);
+    assert_eq!(anchor(225.0, 100., Pad::default(), &plain), None);
 }
 
 #[test]
@@ -140,7 +140,7 @@ fn padding_above_the_rows_moves_where_they_are() {
     // Scrolled 245, 225 into the rows: row 12 shows first.
     let rows = built(10, &["k10", "k11", "k12"]);
     assert_eq!(
-        anchor(245.0, pad, &rows).map(|anchor| anchor.index),
+        anchor(245.0, 100., pad, &rows).map(|anchor| anchor.index),
         Some(11)
     );
 }
@@ -152,7 +152,7 @@ fn semantic_anchors_require_a_unique_action_and_id_in_both_windows() {
         2,
         r#"return ui.row {msg=i, semantic={action="open", id=if i==12 then "same" else "other"}}"#,
     );
-    let followed = anchor(225., Pad::default(), &before).unwrap();
+    let followed = anchor(225., 100., Pad::default(), &before).unwrap();
     let mut after = rows(
         10,
         3,
@@ -169,7 +169,37 @@ fn semantic_anchors_require_a_unique_action_and_id_in_both_windows() {
     after.count = 101;
     after.rows.push(after.rows.last().unwrap().clone());
     assert_eq!(anchored(&followed, 225., &after), None);
-    assert_eq!(anchor(245., Pad::default(), &after), None);
+    assert_eq!(anchor(245., 100., Pad::default(), &after), None);
     after.rows.truncate(2);
     assert_eq!(anchored(&followed, 225., &after), None);
+}
+
+/// A list that follows its end has older rows above: what is read stays
+/// where it is as they come, at the top too, and as they go.
+#[test]
+fn a_list_that_follows_its_end_keeps_its_place_at_the_top() {
+    // What stands first has no key, as a button.
+    let mut top = rows(
+        0,
+        4,
+        r#"return ui.row { key = if i == 1 then nil else `k{i}` }"#,
+    );
+    top.frame.follow = true;
+    let followed = anchor(0., 100., Pad::default(), &top).unwrap();
+    assert_eq!((followed.index, followed.top), (1, 20.));
+    let mut more = top.clone();
+    more.count += 60;
+    more.rows.clear();
+    assert_eq!(anchored(&followed, 0., &more), Some(1200.));
+
+    let far = Anchor {
+        index: 80,
+        top: 1600.,
+        ..followed
+    };
+    more.count = top.count - 60;
+    assert_eq!(anchored(&far, 1605., &more), Some(405.));
+    // Not even the row read is left.
+    let gone = Anchor { index: 40, ..far };
+    assert_eq!(anchored(&gone, 805., &more), None);
 }

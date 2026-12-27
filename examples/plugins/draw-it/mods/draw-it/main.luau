@@ -325,7 +325,9 @@ return mod<<State>> {
 			ui.column {
 				class = "draw-it-canvas",
 				grow = true,
-				if size then ui.row { float = "fill", ui.paths { width = size.w, height = size.h, paths = paths } } else nil,
+				-- Always there: were it added by the press that sets `size`, the
+				-- layer under it would move, and lose the stroke that began.
+				ui.row { float = "fill", if size then ui.paths { width = size.w, height = size.h, paths = paths } else nil },
 				ui.column { float = "fill", pointer = { ink = true }, cursor = "crosshair", table.unpack(marks) },
 			},
 			ui.row {
