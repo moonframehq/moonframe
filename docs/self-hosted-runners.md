@@ -92,6 +92,10 @@ variable is set:
   quietly taking forks' work. Installing it belongs in the runners'
   provisioning (herdr-gpui's `scripts/ci-runners/runners.sh`), and a change
   to the hook means copying it to every runner.
+  On a Mac shared with Sheprd's runner, herdr-gpui's
+  `scripts/ci-runners/macos/install-job-slot.sh` adds a wait for the Mac's
+  one build slot after the hook's own checks. The cleanup accepts those exact
+  lines too; run the installer again after copying a new hook there.
 - **Approval for every outside contributor.** Settings > Actions > General
   > "Require approval for all external contributors", so no fork's run
   starts unseen.
