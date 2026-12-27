@@ -234,7 +234,7 @@ fn an_app_that_does_not_say_so_keeps_its_plugins_to_the_user(cx: &mut TestAppCon
 /// Loading one plugin reads them all, so a change to one that runs programs
 /// can't slip in behind a harmless one's name.
 #[gpui_kit::test]
-fn a_changed_plugin_that_reaches_out_asks_whichever_is_named(cx: &mut TestAppContext) {
+async fn a_changed_plugin_that_reaches_out_asks_whichever_is_named(cx: &mut TestAppContext) {
     let session = start(ALLOWS, cx);
     let user = session._dirs[1].path();
     let runner = session._dirs[2].path().join("runner");
@@ -276,6 +276,22 @@ fn a_changed_plugin_that_reaches_out_asks_whichever_is_named(cx: &mut TestAppCon
     let (told, asked) = session.run(cx, "turn_off", "No");
     assert_eq!(told["error"], "the user said no");
     assert!(asked && session.runs(cx));
+
+    // Files that change while they are read are not laid over the window.
+    let folders = session.folders.clone();
+    says(&session._dirs[2].path().join("threads"), "return nonsense(");
+    let laid = cx.update(|cx| {
+        cx.spawn(async move |cx| {
+            crate::app::plugins::changed_by_agent(folders, true, || false, cx).await
+        })
+    });
+    assert!(!laid.await);
+    let problems = |cx: &mut TestAppContext| {
+        session
+            .app
+            .read_with(cx, |app, _| app.workspace.problems().len())
+    };
+    assert_eq!(problems(cx), 0);
 
     // What is behind a link can't be compared, so nothing loads.
     fs::remove_dir_all(&mine).unwrap();

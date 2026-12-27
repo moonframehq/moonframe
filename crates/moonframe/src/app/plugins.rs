@@ -179,21 +179,32 @@ pub(crate) async fn packages_changed(folders: Folders, cx: &mut AsyncApp) {
             .spawn(async move { crate::agent_access::plugins::switched(&folders) })
             .await;
     }
-    lay_again(folders, false, cx).await;
+    lay_again(folders, false, || true, cx).await;
 }
 
 /// [`packages_changed`], over the same layers too if a package was `edited`.
-async fn lay_again(folders: Folders, edited: bool, cx: &mut AsyncApp) {
+/// `same` is asked off the main thread once the files are read: with a no,
+/// nothing is laid, and this is false.
+async fn lay_again(
+    folders: Folders,
+    edited: bool,
+    same: impl Fn() -> bool + Clone + Send + 'static,
+    cx: &mut AsyncApp,
+) -> bool {
     loop {
         let ahead = cx.update(|cx| read_ahead(folders.clone(), cx));
         let Some(ahead) = ahead else {
-            return;
+            return true;
         };
         let mut ahead = ahead.await;
+        let same = same.clone();
+        if !cx.background_executor().spawn(async move { same() }).await {
+            return false;
+        }
         ahead.edited = edited;
         // What a host allows, or a file, may have changed meanwhile.
         if cx.update(|cx| lay_over_read(ahead, cx)) {
-            return;
+            return true;
         }
     }
 }
@@ -206,11 +217,19 @@ pub(crate) struct ChangedByAgent;
 impl Global for ChangedByAgent {}
 
 /// Lays every window over the plugins an agent turned on or off, and reads
-/// their files again if it `edited` one.
+/// their files again if it `edited` one; false, with nothing laid, if what was
+/// read is not the `same` the user agreed to.
 #[cfg(any(feature = "acp", feature = "chat"))]
-pub(crate) async fn changed_by_agent(folders: Folders, edited: bool, cx: &mut AsyncApp) {
-    lay_again(folders, edited, cx).await;
+pub(crate) async fn changed_by_agent(
+    folders: Folders,
+    edited: bool,
+    same: impl Fn() -> bool + Clone + Send + 'static,
+    cx: &mut AsyncApp,
+) -> bool {
+    let laid = lay_again(folders, edited, same, cx).await;
+    // The list may have changed all the same.
     cx.update(|cx| cx.set_global(ChangedByAgent));
+    laid
 }
 
 #[cfg(any(feature = "acp", feature = "chat"))]

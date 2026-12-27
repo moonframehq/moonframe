@@ -33,6 +33,9 @@ const STARTS: Duration = Duration::from_secs(5);
 /// Most characters of what a plugin asks that a question shows.
 const MAX_ASKS: usize = 450;
 
+/// Said when a file changed between the user's answer and the load.
+const MOVED: &str = "nothing was loaded: other files changed meanwhile. `reload` a plugin that is on to ask the user about them";
+
 const COMMANDS: &str = "\
 - run `turn_on`, value: a plugin's id. Turns it on; one that comes with the app and is not installed is installed first. The app asks the user first.
 - run `turn_off`, value: a plugin's id. Turns it off, and keeps it. The app asks the user first if other plugins changed that reach outside the app.
@@ -133,22 +136,19 @@ impl Others {
         }
     }
 
-    /// Keeps what is there, now that `plugin` was turned on or off, as what
-    /// loads next; an error if anything else changed meanwhile.
-    fn settled(&self, reach: &Reach, plugin: &Managed) -> Result<(), String> {
+    /// What is there, now that `plugin` was turned on or off; an error if
+    /// anything else changed meanwhile.
+    fn settled(&self, reach: &Reach, plugin: &Managed) -> Result<Loaded, String> {
         let now = reach.read()?;
-        if !now.only(&plugin.id, &self.now) {
-            return Err(
-                "it was changed, but not loaded: other files changed meanwhile. `reload` one that is on to ask the user about them"
-                    .to_owned(),
-            );
+        match now.only(&plugin.id, &self.now) {
+            true => Ok(now),
+            false => Err(MOVED.to_owned()),
         }
-        keep(reach.own.clone(), now);
-        Ok(())
     }
 }
 
 /// The app's folders, the one its plugins go in, and the window asked.
+#[derive(Clone)]
 struct Reach {
     folders: Folders,
     own: PathBuf,
@@ -284,8 +284,8 @@ fn turn_on(
         return Err("it changed while the user was asked: try again".to_owned());
     }
     plugin.turn(&reach.own, &shipped, true, &asks)?;
-    others.settled(reach, plugin)?;
-    load(windows, reach, false)?;
+    let now = others.settled(reach, plugin)?;
+    load(windows, reach, false, now)?;
     let wrong = wrong(windows, reach, &plugin.id)?;
     Ok(format!("{title} is on.\n{wrong}"))
 }
@@ -310,8 +310,8 @@ fn turn_off(
     others.still(reach)?;
     presence::still_may_act(who)?;
     plugin.turn(&reach.own, &reach.folders.shipped(), false, &[])?;
-    others.settled(reach, plugin)?;
-    load(windows, reach, false)?;
+    let now = others.settled(reach, plugin)?;
+    load(windows, reach, false, now)?;
     Ok(format!("{title} is off. It stays installed."))
 }
 
@@ -337,8 +337,8 @@ fn reload(
     }
     others.still(reach)?;
     plugin.allow(&reach.own, &shipped, &asks)?;
-    others.settled(reach, plugin)?;
-    load(windows, reach, true)?;
+    let now = others.settled(reach, plugin)?;
+    load(windows, reach, true, now)?;
     let wrong = wrong(windows, reach, &plugin.id)?;
     Ok(format!("Loaded {title} again.\n{wrong}"))
 }
@@ -360,21 +360,32 @@ fn about(asks: &[String]) -> Result<String, String> {
 }
 
 /// Shows the plugins as they now are in every window, their files read again
-/// too if `edited`, and waits for it.
-fn load(windows: &Windows, reach: &Reach, edited: bool) -> Result<(), String> {
-    let folders = reach.folders.clone();
+/// too if `edited`, and waits for it. Nothing loads unless what was read is
+/// `now`, which the user agreed to.
+fn load(windows: &Windows, reach: &Reach, edited: bool, now: Loaded) -> Result<(), String> {
+    let reach = reach.clone();
     let (tell, told) = mpsc::channel();
     // Any window will do, should the one asked in have closed.
     windows.on(Which::Front, WAIT, move |_, _, cx| {
         cx.spawn(async move |_, cx| {
-            crate::app::plugins::changed_by_agent(folders, edited, cx).await;
-            let _ = tell.send(());
+            let folders = reach.folders.clone();
+            let own = reach.own.clone();
+            let expected = now.clone();
+            let same = move || reach.read().is_ok_and(|read| read == expected);
+            let loaded = crate::app::plugins::changed_by_agent(folders, edited, same, cx).await;
+            if loaded {
+                keep(own, now);
+            }
+            let _ = tell.send(loaded);
         })
         .detach();
         Ok(())
     })?;
-    told.recv_timeout(LOADS)
-        .map_err(|_| "it was changed, but the app is still loading it".to_owned())
+    match told.recv_timeout(LOADS) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(MOVED.to_owned()),
+        Err(_) => Err("it was changed, but the app is still loading it".to_owned()),
+    }
 }
 
 /// What is wrong with the plugin `id` now, a line each.
