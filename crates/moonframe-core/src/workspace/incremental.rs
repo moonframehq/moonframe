@@ -30,13 +30,18 @@ pub struct ShellLoader {
 }
 
 /// A one-shot set of previews. No Lua state or live module crosses threads.
-pub struct PreparedCatalogue(Box<Catalogue>);
+pub struct PreparedCatalogue(pub(super) Box<Catalogue>);
 
-struct Catalogue {
-    owner: Arc<AtomicUsize>,
-    library: LibrarySnapshot,
-    stylesheet: Stylesheet,
-    entries: Vec<Component>,
+pub(super) struct Catalogue {
+    pub(super) owner: Arc<AtomicUsize>,
+    /// The load whose demos `entries` holds; `None` when the reload that
+    /// takes them reads the demos itself.
+    pub(super) revision: Option<usize>,
+    pub(super) library: LibrarySnapshot,
+    pub(super) stylesheet: Stylesheet,
+    pub(super) entries: Vec<Component>,
+    /// What making them compiled, for the demos.
+    pub(super) compiled: crate::vm::PreviewCache,
 }
 
 /// Runs `work` where nested Luau cannot exhaust the stack: macOS dispatch
@@ -61,11 +66,16 @@ pub(super) fn with_deep_stack<T: Send>(work: impl FnOnce() -> T + Send) -> Optio
 impl PreparedCatalogue {
     pub(super) fn take_if_current(self, workspace: &Workspace) -> Option<Vec<Component>> {
         let candidate = self.0;
+        let revision = workspace.shell_generation.load(Ordering::Relaxed);
         (Arc::ptr_eq(&candidate.owner, &workspace.shell_generation)
+            && candidate.revision.is_none_or(|made| made == revision)
             && workspace.style_error.is_none()
             && candidate.stylesheet == *workspace.stylesheet
             && workspace.library.matches_snapshot(&candidate.library))
-        .then_some(candidate.entries)
+        .then(|| {
+            candidate.compiled.install();
+            candidate.entries
+        })
     }
 }
 
@@ -130,8 +140,10 @@ impl ShellLoader {
         previews.install();
         Some(PreparedCatalogue(Box::new(Catalogue {
             owner: self.generation.clone(),
+            revision: None,
             library: library.snapshot(),
             entries: library.catalogue(&stylesheet),
+            compiled: library.preview_cache(),
             stylesheet,
         })))
     }

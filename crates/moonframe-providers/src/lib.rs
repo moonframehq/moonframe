@@ -92,6 +92,7 @@ mod running;
 pub mod said;
 #[cfg(feature = "secrets")]
 mod secrets;
+pub mod sheprd;
 #[cfg(all(unix, feature = "socket"))]
 mod socket;
 pub mod source_files;
@@ -521,21 +522,7 @@ impl Providers {
         wanted: Option<BTreeSet<String>>,
         options: ProviderOptions,
     ) -> Self {
-        let build_dir = build_dir.into();
-        let mut providers = Self {
-            last_dispatch: 0,
-            roots,
-            build_dir: std::path::absolute(&build_dir).unwrap_or(build_dir),
-            events,
-            running: BTreeMap::new(),
-            natives,
-            found: BTreeMap::new(),
-            synced: 0,
-            wanted: wanted.map_or(Wanted::All, Wanted::Names),
-            kept: Kept::default(),
-            options,
-            write_roots: file_access::WriteRoots::default(),
-        };
+        let mut providers = Self::idle(roots, build_dir, events, natives, wanted, options);
         providers.reload();
         providers
     }

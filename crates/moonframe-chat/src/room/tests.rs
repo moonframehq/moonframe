@@ -74,7 +74,9 @@ fn ended() -> Phase {
 /// provider took it.
 fn taken(chats: &[Chat], ids: &[&str], raw: bool) -> Vec<Value> {
     let mut shown = Shown::default();
-    ids.iter().for_each(|id| shown.show(id));
+    ids.iter().for_each(|id| {
+        shown.show(id);
+    });
     let mut whole = json!({ "agents": ["claude"], "chats": [] });
     whole["chats"] = json!(share(chats, &shown, raw, 0, &whole));
     assert!(values(&whole) <= MAX_ENTRIES);

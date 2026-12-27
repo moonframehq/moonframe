@@ -2,8 +2,11 @@
 //! or a folder, and the id it installs as.
 
 use {
-    super::{git::git, printable},
-    std::path::{Path, PathBuf},
+    super::printable,
+    std::{
+        fs,
+        path::{Path, PathBuf},
+    },
 };
 
 /// What `install` was given: where to clone from, and the id it goes by.
@@ -146,15 +149,11 @@ pub fn beside(folder: Option<&Path>, source: &str) -> Result<Option<PathBuf>, St
     let folder = folder
         .canonicalize()
         .map_err(|error| format!("{}: {error}", folder.display()))?;
-    let root = git(&folder, &["rev-parse", "--show-toplevel"])
-        .ok()
-        .and_then(|root| PathBuf::from(root).canonicalize().ok())
-        .filter(|root| folder.starts_with(root))
-        .unwrap_or_else(|| folder.clone());
+    let root = repository(&folder).unwrap_or(&folder);
     let path = normalize(&folder.join(source));
     // Through any link it holds, where it really is.
     let path = path.canonicalize().unwrap_or(path);
-    if !path.starts_with(&root) {
+    if !path.starts_with(root) {
         return Err(format!(
             "`{shown}` leaves the app's repository, {}",
             root.display()
@@ -164,6 +163,17 @@ pub fn beside(folder: Option<&Path>, source: &str) -> Result<Option<PathBuf>, St
         return Err(format!("`{shown}` is the app itself"));
     }
     Ok(Some(path))
+}
+
+/// The checkout `folder` is in, itself or the nearest folder above it with a
+/// `.git`: a repository's own folder, or the file a worktree or a submodule
+/// has. Read here, not asked of git: every launch asks, before its window
+/// opens, and git is a process to wait for (and may not be installed).
+fn repository(folder: &Path) -> Option<&Path> {
+    folder.ancestors().find(|folder| {
+        let git = folder.join(".git");
+        git.join("HEAD").is_file() || fs::read(&git).is_ok_and(|file| file.starts_with(b"gitdir:"))
+    })
 }
 
 /// `path` with its `.` and `..` parts worked out, without touching disk.

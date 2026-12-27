@@ -141,6 +141,16 @@ fn frames() {
             )
         });
         let scrub = time(&|view, n, cx| view.seek_to(n as f32 / 100.0, cx));
-        println!("{count:>6} still     {idle}\n       zooming   {zoom}\n       scrubbing {scrub}");
+        let play = time(&|view, n, cx| {
+            if n == 0 {
+                view.seek_to(0.6, cx);
+                view.set_speed(10.0);
+                view.play(true, cx);
+            }
+            cx.notify();
+        });
+        println!(
+            "{count:>6} still     {idle}\n       zooming   {zoom}\n       scrubbing {scrub}\n       playing   {play}"
+        );
     }
 }

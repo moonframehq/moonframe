@@ -144,7 +144,7 @@ impl Workspace {
         if shown != self.demos_shown {
             self.demos_shown = shown;
             if shown {
-                if std::mem::take(&mut self.demos_stale) {
+                if self.gallery.stale {
                     self.load_catalogue_and_demos();
                 }
                 self.redraw();
@@ -575,6 +575,39 @@ impl Workspace {
             self.process_from(deliveries.into(), None, Some(key));
             self.settle();
         }
+    }
+
+    /// [`Workspace::set_host_input`] for all that was published before a
+    /// window could show any of it: the views draw once, with all of it.
+    pub fn set_hosts(
+        &mut self,
+        published: impl IntoIterator<Item = (String, Data, Option<crate::perf::ProviderInput>)>,
+    ) {
+        let (started, before) = (Instant::now(), self.views_run);
+        let mut news = Vec::new();
+        for (key, value, input) in published {
+            crate::perf::mark("apply", &key);
+            match input {
+                Some(source) => self.versions.sources.insert(key.clone(), source),
+                None => self.versions.sources.remove(&key),
+            };
+            self.note_limits(&key, &value);
+            let deliveries = self.deliveries(&format!("{PROVIDER_TOPIC}{key}"), &value);
+            self.host_problems.remove(&key);
+            self.host.insert(key.clone(), SharedData::new(value));
+            news.push((key, deliveries));
+        }
+        // Each by itself, as [`MAX_MESSAGES`] is what one may set off.
+        for (key, deliveries) in news {
+            self.process_from(deliveries.into(), None, Some(&key));
+        }
+        self.settle();
+        let drawn = self.views_run - before;
+        let elapsed = started.elapsed();
+        crate::perf!(
+            elapsed,
+            "providers at once: {drawn} views ran in {elapsed:.1?}"
+        );
     }
 
     /// A message for each module subscribed to the topic `name`, carrying
