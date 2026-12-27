@@ -55,16 +55,17 @@ jobs:
   # On main a started run always finishes, and this job holds the next one back
   # until Moonframe's own checks in it are done (wait-for-turn.sh). Its slow
   # tests, on ARM Linux and Windows, and the products' then run beside the next
-  # one's: that one's release is not kept waiting for them. Of the pushes that
-  # wait only the newest is kept, so a burst of merges is one run rather than
-  # one each: a full one is about 66 jobs. A replaced commit's files are still
-  # checked, by the comparison above.
+  # one's: that one's release is not kept waiting for them. A newer push cancels
+  # the one that waits here, which has started nothing, so a burst of merges is
+  # one run rather than one each: a full one is about 66 jobs. Once this job has
+  # ended nothing cancels its run. A replaced commit's files are still checked,
+  # by the comparison above.
   changes:
     name: Changes
     if: github.event.action != 'closed'
     concurrency:
       group: ci-changes-${{ github.event_name == 'push' && 'main' || github.run_id }}
-      cancel-in-progress: false
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'push' && 180 || 5 }}
     permissions:

@@ -254,7 +254,9 @@ class Selection(unittest.TestCase):
         self.assertRegex(workflow, r"(?m)^  group: .*github\.event_name == 'push' && github\.run_id")
         changes = workflow.split("\n  changes:\n")[1].split("\n  zizmor:\n")[0]
         self.assertIn("group: ci-changes-${{ github.event_name == 'push' && 'main' || github.run_id }}\n"
-                      "      cancel-in-progress: false\n", changes)
+                      "      cancel-in-progress: true\n", changes)
+        # Only while it waits: this job holds no check, and is over before one starts.
+        self.assertNotIn("cancel-in-progress: true", workflow.replace(changes, ""))
         # What changed is compared with the last run that passed, once it has its turn.
         self.assertLess(changes.index("run: scripts/ci/wait-for-turn.sh"), changes.index("scripts/ci/plan.py --github"))
         # One replaced while it waits ends cancelled, not failed. Only a push's:
