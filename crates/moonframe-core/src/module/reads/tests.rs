@@ -309,3 +309,24 @@ fn what_came_before_the_window_is_drawn_at_once() {
     assert_eq!(label.text, "one two heard");
     assert_eq!(ws.host_value("a"), Some(&Data::from("one")));
 }
+
+/// The limit on what one action sets off is each provider's, not all theirs.
+#[test]
+fn every_provider_that_came_before_the_window_is_heard() {
+    let mut ws = open(
+        r#"local topics = {}
+        for index = 1, 100 do table.insert(topics, `provider/p{index}`) end
+        return mod {
+        subscribe = topics,
+        init = function() return { heard = 0 } end,
+        update = function(state) state.heard += 1 end,
+        view = function(state) return ui.text(`{state.heard}`) end}"#,
+    );
+    let before = ws.views_run();
+    ws.set_hosts((1..=100).map(|index| (format!("p{index}"), Data::from("one"), None)));
+    assert_eq!(ws.views_run(), before + 1, "{:?}", ws.problems());
+    let Some(Node::Text(label)) = ws.slot(SHELL).unwrap().view() else {
+        panic!("{:?}", ws.problems())
+    };
+    assert_eq!(label.text, "100", "{:?}", ws.problems());
+}

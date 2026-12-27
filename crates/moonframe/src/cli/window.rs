@@ -8,8 +8,8 @@ use {
         placement::Saved,
     },
     gpui_kit::{
-        App, Bounds, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions,
-        component::ActiveTheme as _, point, px, size,
+        App, AppContext as _, Bounds, TitlebarOptions, WindowBounds, WindowDecorations,
+        WindowOptions, component::ActiveTheme as _, point, px, size,
     },
     moonframe_core::{
         Chrome, Persist, ReadAhead, Titlebar, ViewDiagnostics, Workspace, entries::Entries,
@@ -64,7 +64,7 @@ pub(super) fn last_place(folders: &Folders) -> Option<(PathBuf, Option<Saved>)> 
 }
 
 /// What the first window loads from, read on a thread of its own while the
-/// system starts the app: the main thread only waits for AppKit then.
+/// system starts the app.
 pub(super) struct Ahead {
     files: ReadAhead,
     providers: Option<Discovery>,
@@ -95,11 +95,32 @@ pub(super) fn read_ahead(
         .ok()
 }
 
+/// Runs `open` with what `reading` read: now if it is done, as it is unless
+/// the disk is slow, else once it is. The main thread never waits for it.
+pub(super) fn once_read(
+    reading: Option<JoinHandle<Ahead>>,
+    cx: &mut App,
+    open: impl FnOnce(Option<Ahead>, &mut App) + 'static,
+) {
+    let Some(reading) = reading else {
+        return open(None, cx);
+    };
+    if reading.is_finished() {
+        return open(reading.join().ok(), cx);
+    }
+    cx.spawn(async move |cx| {
+        let read = cx.background_spawn(async move { reading.join().ok() });
+        let read = read.await;
+        cx.update(|cx| open(read, cx));
+    })
+    .detach();
+}
+
 /// The shell and its mods, loaded for a window, and its providers if they
 /// were found ahead.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn load(
-    ahead: Option<JoinHandle<Ahead>>,
+    ahead: Option<Ahead>,
     entries: &Entries,
     providers: &ProviderOptions,
     visible_mods_only: bool,
@@ -109,7 +130,7 @@ pub(super) fn load(
     cx: &App,
 ) -> (Workspace, Option<Discovery>) {
     let dark = cx.theme().is_dark();
-    let (mut workspace, found) = match ahead.and_then(|ahead| ahead.join().ok()) {
+    let (mut workspace, found) = match ahead {
         Some(Ahead { files, providers }) => (
             crate::capabilities::open_for_window_read(files, dark, persist),
             providers,

@@ -584,7 +584,7 @@ impl Workspace {
         published: impl IntoIterator<Item = (String, Data, Option<crate::perf::ProviderInput>)>,
     ) {
         let (started, before) = (Instant::now(), self.views_run);
-        let mut news = VecDeque::new();
+        let mut news = Vec::new();
         for (key, value, input) in published {
             crate::perf::mark("apply", &key);
             match input {
@@ -592,11 +592,15 @@ impl Workspace {
                 None => self.versions.sources.remove(&key),
             };
             self.note_limits(&key, &value);
-            news.extend(self.deliveries(&format!("{PROVIDER_TOPIC}{key}"), &value));
+            let deliveries = self.deliveries(&format!("{PROVIDER_TOPIC}{key}"), &value);
             self.host_problems.remove(&key);
-            self.host.insert(key, SharedData::new(value));
+            self.host.insert(key.clone(), SharedData::new(value));
+            news.push((key, deliveries));
         }
-        self.process(news);
+        // Each by itself, as [`MAX_MESSAGES`] is what one may set off.
+        for (key, deliveries) in news {
+            self.process_from(deliveries.into(), None, Some(&key));
+        }
         self.settle();
         let drawn = self.views_run - before;
         let elapsed = started.elapsed();
