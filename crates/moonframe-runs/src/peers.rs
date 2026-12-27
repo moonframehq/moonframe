@@ -7,8 +7,8 @@ use {
     moonframe_providers::sheprd,
     serde::Deserialize,
     std::{
-        collections::{BTreeMap, HashMap, HashSet},
-        sync::{Arc, mpsc::Sender},
+        collections::{BTreeMap, HashMap},
+        sync::{Arc, Mutex, PoisonError, mpsc::Sender},
         thread,
         time::{Duration, Instant},
     },
@@ -77,13 +77,19 @@ pub(crate) struct Peers {
 
 impl Peers {
     pub(crate) fn sheprd() -> Self {
-        let ask: Ask = Arc::new(|days| {
+        let names = Mutex::new(Names::default());
+        let ask: Ask = Arc::new(move |days| {
             // It may have been installed since.
             let program = sheprd::find()?;
             let days = days.to_string();
             let args = ["traces", "runs", "--remote", "--days", &days, "--json"];
             sheprd::run(&program, &args, WAIT, MOST)
-                .and_then(|text| parse(&text))
+                .and_then(|text| {
+                    parse(
+                        &text,
+                        &mut names.lock().unwrap_or_else(PoisonError::into_inner),
+                    )
+                })
                 .inspect_err(|error| tracing::debug!("runs: no other computers: {error}"))
                 .ok()
         });
@@ -172,11 +178,11 @@ impl Peers {
     }
 }
 
-fn parse(text: &str) -> Result<Vec<Peer>, String> {
+fn parse(text: &str, names: &mut Names) -> Result<Vec<Peer>, String> {
     let told: Told = serde_json::from_str(text).map_err(|error| error.to_string())?;
     let mut peers = told.sessions;
     peers.retain(|session| !session.local);
-    let names = computers(&peers);
+    names.learn(&peers);
     Ok(peers
         .into_iter()
         .map(|session| Peer {
@@ -185,7 +191,7 @@ fn parse(text: &str) -> Result<Vec<Peer>, String> {
                 session.host_id, session.agent, session.native_id
             ),
             app: name(session.agent),
-            host: names[&session.host_id].clone(),
+            host: names.of(&session.host_id),
             title: session.title.filter(|title| !title.trim().is_empty()),
             cwd: session.cwd.unwrap_or_default(),
             runs: session
@@ -207,25 +213,53 @@ fn name(agent: String) -> String {
 
 /// What each computer is called, by its id: its name without the network's
 /// part, which comes and goes, and a number after the first of that name, as
-/// the map gathers sessions by it.
-fn computers(sessions: &[Session]) -> HashMap<String, String> {
-    let ids: BTreeMap<&str, &str> = sessions
-        .iter()
-        .map(|session| (session.host_id.as_str(), session.host.as_str()))
-        .collect();
-    let mut taken = HashSet::from([HERE.to_owned()]);
-    let mut names = HashMap::new();
-    for (id, label) in ids {
-        let label = label.strip_suffix(".local").unwrap_or(label);
+/// the map gathers and picks sessions by it. One keeps what it was called
+/// when others of its name turn up later, or it goes away for a while.
+#[derive(Default)]
+struct Names(HashMap<String, Named>);
+
+struct Named {
+    /// What it calls itself.
+    label: String,
+    name: String,
+}
+
+impl Names {
+    fn learn(&mut self, sessions: &[Session]) {
+        let found: BTreeMap<&str, &str> = sessions
+            .iter()
+            .map(|session| (session.host_id.as_str(), session.host.as_str()))
+            .collect();
+        for (id, label) in found {
+            let label = label.strip_suffix(".local").unwrap_or(label);
+            if self.0.get(id).is_some_and(|named| named.label == label) {
+                continue;
+            }
+            self.0.remove(id);
+            let named = Named {
+                label: label.to_owned(),
+                name: self.free(label),
+            };
+            self.0.insert(id.to_owned(), named);
+        }
+    }
+
+    fn free(&self, label: &str) -> String {
         let mut name = label.to_owned();
         let mut count = 1;
-        while !taken.insert(name.clone()) {
+        while name == HERE || self.0.values().any(|named| named.name == name) {
             count += 1;
             name = format!("{label} ({count})");
         }
-        names.insert(id.to_owned(), name);
+        name
     }
-    names
+
+    fn of(&self, id: &str) -> String {
+        self.0
+            .get(id)
+            .map(|named| named.name.clone())
+            .unwrap_or_default()
+    }
 }
 
 #[cfg(test)]
@@ -248,7 +282,7 @@ pub(crate) mod tests {
               {{"id":"y","host_id":"h2","host":"here","agent":"omp","native_id":"n2",
                 "title":null,"cwd":null,"local":true,"runs":[]}}]}}"#
         );
-        let mut peers = parse(&text).unwrap();
+        let mut peers = parse(&text, &mut Names::default()).unwrap();
         assert_eq!(peers.len(), 1, "those here are read from their logs");
         peers.remove(0)
     }
@@ -263,26 +297,35 @@ pub(crate) mod tests {
         );
         assert_eq!(peer.runs, [(5, OPEN)]);
         // An older Sheprd takes `runs` for a path.
-        assert!(parse(r#"{"root":"/x"}"#).is_err());
+        assert!(parse(r#"{"root":"/x"}"#, &mut Names::default()).is_err());
     }
 
     #[test]
     fn computers_of_one_name_stay_apart() {
-        let session = |host: &str, label: &str| {
-            format!(
-                r#"{{"host_id":"{host}","host":"{label}","agent":"pi","native_id":"n","local":false,"runs":[]}}"#
-            )
+        let mut names = Names::default();
+        let mut hosts = |told: &[(&str, &str)]| -> Vec<String> {
+            let sessions: Vec<String> = told
+                .iter()
+                .map(|(id, label)| {
+                    format!(
+                        r#"{{"host_id":"{id}","host":"{label}","agent":"pi","native_id":"n","local":false,"runs":[]}}"#
+                    )
+                })
+                .collect();
+            let text = format!(r#"{{"sessions":[{}]}}"#, sessions.join(","));
+            let peers = parse(&text, &mut names).unwrap();
+            peers.into_iter().map(|peer| peer.host).collect()
         };
-        let sessions = [
-            session("h2", "studio"),
-            session("h1", "studio.local"),
-            session("h2", "studio"),
-            session("h3", "attic"),
-        ];
-        let text = format!(r#"{{"sessions":[{}]}}"#, sessions.join(","));
-        let peers = parse(&text).unwrap();
-        let hosts: Vec<&str> = peers.iter().map(|peer| peer.host.as_str()).collect();
-        assert_eq!(hosts, ["studio (2)", "studio", "studio (2)", "attic"]);
+        assert_eq!(hosts(&[("h2", "studio"), ("h3", "attic")]), [
+            "studio", "attic"
+        ]);
+        // One before it by id leaves it its name, also while it is away.
+        let both = [("h1", "studio.local"), ("h2", "studio.local")];
+        assert_eq!(hosts(&both), ["studio (2)", "studio"]);
+        assert_eq!(hosts(&both[..1]), ["studio (2)"]);
+        assert_eq!(hosts(&both), ["studio (2)", "studio"]);
+        // It was given another by its owner.
+        assert_eq!(hosts(&[("h2", "den"), ("h4", "studio")]), ["den", "studio"]);
     }
 
     #[test]
