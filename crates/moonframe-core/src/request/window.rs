@@ -63,6 +63,10 @@ pub struct ScratchWindow {
     pub closed: Option<Data>,
 }
 
+/// What opens Settings on the list of connections, which the host draws: no
+/// mod's name has a slash.
+pub const SETTINGS_CONNECTIONS: &str = "settings/connections";
+
 /// Longest title a scratch window takes, in bytes.
 const MAX_TITLE: usize = 200;
 
@@ -210,6 +214,18 @@ pub(super) fn window(msg: &Data) -> Result<WindowRequest, Error> {
     }
     if closed.is_some() && !fields.contains_key("open") {
         return Err(fail("`closed` goes with `open`"));
+    }
+    if fields.len() == 1
+        && let Some(Data::String(open)) = fields.get("open")
+        && open.as_ref() as &str == SETTINGS_CONNECTIONS
+    {
+        return Ok(WindowRequest::Open {
+            name: SETTINGS_CONNECTIONS.to_owned(),
+            send: None,
+            place: None,
+            size: None,
+            closed: None,
+        });
     }
     match (fields.get("open"), fields.get("close")) {
         (Some(open), None) => Ok(WindowRequest::Open {
