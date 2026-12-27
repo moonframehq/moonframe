@@ -14,7 +14,10 @@ use {
     moonframe_core::{MonoFont, Part, Terminal, TerminalBackend, TerminalEngine},
     moonframe_mux::Preference,
     moonframe_terminal::{Cell, Color, Engine, Screen, Size},
-    std::{rc::Rc, time::Duration},
+    std::{
+        rc::Rc,
+        time::{Duration, Instant},
+    },
 };
 
 const FONT_SIZE: f32 = 13.;
@@ -86,13 +89,13 @@ impl<'w> Draw<'w> for Terminal {
             TerminalBackend::Tmux => Preference::Tmux,
             TerminalBackend::Pty => Preference::Pty,
         };
-        let view = painter
-            .terminals
-            .open(&key, engine, preference, self.cwd.as_deref(), cx);
+        let start = (self.cwd.as_deref(), self.draft.as_deref());
+        let view = painter.terminals.open(&key, engine, preference, start, cx);
         if let Some(error) = view.problem() {
             return problem(format!("terminal `{}`: {error}", self.id), cx);
         }
         painter.terminals.drawn(&key, &view);
+        view.layer.set(painter.layer);
         view.on_exit(self.exit.as_ref());
         view.on_shell(self.shell.as_ref());
         let press_view = view.clone();
@@ -200,6 +203,9 @@ fn grid(
                 return;
             };
             let screen = session.screen();
+            if let Some(draft) = view.draft.borrow_mut().as_mut() {
+                draft.painted(&screen, Instant::now());
+            }
             let origin = bounds.origin + point(px(PADDING), px(PADDING));
             view.grid.set(Some((origin, metrics.cell)));
             follow_pointer(&view, window);

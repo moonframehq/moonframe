@@ -10,14 +10,17 @@
 -- shell reads of `app.chat`, and answers the `chat` provider as the chat's
 -- own view does: `{ answer = chat, permission, option | answers }`.
 
+local progress_question = use "progress-question"
+
 type Props = {
+	questions: any?,
 	id: string?,
 	app: any,
 	-- The chat shown, whose questions are in its own view.
 	current: string?,
 }
 
-type State = { at: number }
+type State = { at: number, helper: number? }
 
 type Asked = { chat: any, permission: any }
 
@@ -80,12 +83,55 @@ local function answers(asked: Asked): { Element }
 	return out
 end
 
+-- A helper reply must never replace a permission as the user pages through it.
+local function permission_bar(found: { Asked }, index: number): Element
+	local total = #found
+	local at = ((index - 1) % total) + 1
+	local asked = found[at]
+	local chat, permission = asked.chat, asked.permission
+	local title = (chat.view and chat.view.title) or "A chat"
+	local said: string = (if permission.question then permission.question.text else permission.title) or ""
+	if permission.guest then
+		said = `{permission.guest}: {permission.guest_text or said}`
+	end
+	local children: { any } = {
+		ui.column {
+			grow = true,
+			gap = "none",
+			ui.text { if permission.question then `{title} asks` else `{title} would like to`, size = "small", tone = "muted", truncate = true },
+			ui.text { said, size = "small", weight = "medium", truncate = true, tooltip = said },
+		},
+	}
+	for _, button in answers(asked) do
+		table.insert(children, button)
+	end
+	table.insert(children, ui.button {
+		"Open",
+		small = true,
+		variant = "ghost",
+		to = "shell",
+		msg = { open = { chat = chat.id, cwd = chat.cwd, title = title } },
+	})
+	if total > 1 then
+		table.insert(children, ui.text { `{at} of {total}`, size = "small", tone = "muted" })
+		table.insert(children, ui.button { icon = "chevron-right", small = true, variant = "ghost", tooltip = "The next one", msg = "next" })
+	end
+	return ui.row {
+		class = "asks-bar",
+		align = "center",
+		key = `asks-{chat.id}-{permission.id}`,
+		ui.row { width = 8, shrink = false, justify = "center", ui.row { width = 6, height = 6, style = { radius = 3, background = "danger" } } },
+		table.unpack(children),
+	}
+end
+
 return component {
 	description = "What another chat's agent asks, over the message box, answered there or opened",
 	when = "In Simple's chat, so a question elsewhere waits neither for a visit nor in silence. The chat's own questions are its `chat-waiting`.",
 	props = {
 		["id"] = "an id for this bar",
 		["app"] = "the shell's `app`: the chats and what each asks",
+		["questions"] = "decisions in other chats",
 		["current"] = "the chat shown, left out",
 	},
 	example = {
@@ -118,7 +164,10 @@ return component {
 	end,
 
 	update = function(state: State, msg: any)
-		if msg == "next" then
+		if msg == "next-helper" then
+			state.helper = (state.helper or 1) + 1
+			return state
+		elseif msg == "next" then
 			state.at += 1
 			return state
 		end
@@ -127,46 +176,19 @@ return component {
 
 	build = function(props: Props, state: State)
 		local found = waiting(props)
-		if #found == 0 then
-			-- Its chat's view may not have come yet: a line to keep its place.
-			return ui.text { "", size = "small" }
+		local questions = props.questions or {}
+		if #questions == 0 then
+			return if #found > 0 then permission_bar(found, state.at) else ui.text { "", size = "small" }
 		end
-		local at = ((state.at - 1) % #found) + 1
-		local asked = found[at]
-		local chat, permission = asked.chat, asked.permission
-		local title = (chat.view and chat.view.title) or "A chat"
-		local said: string = (if permission.question then permission.question.text else permission.title) or ""
-		if permission.guest then
-			said = `{permission.guest}: {permission.guest_text or said}`
-		end
-		local children: { any } = {
-			ui.column {
-				grow = true,
-				gap = "none",
-				ui.text { if permission.question then `{title} asks` else `{title} would like to`, size = "small", tone = "muted", truncate = true },
-				ui.text { said, size = "small", weight = "medium", truncate = true, tooltip = said },
+		local index = ((state.helper or 1) - 1) % #questions + 1
+		return ui.column {
+			gap = "small",
+			#found > 0 and permission_bar(found, state.at),
+			ui.row {
+				align = "center", gap = "small",
+				ui.column { grow = true, width = 0, progress_question { question = questions[index] } },
+				#questions > 1 and ui.button { "Next helper", small = true, variant = "ghost", msg = "next-helper" },
 			},
-		}
-		for _, button in answers(asked) do
-			table.insert(children, button)
-		end
-		table.insert(children, ui.button {
-			"Open",
-			small = true,
-			variant = "ghost",
-			to = "shell",
-			msg = { open = { chat = chat.id, cwd = chat.cwd, title = title } },
-		})
-		if #found > 1 then
-			table.insert(children, ui.text { `{at} of {#found}`, size = "small", tone = "muted" })
-			table.insert(children, ui.button { icon = "chevron-right", small = true, variant = "ghost", tooltip = "The next one", msg = "next" })
-		end
-		return ui.row {
-			class = "asks-bar",
-			align = "center",
-			key = `asks-{chat.id}-{permission.id}`,
-			ui.row { width = 8, shrink = false, justify = "center", ui.row { width = 6, height = 6, style = { radius = 3, background = "danger" } } },
-			table.unpack(children),
 		}
 	end,
 }
