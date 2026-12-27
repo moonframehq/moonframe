@@ -30,6 +30,7 @@ fn column() -> Stack {
         justify: Justify::Start,
         wrap: false,
         spread: false,
+        fit: None,
         selected: false,
         scroll_to: None,
         measure: None,

@@ -122,7 +122,18 @@ fn a_start_that_asks_for_something_else_gets_its_own() {
         assert_ne!(started(&seen)["chat"], json!(id), "{start}");
         assert_eq!(warm_id(&chats).as_ref(), Some(&id), "{start}");
     }
-    for pid in pids(dir.path(), 6) {
+    // Nor one offered the tools there were before a plugin came or went.
+    if let Some(warm) = &mut lock(&chats.state).warm {
+        warm.offer = u64::MAX;
+    }
+    send(
+        &mut chats,
+        &host,
+        "shell",
+        &json!({ "start": "claude", "mode": "default" }),
+    );
+    assert_ne!(started(&seen)["chat"], json!(id));
+    for pid in pids(dir.path(), 7) {
         program::end(pid);
     }
 }
@@ -173,6 +184,7 @@ fn its_new_folder_goes_with_it_unless_something_is_in_it() {
             process: None,
             starting: None,
             env: 0,
+            offer: 0,
         };
         (folder, warm)
     };

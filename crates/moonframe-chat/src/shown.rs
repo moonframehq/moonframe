@@ -63,6 +63,7 @@ mod tests {
         assert_eq!(shown.rank("1"), None);
         assert_eq!(shown.0.len(), MOST);
     }
+
     #[test]
     fn the_next_launch_has_those_still_there() {
         let mut shown = Shown::default();

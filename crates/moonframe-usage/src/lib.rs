@@ -7,7 +7,9 @@
 //! its service on a thread of its own, keeps the last good numbers when a
 //! refresh fails, and spaces reads out (every 10 minutes, longer when
 //! rate limited). This crate drives it from the provider's ticks and
-//! publishes what it has in the shape `publish` documents.
+//! publishes what it has in the shape `publish` documents. It sleeps
+//! between reads, so the ages and countdowns it publishes are as old as the
+//! last read until a mod asks for them again.
 //!
 //! Messages:
 //! - `{ allow = "<provider id>" }`: the user pressed Allow for a sign-in
@@ -17,6 +19,8 @@
 //!   machine's sign-ins, over SSH or through `wsl.exe`, with its own
 //!   credentials; only `local`, `[settings] host`, and the machines listed
 //!   in `[settings] hosts`, so a mod cannot point SSH anywhere else;
+//! - `"show"` writes the ages and countdowns out again, for a sheet that
+//!   opens, without asking any service;
 //! - anything else refreshes, at most once every 10 seconds.
 //!
 //! Only the mods named in provider.toml's `writers` setting may send
@@ -41,8 +45,14 @@ use {
     moonframe_core::Data,
     moonframe_providers::{Handle, Mods, Native},
     serde_json::{Map, Value},
-    std::time::Instant,
+    std::time::{Duration, Instant},
 };
+
+/// How long to sleep between reads: herdr-usage asks no service sooner.
+const IDLE: Duration = Duration::from_secs(10 * 60);
+
+/// How often to look for answers while a read is under way.
+const READING: Duration = Duration::from_secs(1);
 
 /// The keys of `[settings]` that are herdr's `[usage]` table; the rest are
 /// this provider's own (`host`, `hosts`, `grants`, `writers`).
@@ -79,6 +89,20 @@ pub struct UsageProvider {
     /// What was published last, so a tick that changed nothing sends
     /// nothing.
     last: Option<Value>,
+    /// When to look whether a read is due, counted from the last read and
+    /// not from the messages since, so a sheet that opens puts none off.
+    wake: Option<Instant>,
+}
+
+impl UsageProvider {
+    /// Whether any machine is being read: after a switch it may still be the
+    /// one before, and the next is read once that ends.
+    fn reading(&self) -> bool {
+        std::iter::once(&Host::Local)
+            .chain(&self.host)
+            .chain(&self.hosts)
+            .any(|host| self.usage.busy_host(host))
+    }
 }
 
 impl Native for UsageProvider {
@@ -104,15 +128,30 @@ impl Native for UsageProvider {
         Ok(())
     }
 
+    fn next_tick(&self) -> Option<Duration> {
+        if self.reading() {
+            return Some(READING);
+        }
+        Some(
+            self.wake
+                .map_or(IDLE, |wake| wake.saturating_duration_since(Instant::now())),
+        )
+    }
+
     fn tick(&mut self, host: &Handle) {
+        let now = Instant::now();
+        let was_reading = self.reading();
         self.usage.poll(
             self.host.clone(),
             &self.config,
             self.grants.granted(),
             0,
             true,
-            Instant::now(),
+            now,
         );
+        if was_reading || self.reading() || self.wake.is_none_or(|wake| wake <= now) {
+            self.wake = Some(now + IDLE);
+        }
         for provider in self.usage.take_denied() {
             self.grants.revoke(provider);
         }
@@ -162,7 +201,7 @@ impl Native for UsageProvider {
                     return;
                 },
             }
-        } else {
+        } else if message.as_str() != Some("show") {
             self.usage.refresh(now);
         }
         self.tick(host);

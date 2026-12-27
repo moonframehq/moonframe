@@ -97,6 +97,8 @@ tokens! {
         Image = "image",
         Line = "line",
         Paths = "paths",
+        /// A `ui.cells`'s box; its squares have the colors of their looks.
+        Cells = "cells",
         RevisionTimeline = "revision-timeline",
         Hatch = "hatch",
         /// A `ui.map`'s box; its `color` strokes routes without their own.

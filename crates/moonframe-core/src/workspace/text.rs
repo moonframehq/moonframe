@@ -117,7 +117,7 @@ impl<'w> Reader<'w> {
         let workspace = self.workspace;
         match node {
             Node::Stack(stack) => {
-                self.all(owner, &stack.children, stack.direction == Direction::Row);
+                self.all(owner, stack.read(), stack.direction == Direction::Row);
             },
             Node::Panel(panel) => {
                 self.lines.end();

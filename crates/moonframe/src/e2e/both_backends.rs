@@ -41,10 +41,7 @@ fn a_spread_mods_children_are_members_of_the_row_region(cx: &mut TestAppContext)
     }"#;
     std::fs::write(meters.join("main.luau"), source).unwrap();
     let mut window = open_in(cx, dir);
-    let (first, second) = (window.bounds("meter-one"), window.bounds("meter-two"));
-    // Too wide for the row together: the second wraps away by itself.
-    assert!(
-        second.origin.y >= first.origin.y + px(30.),
-        "{first:?} {second:?}"
-    );
+    // Too wide for the row together: the second leaves by itself.
+    assert!(window.shows("meter-one"));
+    assert!(!window.shows("meter-two"));
 }

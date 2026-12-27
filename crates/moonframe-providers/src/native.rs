@@ -94,7 +94,15 @@ pub trait Native: Send {
         true
     }
 
-    /// Called every `interval` seconds of provider.toml while ticking.
+    /// How long to sleep before the next `tick`, for a provider that knows
+    /// better than provider.toml's `interval` (None). Checked with
+    /// `needs_tick`, which can still say there is no next one.
+    fn next_tick(&self) -> Option<Duration> {
+        None
+    }
+
+    /// Called every `interval` seconds of provider.toml while ticking, or
+    /// after `next_tick`.
     fn tick(&mut self, host: &Handle);
 
     /// A message from the mod `from`.
@@ -281,6 +289,13 @@ impl Handle {
     }
 }
 
+/// How long the worker sleeps before `provider` ticks again, if it does.
+fn next_wait(provider: &dyn Native, interval: Duration) -> Option<Duration> {
+    provider
+        .needs_tick()
+        .then(|| provider.next_tick().unwrap_or(interval))
+}
+
 pub(crate) fn run(
     context: &Context,
     factory: Option<Factory>,
@@ -341,10 +356,12 @@ pub(crate) fn run(
         }
     }
     let mut provider = factory();
-    let mut ticking = true;
+    // Until the next tick; None while only a message can bring work.
+    let interval = context.manifest.interval;
+    let mut wait = Some(interval);
     if let Err(problem) = guarded(&mut || {
         provider.start(&host)?;
-        ticking = provider.needs_tick();
+        wait = next_wait(&*provider, interval);
         Ok(())
     }) {
         exit.detach();
@@ -360,13 +377,12 @@ pub(crate) fn run(
             return;
         }
         // Running::drop wakes either wait even if a callback owns a sender.
-        let next = if ticking {
-            context.messages.recv_timeout(context.manifest.interval)
-        } else {
-            context
+        let next = match wait {
+            Some(wait) => context.messages.recv_timeout(wait),
+            None => context
                 .messages
                 .recv()
-                .map_err(|_| RecvTimeoutError::Disconnected)
+                .map_err(|_| RecvTimeoutError::Disconnected),
         };
         // Neither the shutdown wake nor queued work can reach the provider
         // once the worker observes cancellation.
@@ -382,7 +398,7 @@ pub(crate) fn run(
                     moonframe_core::span!("provider.wake", provider = host.name()).entered();
                 guarded(&mut || {
                     provider.tick(&host);
-                    ticking = provider.needs_tick();
+                    wait = next_wait(&*provider, interval);
                     Ok(())
                 })
             },
@@ -415,7 +431,7 @@ pub(crate) fn run(
                             at_us=%moonframe_core::perf::unix_micros(), provider=%host.name().escape_debug(),
                             dispatch=?dispatch_sequence(), "provider dispatch");
                         provider.receive(&host, &message.from, data);
-                        ticking = provider.needs_tick();
+                        wait = next_wait(&*provider, interval);
                     }
                     Ok(())
                 });
@@ -432,7 +448,7 @@ pub(crate) fn run(
                     moonframe_core::span!("provider.tick", provider = host.name()).entered();
                 guarded(&mut || {
                     provider.tick(&host);
-                    ticking = provider.needs_tick();
+                    wait = next_wait(&*provider, interval);
                     Ok(())
                 })
             },
@@ -561,6 +577,41 @@ mod tests {
         let seen = published.lock().unwrap();
         assert_eq!(seen.len(), 1);
         assert_eq!(seen[0].get("rows"), Some(&Data::VirtualList(list)));
+    }
+
+    #[test]
+    fn a_provider_may_choose_its_own_wait() {
+        use std::time::Duration;
+
+        struct Waits(bool, Option<Duration>);
+        impl crate::Native for Waits {
+            fn start(&mut self, _: &Handle) -> Result<(), String> {
+                Ok(())
+            }
+
+            fn needs_tick(&self) -> bool {
+                self.0
+            }
+
+            fn next_tick(&self) -> Option<Duration> {
+                self.1
+            }
+
+            fn tick(&mut self, _: &Handle) {}
+
+            fn receive(&mut self, _: &Handle, _: &str, _: Data) {}
+        }
+        let interval = Duration::from_secs(1);
+        let own = Duration::from_secs(600);
+        assert_eq!(
+            super::next_wait(&Waits(true, None), interval),
+            Some(interval)
+        );
+        assert_eq!(
+            super::next_wait(&Waits(true, Some(own)), interval),
+            Some(own)
+        );
+        assert_eq!(super::next_wait(&Waits(false, Some(own)), interval), None);
     }
 
     #[test]

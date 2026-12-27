@@ -23,10 +23,18 @@ use {
     std::path::Path,
 };
 
+/// Whether `stack` has a size of its own, which it keeps.
+fn sized(stack: &Stack, style: &moonframe_core::Style) -> bool {
+    let frame = &stack.frame;
+    frame.width.or(style.width).is_some() || frame.height.or(style.height).is_some()
+}
+
 impl<'w> Draw<'w> for Stack {
     fn draw(&'w self, painter: &mut Painter<'w, '_>, place: &Place<'w>, cx: Cx) -> AnyElement {
         let in_drag = painter.in_drag;
         painter.in_drag |= self.drag;
+        let in_fit = painter.in_fit;
+        painter.in_fit |= self.fit.is_some();
         let inside = self.outside.as_ref().map(|_| {
             let inside = super::outside::Inside::default();
             painter.outside.push(inside.clone());
@@ -47,6 +55,7 @@ impl<'w> Draw<'w> for Stack {
             painter.outside.pop();
         }
         painter.in_drag = in_drag;
+        painter.in_fit = in_fit;
         let (handle, revealed, anchoring) = revealing.end(painter);
         let focus = painter.focus_keys(&self.keys, self.keys_to.as_deref(), views, place, cx);
         let theme = cx.theme();
@@ -62,6 +71,12 @@ impl<'w> Draw<'w> for Stack {
                 self.direction,
                 (Space::Normal, Space::None),
             );
+        // Before its siblings, unless it is not to shrink at all.
+        let element = if self.fit.is_some() && self.frame.shrink && !sized(self, &look.base) {
+            element.flex_shrink(super::fit::GIVES_WAY)
+        } else {
+            element
+        };
         let element = match self.align {
             Align::Stretch => element.items_stretch(),
             Align::Start => element.items_start(),
@@ -110,6 +125,10 @@ impl<'w> Draw<'w> for Stack {
                     cx,
                 )
             });
+        let children = match self.fit {
+            Some(fit) => vec![super::fit::row(self, fit, children, &look.base)],
+            None => children,
+        };
         let element = element.children(children).scrollbars(
             &self.frame,
             self.direction,
@@ -728,56 +747,48 @@ fn pill(
 
 impl<'w> Draw<'w> for Region {
     fn draw(&'w self, painter: &mut Painter<'w, '_>, place: &Place<'w>, cx: Cx) -> AnyElement {
-        let members = match self.direction {
-            Direction::Row => painter.row_region(&self.name, place, cx),
-            Direction::Column => painter.region(&self.name, place, cx),
-        };
-        let element = div()
-            .flex()
-            .min_h_0()
-            .min_w_0()
-            .gap(zoom::px(self.gap.pixels()));
-        let (element, members) = match self.direction {
-            // A row of mods, such as a status bar, never spills onto its
-            // neighbours: it takes room in proportion to what it holds, a
-            // member that does not fit wraps onto a line of its own below,
-            // which is clipped away, and a first member wider than the row
-            // is cut. Each member is as tall as the row, so only the first
-            // line shows; the row needs a parent of definite height.
-            Direction::Row => (
-                element
-                    .flex_auto()
-                    .h_full()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_center()
-                    .content_start()
-                    .overflow_hidden(),
-                members
-                    .into_iter()
-                    .map(|member| {
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .h_full()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .child(member)
-                            .into_any_element()
-                    })
-                    .collect(),
-            ),
-            Direction::Column => (element.flex_1().flex_col(), members),
-        };
-        match self.justify {
-            Justify::Start => element.justify_start(),
-            Justify::Center => element.justify_center(),
-            Justify::End => element.justify_end(),
-            Justify::Between => element.justify_between(),
+        let gap = zoom::px(self.gap.pixels());
+        let element = div().flex().min_h_0().min_w_0();
+        if self.direction == Direction::Column {
+            let element = element.flex_1().flex_col().gap(gap);
+            return match self.justify {
+                Justify::Start => element.justify_start(),
+                Justify::Center => element.justify_center(),
+                Justify::End => element.justify_end(),
+                Justify::Between => element.justify_between(),
+            }
+            .children(painter.region(&self.name, place, cx))
+            .into_any_element();
         }
-        .children(members)
-        .into_any_element()
+        // A row of mods, such as a status bar, never spills onto its
+        // neighbours: it takes room in proportion to what it holds, and its
+        // members give way as those of a `fit = "all"` row do. Each is as
+        // tall as the row, which needs a parent of definite height.
+        let in_fit = std::mem::replace(&mut painter.in_fit, true);
+        let members: Vec<AnyElement> = painter
+            .row_region(&self.name, place, cx)
+            .into_iter()
+            .map(|member| {
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .h_full()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(member)
+                    .into_any_element()
+            })
+            .collect();
+        painter.in_fit = in_fit;
+        element
+            .flex_auto()
+            .h_full()
+            .flex_row()
+            .items_stretch()
+            .overflow_hidden()
+            .child(super::fit::members(members, gap, self.justify))
+            .into_any_element()
     }
 }
 

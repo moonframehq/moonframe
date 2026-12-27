@@ -55,6 +55,7 @@ impl Budget {
         justify: debug,
         wrap: boolean,
         spread: boolean,
+        fit: option,
         selected: boolean,
         scroll_to: option,
         measure: option,

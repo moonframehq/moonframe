@@ -12,6 +12,7 @@ use {
 // keep-sorted start
 mod accessible_names;
 mod agent_chat;
+mod agent_tools;
 mod agents;
 mod app_icons;
 mod app_panes;
@@ -20,6 +21,7 @@ mod browser_blocking;
 mod browser_folder;
 mod browser_popups;
 mod cairn;
+mod cells;
 mod chat_activity;
 mod chat_composer;
 mod chat_earlier;
@@ -69,6 +71,7 @@ mod input_marks;
 mod input_view_cost;
 mod instance_cost;
 mod key_once;
+mod large_list;
 mod lazy_mods;
 mod lightbox;
 mod link_held;
