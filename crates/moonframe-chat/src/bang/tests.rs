@@ -1,5 +1,6 @@
 use super::*;
 
+#[cfg(unix)]
 fn here(command: &str, limit: Duration) -> (String, End) {
     run_here(command, &std::env::temp_dir(), OsStr::new(""), limit)
 }
