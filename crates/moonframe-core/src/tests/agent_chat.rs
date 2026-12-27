@@ -479,6 +479,14 @@ end }
     let typed = Data::map([("msg", "send".into()), ("value", "!ls".into())]);
     assert_eq!(sent(typed), Some(true));
     assert_eq!(sent(Data::map([("suggest", "!ls".into())])), Some(false));
+    // Put in the box by a click, it stays not the user's, even edited there,
+    // until the box is emptied.
+    let borrowed = Data::map([("edit_next", "!rm -r build".into())]);
+    assert_eq!(sent(borrowed), None);
+    let edited = Data::map([("msg", "draft".into()), ("value", "!rm -r builds".into())]);
+    assert_eq!(sent(edited), None);
+    let send = Data::map([("msg", "send".into()), ("value", "!rm -r builds".into())]);
+    assert_eq!(sent(send), Some(false));
 }
 
 #[test]

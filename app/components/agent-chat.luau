@@ -55,6 +55,8 @@ type State = {
 	-- What was picked for a new chat, by agent: `chat-controls`' `picks`.
 	picks: { [string]: any }?,
 	draft: string,
+	-- The draft holds words the user didn't type, so it runs no `!` command.
+	borrowed: boolean?,
 	files: { string },
 	sent: { string },
 	-- A prompt waiting for the chat `start` makes.
@@ -254,6 +256,7 @@ local function add_suggested(state: State, suggested: any)
 	state.draft = if state.draft == "" then suggested.text else `{state.draft}\n{suggested.text}`
 	state.said = if state.from then state.said or {} else {}
 	table.insert(state.said :: { string }, suggested.text)
+	state.borrowed = true
 	state.from = if state.from and state.from ~= suggested.by then `{state.from} and {suggested.by}` else suggested.by
 	-- One that starts with `/` is no command to complete.
 	state.open = "no-complete"
@@ -272,6 +275,7 @@ local function send_prompt(props: Props, state: State, text: string, typed: bool
 	state.unsent = card ~= nil and card.waits ~= nil
 	if state.unsent then
 		state.draft = text
+		state.borrowed = not typed or nil
 		return {}
 	end
 	local prompt = string.gsub(text, "%s+$", "")
@@ -280,7 +284,8 @@ local function send_prompt(props: Props, state: State, text: string, typed: bool
 	end
 	local sends: { any } = {}
 	local files = state.files
-	if prompt ~= "" and state.sent[#state.sent] ~= prompt then
+	local recalled = prompt ~= "" and (typed == true or string.sub(prompt, 1, 1) ~= "!")
+	if recalled and state.sent[#state.sent] ~= prompt then
 		table.insert(state.sent, prompt)
 		if #state.sent > HISTORY then
 			table.remove(state.sent, 1)
@@ -310,6 +315,7 @@ local function send_prompt(props: Props, state: State, text: string, typed: bool
 	end
 	state.draft = ""
 	state.from = nil
+	state.borrowed = nil
 	state.files = {}
 	state.open = ""
 	state.error = nil
@@ -510,7 +516,7 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 		}
 	end
 	local completed = chat_commands.popover(found, state.pick, completing, box)
-	local bang = chat_commands.bang(state.draft, service and service.runs)
+	local bang = chat_commands.bang(state.draft, service and service.runs and not state.borrowed)
 	local files = (props.chip or #state.files > 0) and chat_files { files = state.files, start = props.chip }
 	if compact then
 		return ui.column { gap = "small", files, completed, bang }
@@ -611,6 +617,7 @@ end
 			state.open = ""
 			-- The app quit before the chat started: its prompt is a draft again.
 			if state.waiting then
+				state.borrowed = not state.waiting.typed or nil
 				state.draft, state.files, state.waiting = state.waiting.prompt, state.waiting.files, nil
 			end
 		end
@@ -651,15 +658,16 @@ end
 		if kind == "draft" then
 			state.draft = msg.value or ""
 			state.from = if state.draft == "" then nil else state.from
+			state.borrowed = if state.draft == "" then nil else state.borrowed
 			state.pick = 1
 			if state.open == "no-complete" then
 				state.open = ""
 			end
 		elseif kind == "send" then
-			sends = send_prompt(props, state, msg.value or state.draft, state.from == nil)
+			sends = send_prompt(props, state, msg.value or state.draft, not (state.from or state.borrowed))
 		elseif kind == "next-shown" then -- Only for `hold`, below.
 		elseif kind == "send-draft" then
-			sends = send_prompt(props, state, state.draft, state.from == nil)
+			sends = send_prompt(props, state, state.draft, not (state.from or state.borrowed))
 		elseif kind == "paste" then
 			for _, path in msg.files or {} do
 				if #state.files < 10 then
@@ -682,6 +690,7 @@ end
 			sends = send_prompt(props, state, msg.suggest)
 		elseif type(msg) == "table" and msg.edit_next then
 			state.draft = msg.edit_next
+			state.borrowed = true
 			state.seq += 1
 		elseif type(msg) == "table" and msg.put_away then
 			state.put_away = `{id}/{msg.put_away}`
