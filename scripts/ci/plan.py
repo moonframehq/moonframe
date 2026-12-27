@@ -61,6 +61,7 @@ DOC_GLOBS = (
     "design/*.md",
     "design/*.png",
     "design/*.py",
+    "design/*.sh",
     "design/*.svg",
     "design/*.txt",
     "design/*.webp",
