@@ -161,6 +161,10 @@ class RunnerChoice(unittest.TestCase):
         for association in ("CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", "NONE"):
             self.assert_hosted(pull_request(association))
 
+    def test_a_bots_pull_request_loads_the_products_on_linux(self):
+        outputs = {**picked(pull_request(user="Bot")), "needs.changes.outputs.mac": "false"}
+        self.assertEqual(runs_on("smoke", "", outputs), "ubuntu-24.04")
+
     def test_other_events_stay_hosted(self):
         for event in ("merge_group", "pull_request_target", "schedule", "workflow_run"):
             self.assert_hosted({**pull_request(), "github.event_name": event})

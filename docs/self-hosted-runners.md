@@ -46,9 +46,14 @@ other VMs' builds slow.
 | `main`, a manual run | Our machines |
 | Pull request from a branch here, by the owner, a member, or a collaborator | Our machines |
 | Pull request from a fork | Hosted |
-| Pull request a bot opened (Dependabot) | Hosted |
+| Pull request a bot opened (Dependabot) | Hosted Linux, and no macOS |
 | Anyone else's pull request (`CONTRIBUTOR`, `NONE`, ...) | Hosted |
 | Any other event, should one be added | Hosted |
+
+A bot's pull request skips its macOS jobs, and loads the affected products on
+Linux instead: they could only run on GitHub's Macs, of which an organization
+gets five at once, and releases need those. `main`'s run checks macOS after the
+merge. To check one before, add the `package-macos` label and re-run all jobs.
 
 Unset or empty, a variable leaves its legs hosted, so deleting it is the way
 back. A variable that is not one label or a nonempty JSON list of labels
