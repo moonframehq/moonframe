@@ -590,7 +590,7 @@ impl Native for Chats {
         let message = to_json(&message);
         #[cfg(unix)]
         if message.get("scheduler").is_some() {
-            if from == "schedules"
+            if scheduler::is_page(from)
                 && let Some(bridge) = &self.scheduler
             {
                 bridge.ui(message);
