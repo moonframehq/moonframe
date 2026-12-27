@@ -30,6 +30,18 @@ const TITLE: usize = 80;
 const TEXT: usize = 1_000;
 const CHOICE: usize = 60;
 
+/// Ends the name of what was said in a chat's window: the user picked it
+/// there, unless the agent that writes the window did.
+pub(crate) const WINDOW: &str = "~window";
+/// Why a window can't say something by itself: agents of other chats, in the
+/// same thread, would take it for the user's.
+pub(crate) const CONFIRM: &str = "only the user can say that here";
+
+/// Whether `by` speaks for the user.
+fn is_users(by: &str) -> bool {
+    by == YOU || by.ends_with(WINDOW)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum State {
@@ -207,7 +219,7 @@ impl Threads {
             },
             Note::Reply { thread, text } => {
                 let mut thread = self.open(thread, by)?;
-                if by != YOU
+                if !is_users(by)
                     && thread
                         .replies()
                         .get(by)
@@ -219,7 +231,7 @@ impl Threads {
                     .into());
                 }
                 thread.said.push(say(id, by, &text)?);
-                thread.state = if by == YOU {
+                thread.state = if is_users(by) {
                     thread.choices.clear();
                     State::Answered
                 } else if thread.is_stuck() {
@@ -230,12 +242,16 @@ impl Threads {
                 thread
             },
             Note::Settle { thread, text } => {
-                let mut thread = self.open(thread, by)?;
-                if text.trim().is_empty() && by == YOU {
-                    // What says so, as the one before may be sent again.
-                    thread.said.push(say(id, by, "Settled.")?);
+                let mut thread = self.going(thread, by)?;
+                let text = if text.trim().is_empty() && is_users(by) {
+                    "Settled."
                 } else {
-                    thread.said.push(say(id, by, &text)?);
+                    &text
+                };
+                let last = say(id, by, text)?;
+                // However long it is, it can end: then without a last word.
+                if thread.said.len() < MOST_KEPT {
+                    thread.said.push(last);
                 }
                 thread.choices.clear();
                 thread.state = State::Settled;
@@ -252,21 +268,33 @@ impl Threads {
 
     /// The thread `n`, if `by` may say something there now.
     fn open(&self, n: u64, by: &str) -> Result<Thread, Refused> {
-        let Some(thread) = self.all.get(&n) else {
-            return Err(format!("there is no thread {n}").into());
-        };
-        let most = if by == YOU {
+        let thread = self.going(n, by)?;
+        let most = if is_users(by) {
             MOST_KEPT
         } else {
             MOST_SAID
         };
+        if thread.said.len() >= most {
+            return Err(format!("thread {n} is too long: settle it, and begin another").into());
+        }
+        Ok(thread)
+    }
+
+    /// The thread `n`, if `by` may do something with it now.
+    fn going(&self, n: u64, by: &str) -> Result<Thread, Refused> {
+        let Some(thread) = self.all.get(&n) else {
+            return Err(format!("there is no thread {n}").into());
+        };
         let why = match thread.state {
             State::Settled => format!("thread {n} is settled: begin another if there is more"),
-            State::Yours if by != YOU => {
+            State::Yours if !is_users(by) => {
                 format!("thread {n} is the user's to answer: go on with other work until they do")
             },
-            _ if thread.said.len() >= most => {
-                format!("thread {n} is too long: begin another")
+            _ if by
+                .strip_suffix(WINDOW)
+                .is_some_and(|chat| thread.has_others(chat)) =>
+            {
+                CONFIRM.to_owned()
             },
             _ => return Ok(thread.clone()),
         };
@@ -291,13 +319,24 @@ impl Thread {
     fn replies(&self) -> BTreeMap<&str, usize> {
         let mut replies = BTreeMap::new();
         for (at, said) in self.said.iter().enumerate() {
-            if said.by == YOU {
+            if is_users(&said.by) {
                 replies.clear();
                 continue;
             }
             *replies.entry(said.by.as_str()).or_default() += usize::from(at > 0);
         }
         replies
+    }
+
+    /// Whether anyone of another chat than `chat` said something.
+    fn has_others(&self, chat: &str) -> bool {
+        let own = |by: &str| {
+            by.strip_prefix(chat)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('~'))
+        };
+        self.said
+            .iter()
+            .any(|said| said.by != YOU && !own(&said.by))
     }
 
     /// Whether agents had their say and still don't agree.

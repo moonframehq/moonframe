@@ -192,3 +192,18 @@ fn settled_ones_make_room_and_open_ones_do_not() {
     assert_eq!(next["thread"], MOST + 1);
     assert!(!board.threads.all.contains_key(&3) && board.threads.all.len() == MOST);
 }
+
+#[test]
+fn one_as_long_as_can_be_still_ends() {
+    let mut board = board();
+    say(&mut board, ANN, begin(&["a"])).unwrap();
+    while board.threads.all[&1].said.len() < MOST_KEPT {
+        say(&mut board, YOU, reply("And?")).unwrap();
+    }
+    let refused = say(&mut board, YOU, reply("And?")).unwrap_err();
+    assert!(refused.contains("too long"), "{refused}");
+    let settle = json!({ "do": "settle", "thread": 1 });
+    let settled = say(&mut board, YOU, settle).unwrap();
+    assert_eq!(settled["state"], "settled");
+    assert_eq!(board.threads.all[&1].said.len(), MOST_KEPT);
+}

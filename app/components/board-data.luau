@@ -572,7 +572,9 @@ end
 -- What is said about the shapes of the page on show, to draw: `board-threads`
 -- says what of it there is.
 local function threads(props: any, state: any, held: Held?, page: any, shapes: { any }, native: boolean): any
-	return if held then talk.view(props.id, state, held.threads, held.chat, page.id, shapes, native) else {}
+	return if held then talk.view(props.id, state, held.threads, held.chat, page.id, shapes, native, function(id: string): boolean
+		return there(held)[id] ~= nil
+	end) else {}
 end
 
 local WAITS: { [string]: string } = {

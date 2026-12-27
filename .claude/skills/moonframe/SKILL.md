@@ -3658,7 +3658,8 @@ ops } }`, `{ undo = "<new id>" }`, `{ redo = "<new id>" }` and `{ leave = true }
 and hears `{ changed = { id, revision | error } }`. Threads come with the board as
 `threads`, those that changed (`{ thread, page, about, title, state, said, choices
 }`), and `all_threads`, the numbers of all; `{ note = { id, thread, text | settle }
-}` answers one for the user and hears `{ noted = { id, error? } }`. `use "board-data"` holds all
+}` answers one for the user and hears `{ noted = { id, error? } }`, after one with
+`asking = true` where other chats' agents take part and the app asks the user first. `use "board-data"` holds all
 that. A change is refused where it would write over what its writer had not
 seen.
 

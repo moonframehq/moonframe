@@ -49,7 +49,7 @@ pub(super) struct Props {
     pub highlight: Vec<String>,
     pub pins: Vec<Pin>,
     /// The pin whose card the mod shows.
-    pub pinned: Option<String>,
+    pub pinned: Option<(String, i64)>,
     /// A camera request and the `seq` that asks for it.
     pub camera: Option<(Data, Camera)>,
     pub scroll_needs_focus: bool,
@@ -300,7 +300,10 @@ pub(super) fn props(props: &Data) -> Props {
         selected: strings(props, "selected"),
         highlight: strings(props, "highlight"),
         pins: list(props, "pins").iter().filter_map(pin).collect(),
-        pinned: text(props, "pinned"),
+        pinned: text(props, "pinned").map(|id| {
+            let time = props.get("pinned_seq").and_then(Data::as_f64);
+            (id, time.unwrap_or_default() as i64)
+        }),
         camera,
         scroll_needs_focus: text(props, "scroll").as_deref() == Some("focus"),
         export: props.get("export").map(|e| {

@@ -3109,6 +3109,8 @@ export type DiagramProps = {
 	-- view that wide and high, and `{ spots = { id } }` while the view moves.
 	pins: { { id: string, label: string?, tone: string?, about: { string } } }?,
 	pinned: string?,
+	-- A new one opens the same pin again: into view, and told anew.
+	pinned_seq: number?,
 	-- Asked again with each new `seq`.
 	camera: { fit: boolean?, keep_fit: boolean?, zoom: number?, zoom_by: number?, seq: any }?,
 	-- "focus": scrolling pans only after a click inside (in a page that

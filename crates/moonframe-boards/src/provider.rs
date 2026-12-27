@@ -17,7 +17,8 @@
 //!   answered the same.
 //! - `{ note = { id, thread, text?, settle? } }`: what the user says in a
 //!   thread, which leaves it to an agent, or with `settle` ends it. It is
-//!   answered `{ noted = { id, error? } }`.
+//!   answered `{ noted = { id, error? } }`, after `{ noted = { id, asking = true }
+//!   }` where the app asks the user first (`answers`).
 //!
 //! The shell sends `{ revoke = "window-3" }` when that chat is gone. Mods the
 //! settings name in `managers` may show every board, and `{ remove =
@@ -90,7 +91,7 @@ struct Heard {
     progress: Option<crate::progress::Shell>,
     change: Option<Did>,
     leave: bool,
-    note: Option<Says>,
+    note: Option<crate::answers::Says>,
     redo: Option<String>,
     remove: Option<String>,
     revoke: Option<String>,
@@ -105,18 +106,6 @@ struct Did {
     #[serde(default)]
     seen: u64,
     ops: Value,
-}
-
-/// What the user says in a thread.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Says {
-    id: String,
-    thread: u64,
-    #[serde(default)]
-    text: String,
-    #[serde(default)]
-    settle: bool,
 }
 
 impl Boards {
@@ -235,15 +224,11 @@ impl Boards {
             self.desk.done(&asked)
         };
         if let Some(says) = heard.note {
-            let what = if says.settle {
-                "settle"
-            } else {
-                "reply"
-            };
-            let note = json!({ "do": what, "thread": says.thread, "text": says.text });
-            let error = done_there(&says.id, json!({ "ask": "note", "note": note })).err();
-            let told = json!({ "id": says.id, "error": error });
-            views.send(origin, from, &json!({ "noted": told }));
+            let board = views.board(from, origin);
+            // Of what it shows, so it was allowed; the chat for whose word it is.
+            let whose = (board, self.chat(from)?);
+            let app = (views, &self.desk, &self.access);
+            crate::answers::say(says, (from, origin), whose, app);
         }
         for (id, asked) in done.into_iter().flatten() {
             let answer = done_there(&id, asked);

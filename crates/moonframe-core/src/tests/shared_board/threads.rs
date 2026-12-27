@@ -88,6 +88,10 @@ fn a_thread_is_pinned_to_its_shapes_and_opens_beside_them() {
     assert_eq!(card(&ws), (Some(250.0), Some(122.0), None));
     tell(&mut ws, ONE, r#"{ spots = { id = "1" } }"#);
     assert!(card(&ws).0.unwrap() < -1_000.0);
+    // Picked in the list while it is open, it is asked for anew.
+    let first = canvas(&ws, "pinned_seq");
+    tell(&mut ws, ONE, "{ thread = 1 }");
+    assert_ne!(canvas(&ws, "pinned_seq"), first);
     // Over them when there is no room under, and never past the edge.
     tell(&mut ws, ONE, &spots(700, 500));
     assert_eq!(card(&ws), (Some(492.0), None, Some(116.0)));
@@ -119,12 +123,17 @@ fn the_user_picks_or_writes_once_and_settles() {
     for part in ["note", "thread = 1", r#"text = "Hold""#, r#"id = "1-1""#] {
         assert!(told[0].1.contains(part), "{part}: {told:?}");
     }
+    hear(&mut ws, ONE, r#"{ noted = { id = "1-1", asking = true } }"#);
+    assert!(look(&ws, "window-1").contains("the app asks you to confirm"));
+    tell(&mut ws, ONE, r#"{ say = 1, text = "Pack" }"#);
+    assert!(sent(&mut ws).is_empty(), "one at a time");
     hear(
         &mut ws,
         ONE,
         r#"{ noted = { id = "1-1", error = "thread 1 is settled" } }"#,
     );
-    assert!(look(&ws, "window-1").contains("Thread 1 is settled."));
+    let text = look(&ws, "window-1");
+    assert!(text.contains("Thread 1 is settled.") && !text.contains("asks you to confirm"));
     tell(&mut ws, ONE, "{ settle = 1 }");
     assert!(sent(&mut ws)[0].1.contains("settle = true"));
     hear(&mut ws, ONE, r#"{ noted = { id = "1-2" } }"#);
@@ -152,8 +161,13 @@ fn one_whose_shapes_went_is_read_from_the_list_and_drawing_goes_on() {
         r#"{ moved = { { id = "a", x = 70, y = 9 } } }"#,
     );
     assert!(sent(&mut ws)[0].1.contains("change"));
+    // So is one whose page is gone, on whichever page shows.
+    let page = r#"{ id = "q", kind = "page", order = "9", fields = { title = "Two" } }"#;
+    hear(&mut ws, ONE, &news(4, page, r#""p", "a", "b""#));
+    assert!(look(&ws, "window-1").contains("Hold or pack"));
+    assert_eq!(card(&ws), (None, Some(8.0), None));
     // Dropped to make room for another.
-    let none = r#"{ board = { id = "flow", state = "ready", since = 3, revision = 4, items = {},
+    let none = r#"{ board = { id = "flow", state = "ready", since = 4, revision = 5, items = {},
         removed = {}, threads = {}, all_threads = {} } }"#;
     hear(&mut ws, ONE, none);
     assert!(!look(&ws, "window-1").contains("Hold or pack"));

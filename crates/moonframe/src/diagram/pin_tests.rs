@@ -58,7 +58,11 @@ fn shown(cx: &mut TestAppContext) -> (Entity<DiagramView>, Heard, &mut VisualTes
 }
 
 fn open(view: &Entity<DiagramView>, id: Option<&str>, cx: &mut VisualTestContext) {
-    let id = id.map(str::to_owned);
+    open_again(view, id, 0, cx);
+}
+
+fn open_again(view: &Entity<DiagramView>, id: Option<&str>, time: i64, cx: &mut VisualTestContext) {
+    let id = id.map(|id| (id.to_owned(), time));
     view.update(cx, |view, cx| {
         view.set_pins(vec![pin("1", "near"), pin("2", "far")], id, cx);
     });
@@ -104,6 +108,9 @@ fn a_click_tells_the_pin_and_opening_one_brings_its_node_into_view(cx: &mut Test
     let on_pin = point(px(node.right() - 12.), px(node.y + 4.));
     cx.simulate_click(on_pin, Modifiers::default());
     assert_eq!(heard.take(), [DiagramEvent::Pin("1".to_owned())]);
+    // Opened again where it is, it is told again, or its card would not come.
+    open_again(&view, Some("1"), 1, cx);
+    assert_eq!(heard.take(), [spots("1", node)]);
     // It chose no node and began no drag.
     view.read_with(cx, |view, _| assert!(view.selected().is_empty()));
 

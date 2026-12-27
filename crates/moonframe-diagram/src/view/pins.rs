@@ -45,6 +45,8 @@ pub struct Spots {
 /// The pin whose card its owner shows.
 pub(crate) struct Opened {
     id: String,
+    /// Which time the owner opened it: a new one is told anew.
+    time: i64,
     /// Its nodes are brought into view first, once they are laid out.
     reveal: bool,
     /// What the owner was told last; none while they move.
@@ -65,40 +67,74 @@ pub(crate) fn places(
     (w, h): (f32, f32),
 ) -> Vec<Placed> {
     let view = Rect::new(0.0, 0.0, w, h);
+    let clamp = |at: Point| {
+        let within = |v: f32, most: f32| v.min(most - INSET).max(INSET);
+        Point::new(within(at.x, w), within(at.y, h))
+    };
     let mut out: Vec<Placed> = Vec::new();
-    let mut away = Vec::new();
+    let mut edge = Vec::new();
     let mut on_node: HashMap<&str, f32> = HashMap::new();
     for (index, pin) in pins.iter().enumerate() {
         let spots = pin.about.iter().filter_map(|id| Some((id, on_screen(id)?)));
         let (seen, unseen): (Vec<_>, Vec<_>) = spots.partition(|(_, r)| r.overlaps(&view));
         if seen.is_empty() {
-            away.extend(unseen.first().map(|(_, r)| (index, r.center())));
+            edge.extend(unseen.first().map(|(_, r)| (index, r.center())));
             continue;
         }
         for (id, r) in seen {
             let before = on_node.entry(id.as_str()).or_default();
-            out.push((index, Point::new(r.right() - 12.0 - *before * APART, r.y)));
+            let at = Point::new(r.right() - 12.0 - *before * APART, r.y);
             *before += 1.0;
+            // The corner of a node in sight may be out of it.
+            if clamp(at) == at {
+                out.push((index, at));
+            } else {
+                edge.push((index, at));
+            }
         }
     }
-    // Along the edge, each next to the one that is there already.
-    let clamp = |v: f32, most: f32| v.min(most - INSET).max(INSET);
-    let mut edge: Vec<Point> = Vec::new();
-    for (index, center) in away {
-        let mut at = Point::new(clamp(center.x, w), clamp(center.y, h));
-        let down = center.x < 0.0 || center.x > w;
-        for _ in 0..edge.len() {
-            let Some(taken) = edge.iter().find(|p| p.distance(at) < APART) else {
-                break;
-            };
-            at = if down {
-                Point::new(at.x, clamp(taken.y + APART, h))
-            } else {
-                Point::new(clamp(taken.x + APART, w), at.y)
-            };
-        }
-        edge.push(at);
-        out.push((index, at));
+    // Along the edge, each at the nearest place no other pin has.
+    for (index, wanted) in edge {
+        let at = clamp(wanted);
+        let upright = at.x != wanted.x;
+        let (long, deep) = if upright {
+            (h, w)
+        } else {
+            (w, h)
+        };
+        // Away from the edge once that is full.
+        let inward = if (if upright {
+            at.x
+        } else {
+            at.y
+        }) > deep / 2.0
+        {
+            -APART
+        } else {
+            APART
+        };
+        let steps = (long / APART).ceil() as i32;
+        let rows = (deep / APART).ceil() as i32;
+        let free = (0..rows)
+            .flat_map(|row| (0..=steps * 2).map(move |n| (row, n)))
+            .map(|(row, n)| {
+                // 0, 1, -1, 2, -2 and so on.
+                let along = ((n + 1) / 2
+                    * if n % 2 == 0 {
+                        -1
+                    } else {
+                        1
+                    }) as f32
+                    * APART;
+                let into = row as f32 * inward;
+                if upright {
+                    Point::new(at.x + into, at.y + along)
+                } else {
+                    Point::new(at.x + along, at.y + into)
+                }
+            })
+            .find(|p| clamp(*p) == *p && out.iter().all(|(_, q)| q.distance(*p) >= APART));
+        out.push((index, free.unwrap_or(at)));
     }
     out
 }
@@ -154,11 +190,19 @@ pub(crate) fn paint(
 }
 
 impl DiagramView {
-    /// The pins to draw, and the one whose card the owner shows over it.
-    pub fn set_pins(&mut self, pins: Vec<Pin>, open: Option<String>, cx: &mut Context<Self>) {
-        if self.opened.as_ref().map(|opened| &opened.id) != open.as_ref() {
-            self.opened = open.map(|id| Opened {
+    /// The pins to draw, and the one whose card the owner shows over it, with
+    /// which time it opened that.
+    pub fn set_pins(
+        &mut self,
+        pins: Vec<Pin>,
+        open: Option<(String, i64)>,
+        cx: &mut Context<Self>,
+    ) {
+        let now = self.opened.as_ref().map(|one| (one.id.as_str(), one.time));
+        if now != open.as_ref().map(|(id, time)| (id.as_str(), *time)) {
+            self.opened = open.map(|(id, time)| Opened {
                 id,
+                time,
                 reveal: true,
                 told: None,
                 now: None,
@@ -347,6 +391,42 @@ mod tests {
         assert_eq!(placed[0], (0, Point::new(INSET, 170.0)));
         assert_eq!(placed[2], (2, Point::new(240.0, 400.0 - INSET)));
         assert_eq!(placed.len(), 4, "one whose nodes went has none");
+        apart(&placed);
+    }
+
+    #[test]
+    fn a_corner_out_of_sight_keeps_its_pin_in_the_view() {
+        let spot = |id: &str| {
+            Some(match id {
+                "over the top" => Rect::new(100.0, -30.0, 80.0, 40.0),
+                "past the right" => Rect::new(560.0, 100.0, 80.0, 40.0),
+                _ => return None,
+            })
+        };
+        let pins = [pin("1", &["over the top"]), pin("2", &["past the right"])];
+        let placed = places(&pins, spot, (600.0, 400.0));
+        assert_eq!(placed, [
+            (0, Point::new(168.0, INSET)),
+            (1, Point::new(600.0 - INSET, 100.0)),
+        ]);
+    }
+
+    #[test]
+    fn a_corner_full_of_pins_covers_none() {
+        let pins: Vec<Pin> = (0..50).map(|n| pin(&n.to_string(), &["far"])).collect();
+        for (x, y) in [
+            (9_000.0, 9_000.0),
+            (-9_000.0, -9_000.0),
+            (9_000.0, -9_000.0),
+            (300.0, 9_000.0),
+        ] {
+            let placed = places(&pins, |_| Some(Rect::new(x, y, 80.0, 40.0)), (600.0, 400.0));
+            assert_eq!(placed.len(), pins.len());
+            apart(&placed);
+        }
+    }
+
+    fn apart(placed: &[super::Placed]) {
         for (one, (_, a)) in placed.iter().enumerate() {
             for (_, b) in &placed[one + 1..] {
                 assert!(a.distance(*b) >= APART, "{placed:?}");

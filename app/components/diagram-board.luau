@@ -966,7 +966,7 @@ return component {
 			-- A page that just came to the front has none of the selection.
 			local selected = if state.page == nil or state.page == page.id then state.selected else {}
 			if native then
-				body = ui.diagram { id = id, shapes = shapes, links = links, selected = selected, tool = state.tool, camera = camera, export = export or nil, pins = talk.pins, pinned = talk.pinned, highlight = talk.highlight }
+				body = ui.diagram { id = id, shapes = shapes, links = links, selected = selected, tool = state.tool, camera = camera, export = export or nil, pins = talk.pins, pinned = talk.pinned, pinned_seq = talk.seq, highlight = talk.highlight }
 			else
 				body = canvas { id = id, shapes = shapes :: any, links = links :: any, selected = selected, tool = state.tool }
 			end

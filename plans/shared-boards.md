@@ -326,9 +326,11 @@ are not built.
 - **An answer waits for the agent.** It reads it the next time it uses the board.
   Nothing prompts an idle chat, since that would let one chat's agent start
   another's; the card says so.
-- **Your words come from the window**, whose code an agent writes. As with changes,
-  that code could answer as you, on the boards its chat may use. So agents are
-  told that an answer is no approval of anything.
+- **Your words come from the window**, whose code an agent writes. So where another
+  chat's agents take part, the app shows you the very words and asks before they
+  count as yours (`moonframe-boards/src/answers.rs`). Among a chat's own agents
+  nothing is asked, and the answer is kept as said in that window. Changes to
+  shapes made there still count as yours, as in step 3.
 - **A pin follows a pan in Rust.** The card is out of sight while the view moves
   and comes back 150 ms after it rests.
 - **Cost** of a frame of 1,000 shapes, in release: 1.0 ms without pins and 1.3 ms

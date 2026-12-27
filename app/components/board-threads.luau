@@ -23,11 +23,15 @@ export type Threads = { [number]: Thread }
 type Talk = {
 	-- The thread whose card shows.
 	open: number?,
+	-- Counts what was opened, as the canvas tells of each time once.
+	opened: number?,
 	list: boolean?,
 	-- Where its shapes are, as `ui.diagram` tells; nil while they move.
 	spots: any?,
 	-- The answer the provider has not taken yet.
 	sending: string?,
+	-- The app asks the user whether it is theirs.
+	asking: boolean?,
 	-- How many were taken: the field starts empty after each.
 	sent: number?,
 }
@@ -93,6 +97,7 @@ end
 local function show(state: any, thread: Thread?)
 	local talk = talk_of(state)
 	talk.open = thread and thread.thread
+	talk.opened = (talk.opened or 0) + 1
 	talk.spots, talk.list = nil, nil
 	if thread and state.page ~= thread.page then
 		state.page = thread.page
@@ -141,8 +146,10 @@ local function update(state: any, msg: any, threads: Threads, fresh: () -> strin
 	elseif msg.settle then
 		return answer { thread = msg.settle, settle = true }
 	elseif msg.noted then
-		if msg.noted.id == talk.sending then
-			talk.sending = nil
+		if msg.noted.id == talk.sending and msg.noted.asking then
+			talk.asking = true
+		elseif msg.noted.id == talk.sending then
+			talk.sending, talk.asking = nil, nil
 			if not msg.noted.error then
 				talk.sent = (talk.sent or 0) + 1
 			end
@@ -152,6 +159,11 @@ local function update(state: any, msg: any, threads: Threads, fresh: () -> strin
 	return nil
 end
 
+-- What the user said, or picked in the window of `chat`.
+local function is_users(by: string, chat: string?): boolean
+	return by == "you" or (chat ~= nil and by == `{chat}~window`)
+end
+
 -- Who wrote each of `said`, for the user of `chat`: the agents of other chats
 -- are told apart by a number when there are several.
 local function names(said: { Said }, chat: string?): { string }
@@ -159,7 +171,7 @@ local function names(said: { Said }, chat: string?): { string }
 	local count = 0
 	for _, one in said do
 		local from = string.match(one.by, "^[^~]*") or one.by
-		if one.by ~= "you" and from ~= chat and not others[from] then
+		if not is_users(one.by, chat) and from ~= chat and not others[from] then
 			count += 1
 			others[from] = count
 		end
@@ -167,8 +179,8 @@ local function names(said: { Said }, chat: string?): { string }
 	local out: { string } = {}
 	for _, one in said do
 		local from = string.match(one.by, "^[^~]*") or one.by
-		local role = if string.find(one.by, "~helper-", 1, true) then "helper" else "agent"
-		if one.by == "you" then
+		local role = if string.find(one.by, "~helper-", 1, true) then "helper" elseif string.find(one.by, "~window$") then "window" else "agent"
+		if is_users(one.by, chat) then
 			table.insert(out, "You")
 		elseif from == chat then
 			table.insert(out, `This chat's {role}`)
@@ -233,7 +245,7 @@ local function card(id: string, talk: Talk, thread: Thread, chat: string?, drawn
 			ui.column {
 				gap = "none",
 				ui.text { who[index], size = "small", weight = "medium" },
-				ui.text { one.text, size = "small", tone = if one.by == "you" then nil else "muted", wrap = true },
+				ui.text { one.text, size = "small", tone = if is_users(one.by, chat) then nil else "muted", wrap = true },
 			}
 		)
 	end
@@ -272,10 +284,10 @@ local function card(id: string, talk: Talk, thread: Thread, chat: string?, drawn
 			table.unpack(rows),
 		},
 		#choices > 0 and ui.row { class = "board-thread-choices", shrink = false, wrap = true, gap = "small", table.unpack(choices) },
-		thread.state == "answered" and ui.row {
+		(talk.asking or thread.state == "answered") and ui.row {
 			class = "board-thread-hint",
 			shrink = false,
-			ui.text { "Agents read this when they next use the board. To have one act now, tell it in its chat.", size = "small", tone = "muted", wrap = true },
+			ui.text { if talk.asking then "Agents of other chats act on this, so the app asks you to confirm it." else "Agents read this when they next use the board. To have one act now, tell it in its chat.", size = "small", tone = "muted", wrap = true },
 		},
 		thread.state ~= "settled" and ui.row {
 			class = "board-thread-answer",
@@ -331,9 +343,9 @@ local function button(state: any, threads: Threads): any
 end
 
 -- What the board draws of them while `page` shows these `shapes`: `pins`, the
--- one `pinned` and its shapes to `highlight` for the canvas, the `card` over
+-- one `pinned` with its `seq` and its shapes to `highlight` for the canvas, the `card` over
 -- it, and the `button`. `native` when the canvas draws pins.
-local function view(id: string, state: any, threads: Threads, chat: string?, page: string, shapes: { any }, native: boolean): any
+local function view(id: string, state: any, threads: Threads, chat: string?, page: string, shapes: { any }, native: boolean, has: (string) -> boolean): any
 	local out: any = { button = button(state, threads) }
 	if not out.button then
 		return out
@@ -352,11 +364,12 @@ local function view(id: string, state: any, threads: Threads, chat: string?, pag
 	end
 	local talk = talk_of(state)
 	local open = talk.open and threads[talk.open]
-	if open and open.page == page then
+	-- One whose page is gone is read on whichever shows.
+	if open and (open.page == page or not has(open.page)) then
 		local seen = drawn(open)
 		out.card = card(id, talk, open, chat, seen)
 		if seen then
-			out.pinned = tostring(open.thread)
+			out.pinned, out.seq = tostring(open.thread), talk.opened
 			out.highlight = open.about
 		end
 	end
