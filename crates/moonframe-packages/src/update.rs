@@ -39,7 +39,7 @@ pub(crate) use release::text;
 pub use {
     beta::{beta, load as load_beta, set_beta},
     install::{relaunch, stage},
-    later::{later, load as load_later, put_off},
+    later::{keep_later, later, load as load_later, put_off},
     release::{Found, Release, check},
     schedule::{EVERY, Reach, checked, reach, wait},
 };

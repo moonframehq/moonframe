@@ -59,6 +59,11 @@ pub enum Found {
 }
 
 impl Release {
+    /// Whether it is a later version than `other`.
+    pub fn newer_than(&self, other: &Self) -> bool {
+        newer(&self.version, &other.version)
+    }
+
     /// Whether it can replace the running app in place on this platform.
     /// Requires a `SHA256SUMS` asset so every in-place update is integrity-checked.
     pub fn installable(&self, source: &Source) -> bool {

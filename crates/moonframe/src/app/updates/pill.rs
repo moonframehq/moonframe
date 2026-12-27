@@ -12,17 +12,25 @@ use {
     },
 };
 
-/// Over the shell and its popovers, under overlays and the inspector, as the
-/// problems' pill.
-const PRIORITY: usize = 2;
+/// Over the shell and its popovers, under overlays and the inspector. The
+/// problems' details have the same, and drawn after it they cover it.
+const PRIORITY: usize = 1;
 
 impl MoonframeApp {
     /// Offers `release` in the pill, unless the user said Later to it.
     pub(crate) fn offer_update(&mut self, release: crate::update::Release, cx: &mut Context<Self>) {
-        let known = self.updating.offer.as_ref() == Some(&release);
         // One may be installing already, taken from the pill as this check ran.
-        let installing = matches!(self.updating.step, Step::Installing { .. });
-        if known || installing || crate::update::put_off(&release.version) {
+        if matches!(self.updating.step, Step::Installing { .. })
+            || crate::update::put_off(&release.version)
+        {
+            return;
+        }
+        // An hourly check reads fewer releases than the daily one, and may
+        // miss the newest that one found. The same version again may have
+        // more to it: its builds are uploaded after it is published.
+        if let Some(held) = &self.updating.offer
+            && (held == &release || held.newer_than(&release))
+        {
             return;
         }
         self.updating.offer = Some(release);
@@ -30,13 +38,30 @@ impl MoonframeApp {
     }
 
     /// Puts `version` off until a newer one is out, or with `None` offers
-    /// any again.
+    /// any again; either takes back what every main window offers.
     pub(super) fn put_off_update(&mut self, version: Option<String>, cx: &mut Context<Self>) {
-        let keep = crate::update::later(version);
+        crate::update::later(version);
         cx.background_executor()
-            .spawn(async move { keep() })
+            .spawn(async { crate::update::keep_later() })
             .detach();
+        self.updating.offer = None;
         cx.notify();
+        let me = self.id;
+        cx.defer(move |cx| {
+            for app in hub::every(cx) {
+                app.update(cx, |app, cx| {
+                    if app.id != me && app.updating.offer.take().is_some() {
+                        cx.notify();
+                    }
+                });
+            }
+        });
+    }
+
+    /// The version offered now.
+    #[cfg(test)]
+    pub(crate) fn offered_update(&self) -> Option<&str> {
+        Some(self.updating.offer.as_ref()?.version.as_str())
     }
 
     /// The pill, while there is an update to offer; `lower` where the
@@ -48,10 +73,6 @@ impl MoonframeApp {
     ) -> Option<AnyElement> {
         let release = self.updating.offer.as_ref()?;
         let source = crate::update::source();
-        // Later in another window, or in the dialog, answers for this one.
-        if crate::update::put_off(&release.version) {
-            return None;
-        }
         let theme = cx.theme();
         let text = format!("{} {} is available", crate::title(), release.version);
         let page = release.page.clone();
@@ -110,7 +131,6 @@ impl MoonframeApp {
                     .icon(icon("close"))
                     .tooltip("Later")
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.updating.offer = None;
                         this.put_off_update(Some(version.clone()), cx);
                     })),
             )

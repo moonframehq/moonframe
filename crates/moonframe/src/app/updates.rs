@@ -138,7 +138,6 @@ impl MoonframeApp {
         let on = !crate::update::beta();
         crate::update::set_beta(on);
         // What was offered, or put off, was under the other choice.
-        self.updating.offer = None;
         self.put_off_update(None, cx);
         // The menu shows the switch checked while it is on.
         crate::host_menus::install_for(&self.workspace, cx);

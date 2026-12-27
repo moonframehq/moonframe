@@ -238,8 +238,9 @@ impl Render for MoonframeApp {
             // The shell takes what the branch bar leaves.
             .child(div().flex_1().min_h_0().child(body))
             .children(crate::branch_bar::label().map(crate::branch_bar::render))
-            .children(problems)
+            // Before the problems, whose details cover it.
             .children(update)
+            .children(problems)
             .children(layers)
             .children(presence)
             .children(toast)
