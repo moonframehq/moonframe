@@ -9,6 +9,7 @@ use {
     std::{
         collections::HashMap,
         path::{Path, PathBuf},
+        time::Duration,
     },
 };
 
@@ -44,6 +45,8 @@ struct Written {
 pub(crate) struct Told {
     pub(crate) text: String,
     pub(crate) messages: usize,
+    /// How long until the first of them is too old.
+    pub(crate) lasts: Option<Duration>,
 }
 
 impl Said {
@@ -97,6 +100,8 @@ impl Said {
         let mut transcript = self.talk.transcript();
         transcript.messages.retain(|message| message.at.0 >= from);
         let messages = transcript.messages.len();
+        let first = transcript.messages.iter().map(|message| message.at.0).min();
+        let lasts = first.and_then(|at| u64::try_from(at - from + 1).ok());
         keep_those_named(&mut transcript);
         name_the_others(&mut transcript, logs);
         let written = Written {
@@ -107,6 +112,7 @@ impl Said {
         Told {
             text: serde_json::to_string(&written).unwrap_or_default(),
             messages,
+            lasts: lasts.map(Duration::from_millis),
         }
     }
 }
@@ -227,6 +233,10 @@ mod tests {
         let told = said.write(&mut logs, now, 1);
         assert_eq!(words(&told), ["Is it done?", "Yes."]);
         assert_eq!(told.messages, 2);
+        // The first is of the last day until just after a day has passed.
+        let lasts = i64::try_from(told.lasts.unwrap().as_millis()).unwrap();
+        assert_eq!(said.write(&mut logs, now + lasts - 1, 1).messages, 2);
+        assert_eq!(said.write(&mut logs, now + lasts, 1).messages, 1);
         let written: Value = serde_json::from_str(&told.text).unwrap();
         assert_eq!(written["agents"][0]["name"], "Is it done?");
         // Written anew, it is read anew, and says nothing twice.
@@ -238,6 +248,7 @@ mod tests {
         // Two days on it is no longer of the last day.
         let later = said.write(&mut logs, now + 2 * 86_400_000, 1);
         assert_eq!(later.messages, 0);
+        assert_eq!(later.lasts, None);
         assert!(!later.text.contains("/code/app"), "{}", later.text);
         // Nor is what a log that is gone said kept for as long as the app runs.
         fs::remove_file(&log).unwrap();

@@ -54,6 +54,13 @@ const REST: Duration = Duration::from_secs(3);
 /// With a session at work, the map is told it is stale this often even when
 /// nothing is written, so one that was cut off shows as ended.
 const WORKING: Duration = Duration::from_secs(120);
+/// The least time before what was said is told stale for its age alone: many
+/// messages of a day grow too old within a minute.
+const AGED: Duration = Duration::from_secs(if cfg!(test) {
+    1
+} else {
+    60
+});
 /// The longest string of a board: views take 1 MiB in one.
 const PART: usize = 900 << 10;
 
@@ -166,6 +173,8 @@ struct Looker {
     origin: Origin,
     name: String,
     told: bool,
+    /// When what it was given is old though no log changed, if ever.
+    until: Option<Instant>,
 }
 
 fn serve(host: &Handle, heard: &Receiver<Heard>, changes: Sender<Heard>, mut logs: Logs) {
@@ -175,13 +184,12 @@ fn serve(host: &Handle, heard: &Receiver<Heard>, changes: Sender<Heard>, mut log
     let mut said = Said::default();
     let mut stale = 0_u64;
     let mut looked = Instant::now();
-    let mut working = false;
     // When to say that something changed.
     let mut due: Option<Instant> = None;
     loop {
         let waits = due.or_else(|| {
-            let waiting = lookers.iter().any(|looker| !looker.told);
-            (working && waiting).then(|| looked + WORKING)
+            let waiting = lookers.iter().filter(|looker| !looker.told);
+            waiting.filter_map(|looker| looker.until).min()
         });
         let next = match waits {
             Some(at) => match heard.recv_timeout(at.saturating_duration_since(Instant::now())) {
@@ -218,14 +226,16 @@ fn serve(host: &Handle, heard: &Receiver<Heard>, changes: Sender<Heard>, mut log
                     watch.follow();
                 }
                 let now = now();
-                let told = if talk {
+                let (told, lasts) = if talk {
                     let told = said.write(&mut logs, now, days);
-                    json!({ "runs": { "talk": parts(&told.text), "messages": told.messages } })
+                    let message =
+                        json!({ "runs": { "talk": parts(&told.text), "messages": told.messages } });
+                    (message, told.lasts.map(|lasts| lasts.max(AGED)))
                 } else {
                     logs.read(now - days * 86_400_000);
                     let made = board::write(&logs, now, days);
-                    working = made.working;
-                    json!({ "runs": { "board": parts(&made.text), "sessions": made.sessions } })
+                    let message = json!({ "runs": { "board": parts(&made.text), "sessions": made.sessions } });
+                    (message, made.working.then_some(WORKING))
                 };
                 looked = Instant::now();
                 lookers.retain(|looker| looker.name != from || looker.origin != origin);
@@ -238,6 +248,7 @@ fn serve(host: &Handle, heard: &Receiver<Heard>, changes: Sender<Heard>, mut log
                     origin,
                     name: from,
                     told: false,
+                    until: lasts.map(|lasts| looked + lasts),
                 });
             },
             // It is time to tell.

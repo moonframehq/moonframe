@@ -60,24 +60,23 @@ pub(super) fn bar(view: &TalkView, cx: &mut Context<TalkView>) -> impl IntoEleme
             view.focus.focus(window, cx);
             view.play(!view.is_playing(), cx);
         }));
-    let state = if live {
-        "Now"
+    let at = clock(view.moment(), view.made.talk.at);
+    // While nothing is said nothing is read, so this may be a while ago.
+    let (time, state) = if live {
+        ("Now".to_owned(), format!("Updated {at}"))
     } else if playing {
-        "Replay"
+        (at, "Replay".to_owned())
     } else {
-        "Paused"
+        (at, "Paused".to_owned())
     };
     let time = div()
         .w(px(104.0))
         .flex_shrink_0()
-        .child(
-            div()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(clock(view.moment(), view.made.talk.at)),
-        )
+        .child(div().font_weight(FontWeight::SEMIBOLD).child(time))
         .child(
             div()
                 .text_xs()
+                .whitespace_nowrap()
                 .text_color(theme.muted_foreground)
                 .child(state),
         );

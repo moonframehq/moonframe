@@ -82,3 +82,51 @@ fn a_look_leaves_no_other_window_with_an_old_map() {
     inbox.send(Heard::Stop).unwrap();
     worker.join().unwrap();
 }
+
+/// Nobody writes a line, and yet the day moves on.
+#[test]
+fn a_message_too_old_makes_the_list_stale() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = |name: &str| home.path().join(name);
+    let log = folder("claude/app/s.jsonl");
+    std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+    let at = chrono::DateTime::from_timestamp_millis(now() - 86_400_000 + 3_000).unwrap();
+    let line = json!({
+        "type": "user", "uuid": "a", "sessionId": "s", "cwd": "/code/app",
+        "timestamp": at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        "message": { "role": "user", "content": "Is it done?" },
+    });
+    std::fs::write(&log, format!("{line}\n")).unwrap();
+    let (sent, told) = mpsc::channel();
+    let events: moonframe_providers::Events = Arc::new(move |event| {
+        if let Event::Sent { msg, .. } = event {
+            let _ = sent.send(to_json(&msg));
+        }
+    });
+    let host = Handle::new("runs", std::path::Path::new("."), Data::Nil, events);
+    let (inbox, heard) = mpsc::channel();
+    let logs = Logs::at(home.path(), folder("claude"), folder("codex"), folder("pi"));
+    // Nothing it watches is heard here: only time passes.
+    let (changes, _unheard) = mpsc::channel();
+    let worker = thread::spawn(move || serve(&host, &heard, changes, logs));
+    let look = || {
+        let look = Heard::Look {
+            origin: Origin::from(Some(1)),
+            from: "agent-talk".to_owned(),
+            days: 1,
+            talk: true,
+        };
+        inbox.send(look).unwrap();
+    };
+    let next = || told.recv_timeout(Duration::from_secs(10)).unwrap();
+    look();
+    assert_eq!(next()["runs"]["messages"], 1);
+    assert!(next().get("runs_stale").is_some());
+    look();
+    assert_eq!(next()["runs"]["messages"], 0);
+    // With none left there is nothing to wait for.
+    let more = told.recv_timeout(Duration::from_secs(2));
+    assert_eq!(more, Err(RecvTimeoutError::Timeout));
+    inbox.send(Heard::Stop).unwrap();
+    worker.join().unwrap();
+}
