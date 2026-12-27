@@ -51,7 +51,9 @@ whose agent is signed out offers the same sign-in over its message box.
   Both are off at first, and work with every window closed, until you quit.
 - Earlier Chats has every chat by date under Recent, whatever its folder, then
   Favorites, your folders and the examples. Drag a chat onto a folder, or use
-  its `⋯` menu. A dot marks a chat whose agent finished while you were not
+  its `⋯` menu. To delete several, press the checklist button beside the search
+  (or Cmd-click a chat, Shift-click for a range), tick them and press Delete.
+  A dot marks a chat whose agent finished while you were not
   looking. The Earlier Chats button shows a dot when any of your own chats
   are unread. Run `simple config show_unread_count true` to show the number
   instead, or `simple config show_unread_count false` to restore the dot.

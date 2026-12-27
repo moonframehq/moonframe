@@ -15,10 +15,13 @@
 local confirm = use "confirm"
 local copy_row = use "copy-row"
 local example_gallery = use "example-gallery"
+local history_picked = use "history-picked"
+local history_picks = use "history-picks"
 local history_rail = use "history-rail"
 local history_row = use "history-row"
 local history_watch = use "history-watch"
 local icon_button = use "icon-button"
+local picks: any = history_picks { data = true }
 
 type Row = { [string]: any }
 -- A line of the list: a chat as `pack` made it, or a table with a day's
@@ -53,7 +56,13 @@ type State = {
 	expanded: string?,
 	naming: { id: any, value: string, chat: string? }?,
 	-- What the user is asked before it is deleted.
-	asks: { chat: string?, cwd: string?, folder: any, name: string }?,
+	asks: { chat: string?, cwd: string?, folder: any, name: string, picked: boolean? }?,
+	-- The user ticks chats, to delete them together: a click ticks one.
+	picking: boolean?,
+	-- The one ticked last, from where a Shift-click goes on.
+	anchor: string?,
+	-- All are to be ticked, and older ones are still being read.
+	all: boolean?,
 	problem: string?,
 }
 
@@ -83,6 +92,10 @@ local waiting: { id: string, more: boolean }? = nil
 -- The provider changed something while a request was under way.
 local again = false
 local hits: { seq: number, rows: { Row }, more: boolean }? = nil
+-- The chats ticked.
+local picked = picks.new()
+-- Those being deleted, which show no more though a page may still have them.
+local gone: { [string]: boolean } = {}
 
 local function ask(msg: any, id: string): any
 	msg.id = id
@@ -146,7 +159,7 @@ end
 local function add(to: Pages, rows: { Row }, next: any)
 	for _, row in rows do
 		-- One that moved up while the pages were read is in both.
-		if not to.at[row.chat] then
+		if not to.at[row.chat] and not gone[row.chat] then
 			if row.day ~= to.day then
 				to.day = row.day
 				table.insert(to.items, { day = row.day })
@@ -157,6 +170,41 @@ local function add(to: Pages, rows: { Row }, next: any)
 		end
 	end
 	to.next = if to.count < DEPTH then next else nil
+end
+
+local function id_of(item: Item): string?
+	if type(item) == "string" then
+		return string.sub(item, 1, (string.find(item, MARK, 1, true) or 1) - 1)
+	end
+	return if item.row then item.row.chat elseif item.copy then item.copy.id else nil
+end
+
+-- Leaves out those in `gone`, and the days with none left.
+local function without(from: Pages?): Pages?
+	if not from then
+		return nil
+	end
+	local to = fresh(from.place, from.want)
+	local day: Item = nil
+	for _, item in from.items do
+		if type(item) == "table" then
+			day = item
+			continue
+		end
+		local id = id_of(item) :: string
+		if gone[id] then
+			continue
+		elseif day then
+			to.day = day.day
+			table.insert(to.items, day)
+			day = nil
+		end
+		table.insert(to.items, item)
+		to.at[id] = #to.items
+		to.count += 1
+	end
+	to.next = from.next
+	return to
 end
 
 local function request(state: State, place: any, after: any, more: boolean): any
@@ -184,11 +232,40 @@ local function search(state: State): { any }
 	return { ask({ search = state.query, limit = HITS, seq = state.seq }, "history:search") }
 end
 
+-- Ticks the chats in `items` from `first` to `last`; copies are not the user's.
+local function tick_all(items: { Item }, first: number, last: number)
+	for index = first, last do
+		local item = items[index]
+		if type(item) == "string" then
+			picks.tick(picked, id_of(item), item)
+		elseif item.row then
+			picks.tick(picked, item.row.chat, pack(item.row))
+		end
+	end
+end
+
+local function pick_none(state: State)
+	picked = picks.new()
+	state.anchor, state.all = nil, nil
+end
+
+-- Ticks all of `items`, and reads on while the place has more.
+local function pick_all(state: State, items: { Item }): { any }
+	tick_all(items, 1, #items)
+	local read = pages
+	state.all = nil
+	if state.query ~= "" or not read or read.next == nil then
+		return {}
+	end
+	state.all = true
+	return if waiting then {} else { request(state, read.place, read.next, true) }
+end
+
 local function paged_in(state: State, msg: any, props: Props): { any }
 	local more = waiting ~= nil and waiting.more
 	waiting = nil
 	if not msg.ok then
-		coming = nil
+		coming, state.all = nil, nil
 		state.problem = msg.error or "The chats could not be read."
 		return {}
 	end
@@ -196,16 +273,24 @@ local function paged_in(state: State, msg: any, props: Props): { any }
 	if not to then
 		return {}
 	end
+	local before = to.count
 	add(to, msg.rows or {}, msg.next)
-	if not more and to.next ~= nil and to.count < to.want then
-		return { request(state, to.place, to.next, false) }
+	-- A page may hold only chats being deleted: on to one with some to show.
+	if to.next ~= nil and (if more then to.count == before else to.count < math.max(to.want, 1)) then
+		return { request(state, to.place, to.next, more) }
 	end
 	pages, coming = to, nil
-	return if again then refresh(state, props) else {}
+	if again then
+		return refresh(state, props)
+	end
+	return if state.all then pick_all(state, to.items) else {}
 end
 
 local function copies_for(state: State, props: Props): { Item }
 	local found: { Item } = {}
+	if state.picking then
+		return found
+	end
 	local query = string.lower(state.query)
 	for _, copy in props.copies or {} do
 		if query == "" or string.find(string.lower(`{copy.title} {copy.from or ""}`), query, 1, true) then
@@ -246,13 +331,6 @@ local function items_of(state: State, props: Props): ({ Item }?, boolean)
 		return with(read.items, copies_for(state, props)), false
 	end
 	return read.items, false
-end
-
-local function id_of(item: Item): string?
-	if type(item) == "string" then
-		return string.sub(item, 1, (string.find(item, MARK, 1, true) or 1) - 1)
-	end
-	return if item.row then item.row.chat elseif item.copy then item.copy.id else nil
 end
 
 -- Where `id` is in `items`, those the list shows.
@@ -315,6 +393,35 @@ local function open(id: string, props: Props): { any }
 	return if row then { { to = "parent", msg = { open = row } } } else {}
 end
 
+-- Ticks a chat or takes its tick away; with `through`, ticks all from the one
+-- ticked last to it.
+local function toggle(state: State, props: Props, id: string, through: boolean?)
+	local items = items_of(state, props) or {}
+	local at = index_of(items, id)
+	if not at then
+		return
+	end
+	state.picking, state.all, state.at = true, nil, nil
+	local from = if through then index_of(items, state.anchor) else nil
+	if from then
+		tick_all(items, math.min(from, at), math.max(from, at))
+	elseif picked.rows[id] and not through then
+		picks.untick(picked, id)
+	else
+		tick_all(items, at, at)
+	end
+	state.anchor = id
+end
+
+local function choose(state: State, props: Props, id: string): { any }
+	if not state.picking then
+		return open(id, props)
+	end
+	toggle(state, props, id)
+	state.at = id
+	return {}
+end
+
 local function move(state: State, props: Props, by: number)
 	local items = items_of(state, props) or {}
 	local at = index_of(items, state.at)
@@ -346,6 +453,11 @@ local function go(state: State, props: Props, place: any): { any }
 	state.rail = false
 	state.at = nil
 	state.query = ""
+	state.all, state.anchor = nil, nil
+	if not paged(place) then
+		state.picking = nil
+		pick_none(state)
+	end
 	hits = nil
 	return refresh(state, props)
 end
@@ -370,6 +482,8 @@ local function pick(state: State, id: string, props: Props): { any }
 	local row = row_of(chat)
 	if not chat or not row then
 		return {}
+	elseif id == "select" then
+		toggle(state, props, chat)
 	elseif id == "read" then
 		local read = row.unread == true
 		change(chat, { unread = not read })
@@ -409,11 +523,35 @@ local function named(state: State): { any }
 	return { ask({ new_folder = name }, `history:folder:{naming.chat or ""}`) }
 end
 
+local function still(rows: { Row }): { Row }
+	local kept: { Row } = {}
+	for _, row in rows do
+		if not gone[row.chat] then
+			table.insert(kept, row)
+		end
+	end
+	return kept
+end
+
 local function delete(state: State, props: Props): { any }
 	local asks = state.asks
 	state.asks = nil
 	if not asks then
 		return {}
+	elseif asks.picked then
+		local chats: { any } = {}
+		for _, id in picked.order do
+			local parts = string.split(picked.rows[id], MARK)
+			table.insert(chats, { chat = id, cwd = parts[2] })
+			gone[id] = true
+		end
+		state.picking, state.at = nil, nil
+		pick_none(state)
+		pages, coming = without(pages), without(coming)
+		if hits then
+			hits.rows = still(hits.rows)
+		end
+		return if #chats > 0 then { { to = "parent", msg = { forget_all = chats } } } else {}
 	elseif asks.chat then
 		return { { to = "parent", msg = { forget = asks.chat, cwd = asks.cwd } } }
 	end
@@ -433,7 +571,7 @@ local function answered(state: State, msg: any, props: Props): { any }
 			state.problem = msg.error or "The search did not work."
 			return {}
 		end
-		hits = { seq = state.seq, rows = msg.hits or {}, more = msg.more == true }
+		hits = { seq = state.seq, rows = still(msg.hits or {}), more = msg.more == true }
 		local items = items_of(state, props) or {}
 		if not index_of(items, state.at) then
 			state.at = nil
@@ -441,7 +579,7 @@ local function answered(state: State, msg: any, props: Props): { any }
 		end
 		if state.eager and state.at then
 			state.eager = false
-			return open(state.at, props)
+			return choose(state, props, state.at)
 		end
 	elseif not msg.ok and string.sub(id, 1, 13) ~= "history:page:" then
 		-- What was shown at once did not happen.
@@ -472,6 +610,11 @@ local function step(state: State, msg: any, props: Props): { any }
 		end
 		return sends
 	end
+	if type(msg) == "table" and msg.not_gone then
+		gone[msg.not_gone] = nil
+		state.problem = msg.error or "Some chats could not be deleted."
+		return refresh(state, props)
+	end
 	state.problem = nil
 	local kind = if type(msg) == "table" then msg.msg else msg
 	if kind == "more" then
@@ -481,7 +624,7 @@ local function step(state: State, msg: any, props: Props): { any }
 	elseif kind == "query" then
 		state.query = msg.value or ""
 		state.eager = false
-		state.at = nil
+		state.at, state.anchor, state.all = nil, nil, nil
 		if string.match(state.query, "^%s*$") then
 			state.query = ""
 			state.seq += 1
@@ -493,18 +636,31 @@ local function step(state: State, msg: any, props: Props): { any }
 		if state.query ~= "" and (not hits or hits.seq ~= state.seq) then
 			state.eager = true
 		elseif state.at then
-			return open(state.at, props)
+			return choose(state, props, state.at)
 		end
 	elseif kind == "up" or kind == "down" then
 		move(state, props, if kind == "up" then -1 else 1)
 	elseif kind == "escape" then
-		if state.query == "" then
+		if state.query == "" and state.picking then
+			state.picking = nil
+			pick_none(state)
+			return {}
+		elseif state.query == "" then
 			return { { to = "parent", msg = "history" } }
 		end
 		state.query = ""
 		state.seq += 1
 		state.at = nil
 		hits = nil
+	elseif kind == "picking" then
+		state.picking = not state.picking
+		pick_none(state)
+	elseif kind == "pick-none" then
+		pick_none(state)
+	elseif kind == "pick-all" then
+		return pick_all(state, items_of(state, props) or {})
+	elseif kind == "delete-picked" then
+		state.asks = if #picked.order > 0 then { picked = true, name = "" } :: any else nil
 	elseif kind == "find" then
 		state.focus = true
 	elseif kind == "left" then
@@ -539,6 +695,8 @@ local function step(state: State, msg: any, props: Props): { any }
 		return {}
 	elseif msg.go ~= nil then
 		return go(state, props, msg.go)
+	elseif msg.open and (state.picking or msg.secondary or msg.shift) then
+		toggle(state, props, msg.open, msg.shift)
 	elseif msg.open then
 		return open(msg.open, props)
 	elseif msg.menu then
@@ -593,6 +751,7 @@ local function menu_of(row: Row, folders: { any }): { any }
 		{ id = "favorite", label = if row.favorite then "Remove from Favorites" else "Add to Favorites", icon = "star" },
 		{ id = "move", label = "Move to", icon = "folder", items = places },
 		"separator",
+		{ id = "select", label = "Select", icon = "list-checks" },
 		{ id = "delete", label = "Delete…", icon = "trash-2", danger = true },
 	}
 end
@@ -617,7 +776,7 @@ return component<<Props>> {
 	category = "Simple",
 	icon = "history",
 	description = "Earlier Chats: folders on the left, chats by date, unread ones marked, and a search in all that was said.",
-	when = "Simple's shell only. It asks the chat provider through the shell with `{ ask = <message> }`, and tells it `{ open = row }`, `{ example = id }`, `{ copy = id }`, `{ delete_copy = id }`, `{ forget = id, cwd }`, `settings` and `history` to close.",
+	when = "Simple's shell only. It asks the chat provider through the shell with `{ ask = <message> }`, and tells it `{ open = row }`, `{ example = id }`, `{ copy = id }`, `{ delete_copy = id }`, `{ forget = id, cwd }`, `{ forget_all = { { chat, cwd } } }`, `settings` and `history` to close.",
 	props = {
 		["history"] = "`app.chat.history`: { revision, total, unread, folders, keep }",
 		["examples"] = "`app.chat.examples`",
@@ -643,6 +802,7 @@ return component<<Props>> {
 	init = function(previous: any)
 		-- Each time it opens it starts from the top.
 		local kept = previous or {}
+		picked, gone = picks.new(), {}
 		return {
 			place = nil,
 			query = "",
@@ -705,6 +865,7 @@ return component<<Props>> {
 					folder = if row.folder then (names[row.folder] or tostring(row.folder)) else nil,
 					found = found,
 					selected = row.chat == (if found or state.at then state.at else props.shown),
+					picked = if state.picking then picked.rows[row.chat] ~= nil else nil,
 					menu = if state.menu == row.chat then menu_of(row, folders) else nil,
 					expanded = state.expanded,
 				},
@@ -714,7 +875,7 @@ return component<<Props>> {
 		local body: any = ui.column { grow = true }
 		if not found and place == "examples" then
 			body = ui.column { grow = true, gap = "none", example_gallery { examples = (props.examples and props.examples.list) or {} } }
-		elseif items and #items == 0 then
+		elseif items and #items == 0 and (found or not pages or pages.next == nil) then
 			body = ui.row { grow = true, justify = "center", style = { padding = { 40, 0 } }, ui.text { empty(state, place, found), tone = "muted" } }
 		elseif items then
 			local at = index_of(items, state.at)
@@ -738,6 +899,14 @@ return component<<Props>> {
 		end
 
 		local asks = state.asks
+		local title, message, going = "", "", nil
+		if asks and asks.picked then
+			title, message, going = picks.question(picked, unpack_row)
+		elseif asks and asks.chat then
+			title, message = `Delete “{asks.name}”?`, "What was said is deleted too. This can't be undone."
+		elseif asks then
+			title, message = `Delete the folder “{asks.name}”?`, "Its chats stay, in Recent."
+		end
 		-- The provider can't open what it keeps.
 		local problem = state.problem or history.error
 		return ui.row {
@@ -776,6 +945,7 @@ return component<<Props>> {
 						},
 						ui.text { if state.query ~= "" then "esc" elseif props.mac then "⌘F" else "Ctrl F", size = "small", tone = "muted" },
 					},
+					(found or paged(place)) and icon_button { icon = "list-checks", tooltip = if state.picking then "Stop selecting" else "Select chats to delete", active = state.picking == true, disabled = not state.picking and (history.total or 0) == 0, msg = "picking" },
 					-- The examples have one of their own, for them alone.
 					(found or place ~= "examples") and icon_button { icon = "check-check", tooltip = "Mark all as read", disabled = (history.unread or 0) == 0 and ((props.examples and props.examples.unread) or 0) == 0, msg = "read-all" },
 				},
@@ -789,13 +959,15 @@ return component<<Props>> {
 					ui.text { "↑↓ to move, ↩ to open", size = "small", tone = "muted" },
 				},
 				body,
+				state.picking and history_picked { count = #picked.order, some = found and hits ~= nil and hits.more, busy = state.all },
 			},
 			props.narrow and state.rail and ui.column { class = "history-over", width = RAIL + 24, gap = "none", float = { top = 0, left = 0, bottom = 0 }, outside = "rail-away", rail },
 			confirm {
 				open = asks ~= nil,
 				danger = true,
-				title = if asks and asks.chat then `Delete “{asks.name}”?` elseif asks then `Delete the folder “{asks.name}”?` else "",
-				message = if asks and asks.chat then "What was said is deleted too. This can't be undone." else "Its chats stay, in Recent.",
+				title = title,
+				message = message,
+				items = going,
 				confirm_label = "Delete",
 				confirm = "delete",
 				cancel = "keep",
