@@ -42,6 +42,8 @@ impl Rig {
             shipped: Some(at("app")),
             answered: Some(at("state/answered")),
             lock: Some(at("state/lock")),
+            keeps: Some(at("state/keeps")),
+            aside: Some(at("state/edited")),
         });
         let mut rig = Self {
             dir,
@@ -195,7 +197,7 @@ fn a_problem_with_one_leaves_the_other_and_shows() {
 }
 
 #[test]
-fn a_newer_version_replaces_only_an_unchanged_copy() {
+fn a_changed_skill_replaces_only_a_copy_left_as_it_was() {
     let mut rig = Rig::new();
     let copies = ["claude", "agents"].map(|id| rig.provider.named(&id.into()).unwrap());
     let source = rig.at("app/agent_skill/build");
@@ -210,10 +212,68 @@ fn a_newer_version_replaces_only_an_unchanged_copy() {
     let read = |copy: &PathBuf| fs::read_to_string(copy.join("SKILL.md")).unwrap();
     assert_eq!(copies.each_ref().map(read), ["two", "mine"]);
 
-    // Another build of the same version leaves it.
+    // So does another build of the same version, if its skill is another.
     fs::write(source.join("SKILL.md"), "three").unwrap();
     rig.start();
-    assert_eq!(read(&copies[0]), "two");
+    assert_eq!(copies.each_ref().map(read), ["three", "mine"]);
+
+    // An older app leaves what a newer one put there.
+    copy::install(&source, &copies[0], "9999.0.0").unwrap();
+    fs::write(source.join("SKILL.md"), "four").unwrap();
+    rig.start();
+    assert_eq!(read(&copies[0]), "three");
+}
+
+/// A copy the user edited is only said to be behind, once for each change.
+#[test]
+fn a_change_is_suggested_for_an_edited_copy() {
+    let mut rig = Rig::new();
+    let source = rig.at("app/agent_skill/build/SKILL.md");
+    let copy = rig.at("home/.claude/skills/build/SKILL.md");
+    rig.tell("settings-general", "install", both());
+    fs::write(&copy, "mine").unwrap();
+    rig.start();
+    let told = |rig: &Rig| {
+        let last = rig.last();
+        (last["update"] == true, last["places"][0]["changed"] == true)
+    };
+    assert_eq!(told(&rig), (false, false), "nothing is newer");
+
+    fs::write(&source, "two").unwrap();
+    rig.start();
+    assert_eq!(told(&rig), (true, true));
+    rig.tell("shell", "keep", true.into());
+    rig.start();
+    assert_eq!(told(&rig), (false, true), "asked once");
+    fs::write(&source, "three").unwrap();
+    rig.start();
+    assert_eq!(told(&rig), (true, true), "and again as it changes");
+    assert_eq!(fs::read_to_string(&copy).unwrap(), "mine");
+
+    for _ in 0..2 {
+        rig.tell("shell", "replace", Data::List(vec!["claude".into()]));
+        assert_eq!(told(&rig), (false, false));
+        assert_eq!(fs::read_to_string(&copy).unwrap(), "three");
+    }
+    let saved = PathBuf::from(rig.last()["saved"].as_str().unwrap());
+    assert_eq!(fs::read_to_string(saved.join("SKILL.md")).unwrap(), "mine");
+}
+
+/// Only a copy that was the app's can be replaced.
+#[test]
+fn a_folder_of_the_users_own_is_not_replaced() {
+    let mut rig = Rig::new();
+    let theirs = rig.at("home/.claude/skills/build");
+    fs::create_dir_all(&theirs).unwrap();
+    fs::write(theirs.join("SKILL.md"), "theirs").unwrap();
+    rig.start();
+    assert_eq!(rig.last()["update"], false);
+    let last = rig.tell("shell", "replace", Data::List(vec!["claude".into()]));
+    assert!(last["error"].is_string());
+    assert_eq!(
+        fs::read_to_string(theirs.join("SKILL.md")).unwrap(),
+        "theirs"
+    );
 }
 
 #[test]

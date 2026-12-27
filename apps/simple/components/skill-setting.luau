@@ -8,7 +8,7 @@ local dialog = use "dialog"
 local icon_button = use "icon-button"
 local settings_row = use "settings-row"
 
-type Place = { id: string, name: string, path: string, state: "missing" | "installed" | "yours" }
+type Place = { id: string, name: string, path: string, state: "missing" | "installed" | "yours", changed: boolean? }
 
 type Props = { id: string?, skill: any }
 
@@ -52,9 +52,10 @@ local function line(place: Place, state: State): Element
 			grow = true,
 			gap = "none",
 			ui.text { place.name },
-			ui.text { if installed then place.path else `{place.path} is a copy of yours: Simple leaves it alone.`, size = "small", tone = "muted", wrap = true },
+			ui.text { if installed then place.path elseif place.changed then `You edited {place.path}, and Simple has a newer one. Replace moves yours aside.` else `{place.path} is a copy of yours: Simple leaves it alone.`, size = "small", tone = "muted", wrap = true },
 		},
 		installed and ui.button { "Remove", small = true, variant = "outline", to = PROVIDER, msg = { remove = place.id } },
+		place.changed and ui.button { "Replace", small = true, variant = "outline", to = PROVIDER, msg = { replace = { place.id } } },
 	}
 end
 
@@ -117,9 +118,14 @@ return component {
 		for _, place in installed do
 			table.insert(who, place.name)
 		end
+		local changed = false
 		local lines: { Element } = {}
 		for _, place in places do
+			changed = changed or place.changed == true
 			table.insert(lines, line(place, state))
+		end
+		if skill.saved then
+			table.insert(lines, ui.text { `Your edited copy is in {skill.saved}`, size = "small", tone = "muted", wrap = true })
 		end
 		if skill.error then
 			table.insert(lines, ui.text { skill.error, size = "small", tone = "danger", wrap = true })
@@ -129,13 +135,17 @@ return component {
 			gap = "none",
 			settings_row {
 				title = "Agent skill",
-				description = if #installed > 0
+				description = if changed
+					then "The skill has changed since you edited your copy of it."
+					elseif #installed > 0
 					then `{table.concat(who, " and ")} can build plugins for Simple. It updates with the app.`
 					else "Teaches agents outside Simple, such as Claude Code and Codex, to build plugins for it.",
 				border = false,
-				#installed > 0 and ui.icon { name = "circle-check", size = "small", tone = "success" },
-				#installed > 0 and ui.text { "Installed", size = "small", tone = "muted" },
-				if #installed > 0
+				#installed > 0 and not changed and ui.icon { name = "circle-check", size = "small", tone = "success" },
+				#installed > 0 and not changed and ui.text { "Installed", size = "small", tone = "muted" },
+				if changed
+					then ui.button { "Update…", small = true, variant = "outline", msg = "open" }
+					elseif #installed > 0
 					then icon_button { icon = "ellipsis", size = "small", tooltip = "Choose agents, or remove it", msg = "open" }
 					else ui.button { "Install…", small = true, variant = "outline", msg = "open" },
 			},

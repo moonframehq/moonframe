@@ -74,16 +74,41 @@ pub(crate) fn find(target: &Path) -> Found {
         Ok(meta) if meta.is_dir() => {},
         _ => return Found::Yours,
     }
-    let Ok(mark) = fs::read_to_string(target.join(MARK)) else {
-        return Found::Yours;
-    };
-    let Some((version, wrote)) = mark.trim().split_once(' ') else {
+    let Some(Mark { version, wrote }) = mark(target) else {
         return Found::Yours;
     };
     match files(target) {
-        Ok(files) if digest(&files) == wrote => Found::Installed(version.to_owned()),
+        Ok(files) if digest(&files) == wrote => Found::Installed(version),
         _ => Found::Yours,
     }
+}
+
+/// What the app last wrote in a copy, whatever became of it since.
+pub(crate) struct Mark {
+    pub(crate) version: String,
+    /// The digest of its files then, as [`shipped`] gives it.
+    pub(crate) wrote: String,
+}
+
+/// The mark of the copy at `target`; none in what the app never put there,
+/// or through a link, which is the user's.
+pub(crate) fn mark(target: &Path) -> Option<Mark> {
+    if !fs::symlink_metadata(target).ok()?.is_dir() {
+        return None;
+    }
+    let mark = fs::read_to_string(target.join(MARK)).ok()?;
+    let (version, wrote) = mark.trim().split_once(' ')?;
+    Some(Mark {
+        version: version.to_owned(),
+        wrote: wrote.to_owned(),
+    })
+}
+
+/// The digest of the skill the app has in `source`.
+pub(crate) fn shipped(source: &Path) -> Result<String, String> {
+    files(source)
+        .map(|files| digest(&files))
+        .map_err(at(source))
 }
 
 /// Puts the skill in `source` at `target`, over a copy of the app's but
@@ -113,6 +138,34 @@ pub(crate) fn install(source: &Path, target: &Path, version: &str) -> Result<(),
         .map_err(at(target))
         .and_then(|()| swap(target, Some(&fresh)));
     finish(target).and(done)
+}
+
+/// Puts the skill where a copy the user edited is, which moves whole to
+/// `aside`: nothing of it is deleted. Says whether there was one to move.
+pub(crate) fn replace(
+    source: &Path,
+    target: &Path,
+    version: &str,
+    aside: &Path,
+) -> Result<bool, String> {
+    recover(target)?;
+    let edited = find(target) == Found::Yours;
+    if edited {
+        if mark(target).is_none() {
+            return Err(yours(target));
+        }
+        let parent = aside.parent().map_or(Ok(()), fs::create_dir_all);
+        parent
+            .and_then(|()| fs::rename(target, aside))
+            .map_err(at(aside))?;
+    }
+    if let Err(problem) = install(source, target, version) {
+        if edited {
+            fs::rename(aside, target).map_err(|_| kept(aside))?;
+        }
+        return Err(problem);
+    }
+    Ok(edited)
 }
 
 /// Takes away the app's copy at `target`, never another.

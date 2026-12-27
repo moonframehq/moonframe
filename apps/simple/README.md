@@ -412,7 +412,8 @@ its own with `region`:
   others learn it from the `simple-plugins` skill, which Settings, under
   General, installs in `~/.claude/skills` and `~/.agents/skills`, or removes.
   Simple offers it once, in the chat, after the first plugin you link. Its
-  copies update with the app, and one you changed is left alone
+  copies follow the skill as it changes. One you edited is left alone: the chat
+  and Settings say it is behind, and Replace moves yours aside
   (`providers/agent_skill`, `crates/moonframe-agent-skill`).
 
 A plugin reads what Simple's providers share, as any mod, but of your chats it

@@ -440,7 +440,8 @@ end
 -- What is right over the message box: what other chats ask, answered without
 -- leaving this one, the chat's sub-agents, once it has had any, and the
 -- sign-in its agent asks for, which a launcher makes room for.
--- Under them, once they made a plugin, the offer to teach it to other agents.
+-- Under them, once they made a plugin, the offer to teach it to other agents,
+-- or that what those were taught has changed.
 local function above(props: Props, service: any): { any }
 	local rows: { any } = {}
 	for _, chat in if props.chat and service then service.chats or {} else {} do
@@ -469,7 +470,7 @@ local function above(props: Props, service: any): { any }
 		end
 	end
 	local skill = props.app and props.app.agent_skill
-	for _, chat in if skill and skill.offer then (service and service.chats) or {} else {} do
+	for _, chat in if skill and (skill.offer or skill.update) then (service and service.chats) or {} else {} do
 		if chat.id == props.chat and chat.host == nil then
 			table.insert(rows, skill_offer { id = `skill-offer-{props.seat}`, skill = skill })
 		end

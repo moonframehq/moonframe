@@ -52,6 +52,10 @@ struct Folders {
     /// Locked while the copies change: the app's other processes and
     /// profiles share them.
     lock: Option<PathBuf>,
+    /// The digest of the skill for which the user kept a copy they edited.
+    keeps: Option<PathBuf>,
+    /// Where copies they edited go when they take the app's instead.
+    aside: Option<PathBuf>,
 }
 
 impl Folders {
@@ -66,9 +70,10 @@ impl Folders {
             let mut layers = app.layers.iter().rev();
             layers.find(|(role, _)| role == "user")
         });
-        let file = match moonframe_providers::profile() {
-            Some(profile) => format!("agent-skill-{profile}.answered"),
-            None => "agent-skill.answered".to_owned(),
+        let state = moonframe_packages::paths::state_dir();
+        let own = match moonframe_providers::profile() {
+            Some(profile) => format!("agent-skill-{profile}"),
+            None => "agent-skill".to_owned(),
         };
         Self {
             home: std::env::home_dir().filter(|home| home.is_absolute()),
@@ -77,8 +82,10 @@ impl Folders {
                 .and_then(|app| app.toolbox())
                 .and_then(Path::parent)
                 .map(Path::to_owned),
-            answered: Some(moonframe_packages::paths::state_dir().join(file)),
-            lock: Some(moonframe_packages::paths::state_dir().join("agent-skill.lock")),
+            answered: Some(state.join(format!("{own}.answered"))),
+            lock: Some(state.join("agent-skill.lock")),
+            keeps: Some(state.join(format!("{own}.keeps"))),
+            aside: Some(state.join(format!("{own}-edited"))),
         }
     }
 
@@ -95,6 +102,16 @@ impl Folders {
             file.lock().map(|()| file)
         };
         open().map_err(|error: std::io::Error| format!("{}: {error}", path.display()))
+    }
+
+    /// Where the user's edited copy for the agents `id` goes: a name that
+    /// nothing has.
+    fn aside(&self, id: &str) -> Result<PathBuf, String> {
+        let folder = self.aside.as_ref().ok_or("no folder to keep it in")?;
+        (1..1000)
+            .map(|number| folder.join(format!("{id}-{number}")))
+            .find(|path| fs::symlink_metadata(path).is_err())
+            .ok_or_else(|| format!("{} is full", folder.display()))
     }
 
     fn answered(&self) -> bool {
@@ -125,6 +142,8 @@ struct AgentSkill {
     /// The skill's folder in the app, and its name.
     skill: Option<(PathBuf, String)>,
     error: Option<String>,
+    /// Where the copy that was replaced last went.
+    saved: Option<PathBuf>,
     /// Hears of a package being linked, until the offer is answered.
     watch: Option<Watch>,
 }
@@ -136,6 +155,7 @@ impl AgentSkill {
             writers: Mods::default(),
             skill: None,
             error: None,
+            saved: None,
             watch: None,
         }
     }
@@ -146,14 +166,28 @@ impl AgentSkill {
         Some(self.folders.home.as_ref()?.join(place.folder).join(name))
     }
 
-    /// Replaces the app's own copies from an older version. Another build of
-    /// this version leaves them, so two don't take turns.
+    /// Whether the app's skill is another than the one the copy at `target`
+    /// is from. Not so for one from a newer version: that app has the newer.
+    fn changed(&self, target: &Path) -> bool {
+        let Some((source, _)) = &self.skill else {
+            return false;
+        };
+        copy::mark(target).is_some_and(|mark| {
+            !newer(&mark.version, env!("CARGO_PKG_VERSION"))
+                && copy::shipped(source).is_ok_and(|ours| ours != mark.wrote)
+        })
+    }
+
+    /// Replaces the copies that are as the app left them, where its skill
+    /// changed since. One the user edited is only said to be behind.
     fn update(&self) -> Result<(), String> {
         let _turn = self.folders.lock()?;
         let mut problems = Vec::new();
         for target in PLACES.iter().filter_map(|place| self.target(place)) {
             let done = copy::recover(&target).and_then(|()| match copy::find(&target) {
-                Found::Installed(version) if newer(env!("CARGO_PKG_VERSION"), &version) => {
+                Found::Installed(version)
+                    if self.changed(&target) || newer(env!("CARGO_PKG_VERSION"), &version) =>
+                {
                     self.install(&target)
                 },
                 _ => Ok(()),
@@ -188,7 +222,7 @@ impl AgentSkill {
     }
 
     /// Does what `message` asks, and says whether it answers the offer.
-    fn act(&self, message: &Value) -> Result<bool, String> {
+    fn act(&mut self, message: &Value) -> Result<bool, String> {
         if message["look"] == true {
             return Ok(false);
         }
@@ -209,11 +243,53 @@ impl AgentSkill {
                 Err(problems.join("\n"))
             };
         }
+        if message["keep"] == true {
+            self.keep()?;
+            return Ok(true);
+        }
+        if let Some(ids) = message["replace"].as_array() {
+            for id in ids {
+                self.replace(id)?;
+            }
+            return Ok(true);
+        }
         if !message["remove"].is_null() {
             copy::remove(&self.named(&message["remove"])?)?;
             return Ok(true);
         }
         Err(format!("not something `agent_skill` does: {message}"))
+    }
+
+    /// The user takes the app's skill over the copy they edited.
+    fn replace(&mut self, id: &Value) -> Result<(), String> {
+        let target = self.named(id)?;
+        let Some((source, _)) = &self.skill else {
+            return Err("this build has no skill for agents".to_owned());
+        };
+        let aside = self.folders.aside(id.as_str().unwrap_or_default())?;
+        if copy::replace(source, &target, env!("CARGO_PKG_VERSION"), &aside)? {
+            self.saved = Some(aside);
+        }
+        Ok(())
+    }
+
+    /// The user keeps what they edited, until the app's skill changes again.
+    fn keep(&self) -> Result<(), String> {
+        let (Some((source, _)), Some(file)) = (&self.skill, &self.folders.keeps) else {
+            return Ok(());
+        };
+        let ours = copy::shipped(source)?;
+        let parent = file.parent().map_or(Ok(()), fs::create_dir_all);
+        parent
+            .and_then(|()| fs::write(file, ours))
+            .map_err(|error| format!("{}: {error}", file.display()))
+    }
+
+    fn keeps(&self) -> bool {
+        let (Some((source, _)), Some(file)) = (&self.skill, &self.folders.keeps) else {
+            return false;
+        };
+        fs::read_to_string(file).is_ok_and(|kept| copy::shipped(source) == Ok(kept))
     }
 
     fn named(&self, id: &Value) -> Result<PathBuf, String> {
@@ -238,19 +314,23 @@ impl AgentSkill {
     }
 
     fn published(&self) -> Value {
-        let mut missing = true;
+        let (mut missing, mut behind) = (true, false);
         let places: Vec<Value> = PLACES
             .iter()
             .filter_map(|place| {
-                let state = match copy::find(&self.target(place)?) {
+                let target = self.target(place)?;
+                let state = match copy::find(&target) {
                     Found::Missing => "missing",
                     Found::Installed(_) => "installed",
                     Found::Yours => "yours",
                 };
                 missing &= state == "missing";
+                let changed = state == "yours" && self.changed(&target);
+                behind |= changed;
                 let (_, name) = self.skill.as_ref()?;
                 Some(json!({
                     "id": place.id, "name": place.name, "state": state,
+                    "changed": changed,
                     "path": format!("~/{}/{name}", place.folder),
                 }))
             })
@@ -259,7 +339,9 @@ impl AgentSkill {
         json!({
             "available": available,
             "offer": available && missing && !self.folders.answered() && self.folders.made(),
+            "update": behind && !self.keeps(),
             "places": places,
+            "saved": self.saved,
             "error": self.error,
         })
     }
