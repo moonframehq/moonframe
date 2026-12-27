@@ -22,7 +22,7 @@ import re
 import subprocess
 import sys
 
-from plan import PRODUCTS, ROOT, git_diff_files, has_commit, plan
+from plan import RELEASED, ROOT, git_diff_files, has_commit, plan
 
 # By its path, as website/tools has an apps.py too.
 spec = spec_from_file_location("bundled_apps", ROOT / "scripts/release/apps.py")
@@ -71,7 +71,7 @@ def releases(tags, changed):
             apps.append(name)
 
     products = []
-    for app in sorted(PRODUCTS):
+    for app in sorted(RELEASED):
         since = files(f"{app}-v")
         jobs = plan(None if since is None else [path for path in since if path.startswith(f"apps/{app}/")])
         if app in jobs["smoke"] or any(row["app"] == app for row in jobs["products"]):

@@ -4382,7 +4382,8 @@ export type AcpRun = {
 	plan: { { content: string, status: string } },
 	-- A permission question waiting on the user; answer with
 	-- `{ answer = id, option = option.id }` (or `option = false`).
-	question: { title: string, options: { { id: string, name: string, kind: string } } }?,
+	-- `input` is what the tool will be given, as JSON, when the agent says.
+	question: { title: string, input: string?, options: { { id: string, name: string, kind: string } } }?,
 	-- It left the app's folders different; undo it with `{ undo = id }`.
 	changed: boolean,
 	-- The app was taken back to before it: by the user, or because the
@@ -4608,7 +4609,7 @@ export type App = {
 	crash: CrashReport?,
 	-- How each system-wide shortcut mods claimed (`app:hotkey`) stands, by
 	-- its keys; nil until a mod first claims one. "taken" when another app
-	-- holds them for itself alone.
+	-- holds them for itself alone, "unsupported" on a Wayland desktop.
 	hotkeys: { [string]: "claimed" | "taken" | "unsupported" }?,
 	-- Cargo feature names mapped to whether this host compiled them in.
 	capabilities: { [string]: boolean },

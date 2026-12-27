@@ -8884,6 +8884,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "mooncast"
+version = "0.1.0"
+dependencies = [
+ "arboard",
+ "moonframe",
+ "notify",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "png 0.18.1",
+ "resvg 0.49.0",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "tracing",
+ "unicode-normalization",
+ "windows 0.62.2",
+ "x11rb",
+]
+
+[[package]]
 name = "moonframe"
 version = "1.11.0"
 dependencies = [
@@ -8987,6 +9008,8 @@ dependencies = [
  "unicode-properties",
  "ureq",
  "url",
+ "windows 0.62.2",
+ "x11rb",
 ]
 
 [[package]]

@@ -1,0 +1,357 @@
+//! The `tools` provider: `app.tools`, the tools of the user's MCP servers,
+//! to call from the launcher. The servers are the ones set up in Sheprd,
+//! reached through its gateway (`sheprd mcp gateway`), which keeps their
+//! sign-ins; provider.toml's `command` names another MCP server program.
+//!
+//! Messages, from the shell only:
+//! - `{ shown = true }`: the launcher came up; connects, unless it is
+//! - `{ call = "linear__search", typed = { query = "bug" } }` runs a tool
+//! - `{ cancel = true }` drops the call, running or done
+//!
+//! `app.tools` is `{ state, error?, tools, call? }`: `state` is `"off"`,
+//! `"starting"`, `"ready"` or `"failed"`; `call` is `{ name, state, text }`,
+//! `"running"`, `"done"` or `"failed"`.
+
+// keep-sorted start
+mod client;
+mod tool;
+// keep-sorted end
+
+use {
+    client::Client,
+    moonframe::{Data, Handle, Native, to_json},
+    serde_json::{Map, Value, json},
+    std::{
+        path::PathBuf,
+        time::{Duration, Instant},
+    },
+};
+
+/// Where Sheprd installs its command on a Mac, from `/` or the user's folder.
+const SHEPRD: &str = "Applications/Sheprd.app/Contents/MacOS/sheprd";
+/// How long a tool may take.
+const PATIENCE: Duration = Duration::from_secs(120);
+/// How long after a failure the launcher coming up tries again.
+const AGAIN: Duration = Duration::from_secs(10);
+/// Characters of an answer shown and copied.
+const LONGEST: usize = 20_000;
+
+#[derive(Default)]
+pub(crate) struct Tools {
+    client: Option<Client>,
+    ready: bool,
+    error: Option<String>,
+    failed: Option<Instant>,
+    listed: Vec<Value>,
+    /// The pages of a list still coming, and the request for the next.
+    pages: Vec<Value>,
+    listing: Option<u64>,
+    call: Option<Call>,
+}
+
+struct Call {
+    name: String,
+    /// The request, while it runs.
+    request: Option<(u64, Instant)>,
+    failed: bool,
+    text: String,
+}
+
+impl Native for Tools {
+    fn start(&mut self, host: &Handle) -> Result<(), String> {
+        self.share(host);
+        Ok(())
+    }
+
+    /// Only to give up on a call: all else wakes it.
+    fn needs_tick(&self) -> bool {
+        self.call
+            .as_ref()
+            .is_some_and(|call| call.request.is_some())
+    }
+
+    fn tick(&mut self, host: &Handle) {
+        let mut changed = self.read();
+        if let Some(call) = &mut self.call
+            && let Some((id, _)) = call
+                .request
+                .take_if(|(_, began)| began.elapsed() > PATIENCE)
+        {
+            call.failed = true;
+            "It took more than two minutes.".clone_into(&mut call.text);
+            self.forget(id);
+            changed = true;
+        }
+        if changed {
+            self.share(host);
+        }
+    }
+
+    fn receive(&mut self, host: &Handle, from: &str, message: Data) {
+        // Only the launcher itself runs a tool, once the user saw with what.
+        if from != "shell" {
+            return;
+        }
+        let message = to_json(&message);
+        if message["shown"].is_boolean() {
+            self.connect(host);
+        } else if let Some(name) = message["call"].as_str() {
+            self.run(name, message["typed"].as_object());
+        } else if message["cancel"].is_boolean()
+            && let Some(call) = self.call.take()
+            && let Some((id, _)) = call.request
+        {
+            self.forget(id);
+        }
+        self.share(host);
+    }
+}
+
+impl Tools {
+    fn connect(&mut self, host: &Handle) {
+        if self.client.is_some() || self.failed.is_some_and(|at| at.elapsed() < AGAIN) {
+            return;
+        }
+        let Some((program, args)) = command(&to_json(host.settings())) else {
+            // Nothing to connect to, which is not a problem.
+            return;
+        };
+        let waker = host.clone();
+        match Client::start(&program, &args, move || waker.wake()) {
+            Ok(mut client) => {
+                self.error = None;
+                // The first answer, whose id is 1.
+                client.ask(
+                    "initialize",
+                    &json!({
+                        "protocolVersion": "2025-06-18",
+                        "capabilities": {},
+                        "clientInfo": { "name": "mooncast", "version": env!("CARGO_PKG_VERSION") },
+                    }),
+                );
+                self.client = Some(client);
+            },
+            Err(error) => self.fail(error),
+        }
+    }
+
+    fn fail(&mut self, error: String) {
+        tracing::warn!("tools: {error}");
+        if let Some(call) = self.call.as_mut().filter(|call| call.request.is_some()) {
+            call.request = None;
+            call.failed = true;
+            call.text.clone_from(&error);
+        }
+        (self.client, self.ready, self.listing) = (None, false, None);
+        (self.error, self.failed) = (Some(error), Some(Instant::now()));
+        self.listed.clear();
+    }
+
+    /// Reads what came; whether anything changed.
+    fn read(&mut self) -> bool {
+        let mut changed = false;
+        loop {
+            let Some(client) = &self.client else {
+                return changed;
+            };
+            match client.next() {
+                Ok(Some(message)) => self.hear(&message),
+                Ok(None) => return changed,
+                Err(()) => self.fail("The MCP servers' connection ended.".to_owned()),
+            }
+            changed = true;
+        }
+    }
+
+    fn hear(&mut self, message: &Value) {
+        let Some(client) = &mut self.client else {
+            return;
+        };
+        if let Some(method) = message["method"].as_str() {
+            if !message["id"].is_null() {
+                client.refuse(&message["id"]);
+            } else if method == "notifications/tools/list_changed" && self.ready {
+                self.list(None);
+            }
+            return;
+        }
+        let Some(id) = message["id"].as_u64() else {
+            return;
+        };
+        let result = &message["result"];
+        if id == 1 {
+            if result.is_null() {
+                self.fail(problem(message));
+                return;
+            }
+            client.tell("notifications/initialized", &json!({}));
+            self.ready = true;
+            self.list(None);
+        } else if self.listing == Some(id) {
+            self.pages
+                .extend(result["tools"].as_array().into_iter().flatten().cloned());
+            match result["nextCursor"].as_str() {
+                Some(next) => self.list(Some(next)),
+                None => (self.listing, self.listed) = (None, std::mem::take(&mut self.pages)),
+            }
+        } else if let Some(call) = &mut self.call
+            && call.request.is_some_and(|(request, _)| request == id)
+        {
+            call.request = None;
+            call.failed = result.is_null() || result["isError"] == true;
+            call.text = if result.is_null() {
+                problem(message)
+            } else {
+                said(result)
+            };
+        }
+    }
+
+    /// Asks for the tools, from the page `cursor` on.
+    fn list(&mut self, cursor: Option<&str>) {
+        if cursor.is_none() {
+            self.pages.clear();
+        }
+        let params = cursor.map_or_else(|| json!({}), |cursor| json!({ "cursor": cursor }));
+        self.listing = self
+            .client
+            .as_mut()
+            .map(|client| client.ask("tools/list", &params));
+    }
+
+    fn run(&mut self, name: &str, typed: Option<&Map<String, Value>>) {
+        // One at a time: the last one's answer is dropped.
+        if let Some((id, _)) = self.call.take().and_then(|call| call.request) {
+            self.forget(id);
+        }
+        let failed = |text: String| Call {
+            name: name.to_owned(),
+            request: None,
+            failed: true,
+            text,
+        };
+        let tool = self.listed.iter().find(|tool| tool["name"] == name);
+        let (Some(tool), Some(client)) = (tool, &mut self.client) else {
+            self.call = Some(failed("This tool is no longer there.".to_owned()));
+            return;
+        };
+        self.call = Some(match tool::arguments(tool, typed.unwrap_or(&Map::new())) {
+            Ok(arguments) => {
+                let params = json!({ "name": name, "arguments": arguments });
+                let id = client.ask("tools/call", &params);
+                Call {
+                    name: name.to_owned(),
+                    request: Some((id, Instant::now())),
+                    failed: false,
+                    text: String::new(),
+                }
+            },
+            Err(error) => failed(error),
+        });
+    }
+
+    fn forget(&self, id: u64) {
+        if let Some(client) = &self.client {
+            client.tell("notifications/cancelled", &json!({ "requestId": id }));
+        }
+    }
+
+    fn share(&self, host: &Handle) {
+        let state = match (&self.client, &self.error) {
+            (Some(_), _) if self.ready => "ready",
+            (Some(_), _) => "starting",
+            (None, Some(_)) => "failed",
+            (None, None) => "off",
+        };
+        let call = self.call.as_ref().map(|call| {
+            let state = match (call.request, call.failed) {
+                (Some(_), _) => "running",
+                (None, true) => "failed",
+                (None, false) => "done",
+            };
+            json!({ "name": call.name, "state": state, "text": call.text })
+        });
+        host.publish_json(&json!({
+            "state": state,
+            "error": self.error,
+            "tools": tool::shown(&self.listed),
+            "call": call,
+        }));
+    }
+}
+
+/// What to start: `[settings] command`, else Sheprd's gateway if it is here.
+fn command(settings: &Value) -> Option<(PathBuf, Vec<String>)> {
+    if let Some(words) = settings["command"].as_array() {
+        let mut words = words.iter().filter_map(Value::as_str).map(str::to_owned);
+        return Some((PathBuf::from(words.next()?), words.collect()));
+    }
+    let program = if cfg!(target_os = "macos") {
+        [Some(PathBuf::from("/")), std::env::home_dir()]
+            .into_iter()
+            .flatten()
+            .map(|root| root.join(SHEPRD))
+            .find(|program| program.is_file())
+    } else {
+        on_path("sheprd")
+    }?;
+    Some((program, vec!["mcp".to_owned(), "gateway".to_owned()]))
+}
+
+/// The program `name` in one of the folders of `PATH`.
+pub(crate) fn on_path(name: &str) -> Option<PathBuf> {
+    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .filter(|folder| folder.is_absolute())
+        .map(|folder| folder.join(&file))
+        .find(|program| program.is_file())
+}
+
+/// The words of a tool's answer; what else it holds is named.
+fn said(result: &Value) -> String {
+    let parts: Vec<String> = result["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(
+            |part| match (part["text"].as_str(), part["type"].as_str()) {
+                (Some(text), _) => text.to_owned(),
+                (None, kind) => format!("[{}]", kind.unwrap_or("something else")),
+            },
+        )
+        .collect();
+    let text = parts.join("\n\n");
+    if text.trim().is_empty() {
+        return "Done.".to_owned();
+    }
+    text.chars().take(LONGEST).collect()
+}
+
+fn problem(message: &Value) -> String {
+    let said = message["error"]["message"].as_str();
+    said.unwrap_or("The server gave no answer.").to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_answer_reads_as_its_words() {
+        let result = json!({ "content": [
+            { "type": "text", "text": "Two issues" }, { "type": "image", "data": "AAAA" },
+        ]});
+        assert_eq!(said(&result), "Two issues\n\n[image]");
+        assert_eq!(said(&json!({ "content": [] })), "Done.");
+    }
+
+    #[test]
+    fn the_settings_command_comes_first() {
+        let found = command(&json!({ "command": ["/bin/server", "--stdio"] }));
+        assert_eq!(
+            found,
+            Some((PathBuf::from("/bin/server"), vec!["--stdio".to_owned()]))
+        );
+        assert_eq!(command(&json!({ "command": [] })), None);
+    }
+}

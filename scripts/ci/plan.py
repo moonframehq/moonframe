@@ -21,19 +21,22 @@ DESKTOP = (MAC, LINUX, "ubuntu-24.04-arm", "windows-2025")
 class Product(NamedTuple):
     main: str  # the crate with the app's executable
     runners: tuple[str, ...]
+    released: bool = True  # False: checked, but never packaged or published
 
 
 # The same registry drives local commands, CI and release packaging.
 PRODUCTS = {
     # keep-sorted start
     "moonbase": Product("moonbase-app", DESKTOP),
+    "mooncast": Product("mooncast", DESKTOP, released=False),
     "moonmail": Product("moonmail-app", DESKTOP),
     "moonmap": Product("moonmap-app", DESKTOP),
     "moonmux": Product("moonmux", DESKTOP),
     "msgvault": Product("msgvault-moonframe", DESKTOP),
     # keep-sorted end
 }
-TYPED = {"moonbase", "moonmux"}
+RELEASED = {app for app, product in PRODUCTS.items() if product.released}
+TYPED = {"moonbase", "mooncast", "moonmux"}
 # Framework crates whose behaviour their products' own tests pin, so a change
 # to one runs those products' full checks rather than a smoke launch
 # (Moonmail's reader and fidelity tests cover the HTML engine and its view).
@@ -193,7 +196,7 @@ def plan(files=None, *, nightly=False, release=False):
     apps, packaging, provider_dirs = {}, set(), set()
 
     def package(names, platforms=PACKAGE):
-        for app in names:
+        for app in RELEASED.intersection(names):
             for runner in PRODUCTS[app].runners:
                 family = "macos" if runner == MAC else "windows" if runner.startswith("windows") else "linux"
                 if family in platforms:

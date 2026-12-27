@@ -2,15 +2,23 @@
 //! keys belongs to one mod, whatever their spelling (`secondary` is ⌘ on
 //! macOS), and a press is queued for the app, which hands the claim's
 //! `msg` to the front main window's mod; see `app::menu_bar`. macOS
-//! registers them with Carbon's hot keys, which need no permission;
-//! elsewhere a claim stands as `"unsupported"`. Which are claimed shows as
+//! registers them with Carbon's hot keys, Windows with `RegisterHotKey` and
+//! X11 grabs them, none of which needs a permission; elsewhere, a Wayland
+//! desktop included, a claim stands as `"unsupported"`. Which are claimed shows as
 //! `app.hotkeys`: `{ ["ctrl-shift-space"] = "claimed" | "taken" |
 //! "unsupported" }`, `"taken"` when the system refused them because
 //! another app holds them for itself alone. An app that shares them, and
 //! the system's own shortcuts, go unreported.
 
 #[cfg(all(feature = "hotkey", target_os = "macos"))]
-mod macos;
+#[path = "hotkeys/macos.rs"]
+mod system;
+#[cfg(all(feature = "hotkey", windows))]
+#[path = "hotkeys/windows.rs"]
+mod system;
+#[cfg(all(feature = "hotkey", target_os = "linux"))]
+#[path = "hotkeys/x11.rs"]
+mod system;
 
 use {
     futures::channel::mpsc,
@@ -21,13 +29,28 @@ use {
 /// How a claim stands with the system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum State {
-    #[cfg_attr(not(all(feature = "hotkey", target_os = "macos")), allow(dead_code))]
+    #[cfg_attr(
+        not(all(
+            feature = "hotkey",
+            any(target_os = "linux", target_os = "macos", windows)
+        )),
+        allow(dead_code)
+    )]
     Claimed,
     /// Another app holds them for itself alone: asking again tries again.
-    #[cfg_attr(not(all(feature = "hotkey", target_os = "macos")), allow(dead_code))]
+    #[cfg_attr(
+        not(all(
+            feature = "hotkey",
+            any(target_os = "linux", target_os = "macos", windows)
+        )),
+        allow(dead_code)
+    )]
     Taken,
     /// Not on this platform.
-    #[cfg_attr(all(feature = "hotkey", target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(
+        all(feature = "hotkey", any(target_os = "macos", windows)),
+        allow(dead_code)
+    )]
     Unsupported,
 }
 
@@ -58,14 +81,37 @@ struct Claim {
     _registered: Option<Registered>,
 }
 
-#[cfg(all(feature = "hotkey", target_os = "macos"))]
-type Registered = macos::Registered;
-#[cfg(not(all(feature = "hotkey", target_os = "macos")))]
+#[cfg(all(
+    feature = "hotkey",
+    any(target_os = "linux", target_os = "macos", windows)
+))]
+type Registered = system::Registered;
+#[cfg(not(all(
+    feature = "hotkey",
+    any(target_os = "linux", target_os = "macos", windows)
+)))]
 type Registered = ();
 
 thread_local! {
     /// Every claim, by the keys as the mod wrote them.
     static CLAIMS: RefCell<BTreeMap<String, Claim>> = const { RefCell::new(BTreeMap::new()) };
+}
+
+thread_local! {
+    /// Shortcuts the host itself holds, which run at the press rather than
+    /// through a mod's message: see [`hold`].
+    static HELD: RefCell<Vec<(String, fn(), Option<Registered>)>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+/// Holds `keys` for the app itself, for as long as it runs: a press runs
+/// `run` at once, on the main thread. False when another app holds them.
+/// Any chord is taken, one a mod may not claim included: the app chose it.
+#[cfg_attr(not(feature = "launcher"), allow(dead_code))]
+pub(crate) fn hold(keys: &str, chord: &Chord, run: fn()) -> Result<bool, String> {
+    let (state, registered) = register(keys, &canonical(chord))?;
+    HELD.with_borrow_mut(|held| held.push((keys.to_owned(), run, registered)));
+    Ok(state == State::Claimed)
 }
 
 static PRESSES: OnceLock<mpsc::UnboundedSender<Pressed>> = OnceLock::new();
@@ -77,9 +123,56 @@ pub(crate) fn listen() -> Option<mpsc::UnboundedReceiver<Pressed>> {
     Some(presses)
 }
 
+#[cfg(all(feature = "hotkey", any(target_os = "linux", windows)))]
+static HEARD: OnceLock<mpsc::UnboundedSender<String>> = OnceLock::new();
+
+/// Takes the presses to the main thread from now on, where the system tells
+/// another of them. macOS tells the main thread itself.
+#[cfg(all(feature = "hotkey", any(target_os = "linux", windows)))]
+pub(crate) fn serve(cx: &gpui_kit::App) {
+    use futures::StreamExt as _;
+
+    let (sender, mut heard) = mpsc::unbounded();
+    if HEARD.set(sender).is_err() {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        while let Some(keys) = heard.next().await {
+            cx.update(|_| pressed(&keys));
+        }
+    })
+    .detach();
+}
+
+#[cfg(not(all(feature = "hotkey", any(target_os = "linux", windows))))]
+pub(crate) fn serve(_: &gpui_kit::App) {}
+
+/// `keys` were pressed, as the system tells a thread of its own.
+#[cfg(all(feature = "hotkey", any(target_os = "linux", windows)))]
+fn heard(keys: &str) {
+    if let Some(sender) = HEARD.get() {
+        let _ = sender.unbounded_send(keys.to_owned());
+    }
+}
+
 /// The claim on `keys` was pressed.
-#[cfg_attr(not(all(feature = "hotkey", target_os = "macos")), allow(dead_code))]
+#[cfg_attr(
+    not(all(
+        feature = "hotkey",
+        any(target_os = "linux", target_os = "macos", windows)
+    )),
+    allow(dead_code)
+)]
 fn pressed(keys: &str) {
+    let own = HELD.with_borrow(|held| {
+        held.iter()
+            .find(|(own, ..)| own == keys)
+            .map(|(_, run, _)| *run)
+    });
+    if let Some(run) = own {
+        run();
+        return;
+    }
     let press = CLAIMS.with_borrow(|claims| {
         claims.get(keys).map(|claim| Pressed {
             to: claim.to.clone(),
@@ -207,15 +300,25 @@ fn canonical(chord: &Chord) -> Chord {
     chord
 }
 
-#[cfg(all(feature = "hotkey", target_os = "macos"))]
+#[cfg(all(
+    feature = "hotkey",
+    any(target_os = "linux", target_os = "macos", windows)
+))]
 fn register(keys: &str, chord: &Chord) -> Result<(State, Option<Registered>), String> {
-    Ok(match macos::register(keys, chord)? {
+    #[cfg(target_os = "linux")]
+    if !system::possible() {
+        return Ok((State::Unsupported, None));
+    }
+    Ok(match system::register(keys, chord)? {
         Some(registered) => (State::Claimed, Some(registered)),
         None => (State::Taken, None),
     })
 }
 
-#[cfg(not(all(feature = "hotkey", target_os = "macos")))]
+#[cfg(not(all(
+    feature = "hotkey",
+    any(target_os = "linux", target_os = "macos", windows)
+)))]
 fn register(_: &str, _: &Chord) -> Result<(State, Option<Registered>), String> {
     Ok((State::Unsupported, None))
 }

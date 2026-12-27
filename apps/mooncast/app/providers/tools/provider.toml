@@ -1,0 +1,10 @@
+# The tools of your MCP servers, to call from the launcher, shared as
+# `app.tools` (Rust built into the app, src/tools.rs). The servers are those
+# in Sheprd's Settings > MCP. It connects the first time the launcher shows.
+interval = 1.0
+kind     = "native"
+start    = "always"
+
+# Another MCP server program instead of Sheprd's gateway:
+# [settings]
+# command = ["/opt/homebrew/bin/npx", "-y", "@modelcontextprotocol/server-everything"]

@@ -283,6 +283,7 @@ pub(super) fn listen(cx: &mut App) {
         })
         .detach();
     }
+    hotkeys::serve(cx);
     if let Some(mut presses) = hotkeys::listen() {
         cx.spawn(async move |cx| {
             while let Some(press) = presses.next().await {

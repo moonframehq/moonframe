@@ -84,6 +84,7 @@ mod kept;
 mod key_repeat;
 mod keys;
 mod launch;
+mod launcher;
 mod live;
 mod mcp;
 mod mockup;
@@ -199,7 +200,7 @@ pub use {
     },
     moonframe_providers::{
         Caller, Capabilities, Handle, HostCallLimits, HostCapability, Native, Portable,
-        check_entry,
+        check_entry, to_json,
         window_agent::{AgentClient, EditPermission, WindowAgent},
     },
     rust_embed,

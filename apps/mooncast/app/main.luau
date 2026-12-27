@@ -1,0 +1,569 @@
+-- The launcher: a bar that grows into a list as you type, what you copied
+-- beside a preview, and a small agent. The window around it is transparent
+-- and never changes size; the card grows inside it.
+--
+-- Plugins add rows: a mod hears each query on `launcher/query` and answers on
+-- `launcher/rows/<its name>` (README.md, "Plugins").
+
+local kbd = use "kbd"
+
+type Row = {
+	id: string,
+	title: string,
+	detail: string?,
+	-- A picture's path, or else a named icon.
+	icon: string?,
+	glyph: string?,
+	running: boolean?,
+	-- What Return does: opens an app, copies text, changes the mode, or
+	-- tells the plugin the row is from.
+	open: string?,
+	copy: string?,
+	mode: string?,
+	from: string?,
+	tool: string?,
+	-- Turns opening at login on or off.
+	login: boolean?,
+	quit: boolean?,
+}
+
+type State = {
+	mode: string,
+	text: string,
+	picked: number,
+	-- What `provider/index` last said.
+	index: any,
+	-- Each plugin's rows, by its name.
+	offered: { [string]: any },
+	-- Return was pressed before the results for `text` came.
+	waiting: boolean?,
+	run: string?,
+	asked: number,
+	-- What `provider/tools` last said, and the MCP tool being filled in: its
+	-- name, and what was typed for each of its fields so far.
+	tools: any,
+	tool: string?,
+	typed: { [string]: string },
+	step: number,
+	-- The call went out: Return again must not run it twice.
+	sent: boolean?,
+}
+
+local MODES = {
+	search = { hint = "Search…", icon = "search", width = 620 },
+	clips = { hint = "Search what you copied…", icon = "clipboard", width = 820 },
+	agent = { hint = "Ask anything…", icon = "sparkles", width = 720 },
+	tool = { hint = "", icon = "wrench", width = 720 },
+}
+local ROWS = 8
+local ROW = 40
+local INSTRUCTIONS = "You answer inside a small launcher window. Reply in a few short sentences of Markdown, the answer first. Use a tool only when the question cannot be answered without one."
+
+local INDEX = "provider:index"
+local TOOLS = "provider:tools"
+local HIDE = { to = "app:command", msg = "close-window" }
+
+local function commands(state: State): { Row }
+	local text = state.text
+	local rows: { Row } = {}
+	local typed = string.lower(text)
+	if string.find("clipboard history", typed, 1, true) then
+		table.insert(rows, { id = "clips", title = "Clipboard History", glyph = "clipboard", mode = "clips" })
+	end
+	if #typed > 1 and string.find("open mooncast at login", typed, 1, true) then
+		local on = state.index.login == true
+		table.insert(rows, {
+			id = "login", title = "Open Mooncast at Login", glyph = "log-in", login = not on,
+			detail = if on then "On. Return turns it off" else "Off. Return turns it on",
+		})
+	end
+	if #typed > 1 and string.find("quit mooncast", typed, 1, true) then
+		table.insert(rows, { id = "quit", title = "Quit Mooncast", glyph = "power", quit = true })
+	end
+	table.insert(rows, { id = "ask", title = `Ask “{text}”`, glyph = "sparkles", mode = "agent" })
+	return rows
+end
+
+-- The MCP tools whose name, or server and name, hold every word typed.
+local function tools(state: State): { Row }
+	local rows: { Row } = {}
+	if #state.text < 2 then
+		return rows
+	end
+	for _, tool in state.tools.tools or {} do
+		local name = string.lower(`{tool.server} {tool.title}`)
+		local all = true
+		for word in string.gmatch(string.lower(state.text), "%S+") do
+			all = all and string.find(name, word, 1, true) ~= nil
+		end
+		if all and #rows < 4 then
+			table.insert(rows, { id = tool.name, title = tool.title, detail = tool.server, glyph = "wrench", tool = tool.name })
+		end
+	end
+	return rows
+end
+
+local function picked_tool(state: State): any
+	for _, tool in state.tools.tools or {} do
+		if tool.name == state.tool then
+			return tool
+		end
+	end
+	return nil
+end
+
+-- The rows for what is typed: plugins' answers, apps, MCP tools, then commands.
+local function results(state: State): { Row }
+	if state.text == "" then
+		return {}
+	end
+	local rows: { Row } = {}
+	local names = {}
+	for name in state.offered do
+		table.insert(names, name)
+	end
+	table.sort(names)
+	for _, name in names do
+		local offer = state.offered[name]
+		if offer.query == state.text then
+			for at, row in offer.rows or {} do
+				if at <= 3 and type(row) == "table" and type(row.title) == "string" then
+					table.insert(rows, {
+						id = `{name}:{row.id or at}`, title = row.title, detail = row.detail,
+						glyph = row.icon or "puzzle", copy = row.copy, from = name,
+					})
+				end
+			end
+		end
+	end
+	for _, app in state.index.rows or {} do
+		table.insert(rows, { id = app.id, title = app.title, icon = app.icon, detail = app.detail, running = app.running, open = app.id })
+	end
+	for _, row in tools(state) do
+		table.insert(rows, row)
+	end
+	for _, row in commands(state) do
+		table.insert(rows, row)
+	end
+	while #rows > ROWS do
+		-- Never the last, which asks the agent.
+		table.remove(rows, (#rows - 1))
+	end
+	return rows
+end
+
+local function rest(state: State): { any }
+	state.mode, state.text, state.picked, state.waiting = "search", "", 1, nil
+	state.tool, state.typed, state.step, state.sent = nil, {}, 1, nil
+	return {
+		{ to = TOOLS, msg = { cancel = true } },
+		{ to = INDEX, msg = { query = "" } },
+		{ to = INDEX, msg = { clips = "" } },
+	}
+end
+
+local function enter(state: State, mode: string): { any }
+	state.mode, state.text, state.picked, state.waiting = mode, "", 1, nil
+	if mode == "agent" then
+		-- Its program starts while the question is typed.
+		return { { to = "provider:acp", msg = { warm = true } } }
+	end
+	return { { to = INDEX, msg = { clips = "" } } }
+end
+
+local function ask(state: State, words: string): { any }
+	state.mode, state.text, state.run = "agent", "", nil
+	state.asked += 1
+	return { {
+		to = "provider:acp",
+		msg = { start = words, id = `ask-{state.asked}`, instructions = INSTRUCTIONS },
+	} }
+end
+
+local function run(state: State, row: Row): { any }
+	if row.quit then
+		return { { to = "app:command", msg = "quit" } }
+	elseif row.login ~= nil then
+		-- Stays up: the row then says what it is now.
+		return { { to = INDEX, msg = { login = row.login } } }
+	elseif row.tool then
+		state.mode, state.text, state.picked = "tool", "", 1
+		state.tool, state.typed, state.step, state.sent = row.tool, {}, 1, nil
+		return {}
+	elseif row.mode == "agent" then
+		return ask(state, state.text)
+	elseif row.mode then
+		return enter(state, row.mode)
+	elseif row.open then
+		return { HIDE, { to = INDEX, msg = { open = row.open } } }
+	elseif row.copy then
+		return { HIDE, { to = INDEX, msg = { copy = row.copy } } }
+	elseif row.from then
+		return { HIDE, { to = row.from, msg = { run = row.id } } }
+	end
+	return {}
+end
+
+-- Return while a tool is filled in: the next field, then the call, which
+-- the user has seen whole by then, then its answer on the clipboard.
+local function fill(state: State): { any }
+	local tool, call = picked_tool(state), state.tools.call
+	if call then
+		return if call.state == "done" then { HIDE, { to = INDEX, msg = { copy = call.text } } } else {}
+	elseif not tool then
+		return {}
+	end
+	local field = tool.fields[state.step]
+	if not field then
+		if state.sent then
+			return {}
+		end
+		state.sent = true
+		return { { to = TOOLS, msg = { call = tool.name, typed = state.typed } } }
+	elseif state.text == "" and field.needed then
+		return {}
+	end
+	state.typed[field.name] = state.text
+	state.step += 1
+	state.text = ""
+	return {}
+end
+
+local function pressed(state: State): { any }
+	if state.mode == "tool" then
+		return fill(state)
+	end
+	if state.mode == "agent" then
+		return if state.text ~= "" then ask(state, state.text) else {}
+	elseif state.mode == "clips" then
+		local clip = (state.index.clips or {})[state.picked]
+		return if clip then { HIDE, { to = INDEX, msg = { copy_clip = clip.id } } } else {}
+	elseif state.text == "" then
+		return {}
+	elseif state.index.query ~= state.text then
+		-- The rows on screen are for what was typed before.
+		state.waiting = true
+		return {}
+	end
+	local row = results(state)[state.picked]
+	return if row then run(state, row) else {}
+end
+
+local function count(state: State): number
+	return if state.mode == "clips" then #(state.index.clips or {}) else #results(state)
+end
+
+local function picture(row: Row)
+	if row.icon and row.icon ~= "" then
+		return ui.image { row.icon, width = 26, height = 26 }
+	end
+	return ui.row {
+		class = "cast-tile", width = 26, height = 26, align = "center", justify = "center",
+		ui.icon { row.glyph or "box", size = "small" },
+	}
+end
+
+local function hint(label: string, keys: string)
+	return ui.row {
+		align = "center", style = { gap = 6 },
+		ui.text { label, size = "small", tone = "muted" }, kbd { keys = keys },
+	}
+end
+
+local function list(state: State)
+	local rows = {}
+	for at, row in results(state) do
+		table.insert(rows, ui.row {
+			class = "cast-row", height = ROW, align = "center", selected = at == state.picked,
+			msg = { pick = at },
+			picture(row),
+			ui.text { row.title, weight = "medium", truncate = true },
+			row.running and ui.row { class = "cast-dot", width = 5, height = 5 },
+			row.detail and ui.text { row.detail, size = "small", tone = "muted", truncate = true },
+		})
+	end
+	return ui.column { gap = "none", ui.divider {}, ui.column { class = "cast-list", gap = "none", table.unpack(rows) } }
+end
+
+local function top(state: State, mac: boolean)
+	local apps = {}
+	for at, app in state.index.top or {} do
+		table.insert(apps, ui.row {
+			class = "cast-top", align = "center", msg = { top = at }, tooltip = app.title,
+			picture { id = app.id, title = app.title, icon = app.icon },
+			ui.text { if mac then `⌘{at}` else `Ctrl {at}`, size = "small", tone = "muted" },
+		})
+	end
+	return ui.row { align = "center", gap = "small", table.unpack(apps) }
+end
+
+local function clips(state: State)
+	local found = state.index.clips or {}
+	local clip = found[state.picked]
+	if not clip then
+		return ui.column {
+			gap = "none", ui.divider {},
+			ui.row { height = 90, align = "center", justify = "center",
+				ui.text { if state.text == "" then "Text you copy from now on shows here." else "Nothing copied has that.", tone = "muted" } },
+		}
+	end
+	local function fact(name: string, value: string)
+		return ui.row { ui.text { name, size = "small", tone = "muted" }, ui.spacer {}, ui.text { value, size = "small" } }
+	end
+	return ui.column {
+		gap = "none", ui.divider {},
+		ui.row {
+			height = 344, gap = "none", align = "stretch",
+			ui.column {
+				width = 340, gap = "none", style = { border = "right", border_color = "border", padding = { 8, 0 } },
+				ui.list {
+					id = "clips", count = #found, row_height = ROW, scroll_to = state.picked, grow = true,
+					row = function(at)
+						local row = found[at]
+						return ui.row {
+							class = "cast-row", height = ROW, align = "center", selected = at == state.picked,
+							msg = { pick = at },
+							ui.icon { if row.link then "link" else "file-text", tone = "muted" },
+							ui.row { grow = true, ui.text { row.title, truncate = true } },
+							ui.text { row.ago, size = "small", tone = "muted" },
+						}
+					end,
+				},
+			},
+			ui.column {
+				grow = true, style = { padding = 18, gap = 10 },
+				ui.column { class = "cast-preview", grow = true, scroll = true, ui.text { clip.text, style = { font = "mono" } } },
+				fact("Copied from", clip.from or "Unknown"),
+				fact("Length", `{clip.characters} characters`),
+			},
+		},
+		ui.row {
+			class = "cast-foot", height = 40, align = "center",
+			ui.text { "Kept in memory until Mooncast quits", size = "small", tone = "muted" },
+			ui.spacer {}, hint("Copy", "enter"), hint("Back", "escape"),
+		},
+	}
+end
+
+local function answer(state: State, app: any)
+	local shown
+	for _, each in (app.acp and app.acp.runs) or {} do
+		if each.id == state.run then
+			shown = each
+		end
+	end
+	if not shown then
+		return state.asked > 0 and state.run == nil and ui.row { class = "cast-answer", ui.text { "Starting…", tone = "muted" } } or nil
+	end
+	local parts = { ui.text { shown.text, size = "small", tone = "muted" } }
+	if shown.message and shown.message ~= "" then
+		table.insert(parts, ui.markdown { shown.message })
+	end
+	local working = shown.status == "starting" or shown.status == "running"
+	if working then
+		table.insert(parts, ui.row { align = "center", gap = "small",
+			ui.icon { "loader-circle", spin = true, tone = "muted" },
+			ui.text { if shown.status == "starting" then `Starting {shown.agent_title}…` else "Working…", size = "small", tone = "muted" } })
+	end
+	if shown.question then
+		local choices = {}
+		for _, option in shown.question.options do
+			-- One answer at a time: the provider refuses "always".
+			if option.kind == "allow_once" or option.kind == "reject_once" then
+				table.insert(choices, ui.button { option.name, small = true, to = "provider:acp", msg = { answer = shown.id, option = option.id } })
+			end
+		end
+		table.insert(parts, ui.text { shown.question.title, weight = "medium" })
+		table.insert(parts, if shown.question.input
+			then ui.column { class = "cast-preview", ui.text { shown.question.input, size = "small", style = { font = "mono" } } }
+			else ui.text { "It did not say with what.", size = "small", tone = "muted" })
+		table.insert(parts, ui.row { gap = "small", table.unpack(choices) })
+	end
+	if shown.error then
+		table.insert(parts, ui.text { shown.error, tone = "danger" })
+	end
+	return ui.column {
+		gap = "none", ui.divider {}, ui.row { height = 8 },
+		ui.column { class = "cast-answer", max_height = 400, scroll = true, table.unpack(parts) },
+	}
+end
+
+-- A tool: what it does, what it will be given, then what it answered.
+local function tool_body(state: State)
+	local tool, call = picked_tool(state), state.tools.call
+	if not tool then
+		return ui.column { class = "cast-answer", ui.text { "This tool is no longer there.", tone = "muted" } }
+	end
+	local parts: { any } = {
+		ui.row { align = "center", gap = "small",
+			ui.text { tool.title, weight = "medium" }, ui.text { tool.server, size = "small", tone = "muted" } },
+	}
+	if tool.detail ~= "" and not call then
+		table.insert(parts, ui.text { tool.detail, size = "small", tone = "muted" })
+	end
+	for at, field in tool.fields do
+		if at < state.step then
+			table.insert(parts, ui.row { align = "start",
+				ui.row { width = 130, ui.text { field.title, size = "small", tone = "muted" } },
+				ui.row { grow = true, ui.text { if state.typed[field.name] == "" then "—" else state.typed[field.name] } } })
+		end
+	end
+	local field = tool.fields[state.step]
+	if call then
+		if call.state == "running" then
+			table.insert(parts, ui.row { align = "center", gap = "small",
+				ui.icon { "loader-circle", spin = true, tone = "muted" }, ui.text { "Running…", size = "small", tone = "muted" } })
+		elseif call.state == "failed" then
+			table.insert(parts, ui.text { call.text, tone = "danger" })
+		else
+			-- Plain text: it is a server's, and may hold anything.
+			table.insert(parts, ui.column { class = "cast-preview", ui.text { call.text } })
+			table.insert(parts, ui.row { ui.spacer {}, hint("Copy", "enter") })
+		end
+	elseif field then
+		local about = field.detail
+		if field.choices then
+			about = `One of: {table.concat(field.choices, ", ")}`
+		end
+		if about ~= "" then
+			table.insert(parts, ui.text { about, size = "small", tone = "muted" })
+		end
+	else
+		table.insert(parts, ui.row { align = "center",
+			ui.text { `Runs on {if tool.server == "" then "the server" else tool.server}, and may change things there.`, size = "small", tone = "muted" },
+			ui.spacer {}, hint("Run", "enter") })
+	end
+	return ui.column {
+		gap = "none", ui.divider {}, ui.row { height = 8 },
+		ui.column { class = "cast-answer", max_height = 400, scroll = true, table.unpack(parts) },
+	}
+end
+
+return mod<<State>> {
+	window = { titlebar = "hidden", size = { width = 900, height = 580 }, remember = false },
+	about = { version = "0.1", description = "A launcher on Moonframe." },
+	subscribe = { "provider/index", "provider/tools", "launcher/rows/*", "app/window" },
+
+	init = function(previous, _, restored)
+		local state: State = if previous and not restored
+			then previous
+			else { mode = "search", text = "", picked = 1, index = {}, offered = {}, asked = 0, tools = {}, typed = {}, step = 1 }
+		return state
+	end,
+
+	update = function(state, msg)
+		if type(msg) ~= "table" then
+			return
+		end
+		if msg.topic == "provider/index" then
+			state.index = msg.value
+			state.picked = math.clamp(state.picked, 1, math.max(1, count(state)))
+			if state.waiting and state.index.query == state.text then
+				state.waiting = nil
+				return state, pressed(state)
+			end
+		elseif msg.topic == "provider/tools" then
+			state.tools = msg.value
+		elseif msg.topic == "app/window" then
+			if msg.value.active then
+				return state, { { to = INDEX, msg = { shown = true } }, { to = TOOLS, msg = { shown = true } } }
+			elseif state.mode ~= "agent" and state.mode ~= "tool" then
+				-- Back to the bar while hidden, so the next press shows it.
+				return state, rest(state)
+			end
+		elseif msg.topic then
+			local name = string.match(msg.topic, "^launcher/rows/(.+)$")
+			if name and type(msg.value) == "table" then
+				state.offered[name] = msg.value
+			end
+		elseif msg.msg == "typed" then
+			state.text, state.picked, state.waiting = msg.value, 1, nil
+			if state.mode == "tool" then
+				local tool = picked_tool(state)
+				if not (tool and tool.fields[state.step]) then
+					-- Nothing left to type.
+					state.text = ""
+				end
+			elseif state.mode == "clips" then
+				return state, { { to = INDEX, msg = { clips = state.text } } }
+			elseif state.mode == "search" then
+				return state, {
+					{ to = INDEX, msg = { query = state.text } },
+					{ to = "topic:launcher/query", msg = { text = state.text } },
+					-- Connects to the MCP servers, unless it is.
+					state.tools.state ~= "ready" and { to = TOOLS, msg = { shown = true } } or nil,
+				}
+			end
+		elseif msg.msg == "enter" then
+			return state, pressed(state)
+		elseif msg.msg == "up" or msg.msg == "down" then
+			local last = math.max(1, count(state))
+			local step = if msg.msg == "up" then -1 else 1
+			state.picked = (state.picked - 1 + step) % last + 1
+		elseif msg.msg == "tab" then
+			if state.mode == "search" and state.text ~= "" then
+				return state, ask(state, state.text)
+			end
+			return state, if state.mode == "agent" or state.mode == "tool" then rest(state) else enter(state, "agent")
+		elseif msg.msg == "escape" then
+			if state.mode == "search" and state.text == "" then
+				return state, { HIDE }
+			end
+			return state, rest(state)
+		elseif msg.msg == "outside" then
+			return state, { HIDE }
+		elseif msg.pick then
+			state.picked = msg.pick
+			return state, pressed(state)
+		elseif msg.top then
+			local app = (state.index.top or {})[msg.top]
+			if app then
+				return state, { HIDE, { to = INDEX, msg = { open = app.id } } }
+			end
+		elseif msg.reply and msg.action == "start" and msg.reply == `ask-{state.asked}` then
+			state.run = msg.run
+		end
+		return state
+	end,
+
+	view = function(state, app)
+		local mode = MODES[state.mode] or MODES.search
+		local body
+		if state.mode == "clips" then
+			body = clips(state)
+		elseif state.mode == "agent" then
+			body = answer(state, app)
+		elseif state.mode == "tool" then
+			body = tool_body(state)
+		elseif state.text ~= "" then
+			body = list(state)
+		end
+		local placeholder = mode.hint
+		if state.mode == "tool" then
+			local tool = picked_tool(state)
+			local field = tool and tool.fields[state.step]
+			placeholder = if field then `{field.title}{if field.needed then "" else " (optional)"}…` else (if tool then tool.title else "")
+		end
+		local keys: { [string]: any } = { up = "up", down = "down", tab = "tab", escape = "escape" }
+		for at = 1, 4 do
+			keys[`secondary-{at}`] = { top = at }
+		end
+		return ui.column {
+			grow = true, align = "center", style = { padding = { 24, 40 } },
+			ui.column {
+				class = "cast", width = mode.width, gap = "none", outside = { msg = "outside" },
+				ui.row {
+					class = "cast-bar", height = 58, align = "center",
+					ui.icon { mode.icon, tone = "muted" },
+					ui.input {
+						id = "field", class = "cast-field", grow = true, value = state.text, placeholder = placeholder,
+						change = "typed", submit = "enter", keys = keys, focus = true,
+					},
+					if state.mode == "search" and state.text == "" then top(state, app.window.platform == "macos") else nil,
+					if state.mode == "agent" or state.mode == "tool" then hint("Back", "escape") else hint("Ask", "tab"),
+				},
+				body,
+			},
+		}
+	end,
+}
