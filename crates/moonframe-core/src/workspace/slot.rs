@@ -201,7 +201,13 @@ impl Slot {
     ) {
         let (previous, restored, lost) = self.previous();
         let props = (self.props != Data::Nil).then_some(&self.props);
-        let loaded = Module::load(name, source, previous.as_ref(), restored, props, library);
+        let loaded = match path {
+            Some(path) => {
+                let library = library.at(path);
+                Module::load(name, source, previous.as_ref(), restored, props, &library)
+            },
+            None => Module::load(name, source, previous.as_ref(), restored, props, library),
+        };
         self.loaded(loaded, path.map(Path::to_owned), lost);
     }
 

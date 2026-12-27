@@ -66,6 +66,12 @@ fn problems_with(
         .map(|(name, error)| (name.to_owned(), error.to_string()))
         .collect();
     problems.extend(
+        workspace
+            .module_problems()
+            .into_iter()
+            .map(|(name, error)| (name, error.to_string())),
+    );
+    problems.extend(
         moonframe_providers::check_with(roots, capabilities)
             .into_iter()
             .map(|(name, error)| (format!("provider {name}"), error.to_string())),
@@ -127,6 +133,10 @@ fn check(
             components.len(),
             components.join(", ")
         );
+        let modules: Vec<&str> = workspace.module_names().collect();
+        if !modules.is_empty() {
+            println!("ok: {} modules: {}", modules.len(), modules.join(", "));
+        }
         if seen.windows > 0 {
             println!("ok: the open window draws it with its real state and data, without problems");
         }

@@ -11,6 +11,7 @@ main.luau              the shell: lays out the whole window
 style.luau             colors, fonts, corners, and style rules
 mods/<name>/main.luau  a mod; the shell places it by region or by name
 components/<name>.luau a piece of view mods `use "name"`
+lib/<name>.luau        functions any file gets with `require("@lib/<name>")`
 providers/<name>/      data Luau can't make (provider.toml)
 ```
 
@@ -52,8 +53,9 @@ Rules that trip agents up:
   keeping your own.
 - Unknown elements, keys and token values are errors. The mod table takes
   only `init update view region order title styles subscribe tab window`.
-- No `require`, `os`, `io`, `print`, clock or randomness in views: state and
-  messages are plain data. Share code through components and `use`.
+- No `os`, `io`, `print`, clock or randomness in views: state and
+  messages are plain data. Share what draws through components and `use`,
+  functions through modules and `require` (`./part` is a file beside).
 - Children are the table's array part; `nil`/`false` children are skipped.
   For a computed list pass `table.unpack(items)` last.
 

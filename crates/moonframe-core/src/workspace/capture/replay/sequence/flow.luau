@@ -17,7 +17,7 @@ return mod {
         return { n = 0, secret = "private-state" }
     end,
     update = function(state, message)
-        assert(io == nil and os == nil and require == nil and loadstring == nil)
+        assert(io == nil and os == nil and loadstring == nil)
         if message == "private-fail" then
             state.n = 999
             error("private-diagnostic " .. state.secret)

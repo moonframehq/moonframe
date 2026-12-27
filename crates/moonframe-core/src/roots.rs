@@ -19,7 +19,7 @@
 //! components, and styles, with none of its mods unless the app keeps them.
 
 use {
-    crate::disk,
+    crate::{component::ModuleFiles, disk},
     std::{
         collections::{BTreeMap, BTreeSet},
         fmt,
@@ -578,6 +578,36 @@ impl Roots {
         brought
             .iter()
             .any(|(name, path)| seen.get(name) > Some(&1) && used.get(name) == Some(path))
+    }
+
+    /// The files under `lib`: the app's by name, a higher layer's in place of
+    /// a lower one's, and each package's and miniapp's own apart.
+    pub(crate) fn modules(&self) -> ModuleFiles {
+        const LIB: &str = "lib";
+        let mut found = ModuleFiles::default();
+        let mut own = |folder: &Path| {
+            let files = files_in(std::iter::once(folder), LIB, "luau");
+            if !files.is_empty() {
+                found.own.push((folder.to_owned(), files));
+            }
+        };
+        for layer in &self.layers {
+            if layer.role == Role::Package {
+                own(&layer.path);
+            }
+        }
+        for entry in self.entries.values() {
+            own(&entry.path);
+        }
+        found.shared = files_in(
+            self.layers
+                .iter()
+                .filter(|layer| layer.role != Role::Package && layer.brings(LIB))
+                .map(|layer| layer.path.as_path()),
+            LIB,
+            "luau",
+        );
+        found
     }
 
     /// Each folder under `dir` holding `marker`, by name; a higher layer's

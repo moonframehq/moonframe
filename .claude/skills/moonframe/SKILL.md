@@ -16,6 +16,7 @@ app/
   style.luau             the stylesheet: colors, corners, fonts, rules (optional)
   mods/<name>/main.luau  a mod; the shell places it by region or by name
   components/<name>.luau a ready-made piece of view mods `use` (see below)
+  lib/<name>.luau        functions files share with `require` (see "Modules")
   providers/<name>/      a provider: data Luau can't produce (see below)
 ```
 
@@ -64,6 +65,7 @@ Pick the lowest layer that can do the job:
 | HTML shown safely (a briefing, a shared file) or edited in place | `ui.document` | in a mod | no |
 | a text field, search box, prompt or text area | `ui.input` or `use "search-field"` | in a mod | no |
 | data from the machine, files, network or a CLI | a **provider** feeding `app.<name>` | `providers/<name>/` | no (the host builds Wasm providers itself) |
+| the same function in several files, or a file near its 1,000 lines | a **module** | `lib/<name>.luau`, or a file beside the one that uses it | no |
 | state that survives quitting the app (open panels, tabs, a choice) | nothing to add: every mod's state is saved; shape what comes back in `init` | the mod's `init` | no |
 | data several people will change at once (a trip's stops, a checklist), merged rather than overwritten | read `app.shared[<mod>][<doc>]`; send `provider:shared` `{ doc, set \| insert \| move \| remove = path }` (see "Shared documents") | in a mod | no (`shared` is built in) |
 | git status, a file's diff, commit or push | read `app.git`; send `provider:git` a message | in a mod | no (git is built in) |
@@ -492,6 +494,33 @@ return component {
 - Types: the definition file's type names (`IconName`, `Tone`, `Style`)
   are not visible to scripts, so annotate props with `string` or `any`,
   and cast where a `ui` field wants a union (`name = props.icon :: any`).
+
+## Modules: functions files share
+
+A module is a Luau file that returns a table of functions and values. Any
+mod, component or module gets one with `require`:
+
+```lua
+local pan_zoom = require("@lib/pan-zoom")   -- lib/pan-zoom.luau
+local history = require("./shell/history")  -- a file below this file's folder
+
+type View = pan_zoom.View                   -- its `export type`s come too
+```
+
+- **`@lib/<name>`** is for what several files share. It is found by name over
+  the layers, as components are: one in the user's folder replaces the
+  app's. A package's or miniapp's own `lib` is for its own files alone.
+- **`./<path>`** is for splitting one app's or mod's file: a file in the same
+  folder or below, never above it, and nothing replaces it. A copy of a mod
+  needs those files too. For what draws a piece of UI, write a component.
+- The name is written out, not computed: the type checker follows it.
+- What it returns is frozen, and each mod and instance runs its own copy, so
+  a module holds no state for others. Share a value with a topic.
+- It runs with the rights, budget and sandbox of the mod that asked, with
+  `ui`, `use` and `require`. Do nothing in it but build its table: it runs
+  once for every mod and instance that asks.
+- Two modules can't need each other. `just check` loads every one in `lib`.
+- `ui.luau` blocks have none, and a sealed bundle can't hold one yet.
 
 ## Terminals
 
@@ -2031,9 +2060,9 @@ Rules that trip agents up:
 - State and messages must be plain data: nil, booleans, numbers, strings,
   lists, and string-keyed tables. Functions in state stop it surviving a
   reload. A table is a list without gaps or has string keys, never both.
-- There is no `require`, `print`, `os`, `io` or `debug`, and each mod is one
-  file; share code through components and `use`. Use `log(...)` to print to
-  the terminal that ran `just run`.
+- There is no `print`, `os`, `io` or `debug`. Share what draws through
+  components and `use`, and functions through modules and `require`. Use
+  `log(...)` to print to the terminal that ran `just run`.
 - Children are the array part of the table. `nil` and `false` children are
   skipped, so `cond and ui.text "x"` works. For a computed list, build a
   table and pass `table.unpack(items)` as the last entry.

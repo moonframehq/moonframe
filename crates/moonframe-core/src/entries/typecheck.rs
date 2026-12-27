@@ -19,13 +19,15 @@ const DEFINITIONS: &str = include_str!("../../../../types/moonframe.d.luau");
 
 /// What a miniapp without a `.luaurc` of its own is checked as: strict,
 /// as the app is, and a missing `return` at a function's end is fine.
-const BASE_LUAURC: &str = r#"{
-  "languageMode": "strict",
-  "lint": {
-    "ImplicitReturn": false
-  }
+/// `@lib` is its own `lib`: the app's modules are not here to be read.
+fn base_luaurc(root: &Path) -> String {
+    serde_json::json!({
+        "aliases": { "lib": root.join("lib") },
+        "languageMode": "strict",
+        "lint": { "ImplicitReturn": false },
+    })
+    .to_string()
 }
-"#;
 
 /// Type-checks every `.luau` file under `path` (but `*.d.luau`) with the
 /// `luau-lsp` binary at `luau_lsp`. Type and syntax errors are errors,
@@ -54,7 +56,7 @@ pub fn typecheck(path: &Path, luau_lsp: &Path) -> Result<Vec<Diagnostic>, String
         .collect();
     let scratch = Scratch::new()?;
     let definitions = scratch.write("moonframe.d.luau", DEFINITIONS)?;
-    let luaurc = scratch.write("base.luaurc", BASE_LUAURC)?;
+    let luaurc = scratch.write("base.luaurc", &base_luaurc(&root))?;
     let output = Command::new(luau_lsp)
         .arg("analyze")
         // Luau's new type solver, as `just types` runs it: the declarations
@@ -276,6 +278,31 @@ mod tests {
         assert_eq!(error.line, Some(3));
         // The new solver names the type it wanted, not the property.
         assert!(error.message.contains("got 'number'"), "{}", error.message);
+    }
+
+    #[test]
+    fn a_modules_functions_keep_their_types() {
+        let Some(binary) = luau_lsp() else {
+            println!("skipped: no luau-lsp in target/tools; run scripts/setup-luau-lsp.sh");
+            return;
+        };
+        let scratch = Scratch::new().unwrap();
+        fs::create_dir(scratch.0.join("lib")).unwrap();
+        scratch
+            .write(
+                "lib/twice.luau",
+                "return { of = function(n: number): number return n * 2 end }\n",
+            )
+            .unwrap();
+        let main = scratch
+            .write(
+                "main.luau",
+                "local twice = require(\"@lib/twice\")\nlocal text: string = twice.of(2)\nreturn mod { view = function() return ui.text(text) end }\n",
+            )
+            .unwrap();
+        let found = typecheck(&scratch.0, &binary).unwrap();
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!((&found[0].file, found[0].line), (&main, Some(2)));
     }
 
     #[test]

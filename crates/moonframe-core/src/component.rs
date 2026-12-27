@@ -9,6 +9,7 @@
 mod catalogue;
 pub(crate) mod later;
 mod metadata;
+mod modules;
 mod sources;
 #[cfg(test)]
 pub(crate) mod startup;
@@ -16,15 +17,17 @@ pub(crate) mod startup;
 mod tests;
 // keep-sorted end
 
+pub(crate) use modules::{ModuleFiles, asks, read_beside_of};
 use {
     crate::{
-        Data, Error, IconName, Node, Rules, Stylesheet, TabKind, node,
+        Data, Error, IconName, Node, Roots, Rules, Stylesheet, TabKind, node,
         read::{Cx, Fields, NO_NAMES, Read as _},
         received::Origin,
         vm::{self, Meter},
         words::{WordSnapshot, Words},
     },
     mlua::{Function, Lua, Table, Value},
+    modules::Modules,
     std::{
         collections::BTreeMap,
         fmt::Write as _,
@@ -34,11 +37,12 @@ use {
 };
 
 /// Every component's source, by name, as the reload found them, and the
-/// app's words, which every state they are loaded into is given too.
+/// app's modules and words, which every state they are loaded into is given too.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Library {
     // Overlays can shadow a component without copying every inherited path.
     sources: Arc<BTreeMap<String, Arc<Source>>>,
+    modules: Modules,
     words: Words,
 }
 
@@ -75,6 +79,7 @@ pub(crate) fn loaded_names(lua: &Lua) -> Result<Vec<String>, Error> {
 #[derive(Clone)]
 pub(crate) struct LibrarySnapshot {
     sources: Arc<BTreeMap<String, Arc<Source>>>,
+    modules: Modules,
     words: WordSnapshot,
 }
 
@@ -108,17 +113,21 @@ impl Library {
         vm::PreviewCache::capture(
             components
                 .filter_map(|source| source.text.as_ref().ok())
-                .chain(modules),
+                .chain(modules)
+                .chain(self.modules.texts()),
         )
     }
 
     pub(crate) fn matches_snapshot(&self, snapshot: &LibrarySnapshot) -> bool {
-        self.sources == snapshot.sources && self.words.matches_snapshot(&snapshot.words)
+        self.sources == snapshot.sources
+            && self.modules == snapshot.modules
+            && self.words.matches_snapshot(&snapshot.words)
     }
 
     pub(crate) fn snapshot(&self) -> LibrarySnapshot {
         LibrarySnapshot {
             sources: self.sources.clone(),
+            modules: self.modules.clone(),
             words: self.words.snapshot(),
         }
     }
@@ -126,14 +135,20 @@ impl Library {
     pub(crate) fn from_snapshot(snapshot: LibrarySnapshot) -> Self {
         Self {
             sources: snapshot.sources,
+            modules: snapshot.modules,
             words: Words::from_snapshot(snapshot.words),
         }
+    }
+
+    /// The components and modules of `roots`.
+    pub(crate) fn of(roots: &Roots) -> Self {
+        Self::read(roots.entries("components", "luau")).with_modules(roots.modules())
     }
 
     pub(crate) fn read(files: BTreeMap<String, PathBuf>) -> Self {
         Self {
             sources: Arc::new(sources::read(files)),
-            words: Words::default(),
+            ..Self::default()
         }
     }
 
@@ -175,9 +190,10 @@ impl Library {
             return self.clone();
         }
         let mut all = (*self.sources).clone();
-        all.extend(sources::serial(files));
+        all.extend(sources::serial("component", files));
         Self {
             sources: Arc::new(all),
+            modules: self.modules.clone(),
             words: self.words.clone(),
         }
     }
@@ -271,9 +287,14 @@ impl Library {
             .text
             .as_ref()
             .map_err(|error| mlua::Error::runtime(error.to_string()))?;
+        let globals = vm::own_globals(lua)?;
+        if asks(text) {
+            self.at(&source.path)
+                .install_require(lua, &globals, "components/")?;
+        }
         loaded.raw_set(name, false)?;
         let value = vm::text(lua, text, &format!("components/{name}"))
-            .set_environment(vm::own_globals(lua)?)
+            .set_environment(globals)
             .eval::<Value>();
         let table = match value {
             Ok(Value::Table(table)) if table.get::<Function>("build").is_ok() => Ok(table),

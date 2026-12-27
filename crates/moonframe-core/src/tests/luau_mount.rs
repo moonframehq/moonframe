@@ -67,7 +67,8 @@ fn settle(workspace: &mut Workspace, done: impl Fn(&Workspace) -> bool) {
         }
         assert!(
             started.elapsed() < Duration::from_secs(10),
-            "the worker never answered"
+            "the worker never answered: {}",
+            shows(workspace)
         );
         std::thread::sleep(Duration::from_millis(2));
     }
@@ -218,4 +219,14 @@ fn a_source_over_the_limit_is_refused_where_it_is_drawn() {
     );
     let error = view_of(&long).unwrap_err();
     assert!(error.contains("longer than"), "{error}");
+}
+
+#[test]
+fn a_block_gets_no_modules() {
+    let block = "return mod { view = function() return ui.text(tostring(require)) end }";
+    let host = host(", trusted = true").replace(COMPONENT, block);
+    let dir = app(&[("host", &host)]);
+    write(dir.path(), "lib/word.luau", "return {}");
+    let mut workspace = Workspace::open(dir.path(), false);
+    settle(&mut workspace, |workspace| shows(workspace) == "nil");
 }

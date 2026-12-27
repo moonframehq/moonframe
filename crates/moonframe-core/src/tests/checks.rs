@@ -46,15 +46,7 @@ fn endless_loops_are_stopped() {
 
 #[test]
 fn the_sandbox_has_no_escape_hatches() {
-    for global in [
-        "os",
-        "io",
-        "debug",
-        "require",
-        "loadstring",
-        "print",
-        "getfenv",
-    ] {
+    for global in ["os", "io", "debug", "loadstring", "print", "getfenv"] {
         let source = format!(
             "return mod {{ view = function() return ui.text(tostring({global} == nil)) end }}"
         );
