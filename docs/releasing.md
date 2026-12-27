@@ -7,11 +7,12 @@
 | `ci.yml` | every pull request, pushes to `main` | only what the changed files can affect (a `Changes` job decides; a website- or docs-only change runs no build): zizmor on the workflows; formatting, `Cargo.lock`, Luau types (the app and the examples) and WebAssembly (WASM) providers; clippy, tests, the headless `--check` of the app and every example app, and the component catalogue on macOS, Linux x86_64/ARM64 and Windows x86_64 |
 | `package.yml` | pull requests touching packaging (macOS only with the `package-macos` label), each release | optimized builds and the unsigned packages for every platform, each checked headlessly against the app it ships |
 | `supply-chain.yml` | dependency changes, weekly | cargo-deny: advisories, bans, licenses, sources; advisories for the WASM providers' own lockfiles |
-| `release.yml` | every merge to `main`, `just release` | the release of Moonframe and every app on it, below |
-| `release-apps.yml` | every merge to `main`, `just release` | the releases of one app or product alone: finds which, and calls the next two |
+| `release.yml` | every merge to `main`, `just release` | the release of Moonframe, below |
+| `release-apps.yml` | every merge to `main`, `just release` | the releases of one app or product alone, and of every app on a new Moonframe: finds which, and calls the next three |
 | `release-app.yml` | called by `release-apps.yml` | [one app](#one-app-alone), on the Moonframe in production |
+| `release-bundled-apps.yml` | called by `release-apps.yml` | [every app](#apps), on the Moonframe in production |
 | `release-product.yml` | called by `release-apps.yml` | one product of `apps/` |
-| `publish-apps.yml` | called by `release.yml` and `release-app.yml` | signs, attests, publishes and promotes the apps they packaged |
+| `publish-apps.yml` | called by `release-bundled-apps.yml` and `release-app.yml` | signs, attests, publishes and promotes the apps they packaged |
 
 Every action is pinned to a commit SHA (Dependabot moves them, after a
 seven-day cooldown), every job declares the permissions it needs and no
@@ -49,15 +50,15 @@ number for a milestone. An app or product released alone takes the number of
 
 Only merges by the release owner start one; anyone else's ship with the
 owner's next. Moonframe has one release at a time, never cancelled, and so has
-each app and each product; none waits for another's. Of the merges that land
+each app, each product, and the bundled apps together; none waits for another's,
+but the bundled apps for the Moonframe they go on. Of the merges that land
 meanwhile only the newest waits, and its release ships what they all changed.
 
 Moonframe's workflow:
 
 1. runs zizmor on the workflows, and, in the same job, compares the commit with the last tags to find
    what to release;
-2. builds Moonframe's packages (`package.yml`) and the CycloneDX SBOMs, then
-   the apps' packages, on hosted runners only: CI runs on
+2. builds Moonframe's packages (`package.yml`) and the CycloneDX SBOMs, on hosted runners only: CI runs on
    [our own machines](self-hosted-runners.md) too, so nothing it built is
    shipped;
 3. meanwhile waits for CI's checks of Moonframe to pass on that same commit
@@ -81,15 +82,19 @@ Moonframe's workflow:
 7. promotes it in that same job, as one of its own waited minutes for a runner
    to do seconds of work, and points the Homebrew cask, `Casks/moonframe.rb` in
    [moonframehq/homebrew-tap](https://github.com/moonframehq/homebrew-tap), at the
-   published disk image (only for a notarized disk image);
-8. once Moonframe is out and the apps are packaged, does the same for them:
-   their own release, `apps-v<version>`, and their casks.
+   published disk image (only for a notarized disk image).
+
+Once Moonframe is out, `release-apps.yml` packages every bundled app on it and
+does the same for them: their own release, `apps-v<version>`, and their casks.
+That takes the better part of an hour, and is no part of `release.yml`, whose
+next release waits for the last to end.
 
 When a run fails, re-run its failed jobs, unless a newer release is out: an
 older one never replaces it, and stays a beta. One that is out but could not be
 promoted, after three tries, is promoted by hand: `gh release edit TAG
 --prerelease=false --latest` (`--latest=false` for an app or a product). The next merge also releases
-whatever is not in production yet. `just release`, on an up-to-date, clean checkout
+whatever is not in production yet: bundled apps that failed, on the same
+Moonframe and at its version. `just release`, on an up-to-date, clean checkout
 of `main`, starts a new run for its HEAD.
 
 Only the signing, attesting and publishing jobs enter the `release`
@@ -135,8 +140,8 @@ the tool needs. An app that can't work on Windows says `windows = false`, and
 ships for macOS and Linux only.
 
 A bundle is the release's executable and the app's files, so
-`scripts/release/package-apps.sh` makes them all in seconds from what
-`package.yml` built, and loads each headlessly with a user folder (without one,
+`scripts/release/package-apps.sh` makes them all without building
+Moonframe again, and loads each headlessly with a user folder (without one,
 a bundle's check loads the built-in app, whatever the bundle holds). Every app
 is released with Moonframe, at its version, and [alone](#one-app-alone) when only
 the app changed.
@@ -156,9 +161,12 @@ and `SHA256SUMS` and the Sigstore bundles, as above. The Windows folder is
 Moonframe's Windows executable, renamed, with the built-in app in `app/` and
 the app and its packages in `bundle/` beside it, where it looks for them. Both
 the executable and the setup installer are signed with Authenticode
-(`sign-windows` in `publish-apps.yml`), when that signing is set up. These jobs run after
-Moonframe is published, and `continue-on-error` keeps a broken app from
-failing the packages; on a pull request a broken app does fail.
+(`sign-windows` in `publish-apps.yml`), when that signing is set up.
+`scripts/release/released-app.sh` makes them all from Moonframe's published
+packages, whose attestations it verifies, and the commit that was released, so
+a broken app never holds up Moonframe; it does fail a pull request. One that
+breaks here holds back the others' release until it is fixed and the next
+Moonframe is out.
 
 `brew install moonframehq/tap/moonframe-folio` installs an app. Its cask comes
 from `homebrew/Casks/app.rb`, by `scripts/release/render-app-casks.py`. The

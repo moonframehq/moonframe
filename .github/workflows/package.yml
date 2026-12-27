@@ -22,8 +22,7 @@ on:
         required: false
         type: string
         default: ''
-      # `moonframe` for its own packages or `apps` for the apps', made of the
-      # former, earlier in the same run. Empty, both.
+      # `moonframe` for its own packages alone. Empty, the apps' too.
       part:
         required: false
         type: string
@@ -54,7 +53,7 @@ jobs:
   # Each architecture on a runner of its own, both at once: one after the other
   # took close to an hour. Both build on Apple Silicon; x86_64 cross-compiles.
   macos-build:
-    if: inputs.part != 'apps' && (inputs.platforms == '' || contains(fromJSON(inputs.platforms), 'macos'))
+    if: inputs.platforms == '' || contains(fromJSON(inputs.platforms), 'macos')
     name: macOS (${{ matrix.target }})
     strategy:
       matrix:
@@ -153,7 +152,7 @@ jobs:
           retention-days: 7
 
   linux:
-    if: inputs.part != 'apps' && (inputs.platforms == '' || contains(fromJSON(inputs.platforms), 'linux'))
+    if: inputs.platforms == '' || contains(fromJSON(inputs.platforms), 'linux')
     name: Linux (${{ matrix.target }})
     strategy:
       fail-fast: false
@@ -214,7 +213,7 @@ jobs:
           retention-days: 7
 
   windows:
-    if: inputs.part != 'apps' && (inputs.platforms == '' || contains(fromJSON(inputs.platforms), 'windows'))
+    if: inputs.platforms == '' || contains(fromJSON(inputs.platforms), 'windows')
     name: Windows (${{ matrix.target }})
     strategy:
       fail-fast: false
@@ -338,13 +337,12 @@ jobs:
           retention-days: 7
 
   # The apps with a [release] table, each a bundle of the executable above:
-  # no Rust is built for them here but their Wasm providers. A pull request
-  # must get them right, but a broken app never holds up Moonframe's release.
+  # no Rust is built for them here but their Wasm providers. For pull requests:
+  # what ships is release-bundled-apps.yml's.
   apps-macos:
     name: Apps (macOS)
     needs: macos
-    if: "!cancelled() && (inputs.part == 'apps' || inputs.part != 'moonframe' && needs.macos.result == 'success')"
-    continue-on-error: ${{ github.workflow == 'Release' }}
+    if: "!cancelled() && inputs.part != 'moonframe' && needs.macos.result == 'success'"
     runs-on: macos-15
     timeout-minutes: 45
     permissions:
@@ -384,8 +382,7 @@ jobs:
   apps-linux:
     name: Apps (${{ matrix.target }})
     needs: linux
-    if: "!cancelled() && (inputs.part == 'apps' || inputs.part != 'moonframe' && needs.linux.result == 'success')"
-    continue-on-error: ${{ github.workflow == 'Release' }}
+    if: "!cancelled() && inputs.part != 'moonframe' && needs.linux.result == 'success'"
     strategy:
       fail-fast: false
       matrix:
@@ -438,8 +435,7 @@ jobs:
   apps-windows:
     name: Apps (${{ matrix.target }})
     needs: windows
-    if: "!cancelled() && (inputs.part == 'apps' || inputs.part != 'moonframe' && needs.windows.result == 'success')"
-    continue-on-error: ${{ github.workflow == 'Release' }}
+    if: "!cancelled() && inputs.part != 'moonframe' && needs.windows.result == 'success'"
     strategy:
       fail-fast: false
       matrix:

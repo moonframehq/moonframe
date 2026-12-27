@@ -2,13 +2,13 @@ name: Publish apps
 
 # Signs and publishes apps bundled on Moonframe (scripts/release/package-apps.sh)
 # that the calling run packaged: all of them, as apps-v<version>, for
-# release.yml, or one alone, as <name>-v<version>, for release-app.yml. A beta,
+# release-bundled-apps.yml, or one alone, as <name>-v<version>, for release-app.yml. A beta,
 # a GitHub prerelease, promoted to production right after.
 on:
   workflow_call:
     inputs:
       sha:
-        description: Exact main commit to release
+        description: Exact main commit to release, this run's or an earlier one
         type: string
         required: true
       version:
@@ -357,7 +357,7 @@ jobs:
           cut -c 67- SHA256SUMS | tr '\n' '\0' | xargs -0 -P 8 -I '{}' \
             gh attestation verify '{}' --repo "$GITHUB_REPOSITORY" --custom-trusted-root "$root" \
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/publish-apps.yml" \
-              --source-ref refs/heads/main --source-digest "$RELEASE_SHA"
+              --source-ref refs/heads/main --source-digest "$GITHUB_SHA"
       # Never the latest: that stays Moonframe's, which its updates read.
       - name: Create the tag and a draft release
         run: |
