@@ -14,6 +14,11 @@ pub trait Service: Send + Sync + 'static {
     fn connections(&self) -> Result<Vec<Connection>, String>;
     /// An error says why not, in words for the user.
     fn act(&self, id: &str, act: Act) -> Result<(), String>;
+    /// Whether other apps on this computer have some it could import, which
+    /// the app's own page of what can be added lists.
+    fn importable(&self) -> bool {
+        false
+    }
 }
 
 /// What one service has, or why that is not known.
@@ -148,6 +153,16 @@ impl Connections {
             service: service.to_owned(),
             connections: found.connections(),
         })
+    }
+
+    /// Whether a service has some to import from other apps; waits for each.
+    pub fn importable(&self) -> bool {
+        // Asked with no lock held, as a service may take its time.
+        let services: Vec<_> = lock(&self.0.services)
+            .iter()
+            .map(|entry| Arc::clone(&entry.service))
+            .collect();
+        services.iter().any(|service| service.importable())
     }
 
     fn service(&self, name: &str) -> Option<Arc<dyn Service>> {

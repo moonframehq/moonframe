@@ -352,7 +352,7 @@ whose agent is signed out offers the same sign-in over its message box.
   Ctrl-, on Linux and Windows) has five pages: how a
   new chat opens from other apps (macOS), the environment of its terminals and
   agents, how long chats are kept, its connections, and the plugins.
-  Connections lists what you added, and only that: [accounts](#accounts), this
+  Connections lists what you added, and only that (faded examples until then): [accounts](#accounts), this
   Mac's calendars, and MCP servers (which the plug under a chat also lists), with who
   may use each. **Add** shows what else there is, to search, and takes any MCP
   server by its address or command.
