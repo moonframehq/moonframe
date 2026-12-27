@@ -124,12 +124,14 @@ impl Named {
         while_still(
             || reach.read(),
             |now| {
-                let plugins = reach.plugins()?;
-                let plugin = pick(&plugins, asked)?;
-                // One that is off is not among what loads.
+                let found = pick(&reach.plugins()?, asked)?.clone();
+                // One that is off is not among what loads, so its own files
+                // are watched too, its title among them.
                 while_still(
-                    || plugin.stamp(),
+                    || found.stamp(),
                     |stamp| {
+                        let plugins = reach.plugins()?;
+                        let plugin = pick(&plugins, &found.id)?;
                         let starts_on = reach.folders.plugins_on();
                         Ok(Self {
                             plugin: plugin.clone(),
