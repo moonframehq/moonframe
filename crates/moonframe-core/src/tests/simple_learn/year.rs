@@ -1,5 +1,5 @@
-//! `learn-year`: what it asks for, that only what comes up often is kept, and
-//! that it can be paused, taken back and gone on with.
+//! `learn-year`: what it asks for, that only what comes up often is found, that
+//! nothing is saved unasked, and that it can be paused and gone on with.
 use super::{LEARN as MYSELF, *};
 
 const YEAR: &str = "shell/learn-year#learn";
@@ -126,11 +126,13 @@ fn whole(ask: &str) -> String {
     )
 }
 
-/// Up to the adds of what is kept.
-fn kept(ws: &mut Workspace) -> Vec<(String, Data)> {
+/// Up to what is found.
+fn learned(ws: &mut Workspace) -> Vec<(String, Data)> {
     ws.set_host(
         "memories",
-        map(&json!({ "available": true, "list": [{ "id": "7", "text": "Uses npm." }] })),
+        map(
+            &json!({ "available": true, "count": 1, "list": [{ "id": "7", "text": "Uses npm." }] }),
+        ),
     );
     let gather = gathering(ws);
     let begun = says(ws, "past", &gather, chats_told());
@@ -175,59 +177,118 @@ fn all_but_what_is_unticked_is_read() {
 }
 
 #[test]
-fn what_comes_up_often_is_kept_and_the_rest_asks_or_waits() {
+fn what_comes_up_often_is_kept_once_the_user_says_so() {
     let dir = tempfile::tempdir().unwrap();
     let mut ws = open(dir.path());
-    let sent = kept(&mut ws);
+    let sent = learned(&mut ws);
+    assert!(
+        !sent.iter().any(|(to, _)| to == "memories"),
+        "nothing is saved unasked: {sent:?}"
+    );
     // Tea was in one chat, shellfish is private, and pnpm contradicts one.
-    let add = one(&sent, "memories", "add");
+    assert_eq!(news(&ws, "title"), "Found 3 things to remember");
+    let view = shown(&ws);
+    for part in [
+        "Keep 1",
+        "2 to decide one by one",
+        "You have: “Uses npm.”",
+        "Private · 3 chats",
+    ] {
+        assert!(view.contains(part), "{part}");
+    }
+    assert!(!view.contains("tea") && !view.contains("could be compared"));
+
+    let add = one(&tell(&mut ws, json!("keep")), "memories", "add");
     assert_eq!(
         add.get("add").unwrap().get("text"),
         Some(&"Likes short answers.".into())
     );
-    assert!(!sent.iter().any(|(_, msg)| msg.get("change").is_some()));
-    says(
-        &mut ws,
-        "memories",
-        &add,
-        json!({ "memory": "9", "new": true }),
+    ws.send(
+        "provider:memories",
+        YEAR,
+        map(&json!({ "reply": text(&add, "id"), "ok": false, "error": "Too full" })),
     );
-    assert_eq!(news(&ws, "title"), "Learned 1 thing");
-    let view = shown(&ws);
-    for part in ["2 need you", "You have: “Uses npm.”", "Private · 3 chats"] {
-        assert!(view.contains(part), "{part}");
-    }
+    assert!(shown(&ws).contains("Too full"));
+    let add = one(&tell(&mut ws, json!("keep")), "memories", "add");
+    says(&mut ws, "memories", &add, json!({ "memory": "9" }));
 
-    let change = one(
-        &tell(&mut ws, json!({ "decide": 1, "how": "keep" })),
-        "memories",
-        "change",
-    );
+    let change = one(&tell(&mut ws, json!({ "save": 1 })), "memories", "change");
     assert_eq!(change.get("text"), Some(&"Uses pnpm.".into()));
     says(&mut ws, "memories", &change, json!({}));
-    // All of it is taken back, the one it replaced too.
-    let undone = tell(&mut ws, json!("undo"));
-    let back = one(&undone, "memories", "change");
-    assert_eq!(back.get("text"), Some(&"Uses npm.".into()));
-    assert_eq!(
-        one(&undone, "memories", "forget").get("forget"),
-        Some(&"9".into())
-    );
+    assert!(tell(&mut ws, json!({ "drop": 2, "of": "asks" })).is_empty());
+    assert!(shown(&ws).contains("Kept 2 memories"));
 }
 
 #[test]
-fn a_memory_the_user_had_before_is_never_taken_back() {
+fn what_is_left_out_or_discarded_is_never_saved() {
     let dir = tempfile::tempdir().unwrap();
     let mut ws = open(dir.path());
-    let add = one(&kept(&mut ws), "memories", "add");
-    says(
-        &mut ws,
+    learned(&mut ws);
+    tell(&mut ws, json!({ "drop": 1 }));
+    assert!(tell(&mut ws, json!("keep")).is_empty());
+    assert!(tell(&mut ws, json!("done")).is_empty());
+    assert_eq!(news(&ws, "state"), "ran");
+}
+
+#[test]
+fn it_says_so_when_some_memories_were_not_compared() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = open(dir.path());
+    let gather = gathering(&mut ws);
+    let begun = says(&mut ws, "past", &gather, chats_told());
+    prompted(&mut ws, &begun, "c1");
+    ws.set_host(
         "memories",
-        &add,
-        json!({ "memory": "3", "new": false }),
+        map(&json!({ "available": true, "count": 400, "list": [{ "id": "7", "text": "Uses npm." }] })),
     );
-    let sent = tell(&mut ws, json!({ "remove": 1 }));
-    assert!(!sent.iter().any(|(to, _)| to == "memories"), "{sent:?}");
+    let begun = answers(&mut ws, "c1", PART);
+    let ask = prompted(&mut ws, &begun, "c2");
+    answers(&mut ws, "c2", &whole(&ask));
+    assert!(shown(&ws).contains("could be compared"));
+}
+
+#[test]
+fn a_save_cut_short_by_a_quit_can_be_asked_for_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let memory = Memory::default();
+    let mut ws = launched(dir.path(), "learn-year", &memory);
+    learned(&mut ws);
+    tell(&mut ws, json!("keep"));
+    tell(&mut ws, json!({ "save": 1 }));
+    drop(ws);
+    let mut ws = launched(dir.path(), "learn-year", &memory);
+    one(&tell(&mut ws, json!("keep")), "memories", "add");
+    one(&tell(&mut ws, json!({ "save": 1 })), "memories", "change");
+}
+
+#[test]
+fn what_waits_is_forgotten_once_its_project_is_unticked() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = open(dir.path());
+    found(&mut ws);
+    tell(&mut ws, json!("keeps"));
+    let gather = one(&tell(&mut ws, go()), "past", "gather");
+    let begun = says(&mut ws, "past", &gather, chats_told());
+    prompted(&mut ws, &begun, "c1");
+    let begun = answers(&mut ws, "c1", PART);
+    let ask = prompted(&mut ws, &begun, "c2");
+    answers(&mut ws, "c2", &whole(&ask));
+    tell(&mut ws, json!("done"));
+
+    // Tea waits, and short answers were refused, until the client is unticked.
+    found(&mut ws);
+    tell(&mut ws, json!({ "project": 2 }));
+    let plan = json!({ "agent": "claude", "mode": "plan", "name": "Claude" });
+    tell(&mut ws, json!({ "settle": plan }));
+    ws.app_topic("window", YEAR, map(&json!({ "active": true })));
+    let asked = one(&sent(&mut ws), "past", "gather");
+    let begun = says(&mut ws, "past", &asked, chats_told());
+    prompted(&mut ws, &begun, "c3");
+    let begun = answers(&mut ws, "c3", "NONE");
+    assert!(
+        !begun.iter().any(|(_, msg)| msg.get("start").is_some()),
+        "nothing is left to ask about: {begun:?}"
+    );
 }
 
 #[test]
@@ -324,5 +385,8 @@ fn after_a_quit_it_goes_on_with_the_chats_not_done() {
     assert_eq!(one(&sent, "chat", "close").get("close"), Some(&"c2".into()));
     let again = one(&sent, "past", "gather");
     let before = again.get("before").and_then(Data::as_i64).unwrap();
-    assert!((NOW - 20..NOW).contains(&before), "{before}");
+    assert!((NOW - 20..=NOW).contains(&before), "{before}");
+    // The last one done may share its moment with others: only it is skipped.
+    let skip = list(&again, "skip");
+    assert_eq!(skip, [format!("claude:{}", NOW + 1 - before)]);
 }

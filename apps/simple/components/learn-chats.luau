@@ -92,9 +92,10 @@ MEMORY: <one short sentence that makes sense on its own, about "the user"> | <th
 If there is nothing, answer NONE.
 ]==]
 
--- How a key or password begins or is told, in small letters. A line with one
--- is left out: a best effort, which the dialog does not promise more of.
-local SECRETS = { "%-%-%-%-%-begin", "aiza", "akia", "eyjhbg", "gh[opsu]_", "github_pat_", "glpat%-", "sk[-_]%w", "xox[abprs]%-", "bearer%s", "://[^/%s]*:[^/%s]*@", "passw%w*%s*[:=]", "password is", "secret%w*%s*[:=]", "token%w*%s*[:=]", "api[_ -]?key%w*%s*[:=]" }
+-- How a key or password begins, or what it is called, in small letters. A line
+-- with one, and the next, are left out, whatever they say of it: a best effort,
+-- which the dialog does not promise more of.
+local SECRETS = { "%-%-%-%-%-begin", "aiza", "akia", "eyjhbg", "gh[opsu]_", "github_pat_", "glpat%-", "sk[-_]%w", "xox[abprs]%-", "bearer%s", "://[^/%s]*:[^/%s]*@", "passw", "passphrase", "passcode", "passkey", "credential", "secret", "token", "api[_ -]?key", "private key", "contrase", "mot de passe", "kennwort", "senha" }
 
 local function secret(line: string): boolean
 	local small = string.lower(line)
@@ -125,9 +126,14 @@ end
 -- What of a message is told, on one line; nil for nothing.
 local function told(text: string): string?
 	local lines: { string } = {}
+	local after = false
 	for line in string.gmatch(text, "[^\r\n]+") do
-		if string.find(line, "%S") and not secret(line) then
-			table.insert(lines, line)
+		local hidden = secret(line)
+		if string.find(line, "%S") then
+			if not hidden and not after then
+				table.insert(lines, line)
+			end
+			after = hidden
 		end
 	end
 	-- Nothing said may end the quote it is in.

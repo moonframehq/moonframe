@@ -27,6 +27,8 @@ const SENTENCE: std::ops::RangeInclusive<usize> = 8..=280;
 const EACH: usize = 12;
 /// Sentences longer than this that come again word for word are a template's.
 const TEMPLATE: usize = 80;
+/// The most chats told at once: a message may hold only so many values.
+const MANY: usize = 200;
 /// The most one gather brings, in bytes, whatever is asked.
 const MOST: u64 = 2 << 20;
 
@@ -35,13 +37,16 @@ const WANTS: &str = r"\b(always|never|don[’']?t|do not|stop|prefer|rather than
 /// Of each of those, letters a log always holds as they are: a line with none
 /// is not parsed.
 const HINTS: &str = r"always|never|don|do not|stop|prefer|rather|instead|i (like|want|hate|love|use|dislike)|we (use|want|like)|please|shorter|simpler|too |from now|every time|each time|make sure|avoid|keep|remember|toujours|jamais|je |vite|plut|siempre|nunca|prefiero|evita|immer|niemals|bevorzuge|lieber|sempre|preferisco|prefiro";
-/// How a key or a password looks or is told. A best effort.
-const SECRETS: &str = r"-----begin|aiza|akia|eyjhbg|gh[opsu]_|github_pat_|glpat-|\bsk[-_]\w|xox[abprs]-|bearer\s|://|passw\w*\s*(is|[:=])|secret\w*\s*(is|[:=])|token\w*\s*(is|[:=])|api[_ -]?key\w*\s*(is|[:=])|[a-z0-9+/_-]{32,}";
+/// How a key or a password looks, or what it is called. A line with one, and the
+/// next, are left out whatever they say of it. A best effort.
+const SECRETS: &str = r"-----begin|aiza|akia|eyjhbg|gh[opsu]_|github_pat_|glpat-|\bsk[-_]\w|xox[abprs]-|bearer\s|://|passw|passphrase|passcode|passkey|credential|secret|token|api[_ -]?key|private key|contrase|mot de passe|kennwort|senha|[a-z0-9+/_-]{32,}";
 
 pub(crate) struct Gather {
     left: VecDeque<Found>,
     total: usize,
     projects: HashSet<String>,
+    /// The chats looked at before.
+    skip: HashSet<String>,
     look: Look,
     wants: Regex,
     secrets: Regex,
@@ -69,6 +74,8 @@ impl Gather {
             let names = message["gather"][key].as_array().into_iter().flatten();
             names.filter_map(Value::as_str).map(str::to_owned).collect()
         };
+        let skip = message["skip"].as_array().into_iter().flatten();
+        let skip = skip.filter_map(Value::as_str).map(str::to_owned).collect();
         let number = |key: &str| message.get(key).and_then(Value::as_f64).map(|at| at as i64);
         let now = chrono::Utc::now().timestamp_millis();
         let after = number("days")
@@ -92,6 +99,7 @@ impl Gather {
             total: left.len(),
             left: left.into(),
             projects: names("projects"),
+            skip,
             look: list.look(Some(hints)),
             wants: any(WANTS)?,
             secrets: any(SECRETS)?,
@@ -111,13 +119,14 @@ impl Gather {
         if let Some(one) = self.left.pop_front()
             && let Some(row) = list.row(&one)
         {
+            let id = format!("{}:{}", one.app.id(), row.chat.session);
             let repo = list.repo(&row.chat.cwd);
-            if self.projects.contains(&repo.key) {
+            if self.projects.contains(&repo.key) && !self.skip.contains(&id) {
                 self.within += 1;
                 let lines = self.lines(&one);
                 if !lines.is_empty() {
                     self.chats.push(json!({
-                        "id": format!("{}:{}", one.app.id(), row.chat.session),
+                        "id": id,
                         "project": repo.name, "updated": one.updated, "lines": lines,
                     }));
                 }
@@ -125,7 +134,7 @@ impl Gather {
         }
         let full = self.size >= self.most;
         let done = full || self.left.is_empty();
-        if !done && self.told.elapsed() < OFTEN {
+        if !done && self.chats.len() < MANY && self.told.elapsed() < OFTEN {
             return Step { says: None, done };
         }
         self.told = Instant::now();
@@ -177,6 +186,7 @@ impl Gather {
     fn sentences(&self, text: &str) -> Vec<String> {
         let mut found = Vec::new();
         let mut code = false;
+        let mut after = false;
         for line in text.lines().map(str::trim) {
             if line.starts_with("```") {
                 code = !code;
@@ -186,8 +196,12 @@ impl Gather {
             if code || line.starts_with(['>', '|', '<', '{', '$']) {
                 continue;
             }
-            // A line that tells a secret may do so in its next sentence.
-            if self.secrets.is_match(line) {
+            if line.is_empty() {
+                continue;
+            }
+            // A line that names a secret may tell it in the next.
+            let hidden = self.secrets.is_match(line);
+            if std::mem::replace(&mut after, hidden) || hidden {
                 continue;
             }
             for sentence in line.split_inclusive(['.', '!', '?', ';']) {

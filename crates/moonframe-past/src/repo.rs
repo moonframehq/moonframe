@@ -3,7 +3,7 @@
 
 use std::{
     env, fs,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 /// A project: the folder that tells it from others, and its name. Both are
@@ -62,19 +62,35 @@ fn root(folder: &Path) -> Option<PathBuf> {
         return None;
     }
     let text = fs::read_to_string(&git).ok()?;
-    let told = Path::new(text.trim().strip_prefix("gitdir:")?.trim());
+    // It may be told from the folder it is in.
+    let told = plain(&folder.join(text.trim().strip_prefix("gitdir:")?.trim()));
     let main = told
         .parent()
         .filter(|parent| parent.ends_with("worktrees"))
         .and_then(Path::parent);
     // A submodule's is a repository of its own.
-    let Some(main) = main.filter(|main| main.is_absolute()) else {
+    let Some(main) = main else {
         return Some(folder.to_owned());
     };
     if main.ends_with(".git") {
         return main.parent().map(Path::to_owned);
     }
     Some(main.to_owned())
+}
+
+/// `path` without its `..`, as it is written: what it names may be gone.
+fn plain(path: &Path) -> PathBuf {
+    let mut plain = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::ParentDir => {
+                plain.pop();
+            },
+            Component::CurDir => {},
+            part => plain.push(part),
+        }
+    }
+    plain
 }
 
 /// `…/worktrees/<repository>`, for a folder in it.
@@ -116,6 +132,10 @@ mod tests {
         fs::create_dir_all(all.join("one")).unwrap();
         let told = format!("gitdir: {}\n", main.join(".git/worktrees/one").display());
         fs::write(all.join("one/.git"), told).unwrap();
+        // Git may be told to write it from the worktree.
+        fs::create_dir_all(all.join("near")).unwrap();
+        let told = "gitdir: ../../../../code/shop/.git/worktrees/near\n";
+        fs::write(all.join("near/.git"), told).unwrap();
 
         let shop = of(main.to_str().unwrap(), home);
         assert_eq!(shop.name, "shop");
@@ -123,6 +143,7 @@ mod tests {
             main.join("web/src"),
             main.join("gone/since"),
             all.join("one"),
+            all.join("near"),
             all.join("one/web"),
             all.join("removed"),
         ] {

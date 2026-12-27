@@ -28,10 +28,11 @@
 //!   or both empty for none. `words` are looked for in all that was said, each somewhere in
 //!   the chat, and a row then has `before`, `found` and `after`. Another `find` of the same mod ends it, as `{ stop = true }` does;
 //! - `{ gather = { projects = { "<repo>", .. }, apps }, days? | after?, before?,
-//!   every?, most? }`: what the user typed in the chats of those projects that
+//!   skip?, every?, most? }`: what the user typed in the chats of those projects that
 //!   sounds like how they want things, in parts, newest first: `{ chats = { { id,
 //!   project, updated, lines } }, within, looked, total, now, early, full, done }`.
-//!   `after`, `before` and `now` are Unix milliseconds, and `most` bytes in all.
+//!   `after`, `before` and `now` are Unix milliseconds, `skip` the ids of chats
+//!   to pass over, and `most` bytes in all.
 //!   With `every`, days, it answers `early` and nothing when `after` was less
 //!   ago. `{ stop = "gather" }` ends it;
 //! - `{ count = { "<app>:<session>", .. } }`, how many messages those have, told

@@ -1,6 +1,6 @@
 -- What `learn-year` asks the agent and makes of its answers: chats in parts
 -- small enough to ask about, what each part suggests, and those suggestions
--- put together into what is kept, what the user is asked, and what waits.
+-- put together into what is found, what is asked about, and what waits.
 -- Functions only: it holds nothing and sends nothing.
 
 -- `chats` holds the chats a suggestion was seen in, by name, with spaces
@@ -15,17 +15,17 @@ type Batch = { chats: { Chat }, oldest: number }
 local BATCH = 40_000
 local BATCHES = 12
 -- In how many chats something has to come up, the last one this lately, to
--- be kept unasked.
+-- be found.
 local LEAST = 3
 local LATELY = 180 * 24 * 60 * 60 * 1000
--- The most suggestions of one answer, those kept at once, and those that wait
+-- The most suggestions of one answer, those found at once, and those that wait
 -- for more chats to say the same.
 local EACH = 15
 local MOST = 40
 local WAITING = 200
 -- How long a memory may be, and how many there are the agent is told of.
 local LONGEST = 500
-local KNOWN = 200
+local KNOWN = 300
 
 local BRIEF = [==[
 You find what is worth remembering about a person in what they typed to coding agents, for the agents they talk with later.
@@ -171,11 +171,11 @@ local function merge(candidates: { Candidate }, known: { Known }, refused: { str
 	return fill(MERGE, { notes = listed(notes), known = listed(have), refused = listed(no) })
 end
 
--- What the answer to `merge` comes to: `{ kept, asks, waiting }`, or nil for
+-- What the answer to `merge` comes to: `{ found, asks, waiting }`, or nil for
 -- one that is no answer. How often each came up is counted here, never taken
 -- from the agent.
 local function merged(text: string, candidates: { Candidate }, known: { Known }, now: number): any
-	local kept: { any }, asks: { any } = {}, {}
+	local found: { any }, asks: { any } = {}, {}
 	local used: { [number]: boolean } = {}
 	local any = false
 	for said, from, topic, private, id in string.gmatch(text, "KEEP:[ \t]*([^|\n]-)[ \t]*|([^|\n]*)|[ \t]*([^|\n]-)[ \t]*|[ \t]*(%a+)[ \t]*|[ \t]*([%w%-]*)") do
@@ -198,7 +198,7 @@ local function merged(text: string, candidates: { Candidate }, known: { Known },
 				end
 			end
 		end
-		if not said or said == "" or #said > LONGEST or count < LEAST or dated or now - seen > LATELY or #kept + #asks >= MOST then
+		if not said or said == "" or #said > LONGEST or count < LEAST or dated or now - seen > LATELY or #found + #asks >= MOST then
 			continue
 		end
 		for _, number in mine do
@@ -212,7 +212,7 @@ local function merged(text: string, candidates: { Candidate }, known: { Known },
 			end
 		end
 		row.private = string.lower(private or "") == "private"
-		table.insert(if row.old or row.private then asks else kept, row)
+		table.insert(if row.old or row.private then asks else found, row)
 	end
 	if not any and not none(text) then
 		return nil
@@ -223,7 +223,7 @@ local function merged(text: string, candidates: { Candidate }, known: { Known },
 			table.insert(waiting, one)
 		end
 	end
-	return { kept = kept, asks = asks, waiting = waiting }
+	return { found = found, asks = asks, waiting = waiting }
 end
 
 local function topic(word: string): string

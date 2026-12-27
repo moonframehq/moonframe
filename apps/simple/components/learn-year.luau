@@ -1,6 +1,7 @@
 -- Learns from a year of the user's chats with their agents in other apps,
--- without asking them to pick memories: they say what is off limits, and what
--- comes up in several chats is kept, with one undo for it all.
+-- without asking them to pick memories: they say what is off limits, and one
+-- button keeps all that came up in several chats. Nothing is saved before:
+-- what they typed may hold text they pasted, which is not theirs to remember.
 --
 -- The `past` provider picks out, on this computer, the lines the user typed
 -- that sound like how they want things (crates/moonframe-past/src/gather.rs).
@@ -33,7 +34,9 @@ type Job = {
 	after: number?,
 	-- Only chats older than those done.
 	before: number?,
-	step: "read" | "merge" | "keep",
+	-- Those done that were last changed just then, as others may have been.
+	skip: { string },
+	step: "read" | "merge",
 	-- The requests done, and how many there are.
 	done: number,
 	of: number,
@@ -45,9 +48,10 @@ type Job = {
 	paused: string?,
 }
 
--- One learned: `id` once it is a memory, `new` unless it was one before.
-type Row = { text: string, topic: string, chats: number, seen: number, private: boolean?, old: { id: string, text: string }?, id: string?, new: boolean?, sent: boolean?, ended: string?, problem: string? }
-type Result = { kept: { Row }, asks: { Row }, chats: number, now: number, undone: boolean? }
+-- One learned, and how it ended: "kept" once it is a memory, or "dropped".
+type Row = { text: string, topic: string, chats: number, seen: number, private: boolean?, old: { id: string, text: string }?, sent: boolean?, ended: string?, problem: string? }
+-- `partial`: there were more memories than it could be compared with.
+type Result = { found: { Row }, asks: { Row }, chats: number, now: number, partial: boolean? }
 type Weekly = { projects: { string }, apps: { string }, agent: string, name: string, after: number }
 
 type State = {
@@ -62,7 +66,9 @@ type State = {
 	job: Job?,
 	result: Result?,
 	weekly: Weekly?,
-	-- What came up in too few chats yet, and what the user took back.
+	-- What was picked last: whose the two lists under it are.
+	last: { projects: { string }, apps: { string } }?,
+	-- What came up in too few chats yet, and what the user refused.
 	waiting: { any },
 	refused: { string },
 	ran: boolean,
@@ -204,6 +210,7 @@ local function gather(job: Job, id: string, every: number?): any
 			days = if job.after then nil else DAYS,
 			after = job.after,
 			before = job.before,
+			skip = job.skip,
 			every = every,
 			most = data.MOST - job.done * data.BATCH,
 			id = id,
@@ -227,7 +234,7 @@ local function go(state: State): { any }
 end
 
 local function new_job(from: any): Job
-	return { projects = from.projects, apps = from.apps, agent = from.agent, name = from.name, after = from.after, step = "read", done = 0, of = 0, chats = 0, now = 0, candidates = {}, tries = 0 }
+	return { projects = from.projects, apps = from.apps, agent = from.agent, name = from.name, after = from.after, skip = {}, step = "read", done = 0, of = 0, chats = 0, now = 0, candidates = {}, tries = 0 }
 end
 
 -- Asks for the weekly look, which says at once whether it is time.
@@ -249,27 +256,46 @@ local function finish(state: State)
 		state.waiting = {}
 	end
 	-- A weekly look that found nothing is not worth a word.
-	if result and job.after and #result.kept + #result.asks == 0 then
+	if result and job.after and #result.found + #result.asks == 0 then
 		state.result = nil
 	end
 	state.job, state.ran = nil, true
 	clear()
 end
 
-local function add(state: State, list: string, index: number, row: Row): any
+-- Forgets what waits and was refused once a project or an agent they may be
+-- from was unticked: both are told to the agent.
+local function pick(state: State, projects: { string }, apps: { string })
+	local last = state.last
+	for _, project in (last and last.projects) or {} do
+		if not has(projects, project) then
+			state.waiting, state.refused = {}, {}
+		end
+	end
+	for _, app in (last and last.apps) or {} do
+		if not has(apps, app) then
+			state.waiting, state.refused = {}, {}
+		end
+	end
+	state.last = { projects = projects, apps = apps }
+end
+
+-- Saves `row`, as the user asked. Asked for twice it is still one memory.
+local function save(state: State, list: string, index: number, row: Row): any
 	row.sent, row.problem = true, nil
-	return { to = "provider:memories", msg = { add = { text = row.text, past = true }, id = `learn-{list}:{state.seq}:{index}` } }
+	local id = `learn-{list}:{state.seq}:{index}`
+	if row.old then
+		return { to = "provider:memories", msg = { change = row.old.id, text = row.text, id = id } }
+	end
+	return { to = "provider:memories", msg = { add = { text = row.text, past = true }, id = id } }
 end
 
 local function keep(state: State): { any }
 	local sends: { any } = {}
-	for index, row in (state.result :: Result).kept do
-		if not row.id and not row.problem and not row.ended then
-			table.insert(sends, add(state, "kept", index, row))
+	for index, row in (state.result :: Result).found do
+		if not row.ended and not row.sent then
+			table.insert(sends, save(state, "found", index, row))
 		end
-	end
-	if #sends == 0 then
-		finish(state)
 	end
 	return sends
 end
@@ -334,8 +360,8 @@ local function begin(state: State, msg: any): { any }
 		return pause(state, `New chats now start with {msg.plan.name}, not {job.name}.`)
 	end
 	if job.step == "merge" then
-		if not state.result or (state.result :: Result).undone then
-			state.result = { kept = {}, asks = {}, chats = 0, now = job.now }
+		if not state.result then
+			state.result = { found = {}, asks = {}, chats = 0, now = job.now }
 		end
 		for _, one in state.waiting do
 			table.insert(job.candidates, one)
@@ -348,6 +374,8 @@ local function begin(state: State, msg: any): { any }
 			return {}
 		end
 		held.known = msg.known
+		local result = state.result :: Result
+		result.partial = result.partial or msg.partial
 	end
 	state.starting = true
 	return { quiet.start(msg.plan, CWD, data.BRIEF, `learn-start:{state.seq}:{state.turn}`) }
@@ -368,7 +396,16 @@ local function answered(state: State, text: any): { any }
 			table.insert(job.candidates, one)
 		end
 		table.remove(held.batches, 1)
-		job.done, job.before, job.tries = job.done + 1, batch.oldest, 0
+		-- Others may have been changed at that same moment.
+		if job.before ~= batch.oldest + 1 then
+			job.skip = {}
+		end
+		for _, chat in batch.chats do
+			if chat.updated == batch.oldest then
+				table.insert(job.skip, chat.id)
+			end
+		end
+		job.done, job.before, job.tries = job.done + 1, batch.oldest + 1, 0
 		if #held.batches == 0 then
 			job.step = "merge"
 		end
@@ -381,46 +418,29 @@ local function answered(state: State, text: any): { any }
 	end
 	local result = state.result :: Result
 	-- A weekly look adds to what the user did not see yet.
-	for _, name in { "kept", "asks" } do
+	for _, name in { "found", "asks" } do
 		for _, row in merged[name] do
 			table.insert((result :: any)[name], row)
 		end
 	end
 	result.chats, result.now = result.chats + job.chats, job.now
 	state.waiting = merged.waiting
-	job.step, job.candidates = "keep", {}
-	local sends = close(state)
-	for _, send in keep(state) do
-		table.insert(sends, send)
-	end
-	return sends
+	finish(state)
+	return close(state)
 end
 
 -- A memory was kept, or not.
-local function added(state: State, list: string, index: number, msg: any)
+local function saved(state: State, list: string, index: number, msg: any)
 	local row: Row? = state.result and (state.result :: any)[list][index]
 	if not row then
 		return
 	end
 	row.sent = nil
-	if not msg.ok then
-		row.problem = msg.error or "It could not be kept."
-	elseif list == "asks" and row.old then
-		row.ended = "replaced"
+	if msg.ok then
+		row.ended = "kept"
 	else
-		row.id, row.new = msg.memory, msg.new == true
-		row.ended = if list == "asks" then "kept" else nil
+		row.problem = msg.error or "It could not be kept."
 	end
-	local job = state.job
-	if not job or job.step ~= "keep" then
-		return
-	end
-	for _, one in (state.result :: Result).kept do
-		if one.sent then
-			return
-		end
-	end
-	finish(state)
 end
 
 local function refuse(state: State, row: Row)
@@ -430,58 +450,38 @@ local function refuse(state: State, row: Row)
 	end
 end
 
--- Takes one back. One the user had before stays.
-local function take_back(row: Row): any
-	if row.ended == "replaced" and row.old then
-		return { to = "provider:memories", msg = { change = row.old.id, text = row.old.text, id = "learn-back" } }
-	elseif row.id and row.new and row.ended ~= "removed" then
-		return { to = "provider:memories", msg = { forget = row.id, id = "learn-back" } }
-	end
-	return nil
-end
-
-local function undo(state: State): { any }
+-- Drops all that was not kept.
+local function discard(state: State)
 	local result = state.result :: Result
-	local sends: { any } = {}
-	for _, row in result.asks do
-		if row.sent then
-			-- It is on its way, and could not be taken back yet.
-			return sends
-		end
-	end
-	for _, list in { result.kept, result.asks } do
+	for _, list in { result.found, result.asks } do
 		for _, row in list do
-			local send = take_back(row)
-			if send then
-				table.insert(sends, send)
+			if not row.ended and not row.sent then
 				refuse(state, row)
 			end
 		end
 	end
-	state.result = { kept = {}, asks = {}, chats = result.chats, now = result.now, undone = true }
-	return sends
+	state.result = nil
 end
 
-local function decide(state: State, index: number, how: string): { any }?
-	local result = state.result
-	local row = result and result.asks[index]
-	if not row or row.sent or row.ended then
-		return nil
-	elseif how == "drop" then
+local function drop(state: State, row: Row?)
+	if row and not row.sent and not row.ended then
 		row.ended = "dropped"
 		refuse(state, row)
-		return nil
-	elseif row.old then
-		row.sent, row.problem = true, nil
-		return { { to = "provider:memories", msg = { change = row.old.id, text = row.text, id = `learn-asks:{state.seq}:{index}` } } }
 	end
-	return { add(state, "asks", index, row) }
+end
+
+local function ended(rows: { Row }, how: string): number
+	local sum = 0
+	for _, row in rows do
+		sum += if row.ended == how then 1 else 0
+	end
+	return sum
 end
 
 local function left(rows: { Row }): number
 	local sum = 0
 	for _, row in rows do
-		if not row.ended and not row.problem then
+		if not row.ended then
 			sum += 1
 		end
 	end
@@ -503,9 +503,11 @@ local function news(state: State): any
 				elseif job.step == "read" then `Asking {job.name}: {job.done + 1} of {job.of + 1}`
 				else "Putting it together",
 		}
-	elseif result and not result.undone then
-		local kept, asks = left(result.kept), left(result.asks)
-		return { state = "done", title = `Learned {data.plural(kept, "thing", "things")}`, detail = if asks > 0 then `{data.number(asks)} need you` else `From {data.plural(result.chats, "chat", "chats")}` }
+	elseif result then
+		local found, asks = left(result.found), left(result.asks)
+		if found + asks > 0 then
+			return { state = "done", title = `Found {data.plural(found + asks, "thing", "things")} to remember`, detail = `Nothing is saved yet · From {data.plural(result.chats, "chat", "chats")}` }
+		end
 	end
 	return { state = if state.ran then "ran" else "new" }
 end
@@ -541,8 +543,8 @@ local function reply(state: State, msg: any): (State?, { any }?)
 		state.run = msg.chat
 		local ask = if job.step == "merge" then data.merge(job.candidates, held.known, state.refused) else data.ask(held.batches[1])
 		return state, { { to = "provider:chat", msg = { prompt = ask, chat = msg.chat, id = `learn-prompt:{state.seq}:{state.turn}` } } }
-	elseif kind == "kept" or kind == "asks" then
-		added(state, kind, tonumber(rest) or 0, msg)
+	elseif kind == "found" or kind == "asks" then
+		saved(state, kind, tonumber(rest) or 0, msg)
 		return state, nil
 	elseif not current then
 		return nil, nil
@@ -578,16 +580,13 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg == "close" then
 		-- What it is at goes on, and shows when it is opened again.
 		state.open = false
-		if state.result and (state.result :: Result).undone then
-			state.result = nil
-		end
 		return state, if state.job then nil else { { to = "provider:past", msg = { stop = true } } }
 	elseif msg == "myself" then
 		state.open = false
 		return state, { { to = "provider:past", msg = { stop = true } }, { to = "parent", msg = "learn-myself" } }
-	elseif msg == "learn-pause" and state.job and not state.job.paused and state.job.step ~= "keep" then
+	elseif msg == "learn-pause" and state.job and not state.job.paused then
 		return state, pause(state, "")
-	elseif msg == "learn-stop" and state.job and state.job.step ~= "keep" then
+	elseif msg == "learn-stop" and state.job then
 		local sends = pause(state, "")
 		-- Nothing was kept yet, and no weekly look may begin the year again.
 		local weekly = state.weekly
@@ -597,13 +596,13 @@ local function step(state: State, msg: any): (State?, { any }?)
 		end
 		state.job, state.open = nil, false
 		return state, sends
-	elseif msg == "undo" and state.result and not state.job then
-		return state, undo(state)
-	elseif msg == "done" then
+	elseif msg == "keep" and state.result then
+		return state, keep(state)
+	elseif msg == "done" and state.result then
 		state.open, state.whole = false, {}
-		-- A weekly look may still add to it.
+		-- A weekly look may be adding to it.
 		if not state.job then
-			state.result = nil
+			discard(state)
 		end
 		return state, nil
 	elseif msg == "all" then
@@ -634,15 +633,17 @@ local function step(state: State, msg: any): (State?, { any }?)
 		state.weekly = if state.keeps then from else nil
 		local job = new_job(from)
 		job.after = nil
+		pick(state, projects, apps)
 		-- Everything is read again, so what waited is found again.
 		state.job, state.result, state.waiting = job, nil, {}
 		local sends = go(state)
 		table.insert(sends, 1, { to = "provider:past", msg = { stop = true } })
 		return state, sends
-	elseif msg.save and state.weekly then
+	elseif msg.settle and state.weekly then
 		local _, projects, apps = picked()
 		local weekly = state.weekly
-		state.weekly = if state.keeps and #projects > 0 then { projects = projects, apps = apps, agent = msg.save.agent, name = msg.save.name, after = weekly.after } else nil
+		pick(state, projects, apps)
+		state.weekly = if state.keeps and #projects > 0 then { projects = projects, apps = apps, agent = msg.settle.agent, name = msg.settle.name, after = weekly.after } else nil
 		state.waiting = if state.weekly then state.waiting else {}
 		state.open = false
 		return state, { { to = "provider:past", msg = { stop = true } } }
@@ -668,16 +669,12 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg.whole then
 		state.whole[msg.whole] = true
 		return state, nil
-	elseif msg.remove and state.result and not state.job then
-		local row = (state.result :: Result).kept[msg.remove]
-		local send = row and take_back(row)
-		if row then
-			row.ended = "removed"
-			refuse(state, row)
-		end
-		return state, if send then { send } else nil
-	elseif msg.decide then
-		return state, decide(state, msg.decide, msg.how)
+	elseif msg.drop and state.result then
+		drop(state, (state.result :: any)[msg.of or "found"][msg.drop])
+		return state, nil
+	elseif msg.save and state.result then
+		local row = (state.result :: Result).asks[msg.save]
+		return state, if row and not row.sent and not row.ended then { save(state, "asks", msg.save, row) } else nil
 	end
 	return nil, nil
 end
@@ -729,7 +726,7 @@ local function starting(state: State, planned: any): { any }
 		not state.all and shown > FEW and ui.row { ui.button { `Show All {data.number(shown)} Projects`, small = true, variant = "ghost", msg = "all" } },
 		held.more and small "There are more chats than can be listed: the projects of the oldest are left out.",
 		small(`Your computer first picks out lines you typed that sound like a preference. Only those go to {planned.name}, in at most {data.REQUESTS} requests that count toward your plan. Lines that look like passwords or keys are left out, but they may include private things.`),
-		small(`What comes up in {data.LEAST} or more chats is kept for you. You can undo it all.`),
+		small(`What comes up in {data.LEAST} or more chats is put together for you. One button keeps it all, and nothing is saved until you press it.`),
 		checkbox { checked = state.keeps, label = "Keep learning from new chats in these projects, once a week", msg = "keeps" },
 	}
 end
@@ -742,14 +739,14 @@ local function row_of(row: Row, index: number, result: Result, buttons: { any }?
 		from = `Private · {data.plural(row.chats, "chat", "chats")}`
 	end
 	return ui.row {
-		key = `{if buttons then "ask" else "kept"}-{index}`,
+		key = `{if buttons then "ask" else "found"}-{index}`,
 		align = "start",
 		shrink = false,
 		gap = "small",
 		ui.column { grow = true, gap = "none", ui.text { row.text, wrap = true }, small(from), row.problem and small(row.problem, "danger") },
 		if buttons
 			then ui.row { shrink = false, gap = "small", table.unpack(buttons) }
-			else not row.problem and icon_button { icon = "x", size = "small", tooltip = "Remove", msg = { remove = index } },
+			else not row.sent and icon_button { icon = "x", size = "small", tooltip = "Leave this out", msg = { drop = index } },
 	}
 end
 
@@ -765,9 +762,10 @@ local function heading(text: string, detail: string): any
 end
 
 local function summary(state: State, result: Result): { any }
-	if result.undone then
-		return { small "Everything from this time was taken back. What you had before is as it was." }
-	elseif #result.kept + #result.asks == 0 then
+	local kept = ended(result.found, "kept") + ended(result.asks, "kept")
+	if left(result.found) + left(result.asks) == 0 and kept > 0 then
+		return { small(`Kept {data.plural(kept, "memory", "memories")}. Change or forget them any time under the brain in the bar.`) }
+	elseif #result.found + #result.asks == 0 then
 		return { small(`Nothing came up in {data.LEAST} or more of your {data.plural(result.chats, "chat", "chats")}.`) }
 	end
 	local rows: { any } = {}
@@ -777,16 +775,16 @@ local function summary(state: State, result: Result): { any }
 			continue
 		end
 		if #rows == 0 then
-			table.insert(rows, heading(`{data.number(asks)} need you`, "Not kept yet"))
+			table.insert(rows, heading(`{data.number(asks)} to decide one by one`, "Private, or not what you have"))
 		end
 		table.insert(rows, row_of(row, index, result, {
-			ui.button { if row.old then "Keep Old" else "Drop", small = true, variant = "ghost", msg = { decide = index, how = "drop" } },
-			ui.button { if row.old then "Replace" else "Keep", small = true, variant = "outline", msg = { decide = index, how = "keep" } },
+			ui.button { if row.old then "Keep Old" else "Drop", small = true, variant = "ghost", msg = { drop = index, of = "asks" } },
+			ui.button { if row.old then "Replace" else "Keep", small = true, variant = "outline", disabled = row.sent, msg = { save = index } },
 		}))
 	end
 	local topics: { string } = {}
 	local by: { [string]: { number } } = {}
-	for index, row in result.kept do
+	for index, row in result.found do
 		if row.ended then
 			continue
 		end
@@ -805,14 +803,15 @@ local function summary(state: State, result: Result): { any }
 		-- One more is shown rather than a button for it.
 		local few = if state.whole[topic] or #all <= FIRST + 1 then #all else FIRST
 		for at = 1, few do
-			table.insert(rows, row_of(result.kept[all[at]], all[at], result))
+			table.insert(rows, row_of(result.found[all[at]], all[at], result))
 		end
 		if few < #all then
 			table.insert(rows, ui.row { shrink = false, ui.button { `Show {data.number(#all - few)} More`, small = true, variant = "ghost", msg = { whole = topic } } })
 		end
 	end
 	return {
-		small(`From {data.plural(result.chats, "chat", "chats")}. New chats can use what was learned from now on.`),
+		small(`From {data.plural(result.chats, "chat", "chats")}. Read through these: text you pasted may be among them.`),
+		result.partial and small("You have more memories than these could be compared with, so some may not agree with them.", "warning"),
 		ui.column { scroll = true, max_height = 420, shrink = false, table.unpack(rows) },
 	}
 end
@@ -821,7 +820,7 @@ return component {
 	title = "Learn Year",
 	category = "Simple",
 	icon = "brain",
-	description = "A dialog that learns from a year of the user's chats with Claude Code, Codex and other agents: they say what is off limits, and what comes up in several chats is kept, with one undo.",
+	description = "A dialog that learns from a year of the user's chats with Claude Code, Codex and other agents: they say what is off limits, and one button keeps what comes up in several chats.",
 	when = "Simple's shell only, always drawn: it shows once sent `learn`, works while it is closed, hears `learn-pause` and `learn-stop`, and tells the shell `learn-myself` for `learn-chats`. The topic `simple/learn` says how it goes.",
 	props = {},
 	example = {},
@@ -845,9 +844,13 @@ return component {
 		clear()
 		local job = state.job
 		local more: { any } = {}
-		if job and job.step == "keep" then
-			more = keep(state)
-		elseif job and not job.paused then
+		-- What was being saved may not have been: it can be asked for again.
+		for _, list in (if state.result then { state.result.found, state.result.asks } else {}) :: { { Row } } do
+			for _, row in list do
+				row.sent = nil
+			end
+		end
+		if job and not job.paused then
 			more = go(state)
 		elseif not job then
 			more = week(state)
@@ -882,11 +885,9 @@ return component {
 		elseif job and planned and not job.paused and not state.starting and (job.step == "merge" or #held.batches > 0) then
 			local known: { any } = {}
 			for _, one in (job.step == "merge" and app.memories and app.memories.list) or {} do
-				if not one.waiting then
-					table.insert(known, { id = one.id, text = one.text })
-				end
+				table.insert(known, { id = one.id, text = one.text })
 			end
-			watch = simple_once { id = `ask-{state.turn}`, msg = { ask = state.turn, plan = planned, known = known } }
+			watch = simple_once { id = `ask-{state.turn}`, msg = { ask = state.turn, plan = planned, known = known, partial = app.memories ~= nil and (app.memories.count or 0) > #known } }
 		end
 		if not state.open then
 			return ui.row { width = 0, shrink = false, watch }
@@ -909,25 +910,20 @@ return component {
 			}
 			buttons = { { label = "Stop", msg = "learn-stop", variant = "ghost" }, { label = "Pause", msg = "learn-pause", variant = "ghost" }, { label = "Close", msg = "close" } }
 		elseif result then
-			local kept = left(result.kept)
-			title = if result.undone then "Undone" else `Learned {data.plural(kept, "thing", "things")}`
-			icon = if result.undone then "undo-2" else "circle-check"
+			local found, asks = left(result.found), left(result.asks)
+			title = if found + asks > 0 then `Found {data.plural(found + asks, "thing", "things")}` else "Learn from my past chats"
+			icon = if found + asks > 0 then "brain" else "circle-check"
 			body = summary(state, result)
-			local any = false
-			for _, list in { result.kept, result.asks } do
-				for _, row in list do
-					any = any or take_back(row) ~= nil
-				end
-			end
-			buttons = { any and { label = "Undo All", msg = "undo", variant = "ghost" }, { label = "Done", msg = "done", variant = "primary" } }
-			if not any then
-				table.remove(buttons, 1)
+			if found + asks == 0 then
+				buttons = { { label = "Done", msg = "done", variant = "primary" } }
+			else
+				buttons = { { label = "Discard", msg = "done", variant = "ghost" }, { label = if found > 0 then `Keep {data.number(found)}` else "Keep", msg = "keep", variant = "primary", disabled = found == 0 } }
 			end
 		else
 			body = starting(state, planned)
 			local chats = picked()
 			local ready = planned ~= nil and chats > 0 and not held.looking
-			local save: any = { label = "Save", msg = { save = planned }, variant = "outline", disabled = not planned or held.looking }
+			local save: any = { label = "Save", msg = { settle = planned }, variant = "outline", disabled = not planned or held.looking }
 			local learn: any = { label = if chats > 0 then `Learn from {data.plural(chats, "Chat", "Chats")}` else "Learn", msg = { go = planned }, variant = "primary", disabled = not ready }
 			buttons = { { label = "Choose Myself", msg = "myself", variant = "ghost" }, { label = "Cancel", msg = "close", variant = "ghost" }, learn }
 			if state.weekly then

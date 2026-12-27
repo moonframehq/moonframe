@@ -170,8 +170,9 @@ whose agent is signed out offers the same sign-in over its message box.
   are one project). Your computer picks out the lines you typed that sound like
   a preference, and only those go to your agent, in at most 13 requests, in
   chats no list shows that may use no tool. What comes up in 3 or more chats,
-  lately, is kept; what is private or contradicts a memory asks you first. One
-  Undo All takes it back. It goes on while you work and after you quit, can be
+  lately, is put together for you to read, and one button keeps it all: nothing
+  is saved before, and what is private or contradicts a memory is asked about
+  on its own. It goes on while you work and after you quit, can be
   paused, and can look at new chats once a week if you tick that
   (`components/learn-year.luau`). Lines that look like passwords or keys are
   left out, as far as they can be told.

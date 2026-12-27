@@ -366,6 +366,8 @@ fn a_gather_brings_what_the_user_wants_and_nothing_else() {
         "Fix the login page. I prefer tabs over spaces.",
         "don't use emoji",
         "Never share it: my password is hunter2",
+        "always sign in with password hunter2 on staging",
+        "The password for staging, always:\nI like hunter2",
         "```\nalways in code\n```\n> never quoted",
         "Je préfère le train.",
         template,
@@ -409,10 +411,45 @@ fn a_gather_brings_what_the_user_wants_and_nothing_else() {
         (little["chats"].as_array().unwrap().len(), &little["full"]),
         (1, &json!(true))
     );
+    // Those changed at that very moment are told apart by their ids.
+    let first = first.as_i64().unwrap() + 1;
+    let shop = json!({ "projects": [shop], "apps": ["claude"] });
+    let ask_skip = json!({ "gather": shop, "days": 365, "before": first, "skip": ["claude:a"] });
+    assert_eq!(gathered(home, ask_skip)["chats"][0]["id"], "claude:b");
     // And waits for its day.
     let early = ask(json!({ "after": told["now"], "every": 7 }));
     assert_eq!(
         (&early["early"], &early["total"]),
         (&json!(true), &json!(0))
     );
+}
+
+/// A message may hold only so many values: with more, a whole part is lost.
+#[test]
+fn a_part_of_a_gather_never_holds_too_many_chats() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let shop = home.join("shop");
+    fs::create_dir_all(shop.join(".git")).unwrap();
+    let said: Vec<String> = (0..12).map(|n| format!("I like {n}")).collect();
+    let said: Vec<&str> = said.iter().map(String::as_str).collect();
+    for n in 0..450 {
+        typed(home, &format!("s{n}"), &shop, &said, n);
+    }
+    let mut list = list(home);
+    let ask = json!({ "gather": { "projects": [shop], "apps": ["claude"] }, "days": 365 });
+    let mut gather = Gather::new(&ask, &list).unwrap();
+    let mut told = 0;
+    loop {
+        let step = gather.step(&mut list);
+        if let Some(says) = step.says {
+            told += says["chats"].as_array().unwrap().len();
+            let sent = answer(&json!({ "gather": {} }), Ok(says));
+            assert!(!matches!(sent, Data::Nil), "a part is lost");
+        }
+        if step.done {
+            break;
+        }
+    }
+    assert_eq!(told, 450);
 }

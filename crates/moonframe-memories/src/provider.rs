@@ -9,9 +9,8 @@
 //! `instead` is what the one it corrects says, forgotten as this is kept, and
 //! `every` is then that one's. Messages, each answered `{ reply = id or the
 //! action, action, ok, error? }`, only from the mods in `[settings] managers`:
-//! - `{ add = { text, every?, pinned?, past? } }` (with `memory`, its id, and
-//!   whether it is `new`: the same words again are the memory there is);
-//!   `past` says the user picked it out of their chats with other apps, and it
+//! - `{ add = { text, every?, pinned?, past? } }` (with `memory`, its id:
+//!   the same words again are the memory there is); `past` says the user picked it out of their chats with other apps, and it
 //!   is shared with the `window` `"past"`.
 //! - `{ change = "<id>", text?, every?, pinned? }`
 //! - `{ keep = "<id>" }`: one that waits; a change keeps it too.
@@ -257,8 +256,8 @@ impl Shelf {
                     source: (asked["past"] == true).then_some(PAST),
                     ..New::default()
                 };
-                let (id, fresh) = store.write(|store| store.add(new, now()))?;
-                json!({ "memory": id.to_string(), "new": fresh })
+                let (id, _) = store.write(|store| store.add(new, now()))?;
+                json!({ "memory": id.to_string() })
             },
             "change" | "keep" => {
                 let change = if action == "keep" {
