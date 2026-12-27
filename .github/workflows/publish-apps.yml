@@ -310,6 +310,8 @@ jobs:
     permissions:
       contents: write # create the tag and the release
       attestations: read # verify the attestations before publishing
+    outputs:
+      production: ${{ steps.promote.outputs.production }}
     env:
       TAG: ${{ inputs.app || 'apps' }}-v${{ inputs.version }}
       TITLE: ${{ inputs.app && inputs.title || 'Moonframe apps' }} ${{ inputs.version }}
@@ -336,10 +338,18 @@ jobs:
               --certificate-oidc-issuer https://token.actions.githubusercontent.com \
               "${bundle%.sigstore.json}"
           done
+          # Sigstore's trusted keys, fetched once for all: eight at once, each
+          # fetching its own, failed to. Without Sigstore's own, try again.
+          root="$RUNNER_TEMP/trusted-root.jsonl"
+          for try in 1 2 3; do
+            gh attestation trusted-root > "$root" && grep -q 'https://fulcio.sigstore.dev' "$root" && break
+            [[ $try != 3 ]] || exit 1
+            sleep 10
+          done
           # Eight at a time, as each takes seconds and there are some 75. One
           # that fails has xargs, and so this step, fail.
           cut -c 67- SHA256SUMS | tr '\n' '\0' | xargs -0 -P 8 -I '{}' \
-            gh attestation verify '{}' --repo "$GITHUB_REPOSITORY" \
+            gh attestation verify '{}' --repo "$GITHUB_REPOSITORY" --custom-trusted-root "$root" \
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/publish-apps.yml" \
               --source-ref refs/heads/main --source-digest "$RELEASE_SHA"
       # Never the latest: that stays Moonframe's, which its updates read.
@@ -366,32 +376,25 @@ jobs:
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir uploaded
           (cd uploaded && sha256sum --check --strict SHA256SUMS)
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
-
-  # As Moonframe's, but never the latest.
-  promote:
-    name: Promote to production
-    needs: publish
-    if: "!cancelled() && needs.publish.result == 'success'"
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    environment: release
-    permissions:
-      contents: write # take the prerelease mark off
-    steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.app || 'apps' }}-v${{ inputs.version }}
+      # As Moonframe's, but never the latest. Here and not a job of its own,
+      # which waited minutes for a runner to do seconds of work.
+      - name: Promote it to production
+        id: promote
         run: |
           set -euo pipefail
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease |
-            jq -e '.isDraft == false and .isPrerelease'
-          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest=false
+          # Tried again here: a re-run of this job stops at the release being out.
+          for try in 1 2 3; do
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest=false && break
+            [[ $try != 3 ]] || exit 1
+            sleep 10
+          done
+          echo "production=true" >> "$GITHUB_OUTPUT"
 
   # moonframe.dev/download/... leads to the newest apps in production.
   site:
     name: Point the site's downloads at the apps
-    needs: promote
-    if: "!cancelled() && needs.promote.result == 'success'"
+    needs: publish
+    if: "!cancelled() && needs.publish.outputs.production == 'true'"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -403,8 +406,8 @@ jobs:
 
   homebrew:
     name: Homebrew casks
-    needs: promote
-    if: "!cancelled() && needs.promote.result == 'success' && inputs.macos_signed"
+    needs: publish
+    if: "!cancelled() && needs.publish.outputs.production == 'true' && inputs.macos_signed"
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: homebrew

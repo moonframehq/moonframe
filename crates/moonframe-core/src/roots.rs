@@ -60,6 +60,11 @@ pub struct Grants {
     pub tools: bool,
     /// Tells the agent of each new chat something, with `app:brief`.
     pub brief: bool,
+    /// Starts a chat with its own words on the user's click, with
+    /// `app:start-chat`.
+    pub start_chats: bool,
+    /// Keeps a chat from being deleted for its age, with `app:keep-chat`.
+    pub keep_chats: bool,
 }
 
 impl Grants {
@@ -70,11 +75,15 @@ impl Grants {
             suggest,
             tools,
             brief,
+            start_chats,
+            keep_chats,
         } = other;
         self.read_chats >= read_chats
             && self.suggest >= suggest
             && self.tools >= tools
             && self.brief >= brief
+            && self.start_chats >= start_chats
+            && self.keep_chats >= keep_chats
     }
 }
 
@@ -85,6 +94,16 @@ pub(crate) struct Plugin<'a> {
     /// Its folder's name, as the Plugins window shows it.
     pub(crate) name: &'a str,
     pub(crate) grants: Grants,
+}
+
+impl Layer {
+    fn as_plugin(&self) -> Option<Plugin<'_>> {
+        Some(Plugin {
+            folder: &self.path,
+            name: self.path.file_name()?.to_str()?,
+            grants: self.plugin?,
+        })
+    }
 }
 
 /// Which of the app's components a package brings its own in place of. A
@@ -408,6 +427,12 @@ impl Roots {
             .map(|layer| layer.path.as_path())
     }
 
+    /// Whether `a` and `b` came together: in one package, or one app folder.
+    pub(crate) fn together(&self, a: &Path, b: &Path) -> bool {
+        let folder = |source| self.layer_of(source).map(|layer| layer.path.as_path());
+        folder(a).is_some_and(|a| folder(b) == Some(a))
+    }
+
     /// The deepest layer holding `source`.
     fn layer_of(&self, source: &Path) -> Option<&Layer> {
         self.layers
@@ -427,12 +452,12 @@ impl Roots {
 
     /// The installed package `source` is in, if it is in one.
     pub(crate) fn plugin(&self, source: &Path) -> Option<Plugin<'_>> {
-        let layer = self.layer_of(source)?;
-        Some(Plugin {
-            folder: &layer.path,
-            name: layer.path.file_name()?.to_str()?,
-            grants: layer.plugin?,
-        })
+        self.layer_of(source)?.as_plugin()
+    }
+
+    /// Every installed package.
+    pub(crate) fn plugins(&self) -> impl Iterator<Item = Plugin<'_>> {
+        self.layers.iter().filter_map(Layer::as_plugin)
     }
 
     /// Whether the app has the `chat` provider: then packages may do with

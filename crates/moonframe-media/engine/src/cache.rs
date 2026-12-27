@@ -28,13 +28,14 @@ pub fn root() -> PathBuf {
 
 /// The folder for `path`'s thumbnails and peaks, made if missing.
 pub fn folder(path: &str) -> Result<PathBuf, String> {
-    let meta = fs::metadata(path).map_err(|error| format!("{path}: {error}"))?;
+    let (path, file) = (crate::input::path(path), crate::input::file(path));
+    let meta = fs::metadata(file).map_err(|error| format!("{path}: {error}"))?;
     let changed = meta
         .modified()
         .ok()
         .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
         .map_or(0, |since| since.as_nanos());
-    let key = fnv(format!("{path}\0{}\0{changed}", meta.len()).as_bytes());
+    let key = fnv(format!("{file}\0{}\0{changed}", meta.len()).as_bytes());
     let dir = root().join(format!("{key:016x}"));
     private_dirs(&dir).map_err(|error| format!("{}: {error}", dir.display()))?;
     Ok(dir)

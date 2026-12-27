@@ -2,7 +2,9 @@
 # The self-hosted runners' RUSTC_WRAPPER: sccache on the shared cache, or the
 # compiler itself when the cache does not answer, so that a cache that is
 # down or moved slows a job instead of failing it
-# (docs/self-hosted-runners.md). Installed as ~/.local/bin/sccache-wrap.
+# (docs/self-hosted-runners.md). Installed as ~/.local/lib/sccache-wrap/sccache:
+# the cc crate sends C and C++ through RUSTC_WRAPPER only when the file is
+# named sccache. Keep it apart from the real one, ~/.local/bin/sccache.
 #
 # ~/.config/sccache-aws.env holds the cache's keys, which jobs' own
 # environment leaves out, and its SCCACHE_ENDPOINT. It is read on every call,

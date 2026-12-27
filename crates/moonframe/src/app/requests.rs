@@ -136,7 +136,7 @@ impl MoonframeApp {
             Request::Pdf(request) => self.pdf_request(from, request, cx),
             Request::Privacy(request) => self.privacy_request(from, request, cx),
             // The workspace answers it before it gets here.
-            Request::Suggest(_) => {},
+            Request::Chats(_) | Request::Suggest(_) => {},
             #[cfg(any(feature = "acp", feature = "chat"))]
             Request::Answer(answer) => crate::agent_access::tools::answered(from, answer),
             #[cfg(any(feature = "acp", feature = "chat"))]

@@ -11,6 +11,8 @@ const ALLOWED: Grants = Grants {
     suggest: true,
     tools: false,
     brief: false,
+    start_chats: false,
+    keep_chats: false,
 };
 
 /// Simple with the plugin, allowed to suggest or not, and its app shown.
