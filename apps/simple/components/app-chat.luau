@@ -227,8 +227,13 @@ return component {
 		local open = props.open
 		local sends = if open and state.open[open.id] then load(state, chat_of(state, open), false) else {}
 		table.insert(sends, told(state, props))
-		-- The topic keeps what the last launch said.
-		table.insert(sends, { to = "parent", msg = { panel_chat = false } })
+		local chat = if open and state.open[open.id] then chat_of(state, open) else nil
+		if chat and chat.chat == kept.over then
+			state.over = kept.over
+		elseif kept.over then
+			-- The topic keeps what the last launch said.
+			table.insert(sends, { to = "parent", msg = { panel_chat = false } })
+		end
 		return state, sends
 	end,
 
