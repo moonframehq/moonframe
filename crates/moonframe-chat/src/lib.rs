@@ -815,26 +815,7 @@ impl Chats {
             },
             _ => {
                 let id = commands::chat_of(action, message).unwrap_or_default();
-                // A prompt without a context of its own takes its start's;
-                // a slash command takes none.
-                let slash = text("prompt").is_some_and(bang::is_slash_command);
-                let prompts = action == "prompt" && !slash;
-                let own = match action {
-                    "prompt" if !slash => commands::context_of(message),
-                    _ => Ok(None),
-                };
-                let ran = prompts.then(|| self.untold_runs(id)).flatten();
-                let context = own.map(|own| {
-                    if !prompts {
-                        return own;
-                    }
-                    let context = own.or_else(|| self.start_context(owner, id));
-                    let context = self.with_words(id, context);
-                    match (context, &ran) {
-                        (Some(context), Some((said, _))) => Some(format!("{context}\n\n{said}")),
-                        (context, ran) => context.or_else(|| ran.as_ref().map(|ran| ran.0.clone())),
-                    }
-                });
+                let (context, ran) = self.prompt_context(action, message, owner, id);
                 let command = context.and_then(|context| {
                     // The fixture keys are the words submitted in the composer.
                     let frame = context.as_deref().filter(|_| {
@@ -848,11 +829,7 @@ impl Chats {
                     Ok(command) => {
                         let reply = message.get("id").cloned().unwrap_or_else(|| json!(action));
                         let sent = self.command(from, id, command, reply, action);
-                        if let (Ok(_), Some((_, last))) = (&sent, ran)
-                            && let Some(chat) = lock(&self.state).chat_mut(id)
-                        {
-                            chat.ran.told(last);
-                        }
+                        self.runs_told(id, sent.is_ok(), ran);
                         sent
                     },
                     Err(error) => Err(error),

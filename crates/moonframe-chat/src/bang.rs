@@ -8,7 +8,7 @@
 //! Runs are kept as long as the app runs.
 
 use {
-    crate::{Chat, Chats, lock, program, remote},
+    crate::{Chat, Chats, commands, lock, program, remote},
     moonframe_chat_view::Row,
     moonframe_providers::Handle,
     serde_json::{Value, json},
@@ -252,6 +252,48 @@ fn run_here(command: &str, folder: &Path, path: &OsStr, limit: Duration) -> (Str
 
 impl Chats {
     /// What the user ran in chat `id` and its agent was not told.
+    /// The context a command to chat `id` goes with, and the runs told in
+    /// it. A prompt without a context of its own takes its start's; a slash
+    /// command takes none, or the agent wouldn't see its `/` first.
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn prompt_context(
+        &mut self,
+        action: &str,
+        message: &Value,
+        owner: &str,
+        id: &str,
+    ) -> (Result<Option<String>, String>, Option<(String, u64)>) {
+        let text = message.get("prompt").and_then(Value::as_str);
+        let slash = text.is_some_and(is_slash_command);
+        let prompts = action == "prompt" && !slash;
+        let own = match action {
+            "prompt" if !slash => commands::context_of(message),
+            _ => Ok(None),
+        };
+        let ran = prompts.then(|| self.untold_runs(id)).flatten();
+        let context = own.map(|own| {
+            if !prompts {
+                return own;
+            }
+            let context = own.or_else(|| self.start_context(owner, id));
+            let context = self.with_words(id, context);
+            match (context, &ran) {
+                (Some(context), Some((said, _))) => Some(format!("{context}\n\n{said}")),
+                (context, ran) => context.or_else(|| ran.as_ref().map(|ran| ran.0.clone())),
+            }
+        });
+        (context, ran)
+    }
+
+    /// Marks `ran` told, once the prompt that carried it was sent.
+    pub(crate) fn runs_told(&self, id: &str, sent: bool, ran: Option<(String, u64)>) {
+        if let (true, Some((_, last))) = (sent, ran)
+            && let Some(chat) = lock(&self.state).chat_mut(id)
+        {
+            chat.ran.told(last);
+        }
+    }
+
     pub(crate) fn untold_runs(&self, id: &str) -> Option<(String, u64)> {
         lock(&self.state).chat_mut(id)?.ran.untold()
     }
