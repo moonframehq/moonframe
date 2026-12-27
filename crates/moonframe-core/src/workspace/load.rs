@@ -147,7 +147,7 @@ impl Workspace {
             }
             keep
         });
-        self.waiting.reread();
+        self.recheck_tabs();
         // Instances run the new source too, keeping their state.
         let keys: Vec<String> = self.instances.keys().cloned().collect();
         for key in keys {

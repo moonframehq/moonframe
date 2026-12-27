@@ -227,3 +227,60 @@ fn the_tabs_of_waiting_mods_are_read_without_starting_them() {
         "mod:window-2 Bakery rocket, mod:window-1 Factory rocket"
     );
 }
+
+#[test]
+fn a_waiting_tab_follows_the_words_and_components_it_uses() {
+    let dir = setup();
+    write(dir.path(), "main.luau", OFFERS);
+    let component = |icon: &str| {
+        let text = format!("return component {{ build = function() return '{icon}' end }}");
+        write(dir.path(), "components/badge.luau", &text);
+    };
+    component("rocket");
+    write(dir.path(), "locales/en-US/main.ftl", "title = Factory\n");
+    write(dir.path(), "locales/fr/main.ftl", "title = Usine\n");
+    let tab = "local badge = use 'badge'
+        return mod { tab = { title = ui.t('title'), icon = badge() },";
+    let window = WINDOW.replace("return mod {", tab);
+    write(dir.path(), "mods/window-1/main.luau", &window);
+    let mut w = open(&dir);
+    w.set_languages(&["en-US"]);
+    let job = w.tabs_job().unwrap();
+    // Changed while it was read: read again.
+    w.set_languages(&["fr"]);
+    assert!(!w.show_tabs(job.run()), "what was read is old");
+    let read = |w: &mut Workspace| {
+        let job = w.tabs_job().unwrap();
+        w.show_tabs(job.run())
+    };
+    assert!(read(&mut w));
+    assert_eq!(offered(&w), "mod:window-1 Usine rocket");
+    // A reload that changes nothing reads nothing.
+    w.reload();
+    assert!(!w.tabs_unread());
+    // It stays as it was until it is read again.
+    w.set_languages(&["en-US"]);
+    assert_eq!(offered(&w), "mod:window-1 Usine rocket");
+    assert!(read(&mut w));
+    assert_eq!(offered(&w), "mod:window-1 Factory rocket");
+    write(dir.path(), "locales/en-US/main.ftl", "title = Plant\n");
+    component("star");
+    w.reload();
+    assert!(read(&mut w));
+    assert_eq!(offered(&w), "mod:window-1 Plant star");
+    // One that is shown says so in that very render.
+    w.set_languages(&["fr"]);
+    assert_eq!(offered(&w), "mod:window-1 Plant star");
+    write(
+        dir.path(),
+        "main.luau",
+        &OFFERS.replace(
+            "return ui.text(table.concat(offers, \", \"))",
+            "return ui.column { ui.text(table.concat(offers, \", \")), ui.mount { 'window-1', id = 'shown' } }",
+        ),
+    );
+    w.reload();
+    let view = format!("{:?}", w.slot(SHELL).unwrap().view());
+    assert!(view.contains("Usine star"), "{view}");
+    assert!(!loaded(&w, "window-1") && w.problems().is_empty());
+}

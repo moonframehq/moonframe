@@ -28,7 +28,10 @@ pub(super) struct Waiting {
     /// Those that did since the last look at what they drew.
     pub(super) activated: BTreeSet<String>,
     tabs: BTreeMap<String, Known>,
-    /// Some may be missing from `tabs`.
+    /// How many tabs a drawn instance taught: more after a render when the
+    /// shell was drawn without one of them.
+    pub(super) learned: usize,
+    /// Some may be missing from `tabs`, or stale.
     unread: bool,
     /// A [`TabsJob`] is under way.
     reading: bool,
@@ -38,14 +41,21 @@ pub(super) struct Waiting {
 struct Known {
     /// What it was read from: once that changes, it is read again.
     source: Layers,
+    /// The components and words it was read with, which its title may use.
+    library: LibrarySnapshot,
+    /// Those changed since: it is offered as it was until it is read again,
+    /// so that no tab goes missing meanwhile.
+    stale: bool,
     title: Option<String>,
     tab: Option<TabKind>,
 }
 
 impl Known {
-    fn new(source: Layers, meta: Option<&Meta>) -> Self {
+    fn new(source: Layers, library: LibrarySnapshot, meta: Option<&Meta>) -> Self {
         Self {
             source,
+            library,
+            stale: false,
             title: meta.and_then(|meta| meta.title.clone()),
             tab: meta.and_then(|meta| meta.tab.clone()),
         }
@@ -59,24 +69,37 @@ impl Waiting {
         Some((&known.title, known.tab.as_ref()?))
     }
 
-    /// How many are known: more after a render when it drew the first
-    /// instance of one.
-    pub(super) fn known(&self) -> usize {
-        self.tabs.len()
+    /// The tab of `name` as lists of tabs show it.
+    fn offer(&self, name: &str) -> Option<(Option<String>, TabKind)> {
+        self.tab(name)
+            .map(|(title, tab)| (title.clone(), tab.clone()))
     }
 
-    /// Every mod was found again: forgets what is known of those that
-    /// changed, went, or loaded.
-    pub(super) fn reread(&mut self) {
-        let sources = &self.sources;
-        self.tabs.retain(|name, known| {
-            let Some(now) = sources.get(name).filter(|now| **now == known.source) else {
-                return false;
-            };
-            known.source = now.clone();
-            true
-        });
-        self.unread = self.tabs.len() < self.sources.len();
+    /// Whether the tab of `name` is still to be read.
+    fn wants(&self, name: &str) -> bool {
+        self.tabs.get(name).is_none_or(|known| known.stale)
+    }
+}
+
+/// Compares libraries by what they hold. Mods share the app's, so the last
+/// answer is kept: a hundred of them compare every component once.
+#[derive(Default)]
+struct Compared(Option<(LibrarySnapshot, LibrarySnapshot, bool)>);
+
+impl Compared {
+    fn same(&mut self, now: &Library, before: &LibrarySnapshot) -> bool {
+        if now.shares_snapshot(before) {
+            return true;
+        }
+        if let Some((last_now, last_before, same)) = &self.0
+            && now.shares_snapshot(last_now)
+            && last_before.shares(before)
+        {
+            return *same;
+        }
+        let same = now.matches_snapshot(before);
+        self.0 = Some((now.snapshot(), before.clone(), same));
+        same
     }
 }
 
@@ -94,14 +117,14 @@ impl TabsJob {
             let started = Instant::now();
             let read: Vec<_> = (self.0.into_iter())
                 .map(|(library, name, source)| {
-                    let library = Library::from_snapshot(library);
+                    let read_with = Library::from_snapshot(library.clone());
                     // As it would load, but without its `init`: the first
                     // layer that works.
                     let loaded = source.iter().find_map(|(_, text)| {
                         let program = Program::Mod(text);
-                        Module::replay(&name, program, &Data::Nil, &Data::Nil, &library).ok()
+                        Module::replay(&name, program, &Data::Nil, &Data::Nil, &read_with).ok()
                     });
-                    let known = Known::new(source, loaded.as_ref().map(Module::meta));
+                    let known = Known::new(source, library, loaded.as_ref().map(Module::meta));
                     (name, known)
                 })
                 .collect();
@@ -113,6 +136,30 @@ impl TabsJob {
 }
 
 impl Workspace {
+    /// Every mod was found again: forgets the tabs of those that changed,
+    /// went, or loaded, and has those read again whose components or words
+    /// changed.
+    pub(super) fn recheck_tabs(&mut self) {
+        let mut tabs = std::mem::take(&mut self.waiting.tabs);
+        let mut compared = Compared::default();
+        tabs.retain(|name, known| {
+            let sources = &self.waiting.sources;
+            let Some(now) = sources.get(name).filter(|now| **now == known.source) else {
+                return false;
+            };
+            known.source = now.clone();
+            let library = self.library_for(name);
+            known.stale = !compared.same(library, &known.library);
+            if !known.stale {
+                known.library = library.snapshot();
+            }
+            true
+        });
+        self.waiting.unread =
+            tabs.len() < self.waiting.sources.len() || tabs.values().any(|known| known.stale);
+        self.waiting.tabs = tabs;
+    }
+
     /// Whether [`Self::tabs_job`] has something to read. Cheap enough to ask
     /// at each frame.
     pub fn tabs_unread(&self) -> bool {
@@ -127,7 +174,7 @@ impl Workspace {
         }
         self.waiting.unread = false;
         let unknown: Vec<_> = (self.waiting.sources.iter())
-            .filter(|(name, _)| !self.waiting.tabs.contains_key(*name))
+            .filter(|(name, _)| self.waiting.wants(name))
             .map(|(name, source)| {
                 let library = self.library_for(name).snapshot();
                 (library, name.clone(), source.clone())
@@ -138,22 +185,26 @@ impl Workspace {
     }
 
     /// Takes what a [`TabsJob`] read, and draws the views that list tabs if
-    /// there is a new one: true then. One whose files changed meanwhile is
-    /// for the next job.
+    /// one is new or changed: true then. One whose files, components or words
+    /// changed meanwhile is for the next job.
     pub fn show_tabs(&mut self, read: Option<WaitingTabs>) -> bool {
         self.waiting.reading = false;
-        let mut found = false;
+        let mut changed = false;
+        let mut compared = Compared::default();
         for (name, known) in read.map(|read| read.0).unwrap_or_default() {
-            let same = (self.waiting.sources.get(&name)).is_some_and(|now| *now == known.source);
-            if same && !self.waiting.tabs.contains_key(&name) {
-                found |= known.tab.is_some();
-                self.waiting.tabs.insert(name, known);
+            let same = (self.waiting.sources.get(&name)).is_some_and(|now| *now == known.source)
+                && compared.same(self.library_for(&name), &known.library);
+            if !same || !self.waiting.wants(&name) {
+                continue;
             }
+            let before = self.waiting.offer(&name);
+            self.waiting.tabs.insert(name.clone(), known);
+            changed |= self.waiting.offer(&name) != before;
         }
-        if found {
+        if changed {
             self.redraw();
         }
-        found
+        changed
     }
 
     /// Learns the tab of a mod that waits from the instance at `key`: the
@@ -164,10 +215,13 @@ impl Workspace {
         };
         if let InstanceOf::Mod(name) = &mounted.of
             && let Some(source) = self.waiting.sources.get(name)
+            && self.waiting.wants(name)
             && let Some(meta) = mounted.slot.meta()
         {
-            let known = Known::new(source.clone(), Some(meta));
+            let library = self.library_for(name).snapshot();
+            let known = Known::new(source.clone(), library, Some(meta));
             self.waiting.tabs.insert(name.clone(), known);
+            self.waiting.learned += 1;
         }
     }
 }

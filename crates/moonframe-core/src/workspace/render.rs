@@ -288,10 +288,10 @@ impl Workspace {
         // or follows the tab of one whose instance was drawn first.
         loop {
             let mut needed = BTreeSet::new();
-            let tabs = self.waiting.known();
+            let learned = self.waiting.learned;
             self.render_pass(&mut needed);
             needed.retain(|name| self.waiting.sources.contains_key(name));
-            if needed.is_empty() && self.waiting.known() == tabs {
+            if needed.is_empty() && self.waiting.learned == learned {
                 break;
             }
             for name in needed {
