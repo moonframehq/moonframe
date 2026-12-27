@@ -971,7 +971,7 @@ return component<<Props>> {
 					align = "center",
 					ui.text { count_of(#hits.rows, hits.more), size = "small", tone = "muted" },
 					ui.spacer(),
-					ui.text { "↑↓ to move, ↩ to open", size = "small", tone = "muted" },
+					ui.text { if state.picking then "↑↓ to move, ↩ to tick" else "↑↓ to move, ↩ to open", size = "small", tone = "muted" },
 				},
 				body,
 				state.picking and history_picked { count = #picked.order, some = found and hits ~= nil and hits.more, busy = state.all },
