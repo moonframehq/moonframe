@@ -265,7 +265,11 @@ impl MoonframeApp {
                         *label = installing.clone();
                     }
                     *shown = Some(percent);
-                    cx.notify();
+                    // Under another note nothing changes on screen: that
+                    // note's end redraws with the latest.
+                    if this.toast.is_none() {
+                        cx.notify();
+                    }
                 });
             }
             let staged = staging.await;

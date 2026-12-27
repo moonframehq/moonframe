@@ -103,10 +103,10 @@ pub(super) fn stage(
 /// can be refused for a moment, so `open` is tried again, and `-n` starts the
 /// new one when another copy with this bundle id is running.
 const HELPER: &str = r#"
-pid=$1 new=$2 target=$3 lock=$4 id=$5 open=$6
-shift 6
+pid=$1 new=$2 target=$3 lock=$4 id=$5 open=$6 lsappinfo=$7
+shift 7
 start() {
-    if [ -n "$(/usr/bin/lsappinfo find "bundleid=$id" 2>/dev/null)" ]; then
+    if [ -n "$("$lsappinfo" find "bundleid=$id" 2>/dev/null)" ]; then
         set -- -n -a "$target" --args "$@"
     else
         set -- -a "$target" --args "$@"
@@ -138,6 +138,8 @@ rm -rf "$lock"
 
 /// What [`HELPER`] opens apps with.
 const OPEN: &str = "/usr/bin/open";
+/// What it finds running copies with.
+const LSAPPINFO: &str = "/usr/bin/lsappinfo";
 
 /// One run of [`HELPER`].
 struct Helper<'a> {
@@ -149,6 +151,7 @@ struct Helper<'a> {
     /// The app's bundle id.
     id: &'a str,
     open: &'a Path,
+    lsappinfo: &'a Path,
 }
 
 impl Helper<'_> {
@@ -164,6 +167,7 @@ impl Helper<'_> {
             .arg(self.lock)
             .arg(self.id)
             .arg(self.open)
+            .arg(self.lsappinfo)
             .args(args)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
@@ -181,6 +185,7 @@ pub(super) fn relaunch(new: &Path, target: &Path, lock: Lock) -> Result<(), Stri
         lock: lock.path(),
         id: &id,
         open: Path::new(OPEN),
+        lsappinfo: Path::new(LSAPPINFO),
     }
     .command(&launch_args())
     .spawn()
@@ -259,9 +264,10 @@ mod tests {
     }
 
     /// Runs the helper as the app would, with `open` replaced by a stub
-    /// that notes its arguments and fails while `fail` exists.
+    /// that notes its arguments and fails while `fail` exists, and
+    /// `lsappinfo` by one that lists a copy if `running`.
     #[cfg(unix)]
-    fn swap(dir: &Path, fail_open: bool) -> (String, String) {
+    fn swap(dir: &Path, fail_open: bool, running: bool) -> (String, String) {
         use std::os::unix::fs::PermissionsExt as _;
         let opened = dir.join("opened");
         let fail = dir.join("fail");
@@ -277,6 +283,15 @@ mod tests {
         )
         .expect("stub");
         fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).expect("chmod");
+        // Lists a copy only when asked for this bundle id.
+        let lsappinfo = dir.join("lsappinfo");
+        let listed = if running {
+            "[ \"$*\" = 'find bundleid=so.pen.moonframe.update-test' ] && echo ASN:0x0-0x1:"
+        } else {
+            ":"
+        };
+        fs::write(&lsappinfo, format!("#!/bin/sh\n{listed}\n")).expect("stub");
+        fs::set_permissions(&lsappinfo, fs::Permissions::from_mode(0o755)).expect("chmod");
         if fail_open {
             fs::write(&fail, "").expect("fail");
         }
@@ -304,6 +319,7 @@ mod tests {
             lock: lock.path(),
             id: "so.pen.moonframe.update-test",
             open: &stub,
+            lsappinfo: &lsappinfo,
         };
         let status = helper
             .command(&args)
@@ -325,7 +341,7 @@ mod tests {
     #[test]
     fn the_helper_swaps_and_opens_with_the_same_arguments() {
         let dir = tempfile::tempdir().expect("a folder");
-        let (version, opened) = swap(dir.path(), false);
+        let (version, opened) = swap(dir.path(), false, false);
         assert_eq!(version, "new");
         let target = dir.path().join("App.app");
         assert_eq!(
@@ -339,9 +355,25 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_running_copy_gets_a_new_instance() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let (version, opened) = swap(dir.path(), false, true);
+        assert_eq!(version, "new");
+        let target = dir.path().join("App.app");
+        assert_eq!(
+            opened,
+            format!(
+                "-n|-a|{}|--args|--profile|notes|--user|/a b|clean\n",
+                target.display()
+            )
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_new_app_that_cannot_open_gives_the_old_one_back() {
         let dir = tempfile::tempdir().expect("a folder");
-        let (version, opened) = swap(dir.path(), true);
+        let (version, opened) = swap(dir.path(), true, false);
         assert_eq!(version, "old");
         // Three tries of the new one, then three of the old one.
         assert_eq!(opened.lines().count(), 6, "{opened}");
