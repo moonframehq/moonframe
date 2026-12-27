@@ -176,7 +176,8 @@ and small operations keep that open.
 A thread belongs to the board and is about one or more spots. Every chat with the
 board open shows it.
 
-- On the UI: a numbered pin on each spot, in the color of who began it.
+- On the UI: a numbered pin on each spot, in the color of its state: under
+  discussion, yours or answered.
 - In the chat: the thread, with its state: open, settled, or yours to answer.
 - Pointing at a pin outlines its spots. With the chat in sight, its thread there
   is brought into view and highlighted. With the chat hidden, or showing in
@@ -281,7 +282,7 @@ draws one with its `board` prop, and Simple's chats draw on them.
   the app cannot tell the person's words from an agent's.
 - **Agents have `board_undo`** too. It takes back their own last change and
   leaves what others changed since.
-- **Claims, notes and threads** are step 4. Until then two agents can work on
+- **Claims** are step 4. Until then two agents can work on
   the same shape, and the later one is refused and reads it again.
 - **A chat's sub-agents are authors of their own**. The chat pass grants
   access. Author names help cooperating agents avoid overwriting unseen edits
@@ -309,6 +310,32 @@ draws one with its `board` prop, and Simple's chats draw on them.
   that since; an undo leaves it to them instead.
 - **Nothing on screen deletes a board.** The provider can (`remove`, for the
   mods in `[settings] managers`).
+
+### Built in step 4 so far
+
+Threads and pins, on the diagram board. Claims, helpers and the thread in the chat
+are not built.
+
+- **Threads are kept beside the shapes** (`moonframe-boards/src/threads.rs`), so
+  undoing a drawing leaves what was said, and no drawing tool can write as someone
+  else. Agents have one tool for them, `board_note`.
+- **Two replies each** hold in the app, not in a prompt: then the thread is yours,
+  and no agent adds to it or settles it before you do.
+- **Pins take their color from the state**, not from who began the thread. An
+  agent picks its pointer's color, which a board in another app cannot know.
+- **An answer waits for the agent.** It reads it the next time it uses the board.
+  Nothing prompts an idle chat, since that would let one chat's agent start
+  another's; the card says so.
+- **Your words come from the window**, whose code an agent writes. As with changes,
+  that code could answer as you, on the boards its chat may use. So agents are
+  told that an answer is no approval of anything.
+- **A pin follows a pan in Rust.** The card is out of sight while the view moves
+  and comes back 150 ms after it rests.
+- **Cost** of a frame of 1,000 shapes, in release: 1.0 ms without pins and 1.3 ms
+  with 50 at 60 % zoom; 3.3 ms and 5.5 ms with every shape in view and 400 pins
+  drawn (`diagram::bench::frames_with_pins`).
+- **Left for later:** the old value crossed out with Undo in a settled thread, pins
+  on tables and charts, and threads in a copy of a chat.
 
 Steps 1 and 3 do not depend on each other and can be built at the same time.
 Step 6 waits for steps 0 to 3 of the sharing plan.

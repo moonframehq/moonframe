@@ -5,6 +5,8 @@
 -- and go as the board brings them back, or as they are refused. A view keeps
 -- it in a table of its file, never in its state, which is saved to disk.
 
+local talk: any = use "board-threads" {}
+
 export type Item = { id: string, kind: string, order: string, by: string?, fields: { [string]: any } }
 export type Op = { op: string, id: string, kind: string?, fields: { [string]: any }?, after: string? }
 export type Pending = { id: string, ops: { Op }, revision: number? }
@@ -12,6 +14,9 @@ export type Held = {
 	-- The board as it was last told.
 	revision: number,
 	items: { [string]: Item },
+	-- What is said about them, by number, and the chat whose window this is.
+	threads: { [number]: any },
+	chat: string?,
 	-- This view's number, which no other has.
 	view: number,
 	-- What the user did that the board does not have yet; `revision` once the
@@ -53,7 +58,7 @@ local MOST_VALUES = 9500
 local boards: { [string]: Held } = {}
 
 local function new(view: number): Held
-	return { revision = 0, items = {}, view = view, pending = {}, count = 0, queue = {} }
+	return { revision = 0, items = {}, threads = {}, view = view, pending = {}, count = 0, queue = {} }
 end
 
 local function changed(held: Held)
@@ -83,6 +88,7 @@ local function hear(held: Held, board: any)
 	for _, id in board.removed or {} do
 		held.items[id] = nil
 	end
+	talk.hear(held.threads, board)
 	held.revision = board.revision
 	settle(held)
 	changed(held)
@@ -439,6 +445,7 @@ end
 -- of it.
 local function watch(state: any, props: any): { any }
 	drop(state)
+	state.talk = nil
 	if state.board ~= props.board then
 		state.board = props.board
 		for _, field in { "records", "pages", "layers", "names", "hidden", "undo", "redo", "selected" } do
@@ -466,11 +473,12 @@ local function told(state: any, board: any)
 			drop(state)
 			state.held = `{board.id}:{board.view}`
 			boards[state.held] = new(board.view)
+			boards[state.held].chat = board.chat
 			state.problem = nil
 		elseif known then
 			-- All of it again, as too much changed at once to tell: what the
 			-- user did, and the numbers of this view, stay.
-			known.items, known.revision = {}, 0
+			known.items, known.threads, known.revision = {}, {}, 0
 		end
 	end
 	local held = held_of(state)
@@ -523,6 +531,16 @@ local function update(state: any, msg: any, props: any, step: (any, any, any, He
 		end
 		return {}
 	end
+	local answer = talk.update(state, msg, held.threads, function(): string
+		return fresh(held)
+	end)
+	if answer then
+		local noted = type(msg) == "table" and msg.noted
+		if noted and noted.error then
+			state.problem = why(noted.error)
+		end
+		return answer
+	end
 	state.problem = nil
 	if msg == "undo" or msg == "redo" then
 		state.selected = {}
@@ -549,6 +567,12 @@ local function update(state: any, msg: any, props: any, step: (any, any, any, He
 		table.insert(sends, send)
 	end
 	return sends
+end
+
+-- What is said about the shapes of the page on show, to draw: `board-threads`
+-- says what of it there is.
+local function threads(props: any, state: any, held: Held?, page: any, shapes: { any }, native: boolean): any
+	return if held then talk.view(props.id, state, held.threads, held.chat, page.id, shapes, native) else {}
 end
 
 local WAITS: { [string]: string } = {
@@ -584,6 +608,7 @@ local all = {
 	watch = watch,
 	leave = leave,
 	update = update,
+	threads = threads,
 	waiting = waiting,
 	title = title,
 	add_layer = add_layer,

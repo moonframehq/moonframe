@@ -7,7 +7,7 @@ use {
     moonframe_diagram::{
         Diagram, DiagramKind, Direction, Edge, EdgeKind, Group, Head, Message, MessageKind, Node,
         NodeKind, Note, Rect, Tone,
-        view::{Mode, Tool},
+        view::{Mode, Pin, Tool},
     },
 };
 
@@ -47,6 +47,9 @@ pub(super) struct Props {
     pub tool: Tool,
     pub selected: Vec<String>,
     pub highlight: Vec<String>,
+    pub pins: Vec<Pin>,
+    /// The pin whose card the mod shows.
+    pub pinned: Option<String>,
     /// A camera request and the `seq` that asks for it.
     pub camera: Option<(Data, Camera)>,
     pub scroll_needs_focus: bool,
@@ -105,6 +108,18 @@ fn node(data: &Data) -> Option<Node> {
         fill: text(data, "fill").filter(|f| moonframe_diagram::model::is_hex_color(f)),
         group: text(data, "group"),
         at: place(data),
+    })
+}
+
+fn pin(data: &Data) -> Option<Pin> {
+    let id = text(data, "id")?;
+    Some(Pin {
+        label: text(data, "label").unwrap_or_else(|| id.clone()),
+        tone: text(data, "tone")
+            .and_then(|t| Tone::from_name(&t))
+            .unwrap_or(Tone::Accent),
+        about: strings(data, "about"),
+        id,
     })
 }
 
@@ -284,6 +299,8 @@ pub(super) fn props(props: &Data) -> Props {
         tool,
         selected: strings(props, "selected"),
         highlight: strings(props, "highlight"),
+        pins: list(props, "pins").iter().filter_map(pin).collect(),
+        pinned: text(props, "pinned"),
         camera,
         scroll_needs_focus: text(props, "scroll").as_deref() == Some("focus"),
         export: props.get("export").map(|e| {

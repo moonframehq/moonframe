@@ -27,6 +27,7 @@ pub mod mcp;
 mod progress;
 mod provider;
 mod store;
+mod threads;
 mod window;
 // keep-sorted end
 

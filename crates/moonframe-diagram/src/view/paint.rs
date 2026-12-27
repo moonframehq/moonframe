@@ -6,7 +6,14 @@ mod shapes;
 
 pub(crate) use shapes::{text_line, text_width};
 use {
-    super::{DiagramView, Mode, Tool, camera::Camera, hit, input, scene::Scene, style::Palette},
+    super::{
+        DiagramView, Mode, Tool,
+        camera::Camera,
+        hit, input,
+        pins::{self, Pin},
+        scene::Scene,
+        style::Palette,
+    },
     crate::{
         geometry::{Point, Rect},
         label,
@@ -32,6 +39,8 @@ pub(crate) struct Shown {
     font: f32,
     /// The labels as fitted in earlier frames.
     kept: Rc<RefCell<label::Kept>>,
+    pins: Rc<[Pin]>,
+    open_pin: Option<String>,
 }
 
 impl Shown {
@@ -47,6 +56,8 @@ impl Shown {
             editing: None,
             font: 14.0,
             kept: Rc::default(),
+            pins: Rc::from([]),
+            open_pin: None,
         }
     }
 
@@ -65,6 +76,8 @@ impl Shown {
             editing: view.editing.as_ref().map(|(id, ..)| id.clone()),
             font: 14.0,
             kept: view.labels.clone(),
+            pins: view.pins.clone(),
+            open_pin: view.open_pin().map(str::to_owned),
         }
     }
 }
@@ -118,7 +131,22 @@ pub(crate) fn paint(
         frame.handles(window);
         frame.guides(window);
         frame.gesture(window);
+        frame.pins(window, cx);
     });
+}
+
+/// `text` in a circle around `center`, at a size no zoom changes.
+pub(super) fn small_text(
+    text: &str,
+    center: Point,
+    size: f32,
+    color: Hsla,
+    origin: gpui_kit::Point<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let room = f32::INFINITY;
+    shapes::text(text, center, size, room, color, true, origin, window, cx);
 }
 
 impl<'a> Frame<'a> {
@@ -559,6 +587,17 @@ impl<'a> Frame<'a> {
                 window,
             );
         }
+    }
+
+    fn pins(&self, window: &mut Window, cx: &mut App) {
+        let pins = &self.shown.pins;
+        if pins.is_empty() {
+            return;
+        }
+        let on_screen = |id: &str| Some(self.on_screen(*self.scene.rects.get(id)?));
+        let placed = pins::places(pins, on_screen, (self.screen.w, self.screen.h));
+        let open = self.shown.open_pin.as_deref();
+        pins::paint(pins, &placed, open, self.palette, self.origin, window, cx);
     }
 
     /// The gesture under way: an area, or an edge being drawn.

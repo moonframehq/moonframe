@@ -50,3 +50,59 @@ fn boards_used_long_ago_are_in_the_file_alone() {
     kept.let_go(0);
     assert_eq!(kept.boards.keys().collect::<Vec<_>>(), ["two"]);
 }
+
+#[test]
+fn what_was_said_is_in_the_file_with_the_board() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("boards.sqlite");
+    let open = || Kept {
+        store: Some(Store::open(&file).unwrap()),
+        ..Kept::default()
+    };
+    let mut kept = open();
+    let ops = json!([
+        { "op": "put", "id": "p", "kind": "page", "fields": { "title": "One" } },
+        { "op": "put", "id": "a", "kind": "shape", "fields":
+            { "page": "p", "kind": "box", "x": 0, "y": 0, "w": 9, "h": 9 } },
+    ]);
+    let note = |id: &str, by: &str, note: Value| json!({ "ask": "note", "board": "plan", "id": id, "by": by, "note": note });
+    for asked in [
+        json!({ "ask": "make", "title": "Plan", "kind": "diagram", "chat": "c" }),
+        json!({ "ask": "change", "board": "plan", "id": "1", "by": "ann", "ops": ops }),
+        note(
+            "2",
+            "ann",
+            json!({ "do": "begin", "about": ["a"], "title": "Size", "text": "Big?" }),
+        ),
+        note(
+            "3",
+            "you",
+            json!({ "do": "reply", "thread": 1, "text": "No." }),
+        ),
+    ] {
+        ask(&mut kept, asked);
+    }
+    let read = |kept: &mut Kept| ask(kept, json!({ "ask": "read", "board": "plan" }));
+    let before = read(&mut kept);
+    assert_eq!(
+        (&before["revision"], &before["threads"][0]["state"]),
+        (&json!(3), &json!("answered"))
+    );
+    drop(kept);
+    let mut kept = open();
+    assert_eq!(read(&mut kept), before);
+    // Only those that changed since are told, and the next has a new number.
+    let news = ask(
+        &mut kept,
+        json!({ "ask": "read", "board": "plan", "since": 3 }),
+    );
+    assert_eq!(
+        (&news["threads"], &news["all_threads"]),
+        (&json!([]), &json!([1]))
+    );
+    let next = json!({ "do": "begin", "about": ["a"], "title": "Name", "text": "Which?" });
+    assert_eq!(
+        ask(&mut kept, note("4", "ann", next))["thread"]["thread"],
+        2
+    );
+}

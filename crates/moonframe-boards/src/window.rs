@@ -21,6 +21,8 @@ use {
 const VIEWS: usize = 64;
 /// Items in one message, under the values one may hold.
 const PART: usize = 400;
+/// Threads in one, each with all that is said in it.
+const TALK: usize = 15;
 
 /// Whether `name` is the window of a chat: `window-` and its number.
 pub(crate) fn is(name: &str) -> bool {
@@ -127,7 +129,7 @@ impl Views {
         from: &str,
         origin: Origin,
         turn: Turn,
-        board: &str,
+        (board, chat): (&str, Option<&str>),
     ) -> Result<(), String> {
         // Held until it is told: a change that comes meanwhile is sent after.
         let mut shown = self.lock();
@@ -138,6 +140,8 @@ impl Views {
         let mut whole = self.desk.done(&json!({ "ask": "read", "board": board }))?;
         let revision = whole["revision"].as_u64().unwrap_or_default();
         whole["view"] = view["view"].clone();
+        // So that it can say which of those who write are its own.
+        whole["chat"] = chat.into();
         for part in parts(whole) {
             self.send(origin, from, &part);
         }
@@ -292,16 +296,22 @@ fn parts(mut read: Value) -> Vec<Value> {
         Value::Array(items) => items,
         _ => Vec::new(),
     };
+    let threads = match read["threads"].take() {
+        Value::Array(threads) => threads,
+        _ => Vec::new(),
+    };
     let mut chunks = items.chunks(PART);
     read["items"] = chunks.next().unwrap_or_default().into();
     read["state"] = "ready".into();
+    let more = |items: &[Value], threads: &[Value]| {
+        json!({ "board": {
+            "id": read["id"], "state": "ready", "revision": read["revision"],
+            "since": read["revision"], "items": items, "removed": [], "threads": threads,
+        } })
+    };
     let rest: Vec<Value> = chunks
-        .map(|items| {
-            json!({ "board": {
-                "id": read["id"], "state": "ready", "revision": read["revision"],
-                "since": read["revision"], "items": items, "removed": [],
-            } })
-        })
+        .map(|items| more(items, &[]))
+        .chain(threads.chunks(TALK).map(|threads| more(&[], threads)))
         .collect();
     std::iter::once(json!({ "board": read }))
         .chain(rest)

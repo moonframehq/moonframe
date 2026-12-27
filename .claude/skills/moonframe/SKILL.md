@@ -3646,13 +3646,17 @@ diagrams that several chats, and the user's other apps, show and change at
 once. `{ available, error? }`, and nothing of a board. Ship
 `providers/boards/provider.toml` as apps/simple does, and draw
 `use "diagram-board"` with `board = "<id>"` in place of `pages`. Agents get
-`board_list`, `board_open`, `board_read`, `board_change` and `board_undo`. The
+`board_list`, `board_open`, `board_read`, `board_change`, `board_undo` and
+`board_note`, which talks about shapes in threads. The
 window of a chat may use the boards that chat made, and the user is asked for
 another's; `[settings] managers` may use all. A view of your own sends `{ watch
 = "<id>" }` and hears `{ board = { id, state = "ready", revision, view, items,
 removed } }`, then each change with `since`; it sends `{ change = { id, seen,
 ops } }`, `{ undo = "<new id>" }`, `{ redo = "<new id>" }` and `{ leave = true }`,
-and hears `{ changed = { id, revision | error } }`. `use "board-data"` holds all
+and hears `{ changed = { id, revision | error } }`. Threads come with the board as
+`threads`, those that changed (`{ thread, page, about, title, state, said, choices
+}`), and `all_threads`, the numbers of all; `{ note = { id, thread, text | settle }
+}` answers one for the user and hears `{ noted = { id, error? } }`. `use "board-data"` holds all
 that. A change is refused where it would write over what its writer had not
 seen.
 
