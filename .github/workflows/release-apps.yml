@@ -4,7 +4,8 @@ run-name: Release apps @ ${{ github.sha }}
 # Releases what a merge to main changed of one app alone: each app bundled on
 # Moonframe (release-app.yml), and each product (release-product.yml). They
 # wait for nothing of Moonframe's own release (release.yml), nor for each
-# other: only one that is already going out holds back its next.
+# other: only one that is already going out holds back its next. And, once
+# that release is out, every bundled app on it (release-bundled-apps.yml).
 #
 # The version ends in the number of the Release workflow's run for the same
 # commit, so all releases count together. Credentials live only in the
@@ -47,8 +48,10 @@ jobs:
       actions: read # the Release workflow's run of this commit
     outputs:
       apps: ${{ steps.plan.outputs.apps }}
+      bundled: ${{ steps.plan.outputs.bundled }}
       products: ${{ steps.plan.outputs.products }}
       number: ${{ steps.plan.outputs.number }}
+      version: ${{ steps.plan.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -76,7 +79,9 @@ jobs:
           fi
           python3 -B scripts/ci/release_plan.py | tee -a "$GITHUB_OUTPUT"
           number=$(scripts/release/release-number.sh "$GITHUB_SHA")
-          echo "number=$number" | tee -a "$GITHUB_OUTPUT"
+          python3 -B scripts/release/stamp-version.py "$number"
+          version=$(scripts/release/version.sh)
+          printf 'number=%s\nversion=%s\n' "$number" "$version" | tee -a "$GITHUB_OUTPUT"
 
   app:
     name: Release ${{ matrix.app }}
@@ -101,6 +106,44 @@ jobs:
     with:
       app: ${{ matrix.app }}
       number: ${{ needs.plan.outputs.number }}
+
+  # Moonframe is signed and published only once CI has passed, so its apps wait
+  # for that too.
+  moonframe-gate:
+    name: Wait for Moonframe's release
+    needs: plan
+    if: needs.plan.outputs.bundled == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350 # behind another release, and then its own
+    permissions:
+      contents: read
+      actions: read # the Release workflow's run of this commit
+    outputs:
+      released: ${{ steps.wait.outputs.released }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: wait
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ needs.plan.outputs.number }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: scripts/release/wait-for-moonframe.sh "$NUMBER" "$VERSION" | tee -a "$GITHUB_OUTPUT"
+
+  bundled:
+    name: Release the bundled apps
+    needs: moonframe-gate
+    if: needs.moonframe-gate.outputs.released == 'true'
+    permissions:
+      contents: write # publish the release
+      id-token: write
+      attestations: write
+      actions: write # start the site's own deploy
+    uses: ./.github/workflows/release-bundled-apps.yml # zizmor: ignore[self-repository]
+    # As above.
+    secrets: inherit # zizmor: ignore[secrets-inherit]
 
   # The products wait for the whole of CI, their own tests among it.
   products-gate:

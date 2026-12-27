@@ -1,0 +1,135 @@
+name: Release bundled apps
+
+# Releases every app bundled on Moonframe, as apps-v<version>, on the Moonframe
+# of that version, once it is in production. release-apps.yml calls it, apart
+# from Moonframe's own release (release.yml): packaging and notarizing some 15
+# apps takes the better part of an hour, and the next Moonframe waited for it.
+#
+# They are made of Moonframe's published packages, verified as a user would,
+# and of the commit it was released from, which is this run's: what is attested
+# of them names the commit of the run that made them.
+on:
+  workflow_call:
+
+permissions: {}
+
+env:
+  # A fetch from GitHub that stalls is given up after a minute, and
+  # actions/checkout tries again: one held a job for ten minutes.
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000'
+  GIT_HTTP_LOW_SPEED_TIME: '60'
+
+# One at a time; of those that wait, the newest.
+concurrency:
+  group: release-bundled-apps
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: Find the Moonframe they go on
+    if: >-
+      github.repository == 'moonframehq/moonframe' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'penso' && github.triggering_actor == 'penso'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      due: ${{ steps.due.outputs.due }}
+      tag: ${{ steps.due.outputs.tag }}
+      version: ${{ steps.due.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          # Every tag, and the commit of Moonframe's.
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      # Asked now that no other release of the apps is under way. A newer
+      # Moonframe may be out by now, whose own run releases them.
+      - id: due
+        name: See whether they are still to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(python3 -B scripts/ci/release_plan.py apps)
+          if [[ -n "$tag" ]]; then
+            printf 'due=true\ntag=%s\nversion=%s\n' "$tag" "${tag#v}" | tee -a "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Nothing to release: this commit's Moonframe has its apps, or is not the newest"
+          fi
+
+  package:
+    name: Package (${{ matrix.target }})
+    needs: check
+    if: needs.check.outputs.due == 'true'
+    strategy:
+      matrix:
+        include:
+          - runner: macos-15
+            target: macos
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      attestations: read # verify Moonframe's package
+    steps:
+      # The commit of Moonframe's release, with its tag.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: scripts/install-linux-deps.sh
+      # For the apps' own Wasm providers.
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - name: Require Rosetta for the x86_64 check
+        if: runner.os == 'macOS'
+        run: arch -x86_64 /usr/bin/true || sudo softwareupdate --install-rosetta --agree-to-license
+      - name: Package them on the released Moonframe
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: scripts/release/released-app.sh package-all dist "$TAG"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apps-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish
+    needs: [check, package]
+    permissions:
+      contents: write # publish the release
+      id-token: write
+      attestations: write
+      actions: write # start the site's own deploy
+    uses: ./.github/workflows/publish-apps.yml # zizmor: ignore[self-repository]
+    # Without it, the called workflow's jobs find the release and homebrew
+    # environments' secrets empty. The repository has no others to pass on.
+    secrets: inherit # zizmor: ignore[secrets-inherit]
+    with:
+      sha: ${{ github.sha }}
+      version: ${{ needs.check.outputs.version }}
+      artifacts: apps-
+      macos_signed: ${{ vars.MACOS_SIGNING_IDENTITY != '' }}
+      windows_signed: ${{ vars.WINDOWS_SIGNING_SUBJECT != '' }}

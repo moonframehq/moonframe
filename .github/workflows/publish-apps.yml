@@ -2,7 +2,7 @@ name: Publish apps
 
 # Signs and publishes apps bundled on Moonframe (scripts/release/package-apps.sh)
 # that the calling run packaged: all of them, as apps-v<version>, for
-# release.yml, or one alone, as <name>-v<version>, for release-app.yml. A beta,
+# release-bundled-apps.yml, or one alone, as <name>-v<version>, for release-app.yml. A beta,
 # a GitHub prerelease, promoted to production right after.
 on:
   workflow_call:

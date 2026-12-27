@@ -13,7 +13,7 @@ import unittest
 from unittest import mock
 
 from plan import PRODUCTS, ROOT, plan
-from release_plan import bundled, in_production, last_release, releases, unreleased
+from release_plan import bundled, in_production, last_release, releases, unreleased, without_apps
 
 spec = spec_from_file_location("stamp_version", ROOT / "scripts/release/stamp-version.py")
 stamp_version = module_from_spec(spec)
@@ -91,10 +91,29 @@ class ReleasePlan(unittest.TestCase):
         self.assertFalse(set(names) & {"apps", *PRODUCTS})
         self.assertFalse([name for name in names if "." in name])
 
-    def test_bundled_apps_that_failed_are_released_again(self):
+    def test_bundled_apps_that_are_not_out_release_no_moonframe(self):
         tags = ["apps-v1.11.42" if tag.startswith("apps-v") else tag for tag in self.tags]
         changed = {"apps-v1.11.42": ["crates/moonframe/src/lib.rs"]}
-        self.assertEqual(releases(tags, lambda tag: changed.get(tag, [])), (True, [], []))
+        # They may only still be on their way when the next merge lands.
+        self.assertEqual(releases(tags, lambda tag: changed.get(tag, [])), (False, [], []))
+
+    def test_a_commit_owes_the_apps_of_its_own_moonframe(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch("release_plan.ROOT", Path(directory)):
+            def git(*args):
+                subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
+                                "-c", "tag.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args],
+                               cwd=directory, check=True, stdout=subprocess.DEVNULL)
+            git("init", "-q")
+            for number in ("1", "2"):
+                git("commit", "-q", "--allow-empty", "-m", number)
+                git("tag", f"v1.11.{number}")
+            # Whenever it is planned: the release of v1.11.2 may be over by then.
+            self.assertEqual(without_apps(["v1.11.1", "apps-v1.11.1", "v1.11.2"]), "v1.11.2")
+            self.assertIsNone(without_apps(["v1.11.2", "apps-v1.11.2"]))
+            # Another commit's, a tag that is not here, and none at all.
+            self.assertIsNone(without_apps(["v1.11.1"]))
+            self.assertIsNone(without_apps(["v1.11.3"]))
+            self.assertIsNone(without_apps([]))
 
     def test_only_a_release_in_production_counts(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -150,6 +169,7 @@ class Workflow(unittest.TestCase):
     PRODUCT = (ROOT / ".github/workflows/release-product.yml").read_text()
     APPS = (ROOT / ".github/workflows/release-apps.yml").read_text()
     APP = (ROOT / ".github/workflows/release-app.yml").read_text()
+    BUNDLED = (ROOT / ".github/workflows/release-bundled-apps.yml").read_text()
     PUBLISH_APPS = (ROOT / ".github/workflows/publish-apps.yml").read_text()
 
     def job(self, workflow, name):
@@ -159,13 +179,15 @@ class Workflow(unittest.TestCase):
         for path in (".github/workflows/package.yml", ".github/workflows/release.yml",
                      ".github/workflows/release-product.yml", ".github/workflows/release-apps.yml",
                      ".github/workflows/release-app.yml", ".github/workflows/publish-apps.yml",
+                     ".github/workflows/release-bundled-apps.yml", "scripts/release/wait-for-moonframe.sh",
                      "scripts/release/gh-api.sh", "scripts/release/release-number.sh", "scripts/release/apps.py",
                      "scripts/release/released-app.sh", "scripts/release/update-homebrew.sh",
                      "scripts/release/stamp-version.py", "scripts/ci/release_plan.py"):
             self.assertTrue(plan([path])["planner"], path)
 
     def test_a_change_to_signing_and_publishing_builds_no_package(self):
-        for name in ("release.yml", "release-apps.yml", "release-app.yml", "publish-apps.yml", "release-product.yml"):
+        for name in ("release.yml", "release-apps.yml", "release-app.yml", "release-bundled-apps.yml",
+                     "publish-apps.yml", "release-product.yml"):
             jobs = plan([f".github/workflows/{name}"], release=True)
             self.assertEqual((jobs["package"], jobs["products"]), ([], []), name)
         # What makes them does.
@@ -180,7 +202,8 @@ class Workflow(unittest.TestCase):
     def test_a_release_starts_with_one_job_that_guards_it(self):
         # Not one job after another, each waiting for a runner.
         for workflow, first, audits in ((self.RELEASE, "validate", True), (self.APPS, "plan", True),
-                                        (self.PRODUCT, "validate", False), (self.APP, "check", False)):
+                                        (self.PRODUCT, "validate", False), (self.APP, "check", False),
+                                        (self.BUNDLED, "check", False)):
             starts = [name for name in re.findall(r"(?m)^  ([\w-]+):$", workflow.split("\njobs:\n")[1])
                       if not re.search(r"(?m)^    needs:", self.job(workflow, name))]
             self.assertEqual(starts, [first])
@@ -202,13 +225,13 @@ class Workflow(unittest.TestCase):
         self.assertIn('wait-for-ci.sh "$GITHUB_SHA" |', self.job(self.APPS, "products-gate"))
         # Every other job with the credentials comes after one of those.
         for workflow, name, before in (
-                (self.RELEASE, "publish", "attest"), (self.RELEASE, "apps", "publish"),
+                (self.RELEASE, "publish", "attest"),
                 (self.PUBLISH_APPS, "publish", "attest")):
             job = self.job(workflow, name)
             self.assertIn(before, re.findall(r"[\w-]+", re.search(r"needs: (.*)", job)[1]))
             self.assertIn(f"needs.{before}.result == 'success'", job)
         # Packages are built meanwhile, by jobs with no credentials.
-        for name in ("package", "package-apps", "sbom"):
+        for name in ("package", "sbom"):
             job = self.job(self.RELEASE, name)
             self.assertNotIn("ci-gate", job)
             self.assertNotRegex(job, r"environment:|secrets|: write")
@@ -222,16 +245,33 @@ class Workflow(unittest.TestCase):
 
     def test_moonframe_ships_without_waiting_for_the_apps(self):
         self.assertIn("part: moonframe\n", self.job(self.RELEASE, "package"))
-        self.assertIn("part: apps\n", self.job(self.RELEASE, "package-apps"))
-        for name in ("sign-macos", "sign-windows", "attest", "publish", "homebrew"):
-            self.assertNotIn("package-apps", self.job(self.RELEASE, name))
-        self.assertIn("needs.package-apps.result == 'success'", self.job(self.RELEASE, "apps"))
         package = (ROOT / ".github/workflows/package.yml").read_text()
-        for name in ("macos-build", "linux", "windows"):
-            self.assertIn("if: inputs.part != 'apps' && (", self.job(package, name))
-            app = self.job(package, f"apps-{name.removesuffix('-build')}")
-            self.assertIn("(inputs.part == 'apps' || inputs.part != 'moonframe' && needs.", app)
+        for name in ("macos", "linux", "windows"):
+            self.assertIn(f"inputs.part != 'moonframe' && needs.{name}.result == 'success'", self.job(package, f"apps-{name}"))
         self.assertIn("needs: macos-build\n", self.job(package, "macos"))
+        # Nor does the next Moonframe: they are no part of its workflow, where
+        # one release waits for the one before to end.
+        self.assertNotIn("publish-apps.yml #", self.RELEASE.split("\njobs:\n")[1])
+        self.assertRegex(self.BUNDLED, r"(?m)^  group: release-bundled-apps\n  cancel-in-progress: false$")
+
+    def test_the_bundled_apps_follow_moonframe(self):
+        gate = self.job(self.APPS, "moonframe-gate")
+        self.assertIn("if: needs.plan.outputs.bundled == 'true'", gate)
+        self.assertIn('wait-for-moonframe.sh "$NUMBER" "$VERSION" |', gate)
+        self.assertNotRegex(gate, r"environment:|secrets|: write")
+        call = self.job(self.APPS, "bundled")
+        self.assertIn("needs.moonframe-gate.outputs.released == 'true'", call)
+        # Made of what that release published, with no credential within reach.
+        check, package = self.job(self.BUNDLED, "check"), self.job(self.BUNDLED, "package")
+        self.assertIn("release_plan.py apps)", check)
+        self.assertIn('released-app.sh package-all dist "$TAG"', package)
+        for job in (check, package):
+            self.assertNotRegex(job, r"environment:|secrets\.|: write")
+        # And of that release's commit, the run's own, as what is attested says.
+        for job in (check, package):
+            self.assertIn("ref: ${{ github.sha }}", job)
+        self.assertIn("sha: ${{ github.sha }}", self.job(self.BUNDLED, "publish"))
+        self.assertIn('--source-digest "$RELEASE_SHA"', self.job(self.PUBLISH_APPS, "publish"))
 
     def test_one_app_or_product_waits_for_none_of_moonframes_release(self):
         self.assertNotRegex(self.RELEASE, r"uses: \S+/release-")
@@ -267,11 +307,12 @@ class Workflow(unittest.TestCase):
     def test_called_releases_find_the_environments_secrets(self):
         self.assertIn("secrets.MACOS_CERTIFICATE_P12_BASE64", self.PRODUCT)
         self.assertIn("secrets.MACOS_CERTIFICATE_P12_BASE64", self.PUBLISH_APPS)
-        for workflow, name in ((self.RELEASE, "apps"), (self.APPS, "app"), (self.APPS, "product"), (self.APP, "publish")):
+        for workflow, name in ((self.APPS, "bundled"), (self.BUNDLED, "publish"), (self.APPS, "app"), (self.APPS, "product"), (self.APP, "publish")):
             self.assertRegex(self.job(workflow, name), r"(?m)^    secrets: inherit\b")
 
     def test_what_ships_never_touches_our_own_machines(self):
-        names = ("release", "release-apps", "release-app", "publish-apps", "release-product", "package")
+        names = ("release", "release-apps", "release-app", "release-bundled-apps", "publish-apps", "release-product",
+                 "package")
         for name in names:
             text = (ROOT / f".github/workflows/{name}.yml").read_text()
             self.assertNotRegex(text, r"vars\.CI_|self-hosted|^\s+(macos|linux|linux_arm):.*outputs", name)
@@ -600,6 +641,53 @@ class WaitForCi(unittest.TestCase):
         self.assertEqual(self.wait(cancelled, self.RUNNING, passed, event="workflow_dispatch", refused=True),
                          (0, "passed=true", 2, True))
         self.assertEqual(self.wait(cancelled, cancelled, event="workflow_dispatch", refused=True), (1, "", 1, True))
+
+
+class WaitForMoonframe(unittest.TestCase):
+    """wait-for-moonframe.sh, for release 97, with GitHub's answers in turn."""
+
+    def wait(self, *answers):
+        """`answers` are the run's status and v1.11.97's `draft` and
+        `prerelease`, if it is there, at each look."""
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            for look, (status, release) in enumerate(answers):
+                (root / f"run{look}").write_text(json.dumps({"workflow_runs": [
+                    {"run_number": 98, "status": "pending"}, {"run_number": 97, "status": status},
+                    {"run_number": 96, "status": "completed"}]}))
+                releases = [{"tag_name": "v1.11.96", "draft": False, "prerelease": False}]
+                if release:
+                    releases.append({"tag_name": "v1.11.97", "draft": release[0], "prerelease": release[1]})
+                (root / f"releases{look}").write_text(json.dumps(releases))
+            (root / "look").write_text("0")
+            (root / "gh").write_text(textwrap.dedent("""\
+                #!/usr/bin/env bash
+                look=$(<"$ROOT/look")
+                case "$*" in
+                  *release.yml/runs*) file=run$look ;;
+                  *) file=releases$look ;;
+                esac
+                while [[ $1 != --jq ]]; do shift; done
+                jq -r "$2" "$ROOT/$file"
+                """))
+            (root / "sleep").write_text('#!/usr/bin/env bash\necho $(($(<"$ROOT/look") + 1)) > "$ROOT/look"\n')
+            for name in ("gh", "sleep"):
+                (root / name).chmod(0o755)
+            run = subprocess.run(
+                ["bash", ROOT / "scripts/release/wait-for-moonframe.sh", "97", "1.11.97"],
+                capture_output=True, text=True, timeout=30,
+                env=os.environ | {"ROOT": str(root), "PATH": f"{root}:{os.environ['PATH']}", "GITHUB_REPOSITORY": "o/r"})
+            self.assertEqual(run.returncode, 0, run.stderr)
+            return run.stdout.strip(), int((root / "look").read_text())
+
+    def test_it_waits_for_production(self):
+        self.assertEqual(self.wait(("pending", None), ("in_progress", None), ("in_progress", (True, True)),
+                                   ("in_progress", (False, True)), ("in_progress", (False, False))), ("released=true", 4))
+        self.assertEqual(self.wait(("completed", (False, False))), ("released=true", 0))
+
+    def test_a_release_that_failed_or_gave_way_ends_the_wait(self):
+        self.assertEqual(self.wait(("in_progress", None), ("completed", None)), ("released=false", 1))
+        self.assertEqual(self.wait(("completed", (False, True))), ("released=false", 0))
 
 
 class SignApps(unittest.TestCase):
