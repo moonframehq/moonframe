@@ -3,7 +3,7 @@
 -- ask for a change, in a session that stays open. The app draws it docked
 -- on the right of the main window, around the shell, so no app's layout
 -- makes room for it; or in a window of its own: drag the dock's grip out
--- of it, or use its buttons. View > Developer Tools (⌥⌘J) shows it, in
+-- of it, or use its buttons. Developer > Developer Tools (⌥⌘J) shows it, in
 -- Developer Mode. It hears each pick on `app/selection` and where it is on
 -- `app/devtools`, and asks the app with `app:devtools`, which only it may.
 -- Agent sessions are the feedback mod's runs: it sends requests there.
