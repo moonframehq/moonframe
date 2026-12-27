@@ -16,8 +16,8 @@
 //! - `{ add = "<preset id>" }`, or `{ add = { name?, url } }`, `{ add = {
 //!   name?, command, args? } }`; one with a `url` may say how it signs in,
 //!   `auth = "none" | "oauth" | "bearer" | "header"`, with `header` or
-//!   `client_id`; `{ import = "<name>" }` adds one `imports`
-//!   lists.
+//!   `client_id`; `{ import = "<name>", source? }` adds one `imports`
+//!   lists, the first of that name unless `source` says whose.
 //! - `{ enable = "<name>" }`, `{ disable = "<name>" }`, `{ remove = "<name>" }`.
 //! - `{ sign_in = "<name>" }`, `{ sign_out = "<name>" }`: Sheprd's.
 //! - `{ look = true }`: everything again, with what Sheprd says of each
@@ -130,11 +130,14 @@ impl Provider {
             "add" => edit::add(config, message.get("add").unwrap_or(&Value::Null)),
             "import" => {
                 let name = name()?;
+                let source = message.get("source").and_then(Value::as_str);
                 let found = self
                     .imports
                     .iter()
                     .flatten()
-                    .find(|(_, server)| server.name == name)
+                    .find(|(from, server)| {
+                        server.name == name && source.is_none_or(|source| source == *from)
+                    })
                     .map(|(_, server)| server.clone())
                     .ok_or(format!("no server `{name}` to import"))?;
                 edit::put_new(config, found)

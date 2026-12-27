@@ -1146,7 +1146,7 @@ end,
 
 - `app:command`, `msg` a command's name: runs it as a control's `command`
   does, with the same commands (`quit` `relaunch` `reload` `toggle-theme`
-  `show-themes` `minimize` `maximize` `close-window` `check-for-updates`
+  `show-plugins` `show-themes` `minimize` `maximize` `close-window` `check-for-updates`
   `new-window` `inspect` `activate`) and nothing else. It runs once the update that
   asked is done; `reload`, `new-window` and `relaunch` asked from `init` are
   ignored (`relaunch` from `init` is the mod's error: every start runs it).
@@ -2173,7 +2173,7 @@ Text-like elements take their main value positionally:
 - border: `true`, `all`, `top`, `bottom`, `left`, `right`, `none`
 - direction: `row` `column`
 - variant (button): `normal` `primary` `ghost` `outline` `danger`
-- command: `quit` `relaunch` (quit and start the app again with the arguments it was started with, once this one has left and saved: a settings change that takes a restart; held back as `quit` is by `app:guard`, whose mod hears `closing = "quit"`) `reload` `toggle-theme` (light to dark or back, keeping the themes) `show-themes` `minimize` `maximize` (zoom or maximize, or restore) `close-window` `check-for-updates` (the app menu's Check for Updates) `new-window` (another main window: its own copy of the layout, the same providers; only the first keeps mod state across launches) `inspect` (Inspect Element for the mod: see "Here") `activate` (the app and the window forward, restored from the Dock)
+- command: `quit` `relaunch` (quit and start the app again with the arguments it was started with, once this one has left and saved: a settings change that takes a restart; held back as `quit` is by `app:guard`, whose mod hears `closing = "quit"`) `reload` `toggle-theme` (light to dark or back, keeping the themes) `show-plugins` (the Plugins window, as the app menu's Plugins…; nothing in a sealed app) `show-themes` `minimize` `maximize` (zoom or maximize, or restore) `close-window` `check-for-updates` (the app menu's Check for Updates) `new-window` (another main window: its own copy of the layout, the same providers; only the first keeps mod state across launches) `inspect` (Inspect Element for the mod: see "Here") `activate` (the app and the window forward, restored from the Dock)
 - place (overlay): `center` `top` `bottom` `left` `right` `top-start`
   `top-end` `bottom-start` `bottom-end`
 - browser commands (with `browser = "<id>"`): `browser-back`
@@ -3652,9 +3652,10 @@ minutes` is how often each is asked. Only the public internet is reached.
 crates/moonframe-memories): what the user and their agents want remembered, in
 one file all the user's apps share; each memory is for every app or this one.
 To add memories to an app with chats: ship `providers/memories/provider.toml`
-(`kind = "native"`, `start = "always"`, `[settings] managers = ["shell"]`, as
-apps/simple does) and draw `memories { id = "memories", memories =
-app.memories, name = "<App>" }` in the shell's bar. Its button pops up with
+(`kind = "native"`, `start = "always"`, `[settings] managers = ["shell"]`) and
+draw `memories { id = "memories", memories =
+app.memories, name = "<App>" }` in the shell's bar (Simple has it as a plugin,
+examples/plugins/memories, with `bare = true`: only the panel). Its button pops up with
 the first memory and has a dot when an agent saved one since. The rest comes by itself:
 the `chat` provider's new chats are told what is pinned with their first
 prompt, agents get `memory_search`, `memory_add`, `memory_update` and
@@ -3675,13 +3676,18 @@ diagrams that several chats, and the user's other apps, show and change at
 once. `{ available, error? }`, and nothing of a board. Ship
 `providers/boards/provider.toml` as apps/simple does, and draw
 `use "diagram-board"` with `board = "<id>"` in place of `pages`. Agents get
-`board_list`, `board_open`, `board_read`, `board_change` and `board_undo`. The
+`board_list`, `board_open`, `board_read`, `board_change`, `board_undo` and
+`board_note`, which talks about shapes in threads. The
 window of a chat may use the boards that chat made, and the user is asked for
 another's; `[settings] managers` may use all. A view of your own sends `{ watch
 = "<id>" }` and hears `{ board = { id, state = "ready", revision, view, items,
 removed } }`, then each change with `since`; it sends `{ change = { id, seen,
 ops } }`, `{ undo = "<new id>" }`, `{ redo = "<new id>" }` and `{ leave = true }`,
-and hears `{ changed = { id, revision | error } }`. `use "board-data"` holds all
+and hears `{ changed = { id, revision | error } }`. Threads come with the board as
+`threads`, those that changed (`{ thread, page, about, title, state, said, choices
+}`), and `all_threads`, the numbers of all; `{ note = { id, thread, text | settle }
+}` answers one for the user and hears `{ noted = { id, error? } }`, after one with
+`asking = true` where other chats' agents take part and the app asks the user first. `use "board-data"` holds all
 that. A change is refused where it would write over what its writer had not
 seen.
 

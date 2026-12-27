@@ -79,6 +79,7 @@ pub(crate) const PROGRAMS: &[&str] = &["sheprd-acp", "herdr-acp"];]] },
 -- A trip over the whole space: the stops on a street map joined by road, and
 -- a list of them with the real driving time of each leg, as the map finds it.]] },
 	["mcp-servers"] = { title = "MCP servers", detail = "Your tools", icon = "component", about = "The list of MCP servers every chat gets.", path = "apps/simple/components/mcp-servers.luau" },
+	["connection-catalogue"] = { title = "Connection catalogue", detail = "What to connect", icon = "component", about = "What Simple can connect to, to search and add.", path = "apps/simple/components/connection-catalogue.luau" },
 	["place-card"] = { title = "Place card", detail = "Photos of a stop", icon = "component", about = "Photos, words and what to know about one stop.", path = "apps/simple/components/place-card.luau" },
 	["chat"] = { title = "chat", detail = "Conversations", icon = "plug", about = "Its settings say who may start an agent: only the shell.", path = "apps/simple/providers/chat/provider.toml", code = [=[
 # Only the shell may start agents. It is `guarded` (main.luau): a window an
@@ -147,10 +148,10 @@ local VIEWS = {
 		places = {
 			place("screens", "Screens", "Modules", 0, { "shell", "agents", "schedules", "project-editor", "settings-connections" }),
 			place("providers", "Providers", "What they may ask", 0, { "chat", "past", "runs", "projects", "mcp", "location" }),
-			place("parts", "Parts", "Components", 1, { "simple-chat", "chats-window", "trip-map", "place-card", "mcp-servers", "agent-chat" }),
+			place("parts", "Parts", "Components", 1, { "simple-chat", "chats-window", "trip-map", "place-card", "connection-catalogue", "mcp-servers", "agent-chat" }),
 		},
 		links = {
-			{ from = "settings-connections", to = "mcp-servers", kind = "main", note = "Drawn in Settings" },
+			{ from = "settings-connections", to = "connection-catalogue", kind = "main", note = "Drawn in Settings" },
 			{ from = "simple-chat", to = "agent-chat", kind = "main", note = "Drawn by Simple chat" },
 			{ from = "trip-map", to = "place-card", kind = "main", note = "Drawn by the map" },
 			{ from = "shell", to = "chat", note = "Asked by the shell" },
@@ -161,6 +162,7 @@ local VIEWS = {
 			{ from = "chats-window", to = "chat", note = "Asked by the table" },
 			{ from = "chats-window", to = "past", note = "Asked by the table" },
 			{ from = "trip-map", to = "location", note = "Asked on a click" },
+			{ from = "connection-catalogue", to = "mcp", note = "Asked as you add one" },
 			{ from = "mcp-servers", to = "mcp", note = "Asked by the list" },
 		},
 		legend = { main = "Draws", line = "Asks" },
