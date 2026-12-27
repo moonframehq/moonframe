@@ -577,6 +577,35 @@ impl Workspace {
         }
     }
 
+    /// [`Workspace::set_host_input`] for all that was published before a
+    /// window could show any of it: the views draw once, with all of it.
+    pub fn set_hosts(
+        &mut self,
+        published: impl IntoIterator<Item = (String, Data, Option<crate::perf::ProviderInput>)>,
+    ) {
+        let (started, before) = (Instant::now(), self.views_run);
+        let mut news = VecDeque::new();
+        for (key, value, input) in published {
+            crate::perf::mark("apply", &key);
+            match input {
+                Some(source) => self.versions.sources.insert(key.clone(), source),
+                None => self.versions.sources.remove(&key),
+            };
+            self.note_limits(&key, &value);
+            news.extend(self.deliveries(&format!("{PROVIDER_TOPIC}{key}"), &value));
+            self.host_problems.remove(&key);
+            self.host.insert(key, SharedData::new(value));
+        }
+        self.process(news);
+        self.settle();
+        let drawn = self.views_run - before;
+        let elapsed = started.elapsed();
+        crate::perf!(
+            elapsed,
+            "providers at once: {drawn} views ran in {elapsed:.1?}"
+        );
+    }
+
     /// A message for each module subscribed to the topic `name`, carrying
     /// `value`. Previews hear nothing: they keep to themselves.
     pub(super) fn deliveries(&self, name: &str, value: &Data) -> Vec<(String, String, Data)> {

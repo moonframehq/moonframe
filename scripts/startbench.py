@@ -8,12 +8,15 @@ reports, as medians and minimums from the process's start:
 
   loaded   the shell and its mods are loaded
   drawn    the first frame's elements are built
+  chat     the conversation the app was left on can be read (`--no-chat`
+           opens an empty app instead)
   instr    instructions the process ran in its first seconds, which other
            work on the machine hardly changes
 
 With `--before`, another build runs alternately with this one, on the same
 folders. No chat of the user's is touched and no agent answers: its home is
-empty and its PATH holds the system's programs alone. `--app` is another example's name; `--profile DIR` copies a profile's
+empty, its conversations are made up, and the program that would start an
+agent is a stand-in that says nothing, as the slowest agent does at first. `--app` is another example's name; `--profile DIR` copies a profile's
 folder (its settings and mods; chats are not in it) instead of making one.
 """
 
@@ -22,6 +25,7 @@ import ctypes
 import json
 import re
 import shutil
+import sqlite3
 import statistics
 import subprocess
 import sys
@@ -38,6 +42,13 @@ from profiles import profiles  # noqa: E402
 REPO = tabbench.REPO
 STAGE = re.compile(r"moonframe_startup stage=(\S+) ms=\S+ wall_us=(\d+)")
 MARKS = {"loaded": "workspace_load_done", "drawn": "gpui_first_view_done"}
+CHAT = {"chat": "startup_text_shown"}
+# A word only the last answer of the conversation shown has.
+WORD = "Quokkaville"
+# Chats as someone has them after a while, the first being the one shown.
+CHATS, TURNS = 30, 40
+# Found on PATH before any the computer has. It ends by itself.
+STAND_IN = "#!/bin/sh\n[ \"$1\" = agents ] && exit 1\nexec sleep 8\n"
 # A window as an agent writes one: rows from a provider, and a component.
 WINDOW = """local card = use "card"
 return mod {
@@ -65,6 +76,7 @@ def parse_args():
     parser.add_argument("--windows", type=int, default=20)
     parser.add_argument("--runs", type=int, default=7)
     parser.add_argument("--seconds", type=float, default=3, help="how long each run lasts once drawn")
+    parser.add_argument("--no-chat", dest="chat", action="store_false")
     parser.add_argument("--foreground", action="store_true")
     return parser.parse_args()
 
@@ -84,13 +96,18 @@ def folders(args, app, out):
     """Folders of a run's own, with the app linked and its windows made."""
     root = Path(tempfile.mkdtemp(prefix="run-", dir=out))
     env = {k: v for k, v in tabbench.isolated_env(root).items() if not k.startswith(("HERDR", "HC_", "SHEPRD"))}
-    for name in ("home", "tmp"):
+    for name in ("home", "tmp", "bin"):
         (root / name).mkdir()
-    env.update(HOME=str(root / "home"), TMPDIR=str(root / "tmp"), PATH="/usr/bin:/bin", MOONFRAME_STARTUP_LOG="1")
+    for name in ("sheprd-acp", "herdr-acp"):
+        (root / "bin" / name).write_text(STAND_IN)
+        (root / "bin" / name).chmod(0o755)
+    env.update(HOME=str(root / "home"), TMPDIR=str(root / "tmp"))
+    env.update(PATH=f"{root / 'bin'}:/usr/bin:/bin", MOONFRAME_STARTUP_TEXT=WORD)
     env["RUST_LOG"] = "warn"
     user = root / "user"
     own = user / "profiles" / args.app
     tabbench.link_app(args.binary, user, env, app)
+    env["MOONFRAME_STARTUP_LOG"] = "1"
     if args.profile:
         # Its packages are this app, linked above.
         skip = shutil.ignore_patterns("packages", "packages.toml")
@@ -103,7 +120,41 @@ def folders(args, app, out):
     return env, user
 
 
-def launch(binary, args, env, user, log):
+def converse(args, env, user):
+    """Leaves the app as if quit with a chat shown, once it ran and made its
+    databases: chats whose agents ended, and what was said in them."""
+    state, own = Path(env["XDG_STATE_HOME"]) / "moonframe", user / "profiles" / args.app
+    now = int(time.time() * 1000)
+    chats = [
+        {"id": f"bench-{n}", "owner": "shell", "agent": "claude", "cwd": str(own / "mods" / f"window-{n}")}
+        | {"created": now - n * 1000, "session": f"bench-session-{n}", "favorite": False, "ended": n > 6}
+        for n in range(1, CHATS + 1)
+    ]
+    (state / "chat" / f"{args.app}.json").write_text(json.dumps({"chats": chats, "shown": ["bench-1"]}))
+    with sqlite3.connect(state / "chat" / f"{args.app}.sqlite") as history:
+        history.execute("DELETE FROM messages")
+        history.execute("DELETE FROM chats")
+        for n, chat in enumerate(chats, 1):
+            history.execute(
+                "INSERT INTO chats (n, id, owner, agent, cwd, created, session, title, asleep, updated, aged, heard)"
+                " VALUES (?, ?, 'shell', 'claude', ?, ?, ?, ?, ?, ?, ?, 1)",
+                (n, chat["id"], chat["cwd"], chat["created"], chat["session"], f"Trip {n}", n <= 6, now, now),
+            )
+            said = [
+                (n, at, at % 2 == 0, f"Stop {at}: **walk** along the coast, then `lunch`.\n\n- a view\n- a beach\n" * 3)
+                for at in range(TURNS * 2)
+            ]
+            said[-1] = (n, TURNS * 2 - 1, False, f"The last stop is {WORD}.")
+            history.executemany("INSERT INTO messages (chat, at, user, text) VALUES (?, ?, ?, ?)", said)
+    history.close()
+    shell = {"reopens": True, "start": "last", "last": 1, "current": 1, "roomy": True}
+    shell |= {"chats": [{"n": 1, "window": 1, "chat": "bench-1", "title": "Trip 1"}]}
+    with sqlite3.connect(state / f"state-{args.app}.sqlite") as kept:
+        kept.execute("INSERT OR REPLACE INTO state VALUES ('mod:shell', ?, ?)", (json.dumps(shell), now))
+    kept.close()
+
+
+def launch(binary, args, env, user, log, marks):
     command = [binary, "--user", str(user), "--profile", args.app, "--release"]
     if not args.foreground:
         command.append("--background")
@@ -112,16 +163,16 @@ def launch(binary, args, env, user, log):
         app = subprocess.Popen(command, env=env, stdout=output, stderr=output, cwd=user)
         try:
             deadline = time.monotonic() + 60
-            while MARKS["drawn"] not in found and time.monotonic() < deadline and app.poll() is None:
+            while not found.keys() >= set(marks.values()) and time.monotonic() < deadline and app.poll() is None:
                 time.sleep(0.05)
                 found = dict(STAGE.findall(log.read_text(errors="replace")))
             time.sleep(args.seconds)
             ran = instructions(app.pid)
         finally:
             tabbench.stop(app)
-    if MARKS["drawn"] not in found:
-        sys.exit(f"startbench: nothing was drawn; see {log}")
-    row = {name: int(found[stage]) / 1000 - started * 1000 for name, stage in MARKS.items()}
+    if missing := [name for name, stage in marks.items() if stage not in found]:
+        sys.exit(f"startbench: never {', '.join(missing)}; see {log}")
+    row = {name: int(found[stage]) / 1000 - started * 1000 for name, stage in marks.items()}
     return row | ({"instr": ran / 1e9} if ran else {})
 
 
@@ -141,14 +192,17 @@ def main():
     for index in range(args.runs + 1):
         order = list(builds)[:: -1 if index % 2 else 1]
         for name in order:
-            row = launch(builds[name][0], args, *made[name], out / f"{name}-{index}.log")
+            if index and args.chat:
+                converse(args, *made[name])
+            marks = MARKS | (CHAT if index and args.chat else {})
+            row = launch(builds[name][0], args, *made[name], out / f"{name}-{index}.log", marks)
             if index:
                 rows[name].append(row)
     (out / "start.json").write_text(json.dumps(rows, indent=2) + "\n")
-    print(f"{'':8}{'loaded ms':>18}{'drawn ms':>18}{'instr (1e9)':>18}   median (min), {args.runs} runs")
+    print(f"{'':8}{'loaded ms':>18}{'drawn ms':>18}{'chat ms':>18}{'instr (1e9)':>18}   median (min), {args.runs} runs")
     for name, found in rows.items():
         cells = []
-        for key, digits in (("loaded", 0), ("drawn", 0), ("instr", 2)):
+        for key, digits in (("loaded", 0), ("drawn", 0), ("chat", 0), ("instr", 2)):
             values = [row[key] for row in found if key in row]
             cells.append(f"{statistics.median(values):.{digits}f} ({min(values):.{digits}f})" if values else "-")
         print(f"{name:8}" + "".join(f"{cell:>18}" for cell in cells))

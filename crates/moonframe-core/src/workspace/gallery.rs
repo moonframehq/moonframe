@@ -101,9 +101,11 @@ impl Workspace {
     }
 
     /// What to run on another thread before the Components window has
-    /// something to show, for [`Self::show_catalogue`]; `None` when it has.
+    /// something to show, for [`Self::show_catalogue`]; `None` when it has,
+    /// or while `style.luau` has an error: the look the app keeps then is not
+    /// what the job would read, so it is loaded in place.
     pub fn catalogue_job(&mut self) -> Option<CatalogueJob> {
-        if self.demos_shown || !self.gallery.stale {
+        if self.demos_shown || !self.gallery.stale || self.style_error.is_some() {
             return None;
         }
         let drawn = Arc::new(AtomicUsize::new(0));

@@ -165,6 +165,7 @@ fn catalogue(roots: Roots) -> ExitCode {
 
 /// What `Moonframe::run` does.
 pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
+    moonframe_core::perf::startup::mark("main_start");
     // An MCP server speaks on stdout: before anything else can print.
     if let Some(code) = crate::mcp::run_if_asked() {
         return code;
@@ -401,11 +402,13 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         }
     }
     let ahead = window::read_ahead(&launch.entries, &launch.providers, &folders);
+    moonframe_core::perf::startup::mark("gpui_application_new");
     let application =
         gpui_kit::application().with_assets(crate::assets::Assets::new(launch.assets));
     crate::app::links::listen(&application, folders.schemes());
     crate::app::links::opened(links);
     crate::panel::listen(&application);
+    moonframe_core::perf::startup::mark("gpui_application_run");
     application.run(move |cx| {
         crate::app::list_fonts_ahead(cx);
         gpui_kit::init(cx);

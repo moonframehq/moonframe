@@ -284,3 +284,28 @@ fn newly_visible_row_observes_the_latest_captured_sibling() {
     };
     assert!(matches!(&list.rows[0], Node::Text(label) if label.text=="2"));
 }
+
+/// What came before a window was there to show it is drawn once, not once for
+/// each provider, and a module that hears one of them still does.
+#[test]
+fn what_came_before_the_window_is_drawn_at_once() {
+    let mut ws = open(
+        r#"return mod {
+        subscribe = { "provider/a" },
+        update = function() return { heard = "heard" } end,
+        view = function(state, app)
+            return ui.text(`{app.a} {app.b} {state and state.heard}`)
+        end}"#,
+    );
+    let before = ws.views_run();
+    ws.set_hosts([
+        ("a".to_owned(), Data::from("one"), None),
+        ("b".to_owned(), Data::from("two"), None),
+    ]);
+    assert_eq!(ws.views_run(), before + 1, "{:?}", ws.problems());
+    let Some(Node::Text(label)) = ws.slot(SHELL).unwrap().view() else {
+        panic!("{:?}", ws.problems())
+    };
+    assert_eq!(label.text, "one two heard");
+    assert_eq!(ws.host_value("a"), Some(&Data::from("one")));
+}

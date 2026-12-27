@@ -239,6 +239,7 @@ impl Render for MoonframeApp {
             .child(crate::video::sweep())
             .child(crate::machine::sweep());
         moonframe_core::perf::startup::first_view("gpui_first_view_done", || &self.workspace);
+        moonframe_core::perf::startup::showing(|| &self.workspace);
         root
     }
 }

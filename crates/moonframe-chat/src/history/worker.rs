@@ -587,7 +587,7 @@ impl Worker {
         if !state.chats.iter().any(|loaded| loaded.id == id) {
             state.chats.insert(0, chat);
         }
-        state.shown.show(id);
+        state.show(id);
         let most = state.history.keep;
         keep::trim(&mut state, false, most);
         if wake {

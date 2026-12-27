@@ -145,8 +145,10 @@ fn words<'a>(text: &'a str, word: &'a str) -> impl Iterator<Item = &'a str> {
 /// Whether `text` may set the field `key`: `key =`, or its name in quotes.
 fn sets(text: &str, key: &str) -> bool {
     words(text, key).any(|rest| {
-        let rest = rest.trim_start();
-        rest.starts_with(['"', '\'']) || rest.starts_with('=') && !rest.starts_with("==")
+        // Past a comment it cannot read, it may.
+        blank(rest).is_none_or(|rest| {
+            rest.starts_with(['"', '\'']) || rest.starts_with('=') && !rest.starts_with("==")
+        })
     })
 }
 
@@ -155,14 +157,14 @@ fn sets(text: &str, key: &str) -> bool {
 fn styled(text: &str) -> Option<BTreeSet<String>> {
     let mut classes = BTreeSet::new();
     for rest in words(text, "styles") {
-        let rest = rest.trim_start();
+        let rest = blank(rest)?;
         if rest.starts_with(['"', '\'']) {
             return None;
         }
         let Some(value) = rest.strip_prefix('=').filter(|rest| !rest.starts_with('=')) else {
             continue;
         };
-        for selector in keys(value.trim_start().strip_prefix('{')?)? {
+        for selector in keys(blank(value)?.strip_prefix('{')?)? {
             // `.card`, `.card:hover`, `.card:hover .title`: what it changes
             // comes last.
             let changed = selector.split_whitespace().next_back()?;
@@ -280,6 +282,10 @@ return component {
         assert_eq!(classes(text).unwrap(), ["card", "card-title"]);
         assert_eq!(classes("return component { build = f }").unwrap(), [""; 0]);
         assert_eq!(classes("styles = {}").unwrap(), [""; 0]);
+        assert_eq!(
+            classes("styles -- card rules\n = -- all\n { ['.notice'] = { radius = 8 } }").unwrap(),
+            ["notice"]
+        );
         // Mentioned, not set.
         assert_eq!(
             classes("-- its styles\nif a.styles == b then").unwrap(),
@@ -291,6 +297,7 @@ return component {
     fn what_only_running_it_tells_does_not_wait() {
         for text in [
             "styles = shared",
+            "styles --[[ rules ]] = { ['.a'] = {} }",
             "styles = merge({ ['.a'] = {} })",
             "styles = { ['.a' .. tone] = {} }",
             "styles = { [key] = {} }",
@@ -311,6 +318,7 @@ return component {
         let text = "local a = use \"a-b\"\nlocal b = use('c')\nlocal reuse = reuse 'd' use(name)";
         assert_eq!(uses(text).collect::<Vec<_>>(), ["a-b", "c"]);
         assert!(sets("tab = {", "tab") && sets("t[\"tab\"]", "tab"));
+        assert!(sets("tab -- left\n = {", "tab") && sets("tab --[[ left ]] = {", "tab"));
         assert!(!sets("tabs = {", "tab") && !sets("if tab == 1", "tab"));
     }
 }

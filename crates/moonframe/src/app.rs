@@ -305,12 +305,13 @@ impl MoonframeApp {
         };
         workspace.set_dark(theme.is_dark());
         workspace.set_window(window_state(chrome.titlebar, window, cx));
-        // The app's name, as the menu bar shows it: `app.title`.
-        workspace.set_host("title", Data::from(crate::title()));
-        // What the providers shared before this window opened.
-        for (key, (data, input)) in joined.latest {
-            workspace.set_host_input(&key, data, input);
-        }
+        // The app's name, as the menu bar shows it (`app.title`), and what the
+        // providers shared before this window opened.
+        let title = ("title".to_owned(), Data::from(crate::title()), None);
+        let shared = joined.latest.into_iter();
+        workspace.set_hosts(
+            std::iter::once(title).chain(shared.map(|(key, (data, input))| (key, data, input))),
+        );
         report(&workspace);
         cx.observe_window_bounds(window, |this, window, cx| {
             this.record_window("window:resize");

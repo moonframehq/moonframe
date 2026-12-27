@@ -168,6 +168,21 @@ fn a_catalogue_from_before_an_edit_is_not_shown() {
     assert!(window.catalogue_job().is_some());
 }
 
+/// Nothing made on another thread fits a stylesheet that cannot be read:
+/// asked for again and again, the window would never leave its progress bar.
+#[test]
+fn the_components_window_opens_while_the_stylesheet_is_broken() {
+    let app = app();
+    let mut window = lazily(app.path());
+    let job = window.catalogue_job().unwrap();
+    write(app.path(), "style.luau", "return {");
+    window.reload();
+    assert!(!window.show_catalogue(job.run().unwrap(), ""));
+    assert!(window.catalogue_job().is_none());
+    window.show_demos(true);
+    assert!(window.demo("card").is_some());
+}
+
 /// Every class a shipped component styles is one its text was read to
 /// style: missing one, a window would draw it bare.
 #[test]

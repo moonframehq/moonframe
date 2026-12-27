@@ -128,6 +128,7 @@ TOOLING_GLOBS = (
     "scripts/screenshot.sh",
     "scripts/sealed_luau.py",
     "scripts/sealed_plan.py",
+    "scripts/startbench.py",
     "scripts/tabbench.py",
     "scripts/test_check_invariants.py",
     "scripts/test_sealed_bundle.py",
